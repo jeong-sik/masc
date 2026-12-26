@@ -45,21 +45,41 @@ type Choices =
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'ready'; readonly options: readonly PlanRuntime[] }
 
+interface PlanInput {
+  readonly id: string
+  readonly text: string
+}
+
 export function PatchPlanAction(props: PlanActionProps) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
-  const close = () => setOpen(false)
-  useEpochAdvance(props.epoch, close)
+  // The rack owns the lifetime of the input. A runtime or an answer belongs to one opening only.
+  const paused = useRef<PlanInput | null>(null)
+  const [initial, setInitial] = useState<PlanInput | null>(null)
+  const close = (input: PlanInput | null) => {
+    paused.current = input
+    setInitial(null)
+  }
+  useEpochAdvance(props.epoch, () => close(null))
+  useEffect(() => {
+    paused.current = null
+  }, [props.account, props.epoch, props.draft, props.isNew, props.draft?.editBase?.current, props.stored?.revision])
+  const open = () => {
+    if (props.disabled || !isEpochCurrent(props.epoch)) return
+    props.onOpen()
+    setInitial(paused.current ?? { id: props.draft?.id ?? nextUniqueSlug('patch', props.taken), text: '' })
+    paused.current = null
+  }
   return html`
     <button type="button" className="pb-btn" ref=${trigger} aria-haspopup="dialog"
       data-testid="pb-plan-open" disabled=${props.disabled}
-      onClick=${() => { props.onOpen(); setOpen(true) }}>계획서로 연결</button>
-    ${open && html`<${PlanSheet} ...${props} close=${close} focusAfter=${() => trigger.current} />`}
+      onClick=${open}>계획서로 연결</button>
+    ${initial && html`<${PlanSheet} ...${props} initial=${initial} close=${close} focusAfter=${() => trigger.current} />`}
   `
 }
 
 interface SheetProps extends PlanActionProps {
-  readonly close: () => void
+  readonly initial: PlanInput
+  readonly close: (input: PlanInput | null) => void
   readonly focusAfter: () => HTMLElement | null
 }
 
@@ -69,12 +89,12 @@ function PlanSheet(props: SheetProps) {
   const panel = useRef<HTMLDivElement>(null)
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
   const fileInput = useRef<HTMLInputElement>(null)
-  const [id, setId] = useState(() => draft?.id ?? nextUniqueSlug('patch', props.taken))
+  const [id, setId] = useState(props.initial.id)
   const [origin] = useState(() => {
     const start = draft && patchWriteBase(draft, props.isNew)
     return { text: draft ? renderPatchToml(draft) : null, revision: start?.revision ?? null, creating: !draft || start?.creating }
   })
-  const [text, setText] = useState('')
+  const [text, setText] = useState(props.initial.text)
   const [choices, setChoices] = useState<Choices>({ status: 'loading' })
   const [reading, readAgain] = useState(0)
   const [runtimeId, choose] = useState('')
@@ -150,19 +170,20 @@ function PlanSheet(props: SheetProps) {
     })
   }
 
+  const pause = () => close(!stale && isEpochCurrent(epoch) && text.trim() ? { id, text } : null)
   const apply = () => {
     if (turn.step !== 'review' || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
     props.apply(turn.change.patch)
-    close()
+    close(null)
   }
 
   return html`
     <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="계획서로 연결"
-      onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
+      onCancel=${(event: SyntheticEvent) => { event.preventDefault(); pause() }}>
       <div className="pb-role-sheet pb-plan-sheet" ref=${panel} tabIndex=${-1}>
         <header>
           <h2 className="pb-sheet-title">계획서로 연결</h2>
-          <button className="pb-btn" type="button" onClick=${close}>닫기</button>
+          <button className="pb-btn" type="button" onClick=${pause}>닫기</button>
         </header>
         <div className="pb-plan-step" aria-label="진행 순서">
           <span aria-current=${!reviewing ? 'step' : undefined}>1 계획 입력</span> →

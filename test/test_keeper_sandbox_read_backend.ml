@@ -3368,8 +3368,8 @@ let test_run_command_scrubs_sensitive_env () =
       Alcotest.(check bool) "ANTHROPIC_API_KEY scrubbed" false
         (String_util.contains_substring env_dump "ANTHROPIC_API_KEY=")
 
-let with_turn_runtime_reader f =
-  with_fake_docker ~guest:true fake_docker_turn_runtime_script @@ fun () ->
+let with_turn_runtime_reader ?(script = fake_docker_turn_runtime_script) f =
+  with_fake_docker ~guest:true script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
@@ -3468,6 +3468,137 @@ let test_turn_refusal_without_capture ~restore () =
     (Result.is_error (read "binary-body"));
   Alcotest.(check bool) "a preview cannot satisfy an admitted Git exit" true
     (Result.is_error (search ()))
+
+(* Keep the name reserved but not yet running while more reads arrive.
+   A second run of that name fails. An unrelated Keeper can still run. *)
+let held_docker_start = {|#!/bin/sh
+set -eu
+base=$(dirname "$0")
+case "$1" in
+  info|image) echo '[]' ;;
+  inspect) [ -f "$base/up-$4" ] && echo true ;;
+  ps) exit 0 ;;
+  run)
+    if [ "$4" = "$(cat "$base/held")" ] && [ ! -f "$base/retry" ]; then
+      if ! mkdir "$base/reserved"; then
+        touch "$base/duplicate"
+        exit 1
+      fi
+      printf x > "$base/entered"
+      read -r answer < "$base/release"
+      [ "$answer" = ready ] || exit 1
+    fi
+    touch "$base/up-$4"
+    echo started ;;
+  exec)
+    for command do :; done
+    mkdir "$base/sent-$command"
+    if [ "$command" = first ]; then read -r wait < "$base/finish"; fi
+    printf '%s' "$command" ;;
+  *) exit 2 ;;
+esac
+|}
+
+let with_fifo path f =
+  Unix.mkfifo path 0o600;
+  let fd = Unix.openfile path [Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
+
+type first_start = Starts | Refused | Starter_cancelled
+
+let test_parallel_first_reads ~clock outcome () =
+  with_turn_runtime_reader ~script:held_docker_start
+  @@ fun ~base:_ ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let file = Filename.concat (Filename.dirname (fake_docker_log_path ())) in
+  let runtime factory =
+    match Keeper_sandbox_factory.resolve factory ~cwd:host_root with
+    | Runtime {runtime; _} -> runtime
+    | No_factory | Remote_ssh_profile -> Alcotest.fail "expected a Docker runtime"
+  in
+  let module Runtime = Keeper_turn_sandbox_runtime in
+  let first = runtime factory in
+  let container_name = Runtime.For_testing.keeper_docker_container_name first in
+  write_file (file "held") container_name;
+  let next_turn = Keeper_sandbox_factory.create ~config ~meta () in
+  Fun.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup next_turn)
+  @@ fun () ->
+  let second = runtime next_turn in
+  (* The FIFOs order the operations. A timeout only bounds a deadlock. *)
+  let timeout_sec = 30. in
+  let read factory command =
+    Keeper_sandbox_read_backend.run_command ~turn_sandbox_factory:factory
+      ~config ~meta ~command_argv:["cat"; command] ~max_bytes:(String.length command)
+      ~timeout_sec ()
+  in
+  let received command = function
+    | Ok data -> Alcotest.(check string) "own command returned" command data
+    | Error detail -> Alcotest.fail detail
+  in
+  with_fifo (file "entered") @@ fun entered ->
+  with_fifo (file "release") @@ fun release ->
+  with_fifo (file "finish") @@ fun finish ->
+  let signal fd answer =
+    let line = answer ^ "\n" in
+    let size = String.length line in
+    if Unix.write_substring fd line 0 size <> size then Alcotest.fail "incomplete signal"
+  in
+  Eio.Time.with_timeout_exn clock timeout_sec @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let context, report = Eio.Promise.create () in
+  let leader = Eio.Fiber.fork_promise ~sw (fun () ->
+    Eio.Cancel.sub (fun cancel ->
+      Eio.Promise.resolve report cancel;
+      read factory "first")) in
+  Eio_unix.await_readable entered;
+  let send factory command =
+    command, Eio.Fiber.fork_promise ~sw (fun () -> read factory command)
+  in
+  let waiting =
+    [send factory "one"; send factory "two"; send factory "three";
+     send next_turn "four"; send next_turn "five"]
+  in
+  Eio.Fiber.first
+    (fun () -> ignore (read factory "withdrawn"); Alcotest.fail "read bypassed startup")
+    (fun () -> ());
+  let other = make_meta ~name:"other-reader" ~sandbox:Keeper_types_profile_sandbox.Docker in
+  let independent = Runtime.create ~config ~meta:other ~image:(Runtime.image first) () in
+  ensure_dir (Runtime.host_root independent);
+  (match Runtime.exec_argv ~validate_cached_container:true independent
+           ~cwd:(Runtime.host_root independent) ~command_argv:["cat"; "other"] with
+   | Ok _ -> ()
+   | Error detail -> Alcotest.fail detail);
+  (match outcome with
+   | Starts -> signal release "ready"
+   | Refused -> signal release "fail"
+   | Starter_cancelled ->
+     write_file (file "retry") "";
+     Eio.Cancel.cancel (Eio.Promise.await context) Exit);
+  let checked = List.map (fun (name, job) -> name, Eio.Promise.await_exn job) waiting in
+  signal finish "finish";
+  let leader_result = Eio.Promise.await leader in
+  Alcotest.(check bool) "no conflicting run" false (Sys.file_exists (file "duplicate"));
+  Alcotest.(check bool) "cancelled waiter sent no command" false
+    (Sys.file_exists (file "sent-withdrawn"));
+  match outcome, leader_result with
+  | Refused, Ok (Error detail) ->
+    List.iter (fun (name, answer) ->
+      Alcotest.(check (result string string)) "shared start failure" (Error detail) answer;
+      Alcotest.(check bool) "command not submitted" false
+        (Sys.file_exists (file ("sent-" ^ name)))) checked;
+    write_file (file "retry") "";
+    received "retry" (read factory "retry")
+  | Starts, Ok result ->
+    received "first" result;
+    List.iter (fun (name, result) -> received name result) checked;
+    List.iter (fun handle ->
+      Alcotest.(check bool) "each turn acquired the running container" true
+        (Runtime.For_testing.get_state handle = Runtime.Running {container_name}))
+      [first; second]
+  | Starter_cancelled, Error (Eio.Cancel.Cancelled _) ->
+    List.iter (fun (name, result) -> received name result) checked
+  | _, Error exn -> raise exn
+  | Refused, Ok (Ok _) | Starter_cancelled, Ok _ ->
+    Alcotest.fail "the first request should not have succeeded"
 
 let test_turn_runtime_reuses_single_container () =
   with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir ~factory ->
@@ -4702,6 +4833,12 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_run_command_projects_keeper_secret_dir;
           Alcotest.test_case "turn runtime reuses single container" `Quick
             test_turn_runtime_reuses_single_container;
+          Alcotest.test_case "parallel cold reads share one Docker start, not the commands"
+            `Quick (test_parallel_first_reads ~clock Starts);
+          Alcotest.test_case "a failed Docker start reaches all readers and permits a later start"
+            `Quick (test_parallel_first_reads ~clock Refused);
+          Alcotest.test_case "cancelling the Docker starter leaves waiting reads runnable"
+            `Quick (test_parallel_first_reads ~clock Starter_cancelled);
           Alcotest.test_case
             "typed target leaves image preflight to runtime creation"
             `Quick test_typed_guest_target_leaves_image_preflight_to_runtime_creation;

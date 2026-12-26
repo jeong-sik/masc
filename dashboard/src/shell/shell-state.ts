@@ -360,6 +360,13 @@ export function closeCommandPalette(): void {
   commandPaletteOpen.value = false
 }
 
+export function unmountCommandPalette(): void {
+  batch(() => {
+    commandPaletteOpen.value = false
+    commandPaletteMounted.value = false
+  })
+}
+
 export function toggleCommandPalette(): void {
   if (commandPaletteOpen.peek()) {
     closeCommandPalette()
@@ -378,6 +385,13 @@ export function openShortcutHelp(): void {
 
 export function closeShortcutHelp(): void {
   shortcutHelpOpen.value = false
+}
+
+export function unmountShortcutHelp(): void {
+  batch(() => {
+    shortcutHelpOpen.value = false
+    shortcutHelpMounted.value = false
+  })
 }
 
 export function toggleShortcutHelp(): void {
@@ -1729,10 +1743,16 @@ export async function submitFastToolApproval(
 export type ShellToastTone = 'success' | 'warning' | 'error' | 'info'
 export type ShellToastPauseReason = 'hover' | 'focus'
 
+interface ShellToastAction {
+  readonly label: string
+  readonly run: () => void
+}
+
 export interface ShellToast {
   readonly id: number
   readonly message: string
   readonly tone: ShellToastTone
+  readonly action?: ShellToastAction
 }
 
 interface ShellToastTimer {
@@ -1802,9 +1822,10 @@ export function pushShellToast(
   message: string,
   tone: ShellToastTone = 'info',
   durationMs = 4000,
+  action?: ShellToastAction,
 ): number {
   const id = ++toastSeq
-  const combined = [...toastsSignal.peek(), { id, message, tone }]
+  const combined = [...toastsSignal.peek(), { id, message, tone, action }]
   const evictedCount = Math.max(0, combined.length - MAX_TOASTS)
   for (let i = 0; i < evictedCount; i += 1) {
     clearShellToastTimer(combined[i]!.id)

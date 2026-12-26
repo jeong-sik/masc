@@ -169,17 +169,23 @@ it('plays the TAB entry on its chosen string, loops the duplicated bar and saves
   const tool = (id: string) => host.querySelector<HTMLButtonElement>('[data-tool=' + id + ']')!
   const key = (key: string) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   field('scoreView').click()
+  // Both notes and the rest must fit in the first bar at this resolution.
+  tool('palette').querySelector<HTMLButtonElement>('[aria-label="16분음표"]')!.click()
   key('ArrowDown')
   key('5')
   key('Enter')
+  expect(field('tick').valueAsNumber).toBe(0.25)
   key('r')
+  expect(field('tick').valueAsNumber).toBe(0.5)
   key('7')
   key('Enter')
+  expect(field('tick').valueAsNumber).toBe(0.75)
   field('profile').value = 'score'
   field('profile').dispatchEvent(new Event('change'))
   tool('duplicate').click()
   tool('loop').click()
   await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => n.pitch)).toEqual([64, 66, 64, 66]))
+  expect(files.at(-1)?.ticks).toBe(3840)
   expect(asked.find(order => order.how === 'play')).toMatchObject({
     tick: 1920, wish: { repeat: { startTick: 1920, endTick: 3840 } },
   })

@@ -143,19 +143,21 @@ let test_memory_commit_survives_metadata_mirror_failure () =
 
 (* masc_run_list: the rows the model reads and the limit it may pass. *)
 
-let list_limit_declaration () =
+let run_schema name =
   match
     List.find_opt
-      (fun (s : Masc_domain.tool_schema) -> String.equal s.name "masc_run_list")
+      (fun (s : Masc_domain.tool_schema) -> String.equal s.name name)
       Masc.Tool_run.schemas
   with
-  | None -> fail "masc_run_list is not published"
-  | Some schema ->
-    let open Yojson.Safe.Util in
-    let limit = schema.input_schema |> member "properties" |> member "limit" in
-    ( limit |> member "minimum" |> to_int
-    , limit |> member "default" |> to_int
-    , limit |> member "maximum" |> to_int )
+  | None -> fail (name ^ " is not published")
+  | Some schema -> schema.input_schema
+
+let list_limit_declaration () =
+  let open Yojson.Safe.Util in
+  let limit = run_schema "masc_run_list" |> member "properties" |> member "limit" in
+  ( limit |> member "minimum" |> to_int
+  , limit |> member "default" |> to_int
+  , limit |> member "maximum" |> to_int )
 
 let write_runs config count =
   for i = 1 to count do
@@ -256,7 +258,13 @@ let test_revisions memory () =
   let task = "task-revisions" in
   let fields = ["task_id", `String task] in
   let invoke name args = call config name (fields @ args) in
-  let get number = require_success (invoke "masc_run_get" ["revision", `Int number]) in
+  let get number =
+    let name = "masc_run_get" in
+    let args = `Assoc (("revision", `Int number) :: fields) in
+    match Masc.Tool_input_validation.validate ~schema:(run_schema name) ~name ~args () with
+    | Ok (`Assoc validated) -> require_success (call config name validated)
+    | Ok _ -> fail "the schema lost the request body"
+    | Error rejection -> fail rejection.Masc.Tool_input_validation.message in
   let plan text () =
     let saved = require_success (invoke "masc_run_plan" ["plan", `String text]) in
     saved |> member "revision" |> to_int, text in

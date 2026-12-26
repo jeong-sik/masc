@@ -124,7 +124,7 @@ MASC가 소유하는 영속 도메인 기억 계층이다. 각 Keeper의 단일 
 Goal 달성 기여도와 평가 결과에 따라 원장(`.masc/candle-ledger.jsonl`)에 기록되는 보상 단위다. `candle.toml`로 명시적 지급 정책을 선언할 때만 활성화한다.
 
 ### Schedule (예약)
-명시적 시각·주기 표현식에 따라 Keeper를 깨우거나 Patchbay 이벤트를 발행하는 예약 작업이다(`.masc/schedules.json`, `.masc/schedule_notes.jsonl`). 바쁜 Keeper에 도착한 예약은 대기열에 적재되며 임의로 건너뛰지 않는다.
+명시적 시각·주기 표현식에 따라 Keeper를 깨우거나 Patchbay 이벤트를 발행하는 예약 작업이다(`.masc/schedules.json`, 끝난 예약은 `.masc/schedules-finished.json`, 메모는 `.masc/schedule_notes.jsonl`). 바쁜 Keeper에 도착한 예약은 대기열에 적재되며 임의로 건너뛰지 않는다.
 
 ### Quota / Rest (한도 · 휴식 중)
 모델 계정이 제공자의 속도 제한(429)이나 사용 한도에 도달했을 때 기록하는 상태다. 한도에 걸린 계정은 제공자가 안내한 복귀 시각(또는 기본 대기 시간)까지 **휴식 중(resting)**으로 표시되며, 같은 순서의 다음 가용 계정이 자동으로 이어서 응답한다.

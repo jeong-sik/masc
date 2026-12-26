@@ -177,7 +177,8 @@ run_gate() {
 
   for schedules_path in \
     "$runtime_root/schedules.json" \
-    "$runtime_root/schedules.json.last-good"; do
+    "$runtime_root/schedules.json.last-good" \
+    "$runtime_root/schedules-finished.json"; do
     if [[ ! -e "$schedules_path" && ! -L "$schedules_path" ]]; then
       continue
     fi

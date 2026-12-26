@@ -1,5 +1,5 @@
 // The foundation as CSS custom properties. `title.size` is var(--title-size).
-import { type Colour, fine, toHex } from './colour.ts'
+import { type Colour, fine, fitted, toHex } from './colour.ts'
 import type { Span, Value } from './expression.ts'
 import { dashed, type Foundation } from './foundation.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
@@ -8,8 +8,9 @@ export const plain = (n: number): string => String(fine(n))
 
 export const cssName = (name: string): string => `--${dashed(name)}`
 
-export function cssColour({ l, c, h, a }: Colour): string {
-  const body = `${plain(l)} ${plain(c)} ${plain(h)}`
+/** A colour that sRGB has no room for is written as the one that fits. A browser would cut off each channel by itself and show another lightness. */
+export function cssColour(colour: Colour): string {
+  const { l, c, h, a } = fitted(colour), body = `${plain(l)} ${plain(c)} ${plain(h)}`
   return `oklch(${body}${a < 1 ? ` / ${plain(a)}` : ''})`
 }
 

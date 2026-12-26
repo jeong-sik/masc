@@ -47,20 +47,19 @@ export function fromRgb(rgb: Rgb, a = 1): Colour {
 const GAMUT_SLACK = 1e-4
 const inGamut = (rgb: readonly number[]) => rgb.every(v => v >= -GAMUT_SLACK && v <= 1 + GAMUT_SLACK)
 
-/** The colour as sRGB. Chroma gives way until the colour fits; lightness and hue stay. */
-export function toRgb(colour: Colour): Rgb {
-  const angle = (colour.h * Math.PI) / 180
-  const at = (c: number) => toLinearRgb(colour.l, c * Math.cos(angle), c * Math.sin(angle))
+const linearOf = ({ l, h }: Colour, c: number) => { const angle = (h * Math.PI) / 180; return toLinearRgb(l, c * Math.cos(angle), c * Math.sin(angle)) }
+
+/** The colour with as much of its chroma as sRGB has room for. Lightness and hue stay. */
+export function fitted(colour: Colour): Colour {
+  if (inGamut(linearOf(colour, colour.c))) return colour
   let low = 0, high = colour.c
-  if (!inGamut(at(high))) {
-    const STEPS = 24
-    for (let i = 0; i < STEPS; i++) {
-      const middle = (low + high) / 2
-      if (inGamut(at(middle))) low = middle
-      else high = middle
-    }
-  } else low = high
-  const [r, g, b] = at(low)
+  const STEPS = 24
+  for (let i = 0; i < STEPS; i++) { const middle = (low + high) / 2; if (inGamut(linearOf(colour, middle))) low = middle; else high = middle }
+  return { ...colour, c: low }
+}
+
+export function toRgb(colour: Colour): Rgb {
+  const [r, g, b] = linearOf(colour, fitted(colour).c)
   return [toGamma(clamp(r, 0, 1)), toGamma(clamp(g, 0, 1)), toGamma(clamp(b, 0, 1))]
 }
 

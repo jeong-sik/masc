@@ -30,8 +30,8 @@ let id_or_fail label = function
   | Ok v -> v
   | Error err -> Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
 
-(* [keeper_list_row_json] resolves the default runtime id per row, which fails
-   closed when no runtime catalog is loaded. *)
+(* A row shows the runtime its Keeper runs on, so the rows need a loaded
+   catalog. *)
 let test_runtime_toml =
   {|
 [runtime]

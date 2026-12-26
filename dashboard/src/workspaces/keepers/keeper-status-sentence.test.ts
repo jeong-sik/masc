@@ -74,6 +74,15 @@ describe('the Keeper status sentence', () => {
     expect(read({ declaration: { requirements: ['declaration_invalid', ...checks] } }, { restartButton: 'boot' }).next).not.toBe(start)
   })
 
+  it('points at the model settings while the server has none, and never at a start button', () => {
+    const runtime_path_rest = { status: 'not_loaded' as const, runtime_id: null, release_at: null, release_basis: null }
+    const running = read({ runtime_path_rest })
+    expect(running.tone).toBe('bad')
+    expect(running.next).not.toBeNull()
+    expect(read({ phase: 'stopped', runtime_path_rest }, { restartButton: 'boot' })).toEqual(running)
+    expect(read({ paused: true, runtime_path_rest }, { restartButton: 'resume' })).toEqual(running)
+  })
+
   it('says it does not know when a reading is missing or outside the words the server writes', () => {
     expect(read({ phase: 'idle' })).toEqual({ tone: 'unknown', says: '지금 상태를 읽지 못했습니다.', next: null })
     expect(read({ health: 'degraded' }).tone).toBe('unknown')

@@ -210,7 +210,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
                kind = Popup_slash_arg { spec; arg = k.name; full_text };
                trigger = full_text;
                label = k.company;
-               detail = Some k.runtime_id;
+               detail = Wire_keepers_roster.keeper_runtime_id k;
              })
   | Slash.Cmd_exec ->
       let q = String.trim arg_raw in
@@ -373,7 +373,7 @@ let resolve (m : Model.t) : t =
                     kind = Popup_mention k;
                     trigger = "@" ^ k.name;
                     label = k.company;
-                    detail = Some k.runtime_id;
+                    detail = Wire_keepers_roster.keeper_runtime_id k;
                   })
                 keepers
             in

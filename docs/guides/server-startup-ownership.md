@@ -91,8 +91,10 @@ the workspace.
 
 A server that refuses the accounts or the orders of `runtime.toml` still takes the
 workspace and its port. It comes up without Keepers and logs why, and `/health` says
-`setup_required` in `startup.model_runtime` to a signed-in caller. The owner can sign
-in and change the settings. The first save the server accepts starts the Keepers at
+`setup_required` in `startup.model_runtime` to a signed-in caller. The Keeper list on
+the dashboard and in the terminal still shows every Keeper, and says that the server has
+no model settings it can use. The owner can sign in and change the settings. The first
+save the server accepts starts the Keepers at
 once: a change on the Models screen or with `masc models connect`, a connected account,
 or the whole file from the dashboard. When the file was corrected in an editor, have the
 Models screen read it (`r` in the terminal), run `masc setup` once, or restart the

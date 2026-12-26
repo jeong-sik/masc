@@ -18,8 +18,7 @@ let with_temp_dir prefix f =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
-(* keeper_list_row_json resolves the default runtime id per row, which fails
-   closed when no runtime is loaded. Minimal catalog, loaded
+(* A row shows the runtime its Keeper runs on. Minimal catalog, loaded
    once for the executable. *)
 let test_runtime_toml =
   {|

@@ -102,7 +102,7 @@ let mk_keeper ~name ~company ~health ?(turns = 120) ?(ctx = 0.42) () :
        | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
        | _ -> true);
     activation_mode = Wire_keepers_roster.Activation_autonomous;
-    runtime_id = "sonnet-med-glm";
+    runtime = Wire_keepers_roster.Runs_on "sonnet-med-glm";
     model_id = Some "claude-sonnet-4";
     current_task_id = Some "task-3898";
     context = obs (measured_context ctx);
@@ -1921,7 +1921,7 @@ let test_p1_pulse_collapsed_company_highlight_and_scroll () =
       paused = false;
       keepalive_running = true;
       activation_mode = Wire_keepers_roster.Activation_autonomous;
-      runtime_id = "rt-1";
+      runtime = Wire_keepers_roster.Runs_on "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
       context = Observed.known ~observed_at:Clock.Mono.zero (measured_context 0.30);

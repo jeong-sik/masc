@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<398849780a6b081c19010fff4258e574>>
+ * @generated SignedSource<<6f6764f3b6a5aed8b973f88a3f4c23e1>>
  * @relayHash 846d23569488e1468a3b5d4fbfaa95a1
  * @lightSyntaxTransform
  */
@@ -13,7 +13,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
 export type KeeperContextProvenance = "ESTIMATED" | "MEASURED" | "UNAVAILABLE" | "%future added value";
-export type KeeperPathRestStatus = "RESTING" | "SERVING" | "%future added value";
+export type KeeperPathRestStatus = "NOT_LOADED" | "RESTING" | "SERVING" | "UNASSIGNED" | "%future added value";
 export type PulseDataKeepersQuery$variables = {
   fresh?: boolean | null | undefined;
 };
@@ -75,12 +75,12 @@ export type PulseDataKeepersQuery$data = {
         } | null | undefined;
         readonly runtimeBlockerSignature: string | null | undefined;
         readonly runtimeBlockerSummary: string | null | undefined;
-        readonly runtimeId: string;
+        readonly runtimeId: string | null | undefined;
         readonly runtimeLaneObservationJson: string | null | undefined;
         readonly runtimePathRest: {
           readonly releaseAt: number | null | undefined;
           readonly releaseBasis: string | null | undefined;
-          readonly runtimeId: string;
+          readonly runtimeId: string | null | undefined;
           readonly status: KeeperPathRestStatus;
         };
         readonly status: string;

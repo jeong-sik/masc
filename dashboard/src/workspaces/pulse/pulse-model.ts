@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { keeperOperatorAction, NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -397,6 +397,24 @@ export function buildAttentionQueue(params: {
       cause: null,
       route: ROUTE.workInbox,
       raw: ask,
+    })
+  }
+
+  // One row for all of them: what they wait for is the server's, not a Keeper's.
+  const notLoaded = keepers.find((k) => k.runtime_path_rest?.status === 'not_loaded')
+  if (notLoaded) {
+    items.push({
+      id: 'model-settings',
+      kind: 'keeper_failure',
+      severity: 'critical',
+      keeper: null,
+      title: '쓸 수 있는 모델 설정 없음',
+      detail: `${NO_MODEL_SETTINGS} ${NO_MODEL_SETTINGS_STEP}`,
+      sinceSec: null,
+      expiresAtSec: null,
+      cause: null,
+      route: ROUTE.models,
+      raw: notLoaded.runtime_path_rest,
     })
   }
 

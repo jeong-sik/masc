@@ -6,7 +6,7 @@ import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'
-import type { KeeperAttention } from '../../api/keeper-diagnostics'
+import type { KeeperAttention, KeeperPathRestStatus } from '../../api/keeper-diagnostics'
 
 export interface PulseTurnSlot {
   readonly starts_at: number
@@ -21,7 +21,7 @@ export interface PulseTurnSlot {
 }
 
 export interface PulseKeeperPathRest {
-  readonly status: 'serving' | 'resting'
+  readonly status: KeeperPathRestStatus
   readonly runtime_id: string | null
   readonly release_at: string | null
   readonly release_basis: string | null

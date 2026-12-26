@@ -122,9 +122,11 @@ type walk =
             the spare candidates its walk may call. *)
   }
 
-type walk_refusal = Keeper_walk_order.assignment_refusal
-(** The driver would not dispatch the assignment at all: no lane or runtime
-    of that id, or no capability catalog entry for it. *)
+(** Why the driver would dispatch nothing: the Keeper has no route, or no order
+    has the name of its assignment and no runtime the id. *)
+type walk_refusal =
+  | Route_missing of Keeper_meta_contract.missing_runtime_route
+  | Assignment_refused of Keeper_walk_order.assignment_refusal
 
 val walk_refusal_to_string : walk_refusal -> string
 

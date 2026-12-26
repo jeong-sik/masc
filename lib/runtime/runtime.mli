@@ -78,8 +78,8 @@ val await_config_text_change : after:int -> int
 
 val get_default_route_and_runtimes : unit -> string option * t option * t list
 (** The configured default route, its entry runtime and the runtime list from
-    one read of the loaded state. [None] means no default is initialized, or
-    the process is in multi-account mode where default fallback is disabled. *)
+    one read of the loaded state. A loaded configuration always has a default,
+    so [None] means that none is loaded. *)
 
 val get_runtime_ids : unit -> string list
 

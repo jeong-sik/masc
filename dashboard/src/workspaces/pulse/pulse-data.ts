@@ -48,7 +48,7 @@ import type {
   PulseDataWorldMemoryQuery$data,
 } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
 import { fetchPulseCandleDigest } from '../../api/candle-relay'
-import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
+import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest, type KeeperPathRestStatus } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import {
@@ -302,13 +302,17 @@ function mapPulseAttention(
 }
 
 function mapPulsePathRestStatus(
-  status: 'SERVING' | 'RESTING' | '%future added value',
-): Result<'serving' | 'resting', ApiError> {
+  status: 'SERVING' | 'RESTING' | 'UNASSIGNED' | 'NOT_LOADED' | '%future added value',
+): Result<KeeperPathRestStatus, ApiError> {
   switch (status) {
     case 'SERVING':
       return ok('serving')
     case 'RESTING':
       return ok('resting')
+    case 'UNASSIGNED':
+      return ok('unassigned')
+    case 'NOT_LOADED':
+      return ok('not_loaded')
     default: {
       const unknownStatus: '%future added value' = status
       return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))

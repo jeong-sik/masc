@@ -9,7 +9,7 @@
  * word outside that set reads as unknown, never as fine.
  */
 
-import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction, NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperRosterItem } from './types'
 import { resolveCopy } from '../../lib/copy'
@@ -221,6 +221,8 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
     return sentence('bad', 'Keeper 설정 파일을 읽지 못해서 일을 할 수 없습니다.', 'Keeper 설정 파일을 고쳐 주세요.')
   }
   if (keeper.declaration) return notStarted(keeper.declaration, reading.restartButton)
+  // Until the server loads a runtime, no Keeper runs and no button starts one.
+  if (keeper.runtime_path_rest?.status === 'not_loaded') return sentence('bad', NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP)
   const phase = oneOf(KEEPER_PHASES, keeper.phase)
   if (phase === null) return sentence('unknown', STATE_UNREAD_SAYS)
   switch (phase) {

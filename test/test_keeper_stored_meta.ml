@@ -28,9 +28,8 @@ module Board_address = Masc.Keeper_board_address
 module List_row = Masc.Keeper_tool_surface_ops
 module Usage = Masc.Keeper_usage_resolution
 
-(* A Keeper list row resolves the default runtime id, which fails closed when
-   no runtime is loaded. Minimal catalog, loaded once for the
-   executable. *)
+(* A Keeper list row shows the runtime its Keeper runs on. Minimal catalog,
+   loaded once for the executable. *)
 let runtime_toml =
   {|
 [runtime]

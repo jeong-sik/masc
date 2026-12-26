@@ -58,10 +58,12 @@ type attention =
 type path_rest_status =
   | Path_serving
   | Path_resting
+  | Path_unassigned
+  | Path_not_loaded
 
 type path_rest =
   { pr_status : path_rest_status
-  ; pr_runtime_id : string
+  ; pr_runtime_id : string option
   ; pr_release_at : float option
   ; pr_release_basis : string option
   }
@@ -164,7 +166,7 @@ type roster_ready_row =
   ; rr_recent_turns : recent_turns option
   ; rr_keepalive_running : bool
   ; rr_activation_mode : string
-  ; rr_runtime_id : string
+  ; rr_runtime_id : string option
   ; rr_created_at : string
   ; rr_updated_at : string
   ; rr_context : context_observation
@@ -448,16 +450,25 @@ let finite (value : Finite_float.t) = (value :> float)
 let path_rest_of_reading = function
   | Keeper_roster_row.Path_serving { runtime_id } ->
       { pr_status = Path_serving
-      ; pr_runtime_id = runtime_id
+      ; pr_runtime_id = Some runtime_id
       ; pr_release_at = None
       ; pr_release_basis = None
       }
   | Keeper_roster_row.Path_resting { runtime_id; release_at; release_basis } ->
       { pr_status = Path_resting
-      ; pr_runtime_id = runtime_id
+      ; pr_runtime_id = Some runtime_id
       ; pr_release_at = Option.map finite release_at
       ; pr_release_basis =
           Some (Keeper_walk_rest.release_basis_to_wire release_basis)
+      }
+  | Keeper_roster_row.Path_missing missing ->
+      { pr_status =
+          (match missing with
+           | Keeper_meta_contract.Runtime_unassigned -> Path_unassigned
+           | Keeper_meta_contract.Runtime_not_loaded -> Path_not_loaded)
+      ; pr_runtime_id = None
+      ; pr_release_at = None
+      ; pr_release_basis = None
       }
 
 let recent_turns_of_pulse (pulse : Keeper_roster_row.turn_pulse) =
@@ -1099,6 +1110,8 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
       ~values:
         [ Schema.enum_value "SERVING" ~value:Path_serving
         ; Schema.enum_value "RESTING" ~value:Path_resting
+        ; Schema.enum_value "UNASSIGNED" ~value:Path_unassigned
+        ; Schema.enum_value "NOT_LOADED" ~value:Path_not_loaded
         ]
   in
   let path_rest_typ =
@@ -1109,7 +1122,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (p : path_rest) -> p.pr_status)
         ; Schema.field "runtimeId"
-            ~typ:(Schema.non_null Schema.string)
+            ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (p : path_rest) -> p.pr_runtime_id)
         ; Schema.field "releaseAt"
@@ -1540,7 +1553,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) -> r.rr_activation_mode)
         ; Schema.field "runtimeId"
-            ~typ:(Schema.non_null Schema.string)
+            ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) -> r.rr_runtime_id)
         ; Schema.field "createdAt"

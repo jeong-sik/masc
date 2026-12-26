@@ -429,7 +429,7 @@ let mismatches workspace step =
 
 (* {2 The workspace} *)
 
-(* A Keeper row resolves its runtime, which fails when no catalog is loaded. *)
+(* A Keeper row shows the runtime its Keeper runs on, so it needs a loaded catalog. *)
 let runtime_toml =
   {|
 [runtime]

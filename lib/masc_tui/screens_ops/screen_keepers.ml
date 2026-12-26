@@ -1141,6 +1141,43 @@ let rowless_keepers (model : Model.t) =
   List.map (fun u -> Unreadable_line u) model.fleet.unreadable_keepers
   @ List.map (fun d -> Declared_line d) model.fleet.declared_keepers
 
+(* While the server has loaded no runtime no Keeper answers, so one line under
+   the table says it for all of them. *)
+let split_unloaded_line ~(model : Model.t) (rect : Rect.t) =
+  let is_unloaded (k : Wire_keepers_roster.keeper_summary) =
+    match k.runtime with
+    | Wire_keepers_roster.Runtime_not_loaded -> true
+    | Wire_keepers_roster.Runs_on _ | Wire_keepers_roster.Runtime_unassigned -> false
+  in
+  if List.exists is_unloaded (Fleet_state.keepers_list model.fleet) then
+    Rect.split_v rect ~top_h:(rect.h - 1)
+  else (rect, Rect.empty)
+
+let draw_unloaded_line grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(model : Model.t) =
+  let content = Card.pad_inner ~pad_x:(Ops_common.pad_x_for ~model rect) rect in
+  if not (Rect.is_empty content) then
+    let whole =
+      Ops_common.say model
+        ~ko:
+          "서버에 사용할 수 있는 모델 설정이 없어 Keeper가 응답하지 않습니다. 모델 화면에서 확인하세요."
+        ~en:
+          "The server has no model settings it can use, so no Keeper answers. Check the Models screen."
+    in
+    let line =
+      if Grapheme.display_width whole <= content.w then whole
+      else
+        Ops_common.say model ~ko:"모델 설정 없음 · 모델 화면 확인"
+          ~en:"No model settings · see Models"
+    in
+    ignore
+      (Ops_common.put_line ~clip:content grid ~x:content.x ~y:content.y
+         ~max_w:content.w
+         ~style:
+           (Typography.status ~bg:(Color.of_rgb theme.surface_1) theme
+              Theme.Status_critical)
+         line)
+
 let split_rowless_area ~(model : Model.t) (rect : Rect.t) =
   let n = List.length (rowless_keepers model) in
   let h = Int.min (Int.min n rowless_lines_max) (rect.h / 3) in
@@ -1392,6 +1429,7 @@ let render_with_history_rows
           let left_inner =
             Card.draw ~cache grid ~rect:left_rect ~theme roster_spec
           in
+          let left_inner, unloaded_rect = split_unloaded_line ~model left_inner in
           let rail_rect, rowless_rect =
             split_rowless_area ~model left_inner
           in
@@ -1401,6 +1439,7 @@ let render_with_history_rows
               ~precomputed_selected_name:selected_keeper_name_opt grid
               ~rect:rail_rect ~theme ~model;
           draw_rowless_keepers grid ~rect:rowless_rect ~theme ~model;
+          draw_unloaded_line grid ~rect:unloaded_rect ~theme ~model;
           (match selected_keeper_name_opt with
           | Some name ->
               Keeper_dive.render_tabs_body ?history_rows ~embedded:true ~name
@@ -1500,10 +1539,12 @@ let render_with_history_rows
         }
       in
       let inner = Card.draw ~cache grid ~rect ~theme roster_spec in
+      let inner, unloaded_rect = split_unloaded_line ~model inner in
       let roster_rect, rowless_rect = split_rowless_area ~model inner in
       if not (Rect.is_empty roster_rect) then
         render_full_width_roster grid ~rect:roster_rect ~theme ~model;
-      draw_rowless_keepers grid ~rect:rowless_rect ~theme ~model
+      draw_rowless_keepers grid ~rect:rowless_rect ~theme ~model;
+      draw_unloaded_line grid ~rect:unloaded_rect ~theme ~model
 
 (* The same screens without kept chat history rows: every call lays the
    history out again. *)

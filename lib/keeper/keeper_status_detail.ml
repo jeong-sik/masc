@@ -438,8 +438,15 @@ let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(ag
         }
         = options
       in
+      let route = runtime_route ~keeper_name:m.name in
       let context_budget =
-        let route = runtime_id_of_meta m in
+        match route with
+        | Error missing ->
+            `Assoc
+              [ ("runtime_id", `Null)
+              ; ("capacity_error", `String (missing_runtime_route_to_string missing))
+              ]
+        | Ok route ->
         match
           Keeper_context_runtime.context_budget_for_keeper_route
             ~keeper_name:m.name
@@ -753,7 +760,7 @@ let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(ag
          let runtime_blocker_fields = runtime_blocker_fields_json_of_surface runtime_blocker in
          let model_observability =
            Keeper_status_detail_observability.model_observability_json
-             ~current_runtime_id:(runtime_id_of_meta m)
+             ~current_runtime_id:(Result.to_option route)
              ~runtime_blocker_class:
                (Option.map
                   (fun (blocker : runtime_blocker_surface) -> blocker.blocker_class)

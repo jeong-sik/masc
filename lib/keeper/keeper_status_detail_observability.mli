@@ -16,7 +16,7 @@ val latest_runtime_sample :
     heartbeats. The store keeps only the fields used in the status response. *)
 
 val model_observability_json :
-  current_runtime_id:string ->
+  current_runtime_id:string option ->
   runtime_blocker_class:Keeper_status_bridge.runtime_blocker_class option ->
   runtime_trust:Yojson.Safe.t ->
   (runtime_sample option, Dated_jsonl.read_error) result ->

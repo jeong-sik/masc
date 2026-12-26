@@ -3901,7 +3901,7 @@ enum KeeperOwnershipKind {
 
 type KeeperPathRest {
   status: KeeperPathRestStatus!
-  runtimeId: String!
+  runtimeId: String
   releaseAt: Float
   releaseBasis: String
 }
@@ -3909,6 +3909,8 @@ type KeeperPathRest {
 enum KeeperPathRestStatus {
   SERVING
   RESTING
+  UNASSIGNED
+  NOT_LOADED
 }
 
 type KeeperPersonalMemoryAbsent {
@@ -4096,7 +4098,7 @@ type KeeperRosterReady {
   recentTurns: KeeperRecentTurns
   keepaliveRunning: Boolean!
   activationMode: String!
-  runtimeId: String!
+  runtimeId: String
   createdAt: String!
   updatedAt: String!
   context: KeeperContextObservation!

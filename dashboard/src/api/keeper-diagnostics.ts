@@ -6,8 +6,12 @@ import { observedAbsent, observedValue, type Observed } from '../core/resource-c
 import { isRecord } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 
+/** `unassigned`: the Keeper has no runtime of its own. `not_loaded`: the
+ *  server has loaded no runtime for any Keeper. */
+export type KeeperPathRestStatus = 'serving' | 'resting' | 'unassigned' | 'not_loaded'
+
 export interface SharedKeeperPathRest {
-  readonly status: 'serving' | 'resting'
+  readonly status: KeeperPathRestStatus
   readonly runtime_id: string | null
   readonly release_at: string | null
   readonly release_basis: string | null
@@ -38,7 +42,7 @@ function formatUnixOrIso(v: unknown): string | null {
 export function decodeKeeperPathRest(raw: unknown): SharedKeeperPathRest | null {
   if (!isRecord(raw)) return null
   const st = asNonEmptyString(raw.status)?.toLowerCase()
-  if (st !== 'serving' && st !== 'resting') return null
+  if (st !== 'serving' && st !== 'resting' && st !== 'unassigned' && st !== 'not_loaded') return null
   return {
     status: st,
     runtime_id: asNonEmptyString(raw.runtime_id),
@@ -164,6 +168,10 @@ export type KeeperAttention =
   | { readonly state: 'clear' }
   | { readonly state: 'retrying' }
   | { readonly state: 'blocked'; readonly summary: string }
+
+/** What a Keeper surface says while its rows read `not_loaded`. */
+export const NO_MODEL_SETTINGS = '서버에 사용할 수 있는 모델 설정이 없어 Keeper가 응답하지 않습니다.'
+export const NO_MODEL_SETTINGS_STEP = '모델 화면에서 확인하세요.'
 
 export const EFFECT_REVIEW = 'effect_review_required'
 export const EFFECT_REVIEW_STEP = '다시 요청하기 전에 대상에 결과가 반영됐는지 확인해 주세요.'

@@ -1932,6 +1932,36 @@ let test_status_resolves_declared_lane_context_budget () =
       Alcotest.(check bool) "all candidate windows were resolved" true
         (json_field "unresolved_candidates" limit = Some (`List [])))
 
+(* The server stays up when it cannot use runtime.toml. The status then says
+   why nothing runs. *)
+let test_status_answers_without_a_loaded_runtime () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let runtime_snapshot = Runtime_config_commit.For_testing.snapshot () in
+  let startup = Runtime_startup_state.get () in
+  let reason = Runtime_startup_state.Config_invalid { detail = "no such model" } in
+  let name = "no-runtime-loaded" in
+  write_keeper_agent ~keepers_dir ~name "no runtime fixture";
+  let config = Workspace.default_config base in
+  ignore (seed_runtime_meta config name : Masc.Keeper_meta_contract.keeper_meta);
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_config_commit.For_testing.restore runtime_snapshot;
+      Runtime_startup_state.set startup)
+    (fun () ->
+      Runtime.enter_setup_required ~reason ();
+      let status =
+        status_json_with_args config
+          (`Assoc
+            [ "name", `String name
+            ; "fast", `Bool false
+            ; "include_metrics_overview", `Bool false
+            ; "include_history_tail", `Bool false
+            ])
+      in
+      Alcotest.(check (option string)) "the status says why no runtime is loaded"
+        (Some (Runtime_startup_state.message reason))
+        (json_string_field "capacity_error" (json_assoc_field "context_budget" status)))
+
 let test_keeper_list_error_row_preserves_keepalive_state () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
   let name = "badprofile-running" in
@@ -2310,6 +2340,8 @@ let () =
             test_config_snapshot_accounts_only_resolved_usage;
           Alcotest.test_case "status resolves declared lane context_budget" `Quick
             test_status_resolves_declared_lane_context_budget;
+          Alcotest.test_case "status answers without a loaded runtime" `Quick
+            test_status_answers_without_a_loaded_runtime;
           Alcotest.test_case
             "keeper list error row preserves keepalive state"
             `Quick test_keeper_list_error_row_preserves_keepalive_state;

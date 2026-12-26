@@ -104,9 +104,14 @@ type walk =
   ; declared : string list
   }
 
-type walk_refusal = Keeper_walk_order.assignment_refusal
+type walk_refusal =
+  | Route_missing of Keeper_meta_contract.missing_runtime_route
+  | Assignment_refused of Keeper_walk_order.assignment_refusal
 
-let walk_refusal_to_string = Keeper_walk_order.assignment_refusal_to_string
+let walk_refusal_to_string = function
+  | Route_missing missing -> Keeper_meta_contract.missing_runtime_route_to_string missing
+  | Assignment_refused refusal -> Keeper_walk_order.assignment_refusal_to_string refusal
+;;
 
 type candidate =
   { runtime_id : string
@@ -803,7 +808,7 @@ let forecast ~config ~keeper_name =
        (* The whole history was read, so its first message is message 0. *)
        let reads = read_range ~config ~keeper_name ~trace_id ~first_message:0 history in
        let history_atoms = reads.atom_count in
-       let assignment_id = Keeper_meta_contract.runtime_id_of_meta meta in
+       let route = Keeper_meta_contract.runtime_route ~keeper_name:meta.name in
        (* NDT-OK: one wall-clock read at the boundary, compared with stored expiries. *)
        let now = Unix.gettimeofday () in
        let records, records_read = records_of_store ~config ~keeper_name in
@@ -816,8 +821,13 @@ let forecast ~config ~keeper_name =
              (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:meta.name)
          in
          match
-           Keeper_walk_order.assignment_walk_order ~now ~walk
-             ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) assignment_id
+           Result.bind
+             (Result.map_error (fun missing -> Route_missing missing) route)
+             (fun assignment_id ->
+                Keeper_walk_order.assignment_walk_order ~now ~walk
+                  ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name)
+                  assignment_id
+                |> Result.map_error (fun refusal -> Assignment_refused refusal))
          with
          | Error refusal -> Error refusal, []
          | Ok { Keeper_walk_order.lane_id; declared; order } ->

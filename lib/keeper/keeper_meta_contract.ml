@@ -385,6 +385,30 @@ let runtime_route_of_keeper_name keeper_name =
     else None
 ;;
 
+type missing_runtime_route =
+  | Runtime_unassigned
+  | Runtime_not_loaded
+
+(* The default route is read first, so a configuration loaded between the two
+   reads cannot make an operator Keeper look unassigned. *)
+let runtime_route ~keeper_name =
+  let default_route, _, _ = Runtime.get_default_route_and_runtimes () in
+  match default_route, runtime_route_of_keeper_name keeper_name with
+  | None, _ -> Error Runtime_not_loaded
+  | Some _, None -> Error Runtime_unassigned
+  | Some _, Some runtime_id -> Ok runtime_id
+;;
+
+let missing_runtime_route_to_string = function
+  | Runtime_unassigned -> "no runtime is assigned to this Keeper"
+  | Runtime_not_loaded ->
+    (match Runtime_startup_state.get () with
+     | Runtime_startup_state.Setup_required reason ->
+       Runtime_startup_state.message reason
+     | Runtime_startup_state.Not_initialized | Runtime_startup_state.Available ->
+       "no runtime is loaded")
+;;
+
 let runtime_id_of_meta (meta : keeper_meta) =
   match Runtime.runtime_id_for_keeper meta.name with
   | Some runtime_id when String.trim runtime_id <> "" -> String.trim runtime_id

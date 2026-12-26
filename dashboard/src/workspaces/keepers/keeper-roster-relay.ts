@@ -9,6 +9,7 @@ import {
   decodeKeeperLaneFailures,
   decodeKeeperPathRest,
   decodeKeeperTerminalFailure,
+  type KeeperPathRestStatus,
 } from '../../api/keeper-diagnostics'
 import { err, ok, type Result } from '../../lib/result'
 import { type ApiError, decodeFailed } from '../../core/transport'
@@ -255,13 +256,17 @@ function mapRelayContextProvenance(
 }
 
 function mapRelayPathRestStatus(
-  raw: 'SERVING' | 'RESTING' | '%future added value',
-): Result<'serving' | 'resting', ApiError> {
+  raw: 'SERVING' | 'RESTING' | 'UNASSIGNED' | 'NOT_LOADED' | '%future added value',
+): Result<KeeperPathRestStatus, ApiError> {
   switch (raw) {
     case 'SERVING':
       return ok('serving')
     case 'RESTING':
       return ok('resting')
+    case 'UNASSIGNED':
+      return ok('unassigned')
+    case 'NOT_LOADED':
+      return ok('not_loaded')
     default: {
       const unknownStatus: '%future added value' = raw
       return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))

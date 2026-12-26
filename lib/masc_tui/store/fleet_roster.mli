@@ -7,6 +7,9 @@ open Masc_tui_protocol
 val next_group_axis : Fleet_state.group_axis -> Fleet_state.group_axis
 val group_key_of_keeper : Fleet_state.t -> Wire_keepers_roster.keeper_summary -> string
 
+val runtime_say : Wire_keepers_roster.keeper_runtime -> Say.t
+(** The id of the runtime a Keeper runs on, or why it runs on none. *)
+
 val fleet_health_counts : Wire_keepers_roster.keeper_summary list -> Fleet_live_state.fleet_health_counts
 (** Compute {!fleet_health_counts} over a keeper list. *)
 

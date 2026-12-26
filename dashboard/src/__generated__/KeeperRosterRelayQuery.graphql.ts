@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3df1fe3da43d990f44fb9bb38dc83576>>
+ * @generated SignedSource<<66f305a63ba9747c818e684052fe597f>>
  * @relayHash b7d8d83f4a875e04f3076384af897e14
  * @lightSyntaxTransform
  */
@@ -14,7 +14,7 @@ import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
 export type KeeperContextProvenance = "ESTIMATED" | "MEASURED" | "UNAVAILABLE" | "%future added value";
 export type KeeperOwnershipKind = "OPERATOR" | "PERSON" | "UNKNOWN" | "%future added value";
-export type KeeperPathRestStatus = "RESTING" | "SERVING" | "%future added value";
+export type KeeperPathRestStatus = "NOT_LOADED" | "RESTING" | "SERVING" | "UNASSIGNED" | "%future added value";
 export type KeeperPreparationRequirement = "DECLARATION_INVALID" | "RUNTIME_CHECK_REQUIRED" | "SANDBOX_CHECK_REQUIRED" | "%future added value";
 export type KeeperReceiptDispositionKind = "EFFECT_REVIEW_REQUIRED" | "FAIL_OPEN_NEXT_RUNTIME" | "OPERATOR_ACTION_REQUIRED" | "PASS" | "PASS_NEXT_MODEL" | "RETRY_LATER" | "SKIPPED" | "UNKNOWN" | "USER_CANCELLED" | "%future added value";
 export type KeeperReceiptDispositionReason = "ACCEPT_REJECTED" | "AUTHORIZATION_REFUSED" | "CANCELLED" | "CONFIG_INVALID" | "DEGRADED_RETRY" | "HEALTHY" | "INPUT_REQUIRED" | "INTERNAL_ERROR" | "OFFICIAL_CLIENT_SESSION_REFUSED" | "PHASE_SKIPPED" | "PROVIDER_ATTEMPT_EFFECT_FENCED" | "PROVIDER_RUNTIME_ERROR" | "RUNTIME_EXHAUSTED" | "RUNTIME_FALLBACK" | "TERMINAL_EFFECT_FAILED" | "TOOL_CORRECTION_LOST" | "TRANSCRIPT_CORRUPTION" | "TRANSIENT_RUNTIME_RETRY" | "UNMAPPED_RUNTIME_STATE" | "%future added value";
@@ -152,12 +152,12 @@ export type KeeperRosterRelayQuery$data = {
         } | null | undefined;
         readonly runtimeBlockerSignature: string | null | undefined;
         readonly runtimeBlockerSummary: string | null | undefined;
-        readonly runtimeId: string;
+        readonly runtimeId: string | null | undefined;
         readonly runtimeLaneObservationJson: string | null | undefined;
         readonly runtimePathRest: {
           readonly releaseAt: number | null | undefined;
           readonly releaseBasis: string | null | undefined;
-          readonly runtimeId: string;
+          readonly runtimeId: string | null | undefined;
           readonly status: KeeperPathRestStatus;
         };
         readonly status: string;

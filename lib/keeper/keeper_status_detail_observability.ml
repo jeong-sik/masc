@@ -112,7 +112,8 @@ let latest_runtime_for_current_config ~current_runtime_id = function
   | Ok None -> Runtime_observation_absent
   | Ok (Some { runtime_id = None; _ }) -> Runtime_observation_missing_runtime_id
   | Ok (Some ({ runtime_id = Some id; _ } as sample)) ->
-      if String.equal id current_runtime_id then Runtime_observation_matched sample
+      if Option.equal String.equal (Some id) current_runtime_id
+      then Runtime_observation_matched sample
       else Runtime_observation_mismatched
 
 let attempt_summary_json ~selected_model scope =
@@ -152,12 +153,8 @@ let model_observability_json ~current_runtime_id ~runtime_blocker_class
     Option.map Keeper_status_bridge.runtime_blocker_class_to_string
       runtime_blocker_class
   in
-  let runtime_id =
-    Option.value ~default:"" (String_util.trim_nonempty current_runtime_id)
-  in
   `Assoc
-    [ ( "runtime_id"
-      , if runtime_id = "" then `Null else `String runtime_id )
+    [ "runtime_id", Json_encode.string_opt current_runtime_id
     ; ( "recent_turn_observation"
       , `Bool runtime_verified )
     ; ( "runtime_observation_scope"

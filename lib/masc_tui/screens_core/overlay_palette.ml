@@ -286,7 +286,9 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          selectable_idx = Some idx;
                          badge = Glyph.to_utf8 g;
                          title = k.name;
-                         meta = Printf.sprintf "%s · %s" k.company k.runtime_id;
+                         meta =
+                           String.concat " · "
+                             (k.company :: Option.to_list (Wire_keepers_roster.keeper_runtime_id k));
                          tone = Some tone;
                        })
         in

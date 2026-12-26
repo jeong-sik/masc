@@ -464,6 +464,17 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(handoffs[1]!.route).toBe('/knowledge/board/p2')
   })
 
+  it('asks once for the model settings when the server has loaded none, however many Keepers wait for them', () => {
+    const runtime_path_rest = { status: 'not_loaded' as const, runtime_id: null, release_at: null, release_basis: null }
+    const queue = buildAttentionQueue({
+      approvals: [],
+      asks: [],
+      keepers: ['alpha', 'beta'].map((name) => makeKeeper({ name, runtime_id: null, runtime_path_rest })),
+    })
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({ keeper: null, severity: 'critical', route: ROUTE.models })
+  })
+
   it('surfaces path-resting keepers, failover details, and ok/rested/failed breakdown on Pulse', () => {
     const now = 1_700_000_000
     const slotTs = Math.floor(now / 1800) * 1800

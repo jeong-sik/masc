@@ -3,9 +3,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { cleanup, fireEvent, render } from '@testing-library/react'
-import { resetAuthStateForTests } from '../../core/auth'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { observedValue } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
+import { ROUTE } from '../../routes/paths'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, type FleetTurnPreviews } from './fleet-turn-previews'
 import { KeeperRoster } from './keeper-roster'
 import type {
@@ -239,6 +241,24 @@ describe('a roster row', () => {
     ])
     expect(seen.get('a-blocked')).toMatchObject({ line: '⚠ provider refused the key', parts: null })
     expect(seen.get('b-resting')).toMatchObject({ line: '⏸ 휴식 · rt-rest', parts: null })
+  })
+
+  it('lists the Keepers and says once that the server has no model settings, with the way there for an admin', () => {
+    const unloaded: Partial<KeeperRosterItem> = {
+      runtime_id: null,
+      runtime_path_rest: { status: 'not_loaded', runtime_id: null, release_at: null, release_basis: null },
+    }
+    const drawn = () => render(html`<${KeeperRoster}
+      roster=${observedValue([keeper('alpha', unloaded), keeper('beta', unloaded)], Date.now())}
+      selectedKeeper=${null} onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()}
+    />`)
+    const visitor = drawn()
+    expect(visitor.container.querySelectorAll('.kp-roster-row')).toHaveLength(2)
+    // getByTestId throws when the notice is drawn more than once.
+    expect(visitor.getByTestId('keeper-runtime-not-loaded').querySelector('a')).toBeNull()
+    visitor.unmount()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    expect(drawn().getByTestId('keeper-runtime-not-loaded').querySelector('a')?.getAttribute('href')).toBe(`#${ROUTE.models}`)
   })
 
   it('says a Keeper declared but never started has not started and what it still needs', () => {

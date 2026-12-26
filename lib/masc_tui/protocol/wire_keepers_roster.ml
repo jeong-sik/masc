@@ -51,6 +51,11 @@ type context_reading =
       estimated_ratio : float option;
     }
 
+type keeper_runtime =
+  | Runs_on of string
+  | Runtime_unassigned
+  | Runtime_not_loaded
+
 type keeper_summary = {
   name : string;
   group : string option;
@@ -59,7 +64,7 @@ type keeper_summary = {
   paused : bool;
   keepalive_running : bool;
   activation_mode : activation_mode;
-  runtime_id : string;
+  runtime : keeper_runtime;
   model_id : string option;
   current_task_id : string option;
   context : context_reading Observed.t;
@@ -67,6 +72,11 @@ type keeper_summary = {
   last_turn_at_unix : float option;
   active_turn : Wire_keeper_turns.active_turn option;
 }
+
+let keeper_runtime_id keeper =
+  match keeper.runtime with
+  | Runs_on runtime_id -> Some runtime_id
+  | Runtime_unassigned | Runtime_not_loaded -> None
 
 type unreadable_keeper = {
   name : string;
@@ -230,6 +240,17 @@ let decode_gql_context_reading ~observed_at
         (Observed.known ~observed_at
            (Context_not_measured { reason; estimated_ratio }))
 
+let keeper_runtime_of_gql (row : Keepers_roster_graphql_t.keeper_roster_ready) =
+  match
+    ( Option.bind row.runtime_id gql_nonblank_opt
+    , row.runtime_path_rest.path_rest_status )
+  with
+  | Some runtime_id, _ -> Runs_on runtime_id
+  | None, Keepers_roster_graphql_t.Path_rest_not_loaded -> Runtime_not_loaded
+  | None, Keepers_roster_graphql_t.(
+      Path_rest_serving | Path_rest_resting | Path_rest_unassigned) ->
+      Runtime_unassigned
+
 let decode_gql_keeper_summary ~observed_at ~name
     (row : Keepers_roster_graphql_t.keeper_roster_ready) =
   let group = Option.bind row.group gql_nonblank_opt in
@@ -280,7 +301,7 @@ let decode_gql_keeper_summary ~observed_at ~name
       paused = row.paused;
       keepalive_running = row.keepalive_running;
       activation_mode;
-      runtime_id = row.runtime_id;
+      runtime = keeper_runtime_of_gql row;
       model_id = None;
       current_task_id = None;
       context;

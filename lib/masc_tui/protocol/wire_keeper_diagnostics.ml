@@ -212,22 +212,24 @@ let extract_gql_keeper_diagnostics
     | Some _ | None -> None
   in
   let runtime_path_rest =
-    match gql_nonblank_opt row.runtime_path_rest.path_rest_runtime_id with
+    match Option.bind row.runtime_path_rest.path_rest_runtime_id gql_nonblank_opt with
     | None -> None
     | Some runtime_id ->
-        let status =
-          match row.runtime_path_rest.path_rest_status with
-          | Keepers_roster_graphql_t.Path_rest_serving -> "serving"
-          | Keepers_roster_graphql_t.Path_rest_resting -> "resting"
+        let shown status =
+          Some
+            {
+              status;
+              runtime_id;
+              release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
+              release_basis =
+                Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
+            }
         in
-        Some
-          {
-            status;
-            runtime_id;
-            release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
-            release_basis =
-              Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
-          }
+        (match row.runtime_path_rest.path_rest_status with
+         | Keepers_roster_graphql_t.Path_rest_serving -> shown "serving"
+         | Keepers_roster_graphql_t.Path_rest_resting -> shown "resting"
+         | Keepers_roster_graphql_t.Path_rest_unassigned
+         | Keepers_roster_graphql_t.Path_rest_not_loaded -> None)
   in
   let obs_opt = parse_lane_observation_opt row.runtime_lane_observation_json in
   let d =

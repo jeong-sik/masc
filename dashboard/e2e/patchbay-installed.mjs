@@ -237,6 +237,160 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  // Measurement branch only. Leave the preset journey untouched, and use
+  // isolated pages of the installed Board in the same owned Chromium process.
+  if (phase === 'preset' && output.endsWith('/run-1')) {
+    stage = 'board-composer'
+    const { tsImport } = await import('tsx/esm/api')
+    const { parseGraphqlRequest } = await tsImport('../src/test-support/graphql-request.ts', import.meta.url)
+    const { ROUTE } = await tsImport('../src/routes/paths.ts', import.meta.url)
+    const storageState = await context.storageState()
+    const observations = []
+    const parse = request => parseGraphqlRequest(request.url(), { body: request.postData() })
+    const creation = request => parse(request)?.op === 'BoardPostComposerCreateMutation'
+    for (const [width, height] of [[320, 784], [390, 844], [1280, 900]]) {
+      const c = await browser.newContext({ storageState, viewport: { width, height }, serviceWorkers: 'block' })
+      const p = await c.newPage()
+      p.setDefaultTimeout(12000)
+      const row = { width, height, reads: 0, writes: [], checks: [], passed: false }
+      observations.push(row)
+      const step = name => { check = 'board-' + width + '-' + name; row.step = name }
+      const savedTitle = '공유 기록 ' + width
+      const first = '공개할 첫 번째 글 ' + width
+      const next = '다음 글을 계속 작성합니다 ' + width
+      const refusal = '보류된 게시 요청'
+      let gate
+      await c.route('**/*', async route => {
+        const req = route.request()
+        if (new URL(req.url()).origin !== origin) return route.abort('blockedbyclient')
+        const op = parse(req)
+        if (op?.op === 'BoardListQuery') row.reads++
+        if (!creation(req)) return route.continue()
+        const current = gate
+        row.writes.push({ title: op.vars.input.title, body: op.vars.input.body, mode: current?.mode })
+        if (!current) return route.abort('blockedbyclient')
+        await current.wait
+        // Never proxy authenticated writes through the Node request client.
+        // Chromium sends the real mutation with its own session cookie.
+        if (current.mode === 'real') return route.continue()
+        return route.fulfill({ status: 200, json: { data: {
+          createBoardPost: { __typename: 'BoardWriteFailed', detail: refusal },
+        } } })
+      })
+      try {
+        step('navigate')
+        const address = new URL('/dashboard/', origin)
+        address.hash = ROUTE.knowledgeBoard
+        await p.goto(address.href, { waitUntil: 'domcontentloaded' })
+        const create = p.getByRole('button', { name: /새 글/ })
+        const form = p.locator('form').filter({ has: p.getByPlaceholder('제목', { exact: true }) })
+        const title = form.getByPlaceholder('제목', { exact: true })
+        const body = form.getByPlaceholder(/Markdown/)
+        const send = form.getByRole('button', { name: '게시', exact: true })
+        const cancel = form.getByRole('button', { name: '취소', exact: true })
+        const hold = async mode => {
+          let release
+          const wait = new Promise(resolve => { release = resolve })
+          gate = { mode, release, wait }
+          const [request] = await Promise.all([p.waitForRequest(creation), send.click()])
+          return parse(request).vars.input
+        }
+        const deliver = async () => {
+          const pending = p.waitForResponse(res => creation(res.request()))
+          gate.release()
+          const response = await pending
+          row.status = response.status()
+          const data = await response.json()
+          row.outcome = data?.data?.createBoardPost?.__typename
+          return data?.data?.createBoardPost
+        }
+        const geometry = () => form.evaluate(el => {
+          const rect = node => {
+            const { x, y, width, height } = node.getBoundingClientRect()
+            return { x, y, width, height, overflow: node.scrollWidth - node.clientWidth }
+          }
+          return { root: rect(document.documentElement), form: rect(el),
+            title: rect(el.querySelector('input')), body: rect(el.querySelector('textarea')),
+            send: rect(el.querySelector('[type=submit]')), cancel: rect(el.querySelector('.kn-actions [type=button]')) }
+        })
+        step('open')
+        await create.click()
+        await title.fill(savedTitle)
+        await body.fill(first)
+        await p.evaluate(() => document.fonts.ready)
+        step('held-post')
+        const submitted = await hold('real')
+        assert.equal(submitted.body, first)
+        assert.equal(submitted.title, savedTitle)
+        assert.equal(await send.isDisabled(), true)
+        await body.fill(next)
+        row.before = await geometry()
+        step('server-result')
+        const answer = await deliver()
+        row.accepted = answer?.__typename
+        assert.equal(row.accepted, 'BoardPostCreated')
+        step('first-visible')
+        await p.getByText(savedTitle, { exact: true }).waitFor({ state: 'attached' })
+        assert.equal(await title.inputValue(), savedTitle)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        row.keptDraft = true
+        row.after = await geometry()
+        await p.screenshot({ path: output + '/board-' + width + '-success.png' })
+        step('readback')
+        const readBack = async () => p.evaluate(async ({ token, title }) => {
+          const result = await fetch('/graphql', { method: 'POST', credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', 'x-masc-csrf-token': token },
+            body: JSON.stringify({ query: `query ProbePostedDraft($title: String!) {
+              boardPosts(first: 10, sortBy: RECENT, query: $title) { edges { node { id title body } } }
+            }`, variables: { title } }) })
+          const graph = await result.json()
+          return graph.data?.boardPosts?.edges.map(edge => edge.node).filter(post => post.title === title)
+        }, { token: csrfToken, title: savedTitle })
+        const saved = await readBack()
+        assert.deepEqual(saved, [{ id: answer.post.id, title: savedTitle, body: first }])
+        row.verifiedSavedBody = true
+        step('held-refusal')
+        const second = await hold('fixture-refusal')
+        assert.equal(second.body, next)
+        await cancel.click()
+        await create.click()
+        assert.equal(await body.inputValue(), next)
+        step('reopened')
+        const failed = await deliver()
+        assert.equal(failed?.__typename, 'BoardWriteFailed')
+        await p.getByText('게시글 작성 실패: ' + refusal, { exact: true }).waitFor()
+        assert.equal(await form.getByRole('alert').count(), 0)
+        assert.equal(await title.inputValue(), savedTitle)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        row.refusalOutsideDraft = true
+        row.reopened = await geometry()
+        await p.screenshot({ path: output + '/board-' + width + '-reopened.png' })
+        step('confirm')
+        assert.deepEqual(await readBack(), saved)
+        assert.equal(row.writes.length, 2)
+        for (const state of [row.before, row.after, row.reopened]) {
+          assert.equal(state.root.overflow, 0)
+          assert.equal(state.form.overflow, 0)
+          for (const field of [state.title, state.body, state.send, state.cancel]) {
+            assert.ok(field.width > 0 && field.height > 0 && field.x >= 0 && field.x + field.width <= width + 0.5)
+          }
+        }
+        row.passed = true
+      } catch (error) {
+        row.error = error.name
+        console.error(error)
+        await p.screenshot({ path: output + '/board-' + width + '-failure.png' }).catch(() => {})
+      } finally {
+        gate?.release()
+        writeFileSync(output + '/board-drafts.json', JSON.stringify({ sourceSha, observations }, null, 2))
+        await c.close()
+      }
+    }
+    check = 'board-composer-all-widths'
+    assert.ok(observations.every(row => row.passed))
+  }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }

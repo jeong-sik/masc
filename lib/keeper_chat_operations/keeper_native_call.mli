@@ -15,6 +15,12 @@ type t = private
 type state =
   | No_native_call
   | Active of t
+  | Goes_on of t
+      (** The call is over and was not answered. The operation goes on from its
+          [checkpoint] in a new call, with the tool results its journal
+          settled; every effect of the call is known. Committed before the
+          journal is closed, so a process that ends anywhere between the two
+          calls leaves this fact. *)
   | Terminal_unacknowledged of t * Agent_core.Agent.execution_terminal_disposition
 
 type history_ref = private
@@ -38,9 +44,18 @@ type change =
   | Checkpoint of { call_id : string; observed : Keeper_checkpoint_ref.t; checkpoint : Keeper_checkpoint_ref.t }
   | Terminal of { call_id : string; disposition : Agent_core.Agent.execution_terminal_disposition }
   | Reopen of { call_id : string }
+  | Go_on of { call_id : string }
+  | Release
 (** [Reopen] makes an ended call Active again because the process that ended it
     died before it used the result. Only a call whose {!result_recorded} is
     admitted.
+
+    [Go_on] makes an Active call, or one that ended with
+    {!failed_with_known_effects}, the call the operation goes on from. A
+    cancelled call was called off and is not gone on from.
+
+    [Release] says that a client with a record of its own runs the operation
+    from here on, so nothing here tells what a restart could go on from.
 
     Retirement of a terminal call is not a change here: the Owner's actual
     settlement transaction replaces a Retire receipt with no native call. *)
@@ -48,6 +63,9 @@ type change =
 val result_recorded : Agent_core.Agent.execution_terminal_disposition -> bool
 (** The run succeeded and left no unknown effect, so the execution journal holds
     a result that can be read again. *)
+
+val failed_with_known_effects : Agent_core.Agent.execution_terminal_disposition -> bool
+(** The run failed and left no unknown effect. *)
 
 val transition : state -> change -> (state, string) result
 

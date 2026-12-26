@@ -10,8 +10,9 @@ val goes_on_after_restart : Keeper_chat_operation_store.t -> operation_id:Operat
   (bool, Keeper_chat_operation_store.error) result
 (** The next process can go on with the operation without an Active call:
     nothing was sent for it yet ({!Keeper_chat_execution_record.undispatched}),
-    or its call ended with a result nobody used
-    ({!Keeper_native_call.result_recorded}). *)
+    its call ended with a result nobody used
+    ({!Keeper_native_call.result_recorded}), or it goes on in a new call
+    ([Goes_on], {!Keeper_native_call.failed_with_known_effects}). *)
 
 val update_direct_native_call : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
   execution_digest:string -> Keeper_native_call.change -> (unit, Keeper_chat_operation_store.error) result

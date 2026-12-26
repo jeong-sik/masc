@@ -93,7 +93,7 @@ let run_phase ~child root =
       | false, Native.Resume resumed ->
         let cut = match read_call () with
           | Keeper_native_call.Active call -> call
-          | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ ->
+          | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Terminal_unacknowledged _ ->
             fail "the requeued operation holds no Active native call" in
         Native.restored_context resumed, Some (Native.checkpoint resumed),
         Native.input resumed, Some (cut, retained_messages ~session_dir cut.checkpoint)
@@ -131,7 +131,7 @@ let run_phase ~child root =
     let call = match read_call () with
       | Keeper_native_call.Terminal_unacknowledged (call,
           {Agent_core.Agent.outcome=Terminal_succeeded; recovery=Retire}) -> call
-      | Keeper_native_call.No_native_call | Keeper_native_call.Active _
+      | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _
       | Keeper_native_call.Terminal_unacknowledged (_,
           {Agent_core.Agent.outcome=(Terminal_failed | Terminal_cancelled); _})
       | Keeper_native_call.Terminal_unacknowledged (_,

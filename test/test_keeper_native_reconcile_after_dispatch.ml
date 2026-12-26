@@ -41,7 +41,7 @@ let succeeded_retired =
 
 let is_active = function
   | Keeper_native_call.Active _ -> true
-  | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ -> false
+  | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Terminal_unacknowledged _ -> false
 
 let run_case ~how root =
   Eio_main.run @@ fun env ->
@@ -150,7 +150,7 @@ let check_reconciled observation =
     (match observation.call_after with
      | Keeper_native_call.Terminal_unacknowledged (_, disposition) ->
        disposition = succeeded_retired
-     | Keeper_native_call.No_native_call | Keeper_native_call.Active _ -> false)
+     | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _ -> false)
 
 let test_returned_dispatch () =
   with_root (fun root ->
@@ -252,7 +252,7 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
       entry.role = Agent_core.Types.User && entry.content = [Agent_core.Types.Text message]) checkpoint.messages);
   let initial = match Keeper_chat_native_call.direct_native_call store ~operation_id |> require "published Active call" with
     | Keeper_native_call.Active call -> call
-    | No_native_call | Terminal_unacknowledged _ -> fail "previous application did not retain Active" in
+    | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "previous application did not retain Active" in
   Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:operation.execution_digest
     (Keeper_native_call.Checkpoint {call_id; observed=initial.checkpoint; checkpoint=latest})
     |> require "retain final input without acknowledging terminal";

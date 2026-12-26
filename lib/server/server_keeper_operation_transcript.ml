@@ -32,7 +32,7 @@ let run_of_claim ~pending ~native_call =
       | Keeper_direct_gate_continuation.Checkpoint_reconciliation )
   | None ->
     (match native_call with
-     | Keeper_native_call.Active _ -> Reopened { name = Random_id.uuid_v7 () }
+     | Keeper_native_call.Active _ | Keeper_native_call.Goes_on _ -> Reopened { name = Random_id.uuid_v7 () }
      | Keeper_native_call.No_native_call
      | Keeper_native_call.Terminal_unacknowledged _ -> First_run)
 

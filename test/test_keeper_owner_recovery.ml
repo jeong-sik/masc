@@ -438,7 +438,7 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
                ; _ }) -> ()
        | Keeper_native_call.Terminal_unacknowledged
            (_, { Agent_core.Agent.recovery = Agent_core.Agent.Retire; _ })
-       | Keeper_native_call.Active _ | Keeper_native_call.No_native_call ->
+       | Keeper_native_call.Active _ | Keeper_native_call.Goes_on _ | Keeper_native_call.No_native_call ->
          fail "the active native call was not closed as an unknown effect");
       (match !settled with
        | [ (Some id, Keeper_operation_runner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]

@@ -47,7 +47,9 @@ let with_reopened path store f =
   Keeper_chat_operation_store.close store |> ok;
   let reopened = Keeper_chat_operation_store.open_or_create ~path |> ok in
   Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened : (unit, Keeper_chat_operation_store.error) result)) (fun () -> f reopened)
-let disposition recovery = {Agent.outcome=Agent.Terminal_failed; recovery}
+(* Called off, so a restart does not go on from it. *)
+let disposition recovery = {Agent.outcome=Agent.Terminal_cancelled; recovery}
+let refused_by_the_model = {Agent.outcome=Agent.Terminal_failed; recovery=Agent.Retire}
 let terminal store operation recovery =
   commit store operation (Native.Terminal {call_id; disposition=disposition recovery})
 
@@ -144,7 +146,7 @@ let test_journal_terminal_gates_active_restart () =
   check bool "the journal disposition is recorded on the receipt" true
     (match read reopened with
      | Native.Terminal_unacknowledged (_, actual) -> actual = disposition recovery
-     | Native.No_native_call | Native.Active _ -> false);
+     | Native.No_native_call | Native.Active _ | Native.Goes_on _ -> false);
   check bool "a gated call is never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check_failures reopened ~kind:Operation.Interrupted_by_restart ~issue [operation_id]
 
@@ -172,7 +174,7 @@ let test_journal_gate_read_failure_ends_the_operation () = with_store @@ fun pat
   check bool "the unread call is closed as an unknown effect" true
     (match read reopened with
      | Native.Terminal_unacknowledged (_, disposition) -> disposition = Native.unknown_effect_disposition
-     | Native.No_native_call | Native.Active _ -> false);
+     | Native.No_native_call | Native.Active _ | Native.Goes_on _ -> false);
   check bool "the unread call is never dispatched" true (Option.is_none (Keeper_chat_operation_queue.claim_next reopened ~now:5. |> ok));
   check_failures reopened ~kind:Operation.Interrupted_by_restart
     ~issue:(Some Connector_laws.Check_effect) [operation_id];
@@ -587,7 +589,7 @@ let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = wi
    | Ok _ | Error _ -> fail "the failure did not report the unknown effect");
   (match read store with
    | Native.Terminal_unacknowledged (_, {Agent.recovery=Agent.Operator_repair_required Agent.Effect_outcome_unknown; _}) -> ()
-   | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ ->
+   | Native.No_native_call | Native.Goes_on _ | Native.Active _ | Native.Terminal_unacknowledged _ ->
      fail "the unknown-effect receipt was not preserved")
 
 let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256)
@@ -686,7 +688,7 @@ let test_only_a_committed_transaction_releases () = with_store @@ fun _path stor
    | Native.Active call ->
      check bool "the rolled-back advance still names its source" true
        (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
-   | Native.No_native_call | Native.Terminal_unacknowledged _ -> fail "failed commit changed the call");
+   | Native.No_native_call | Native.Goes_on _ | Native.Terminal_unacknowledged _ -> fail "failed commit changed the call");
   Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   advance store operation ~observed:2 ~next:3;
   released "an uncertain commit releases nothing, even once readback confirms it" [] store;
@@ -739,16 +741,13 @@ let test_cancel_closes_the_active_call_of_a_requeued_operation () = with_store @
      check string "the receipt names the cut-off call" call_id closed.call_id;
      check bool "the call is closed as an unknown effect" true
        (disposition = Native.unknown_effect_disposition)
-   | Native.No_native_call | Native.Active _ -> fail "the cancel left the call open or dropped its receipt");
+   | Native.No_native_call | Native.Active _ | Native.Goes_on _ -> fail "the cancel left the call open or dropped its receipt");
   released "the cancel releases the call's seed and latest checkpoint" [checkpoint 1; checkpoint 2] store;
   check bool "the cancelled operation is never claimed" true
     (Option.is_none (Keeper_chat_operation_queue.claim_next store ~now:6. |> ok));
   with_reopened path store @@ fun reopened ->
   check bool "the receipt survives a reopen" true (Native.equal_state receipt (read reopened))
 
-(* The release reads only the rows SQL lets through. On a store holding every
-   kind of row, that selection is exactly what the startup sweep's inspection
-   keeps after decoding everything. *)
 (* "Do X" is running when a restart cuts its call. An interactive "cancel that"
    that comes in after the restart runs after it. *)
 let test_a_requeued_call_keeps_its_place () = with_store @@ fun path store operation ->
@@ -765,6 +764,93 @@ let test_a_requeued_call_keeps_its_place () = with_store @@ fun path store opera
   check string "the cut request is claimed first" (Operation.Operation_id.to_string operation_id)
     (Operation.Operation_id.to_string (claim reopened).operation_id)
 
+(* The states of a request whose old call is over and whose new call is not open
+   yet. A process can end in each of them. *)
+let between_calls =
+  [ "the store says that it goes on", (fun store operation ->
+      commit store operation (Native.Go_on {call_id}))
+  ; "its last candidate failed", (fun store operation ->
+      commit store operation (Native.Terminal {call_id; disposition=refused_by_the_model})) ]
+
+let each_between_calls test =
+  List.iter (fun (label, leave) -> with_store (fun path store operation ->
+    bind store operation (make_call operation);
+    advance store operation ~observed:1 ~next:2;
+    leave store operation;
+    with_reopened path store (test label operation))) between_calls
+
+let restart store =
+  Keeper_chat_operation_settlement.settle_running_without_executor
+    ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok
+
+let test_a_restart_goes_on_between_two_calls () = each_between_calls @@ fun label operation store ->
+  check int (label ^ ": nothing is interrupted") 0 (List.length (restart store));
+  released (label ^ ": the restart releases nothing") [] store;
+  let claimed = claim store in
+  check bool (label ^ ": the same request is claimed") true
+    (Operation.Operation_id.equal claimed.operation_id operation.Operation.operation_id
+     && claimed.input = operation.input);
+  let going_on = read store in
+  (match going_on with
+   | Native.Goes_on call ->
+     check bool (label ^ ": from the last checkpoint") true
+       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
+   | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ ->
+     fail (label ^ ": it lost what it goes on from"));
+  mutate store claimed (Native.Bind {observed=going_on; call=make_call operation})
+  |> rejected (label ^ ": the ended call was opened again");
+  commit store claimed (Native.Bind {observed=going_on; call=make_call ~id:next_call_id ~seed:2 operation});
+  check bool (label ^ ": a new call is open") true
+    (match read store with
+     | Native.Active call -> String.equal call.call_id next_call_id
+     | Native.No_native_call | Native.Goes_on _ | Native.Terminal_unacknowledged _ -> false)
+
+let test_a_failed_journal_goes_on_after_a_restart () = with_store @@ fun path store operation ->
+  bind store operation (make_call operation);
+  with_reopened path store @@ fun reopened ->
+  let settled = Keeper_chat_operation_settlement.settle_running_without_executor_with_journal_terminal
+    ~observations:(List.map (fun observed -> observed, Ok (Some refused_by_the_model))
+      (Keeper_chat_operation_settlement.running_native_calls reopened |> ok))
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok in
+  check int "nobody was told of the failure, so it is no interruption" 0 (List.length settled);
+  check bool "the operation goes on from the failed call" true
+    (match read reopened with
+     | Native.Goes_on call -> String.equal call.call_id call_id
+     | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ -> false)
+
+let test_a_cancel_between_two_calls_ends_the_request () = each_between_calls @@ fun label _operation store ->
+  check int (label ^ ": nothing is interrupted") 0 (List.length (restart store));
+  ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:5. ~operation_id |> ok : Operation.t);
+  check bool (label ^ ": no call is kept") true (Native.equal_state Native.No_native_call (read store));
+  released (label ^ ": both checkpoints are released") [checkpoint 1; checkpoint 2] store;
+  check bool (label ^ ": it is never claimed") true
+    (Option.is_none (Keeper_chat_operation_queue.claim_next store ~now:6. |> ok))
+
+let test_a_call_called_off_is_not_gone_on_from () =
+  List.iter (fun recovery -> with_store (fun _path store operation ->
+    bind store operation (make_call operation);
+    terminal store operation recovery;
+    mutate store operation (Native.Go_on {call_id}) |> rejected "a call that was called off goes on"))
+    [Agent.Retire; Agent.Operator_repair_required Agent.Effect_outcome_unknown]
+
+(* Only the client records what it does, so nothing may run the request again
+   once it was let in. *)
+let test_an_official_client_ends_what_a_restart_goes_on_from () =
+  each_between_calls @@ fun label operation store ->
+  ignore (restart store : Operation.t list);
+  let claimed = claim store in
+  Keeper_chat_preparation_wait.enter_direct_preparation store ~now:5. ~operation_id
+    ~execution_digest:operation.Operation.execution_digest |> ok;
+  check bool (label ^ ": the call is let go of") true
+    (Native.equal_state Native.No_native_call (read store));
+  check int (label ^ ": the next restart interrupts it") 1 (List.length (restart store));
+  check bool (label ^ ": it is not run again") true
+    (Option.is_none (Keeper_chat_operation_queue.claim_next store ~now:6. |> ok));
+  check bool (label ^ ": the same request") true (Operation.Operation_id.equal claimed.operation_id operation_id)
+
+(* The release reads only the rows SQL lets through. On a store holding every
+   kind of row, that selection is exactly what the startup sweep's inspection
+   keeps after decoding everything. *)
 let test_the_release_selection_matches_the_sweep () =
   let directory = Filename.temp_dir "native-call-owner" "" in
   let path = Filename.concat directory Keeper_chat_operation_store.For_testing.database_file in
@@ -875,7 +961,7 @@ let test_input_and_native_checkpoint_commit_atomically () = with_store @@ fun _p
   (match read store with Native.Active call ->
     check bool "failed commit does not advance native checkpoint" true
       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 1))
-   | No_native_call | Terminal_unacknowledged _ -> fail "native authority was lost");
+   | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "native authority was lost");
   Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
   (match advance () with
    | Error (Keeper_chat_operation_store.Store_unavailable _) -> ()
@@ -884,7 +970,7 @@ let test_input_and_native_checkpoint_commit_atomically () = with_store @@ fun _p
   (match read store with Native.Active call ->
     check bool "native ref and input owner advance together" true
       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
-   | No_native_call | Terminal_unacknowledged _ -> fail "native authority was lost");
+   | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "native authority was lost");
   check int "uncertain transaction releases no files" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
   (match advance_input store operation ~observed:(checkpoint 2) ~observed_input:None (checkpoint 3) |> ok with
    | Keeper_chat_input_checkpoint.Input_checkpoint_source_changed (Keeper_chat_operation_store.Input_observed actual) ->
@@ -894,7 +980,7 @@ let test_input_and_native_checkpoint_commit_atomically () = with_store @@ fun _p
   (match read store with Native.Active call ->
     check bool "stale input predecessor leaves native ref unchanged" true
       (Keeper_checkpoint_ref.equal call.checkpoint (checkpoint 2))
-   | No_native_call | Terminal_unacknowledged _ -> fail "native authority was lost")
+   | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "native authority was lost")
 
 let test_input_retention_shares_native_liveness () = with_store @@ fun _path store operation ->
   bind store operation (make_call operation);
@@ -1147,6 +1233,12 @@ let () = run "native-call-owner-store" ["input ownership", [
   test_case "unknown-effect receipt lets the operation fail but not complete" `Quick test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete;
   test_case "cancelling a requeued operation closes its Active call" `Quick
     test_cancel_closes_the_active_call_of_a_requeued_operation;
+  test_case "a restart goes on between two calls" `Quick test_a_restart_goes_on_between_two_calls;
+  test_case "a call whose journal failed goes on" `Quick test_a_failed_journal_goes_on_after_a_restart;
+  test_case "a cancel between two calls ends the request" `Quick test_a_cancel_between_two_calls_ends_the_request;
+  test_case "a call called off is not gone on from" `Quick test_a_call_called_off_is_not_gone_on_from;
+  test_case "an official client ends what a restart goes on from" `Quick
+    test_an_official_client_ends_what_a_restart_goes_on_from;
   test_case "a requeued call keeps its place against an interactive request" `Quick
     test_a_requeued_call_keeps_its_place;
   test_case "retired call replacement and Owner acknowledgement" `Quick test_retired_replacement_is_atomic_and_normal_receipt_acknowledges;

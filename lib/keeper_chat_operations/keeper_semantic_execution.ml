@@ -396,7 +396,7 @@ let checkpoint_references execution =
 let continuation_checkpoints execution =
   let native = match execution.native_call with
     | Keeper_native_call.No_native_call -> []
-    | Active call | Terminal_unacknowledged (call,_) -> [call.checkpoint] in
+    | Active call | Goes_on call | Terminal_unacknowledged (call,_) -> [call.checkpoint] in
   native @ phase_checkpoints execution
   @ (match execution.input_branch with None -> [] | Some branch -> [branch.checkpoint])
 let gate_preparation_heads execution = match execution.phase with
@@ -501,13 +501,13 @@ let validate_native_call ~id ~input_sha256 ~phase native_call =
   match native_call with
   | No_native_call ->
     if Option.is_some (cut_of_phase phase) then Error "cut call has no native call" else Ok ()
-  | Active call | Terminal_unacknowledged (call, _) ->
+  | Active call | Goes_on call | Terminal_unacknowledged (call, _) ->
     if Option.is_none (Scope_id.direct_operation_id id) then Error "native call requires a direct operation"
     else if call.operation_digest <> input_sha256 then Error "native call operation digest changed"
     else match phase, native_call with
       | (Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _), _ -> Error "native call has no running or terminal execution"
-      | Recovering {origin=Cut_call _;_}, Active _ -> Ok ()
-      | (Recovering _ | Settled _), Active _ -> Error "inactive execution retains an active native call"
+      | Recovering {origin=Cut_call _;_}, (Active _ | Goes_on _) -> Ok ()
+      | (Recovering _ | Settled _), (Active _ | Goes_on _) -> Error "inactive execution retains an active native call"
       | Recovering {origin=Cut_call _;_}, Terminal_unacknowledged _ -> Error "cut call has already ended"
       | Recovering {origin=Input_wait _;_}, Terminal_unacknowledged _ ->
         Error "accepted input wait retains an unacknowledged native call"
@@ -534,7 +534,7 @@ let validate_input_branch ~id ~revision ~phase ~native_call ~intent = function
       then Ok () else Error "input branch lost its direct origin or current reference" in
     let* () = match native_call with
       | Keeper_native_call.No_native_call -> Ok ()
-      | Active call | Terminal_unacknowledged (call,_) ->
+      | Active call | Goes_on call | Terminal_unacknowledged (call,_) ->
         if same_trace call.seed_checkpoint && current_reference call.checkpoint then Ok ()
         else Error "input branch and native checkpoint disagree" in
     let* () = match Option.fold ~none:phase ~some:phase_before_cut (cut_of_phase phase) with
@@ -604,7 +604,8 @@ let validate_native_history ~id ~input_sha256 ~native_call history =
   let* () = validate Ids.empty Ids.empty history in
   match native_call with
   | Keeper_native_call.No_native_call -> Ok ()
-  | Keeper_native_call.Active call | Keeper_native_call.Terminal_unacknowledged (call, _) ->
+  | Keeper_native_call.Active call | Keeper_native_call.Goes_on call
+  | Keeper_native_call.Terminal_unacknowledged (call, _) ->
     (match List.rev history with
      | latest :: _ when Keeper_native_call.equal_history_ref latest (Keeper_native_call.history_ref call) -> Ok ()
      | _ :: _ | [] -> Error "current native call is not the latest historical association")
@@ -631,19 +632,22 @@ let update_native_call ~now ~expected ~replacement current =
         let* advanced = advance before ~observed:before.checkpoint ~checkpoint:after.checkpoint
           |> Result.map_error (fun detail -> Invalid_transition detail) in
         if equal advanced after then Ok () else invalid "native call identity changed"
-      | Active before, Terminal_unacknowledged (after, _) when equal before after -> Ok ()
+      | Active before, (Goes_on after | Terminal_unacknowledged (after, _)) when equal before after -> Ok ()
+      | Terminal_unacknowledged (before, disposition), Goes_on after
+        when equal before after && failed_with_known_effects disposition -> Ok ()
+      | Goes_on _, (Active _ | No_native_call) -> Ok ()
       | _, _ when equal_state expected replacement -> Ok ()
-      | (No_native_call | Active _ | Terminal_unacknowledged _), _ -> invalid "native call transition is not admitted" in
+      | (No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _), _ -> invalid "native call transition is not admitted" in
     let* () = validate_input_branch ~id:current.id ~revision:current.revision
         ~phase:current.phase ~native_call:replacement ~intent:current.input_response_intent current.input_branch
       |> Result.map_error (fun detail -> Invalid_transition detail) in
     let* native_calls = (match expected, replacement with
       | Terminal_unacknowledged (ended, _), Active reopened when equal ended reopened ->
         Ok current.native_calls
-      | (No_native_call | Terminal_unacknowledged _), Active call ->
+      | (No_native_call | Goes_on _ | Terminal_unacknowledged _), Active call ->
         append_native_history current.native_calls call
-      | (No_native_call | Active _ | Terminal_unacknowledged _),
-          (No_native_call | Active _ | Terminal_unacknowledged _) -> Ok current.native_calls)
+      | (No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _),
+          (No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _) -> Ok current.native_calls)
       |> Result.map_error (fun detail -> Invalid_transition detail) in
     if equal_state expected replacement then Ok current
     else if current.revision = Int64.max_int then Error Revision_exhausted
@@ -690,7 +694,7 @@ let input_aligned current (intent : input_response_intent) =
 let accepts_installation current waiting installed =
   let idle = match current.native_call with
     | Keeper_native_call.No_native_call -> true
-    | Active _ | Terminal_unacknowledged _ -> false in
+    | Active _ | Goes_on _ | Terminal_unacknowledged _ -> false in
   Input_release.consume equal_input_response_intent current.input_response_intent installed
     (Option.is_some (Scope_id.direct_operation_id current.id)) idle
     (equal_input_wait waiting installed.waiting) (input_aligned current installed)
@@ -755,7 +759,7 @@ let apply ~now action current =
       | Wait_preparation {observed; detail} ->
           let* () = match current.native_call with
             | Keeper_native_call.No_native_call -> Ok ()
-            | Active _ | Terminal_unacknowledged _ -> Error Native_call_unsettled in
+            | Active _ | Goes_on _ | Terminal_unacknowledged _ -> Error Native_call_unsettled in
           let expected = match current.phase with
             | Preparing_checkpoint checkpoint -> Some (Official_client checkpoint)
             | Preparation_wait {checkpoint;_} -> Some checkpoint
@@ -865,7 +869,7 @@ let apply ~now action current =
       | Prepare_input_response intent ->
           let* () = match current.native_call with
             | Keeper_native_call.No_native_call -> Ok ()
-            | Active _ | Terminal_unacknowledged _ -> Error Native_call_unsettled in
+            | Active _ | Goes_on _ | Terminal_unacknowledged _ -> Error Native_call_unsettled in
           (match current.phase with
            | Recovering {origin=Input_wait waiting;_}
                when equal_input_wait waiting intent.waiting
@@ -895,7 +899,7 @@ let apply ~now action current =
                  && Keeper_checkpoint_ref.equal call.checkpoint checkpoint
                  && Keeper_id.Trace_id.equal observed.trace_id checkpoint.trace_id
                  && checkpoint.turn_count >= observed.turn_count -> unchanged current.phase
-           | (Some _ | None),(Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _),
+           | (Some _ | None),(Keeper_native_call.No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _),
                (Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
                  | Preparation_wait _ | Suspended _ | Recovering _ | Settled _) -> reject ())
       | Suspend_input waiting ->
@@ -952,9 +956,9 @@ let apply ~now action current =
       | Resolve_receipt _ -> unchanged current.phase
       | Suspend_cut_call diagnostic ->
           let cut phase = match current.native_call with
-            | Keeper_native_call.Active _ when String.trim diagnostic <> "" ->
+            | Keeper_native_call.Active _ | Goes_on _ when String.trim diagnostic <> "" ->
               unchanged (Recovering {origin=Cut_call phase; diagnostic})
-            | Keeper_native_call.Active _ | No_native_call | Terminal_unacknowledged _ -> reject () in
+            | Keeper_native_call.Active _ | Goes_on _ | No_native_call | Terminal_unacknowledged _ -> reject () in
           (match current.phase with
            | Running -> cut Cut_running
            | Resuming_runtime_retry retry -> cut (Cut_runtime_retry retry)
@@ -1004,6 +1008,21 @@ let apply ~now action current =
          | Resolve_gate _ | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ ->
            if phase <> current.phase then
              Error Native_call_unsettled
+           else Ok current.native_call)
+      | Keeper_native_call.Goes_on _ ->
+        (match action with
+         | Suspend _ | Suspend_official_checkpoint _ | Suspend_runtime_retry _
+         | Suspend_gate _ | Suspend_input _ | Suspend_gate_reconciliation _ | Suspend_input_restart _
+         | Settle (Completed | Handed_over | Cancelled | Failed _) ->
+           (* No new call was opened: the operation ends, or waits with a
+              checkpoint of its own. *)
+           Ok Keeper_native_call.No_native_call
+         | Suspend_cut_call _ | Resume_cut_call -> Ok current.native_call
+         | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
+         | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
+         | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _
+         | Resolve_gate _ | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ ->
+           if phase <> current.phase then Error Native_call_unsettled
            else Ok current.native_call)
       | Keeper_native_call.Terminal_unacknowledged (_, disposition) ->
         (match disposition.Agent_core.Agent.recovery with
@@ -1682,7 +1701,7 @@ let of_json json =
          | (Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
                | Official_checkpointed _ | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
-             (Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _) ->
+             (Keeper_native_call.No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _) ->
            Error "response intent lost its original direct input wait") in
     let* input_sha256 = string "input_sha256" fields in
     let* () = if canonical_sha input_sha256 then Ok () else Error "invalid admitted input digest" in

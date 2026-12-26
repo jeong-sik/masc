@@ -64,5 +64,5 @@ let validate_native binding ~observed ~(call:Keeper_native_call.t) =
         && Keeper_checkpoint_ref.equal call.seed_checkpoint binding.seed
         && Keeper_checkpoint_ref.equal call.checkpoint binding.seed -> Ok ()
   | Terminal_unacknowledged (_, {Agent_core.Agent.recovery=(Retire | Operator_repair_required Effect_outcome_unknown);_})
-  | Active _ | No_native_call ->
+  | Active _ | Goes_on _ | No_native_call ->
     Error "input history cut no longer owns its retired source and next native seed"

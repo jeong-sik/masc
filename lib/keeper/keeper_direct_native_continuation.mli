@@ -64,6 +64,11 @@ val reconcile_after_dispatch : binding -> (unit -> 'a) -> 'a
     or one that cannot be read, leaves the call Active. *)
 
 val runtime_id : resumed -> string
+val runtime_for_candidate : resumed -> runtime_id:string -> string option
+(** The runtime that a candidate with [runtime_id] must be, or [None] when any
+    may take it. A call that is still open runs only on its own runtime. One that
+    ended ({!Keeper_native_call.Goes_on}) lets every candidate go on from its
+    checkpoint; its own runtime keeps it. *)
 val system_prompt : resumed -> string
 val checkpoint : resumed -> Agent_core.Checkpoint.t
 (** Exact retained checkpoint with in-memory reconciliation of this native
@@ -130,10 +135,13 @@ val prepare :
 
     Active
     scopes restore their exact seed/input and checkpoint. When the Owner proves
-    that an Active call's writer exited and its open turn was cut before the
-    provider response was collected, the call is closed with
-    [Agent.retire_uncollected_turn] and its receipt recorded; a new call then
-    continues from the closed call's retained checkpoint, unchanged. A known Retire
+    that an Active call's writer exited in a turn without a collected answer,
+    the Owner first records that the operation goes on from the call's retained
+    checkpoint ({!Keeper_native_call.Goes_on}) and the call is closed with
+    [Agent.retire_uncollected_turn]; a new call then continues from that
+    checkpoint, unchanged. A process that ends anywhere between leaves that
+    record, and the next one closes what is open and continues the same way.
+    A known Retire
     receipt is atomically replaced only when the next scope publishes its
     locator; unknown effects cannot be replaced. The host must select the
     saved runtime before preparing a recovered call. Recovery validates its

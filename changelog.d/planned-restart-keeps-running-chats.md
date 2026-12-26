@@ -3,7 +3,7 @@
 - Going back to an older build: a build before this one refuses to open the
   store of a Keeper that has a cut request waiting in its queue, or a request
   whose answer went out to Slack, Discord, Telegram or iMessage under this
-  build. Let the waiting requests finish before going back; the record of a
+  build, or a request that is between two model calls after a restart. Let the waiting requests finish before going back; the record of a
   sent answer stays in the store.
 
 ### Fixed
@@ -14,7 +14,8 @@
   provider call that was cut is sent again, and a tool that was cut is not run
   again, so the Keeper is told its result is unknown. Before, such a request
   failed as interrupted and its text was erased, while the same request
-  survived a crash. Requests on Codex, Claude Code and the other official
+  survived a crash. Restarts that follow each other within a second or two do
+  not lose it either. Requests on Codex, Claude Code and the other official
   clients still end as interrupted.
 - A chat request a restart cut before anything was sent for it goes back in the
   queue with its text, after a planned restart and after a crash. Before, it

@@ -132,7 +132,7 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~settled_tools =
       if settled_tools then (
         let call = match !child_receipt with
           | Some (Ok (Keeper_native_call.Active call)) -> call
-          | Some (Ok (No_native_call | Terminal_unacknowledged _)) | Some (Error _) | None ->
+          | Some (Ok (No_native_call | Goes_on _ | Terminal_unacknowledged _)) | Some (Error _) | None ->
             fail "cancelled child lost its original native receipt" in
         let checkpoint = Keeper_checkpoint_store.load_retained_exact_snapshot
             ~session_dir ~reference:call.checkpoint |> require "retained checkpoint"
@@ -311,10 +311,10 @@ let test_stop_keeps_the_call_open ~settled_tools () =
     let same_call = match stopped.child_receipt, stopped.native_call with
       | Some (Ok (Keeper_native_call.Active _ as read)), (Keeper_native_call.Active _ as kept) ->
         Keeper_native_call.equal_state read kept
-      | ( (Some (Ok (Keeper_native_call.No_native_call | Keeper_native_call.Active _
+      | ( (Some (Ok (Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _
                     | Keeper_native_call.Terminal_unacknowledged _))
           | Some (Error _) | None)
-        , ( Keeper_native_call.No_native_call | Keeper_native_call.Active _
+        , ( Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _
           | Keeper_native_call.Terminal_unacknowledged _ ) ) -> false in
     check bool "the cancelled child and the stopped Owner hold the same open call" true same_call;
     check string "the stopped operation stays running" "running" (state_name stopped.operation);

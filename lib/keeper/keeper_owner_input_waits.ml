@@ -16,7 +16,7 @@ let original_wait (a : Actor.t) store ~trace_id ~operation_id ~request =
   let* native = Keeper_chat_native_call.direct_native_call store ~operation_id in
   let* call = match native with
     | Keeper_native_call.Terminal_unacknowledged (call,{Agent_core.Agent.recovery=Retire;_}) -> Ok call
-    | Keeper_native_call.No_native_call | Active _
+    | Keeper_native_call.No_native_call | Active _ | Goes_on _
     | Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Operator_repair_required Effect_outcome_unknown;_}) ->
       Error Keeper_chat_operation_store.Native_call_unsettled in
   let* observation = Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id in

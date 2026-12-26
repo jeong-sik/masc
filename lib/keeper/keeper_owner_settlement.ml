@@ -27,6 +27,10 @@ let settle_native_call (a : Actor.t) ~operation_id ~policy =
        | Agent_core.Agent.Retire -> Ok Runner.Native_call_settleable
        | Agent_core.Agent.Operator_repair_required
            Agent_core.Agent.Effect_outcome_unknown -> Ok Runner.Native_call_effect_unknown)
+    | Keeper_native_call.Goes_on _ ->
+      (match policy with
+       | Runner.Leave_active_call_for_restart -> Ok Runner.Native_call_left_for_restart_recovery
+       | Runner.Close_active_call -> Ok Runner.Native_call_settleable)
     | Keeper_native_call.Active call ->
       (match policy with
        | Runner.Leave_active_call_for_restart -> Ok Runner.Native_call_left_for_restart_recovery
@@ -52,9 +56,10 @@ let settle_native_call (a : Actor.t) ~operation_id ~policy =
 ;;
 
 (* A request cut before its dispatch has no call to leave open, but its record
-   still says that it was not sent, and a call that ended keeps its result in
-   its journal. The next process goes on from either, whatever else went wrong
-   while the stop took the child down. A child that returned its failure has
+   still says that it was not sent. A call that ended keeps its result in its
+   journal, and one that failed keeps the checkpoint the next candidate would
+   have gone on from. The next process goes on from each, whatever else went
+   wrong while the stop took the child down. A child that returned its failure has
    already told it, and an operator's interrupt called the request off. *)
 let left_for_next_process (a : Actor.t) ~operation_id ~ended =
   match ended with

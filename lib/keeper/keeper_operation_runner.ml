@@ -150,6 +150,7 @@ let settleable_batch store =
     let* native_call = Keeper_chat_native_call.direct_native_call store ~operation_id in
     (match native_call with
      | Keeper_native_call.No_native_call
+     | Keeper_native_call.Goes_on _
      | Keeper_native_call.Terminal_unacknowledged
          (_, { Agent_core.Agent.recovery = Agent_core.Agent.Retire; _ }) ->
        Keeper_chat_operation_store.batch_operations store ~operation_id

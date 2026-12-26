@@ -300,7 +300,7 @@ type action =
           notification that arrives twice or after the execution settled
           changes nothing. The phase does not change. *)
   | Suspend_cut_call of string
-      (** An execution with an [Active] native call, whose operation goes back
+      (** An execution with an [Active] or [Goes_on] native call, whose operation goes back
           to the queue because its process ended: from [Running] or a resuming
           phase to [Recovering (Cut_call _)]. The call and what the execution
           owns stay. One execution per Keeper may be running, and this one

@@ -169,7 +169,7 @@ let interrupt_running owner id =
 
 let is_unknown_effect = function
   | Native.Terminal_unacknowledged (_, disposition) -> disposition = unknown_effect_disposition
-  | Native.No_native_call | Native.Active _ -> false
+  | Native.No_native_call | Native.Goes_on _ | Native.Active _ -> false
 ;;
 
 let is_running (operation : Chat_operation.t) =
@@ -645,7 +645,7 @@ let test_stopping_owner_leaves_the_active_call_for_restart_recovery () =
        check bool "the native call stays active" true
          (match Keeper_chat_native_call.direct_native_call store ~operation_id:id with
           | Ok (Native.Active _) -> true
-          | Ok (Native.No_native_call | Native.Terminal_unacknowledged _) | Error _ -> false))
+          | Ok (Native.No_native_call | Native.Goes_on _ | Native.Terminal_unacknowledged _) | Error _ -> false))
 ;;
 
 (* These cases exercise the actual child mailbox, retained filesystem and
@@ -871,7 +871,7 @@ let test_owned_input_wait ?response fixture () =
        check bool "refusal leaves original running" true (is_running (operation_of owner id));
        check bool "refusal mints no wait" true (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)=None);
        check bool "refusal preserves native receipt" true (match native_state owner id with
-         | Native.Terminal_unacknowledged _ -> true | No_native_call | Active _ -> false);
+         | Native.Terminal_unacknowledged _ -> true | No_native_call | Goes_on _ | Active _ -> false);
        check bool "refusal preserves exact input owner" true
          ((owner_ok (Keeper_owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed (Option.get !owned));
        Eio.Promise.resolve release ()

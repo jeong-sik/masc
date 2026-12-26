@@ -22,7 +22,8 @@ let interrupted_without_references (execution : Semantic.t) =
     then Keeper_execution_scope_id.direct_operation_id execution.id
     else None
   | Semantic.Recovering {origin = Semantic.Interrupted_execution; _},
-    (Keeper_native_call.Active _ | Keeper_native_call.Terminal_unacknowledged _)
+    (Keeper_native_call.Active _ | Keeper_native_call.Goes_on _
+    | Keeper_native_call.Terminal_unacknowledged _)
   | (Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _
     | Semantic.Preparation_wait _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
     | Semantic.Suspended _ | Semantic.Settled _
@@ -30,7 +31,7 @@ let interrupted_without_references (execution : Semantic.t) =
         | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Cut_call _ | Semantic.Runtime_retry _
         | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}),
     (Keeper_native_call.No_native_call | Keeper_native_call.Active _
-    | Keeper_native_call.Terminal_unacknowledged _) -> None
+    | Keeper_native_call.Goes_on _ | Keeper_native_call.Terminal_unacknowledged _) -> None
 ;;
 
 (* No action resumes [Interrupted_execution], and an operation that ended never

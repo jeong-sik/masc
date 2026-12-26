@@ -134,14 +134,13 @@ Owner 는 이미 「멈춘 작업의 native 호출은 열어 두고 다음 기�
 - 정상 재기동이 남기는 기록 모양을 비정상 종료와 같게 만든다. 그러면 두 경로가 같은 판정을 받는다. 기동 정리가 3.2 의 표로 판정하고, 그 작업을 집은 claim 이 끊긴 구간을 판정한다(4.4, 4.5).
 - 운영자 중단(`Operator_interrupt`)은 지금처럼 기록을 닫는다. 운영자가 끝내라고 한 일이다.
 - 작업의 새 실패 종류와 횟수 한도는 더하지 않는다. 기동 정리가 끝내는 작업은 지금처럼 `Interrupted_by_restart` 로 끝난다. 답이 transcript 에 이미 저장된 작업은 멈출 때도 다음 기동에서도 `succeeded` 로 끝난다. Slack·Discord·Telegram·iMessage 로 보내는 답은 transcript 가 아니라 「보내기」 기록으로 판정한다. 같은 답을 밖으로 두 번 보내지 않는다(4.11). claim 에서 실패한 작업은 지금 있는 실패 종류로 끝난다(4.3).
-- 저장 상태는 둘을 더한다. 4.5 의 「끊긴 Tool 결과」와 4.11 의 「보내기」 기록이다. 앞의 것이 없으면 기록이 사실과 다르게 남고, 뒤의 것이 없으면 답이 두 번 나간다.
-- 「끊긴 Tool 결과」는 Core journal 에 생성자를 더하기만 한다. 이미 있는 journal 은 그대로 읽힌다. 작업 저장소의 실행 기록에는 「재기동이 끊은 호출」이라는 기다림 이유(`Cut_call`)를 더한다(4.10). 표의 모양과 스키마 판은 그대로다. 「보내기」 기록은 보내기 시작한 작업의 실행 기록에만 있는 칸이다. 앞 이미지는 둘 중 하나라도 적힌 기록을 읽지 못하고, 그 Keeper 의 작업 저장소를 열지 않는다.
+- 저장 상태는 셋을 더한다. 4.4 의 「이어 가는 자리」(`Goes_on`), 4.5 의 「끊긴 Tool 결과」, 4.11 의 「보내기」 기록이다. 첫째가 없으면 두 호출 사이에 온 재기동이 작업을 잃는다. 둘째가 없으면 기록이 사실과 다르게 남는다. 셋째가 없으면 답이 두 번 나간다.
+- 「끊긴 Tool 결과」는 Core journal 에 생성자를 더하기만 한다. 이미 있는 journal 은 그대로 읽힌다. 작업 저장소의 실행 기록에는 「재기동이 끊은 호출」이라는 기다림 이유(`Cut_call`)를 더한다(4.10). 표의 모양과 스키마 판은 그대로다. 「보내기」 기록은 보내기 시작한 작업의 실행 기록에만 있는 칸이다. 「이어 가는 자리」는 호출 칸의 새 종류다. 앞 이미지는 셋 중 하나라도 적힌 기록을 읽지 못하고, 그 Keeper 의 작업 저장소를 열지 않는다.
 - 이어 하기는 조건이 맞을 때만 일어난다. 아래 모양은 이어지지 않는다. 정상 재기동이 작업을 언제나 보존한다고 약속하지 않는다.
-  - 기록에 성공이 아닌 terminal 이 이미 있다(3.2). 호스트 멈춤이 아닌 취소는 지금처럼 기록을 닫는다(4.2). 성공한 terminal 은 답을 되읽는다(4.11).
+  - 기록에 취소 terminal 이 이미 있다. 호스트 멈춤이 아닌 취소는 지금처럼 기록을 닫는다(4.2). 성공한 terminal 은 답을 되읽는다(4.11). 실패한 terminal 은 결과를 모르는 Tool 이 있을 때만 작업을 끝낸다(4.4).
   - writer 종료가 증명되지 않았다(4.7).
   - 기동 정리가 기록을 읽지 못했다(4.8).
   - 끊긴 Tool 이 terminal Tool 이거나 하위 실행 안에 있다(4.5).
-  - 4.4 의 retire 뒤 새 호출을 묶기 전에 claim 이 끝났다.
   - claim 이 호출을 `Active` 로 둔 채 실패했다. Owner 가 호출을 닫고 작업을 실패로 끝낸다(4.3).
   - 묶인 runtime 이 재기동 뒤 설정에 없다(§6).
   - 공식 클라이언트 레인이다(3.4).
@@ -198,48 +197,54 @@ agent_core 는 masc 의 예외를 모른다. 의존 순서가 agent_core 아래�
 **기동 정리가 아니라 claim 인 이유**
 
 - 기동 정리는 Owner 의 명령 안에서 돈다(`keeper_owner.ml:2033-2094`). 그 안에서는 그 Owner 의 mailbox 를 부를 수 없다(`keeper_direct_native_continuation.ml:165-167`). 기동 정리에서 닫으려면 호출 terminal·`Suspend`·다시 큐를 한 번에 쓰는 store transaction 과, retained 체크포인트를 가리키는 continuation 의 저장 모양을 새로 만들어야 한다.
-- claim 은 Owner 의 자식 fiber 에서 돈다. 이미 있는 Owner 명령 둘이면 된다. 호출에 terminal 을 적는 명령(`keeper_direct_native_continuation.ml:159-162`)과, `Retire` 로 끝난 호출을 새 호출로 바꾸는 Bind(`:387-419`)다.
+- claim 은 Owner 의 자식 fiber 에서 돈다. Owner 명령 둘이면 된다. 「이 호출의 체크포인트에서 이어 간다」를 적는 명령(`go_on_from_direct_native_call`)과, 그 기록을 새 호출로 바꾸는 Bind 다.
 - 기동 정리에서 닫으면 journal 을 쓰는 동안 Owner 가 다른 명령을 받지 못한다. 예외가 새면 registry 가 그 Owner 를 멈춘다(`keeper_owner.ml:2092-2094`, `keeper_owner_registry.ml:274-277`). claim 에서 닫으면 retire 가 실패해도 Owner 는 계속 돈다. 그 작업은 실패로 끝나고 Keeper 는 다음 작업을 집는다(4.3).
-- 새 저장 필드, 새 store transaction, 스키마 변경이 없다.
+- 스키마는 그대로다. 호출 칸에 종류 하나를 더한다.
+
+**이어 하는 작업의 호출 칸**
+
+이어 하는 작업은 어느 순간에나 아래 셋 가운데 하나다. 기동 정리는 이 셋만 판정한다.
+
+| 호출 칸 | 뜻 | 다음 기동 |
+|---|---|---|
+| `Active` 앞 호출 | 앞 호출이 열려 있다 | 다시 큐에 넣는다. claim 이 아래 순서를 1 부터 한다 |
+| `Goes_on` 앞 호출 | 앞 호출은 끝났고, 그 호출의 `checkpoint` 에서 이어 간다. 그 호출이 한 Tool 의 결과는 모두 안다 | 다시 큐에 넣는다. claim 이 아래 순서를 3 부터 한다 |
+| `Active` 새 호출 | 새 호출이 열려 있다 | 새 호출을 같은 규칙으로 판정한다 |
+
+호출의 실행 기록(journal)은 작업 저장소와 다른 파일이다. 둘을 한 transaction 으로 쓸 수 없다. 그래서 저장소에 `Goes_on` 을 먼저 적고 journal 을 나중에 닫는다. 그 사이에 죽으면 다음 claim 이 journal 을 마저 닫는다.
 
 **순서**
 
-claim 이 native 호출을 열기 직전의 준비(`keeper_direct_native_continuation.ml:295`)에서 한다. 준비는 지금도 `Active` 호출을 복원하고(`:308-309`), writer 종료를 Owner 에 묻는다(`:346-356`).
+claim 이 native 호출을 열기 직전의 준비(`Keeper_direct_native_continuation.prepare`)에서 한다.
 
-1. writer 종료가 증명된 호출(4.7)이면 `retire_uncollected_turn` 을 부른다. `checkpoint_turn_count` 는 `call.checkpoint` 참조의 `turn_count` 다(`keeper_checkpoint_ref.mli:4-8`). 증명이 없는 호출에는 부르지 않는다.
-2. `Not_uncollected` 면 지금처럼 같은 호출을 이어 한다(5.2).
-3. `Retired` 면 그 disposition 을 호출의 terminal 로 적는다. 호출은 `Terminal_unacknowledged(Retire)` 가 된다. recovery 는 기록 전체에서 나온다. 결과 없는 Tool attempt 가 다른 곳에 남아 `Retire` 가 아니면 새 호출을 열지 않는다. Bind 가 거절하고(`keeper_direct_native_continuation.ml:409-412`) 작업은 실패로 끝난다.
-4. 끊긴 호출의 `call.checkpoint` 에서 새 실행을 연다. 실행이 준비되면 Bind 가 앞 호출을 새 호출로 바꾼다.
+1. writer 종료가 증명된 호출(4.7)이면 `retire_uncollected_turn` 을 부른다. `checkpoint_turn_count` 는 `call.checkpoint` 참조의 `turn_count` 다(`keeper_checkpoint_ref.mli:4-8`). 증명이 없는 호출에는 부르지 않는다. 답이 있는 턴이면 `Not_uncollected` 다. 지금처럼 같은 호출을 이어 한다(5.2).
+2. `retire_uncollected_turn` 은 journal 을 닫기 직전에 `before_close` 를 부른다. 이때 journal 의 쓰기 잠금을 쥐고 있고, Tool 시도마다 결과가 있는지 읽은 뒤다. 결과를 모두 알면 masc 가 저장소에 `Goes_on` 을 적는다. 모르는 결과가 있으면 「효과 모름」 영수증을 적고 이어 가지 않는다. `before_close` 가 오류를 내면 journal 에 아무것도 쓰지 않는다.
+3. journal 이 아직 열려 있으면 닫는다.
+4. 앞 호출의 `call.checkpoint` 에서 새 실행을 연다. 실행이 준비되면 Bind 가 `Goes_on` 을 새 `Active` 로 바꾼다. Bind 는 앞 호출이 settle 한 결과를 새 seed 가 모두 가졌는지 본다.
 5. 새 호출이 끊긴 턴 k 의 provider 호출을 다시 낸다.
 
-- retire 가 오류를 내면 기록을 한 번 더 읽는다(#52359 §4.2 의 5).
-  - terminal 이 생겼으면 읽은 terminal 의 disposition 을 호출의 terminal 로 적고 4 로 간다. 준비 앞의 `load` 가 지금 하는 일과 같다(`keeper_direct_native_continuation.ml:154-163`). 이 claim 의 `load` 가 읽었을 때는 terminal 이 없었고(`:236-240`) 앞 writer 는 끝났으므로, 그 terminal 은 이번 retire 가 쓴 것이다.
-  - 없으면 그 claim 은 실패한다. Owner 가 호출을 「효과 모름」 영수증으로 닫고 작업을 실패로 끝낸다(4.3). 그 Keeper 는 다음 작업을 집는다.
+- retire 가 오류를 내면 기록을 한 번 더 읽는다(#52359 §4.2 의 5). terminal 이 생겼으면 4 로 간다. 없으면 그 claim 은 실패한다(4.3).
+- 턴을 닫는 조건은 「열린 턴 하나에 답이 없다」다. 끝난 시도 가운데 성공한 것도, Tool 을 부른 것도 없으면 답이 없는 턴이다. provider 시도를 아직 열지 않은 턴도 그렇다.
+  - 준비한 Tool 목록이 앞 기동과 다른 것은 정상이다. 붙인 Tool 은 대화 이력에서 다시 읽는다. 끊긴 턴의 요청이 이력을 줄이면(compaction) 다음 기동의 이력에는 그 Tool 을 붙인 기록이 없다. 실제 journal 에서 24 개가 23 개가 됐다(2026-12-26).
+  - 그래서 답이 없는 턴은 같은 호출로 잇지 않는다. 목록을 견줄 일이 없다.
+- 다음 후보도 `Goes_on` 에서 연다. 기동 뒤 첫 claim 이 앞 호출을 끝낸 다음 다른 runtime 이 새 호출을 열 수 있다. 같은 runtime 이면 앞 호출의 Tool 목록, system prompt, 문맥을 그대로 쓴다. 다른 runtime 이면 제 설정과 넘겨받은 체크포인트를 쓴다.
 
-**새 호출을 여는 근거는 이번 retire 의 결과다**
+**새 호출의 후보가 모두 실패하거나, 실패한 뒤에 재기동이 오면**
 
-- 근거는 이번 retire 가 기록을 닫았다는 사실이다. 1 이 돌려준 `Retired` 값이거나, 오류 뒤 다시 읽어 새로 생긴 terminal 이다. 영수증의 `Retire` 로 가르지 않는다. recovery 는 실행이 어떻게 끝났는지가 아니라 Tool attempt 마다 결과가 있는지로 정해진다(`packages/agent_core/lib/agent/agent.mli:326-330`). `Succeeded` 로 끝난 실행도 `Retire` 다. `Retire` 로 가르면 끝난 작업을 다시 돌린다.
-- claim 이 처음 본 호출이 이미 `Terminal_unacknowledged` 이거나 기록에 terminal 이 있으면 지금처럼 거절한다(`keeper_direct_native_continuation.ml:232-244`, `keeper_turn.ml:478-479`).
+- 실패한 호출은 `Terminal_failed` 로 끝난다. 결과를 모르는 Tool 이 없으면 recovery 는 `Retire` 다. 그 claim 안에서는 지금처럼 다음 후보가 이 호출 뒤에 새 호출을 연다.
+- 작업이 끝나기 전에 재기동이 오면 기동 정리가 `Goes_on` 으로 바꾸고 제자리로 돌려보낸다. 저장소에 terminal 이 적혔든, journal 에만 적혔든 같다. 아직 누구에게도 실패라고 알리지 않은 작업이다.
+- 취소로 끝난 호출은 이어 가지 않는다. 운영자가 끝낸 일이다.
+- 후보가 모두 실패하면 작업은 지금처럼 실패로 끝난다. 재기동 없이 난 실패는 이 RFC 가 바꾸지 않는다.
 
-**죽는 구간**
+**공식 클라이언트로 넘어가면**
 
-| 죽은 때 | 남은 모양 | 다음 기동 |
-|---|---|---|
-| claim 뒤, retire 전 | 행 `running`, 호출 `Active`, journal 열림 | 다시 큐에 넣는다. 다음 claim 이 1 부터 한다 |
-| retire 뒤, 3 전 | 호출 `Active`, journal 에 `Cancelled` terminal | 3.2 의 「`Active` 호출, 기록에 terminal 있음」. 작업은 `Interrupted_by_restart` 로 끝난다 |
-| 3 뒤, Bind 전 | 호출 `Terminal_unacknowledged(Retire)`. 새 실행 디렉터리가 만들어졌으면 묶이지 않은 채 남는다 | 3.2 의 「`Terminal_unacknowledged`」. 작업은 `Interrupted_by_restart` 로 끝난다 |
-| Bind 뒤 | 새 호출 `Active`, 새 journal | 새 호출을 같은 규칙으로 판정한다 |
-
-- 둘째·셋째 구간에서는 일이 사라진다. 끝난 일을 다시 돌리지는 않는다.
-- 정상 종료가 3 과 Bind 사이에 와도 셋째 줄과 같다. 멈추는 Owner 는 호출 terminal 은 받고 Bind 는 거절한다(`keeper_owner.ml:2406-2412`).
-- 두 구간도 이어 하려면 journal terminal 이 「재기동 뒤 정리가 닫았다」를 typed 로 담아야 한다(§10).
-- 3 과 Bind 사이에 준비가 실패하면 작업을 실패로 끝낸다. 다음 후보로 넘어가거나 미루지 않는다. `Suspend` 계열 전이는 `Retire` 로 끝난 호출을 내리면서 다른 continuation 을 받는다(`keeper_semantic_execution.ml:872-877`). 그 continuation 의 loader 는 retained 체크포인트를 모른다.
+다음 후보가 공식 클라이언트면 보내기 직전에 `enter_direct_preparation` 이 `Goes_on` 이나 끝난 호출을 비운다. 그 뒤에 한 일은 그 클라이언트만 안다. 앞 호출의 체크포인트에서 이어 하면 같은 일을 두 번 할 수 있다.
 
 **새 호출은 retained 체크포인트에서 연다**
 
 - 새 native 호출의 시작점은 끊긴 호출의 `call.checkpoint` 다. 그 호출이 마지막으로 옮긴 retained 체크포인트이고, 끊긴 턴 k 의 provider 호출 전이다(#52359 §4.2 의 1).
 - 새 호출은 `Continue_from_checkpoint` 로 연다. 체크포인트로 시작하는 native 호출이 이미 쓰는 경로다(`keeper_turn_driver_try_provider.ml:2748`).
-- 새 호출의 runtime 은 끊긴 호출에 묶인 `runtime_id` 다. 준비는 호출을 복원할 때 runtime 과 모델이 같은지 이미 확인한다(`keeper_direct_native_continuation.ml:318-322`). 5.2 와 같은 준비 경로를 쓴다. 이 경로로 새 호출을 여는 코드는 아직 읽지 않았다(§10).
+- 새 호출의 runtime 은 끊긴 호출에 묶인 `runtime_id` 다. 준비는 호출을 복원할 때 runtime 과 모델이 같은지 이미 확인한다(`keeper_direct_native_continuation.ml:318-322`). 5.2 와 같은 준비 경로를 쓴다. 
 - 새 호출의 seed 는 `call.checkpoint` 의 이력을 줄이거나 바꾸지 않고 그대로 쓴다. Bind 는 지금 검증을 그대로 하지만 이 조건을 다 확인하지는 않는다.
   - Bind 는 새 seed 가 앞 호출이 settle 한 Tool 결과를 모두 가졌는지 본다. 앞 호출에 Tool 시도가 있었으면 앞 호출의 마지막 체크포인트 이력이 새 seed 의 접두어인지도 본다(`keeper_direct_native_continuation.ml:393-407`).
   - 앞 호출에 Tool 시도가 없었으면 Bind 는 이력을 보지 않는다(`keeper_direct_native_continuation.ml:404-407`). 작업의 첫 provider 호출에서 끊긴 경우가 그렇다. 이 경우는 시험이 seed 를 `call.checkpoint` 와 대조한다(§8).
@@ -430,7 +435,7 @@ Keeper 하나, Agent API 레인, 채팅 작업 하나의 틱이다.
 |---|---|---|---|
 | N | 턴 k 의 provider 호출 중 SIGTERM | 기록 `Cancelled` 로 닫힘, 작업 `failed`, 입력 지움 | 기록 열린 채, 작업 `running`, 입력 남음 |
 | N+1 | 기동 정리 | 정리할 행 없음 | terminal 없음 → 다시 큐 |
-| N+2 | Owner 가 작업을 집는다 | — | #52359 retire → 호출 terminal → retained `call.checkpoint` 에서 `Continue_from_checkpoint` 로 새 native 호출을 묶고 턴 k 를 다시 한다 |
+| N+2 | Owner 가 작업을 집는다 | — | `Goes_on` 을 적고 앞 journal 을 닫는다 → retained `call.checkpoint` 에서 `Continue_from_checkpoint` 로 새 native 호출을 묶고 턴 k 를 다시 한다 |
 | N+3 | 작업이 끝난다 | 보낸 쪽은 N 에 실패를 받음 | 보낸 쪽은 N+3 에 답을 받음 |
 
 ### 5.2 Tool 실행 중에 정상 재기동
@@ -449,7 +454,8 @@ Keeper 하나, Agent API 레인, 채팅 작업 하나의 틱이다.
 - 이어 하기는 작업마다 재기동 한 번에 provider 호출 하나를 잃는다. 끊긴 호출 하나다.
 - 다음 재기동은 그때의 `call.checkpoint` 에서 잇는다. 그 사이 체크포인트가 나아갔으면 그 뒤에서, 그대로면 같은 자리에서 잇는다.
 - 재기동이 몇 번 이어져도 같은 규칙이다. 횟수로 끝내지 않는다(4.6).
-- 기동 정리가 다시 넣은 작업이 claim 되기 전에 또 재기동해도 같다. 행은 `queued`, 호출은 `Active` 로 남고, 다음 기동의 집합이 그 호출을 담는다(4.7).
+- 기동 정리가 다시 넣은 작업이 claim 되기 전에 또 재기동해도 같다. 행은 `queued`, 호출은 `Active` 나 `Goes_on` 으로 남고, 다음 기동이 같은 규칙으로 잇는다(4.7).
+- 앞 호출을 끝내고 새 호출을 묶기 전에 재기동해도 같다. 호출 칸이 `Goes_on` 이다(4.4).
 - 5.1 의 경로는 이어 하기 한 번에 native 호출 기록과 실행 디렉터리가 하나씩 는다. 상한은 없다. 그 작업이 도는 중에 맞은 재기동 수만큼 는다.
 
 ### 5.4 Keeper 여럿
@@ -518,9 +524,9 @@ masc:
 - 멈춤이 시작된 뒤 Owner 가 턴의 요청을 거절 → 사람에게 실패를 알리지 않는다. 다음 기동이 답한다(4.9).
 - 멈추지 않는 Owner 에서 자식이 취소로 끝남 → 작업 `failed`, 그 Keeper 의 다음 작업이 돈다(4.9).
 - claim 이 처음 본 호출이 이미 `Terminal_unacknowledged(Retire)` → 새 호출을 열지 않는다.
-- retire 가 `Retired` → 앞 호출은 `Terminal_unacknowledged(Retire)`, 새 호출이 묶이고 새 seed 는 앞 호출의 `call.checkpoint` 이력을 그대로 가진다. runtime 은 앞 호출과 같다.
+- retire 가 `Retired` → 호출 칸은 `Goes_on`, 이어서 새 호출이 묶이고 새 seed 는 앞 호출의 `call.checkpoint` 이력을 그대로 가진다. runtime 은 앞 호출과 같다.
 - 앞 호출에 Tool 시도가 없던 경우(첫 provider 호출에서 끊김)도 새 seed 를 `call.checkpoint` 와 대조한다. Bind 는 이 경우 이력을 보지 않는다.
-- retire 가 오류를 냈고 다시 읽은 기록에 terminal 이 있음 → 그 disposition 이 호출의 terminal 이 되고 새 호출이 묶인다.
+- retire 가 오류를 냈고 다시 읽은 기록에 terminal 이 있음 → 새 호출이 묶인다.
 - retire 가 오류를 냈고 terminal 이 없음 → claim 실패, 호출은 「효과 모름」 영수증, 작업 `failed`. 그 Keeper 의 다음 작업이 돈다.
 - retire 가 `Not_uncollected` → 같은 호출을 이어 한다.
 - writer 종료가 증명되지 않은 호출 → retire 를 부르지 않는다.
@@ -531,8 +537,14 @@ masc:
 - claim 이 기동 정리보다 먼저 묶은 호출 → 기동 정리 뒤에도 `Resume_writer_exit_unproven`.
 - 멈춤과 운영자 중단이 두 순서로 → `Turn_cancelled`.
 - 멈춘 Owner → 새 자식 0개, `Bind` 거절. 같은 Keeper 에 새 Owner 를 만들면 기동 정리부터 돈다.
-- 4.4 의 retire 전, retire 와 호출 terminal 사이, 호출 terminal 과 Bind 사이, Bind 뒤에 죽음을 주입 → 다음 기동이 4.4 표대로 판정한다. 둘째·셋째는 `Interrupted_by_restart` 이고 끝난 일은 다시 돌지 않는다.
-- retire 뒤 Bind 전에 준비가 실패 → 작업 `failed`. 다음 후보로 넘어가거나 미루지 않는다.
+- 이어 하는 도중의 여섯 순간에 정상 재기동과 강제 종료를 각각 넣는다 → 다음 기동이 이어 하고 작업은 `succeeded`. Tool 은 한 번만 돌고, 마지막 요청에 질문과 Tool 결과가 하나씩 있다(`test/test_keeper_resume_boundaries.ml`).
+  - Tool 을 준비했고 아직 보내지 않음, 요청을 보냄, `Goes_on` 을 적었고 앞 journal 은 열림, 앞 journal 을 닫았고 새 호출은 없음, 새 호출의 첫 후보가 실패함, 다음 후보의 요청을 보냄.
+  - 기동마다 준비하는 Tool 목록이 다르다.
+- 같은 순간에 다섯 번 이어서 끊음, 여섯 순간을 차례로 정상 재기동과 강제 종료로 끊음 → 같은 결과.
+- 같은 여섯 순간에 운영자 중단 → `Turn_cancelled`. 이어 하지 않는다.
+- 두 호출 사이에서 재기동한 작업을 운영자가 취소 → `cancelled`, 체크포인트를 놓는다.
+- 공식 클라이언트에 들어간 뒤 재기동 → 앞 호출에서 이어 하지 않는다.
+- `before_close` 가 오류를 냄 → journal 에 아무것도 쓰지 않는다.
 - 기동 정리가 다시 넣은 호출의 첫 claim → `Resume_after_writer_exit`. Bind 뒤 같은 호출을 다시 열면 → `Resume_writer_exit_unproven`. 이 이미지가 4.4 로 묶은 새 호출도 같다.
 - 같은 이미지에서 pool 을 다시 설치 → Owner 는 `Prior_writers_unproven`, claim 은 `Resume_writer_exit_unproven`.
 - 다시 큐에 든 작업(`queued`, 호출 `Active`)을 운영자가 취소 → 호출은 「효과 모름」 영수증, 작업 `cancelled`, 그 작업의 claim 0회.
@@ -561,6 +573,7 @@ masc:
 | L4.3 | masc Owner: 자식이 `Active` 호출을 둔 채 실패하면 닫는다(4.3). masc claim: retire 뒤 retained 체크포인트에서 새 호출(4.4). #52359 L2 다 | L1·L4.2 | 실패한 턴이 그 Keeper 의 큐를 다음 기동까지 막지 않는다. 비정상 종료 뒤 모으기 전에 끊긴 작업이 turn counter 불일치 대신 이어진다 |
 | L5 | masc Owner: 멈출 때 4.2 의 함수를 넘긴다(4.3) | L2·L3·L4.3 | 정상 재기동도 위 두 경로를 탄다. 넘기는 함수는 `Keeper_owner_signals.is_server_stop` 이다 |
 | L6 | masc: claim 이 실행 기록을 `Ready` 로 쓰고, 보내기 전에 끊긴 작업을 다시 큐에 넣는다(4.9) | L5 | 요청을 보내기 전에 끊긴 작업의 입력이 남고 다음 기동이 처음부터 돌린다 |
+| L6.1 | 호출 칸에 `Goes_on` 을 더한다. 답이 없는 턴은 provider 시도가 없어도 닫고 새 호출로 잇는다(4.4) | L6 | 짧은 사이에 거듭 재기동해도 두 호출 사이에서 작업을 잃지 않는다 |
 | L7 | 끊긴 작업을 제자리로 돌리고 실행 기록의 자리를 놓는다(4.10). 답이 나온 호출은 기록에서 답을 읽고, 밖으로 보내기를 적는다(4.11) | L6 | 끊긴 작업 뒤에 기다리던 작업을 잃지 않는다. 저장하기 전에 끊긴 답을 다시 만들지 않고 전한다. 밖의 채널에 같은 답을 두 번 보내지 않는다 |
 
 - L3 은 운영 동작을 바꾸지 않는다. 「재기동 뒤」 근거(4.7)가 L4 에 생기므로, `Resume_after_writer_exit` 를 넘기는 일도 L4 다.
@@ -583,12 +596,6 @@ masc:
   - 비정상 종료 뒤 `Process_restarted` 가 `Ambiguous` 로 남는 동작도 같이 정한다. 세션 저장소 주석은 이런 상태가 그 Keeper 의 다음 턴을 모두 막았다고 적는다(`keeper_official_client_session_store.ml:54-59`, #28012).
   - 이 RFC 와 따로 쓴다.
 - **저장된 runtime·계정이 재기동 뒤 없는 경우**(6). #52359 §10 둘째 항목과 같다. 재현한 뒤, 4.4 처럼 호출을 닫고 다른 runtime 으로 새 호출을 열지 정한다.
-- **retire 와 Bind 사이에 claim 이 끝나는 경우**. 판정은 4.4 의 표다. 다음 기동은 작업을 `Interrupted_by_restart` 로 끝낸다. 호출이 `Active` 면 기록의 terminal 을 읽어서, `Terminal_unacknowledged` 면 호출의 영수증으로 판정한다(#52359 §5). terminal 증거에 retire 원인을 남기면(#52359 §10 첫 항목) 두 구간도 이어 할 수 있다. 이 RFC 는 지금 경로를 두고, 시험(§8)으로 판정을 고정한다.
-  - 좁은 구간은 아니다. Keeper 8 개가 함께 일하고 부하가 있을 때 retire 에서 Bind 까지 중앙값 184ms 였다(130 번, 2026-12-26 측정). 재기동 1 초쯤 뒤에 다시 정상 재기동하면 걸린다. 연달아 세 번 재기동하는 시험에서 작업 96 개 가운데 23 개가 이렇게 끝났고, 그중 14 개는 한 번의 시험에서 나왔다.
-- **Tool 목록을 적은 뒤 provider 시도를 열기 전에 끊기는 경우**. 이어 하는 실행의 Tool 목록이 적힌 것과 다르면 `prepared tools differ from the committed turn` 으로 실패한다. 같은 시험에서 한 번 나왔다. 고치지 않았다.
-- **새 호출을 묶인 runtime 으로 여는 준비 경로**(4.4). 준비가 복원한 호출의 runtime 으로 새 호출을 여는 코드는 읽지 않았다. L4.3 에서 확인한다. 새 호출의 첫 provider 시도가 실패한 뒤의 두 길도 그때 정하고 시험으로 고정한다.
-  - 미뤄지는 길: 어느 continuation 으로 이어 하는지.
-  - 같은 claim 에서 다음 후보로 넘어가는 길: claim 은 `Retire` 로 닫힌 새 호출을 「이어 할 호출 없음」으로 읽는다(`keeper_turn_driver.ml:2689-2694`). 다음 후보의 준비는 그 턴의 체크포인트와 입력으로 또 새 호출을 연다(`keeper_direct_native_continuation.ml:308-316`). Bind 는 방금 닫힌 새 호출만 대조한다. 그 호출에는 Tool 시도가 없어서 이력을 보지 않는다(`:404-407`). 끊긴 호출이 settle 한 결과가 retained 체크포인트에만 있으면 다음 후보의 seed 에서 빠질 수 있다. 다음 후보가 실제로 받는 seed 는 읽지 않았다.
 - **기다리다 풀린 작업이 canonical 에 저장할 때**(#52663). 재기동이 끊은 작업은 제자리로 돌아가므로 이 문제가 없다(4.10). Gate·재시도·입력을 기다리다 풀린 작업은 맨 뒤로 간다. 그 사이에 돈 작업이 canonical 을 앞으로 옮기면 같은 일이 생길 수 있다. 이 경우는 재현하지 않았다.
   - canonical 저장은 `turn_count` 만 견준다. 들어온 값이 작으면 저장하지 않고 경고만 남긴다(`keeper_checkpoint_store_save.ml:95-107`). 작지 않으면 head 를 통째로 바꾼다. 앞 head 를 잇는 계보인지는 보지 않는다(`:108-140`).
 - **비정상 종료 뒤에도 이을지**. 이 RFC 는 정상 재기동과 비정상 종료를 같게 잇는다(운영자 결정, 2026-11-16). 4.6 의 남는 위험 때문에 다시 정할 수 있다. L5 는 이 결정을 바꾸지 않았다. L5 를 넣을 때 기동 관측값은 보지 않았다.

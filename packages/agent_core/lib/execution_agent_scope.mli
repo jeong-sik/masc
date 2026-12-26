@@ -194,6 +194,10 @@ val open_provider_attempt
     or children. A closed failure at the frontier stays a recovery error. *)
 val resume_provider_attempt : turn -> (provider_resume, error) result
 
+val turn_unanswered : turn -> (bool, error) result
+(** No provider attempt of the turn closed as succeeded or has a Tool
+    invocation. A turn without an attempt is unanswered too. *)
+
 (** Persist the returned request fact once on its exact provider attempt,
     independently of whether a response or an error was returned. *)
 val record_provider_request_provenance

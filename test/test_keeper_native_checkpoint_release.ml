@@ -129,7 +129,7 @@ let run_call ~scenario root =
           Sys.remove path;
           Unix.mkdir path 0o700;
           stuck := Some (sha call.checkpoint)
-        | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ ->
+        | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Terminal_unacknowledged _ ->
           fail "the second checkpoint has no active call")
      | (Replace_then_settle | Suspend_then_resume | Removal_fails), _ -> ());
     Ok () in
@@ -163,7 +163,7 @@ let run_call ~scenario root =
     | Keeper_native_call.Terminal_unacknowledged (call, _) ->
       check_exact "after the terminal receipt the retained files are the named ones";
       call
-    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
+    | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _ ->
       fail "the native call has no terminal receipt" in
   let execute ~sw:turn_sw ~keeper_name:_ ~claim =
     incr executions;

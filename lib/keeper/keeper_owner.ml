@@ -282,6 +282,11 @@ let terminal_direct_native_call t ~operation_id ~execution_digest ~call_id ~disp
     (Keeper_native_call.Terminal { call_id; disposition })
 ;;
 
+let go_on_from_direct_native_call t ~operation_id ~execution_digest ~call_id =
+  update_direct_native_call t ~operation_id ~execution_digest
+    (Keeper_native_call.Go_on { call_id })
+;;
+
 let begin_answer_send t ~operation_id ~turn_ref =
   Handle.request t
     (Command.Record_answer_send { operation_id; change = Keeper_answer_send.Begin { turn_ref } })

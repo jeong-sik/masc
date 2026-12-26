@@ -97,7 +97,10 @@ let block_preparing_operations store ~now =
 ;;
 
 (* Both phases it leaves say that no client was entered: [Ready] for a claimed
-   request, [Preparing_checkpoint] for a resumed client checkpoint. *)
+   request, [Preparing_checkpoint] for a resumed client checkpoint. A native
+   call that ended before this client is let go of in the same transaction: a
+   restart must not go on from it once the client runs, because only the client
+   records what it does. *)
 let enter_direct_preparation store ~now ~operation_id ~execution_digest =
   let* () = Keeper_chat_operation_store.ensure_open store in
   (* An uncertain admission write is never reconciled into client entry. *)
@@ -116,7 +119,10 @@ let enter_direct_preparation store ~now ~operation_id ~execution_digest =
          let* next = Keeper_chat_execution_record.semantic_transition ~now Semantic.Begin_execution expected in
          Keeper_chat_execution_record.update_semantic store ~expected next
        | Some {Semantic.phase=Semantic.Running | Semantic.Resuming_runtime_retry _
-               | Semantic.Resuming_gate _;_} -> Ok ()
+               | Semantic.Resuming_gate _;_} ->
+         Keeper_chat_native_call.apply_direct_native_call_with_db store ~now ~operation_id
+           ~execution_digest Keeper_native_call.Release
+         |> Result.map (fun (_ : Semantic.t) -> ())
        | None -> Error (Keeper_chat_operation_store.Integrity_error "running direct operation has no execution record")
        | Some {Semantic.phase=Semantic.Preparing | Semantic.Recovering _ | Semantic.Preparation_wait _
                | Semantic.Suspended _ | Semantic.Settled _; _} ->

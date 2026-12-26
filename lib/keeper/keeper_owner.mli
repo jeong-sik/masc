@@ -336,6 +336,12 @@ val checkpoint_direct_native_call : t -> operation_id:Chat_operation.Operation_i
 val terminal_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
   call_id:string -> disposition:Agent_core.Agent.execution_terminal_disposition -> (unit, Keeper_owner_error.error) result
 
+val go_on_from_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t ->
+  execution_digest:string -> call_id:string -> (unit, Keeper_owner_error.error) result
+(** On disk before this returns: the operation goes on from this call's
+    checkpoint in a new call ({!Keeper_native_call.Goes_on}). A stopping Owner
+    records it too. *)
+
 val begin_answer_send : t -> operation_id:Chat_operation.Operation_id.t -> turn_ref:string option ->
   (unit, Keeper_owner_error.error) result
 (** On disk before this returns: the answer of this turn is about to leave for

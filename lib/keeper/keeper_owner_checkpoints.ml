@@ -145,9 +145,13 @@ let update_native_call (a : Actor.t) ~operation_id ~execution_digest change =
       a.writer_exited_calls <- Actor.Call_id_set.remove call_id a.writer_exited_calls;
       a.inherited_calls <- Actor.Call_id_set.remove call_id a.inherited_calls);
     response
-  | Keeper_native_call.Checkpoint _ | Keeper_native_call.Terminal _ -> persist ()
+  | Keeper_native_call.Checkpoint _ | Keeper_native_call.Terminal _
+  (* A stop can come right after it: the next process goes on from it. *)
+  | Keeper_native_call.Go_on _ -> persist ()
   | Keeper_native_call.Reopen _ ->
     Actor.refuse "only a restart settlement opens an ended native call again"
+  | Keeper_native_call.Release ->
+    Actor.refuse "only the entry of an official client lets go of a native call"
 ;;
 
 let record_answer_send (a : Actor.t) ~operation_id change =

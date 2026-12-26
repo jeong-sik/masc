@@ -73,7 +73,7 @@ let settle_direct_semantic store execution ~answered command =
            (* The Owner closes a running call before the operation's terminal.
               The transition below refuses one that is still Active. *)
            Ok expected)
-      | Keeper_native_call.No_native_call
+      | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _
       | Keeper_native_call.Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Agent_core.Agent.Operator_repair_required _; _}) -> Ok expected in
     let* next = Keeper_chat_execution_record.semantic_transition ~now (Semantic.Settle terminal) acknowledged in
     Keeper_chat_execution_record.update_semantic store ~expected:recorded next
@@ -108,7 +108,7 @@ let failure_command ~now native_call (failure : Operation.failure) =
       (match disposition.Agent_core.Agent.recovery with
        | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown -> true
        | Agent_core.Agent.Retire -> false)
-    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ -> false
+    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ | Keeper_native_call.Goes_on _ -> false
   in
   let issue = Connector_laws.settlement_issue failure.issue unresolved in
   Reducer.Fail_running { completed_at = now; failure = { failure with issue } }
@@ -197,7 +197,7 @@ let reconcile_semantic_running store ~now =
   List.fold_left (fun result (execution : Semantic.t) ->
     let* count = result in
     match execution.native_call, execution.phase with
-    | Keeper_native_call.Active _, _ -> Ok count
+    | (Keeper_native_call.Active _ | Keeper_native_call.Goes_on _), _ -> Ok count
     | (Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _),
       (Semantic.Running | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _) ->
         let* next = Semantic.apply ~now
@@ -258,7 +258,7 @@ let running_native_calls store =
     match execution with
     | Some ({ native_call = Keeper_native_call.Active call; revision; _ } : Semantic.t) ->
       Ok ({ snapshot_store = store; operation; execution_revision = revision; call } :: calls)
-    | Some { native_call = Keeper_native_call.No_native_call | Terminal_unacknowledged _; _ }
+    | Some { native_call = Keeper_native_call.No_native_call | Goes_on _ | Terminal_unacknowledged _; _ }
     | None -> Ok calls) (Ok []) running in
   Ok (List.rev calls)
 
@@ -271,7 +271,8 @@ let active_native_calls store =
   Ok (List.filter_map (fun (execution : Semantic.t) ->
     match execution.native_call with
     | Keeper_native_call.Active call -> Some call
-    | Keeper_native_call.No_native_call | Keeper_native_call.Terminal_unacknowledged _ -> None)
+    | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _
+    | Keeper_native_call.Terminal_unacknowledged _ -> None)
     executions)
 
 (* Journal I/O happens before this transaction, in the Owner's Eio mailbox.
@@ -306,14 +307,15 @@ let settle_running_without_executor_with_journal_terminal
                && Keeper_native_call.equal call observed.call -> Ok ()
         | Some
             { native_call =
-                (Keeper_native_call.Active _ | No_native_call | Terminal_unacknowledged _)
+                (Keeper_native_call.Active _ | No_native_call | Goes_on _ | Terminal_unacknowledged _)
             ; _
             }
         | None -> Error (Keeper_chat_operation_store.Integrity_error "restart journal native call changed after observation") in
       Ok (id :: seen)) (Ok []) observations in
     (* A running operation with a durable continuation goes back to Queued and
        resumes, and so does one a restart cut before its dispatch: its record
-       still says [Ready]. Any other is a request whose executor ended without
+       still says [Ready], or whose call it goes on from in a new one. Any other
+       is a request whose executor ended without
        committing it, and only those are failed below. An active native call
        resumes only after a restart whose journal read found no terminal.
        After store recovery this process is the one that ran the call, and the
@@ -329,6 +331,16 @@ let settle_running_without_executor_with_journal_terminal
       let requeue_cut_call expected =
         Keeper_chat_execution_record.requeue_cut_call_with_db store ~now operation ~expected
         |> Result.map (fun (_ : Operation.t) -> interrupted)
+      in
+      (* Nobody was told of the call's end: that takes the operation's own
+         terminal, and it is still Running. *)
+      let go_on (call : Keeper_native_call.t) =
+        let* expected =
+          Keeper_chat_native_call.apply_direct_native_call_with_db store ~now
+            ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
+            (Keeper_native_call.Go_on { call_id = call.call_id })
+        in
+        requeue_cut_call expected
       in
       let fail_call expected ~detail =
         let* next = Keeper_chat_execution_record.semantic_transition ~now (Semantic.Settle (Semantic.Failed detail)) expected in
@@ -360,6 +372,8 @@ let settle_running_without_executor_with_journal_terminal
             | None -> Ok interrupted
             | Some (_, Ok (Some disposition)) when Keeper_native_call.result_recorded disposition ->
               requeue_cut_call expected
+            | Some (_, Ok (Some disposition))
+              when Keeper_native_call.failed_with_known_effects disposition -> go_on call
             | Some (_, Ok (Some disposition)) ->
               (* The Owner gate reports a journal terminal for this still-active
                  receipt. Re-queueing would end in a bare string error on the
@@ -379,6 +393,10 @@ let settle_running_without_executor_with_journal_terminal
            close_and_fail ~disposition:Keeper_native_call.unknown_effect_disposition
              ~detail:"the operation store became unavailable while its native call was active; \
                       its effect is unknown")
+      | Some ({ Semantic.native_call = Keeper_native_call.Goes_on _; _ } as expected) ->
+        (match cause with
+         | After_process_restart -> requeue_cut_call expected
+         | After_store_recovery -> fail_call expected ~detail)
       | Some ({ Semantic.native_call = Keeper_native_call.Terminal_unacknowledged (call, disposition); _ } as expected) ->
         (* A committed Core terminal is not an Owner response receipt. The
            result of a call that succeeded is still in its journal, so the call
@@ -391,6 +409,9 @@ let settle_running_without_executor_with_journal_terminal
              ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest
              (Keeper_native_call.Reopen { call_id = call.Keeper_native_call.call_id })
            |> Result.map (fun (_ : Semantic.t) -> interrupted)
+         | After_process_restart
+           when Keeper_native_call.failed_with_known_effects disposition
+                && Semantic.holds_slot expected.phase -> go_on call
          | After_process_restart | After_store_recovery ->
            fail_call expected ~detail:(running_settlement_unacknowledged_detail cause))
       | None | Some { Semantic.native_call = Keeper_native_call.No_native_call; _ } ->

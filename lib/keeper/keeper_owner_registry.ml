@@ -1250,6 +1250,9 @@ let checkpoint_direct_native_call ~base_path ~keeper_name ~operation_id ~executi
 let terminal_direct_native_call ~base_path ~keeper_name ~operation_id ~execution_digest ~call_id ~disposition =
   with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.terminal_direct_native_call owner ~operation_id ~execution_digest ~call_id ~disposition)
+let go_on_from_direct_native_call ~base_path ~keeper_name ~operation_id ~execution_digest ~call_id =
+  with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
+    Keeper_owner.go_on_from_direct_native_call owner ~operation_id ~execution_digest ~call_id)
 let begin_answer_send ~base_path ~keeper_name ~operation_id ~turn_ref =
   with_owner_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.begin_answer_send owner ~operation_id ~turn_ref)

@@ -110,13 +110,14 @@ type uncollected_turn_error = Agent_uncollected_turn.error
 
 let uncollected_turn_error_to_string = Agent_uncollected_turn.error_to_string
 
-let retire_uncollected_turn ~runtime ~dir locator ~agent_name ~checkpoint_turn_count =
+let retire_uncollected_turn ~runtime ~dir locator ~agent_name ~checkpoint_turn_count ~before_close =
   Agent_uncollected_turn.retire
     ~codec:(Agent_execution_runner.runtime_codec runtime)
     ~dir
     (Agent_execution_runner.locator_scope locator)
     ~agent_name
     ~checkpoint_turn_count
+    ~before_close
   |> Result.map (function
     | Agent_uncollected_turn.Not_uncollected -> Not_uncollected
     | Agent_uncollected_turn.Retired (terminal, evidence) ->

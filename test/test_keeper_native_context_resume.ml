@@ -156,7 +156,7 @@ let run_phase ~child root =
         |> require "read terminal native call" with
       | Keeper_native_call.Terminal_unacknowledged (call,
           {Agent_core.Agent.outcome=Terminal_succeeded; recovery=Retire}) -> call
-      | Keeper_native_call.No_native_call | Keeper_native_call.Active _
+      | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _
       | Keeper_native_call.Terminal_unacknowledged (_,
           {Agent_core.Agent.outcome=(Terminal_failed | Terminal_cancelled); _})
       | Keeper_native_call.Terminal_unacknowledged (_,
@@ -300,7 +300,7 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
       let call = match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
           |> require "read native terminal" with
         | Keeper_native_call.Terminal_unacknowledged (call, _) -> call
-        | No_native_call | Active _ -> fail "native input call omitted its terminal receipt" in
+        | No_native_call | Goes_on _ | Active _ -> fail "native input call omitted its terminal receipt" in
       Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference:call.checkpoint
       |> require "read retained input checkpoint" |> Keeper_checkpoint_store.exact_snapshot_checkpoint in
     check bool "terminal retains newly installed input rather than its seed" true
@@ -452,7 +452,7 @@ let test_retired_input_history_cut turn_start () =
       let call=match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
           |> require "active native call" with
         | Keeper_native_call.Active call -> call
-        | No_native_call | Terminal_unacknowledged _ -> fail "publication requires Active call" in
+        | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "publication requires Active call" in
       let history = Keeper_turn_history.on_front front checkpoint in
       let producer=Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name
           ~session_dir ~trace_id ~source:(Some history)
@@ -476,7 +476,7 @@ let test_retired_input_history_cut turn_start () =
   let previous=match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
       |> require "retired native state" with
     | Keeper_native_call.Terminal_unacknowledged (call,{Agent_core.Agent.recovery=Retire;_}) -> call
-    | No_native_call | Active _
+    | No_native_call | Goes_on _ | Active _
     | Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Operator_repair_required Effect_outcome_unknown;_}) ->
       fail "first call did not retire" in
   (* The call ran no tool, so there is nothing to look for in its history. *)
@@ -602,7 +602,7 @@ let test_a_second_call_keeps_the_first_ones_tool_result () =
     check int "its checkpoint is the whole history"
       (List.length before + request_and_answer + call_and_result) (List.length kept.messages)
   | Keeper_native_call.No_native_call
-  | Active _
+  | Active _ | Goes_on _
   | Terminal_unacknowledged
       (_, { Agent_core.Agent.recovery = Operator_repair_required Effect_outcome_unknown; _ }) ->
     fail "the next call did not retire"

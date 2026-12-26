@@ -240,7 +240,7 @@ let check_resume_authority ~env ~root ~cut binding =
   let holds_result = match cut with Settled_result -> 0 | Awaited_response | Returned_turn -> 1 in
   let call = match native_state binding with
     | Keeper_native_call.Active call -> call
-    | No_native_call | Terminal_unacknowledged _ -> fail "restart lost its Active native receipt" in
+    | No_native_call | Goes_on _ | Terminal_unacknowledged _ -> fail "restart lost its Active native receipt" in
   let checkpoint = retained ~session_dir:binding.session_dir call.checkpoint in
   check int "native checkpoint holds the target ToolResult only after its append" holds_result
     (List.length (target_results checkpoint));
@@ -603,7 +603,7 @@ streaming = false
            | false, Agent_core.Agent.Terminal_succeeded -> true
            | (true | false), (Terminal_succeeded | Terminal_failed | Terminal_cancelled) -> false);
         call
-      | No_native_call | Active _ | Terminal_unacknowledged _ -> fail "real ingress omitted its retirable native terminal receipt" in
+      | No_native_call | Goes_on _ | Active _ | Terminal_unacknowledged _ -> fail "real ingress omitted its retirable native terminal receipt" in
     let checkpoint = retained ~session_dir terminal_call.checkpoint in
     check (list string) "the call's checkpoint holds the messages the turn did not read"
       (texts saved_history) (texts (List.take (List.length saved_history) checkpoint.messages));

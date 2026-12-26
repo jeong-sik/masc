@@ -15,12 +15,15 @@ type t =
 type state =
   | No_native_call
   | Active of t
+  | Goes_on of t
   | Terminal_unacknowledged of t * Agent.execution_terminal_disposition
 type change =
   | Bind of {observed:state; call:t}
   | Checkpoint of {call_id:string; observed:Ref.t; checkpoint:Ref.t}
   | Terminal of {call_id:string; disposition:Agent.execution_terminal_disposition}
   | Reopen of {call_id:string}
+  | Go_on of {call_id:string}
+  | Release
 
 let valid_component value = match Uuidm.of_string value with
   | Some uuid -> String.equal (Uuidm.to_string uuid) value
@@ -52,9 +55,9 @@ let equal left right =
 
 let equal_state left right = match left, right with
   | No_native_call, No_native_call -> true
-  | Active left, Active right -> equal left right
+  | Active left, Active right | Goes_on left, Goes_on right -> equal left right
   | Terminal_unacknowledged (left, ld), Terminal_unacknowledged (right, rd) -> equal left right && ld = rd
-  | (No_native_call | Active _ | Terminal_unacknowledged _), _ -> false
+  | (No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _), _ -> false
 
 let retirement_allowed (disposition : Agent.execution_terminal_disposition) =
   match disposition.recovery with
@@ -69,13 +72,28 @@ let result_recorded (disposition : Agent.execution_terminal_disposition) =
   | {outcome=(Agent.Terminal_failed | Agent.Terminal_cancelled);
      recovery=(Agent.Retire | Agent.Operator_repair_required Agent.Effect_outcome_unknown)} -> false
 
+let failed_with_known_effects (disposition : Agent.execution_terminal_disposition) =
+  match disposition with
+  | {outcome=Agent.Terminal_failed; recovery=Agent.Retire} -> true
+  | {outcome=Agent.Terminal_failed;
+     recovery=Agent.Operator_repair_required Agent.Effect_outcome_unknown}
+  | {outcome=(Agent.Terminal_succeeded | Agent.Terminal_cancelled);
+     recovery=(Agent.Retire | Agent.Operator_repair_required Agent.Effect_outcome_unknown)} -> false
+
+(* A new call has its own identity and its own journal. *)
+let is_another previous call =
+  previous.call_id <> call.call_id
+  && not (Yojson.Safe.equal (Agent.execution_locator_to_yojson previous.locator)
+    (Agent.execution_locator_to_yojson call.locator))
+
 let transition state change = match state, change with
   | No_native_call, Bind {observed=No_native_call; call} -> Ok (Active call)
   | Active current, Bind {observed; call} when equal_state state observed && equal current call -> Ok state
   | Terminal_unacknowledged (previous, disposition), Bind {observed; call}
-    when retirement_allowed disposition && equal_state state observed && previous.call_id <> call.call_id
-      && not (Yojson.Safe.equal (Agent.execution_locator_to_yojson previous.locator)
-        (Agent.execution_locator_to_yojson call.locator)) -> Ok (Active call)
+    when retirement_allowed disposition && equal_state state observed && is_another previous call ->
+    Ok (Active call)
+  | Goes_on previous, Bind {observed; call}
+    when equal_state state observed && is_another previous call -> Ok (Active call)
   | Active call, Checkpoint {call_id; observed; checkpoint} when call.call_id = call_id ->
     advance call ~observed ~checkpoint |> Result.map (fun call -> Active call)
   | Active call, Terminal {call_id; disposition} when call.call_id = call_id ->
@@ -84,12 +102,19 @@ let transition state change = match state, change with
     when call.call_id = call_id && current = disposition -> Ok state
   | Terminal_unacknowledged (call, disposition), Reopen {call_id}
     when call.call_id = call_id && result_recorded disposition -> Ok (Active call)
-  | (No_native_call | Active _ | Terminal_unacknowledged _),
-    (Bind _ | Checkpoint _ | Terminal _ | Reopen _) -> Error "native call transition or identity is not admitted"
+  | Active call, Go_on {call_id} when call.call_id = call_id -> Ok (Goes_on call)
+  | Terminal_unacknowledged (call, disposition), Go_on {call_id}
+    when call.call_id = call_id && failed_with_known_effects disposition -> Ok (Goes_on call)
+  | (No_native_call | Goes_on _), Release -> Ok No_native_call
+  | Terminal_unacknowledged (_, disposition), Release when retirement_allowed disposition ->
+    Ok No_native_call
+  | (No_native_call | Active _ | Goes_on _ | Terminal_unacknowledged _),
+    (Bind _ | Checkpoint _ | Terminal _ | Reopen _ | Go_on _ | Release) -> Error "native call transition or identity is not admitted"
 
 let checkpoint_references = function
   | No_native_call -> []
-  | Active call | Terminal_unacknowledged (call, _) -> [call.seed_checkpoint; call.checkpoint]
+  | Active call | Goes_on call | Terminal_unacknowledged (call, _) ->
+    [call.seed_checkpoint; call.checkpoint]
 
 let checkpoint_json (value : Ref.t) = `Assoc [
   "trace_id", `String (Keeper_id.Trace_id.to_string value.trace_id);
@@ -108,6 +133,7 @@ let call_json call = `Assoc [
 let state_to_json = function
   | No_native_call -> `Null
   | Active call -> `Assoc ["kind", `String "active"; "call", call_json call]
+  | Goes_on call -> `Assoc ["kind", `String "goes_on"; "call", call_json call]
   | Terminal_unacknowledged (call, disposition) -> `Assoc [
       "kind", `String "terminal_unacknowledged"; "call", call_json call;
       "outcome", `String (match disposition.Agent.outcome with
@@ -154,6 +180,9 @@ let state_of_json = function
      | Some (`String "active") ->
        let* fields = exact ["kind"; "call"] json in
        call_of_json (field "call" fields) |> Result.map (fun call -> Active call)
+     | Some (`String "goes_on") ->
+       let* fields = exact ["kind"; "call"] json in
+       call_of_json (field "call" fields) |> Result.map (fun call -> Goes_on call)
      | Some (`String "terminal_unacknowledged") ->
        let* fields = exact ["kind"; "call"; "outcome"; "recovery"] json in
        let* call = call_of_json (field "call" fields) in

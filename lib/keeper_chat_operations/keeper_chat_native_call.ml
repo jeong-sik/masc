@@ -19,8 +19,10 @@ let goes_on_after_restart store ~operation_id =
   |> Result.map (fun execution ->
     Option.is_some (Keeper_chat_execution_record.undispatched execution)
     || (match native_call_of_execution execution with
+        | Keeper_native_call.Goes_on _ -> true
         | Keeper_native_call.Terminal_unacknowledged (_, disposition) ->
           Keeper_native_call.result_recorded disposition
+          || Keeper_native_call.failed_with_known_effects disposition
         | Keeper_native_call.No_native_call | Keeper_native_call.Active _ -> false))
 
 let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest change =

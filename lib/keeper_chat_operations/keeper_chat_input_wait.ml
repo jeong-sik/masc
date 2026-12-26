@@ -42,7 +42,7 @@ let defer_direct_input_wait store ~now ~operation_id ~execution_digest ~(waiting
             when Keeper_checkpoint_ref.equal call.checkpoint waiting.checkpoint -> Ok ()
         | Keeper_native_call.Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Agent_core.Agent.Retire;_}) ->
           Error (Keeper_chat_operation_store.Invalid_input "input wait differs from the retired native checkpoint")
-        | Keeper_native_call.No_native_call | Keeper_native_call.Active _
+        | Keeper_native_call.No_native_call | Keeper_native_call.Active _ | Keeper_native_call.Goes_on _
         | Keeper_native_call.Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Agent_core.Agent.Operator_repair_required _;_}) ->
           Error Keeper_chat_operation_store.Native_call_unsettled in
       let* suspended = Keeper_chat_execution_record.semantic_transition ~now (Semantic.Suspend_input waiting) expected in
@@ -89,7 +89,7 @@ let prepare_direct_input_response store ~now ~operation_id ~execution_digest ~(i
         | (Some _ | None),(Some _ | None) -> Error (Keeper_chat_operation_store.Invalid_input "input response intent lost its original wait") in
       let* () = match expected.native_call with
         | Keeper_native_call.No_native_call -> Ok ()
-        | Active _ | Terminal_unacknowledged _ -> Error Keeper_chat_operation_store.Native_call_unsettled in
+        | Active _ | Goes_on _ | Terminal_unacknowledged _ -> Error Keeper_chat_operation_store.Native_call_unsettled in
       let* () = match expected.input_response_intent with
         | Some current when not (Semantic.continues_input_response_intent ~previous:current ~next:intent) ->
           Error (Keeper_chat_operation_store.Invalid_input "original input response intent cannot be replaced")
@@ -116,7 +116,7 @@ let resolve_direct_input_wait store ~now ~operation_id ~execution_digest
         | (Some _ | None),(Some _ | None) -> Error (Keeper_chat_operation_store.Invalid_input "input response no longer owns its original wait") in
       let* () = match expected.native_call with
         | Keeper_native_call.No_native_call -> Ok ()
-        | Active _ | Terminal_unacknowledged _ -> Error Keeper_chat_operation_store.Native_call_unsettled in
+        | Active _ | Goes_on _ | Terminal_unacknowledged _ -> Error Keeper_chat_operation_store.Native_call_unsettled in
       (* Never infer the destination from a newer row. The transaction
          consumes the exact intent from the installation receipt. *)
       let destination = installed.destination in

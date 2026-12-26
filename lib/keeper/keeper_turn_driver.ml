@@ -116,6 +116,7 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
 
 (* The runtime that ran the native execution this turn goes on with. *)
 let native_runtime
+      ~of_resumed
       ~(of_ended :
          Agent_core.Agent.execution_terminal_disposition ->
          (string option, Agent_core.Error.t) result)
@@ -129,18 +130,22 @@ let native_runtime
     (match admission with
      | Keeper_direct_native_continuation.No_pending -> Ok None
      | Keeper_direct_native_continuation.Resume resumed ->
-       Ok (Some (Keeper_direct_native_continuation.runtime_id resumed))
+       Ok (of_resumed resumed)
      | Keeper_direct_native_continuation.Terminal_pending (_, ended) -> of_ended ended)
 ;;
 
 let native_runtime_of_walk =
-  native_runtime ~of_ended:(fun (_ : Agent_core.Agent.execution_terminal_disposition) ->
-    Error (Agent_core.Error.Internal "native terminal disposition awaits Owner settlement"))
+  native_runtime
+    ~of_resumed:(fun resumed -> Some (Keeper_direct_native_continuation.runtime_id resumed))
+    ~of_ended:(fun (_ : Agent_core.Agent.execution_terminal_disposition) ->
+      Error (Agent_core.Error.Internal "native terminal disposition awaits Owner settlement"))
 ;;
 
 (* A candidate before this one can have ended it. *)
-let native_runtime_of_attempt =
-  native_runtime ~of_ended:(function
+let native_runtime_of_attempt ~runtime_id =
+  native_runtime
+    ~of_resumed:(Keeper_direct_native_continuation.runtime_for_candidate ~runtime_id)
+    ~of_ended:(function
     | { Agent_core.Agent.recovery = Retire; _ } -> Ok None
     | { Agent_core.Agent.recovery = Operator_repair_required Effect_outcome_unknown; _ } ->
       Error (Agent_core.Error.Internal "native effect outcome requires reconciliation"))
@@ -642,7 +647,7 @@ let run_named
           Option.map (Keeper_official_client_attempt.Effect_cell.watch_text effect_cell) on_event
         else on_event
       in
-      match native_runtime_of_attempt native_binding with
+      match native_runtime_of_attempt ~runtime_id:attempt_runtime_id native_binding with
       | Error error ->
         { (refused_before_dispatch error) with
           effect_disposition = Keeper_provider_attempt_effect.Observation_unavailable }

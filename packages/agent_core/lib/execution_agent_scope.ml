@@ -495,6 +495,42 @@ let resume_provider_attempt (turn : turn) =
     resolve 0 providers
 ;;
 
+let turn_unanswered (turn : turn) =
+  let open Result.Syntax in
+  let view node ~missing =
+    match Writer.find_node turn.scope.writer node with
+    | Error error -> Error (Scope_unavailable error)
+    | Ok None -> Error (Resume_topology_mismatch missing)
+    | Ok (Some view) -> Ok view
+  in
+  let runs_a_tool (attempt : Journal.node_view) =
+    List.exists
+      (fun (child : Event.node Journal.event_record) ->
+         match Event.node_kind child.value with
+         | Event.Tool_invocation _ -> true
+         | Event.Agent_run _ | Event.Agent_turn _ | Event.Provider_attempt _
+         | Event.Output_block _ | Event.Tool_attempt -> false)
+      attempt.children
+  in
+  let* turn_view = view turn.node ~missing:"turn node disappeared" in
+  List.fold_left
+    (fun unanswered (child : Event.node Journal.event_record) ->
+       let* unanswered = unanswered in
+       match Event.node_kind child.value with
+       | Event.Agent_run _ | Event.Agent_turn _ | Event.Output_block _
+       | Event.Tool_invocation _ | Event.Tool_attempt -> Ok unanswered
+       | Event.Provider_attempt _ ->
+         let+ attempt = view (Event.node_id child.value) ~missing:"provider child disappeared" in
+         unanswered
+         && (not (runs_a_tool attempt))
+         && (match attempt.status with
+             | Journal.Open
+             | Journal.Closed { value = Event.Failed _ | Event.Cancelled _; _ } -> true
+             | Journal.Closed { value = Event.Succeeded; _ } -> false))
+    (Ok true)
+    turn_view.children
+;;
+
 let open_invocation provider ~invocation ~tool_name ~input =
   let scope = provider.turn.scope in
   match

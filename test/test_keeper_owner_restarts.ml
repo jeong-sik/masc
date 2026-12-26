@@ -350,7 +350,7 @@ let test_cancel_ends_an_operation_restart_settlement_requeued () =
      check bool "the receipt names the cut-off call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
        (disposition = Keeper_native_call.unknown_effect_disposition)
-   | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
+   | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _ ->
      fail "the cancel left the call open or dropped its receipt");
   check bool "the cancelled operation is never claimed" true
     (Option.is_none (Keeper_owner.claim_next_operation owner |> owner_ok))
@@ -381,7 +381,7 @@ let test_restart_settlement_ends_an_operation_whose_journal_is_unreadable () =
      check bool "the receipt names the unread call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
        (disposition = Keeper_native_call.unknown_effect_disposition)
-   | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
+   | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _ ->
      fail "the unread call was left open");
   check_native_call_writer owner call
     "a closed call was admitted as resumable" Keeper_owner.Writer_unproven;
@@ -465,7 +465,7 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
      check bool "the receipt names the inherited call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
        (disposition = Keeper_native_call.unknown_effect_disposition)
-   | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
+   | Keeper_native_call.No_native_call | Keeper_native_call.Goes_on _ | Keeper_native_call.Active _ ->
      fail "the failed claim left the inherited call open")
 ;;
 

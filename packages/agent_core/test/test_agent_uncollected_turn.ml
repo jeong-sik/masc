@@ -174,13 +174,14 @@ let invocation ~turn =
     ~completion:Tool_contract.Continue_after_success
 ;;
 
-let retire fixture ?(agent_name = agent_name) journal ~checkpoint_turn_count =
+let retire fixture ?(agent_name = agent_name) ?(before_close = fun _ -> Ok ()) journal ~checkpoint_turn_count =
   Agent.retire_uncollected_turn
     ~runtime:fixture.runtime
     ~dir:journal.dir
     journal.locator
     ~agent_name
     ~checkpoint_turn_count
+    ~before_close
 ;;
 
 let retire_value fixture journal ~checkpoint_turn_count =
@@ -281,15 +282,31 @@ let test_other_checkpoint_turn_counts_leave_the_run () =
   check_retired fixture journal ~checkpoint_turn_count:1
 ;;
 
-let test_shapes_without_an_open_attempt_are_left () =
+(* What a turn prepared, its tools included, is not compared with what the next
+   process prepares: nothing was sent, so the work goes on from the checkpoint. *)
+let test_retires_a_turn_without_an_open_attempt () =
+  with_fixture @@ fun fixture ->
+  let only_prepared =
+    write_journal fixture (fun root ->
+      let turn = scope_value (Scope.open_turn root ~ordinal:0) in
+      scope_value (Scope.record_turn_ready turn ~tool_names:["one"; "two"]))
+  in
+  check_retired fixture only_prepared ~checkpoint_turn_count:0;
+  let between_attempts =
+    write_journal fixture (fun root ->
+      let turn = scope_value (Scope.open_turn root ~ordinal:0) in
+      let first = scope_value (Scope.open_provider_attempt turn ~ordinal:0 (binding ())) in
+      scope_value
+        (Scope.close_provider_attempt first
+           (Event.Failed { kind = Event.Provider_failure; detail = "no answer"; data = None })))
+  in
+  check_retired fixture between_attempts ~checkpoint_turn_count:0
+;;
+
+let test_other_shapes_are_left () =
   with_fixture @@ fun fixture ->
   let no_turn = write_journal fixture (fun _root -> ()) in
   check_untouched fixture no_turn ~checkpoint_turn_count:0;
-  let no_attempt =
-    write_journal fixture (fun root ->
-      ignore (scope_value (Scope.open_turn root ~ordinal:0) : Scope.turn))
-  in
-  check_untouched fixture no_attempt ~checkpoint_turn_count:0;
   let settled_attempt =
     write_journal fixture (fun root ->
       let turn = scope_value (Scope.open_turn root ~ordinal:0) in
@@ -297,6 +314,31 @@ let test_shapes_without_an_open_attempt_are_left () =
       scope_value (Scope.close_provider_attempt provider Event.Succeeded))
   in
   check_untouched fixture settled_attempt ~checkpoint_turn_count:0
+;;
+
+(* The host's record comes first: without it the journal stays open, and with it
+   the host knows what the run's Tool attempts left. *)
+let test_nothing_is_closed_before_the_host_took_over () =
+  with_fixture @@ fun fixture ->
+  let journal =
+    write_journal fixture (fun root -> ignore (open_provider root 0 : Scope.provider_attempt))
+  in
+  let before = journal_seq fixture journal in
+  (match
+     retire fixture journal ~checkpoint_turn_count:0
+       ~before_close:(fun _ -> Error "the host cannot write")
+   with
+   | Error _ -> ()
+   | Ok _ -> fail "the run was closed without the host's record");
+  check int "nothing was written" before (journal_seq fixture journal);
+  let told = ref [] in
+  (match
+     retire fixture journal ~checkpoint_turn_count:0
+       ~before_close:(fun effects -> told := effects :: !told; Ok ())
+   with
+   | Ok (Agent.Retired evidence) -> check_cancelled_retire "after the host's record" evidence
+   | Ok Agent.Not_uncollected | Error _ -> fail "the cut turn was not closed");
+  check bool "the host was told once that every effect is known" true (!told = [ Agent.Retire ])
 ;;
 
 let test_attempt_with_invocation_is_left () =
@@ -356,14 +398,17 @@ let () =
             test_retires_open_retry_after_closed_failure
         ; test_case "open attempt with recorded response" `Quick
             test_retires_open_attempt_with_recorded_response
+        ; test_case "open turn without an open attempt" `Quick
+            test_retires_a_turn_without_an_open_attempt
+        ; test_case "only after the host's record" `Quick
+            test_nothing_is_closed_before_the_host_took_over
         ; test_case "second call leaves the closed run" `Quick
             test_second_call_leaves_the_closed_run
         ] )
     ; ( "leave"
       , [ test_case "other checkpoint turn counts" `Quick
             test_other_checkpoint_turn_counts_leave_the_run
-        ; test_case "no open provider attempt" `Quick
-            test_shapes_without_an_open_attempt_are_left
+        ; test_case "no open turn or an answered one" `Quick test_other_shapes_are_left
         ; test_case "attempt with a Tool invocation" `Quick
             test_attempt_with_invocation_is_left
         ] )

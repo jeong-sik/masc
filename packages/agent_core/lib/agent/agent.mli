@@ -342,10 +342,11 @@ val observe_execution :
 
 type uncollected_turn_retirement =
   | Not_uncollected
-      (** The run is not a turn cut before its provider response was
-          collected. Nothing was written. *)
+      (** The run is not cut in a turn without a collected answer. Nothing
+          was written. *)
   | Retired of execution_terminal_evidence
-      (** This call closed the open provider attempt, its turn and the root
+      (** This call closed the open turn, with its provider attempt if one was
+          open, and the root
           [Cancelled]. The evidence is read back from the closed journal. *)
 
 type uncollected_turn_error
@@ -358,6 +359,7 @@ val retire_uncollected_turn
   -> execution_locator
   -> agent_name:string
   -> checkpoint_turn_count:int
+  -> before_close:(execution_recovery_action -> (unit, string) result)
   -> (uncollected_turn_retirement, uncollected_turn_error) result
 (** Close a run whose writer has exited while one provider attempt is open
     and before the host collected its response. The host calls this when it

@@ -1,7 +1,7 @@
 import { resourceCache, type FetchReason } from '../core/resource-cache'
 import { apiGet, apiMutate } from '../core/transport'
 import { followReads, noticeNamesFor } from '../core/observer-notice'
-import { authSession, canManageWorkspaceContent } from '../core/auth'
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { subscribeObserverResync } from '../core/observer'
 import { asNonEmptyString } from '../lib/json-coerce'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
@@ -36,7 +36,7 @@ let stop: (() => void) | null = null
 export function watchAddonAsks() {
   if (watchers === 0) {
     const refresh = () => {
-      if (!canManageWorkspaceContent(authSession.peek())) return
+      if (!canAccessMemberWorkspace(authSession.peek())) return
       resourceCache.invalidateKey(ADDON_ASKS_KEY)
       void loadAddonAsks('sse')
     }

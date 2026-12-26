@@ -241,13 +241,16 @@ it('forgets what one session put down when another takes over', async () => {
   await waitFor(async () => expect((await words()).value).toBe(''))
 })
 
-it('reads the rack without requesting the operator’s questions as a member', async () => {
+it('lets a member read a shared question in the rack without sending or opening a draft', async () => {
   asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab('worker')
-  const requested = () => vi.mocked(globalThis.fetch).mock.calls.map(([input]) => String(input))
-  await waitFor(() => expect(requested().some(isLaneAddonsRelayUrl)).toBe(true))
-  expect(requested()).not.toContain('/api/v1/lane-addons/asks')
-  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(card.getByRole('group', { name: 'Prompt ability' })).toBeTruthy()
+  const button = card.getByRole<HTMLButtonElement>('button', { name: 'Label str' })
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(card.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(studyWindow.value).toBeNull()
   expect(answered).toEqual([])
 })
 

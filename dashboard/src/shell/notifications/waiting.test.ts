@@ -182,6 +182,10 @@ describe('what began to wait for a person', () => {
       expect(notices[0]?.close).toHaveBeenCalledOnce()
       expect(notices[1]?.close).not.toHaveBeenCalled()
       expect(shellNotifications.value.filter(item => !item.read).map(item => item.href)).toEqual([destination('two')])
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      await read('two', 'shared')
+      expect(worker.shown).toHaveLength(2)
+      expect(shellNotifications.value.some(item => item.href === destination('shared'))).toBe(false)
     } finally {
       resourceCache.clearKey(ADDON_ASKS_KEY)
     }

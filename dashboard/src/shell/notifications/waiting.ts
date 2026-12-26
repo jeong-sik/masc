@@ -10,6 +10,7 @@
 
 import { effect } from '@preact/signals-react'
 import { addonAsks, addonAskKey } from '../../api/addon-asks'
+import { authSession, canManageWorkspaceContent } from '../../core/auth'
 import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
@@ -214,7 +215,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
     if (status.asks.kind === 'ok') {
       compare('asks', asks.map((item) => askWaiting(item, observedAt)))
     }
-    if (installations.kind === 'value' && !installations.stale) {
+    if (canManageWorkspaceContent(authSession.value) && installations.kind === 'value' && !installations.stale) {
       compare('addon_asks', installations.data.asks.map(installationWaiting))
     }
     if (status.gate.kind === 'ok') {

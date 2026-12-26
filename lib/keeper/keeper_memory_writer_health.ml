@@ -72,17 +72,28 @@ type section =
       ; keepers : (string * row) list
       }
 
-(* The same reading the writer's next ask makes (§9.2): the first unit with
-   an item past the store's tail. A turn log that does not read is counted
-   as unread, as the next ask counts it. *)
-let unread ~check ~config ~keeper store =
+type backlog = Caught_up | Paused | Pending
+
+(* A paused reader still has unread turns. Only an ordinary, readable
+   backlog can be intentionally paused. A broken log or an invalid setting
+   still needs attention. *)
+let backlog ~check ~config ~keeper store =
   let turns_path =
     Keeper_turn_log_store.path_for_keepers_dir
       ~keepers_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_id:keeper
   in
-  Librarian_unread.has_unread
-    (Librarian_unread.read_with_check ~check ~turns_path ~until:(First_with_items 1) (Store.tail store))
+  let reading =
+    Librarian_unread.read_with_check ~check ~turns_path ~until:(First_with_items 1) (Store.tail store)
+  in
+  match reading with
+  | Error _ | Ok { stop = (Unreadable_line _ | Unannounced_reset _); _ } -> Pending
+  | Ok { stop = (Log_end | Limit_reached); _ } ->
+    if not (Librarian_unread.has_unread reading) then Caught_up
+    else
+      (match Env_config.KeeperMemoryOs.librarian_config_state () with
+       | Disabled -> Paused
+       | Enabled | Invalid -> Pending)
 ;;
 
 let position_json : Log_line.position -> Yojson.Safe.t = function
@@ -443,7 +454,7 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       | Refused_at_bottom store ->
         Some store, open_fields store, State_refused_at_bottom, None
     in
-    let unread = Option.fold ~none:false ~some:(unread ~check ~config ~keeper) store in
+    let backlog = Option.fold ~none:Caught_up ~some:(backlog ~check ~config ~keeper) store in
     let request =
       Request_start.standing_with_check
         ~check
@@ -457,7 +468,9 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       | Unknown_until_next_request | View_unavailable | No_read_end | Not_behind _ | Not_comparable _ ->
         false
     in
-    let alarms = Level.alarms (Running { machine; unread; request_behind }) in
+    let alarms =
+      Level.alarms (Running { machine; unread = (backlog = Pending); request_behind })
+    in
     let row =
       { state
       ; available_acts = available_acts_of_machine ~alarms machine
@@ -475,7 +488,7 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       ~row
       ~alarms
       ~request
-      ([ "unread", (match store with Some _ -> `Bool unread | None -> `Null)
+      ([ "unread", (match store with Some _ -> `Bool (backlog <> Caught_up) | None -> `Null)
        ; "lane", `Bool (Option.is_some machine.lane)
        ; "asking", asking_json machine.state
        ; "last_read", Option.fold ~none:`Null ~some:(read_json machine) machine.last_read

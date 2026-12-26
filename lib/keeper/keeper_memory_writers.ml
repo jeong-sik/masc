@@ -236,6 +236,10 @@ let follow_declaration ~sw ~prompt ~answer_schemas writers =
      can both wake a writer without a working-context signal. Keep its store
      available for direct writes, but give it no model to ask in either case. *)
   match Env_config.KeeperMemoryOs.librarian_config_state () with
-  | Disabled | Invalid -> Librarian_writers.declaration_changed writers None
+  | Disabled -> Librarian_writers.declaration_changed writers None
+  | Invalid ->
+    Log.Keeper.warn "invalid %s setting at startup, automatic memory reading is off"
+      Env_config.KeeperMemoryOs.librarian_toml_key;
+    Librarian_writers.declaration_changed writers None
   | Enabled -> follow_enabled_lane ~sw ~prompt ~answer_schemas writers
 ;;

@@ -1890,7 +1890,7 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
    that cites it is asked, only the package's own log holds that digest, and the
    sweep of a server start does not read that log. *)
 let test_what_a_package_read_outlives_a_server_start () =
-  with_installation ~declaration:repository_granted (fun _clock _config _worker _ root ->
+  with_installation ~declaration:repository_granted (fun _clock config _worker _ root ->
     let first, _second, _third = repository root in
     (* A store that no worker writes to while it is swept. *)
     let store = Lane_addon_store.create ~root:(Filename.concat root "read") in
@@ -1899,7 +1899,7 @@ let test_what_a_package_read_outlives_a_server_start () =
     let body = function
       | Lane_addon_records.Page body -> body
       | Lane_addon_records.Not_allowed reason | Lane_addon_records.Unavailable reason -> fail reason in
-    let page = body (Lane_addon_records.read_records ~base_path:root ~store ~grants
+    let page = body (Lane_addon_records.read_records ~config ~store ~grants
         ~github:(fun ~repository_id:_ -> Error "no GitHub reader")
         ~measure:(fun json -> String.length (Yojson.Safe.to_string json)) ~max_bytes:fixture_frame
         ~source_id:"masc-repo" ~start:Lane_addon_records.From_beginning) in

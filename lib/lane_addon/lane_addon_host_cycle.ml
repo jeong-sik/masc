@@ -208,7 +208,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
          | Ok grants ->
              let measure result = String.length (Yojson.Safe.to_string
                (Lane_addon_host_request.result_arguments ~request_id ~result)) in
-             read_answer (Lane_addon_records.read_records ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
+             read_answer (Lane_addon_records.read_records ~config:m.Lane_addon_instance.workspace ~store:m.Lane_addon_instance.store ~grants
                ~github:!github_reader ~measure
                ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
     | Lane_addon_host_request.Ask {request_id; questions; context; keeper} ->

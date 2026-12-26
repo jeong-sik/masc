@@ -219,34 +219,10 @@ let forget_kept_of_the_directory resolved location =
     forget_kept now;
     forget_kept resolved.File_system_named.entry
 
-type cached_dir_listing =
-  { d_dev : int
-  ; d_ino : int
-  ; d_size : int
-  ; d_perm : int
-  ; d_uid : int
-  ; d_gid : int
-  ; d_mtime : float
-  ; d_ctime : float
-  ; d_entries : string list
-  ; mutable d_last_used : int
-  }
-
-let dir_cache_mu = Stdlib.Mutex.create ()
-let dir_cache : (string, cached_dir_listing) Hashtbl.t = Hashtbl.create 128
-let dir_cache_max = 1024
-let dir_cache_clock = ref 0
-let dir_cache_strict_hits = Atomic.make 0
-let dir_stat_settle_window_sec = 0.05
-
-let clear_dir_cache () =
-  Stdlib.Mutex.protect dir_cache_mu (fun () -> Hashtbl.clear dir_cache)
-
 (* Store directories were removed by code outside this module. Every
    remembered name and every kept fact goes: which directories went is not
    looked at, and neither is whether the removal succeeded. *)
 let directories_removed () =
-  clear_dir_cache ();
   File_system_named.removed registry;
   List.iter forget_kept (File_system_named.entries registry)
 
@@ -265,220 +241,74 @@ let open_store ?max_bytes location =
 
 let base_dir t = t.base_dir
 
-(* ── Directory listing (sorted descending, stat-cached when settled) ── *)
+(* ── Directory listing ── *)
 
-let dir_stat_is_settled ~now (st : Unix.stats) =
-  now -. st.Unix.st_mtime >= dir_stat_settle_window_sec
-  && now -. st.Unix.st_ctime >= dir_stat_settle_window_sec
+type directory_presence =
+  | Directory_present
+  | Directory_missing
 
-let dir_stats_equal (a : Unix.stats) (b : Unix.stats) =
-  a.Unix.st_dev = b.Unix.st_dev
-  && a.Unix.st_ino = b.Unix.st_ino
-  && a.Unix.st_size = b.Unix.st_size
-  && a.Unix.st_perm = b.Unix.st_perm
-  && a.Unix.st_uid = b.Unix.st_uid
-  && a.Unix.st_gid = b.Unix.st_gid
-  && Float.equal a.Unix.st_mtime b.Unix.st_mtime
-  && Float.equal a.Unix.st_ctime b.Unix.st_ctime
+let inspect_directory_result ~missing_is_empty path =
+  let inspect_failed detail = Error (Io_error { operation = Inspect; path; detail }) in
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_DIR; _ } -> Ok Directory_present
+  | { Unix.st_kind = Unix.S_LNK; _ } -> Error (Non_regular_file { path; kind = Symbolic_link })
+  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
+    Error (Not_a_directory { path })
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) when missing_is_empty -> Ok Directory_missing
+  | exception Unix.Unix_error (error, _, _) -> inspect_failed (Unix.error_message error)
+  | exception Sys_error detail -> inspect_failed detail
+;;
 
-let dir_stat_matches_cached (st : Unix.stats) (c : cached_dir_listing) =
-  c.d_dev = st.Unix.st_dev
-  && c.d_ino = st.Unix.st_ino
-  && c.d_size = st.Unix.st_size
-  && c.d_perm = st.Unix.st_perm
-  && c.d_uid = st.Unix.st_uid
-  && c.d_gid = st.Unix.st_gid
-  && Float.equal c.d_mtime st.Unix.st_mtime
-  && Float.equal c.d_ctime st.Unix.st_ctime
+let names_last_first path =
+  Sys.readdir path
+  |> Array.to_list
+  |> List.sort (fun left right -> String.compare right left)
+;;
 
-let dir_cache_remove key =
-  Stdlib.Mutex.protect dir_cache_mu (fun () -> Hashtbl.remove dir_cache key)
+(* A Keeper has a handful of stores and a store has a directory a month, so a
+   hundred Keepers over a few months stay below this. *)
+let kept_listings_max = 4096
 
-let dir_cache_store key (st : Unix.stats) entries =
-  Stdlib.Mutex.protect dir_cache_mu (fun () ->
-    incr dir_cache_clock;
-    let entry =
-      { d_dev = st.Unix.st_dev
-      ; d_ino = st.Unix.st_ino
-      ; d_size = st.Unix.st_size
-      ; d_perm = st.Unix.st_perm
-      ; d_uid = st.Unix.st_uid
-      ; d_gid = st.Unix.st_gid
-      ; d_mtime = st.Unix.st_mtime
-      ; d_ctime = st.Unix.st_ctime
-      ; d_entries = entries
-      ; d_last_used = !dir_cache_clock
-      }
-    in
-    Hashtbl.replace dir_cache key entry;
-    while Hashtbl.length dir_cache > dir_cache_max do
-      let victim =
-        Hashtbl.fold
-          (fun k v best ->
-             match best with
-             | None -> Some (k, v)
-             | Some (_, bv) -> if v.d_last_used < bv.d_last_used then Some (k, v) else best)
-          dir_cache
-          None
-      in
-      match victim with
-      | None -> ()
-      | Some (k, _) -> Hashtbl.remove dir_cache k
-    done)
+let kept_listings : string list File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:kept_listings_max ()
+;;
 
-let list_dir_cached ~cache_prefix path ~compute =
-  let key = cache_prefix ^ path in
-  let now_before = Unix.gettimeofday () in
-  match Unix.stat path with
-  | exception Unix.Unix_error _ ->
-    dir_cache_remove key;
-    []
-  | st ->
-    if st.Unix.st_kind <> Unix.S_DIR then begin
-      dir_cache_remove key;
-      []
-    end else
-      let settled_before = dir_stat_is_settled ~now:now_before st in
-      let hit =
-        if not settled_before then None
-        else
-          Stdlib.Mutex.protect dir_cache_mu (fun () ->
-            match Hashtbl.find_opt dir_cache key with
-            | Some cached when dir_stat_matches_cached st cached ->
-              incr dir_cache_clock;
-              cached.d_last_used <- !dir_cache_clock;
-              Some cached.d_entries
-            | Some _ | None -> None)
-      in
-      match hit with
-      | Some entries -> entries
-      | None ->
-        (match Sys.readdir path with
-         | exception Sys_error _ -> []
-         | raw ->
-           let entries = compute raw in
-           if settled_before then begin
-             match Unix.stat path with
-             | after
-               when after.Unix.st_kind = Unix.S_DIR
-                    && dir_stats_equal st after
-                    && dir_stat_is_settled ~now:(Unix.gettimeofday ()) after ->
-               dir_cache_store key after entries
-             | _ | (exception Unix.Unix_error _) -> ()
-           end;
-           entries)
+let list_directory_result ~missing_is_empty path =
+  let open Result.Syntax in
+  File_version_cache.Strict.load_directory kept_listings path ~decode:(fun () ->
+    let* presence = inspect_directory_result ~missing_is_empty path in
+    match presence with
+    | Directory_missing -> Ok []
+    | Directory_present ->
+      (match names_last_first path with
+       | names -> Ok names
+       | exception Sys_error detail ->
+         Error (Io_error { operation = List_directory; path; detail })))
+;;
 
-(** Month directories matching [YYYY-MM] pattern, newest first. *)
+(* The readers below pass over what is not theirs: a directory that cannot be
+   listed has no names. *)
+let names_or_none path =
+  match
+    File_version_cache.Strict.load_directory kept_listings path ~decode:(fun () ->
+      match names_last_first path with
+      | names -> Ok names
+      | exception Sys_error _ -> Error ())
+  with
+  | Ok names -> names
+  | Error () -> []
+;;
+
+(** Month directories, newest first. *)
 let list_month_dirs base_dir =
-  list_dir_cached ~cache_prefix:"m:" base_dir ~compute:(fun raw ->
-    let acc = ref [] in
-    for i = 0 to Array.length raw - 1 do
-      let d = Array.unsafe_get raw i in
-      if String.length d = 7
-         && d.[4] = '-'
-         && Option.is_some (int_of_string_opt (String.sub d 0 4))
-      then acc := d :: !acc
-    done;
-    List.sort (fun a b -> String.compare b a) !acc)
+  List.filter month_directory_name_is_valid (names_or_none base_dir)
+;;
 
 (** Current and completed day files, newest first. *)
 let list_day_files month_path =
-  list_dir_cached ~cache_prefix:"d:" month_path ~compute:(fun raw ->
-    let acc = ref [] in
-    for i = 0 to Array.length raw - 1 do
-      let f = Array.unsafe_get raw i in
-      if Filename.check_suffix f ".jsonl" then acc := f :: !acc
-    done;
-    List.sort (fun left right -> compare_day_files right left) !acc)
-
-type directory_presence =
-  | Directory_present of Unix.stats
-  | Directory_missing
-
-let directory_presence_of_stat path (stat : Unix.stats) =
-  match stat.st_kind with
-  | Unix.S_DIR -> Ok (Directory_present stat)
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
-  | Unix.S_SOCK -> Error (Not_a_directory { path })
-;;
-
-let inspect_directory_result ~missing_is_empty path =
-  let open Result.Syntax in
-  let inspected =
-    match Unix.lstat path with
-    | stat -> Ok (Some stat)
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) when missing_is_empty ->
-      Ok None
-    | exception Unix.Unix_error (error, _, _) ->
-      Error
-        (Io_error
-           { operation = Inspect; path; detail = Unix.error_message error })
-    | exception Sys_error detail ->
-      Error (Io_error { operation = Inspect; path; detail })
-  in
-  let* stat = inspected in
-  match stat with
-  | None -> Ok Directory_missing
-  | Some stat ->
-    if stat.Unix.st_kind <> Unix.S_LNK
-    then directory_presence_of_stat path stat
-    else Error (Non_regular_file { path; kind = Symbolic_link })
-;;
-
-(* Settled-stat caching for strict directory reads. Always inspects via
-   [Unix.lstat] first (never [Unix.stat]), so symlinks, non-directories,
-   missing paths, and I/O errors are never cached and never lose their typed
-   error identity. Cached entries live under key prefix ["r:"] in [dir_cache]
-   so [clear_dir_cache] / [directories_removed] clears them automatically. *)
-let list_directory_result ?(refresh = false) ~missing_is_empty path =
-  let key = "r:" ^ path in
-  let now_before = Unix.gettimeofday () in
-  match inspect_directory_result ~missing_is_empty path with
-  | Error _ as err ->
-    dir_cache_remove key;
-    err
-  | Ok Directory_missing ->
-    dir_cache_remove key;
-    Ok []
-  | Ok (Directory_present st) ->
-    let settled_before = dir_stat_is_settled ~now:now_before st in
-    let hit =
-      if refresh || not settled_before then None
-      else
-        Stdlib.Mutex.protect dir_cache_mu (fun () ->
-          match Hashtbl.find_opt dir_cache key with
-          | Some cached when dir_stat_matches_cached st cached ->
-            incr dir_cache_clock;
-            cached.d_last_used <- !dir_cache_clock;
-            Some cached.d_entries
-          | Some _ | None -> None)
-    in
-    (match hit with
-     | Some entries ->
-       Atomic.incr dir_cache_strict_hits;
-       Ok entries
-     | None ->
-       (match Sys.readdir path with
-        | raw ->
-          let entries =
-            raw
-            |> Array.to_list
-            |> List.sort (fun left right -> String.compare right left)
-          in
-          if settled_before then begin
-            match Unix.lstat path with
-            | after
-              when after.Unix.st_kind = Unix.S_DIR
-                   && dir_stats_equal st after
-                   && dir_stat_is_settled ~now:(Unix.gettimeofday ()) after ->
-              dir_cache_store key after entries
-            | _ | (exception Unix.Unix_error _) -> dir_cache_remove key
-          end else
-            dir_cache_remove key;
-          Ok entries
-        | exception Sys_error detail ->
-          dir_cache_remove key;
-          Error (Io_error { operation = List_directory; path; detail })))
+  names_or_none month_path
+  |> List.filter (fun name -> Filename.check_suffix name ".jsonl")
+  |> List.sort (fun left right -> compare_day_files right left)
 ;;
 
 let validate_layout_entries ~parent ~expected ~is_valid entries =
@@ -1592,12 +1422,12 @@ let find_latest_entry_on_day_result t ~ts f =
   let* root = inspect_directory_result ~missing_is_empty:true dated.base_dir in
   match root with
   | Directory_missing -> Ok None
-  | Directory_present _ ->
+  | Directory_present ->
     let month_path = Filename.concat dated.base_dir dated.month_dir in
     let* month = inspect_directory_result ~missing_is_empty:true month_path in
     (match month with
      | Directory_missing -> Ok None
-     | Directory_present _ -> find_latest_entry_in_file_result dated.path f)
+     | Directory_present -> find_latest_entry_in_file_result dated.path f)
 ;;
 
 let read_recent_lines ?(offset=0) t n =
@@ -1710,10 +1540,10 @@ let directory_listing_unchanged directories =
     directories
 ;;
 
-let fold_selected_paths ~refresh ~observe t ~month_in_range ~day_in_range ~init ~f =
+let fold_selected_paths ~observe t ~month_in_range ~day_in_range ~init ~f =
   let open Result.Syntax in
   let list ~missing_is_empty path =
-    let* entries = list_directory_result ~refresh ~missing_is_empty path in
+    let* entries = list_directory_result ~missing_is_empty path in
     (match observe with
      | None -> ()
      | Some save -> save (path, missing_is_empty, entries));
@@ -1751,7 +1581,7 @@ let fold_selected_paths ~refresh ~observe t ~month_in_range ~day_in_range ~init 
   |> iter_months init
 ;;
 
-let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
+let fold_range_file_paths_result t ~since ~until ~init ~f =
   match parse_date since, parse_date until with
   | None, _ | _, None -> Error (Invalid_date_range { since; until })
   | Some (since_month, since_day), Some (until_month, until_day)
@@ -1769,12 +1599,12 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
          || (String.equal month until_month
              && String.compare day_number until_day > 0))
     in
-    fold_selected_paths ~refresh ~observe:None t ~month_in_range ~day_in_range
+    fold_selected_paths ~observe:None t ~month_in_range ~day_in_range
       ~init ~f:(fun acc _month _name path -> f acc path)
 ;;
 
-let range_day_file_paths_result ?refresh t ~since ~until =
-  fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
+let range_day_file_paths_result t ~since ~until =
+  fold_range_file_paths_result t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
 ;;
@@ -1782,7 +1612,7 @@ let range_day_file_paths_result ?refresh t ~since ~until =
 (* A sparse selection visits the same layout as a range. Group requests
    before touching the filesystem so a long history needs a single root
    listing and one listing of each selected month. *)
-let observe_day_file_paths ?(refresh = false) t ~dates =
+let observe_day_file_paths t ~dates =
   let open Result.Syntax in
   let months = Hashtbl.create 0 in
   let rec group keys = function
@@ -1809,7 +1639,7 @@ let observe_day_file_paths ?(refresh = false) t ~dates =
     let observe entry = directories := entry :: !directories in
     let selected month = Hashtbl.find months month in
     let* () =
-      fold_selected_paths t ~refresh ~observe:(Some observe)
+      fold_selected_paths t ~observe:(Some observe)
         ~month_in_range:(Hashtbl.mem months)
         ~day_in_range:(fun month -> Hashtbl.mem (selected month))
         ~init:()
@@ -2290,7 +2120,7 @@ let iter_all_entries_with_path_result t f =
 let iter_selected_range t ~since ~until ~incomplete_tail f =
   let open Result.Syntax in
   let snapshot_files () =
-    let* paths = range_day_file_paths_result ~refresh:true t ~since ~until in
+    let* paths = range_day_file_paths_result t ~since ~until in
     inspect_snapshot_result paths
   in
   let* read = fold_snapshot_entries_result t ~snapshot_files ~incomplete_tail
@@ -2794,7 +2624,6 @@ module For_testing = struct
   let in_registry location =
     File_system_named.has_entry registry (Store.absolute_dir location)
 
-  let strict_dir_cache_hits () = Atomic.get dir_cache_strict_hits
 
   let after_row
         ?(base_dir = Filename.current_dir_name)

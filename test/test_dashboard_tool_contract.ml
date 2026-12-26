@@ -17,19 +17,13 @@ let with_dashboard f =
   f config call
 
 let check_view config call compact args =
-  let reads () =
-    let hits, misses, _ = Workspace_core.message_dir_cache_stats () in
-    hits + misses
-  in
-  let before = reads () in
   let result = call args in
   match result with
   | Tool_result.Failed _ | Deferred _ -> Alcotest.fail "dashboard request did not complete"
   | Completed _ ->
       let content = Tool_result.message result in
       let actual = String.equal content (Dashboard.generate_compact config) in
-      Alcotest.(check bool) "requested view" compact actual;
-      Alcotest.(check bool) "messages read only for full" (not compact) (reads () > before)
+      Alcotest.(check bool) "requested view" compact actual
 
 let test_views () =
   with_dashboard @@ fun config call ->

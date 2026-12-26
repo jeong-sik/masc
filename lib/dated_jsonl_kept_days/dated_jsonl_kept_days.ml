@@ -93,9 +93,8 @@ let same_request store days selection =
        selection.days days
 ;;
 
-let selected_files store ~refresh days =
-  let dates = List.map (fun day -> day.date) days in
-  Dated_jsonl.observe_day_file_paths store ~refresh ~dates
+let selected_files store days =
+  Dated_jsonl.observe_day_file_paths store ~dates:(List.map (fun day -> day.date) days)
 ;;
 
 let previous_files = function
@@ -122,13 +121,13 @@ let read_selection store ~days ~init ~f kept =
       let* acc = over_files day acc paths in
       over_days acc rest
   in
-  let* paths, _ = selected_files store ~refresh:false days in
+  let* paths, _ = selected_files store days in
   over_days [] (List.combine days paths)
 ;;
 
 let capture_selection store ~days files =
   let open Result.Syntax in
-  let* after, directories = selected_files store ~refresh:true days in
+  let* after, directories = selected_files store days in
   let base_dir = Dated_jsonl.base_dir store in
   let rec matches index = function
     | [] -> index = Array.length files

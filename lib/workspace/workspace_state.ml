@@ -188,7 +188,8 @@ let read_state config =
 let write_state config state =
   let path = state_path config in
   let json = workspace_state_to_yojson state in
-  Workspace_state_document.commit config path json
+  Workspace_state_document.commit config path json;
+  File_version_cache.Strict.forget decoded_states path
 
 let raw_snippet_max_bytes = 500
 

@@ -16,6 +16,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import {
+  describeWireType,
   expectRecordElements,
   expectRequiredArrayField,
   expectRequiredNumberField,
@@ -122,7 +123,9 @@ export function decodeLogsFrame(raw: unknown): {
   readonly entries: readonly TimelineEntry[]
 } {
   const frame = expectWireRecord(raw, LOGS_STREAM)
-  if (typeof frame.reset !== 'boolean') throw new Error(`${LOGS_STREAM}: reset is not a boolean`)
+  if (typeof frame.reset !== 'boolean') {
+    throw new Error(`${LOGS_STREAM}: "reset" 필드는 필수 불리언입니다 (${describeWireType(frame.reset)} 수신).`)
+  }
   const lines = expectRecordElements<Record<string, unknown>>(
     expectRequiredArrayField(frame, 'entries', LOGS_STREAM),
     'entries',

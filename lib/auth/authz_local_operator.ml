@@ -378,7 +378,32 @@ let mcp_pat_scope =
   }
 ;;
 
-let mcp_pat_issue_body ~expires_at_ms =
+type mcp_client =
+  | Env
+  | Codex
+  | Claude_desktop
+
+let mcp_client_of_string = function
+  | "env" -> Some Env
+  | "codex" -> Some Codex
+  | "claude-desktop" -> Some Claude_desktop
+  | _ -> None
+;;
+
+let mcp_client_to_string = function
+  | Env -> "env"
+  | Codex -> "codex"
+  | Claude_desktop -> "claude-desktop"
+;;
+
+let mcp_pat_name client =
+  match Authz_name.of_string ("mcp-config " ^ mcp_client_to_string client) with
+  | Ok name -> name
+  | Error error ->
+    invalid_arg ("Authz_local_operator.mcp_pat_name: " ^ Authz_name.error_to_string error)
+;;
+
+let mcp_pat_issue_body ~name ~expires_at_ms =
   let scope_json =
     match Authz_scope_body.to_body mcp_pat_scope with
     | Ok body -> Authz_body.to_yojson body
@@ -391,19 +416,12 @@ let mcp_pat_issue_body ~expires_at_ms =
     | None -> `Null
     | Some at_ms -> `Int at_ms
   in
-  Yojson.Safe.to_string (`Assoc [ "scope", scope_json; "expires_at_ms", expiry_json ])
-;;
-
-type mcp_client =
-  | Env
-  | Codex
-  | Claude_desktop
-
-let mcp_client_of_string = function
-  | "env" -> Some Env
-  | "codex" -> Some Codex
-  | "claude-desktop" -> Some Claude_desktop
-  | _ -> None
+  Yojson.Safe.to_string
+    (`Assoc
+        [ "name", `String (Authz_name.to_string name)
+        ; "scope", scope_json
+        ; "expires_at_ms", expiry_json
+        ])
 ;;
 
 let single_quote_shell value =

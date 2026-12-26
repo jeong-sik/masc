@@ -1421,6 +1421,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
                   { cookies = [ Q.session_cookie, Authz_browser_session.Cookie.to_value local_cookie ] }
                 in
                 let local_csrf = Authz_browser_session.csrf_token local_cookie in
+                let pat_name = Authz_local_operator.mcp_pat_name Authz_local_operator.Env in
                 let pat_reply =
                   send
                     local_browser
@@ -1428,18 +1429,45 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
                     ~meth:"POST"
                     ~path:Login_pat_routes.path
                     ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
-                    ~body:(Authz_local_operator.mcp_pat_issue_body ~expires_at_ms:None)
+                    ~body:(Authz_local_operator.mcp_pat_issue_body ~name:pat_name ~expires_at_ms:None)
                 in
                 Alcotest.(check int)
                   ("Local_operator session issues MCP PAT via HTTP: " ^ pat_reply.body)
                   200
                   pat_reply.status;
-                match member "token" pat_reply with
-                | Some (`String raw_tok) ->
-                  (match Authz_credential_token.read raw_tok with
-                   | Authz_credential_token.Pat_token (_ : Authz_credential_token.Pat.t) -> ()
-                   | _ -> Alcotest.failf "expected mpat_ token, got %S" raw_tok)
-                | _ -> Alcotest.failf "PAT response omitted token: %s" pat_reply.body)))))
+                (match member "token" pat_reply with
+                 | Some (`String raw_tok) ->
+                   (match Authz_credential_token.read raw_tok with
+                    | Authz_credential_token.Pat_token (_ : Authz_credential_token.Pat.t) -> ()
+                    | _ -> Alcotest.failf "expected mpat_ token, got %S" raw_tok)
+                 | _ -> Alcotest.failf "PAT response omitted token: %s" pat_reply.body);
+                let expected_pat_id =
+                  match member "pat_id" pat_reply with
+                  | Some (`String id) -> id
+                  | _ -> Alcotest.failf "PAT response omitted pat_id: %s" pat_reply.body
+                in
+                let listed = send local_browser router ~meth:"GET" ~path:Login_pat_routes.path in
+                Alcotest.(check int) ("listed MCP PAT: " ^ listed.body) 200 listed.status;
+                let pat_rows =
+                  Yojson.Safe.from_string listed.body
+                  |> Yojson.Safe.Util.member "pats"
+                  |> Yojson.Safe.Util.to_list
+                in
+                match
+                  List.find_opt
+                    (fun row ->
+                      String.equal
+                        (Yojson.Safe.Util.member "pat_id" row |> Yojson.Safe.Util.to_string)
+                        expected_pat_id)
+                    pat_rows
+                with
+                | Some row ->
+                  Alcotest.(check (option string))
+                    "issued MCP PAT carries its mcp-config name"
+                    (Some "mcp-config env")
+                    (Yojson.Safe.Util.member "name" row |> Yojson.Safe.Util.to_string_option)
+                | None ->
+                  Alcotest.failf "issued MCP PAT %s not in list: %s" expected_pat_id listed.body)))))
   in
   check_oauth_admin_refused ();
   check_local_operator_allowed ()

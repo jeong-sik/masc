@@ -172,7 +172,7 @@ function gateMutationProtocolDrift(path: string, detail: string): never {
   })
 }
 
-function decodeResolveGateApprovalResponse(
+export function decodeResolveGateApprovalResponse(
   raw: unknown,
   requestedId: string,
   requestedDecision: 'approve' | 'reject',

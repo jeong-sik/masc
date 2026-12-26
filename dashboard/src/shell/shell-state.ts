@@ -27,9 +27,11 @@ import {
 import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
-import { readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import {
+  decisionFailureText, mayBeDecided, readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow,
+} from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
-import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { OpenInboxRequest } from '../workspaces/work/types'
@@ -46,8 +48,11 @@ import { resourceCache } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
+import { readFailureMessage } from '../lib/read-failure'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
-import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
+import {
+  DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
+} from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -1695,32 +1700,28 @@ export async function submitFastToolApproval(
       approval_id: item.approvalId,
       decision,
     },
-    { fetchImpl },
+    { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   )
   if (!isEpochCurrent(startEpoch)) {
     return { ok: false, message: '세션 또는 워크스페이스가 변경되어 요청이 취소되었습니다.' }
   }
-  if (!res.ok) {
-    recordIncident({
-      severity: 'error',
-      source: 'approvals',
-      summary: `${decision === 'approve' ? '승인' : '거절'} 실패 (${item.keeper}/${item.tool || item.approvalId})`,
-      detail: res.error.message,
-    })
-    return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? res.error.message, error: res.error }
-  }
-  const receipt = isRecord(res.value) ? res.value : null
+  const receipt = res.ok && isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true
-  const remembered = receipt?.remembered === true
-  if (!settled && !remembered) {
-    const detail = '결정 접수를 확인하지 못했습니다.'
+  const isTaken = settled || receipt?.remembered === true
+  if (!isTaken) {
+    // An answer that names neither tells as little as no answer.
+    const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
+    const label = decision === 'approve' ? '승인' : '거절'
+    const isOpen = mayBeDecided(error)
     recordIncident({
       severity: 'error',
       source: 'approvals',
-      summary: `${decision === 'approve' ? '승인' : '거절'} 미확인 (${item.keeper}/${item.tool || item.approvalId})`,
-      detail,
+      summary: `${label} ${isOpen ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
+      detail: decisionFailureText(label, error),
     })
-    return { ok: false, message: detail }
+    // The server may have taken it: only its list tells.
+    if (isOpen) void refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    return { ok: false, message: toolApprovalRefusalMessage(error) ?? readFailureMessage(error), error }
   }
   batch(() => {
     pendingApprovals.value = pendingApprovals.peek().filter(

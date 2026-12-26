@@ -2193,7 +2193,10 @@ describe('workspaces/work', () => {
 
       // Once its own decision is recorded, the Inbox goes on to the other request. A list read before the decision
       // still holds the first one, which does not come back.
-      settlePost(jsonResponse({ ok: true }))
+      settlePost(jsonResponse({
+        ok: true, id: 'gate-47', decision: 'approve',
+        rule_id: null, rule_expires_at: null, audit_receipts: [],
+      }))
       await flushUi(12)
       expect(row('Post the report')).toBeUndefined()
       expect(container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')).toBe('gate-49')

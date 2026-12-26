@@ -3,6 +3,7 @@
  * them to a Keeper. `ask-progress.ts` keeps what is put down and sends through here.
  */
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { apiMutate } from '../../core/transport'
 import type { AskQuestionItem, KeeperAskItem } from './types'
 
@@ -93,7 +94,7 @@ export async function sendAskAnswer(
     name: ask.keeper,
     ask_id: ask.askId,
     answers,
-  })
+  }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
   const unconfirmed: AskAnswerRefusal = {
     kind: 'unsure',
     message: '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.',

@@ -311,6 +311,7 @@ type post_request =
     }
   | Post_setup_login_cancel of { login_id : string }
   | Post_auth_keeper_create of {
+      modal_submission_id : int;
       keeper_id : string;
       instructions : Wire_personal_keepers.Instructions.t option;
     }

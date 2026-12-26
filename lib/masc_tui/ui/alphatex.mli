@@ -29,7 +29,7 @@
 
 (** Why a fence is not drawn. *)
 type tab_failure =
-  | Unreadable of Alphatex_score.failure
+  | Unreadable of Alphatex_failure.t
   | Too_wide of { needed : int; available : int }
       (** one indivisible beat with its original edge marks cannot fit *)
 
@@ -40,8 +40,8 @@ type boundary = Barline | Continuation
 
 type fragment = private {
   bar : int;
-  source : Alphatex_score.measure;
-  beats : Alphatex_score.beat list;
+  source : Alphatex_bars.measure;
+  beats : Alphatex_bars.beat list;
   left : boundary;
   right : boundary;
 }
@@ -63,7 +63,7 @@ val render_tab :
     [~rhythm:true] adds one more line under the lowest string, naming each
     beat's length at its first cell: [w h q e s] for the whole, half,
     quarter, eighth and sixteenth the reader's subset allows. The cells are
-    the measures' own, the same columns the frets sit in, and the beat a
-    subset later outgrows draws blank rather than a wrong letter. The
+    the measures' own, the same columns the frets sit in, and a beat whose
+    length markup changed draws blank rather than a wrong letter. The
     default is [false]: a fence that never asks for the line draws the same
     tab as before, cell for cell. *)

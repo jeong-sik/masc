@@ -83,6 +83,7 @@ import {
 } from './keeper-debug-companion'
 import { buildTurnCacheHitSeries } from './turn-cache-hit'
 import { releaseAllViewStreams, getActiveViewStreamKey } from '../../core/view-stream-slot'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { toolResultMarkdownPreview } from './chat-blocks'
@@ -1238,7 +1239,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     await loadKeeperRoster('manual')
     const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     requests.length = 0
     submitting = true
     if (scenario === 'replaced' || scenario === 'failed') workspace = 'new'
@@ -1305,7 +1306,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     await loadKeeperRoster('manual')
     const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     requests.length = 0
     submitting = true
     if (scenario === 'replaced') workspace = 'new'
@@ -2607,7 +2608,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     observer!.enqueue(waitingChange(keeper.name))
     await waitFor(() => expect(view.container.textContent).toContain('TUI request'))
 
-    const input = view.getByLabelText('Keeper 대화 입력')
+    const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL)
     fireEvent.input(input, { target: { value: 'Browser request' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(browserSend).toBeDefined())
@@ -3141,7 +3142,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     // Hangul IME composition Enter must NOT submit mid-composition (P1-6)
     fireEvent.input(input, { target: { value: '한글 조합중' } })
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
@@ -3225,7 +3226,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First question' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamBodies.length).toBe(1))
@@ -3312,7 +3313,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper({ chat_control_token: null })} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First question' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamBodies.length).toBe(1))
@@ -3731,7 +3732,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
     resetRouterForTests(`/keepers/${keeper.name}/chat`)
     const view = render(html`<${RoutedKeepers} />`)
-    const composer = async () => await view.findByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const composer = async () => await view.findByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     const openWardrobe = () => fireEvent.click(view.getByText('초상화 · Candle', { selector: 'button' }))
     const stageItem = async (name: string) => {
       openWardrobe()
@@ -3788,7 +3789,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ messages: [], operations: [] })
     }))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'first request' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     fireEvent.input(input, { target: { value: 'next unsent request' } })
@@ -3823,7 +3824,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'The PR already merged' } })
         fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
         await waitFor(() => expect(bodies).toHaveLength(1))
@@ -3866,7 +3867,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'first via Enter' } })
         fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() => expect(view.container.textContent).toContain('전송 대기'))
@@ -3904,7 +3905,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'cut it' } })
         fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
         fireEvent.keyDown(input, { key: 'Enter' })
@@ -3936,7 +3937,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperChatTab}
       keeper=${makeRosterKeeper({ chat_control_token: null })} onInspect=${vi.fn()} onMutated=${vi.fn()}
     />`)
-    const input = view.getByLabelText('Keeper 대화 입력')
+    const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL)
     fireEvent.input(input, { target: { value: 'Steer current Keeper' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(mockFetch.mock.calls.some(([url]) => isKeepersTurnsGqlUrl(String(url)))).toBe(true))
@@ -4215,7 +4216,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -4831,7 +4832,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
 
     // 4. Sending a new message (4 -> 6 msgs -> 2400px) forces scroll to bottom & transitions user bubble to Delivered
-    const composer = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const composer = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'New question' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
     await waitFor(() => {
@@ -5454,7 +5455,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(runNextCalls[0]).toEqual({ name: 'code-reviewer-sister', request_id: 'queued-1' })
 
     // 2. Start streaming first turn
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First turn' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(container.textContent).toContain('First partial'))
@@ -5838,7 +5839,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(view.queryAllByText('Hello from TUI!')).toHaveLength(1)
 
       // 4. Direct POST /chat/stream + simultaneous observer frames (own opId, batch executionId, follower op) must NOT double-append
-      const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+      const input = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Direct browser message' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(directStreamCtrl).toBeDefined())
@@ -6301,7 +6302,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Check persistence' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -6345,7 +6346,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper({ name: 'ack-loss-original-fixture' })
     const mount = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const first = mount()
-    const input = first.getByLabelText('Keeper 대화 입력')
+    const input = first.getByLabelText(KEEPER_CHAT_INPUT_LABEL)
     fireEvent.input(input, { target: { value: 'Original request after ACK loss' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
@@ -6458,7 +6459,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${onMutated} />`)
-    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
 
     // 1. Start main streaming turn
     fireEvent.input(input, { target: { value: 'Long running turn' } })
@@ -6564,7 +6565,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect(historyCalls).toBeGreaterThanOrEqual(1))
       await waitFor(() => expect(queueCalls).toBeGreaterThanOrEqual(1))
 
-      const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+      const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
 
       // 1. Start active streaming turn
       fireEvent.input(input, { target: { value: 'Active streaming turn' } })
@@ -6714,7 +6715,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const first = mount()
     let reopened: ReturnType<typeof render> | undefined
     try {
-      const input = first.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+      const input = first.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Main turn' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(first.container.textContent).toContain('Streaming turn...'))
@@ -7032,7 +7033,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(chat.queryByRole('button', { name: '실행 결과 불러오기' })).toBeNull()
 
     // Trigger cut stream under Worker -> 0x /chat/events & no button that asks for it
-    const composer = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const composer = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
     await waitFor(() => expect(chat.container.textContent).toContain('Partial before cut'))
@@ -7138,7 +7139,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       vi.stubGlobal('fetch', mockFetch)
 
       const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-      const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+      const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Trigger cut with pending rAF' } })
       fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -7251,7 +7252,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     try {
       await chat.findByText(baseline.content)
       await waitFor(() => expect(observerConnected.value).toBe(true))
-      const input = chat.getByLabelText('Keeper 대화 입력')
+      const input = chat.getByLabelText(KEEPER_CHAT_INPUT_LABEL)
       fireEvent.input(input, { target: { value: 'Check the current answer' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(heldHistory).toHaveLength(1))

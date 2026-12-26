@@ -24,6 +24,7 @@ import {
   isDashboardGateRead,
 } from '../../test-support/gate-graphql'
 import { renderInShell } from '../../test-support/relay-shell'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { chatApprovalsOf, parseApprovalCommand } from './keeper-chat-approvals'
 import type { KeeperRosterItem } from './types'
@@ -138,7 +139,7 @@ describe('approvals in the Keeper chat', () => {
 
   const open = () => {
     const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const composer = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const composer = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     return {
       view,
       composer,

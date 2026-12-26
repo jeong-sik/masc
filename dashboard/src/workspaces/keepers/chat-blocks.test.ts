@@ -34,6 +34,7 @@ import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
 import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
 import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import { screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
 import type { ChatTranscriptEntry, KeeperActiveTurn, KeeperRosterItem } from './types'
@@ -730,7 +731,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     })
 
     // Send a live message -> multi-step thinking snapshot + live tool snapshot + lazy KEEPER_TOOL_RESULT_READY on toggle
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Check git status' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -772,7 +773,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     expect(requested.filter((url) => url.includes('/api/v1/keepers/'))).toEqual([])
 
     rerender(tab(makeRosterKeeper({ declaration: null })))
-    expect(await findByLabelText('Keeper 채팅 입력')).toBeTruthy()
+    expect(await findByLabelText(KEEPER_CHAT_INPUT_LABEL)).toBeTruthy()
     await waitFor(() => expect(requested.some((url) => url.includes('/chat/operations'))).toBe(true))
   })
 
@@ -810,7 +811,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     const { container, getByLabelText } = render(
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
-    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const input = getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Clean the build' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 

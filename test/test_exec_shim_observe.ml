@@ -205,38 +205,130 @@ let test_git_status_fsmonitor_is_confined () =
 ;;
 
 (* The answer names the step that refused, and no step after it applies. A
-   scratch that does not exist refuses the Landlock step, so the socket
-   filter that would follow it is never installed and a socket still opens.
-   Exit 2 is a box that answered anything but [Box_refused_write]. *)
+   scratch that does not exist refuses the Landlock step, and so does a link
+   at its path. The socket filter that would follow is then never installed
+   and a socket still opens. Exit 2 is a box that answered anything but
+   [Box_refused_write]. *)
 let test_refused_write_step_is_named_and_ends_the_box () =
   check bool "Observe boundary available" true (Exec_shim.observe_supported ());
-  let missing = Filename.temp_file "masc-observe-missing-scratch-" "" in
-  Sys.remove missing;
-  flush_all ();
-  let pid = Unix.fork () in
-  if pid = 0
-  then (
-    let status =
-      try
-        match Exec_shim.restrict_self missing true true with
-        | Exec_shim.Box_refused_write ->
-          Unix.close (Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0);
-          0
-        | Exec_shim.Box_applied | Exec_shim.Box_refused_no_new_privs
-        | Exec_shim.Box_refused_socket ->
-          2
-      with
-      | exn ->
-        prerr_endline (Printexc.to_string exn);
-        1
-    in
-    flush_all ();
-    Unix._exit status);
-  check
-    bool
-    "the refused write step is named and the socket filter after it is not applied"
-    true
-    (snd (Unix.waitpid [] pid) = Unix.WEXITED 0)
+  let root = Filename.temp_dir "masc-observe-refused-scratch-" "" in
+  let elsewhere = Filename.concat root "elsewhere" in
+  let link = Filename.concat root "link" in
+  Unix.mkdir elsewhere 0o700;
+  Unix.symlink elsewhere link;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.unlink link;
+      Unix.rmdir elsewhere;
+      Unix.rmdir root)
+    (fun () ->
+       List.iter
+         (fun (label, scratch) ->
+            flush_all ();
+            let pid = Unix.fork () in
+            if pid = 0
+            then (
+              let status =
+                try
+                  match Exec_shim.restrict_self scratch true true with
+                  | Exec_shim.Box_refused_write ->
+                    Unix.close (Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0);
+                    0
+                  | Exec_shim.Box_applied | Exec_shim.Box_refused_no_new_privs
+                  | Exec_shim.Box_refused_socket ->
+                    2
+                with
+                | exn ->
+                  prerr_endline (Printexc.to_string exn);
+                  1
+              in
+              flush_all ();
+              Unix._exit status);
+            check
+              bool
+              (label ^ ": the refused write step is named and the socket filter after it is not applied")
+              true
+              (snd (Unix.waitpid [] pid) = Unix.WEXITED 0))
+         [ "no scratch", Filename.concat root "missing"; "a link to a directory", link ])
+;;
+
+let make_files directory count =
+  Unix.mkdir directory 0o700;
+  for number = 1 to count do
+    with_fd
+      (Filename.concat directory (Printf.sprintf "file-%d" number))
+      [ Unix.O_CREAT; Unix.O_WRONLY ]
+      ignore
+  done
+;;
+
+let test_a_scratch_goes_with_everything_in_it () =
+  check bool "Observe boundary available" true (Exec_shim.observe_supported ());
+  let root = Filename.temp_dir "masc-observe-cleanup-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree root)
+    (fun () ->
+       let scratch = Filename.concat root "scratch" in
+       make_files scratch 2;
+       let closed = Filename.concat scratch "closed" in
+       make_files closed 2;
+       Unix.chmod closed 0o500;
+       Exec_shim.remove_scratch scratch;
+       check bool "the scratch is gone" false (Sys.file_exists scratch);
+       (* The program that starts the shim may ignore its children's ends, and
+          the shim inherits that. *)
+       make_files scratch 2;
+       let before = Sys.signal Sys.sigchld Sys.Signal_ignore in
+       Fun.protect
+         ~finally:(fun () -> Sys.set_signal Sys.sigchld before)
+         (fun () -> Exec_shim.remove_scratch scratch);
+       check bool "and also where nobody waits for a child" false (Sys.file_exists scratch))
+;;
+
+(* What a payload left behind can still change the scratch while it is
+   removed. Here a name in it leads to a directory outside and back again,
+   and both hold files of the same names. *)
+let test_nothing_outside_a_scratch_goes_with_it () =
+  check bool "Observe boundary available" true (Exec_shim.observe_supported ());
+  let rounds = 50 in
+  let files = 20 in
+  let left_behind_lifetime_sec = 60 in
+  let root = Filename.temp_dir "masc-observe-cleanup-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree root)
+    (fun () ->
+       let outside = Filename.concat root "outside" in
+       make_files outside files;
+       for round = 1 to rounds do
+         let scratch = Filename.concat root (Printf.sprintf "scratch-%d" round) in
+         let inner = Filename.concat scratch "inner" in
+         let aside = Filename.concat scratch "aside" in
+         Unix.mkdir scratch 0o700;
+         make_files inner files;
+         flush_all ();
+         match Unix.fork () with
+         | 0 ->
+           ignore (Unix.alarm left_behind_lifetime_sec : int);
+           Fun.protect
+             ~finally:(fun () -> Unix._exit 1)
+             (fun () ->
+                while true do
+                  List.iter
+                    (fun step -> try step () with Unix.Unix_error _ -> ())
+                    [ (fun () -> Unix.rename inner aside)
+                    ; (fun () -> Unix.symlink outside inner)
+                    ; (fun () -> Unix.unlink inner)
+                    ; (fun () -> Unix.rename aside inner)
+                    ]
+                done)
+         | left_behind ->
+           Fun.protect
+             ~finally:(fun () ->
+               Unix.kill left_behind Sys.sigkill;
+               ignore (Unix.waitpid [] left_behind : int * Unix.process_status))
+             (fun () -> Exec_shim.remove_scratch scratch)
+       done;
+       check int "every file outside is still there" files (Array.length (Sys.readdir outside)))
 ;;
 
 let () =
@@ -248,6 +340,16 @@ let () =
             "a refused write step is named and ends the box"
             `Quick
             test_refused_write_step_is_named_and_ends_the_box
+        ] )
+    ; ( "scratch"
+      , [ test_case
+            "a scratch goes with everything in it"
+            `Quick
+            test_a_scratch_goes_with_everything_in_it
+        ; test_case
+            "nothing outside a scratch goes with it"
+            `Quick
+            test_nothing_outside_a_scratch_goes_with_it
         ] )
     ; ( "discard device"
       , [ test_case

@@ -6,8 +6,9 @@
  *   Read-only: LANDLOCK_CREATE_RULESET_VERSION creates nothing.
  *
  * ocaml_shim_restrict_self : string -> bool -> bool -> Exec_shim.box_outcome
- *   restrict_self scratch deny_fs deny_net, called in the child between
- *   chdir and execvpe. Every step is a raw syscall the kernel enforces on
+ *   restrict_self scratch deny_fs deny_net, called in the payload's child
+ *   between chdir and execvpe, and in the child that removes the scratch
+ *   afterwards. Every step is a raw syscall the kernel enforces on
  *   this process and everything it execs; none needs privilege beyond
  *   no_new_privs, which is set first. The answer names the step that
  *   refused, or that every requested step applied (enum shim_box_outcome
@@ -283,11 +284,12 @@ static uint64_t handled_fs_for_abi(long abi)
    descriptor is closed with errno preserved: the rule keeps its own
    reference.
 
-   [nofollow] is for a root the endpoint's config names or the request
-   names: a link standing at that path is refused, and the entry must be a
-   directory. A payload that can write the link's directory could otherwise
-   point a granted root at another Keeper's root, and the rule would follow
-   it there. The system roots follow links, as a merged-/usr host needs. */
+   [nofollow] is for the scratch and for a root the endpoint's config or the
+   request names: a link standing at that path is refused, and the entry must
+   be a directory. A payload that can write the link's directory could
+   otherwise point a granted root at another Keeper's root, and the rule would
+   follow it there. The system roots follow links, as a merged-/usr host
+   needs. */
 static int grant_path(int ruleset_fd, const char *path, uint64_t allowed,
                       int nofollow, const char **failed)
 {
@@ -363,7 +365,7 @@ static int deny_filesystem_writes(const char *scratch)
   if (ruleset_fd < 0) return -1;
   if (grant_path(ruleset_fd, "/", LL_FS_READ_ONLY, 0, &failed) != 0)
     goto fail;
-  if (scratch[0] != '\0' && grant_path(ruleset_fd, scratch, handled, 0, &failed) != 0)
+  if (scratch[0] != '\0' && grant_path(ruleset_fd, scratch, handled, 1, &failed) != 0)
     goto fail;
   /* Linux's device registry defines /dev/null as character major 1, minor 3:
    * Documentation/admin-guide/devices.txt. */

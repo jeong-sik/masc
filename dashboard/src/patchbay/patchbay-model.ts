@@ -187,9 +187,28 @@ interface PatchbayUtilityFields {
   readonly branches: readonly string[]
 }
 
+/** A model called by this patch. An omitted order follows the workspace's default. */
+export interface PatchbayModelSeat {
+  readonly order: string | null
+  readonly instructions: string
+  readonly webTools: boolean
+  readonly maxOutputTokens: number | null
+  readonly timeoutS: number | null
+}
+
 type FusionSeatBinding =
-  | { readonly kind: 'FUSION_PANEL' | 'FUSION_JUDGE'; readonly fusionPreset: string; readonly fusionMember: string }
-  | { readonly kind: 'FUSION_INPUT' | 'FUSION_FINAL' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
+  | { readonly kind: 'FUSION_INPUT' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
+  | {
+      readonly kind: 'FUSION_PANEL' | 'FUSION_JUDGE'
+      readonly fusionPreset: string
+      readonly fusionMember: string
+      readonly modelSeat: PatchbayModelSeat
+    }
+  | {
+      readonly kind: 'FUSION_FINAL'
+      readonly fusionPreset: string
+      readonly modelSeat: PatchbayModelSeat & { readonly minAnswered: number }
+    }
 
 export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | FusionSeatBinding)
 
@@ -1545,6 +1564,14 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push(`kind = ${quoteTomlString(util.kind.toLowerCase())}`)
         lines.push(`preset = ${quoteTomlString(util.fusionPreset)}`)
         if ('fusionMember' in util) lines.push(`seat = ${quoteTomlString(util.fusionMember)}`)
+        if ('modelSeat' in util) {
+          const { order, instructions, webTools, maxOutputTokens, timeoutS } = util.modelSeat
+          if (order !== null) lines.push(`order = ${quoteTomlString(order)}`)
+          lines.push(`instructions = ${quoteTomlString(instructions)}`, `web_tools = ${webTools}`)
+          if (maxOutputTokens !== null) lines.push(`max_output_tokens = ${maxOutputTokens}`)
+          if (timeoutS !== null) lines.push(`timeout_s = ${timeoutS}`)
+          if (util.kind === 'FUSION_FINAL') lines.push(`min_answered = ${util.modelSeat.minAnswered}`)
+        }
         break
       case 'SWITCH':
         lines.push('kind = "switch"')

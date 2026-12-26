@@ -469,8 +469,8 @@ let ask_selection =
       ... on LaneAddonAskWithdrawn { withdrawnAt reason }
     }|}
 
-let read_ask_node ~config id =
-  exec_ok ~config
+let read_ask_node ?caller ~config id =
+  exec_ok ~config ?caller
     ~variables_json:(`Assoc [ ("id", `String id) ])
     (Printf.sprintf
        "query Q($id: ID!) { node(id: $id) { ... on LaneAddonAsk { %s } } }"
@@ -608,6 +608,26 @@ let test_lane_addon_ask_node_is_the_listed_question () =
       Alcotest.(check (list string)) "no error" [] (messages answer);
       check_json "the Node is the listed question" row (node_of answer))
     rows ids;
+  let read_only =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.narrowing = Auth.Narrowed_by {
+        permission_set_id = (match Authz_types.Permission_set_id.of_string "read-only" with
+          | Ok id -> id
+          | Error _ -> Alcotest.fail "invalid permission set id");
+        name = "read only";
+        permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] } }
+  in
+  let worker = { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Worker } in
+  List.iter (fun caller ->
+    let hidden = exec_ok ~config ~caller
+        "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { asks { id } } } }" in
+    Alcotest.(check (list string)) "a workspace reader can query the list" [] (messages hidden);
+    check_json "a workspace reader gets no operator questions" (`List [])
+      (hidden |> member "data" |> member "laneAddonAsks" |> member "asks");
+    List.iter (fun id ->
+        check_json "the same question is also private by Node id" `Null
+          (read_ask_node ~config ~caller id |> node_of)) ids)
+    [worker; read_only];
   let id_of ~declaration_id ~ask_id =
     Graphql_node_ref.(
       encode (Lane_addon (Ask { declaration_id; ask_id })))

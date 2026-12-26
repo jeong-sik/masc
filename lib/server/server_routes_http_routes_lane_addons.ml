@@ -749,8 +749,8 @@ let read_declaration state _caller request reqd =
     respond_declaration request reqd (Lane_addon_declaration_files.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
 let save_declaration state _caller request reqd =
+    let access = source_access () in
     Http.Request.read_body_async reqd (fun body ->
-      let access = source_access () in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
           | Ok args -> Lane_addon_declaration_files.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in

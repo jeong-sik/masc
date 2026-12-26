@@ -32,7 +32,8 @@ type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_acces
 
 val reader_of_request : Auth_gate.authenticated -> reader
 (** The reader a request to the dashboard is, over HTTP or GraphQL: an Admin
-    who signed in without a PAT configures; an Admin's PAT, a member and a
+    who signed in without a PAT and holds [CanAdmin] configures.
+    A read-only Admin session, an Admin's PAT, a member and a
     service credential hold the Lane authority of their own name; a Player
     holds none. *)
 

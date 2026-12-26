@@ -85,7 +85,7 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
 type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
 let reader_of_request (caller : Auth_gate.authenticated) =
   let access =
-    if Keeper_access.is_admin_session caller then Lane_addon_sources.Operator_configuration
+    if Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) then Lane_addon_sources.Operator_configuration
     else match caller.role with
       | Masc_domain.Admin | Masc_domain.Worker ->
         Lane_addon_sources.Keeper (Auth_gate.actor_of_principal caller.principal)

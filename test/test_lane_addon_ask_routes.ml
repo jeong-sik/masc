@@ -152,6 +152,10 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
     let status, worker_body = call ~headers:worker "/api/v1/lane-addons/asks" in
     check int "a reader may list" 200 status;
     check (list string) "a removed declaration's log stays private" [] (row_ids worker_body);
+    let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+    let status, hidden = call ~headers:admin_pat "/api/v1/lane-addons/asks?include_resolved=true" in
+    check int "a PAT with read access can request the list" 200 status;
+    check (list string) "an admin PAT cannot read operator questions" [] (row_ids hidden);
     let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
     check int "a player may not list asks" 403 (fst (call ~headers:player "/api/v1/lane-addons/asks"));
     check int "anonymous may not list asks" 401 (fst (call ~headers:[] "/api/v1/lane-addons/asks"));

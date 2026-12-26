@@ -15,7 +15,7 @@ import { inboxPendingCount, resetShellStateForTests } from '../../shell/shell-st
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyControl, studyInstallation } from './study-control'
 import type { LaneAddonInstanceRow } from './types'
-import { readStudyRows } from './study-results'
+import { loadStudy, readStudyRows } from './study-results'
 import { openQuestion, progressOf, studyWindow } from './study-session'
 
 const address = {
@@ -221,6 +221,35 @@ describe('an operator in another workspace tab', () => {
     expect(send.disabled).toBe(true)
     fireEvent.click(send)
     expect(sent).toEqual([])
+  })
+
+  it('follows the new worker only when the same installation still owns the answered ask', async () => {
+    const target = { address, declarationId: quiz.declaration_id, askId: quiz.ask_id, title: quiz.title }
+    const current = { ...address, instance_id: 'live-8' }
+    let resolution = 'open'
+    let newReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      switch (String(input)) {
+        case '/api/v1/lane-addons?instance_id=live-7':
+          return json({ instances: [{ ...instance, runtime_presence: 'retained' }], rows })
+        case '/api/v1/lane-addons/asks?include_resolved=true':
+          return json({ asks: [
+            { ...quiz, declaration_id: 'other', study: current, resolution: { state: 'answered' } },
+            { ...quiz, study: current, resolution: { state: resolution } },
+          ] })
+        case '/api/v1/lane-addons?instance_id=live-8':
+          newReads++
+          return json({ instances: [{ ...instance, instance_id: current.instance_id }],
+            rows: rows.map(row => ({ ...row, lane_id: row.lane_id.replace('live-7/', 'live-8/') })) })
+        default: return json({}, 404)
+      }
+    }) as typeof fetch
+    expect((await loadStudy(target, 'manual')).kind).toBe('failed')
+    expect(newReads).toBe(0)
+    resolution = 'answered'
+    expect(await loadStudy(target, 'manual')).toMatchObject({ kind: 'value',
+      data: { address: current, results: { measures: { score: { n: 2, d: 5 } } } } })
+    expect(newReads).toBe(1)
   })
 
   it('defers only the named installation and drops private drafts at a session change', async () => {

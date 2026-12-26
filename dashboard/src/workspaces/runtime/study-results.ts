@@ -1,6 +1,8 @@
 /** Read the published rows of exactly one installation. Scores belong to the
  *  package: a pending judgment and a void question never acquire a client grade. */
 import { apiGet } from '../../core/transport'
+import { decodeStudyLanes } from '../../api/addon-asks'
+import { isRecord } from '../../lib/type-guards'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
@@ -203,21 +205,53 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
 }
 
 export function studyCacheKey(target: StudyTarget): string {
-  return JSON.stringify(['study', target.declarationId, target.address])
+  return JSON.stringify(['study', target.declarationId, target.askId, target.address])
+}
+
+export interface StudySnapshot {
+  readonly address: StudyAddress
+  readonly results: StudyResults
+}
+class WorkerChanged extends Error {}
+
+function snapshot(declarationId: string, address: StudyAddress, signal: AbortSignal) {
+  const path = `/api/v1/lane-addons?instance_id=${encodeURIComponent(address.instance_id)}`
+  return apiGet<StudySnapshot>(path, { signal, decode: (raw) => {
+    const body = record(raw)
+    const instances = array(body, 'instances')
+    const instance = instances[0]
+    if (instances.length !== 1 || !isRecord(instance) || instance.runtime_presence !== 'live' || instance.stopping !== false
+      || instance.instance_id !== address.instance_id || !isRecord(instance.configuration)
+      || instance.configuration.id !== declarationId) {
+      throw new WorkerChanged('설치가 바뀌었습니다. Add-on에서 현재 학습 기록을 열어 주세요.')
+    }
+    return { address, results: readStudyRows(array(body, 'rows'), address) }
+  } })
+}
+
+// A worker can be replaced while the operator is writing. Follow an
+// answered question only when the host binds this exact pair again.
+function resolvedAddress(raw: unknown, target: StudyTarget): StudyAddress | null {
+  const matches = array(record(raw), 'asks').filter((ask) => isRecord(ask) &&
+    ask.declaration_id === target.declarationId && ask.ask_id === target.askId)
+  const row = matches[0]
+  if (matches.length !== 1 || !isRecord(row) || !isRecord(row.resolution)
+    || row.resolution.state !== 'answered' || !isRecord(row.study)) return null
+  return { ...decodeStudyLanes(row.study), instance_id: text(row.study, 'instance_id') }
 }
 
 export function loadStudy(target: StudyTarget, reason: FetchReason) {
-  const { address, declarationId } = target
-  const path = `/api/v1/lane-addons?instance_id=${encodeURIComponent(address.instance_id)}`
-  return resourceCache.fetch<StudyResults>(studyCacheKey(target), (signal) =>
-    apiGet(path, { signal, decode: (raw) => {
-      const body = record(raw)
-      const instances = array(body, 'instances')
-      const instance = record(instances[0])
-      if (instances.length !== 1 || instance.runtime_presence !== 'live' || instance.stopping !== false
-        || instance.instance_id !== address.instance_id || child(instance, 'configuration').id !== declarationId) {
-        throw new Error('설치가 바뀌었습니다. Add-on에서 현재 학습 기록을 열어 주세요.')
-      }
-      return readStudyRows(array(body, 'rows'), address)
-    } }), { reason })
+  const key = studyCacheKey(target)
+  const cached = resourceCache.peek<StudySnapshot>(key)
+  const address = cached?.kind === 'value' ? cached.data.address : target.address
+  return resourceCache.fetch<StudySnapshot>(key, async (signal) => {
+    const first = await snapshot(target.declarationId, address, signal)
+    if (first.ok || signal.aborted || target.askId === null) return first
+    if (!(first.error.cause instanceof WorkerChanged) && first.error.status !== 404 && first.error.status !== 400) return first
+    const lookup = await apiGet<StudyAddress | null>('/api/v1/lane-addons/asks?include_resolved=true', {
+      signal, cache: 'no-store', decode: raw => resolvedAddress(raw, target),
+    })
+    if (!lookup.ok || signal.aborted || !lookup.value || lookup.value.instance_id === address.instance_id) return first
+    return snapshot(target.declarationId, lookup.value, signal)
+  }, { reason })
 }

@@ -12,7 +12,7 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyFeedback } from './study-feedback'
-import { loadStudy, studyCacheKey, type StudyResults, type StudyTarget } from './study-results'
+import { loadStudy, studyCacheKey, type StudySnapshot, type StudyTarget } from './study-results'
 import { closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
@@ -81,7 +81,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
 
 function Results({ target }: { target: StudyTarget }) {
   const key = studyCacheKey(target)
-  const read = resourceCache.observe<StudyResults>(key).value
+  const read = resourceCache.observe<StudySnapshot>(key).value
   const reload = () => void loadStudy(target, 'manual')
   useEffect(() => {
     const epoch = currentSessionEpoch()
@@ -92,7 +92,9 @@ function Results({ target }: { target: StudyTarget }) {
     }
     const stop = subscribeObserverFrames(({ data }) => {
       if (!isRecord(data) || data.type !== 'workspace_dataset_changed') return
-      if (data.dataset === 'lane_addons' && data.instance_id === target.address.instance_id) refresh()
+      const latest = resourceCache.peek<StudySnapshot>(key)
+      const address = latest?.kind === 'value' ? latest.data.address : target.address
+      if (data.dataset === 'lane_addons' && data.instance_id === address.instance_id) refresh()
     })
     const reconnected = subscribeObserverReconnect(refresh)
     const resynced = subscribeObserverResync(refresh)
@@ -105,7 +107,7 @@ function Results({ target }: { target: StudyTarget }) {
     : undefined
   return html`
     ${read.kind === 'value'
-      ? html`<${StudyFeedback} data=${read.data} askId=${target.askId} onLeave=${closeStudy} />`
+      ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : html`<p className="study-error" role="alert">${read.kind === 'failed' ? read.error.message : '학습 기록을 확인하지 못했습니다.'}</p>`}
     <div className="study-line study-actions">

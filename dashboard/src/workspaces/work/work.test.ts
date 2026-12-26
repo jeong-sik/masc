@@ -2417,6 +2417,10 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
+    navigate(ROUTE.workInbox)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    fireEvent.input(within(container).getByTestId('inbox-search'), { target: { value: '다른 질문' } })
     const key = JSON.stringify(['b', askId])
     navigate(inboxItemPath('addon_ask', key))
     expect(currentRoute.value.entityId).toBe(key)

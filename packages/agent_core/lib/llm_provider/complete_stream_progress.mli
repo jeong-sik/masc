@@ -25,8 +25,8 @@ val frame
   -> unit
 (** [frame t ~is_tool_use_at ~empty deliver] is one frame off the wire.
     [deliver show] calls [show] for each event the consumer is to see.
-    [is_tool_use_at] answers for a stop event, which carries only its block's
-    index. [empty] says the frame decoded to no event: it is no chunk of the
+    [is_tool_use_at] says whether the block at an index is a tool call, and is
+    asked after the accumulator has taken the event. [empty] says the frame decoded to no event: it is no chunk of the
     answer and is not measured. *)
 
 val take_output : t -> Http_stream_reader.dispatched_event

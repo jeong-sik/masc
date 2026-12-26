@@ -82,8 +82,8 @@ type chunk =
    takes its label from the error the attempt returns. *)
 let chunk_of_event ~is_tool_use_at (event : Types.sse_event) =
   match event with
-  | ContentBlockStart { content_type = "tool_use"; _ } -> Some Tool_call_start
-  | ContentBlockStart _ -> Some Substrate
+  | ContentBlockStart { index; _ } ->
+    Some (if is_tool_use_at index then Tool_call_start else Substrate)
   | ContentBlockDelta { delta; _ } ->
     (match delta with
      | TextDelta _ | TextSnapshot _ | MediaDelta _ -> Some Answer

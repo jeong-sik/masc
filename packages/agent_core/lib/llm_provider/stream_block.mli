@@ -43,7 +43,11 @@ val is_tool_use : t -> bool
 
 type content =
   | Block of Types.content_block
-  | Tool_call of Types.content_block
+  | Tool_call of
+      { id : string
+      ; name : string
+      ; input : Yojson.Safe.t
+      }
   | Unreadable_tool_call of Types.unreadable_tool_use
   (** The model sent an id and a name, and argument text that is not one JSON
       object. That is the model's answer, not a broken stream, so the rest of

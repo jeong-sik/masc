@@ -244,7 +244,11 @@ let add ~index block delta =
 
 type content =
   | Block of Types.content_block
-  | Tool_call of Types.content_block
+  | Tool_call of
+      { id : string
+      ; name : string
+      ; input : Yojson.Safe.t
+      }
   | Unreadable_tool_call of Types.unreadable_tool_use
 
 (* A call with no parameters may stream no argument text at all; that is the
@@ -299,7 +303,7 @@ let content ~index ~tool_calls_are_whole ~tool_use_ordinal block =
     Ok
       (Some
          (match tool_input arguments with
-          | Ok input -> Tool_call (Types.ToolUse { id; name; input })
+          | Ok input -> Tool_call { id; name; input }
           | Error arguments_problem ->
             Unreadable_tool_call
               { tool_use_id = id

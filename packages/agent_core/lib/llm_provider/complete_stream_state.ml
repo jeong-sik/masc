@@ -179,9 +179,9 @@ let start_block state ~index ~content_type ~tool_id ~tool_name =
 let add_delta state ~index delta =
   let* () = still_accepting state ~otherwise:"content_block_delta_after_terminal" in
   let* block =
-    Option.to_result
-      (Blocks.find_opt index state.blocks)
-      ~none:(Printf.sprintf "content_block_delta_without_start:index:%d" index)
+    match Blocks.find_opt index state.blocks with
+    | Some block -> Ok block
+    | None -> Error (Printf.sprintf "content_block_delta_without_start:index:%d" index)
   in
   let* added = Stream_block.add ~index block delta in
   match added with
@@ -355,9 +355,9 @@ let read_blocks state stop_reason =
         | None -> answer
         | Some (Stream_block.Block item) ->
           { answer with content = (index, item) :: answer.content }
-        | Some (Stream_block.Tool_call item) ->
+        | Some (Stream_block.Tool_call { id; name; input }) ->
           { answer with
-            content = (index, item) :: answer.content
+            content = (index, Types.ToolUse { id; name; input }) :: answer.content
           ; tool_calls = answer.tool_calls + 1
           }
         | Some (Stream_block.Unreadable_tool_call call) ->

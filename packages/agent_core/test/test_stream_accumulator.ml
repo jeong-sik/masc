@@ -947,6 +947,34 @@ let test_redacted_thinking_snapshot_is_explicit_and_one_way () =
     ]
 ;;
 
+let test_thinking_snapshot_needs_an_unsigned_open_block () =
+  let start content_type =
+    ContentBlockStart { index = 0; content_type; tool_id = None; tool_name = None }
+  in
+  let delta delta = ContentBlockDelta { index = 0; delta } in
+  let snapshot = delta (ThinkingSnapshot "the whole summary") in
+  expect_parse_failure "thinking_snapshot_requires_unsigned_open_block"
+    [ start "thinking"; delta (ThinkingSignatureDelta "sig"); snapshot ];
+  expect_parse_failure
+    "content_block_delta_kind_mismatch:index:0:block:text:delta:thinking"
+    [ start "text"; snapshot ];
+  expect_parse_failure "content_block_delta_after_stop:index:0"
+    [ start "thinking"; ContentBlockStop { index = 0 }; snapshot ]
+;;
+
+(* A tool result is what this client sends, so an answer that holds one is
+   refused where the block opens. *)
+let test_an_answer_cannot_open_a_tool_result () =
+  expect_parse_failure "unsupported_content_block_kind:tool_result:index:0"
+    [ ContentBlockStart
+        { index = 0
+        ; content_type = "tool_result"
+        ; tool_id = Some "tu-1"
+        ; tool_name = None
+        }
+    ]
+;;
+
 let test_message_start_replay_requires_exact_metadata () =
   let usage = make_usage 10 1 in
   expect_parse_failure "message_start_conflict"
@@ -1674,6 +1702,14 @@ let () =
             "redacted thinking snapshot is explicit and one-way"
             `Quick
             test_redacted_thinking_snapshot_is_explicit_and_one_way
+        ; Alcotest.test_case
+            "a thinking snapshot needs an unsigned open block"
+            `Quick
+            test_thinking_snapshot_needs_an_unsigned_open_block
+        ; Alcotest.test_case
+            "an answer cannot open a tool result"
+            `Quick
+            test_an_answer_cannot_open_a_tool_result
         ; Alcotest.test_case "tool_use" `Quick test_finalize_tool_use
         ; Alcotest.test_case
             "duplicate tool start before payload is idempotent"

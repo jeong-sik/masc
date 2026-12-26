@@ -1570,7 +1570,8 @@ let test_boot_settings_reach_consumers_and_projection () =
      [heartbeat]\ninterval_sec = 23\nsnapshot_sec = 45\n\
      work_as_heartbeat = false\nsleep_chunk_sec = 1.5\n\
      [supervisor]\nsweep_sec = 11.0\n[debug]\nenabled = true\n" in
-  check int "consumer reads the default before boot" 300
+  check int "consumer reads the default before boot"
+    (Shipped_runtime_toml.int Env_config_keeper.KeeperKeepalive.interval_sec_toml_key)
     (Keeper_heartbeat_snapshot.keepalive_interval_sec ());
   check bool "debug reads the default before boot" false
     (Env_config.KeeperRuntime.debug ());

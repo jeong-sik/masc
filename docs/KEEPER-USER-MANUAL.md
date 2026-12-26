@@ -1654,7 +1654,9 @@ approval continuations, and due schedules remain requested work in every mode;
 operator pause and shutdown still prevent execution. The global
 `autonomous.enabled` setting controls automatic startup and spontaneous work.
 The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
-saved value holds at once. Wake hints do
+saved value holds at once. While nothing comes, the next waits are twice and
+then four times as long. The shipped 1800 seconds make that 30 minutes, 1 hour,
+then every 2 hours. Wake hints do
 not reset its pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after

@@ -132,6 +132,31 @@ let test_a_created_keeper_is_an_operator_keeper () =
     check_role_at_boot ~config name role)
 ;;
 
+(* The form sends the answer to "when does it work" with the create. Boot and
+   every wake read it from the definition, so each answer must be there. *)
+let test_a_created_keeper_works_when_the_person_chose () =
+  with_fixture (fun ~config fx ->
+    let caller = Some (admin_caller fx) in
+    List.iter
+      (fun mode ->
+        let chosen = Keeper_activation_mode.to_string mode in
+        let name = "works-" ^ String.map (function '_' -> '-' | c -> c) chosen in
+        Alcotest.(check int) (chosen ^ ": created") 200
+          (status_of
+             (create ~changes:(bootable @ [ set_keeper "activation_mode" chosen ])
+                ~config ~caller ~dry_run:false name));
+        match
+          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path:config.Workspace.base_path name
+        with
+        | Error error -> Alcotest.fail error.detail
+        | Ok profile ->
+          Alcotest.(check (option string)) (chosen ^ ": boot reads the choice")
+            (Some chosen)
+            (Option.map Keeper_activation_mode.to_string profile.activation_mode))
+      Keeper_activation_mode.all)
+;;
+
 let test_a_role_edit_does_not_break_boot () =
   with_fixture (fun ~config fx ->
     let name = "role-edit" in
@@ -597,6 +622,10 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "a created Keeper works when the person chose"
+            `Quick
+            test_a_created_keeper_works_when_the_person_chose
         ; Alcotest.test_case
             "only a usable role can replace the saved instructions"
             `Quick

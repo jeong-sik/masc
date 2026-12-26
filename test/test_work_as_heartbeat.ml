@@ -36,8 +36,24 @@ let test_keepalive_registry_defaults_match_runtime () =
 
 (* ── KeeperKeepalive config defaults ───────────────────── *)
 
-let test_keepalive_interval_default () =
-  check int "default interval 300s" 300 (Cfg.KeeperKeepalive.interval_sec ())
+(* RFC keeper-reaction-and-queue §1.1-5: an idle Keeper wakes by itself after 30
+   minutes, then 1 hour, then every 2 hours. The loop makes the three waits from
+   the setting, so a fresh installation has them only when the file it is filled
+   from starts at 30 minutes. *)
+let test_an_idle_keeper_of_a_fresh_install_waits_longer_each_time () =
+  let module Signal = Masc.Keeper_keepalive_signal in
+  let minutes = 60.0 in
+  let base_interval_sec =
+    float_of_int (Shipped_runtime_toml.int Cfg.KeeperKeepalive.interval_sec_toml_key)
+  in
+  List.iter
+    (fun (label, expected, stage) ->
+      check (float 0.0) label expected
+        (Signal.adaptive_idle_interval ~base_interval_sec stage))
+    [ "first wait", 30.0 *. minutes, Signal.Idle_30m
+    ; "second wait", 60.0 *. minutes, Signal.Idle_1h
+    ; "every wait after it", 120.0 *. minutes, Signal.Idle_2h
+    ]
 
 let test_keepalive_interval_positive () =
   let v = (Cfg.KeeperKeepalive.interval_sec ()) in
@@ -258,7 +274,8 @@ let () =
         test_keepalive_registry_defaults_match_runtime;
     ];
     "keepalive_config", [
-      test_case "interval default" `Quick test_keepalive_interval_default;
+      test_case "an idle Keeper of a fresh install waits longer each time" `Quick
+        test_an_idle_keeper_of_a_fresh_install_waits_longer_each_time;
       test_case "interval positive" `Quick test_keepalive_interval_positive;
       test_case "turn-record freshness tracks cadence" `Quick
         test_keeper_turn_record_freshness_tracks_cadence;

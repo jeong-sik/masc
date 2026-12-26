@@ -40,6 +40,7 @@ const SANDBOX_PROFILE_KEY = 'keeper.sandbox_profile'
 const SANDBOX_IMAGE_KEY = 'keeper.sandbox_image'
 const REMOTE_ENDPOINT_KEY = 'keeper.remote_endpoint'
 const MICROVM_BACKEND_KEY = 'keeper.microvm_backend'
+const ACTIVATION_MODE_KEY = 'keeper.activation_mode'
 const SANDBOX_PROFILE_LABEL = '실행 환경'
 const SANDBOX_IMAGE_LABEL = '샌드박스 이미지'
 const REMOTE_ENDPOINT_LABEL = '원격 SSH 연결'
@@ -71,6 +72,16 @@ function fieldsForProfile(profile: string): ProfileFields {
   }
 }
 
+/** When a new Keeper calls its model. No length of time: the operator sets that one. */
+function whenItCallsItsModel(mode: string): string | null {
+  switch (mode) {
+    case 'autonomous': return say('할 일이 없어도 가끔 스스로 깨어 모델을 부릅니다.', 'It also wakes by itself now and then and calls its model with nothing to do.')
+    case 'on_demand': return say('메시지, 멘션, 예약처럼 할 일이 올 때만 모델을 부릅니다.', 'It calls its model only when something comes, such as a message, a mention or a schedule.')
+    case 'manual': return say('직접 켤 때까지 아무 일도 하지 않습니다.', 'It does nothing until you start it.')
+    default: return null
+  }
+}
+
 interface CreateFields {
   readonly instructions: ConfigFieldSpec
   readonly profile: ConfigFieldSpec
@@ -80,6 +91,7 @@ interface CreateFields {
   readonly image: ConfigFieldSpec | null
   readonly endpoint: ConfigFieldSpec | null
   readonly backend: ConfigFieldSpec | null
+  readonly activation: ConfigFieldSpec | null
 }
 
 interface CreationError {
@@ -100,6 +112,7 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
     order: writable(KEEPER_ORDER_FIELD), orderProblem: fields.find((f) => f.full_key === KEEPER_ORDER_FIELD)?.problem,
     image: writable(SANDBOX_IMAGE_KEY),
     endpoint: writable(REMOTE_ENDPOINT_KEY), backend: writable(MICROVM_BACKEND_KEY),
+    activation: writable(ACTIVATION_MODE_KEY),
   })
 }
 
@@ -194,6 +207,8 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [imageValue, setImageValue] = useState('')
   const [endpointValue, setEndpointValue] = useState('')
   const [backendValue, setBackendValue] = useState('')
+  // Null until the operator chooses; the server's default is shown and sent then.
+  const [chosenActivation, setChosenActivation] = useState<string | null>(null)
   const busy = write.running !== null
   const invalidName = error?.field === 'name'
   const invalidInstructions = error?.field === 'instructions'
@@ -241,6 +256,8 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     })
   }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
+  const activationDefault = fields?.activation?.default_value
+  const activationValue = chosenActivation ?? (typeof activationDefault === 'string' ? activationDefault : '')
 
   const chooseOrder = (choice: OrderChoice) => {
     setOrder(choice)
@@ -262,6 +279,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     setBackendValue(value)
     setError(null)
   }
+  const updateActivation = (value: string) => {
+    setChosenActivation(value)
+    setError(null)
+  }
 
   const buildChanges = (available: CreateFields): Result<ConfigPatchChange[], string> => {
     const changes: ConfigPatchChange[] = []
@@ -280,6 +301,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       [available.image, shown.image, imageValue.trim()],
       [available.endpoint, shown.endpoint, endpointValue.trim()],
       [available.backend, shown.microvmBackend, backendValue.trim()],
+      [available.activation, true, activationValue],
     ]
     const sent = entered.flatMap(([field, isShown, text]) => (field && isShown ? [{ field, text }] : []))
     const drafts: Record<string, KeeperFieldDraft> = {}
@@ -434,6 +456,13 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       <label className="kp-roster-name" htmlFor=${`${id}-endpoint`}>${REMOTE_ENDPOINT_LABEL}</label>
                       ${renderSandboxEditor(fields.endpoint, `${id}-endpoint`, endpointValue, busy, updateEndpoint)}
                     </div>
+                  `}
+                  ${fields.activation && html`
+                    <div className="kp-field-row">
+                      <label className="kp-roster-name" htmlFor=${`${id}-activation`}>${keeperFieldCopy(fields.activation).label}</label>
+                      ${renderSandboxEditor(fields.activation, `${id}-activation`, activationValue, busy, updateActivation)}
+                    </div>
+                    <div className="kp-roster-sub">${whenItCallsItsModel(activationValue)}</div>
                   `}
                   <div className="kp-roster-sub">${LATER_IN_CONFIG}</div>
                 </div>

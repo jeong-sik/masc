@@ -232,11 +232,16 @@ let parse_max_context_override args =
    [sandbox_image] follows the rule, not the exception (#37523): a docker
    keeper is refused without one, and the line the operator reads in the
    form is the choice on record. It names [base] from the image catalog,
-   which has no language toolchain; a keeper that builds code edits it. *)
+   which has no language toolchain; a keeper that builds code edits it.
+
+   [activation_mode] follows it too and names the default: a keeper that also
+   wakes with nothing to do calls its model then, and the person who fills in
+   the form sees that and can write [on_demand] or [manual]. *)
 let creation_stem =
   Printf.sprintf
     {json|{
   "name": "new-keeper",
+  "activation_mode": "%s",
   "sandbox_profile": "docker",
   "sandbox_image": "%s",
   "network_mode": "",
@@ -244,6 +249,7 @@ let creation_stem =
   "instructions": "Replace this with what this keeper is for."
 }
 |json}
+    (Keeper_activation_mode.to_string Keeper_activation_mode.default)
     Keeper_sandbox_image_version.(base_embedded.name)
 ;;
 

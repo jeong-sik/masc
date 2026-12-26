@@ -16,9 +16,9 @@
   svg { display: block; width: 100%; height: auto; }
   text { font-family: "IBM Plex Sans KR", sans-serif; }
   .subtitle text { font-family: "Gowun Dodum", "IBM Plex Sans KR", sans-serif; font-size: 30px; text-anchor: middle; }
-  .kind { font-size: 46px; font-weight: 700; letter-spacing: -.02em; }
-  .fee { font-size: 84px; font-weight: 700; letter-spacing: -.035em; }
-  .note { font-size: 24px; font-weight: 400; letter-spacing: -.02em; }
+  .kind { font-size: 48px; font-weight: 700; letter-spacing: -.02em; }
+  .fee { font-size: 92px; font-weight: 700; letter-spacing: -.035em; }
+  .note { font-size: 25px; font-weight: 400; letter-spacing: -.02em; }
   .main { font-size: 37px; font-weight: 700; letter-spacing: -.025em; }
   .film { font-size: 30px; font-weight: 500; letter-spacing: -.025em; }
   .min { font-weight: 300; }
@@ -30,219 +30,151 @@
     <radialGradient id="lamp" gradientUnits="userSpaceOnUse" cx="540" cy="460" r="800">
       <stop offset="0" stop-color="#f4f2ec"/><stop offset=".55" stop-color="#e6e3dc"/><stop offset="1" stop-color="#bdb9b0"/>
     </radialGradient>
+    <linearGradient id="seat" gradientUnits="userSpaceOnUse" x1="0" y1="930" x2="0" y2="968"><stop offset="0" stop-color="#34322f"/><stop offset="1" stop-color="#131313"/></linearGradient>
     <filter id="grain" x="0" y="0" width="100%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7"/>
       <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .9 0 0 0 -.38"/>
     </filter>
   </defs>
   <rect width="1080" height="1350" fill="#131313"/>
-  <rect width="1080" height="960" fill="url(#lamp)"/>
+  <rect width="1080" height="950" fill="url(#lamp)"/>
 
   <!-- 카운트다운 화면 = 건조기 문 -->
-  <path d="M540 460 L540 20 A440 440 0 1 1 100 460 Z" fill="#131313" opacity=".13"/>
+  <path d="M540 460 L540 20 A440 440 0 1 1 100 460 Z" fill="#131313" opacity=".14"/>
   <g stroke="#131313" fill="none">
-    <path d="M0 460H1080M540 0V960" stroke-width="3"/>
+    <path d="M100 460H980M540 20V900" stroke-width="3"/>
     <circle cx="540" cy="460" r="440" stroke-width="18"/>
     <circle cx="540" cy="460" r="405" stroke-width="3"/>
   </g>
+  <path d="M148 270A435 435 0 0 1 262 126M282 109A435 435 0 0 1 312 89" fill="none" stroke="#fff" stroke-width="3.500" stroke-linecap="round" opacity=".75"/>
   <g fill="#131313">
     <rect x="70" y="392" width="34" height="136" rx="12"/>
-    <rect x="980" y="372" width="26" height="54" rx="5"/><rect x="980" y="494" width="26" height="54" rx="5"/>
+    <rect x="980" y="376" width="22" height="50" rx="5"/><rect x="980" y="494" width="22" height="50" rx="5"/>
   </g>
-  <path d="M212 0V960M218 0V420M871 0V960" stroke="#fff" stroke-width="1.6" opacity=".7"/>
+  <path d="M212 0V950M218 0V420M871 0V950" stroke="#fff" stroke-width="1.600" opacity=".6"/>
   <!-- 필름에 앉은 보풀 -->
-  <g fill="none" stroke-linecap="round">
-    <path d="M303 449C298 457 305 464 310 458" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M1015 773C1029 762 1021 746 1006 740" stroke="#0e7d5b" stroke-width="1.4" opacity="0.95"/>
-    <path d="M239 766C256 775 275 778 286 790" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M353 334C345 351 343 369 359 373" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M835 635C814 631 793 624 778 611" stroke="#f2b21b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M689 542C696 537 703 543 711 545" stroke="#f3a3b7" stroke-width="1.4" opacity="0.95"/>
-    <path d="M280 646C283 660 292 672 302 679" stroke="#f2b21b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M597 513C588 512 586 503 588 495" stroke="#2743c9" stroke-width="2.2" opacity="0.95"/>
-    <path d="M675 699C682 710 693 704 697 693" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M23 825C9 812 -6 802 -22 808" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M691 476C673 477 666 494 680 501" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M119 557C134 545 125 528 107 529" stroke="#131313" stroke-width="2.2" opacity="0.55"/>
-    <path d="M190 605C186 588 199 576 213 585" stroke="#f3a3b7" stroke-width="1.8" opacity="0.95"/>
-    <path d="M417 374C414 361 425 353 421 342" stroke="#f2b21b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M889 629C881 638 871 633 862 639" stroke="#131313" stroke-width="2.2" opacity="0.55"/>
-    <path d="M580 21C594 24 598 38 588 46" stroke="#e2402b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M858 606C847 601 849 590 839 586" stroke="#131313" stroke-width="2.2" opacity="0.55"/>
-    <path d="M839 522C834 533 831 545 827 555" stroke="#0e7d5b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M637 651C630 639 633 625 631 613" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M276 356C285 353 289 345 298 345" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M361 28C370 37 381 30 392 28" stroke="#0e7d5b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M652 722C632 718 620 734 601 737" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M772 878C769 895 752 899 736 894" stroke="#f3a3b7" stroke-width="1.4" opacity="0.95"/>
-    <path d="M669 672C671 659 663 647 650 646" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M529 560C521 575 505 571 498 557" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M303 30C294 41 286 53 286 65" stroke="#0e7d5b" stroke-width="1.4" opacity="0.95"/>
-    <path d="M836 168C819 165 816 148 825 136" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M958 466C962 479 967 493 957 501" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M144 893C134 881 132 865 127 852" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M926 569C934 571 936 579 936 586" stroke="#0e7d5b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M540 645C531 655 528 668 533 679" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M587 57C595 37 611 22 626 35" stroke="#f2b21b" stroke-width="1.4" opacity="0.95"/>
-    <path d="M371 568C378 581 392 581 396 569" stroke="#f3a3b7" stroke-width="1.8" opacity="0.95"/>
-    <path d="M410 889C406 911 424 921 424 941" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M802 146C797 129 786 116 776 104" stroke="#0e7d5b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M43 489C39 506 56 510 62 495" stroke="#0e7d5b" stroke-width="2.2" opacity="0.95"/>
-    <path d="M21 230C9 238 -1 227 6 216" stroke="#2743c9" stroke-width="2.2" opacity="0.95"/>
-    <path d="M659 334C675 340 689 330 704 336" stroke="#e2402b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M575 118C588 107 605 111 619 107" stroke="#0e7d5b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M222 368C220 379 227 387 229 397" stroke="#0e7d5b" stroke-width="1.4" opacity="0.95"/>
-    <path d="M931 142C923 121 902 111 891 94" stroke="#f2b21b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M919 114C922 98 936 90 944 77" stroke="#e2402b" stroke-width="1.8" opacity="0.95"/>
-    <path d="M264 399C254 404 253 416 261 421" stroke="#131313" stroke-width="1.8" opacity="0.55"/>
-    <path d="M732 835C743 817 754 798 765 781" stroke="#131313" stroke-width="1.4" opacity="0.55"/>
-    <path d="M723 463C731 453 744 451 752 460" stroke="#131313" stroke-width="2.2" opacity="0.55"/>
-    <path d="M291 99C294 110 289 120 286 130" stroke="#f3a3b7" stroke-width="1.8" opacity="0.95"/>
-  </g>
-  <g fill="#131313" opacity=".5"><circle cx="583" cy="156" r="1.7"/><circle cx="927" cy="144" r="1.1"/><circle cx="686" cy="124" r="2.0"/><circle cx="658" cy="428" r="1.5"/><circle cx="1052" cy="274" r="1.7"/><circle cx="467" cy="863" r="1.4"/><circle cx="5" cy="400" r="1.7"/><circle cx="807" cy="573" r="2.2"/><circle cx="263" cy="570" r="2.1"/><circle cx="959" cy="725" r="1.9"/><circle cx="453" cy="831" r="2.0"/><circle cx="466" cy="846" r="2.2"/><circle cx="1048" cy="854" r="2.3"/><circle cx="449" cy="362" r="2.4"/><circle cx="30" cy="852" r="2.1"/><circle cx="205" cy="566" r="1.4"/><circle cx="806" cy="826" r="2.0"/><circle cx="908" cy="255" r="1.6"/><circle cx="507" cy="845" r="1.1"/><circle cx="778" cy="615" r="1.4"/><circle cx="1009" cy="811" r="1.2"/><circle cx="350" cy="576" r="1.0"/><circle cx="308" cy="104" r="1.9"/><circle cx="529" cy="90" r="2.1"/><circle cx="586" cy="591" r="1.2"/><circle cx="735" cy="303" r="2.4"/><circle cx="73" cy="42" r="1.4"/><circle cx="145" cy="123" r="2.0"/><circle cx="592" cy="626" r="1.1"/><circle cx="692" cy="694" r="0.9"/><circle cx="190" cy="413" r="1.3"/><circle cx="914" cy="503" r="1.6"/><circle cx="422" cy="151" r="1.1"/><circle cx="295" cy="11" r="1.1"/><circle cx="635" cy="455" r="1.6"/><circle cx="588" cy="518" r="2.4"/><circle cx="563" cy="693" r="1.3"/><circle cx="870" cy="481" r="2.2"/><circle cx="1034" cy="177" r="2.2"/><circle cx="685" cy="805" r="0.9"/><circle cx="907" cy="671" r="2.2"/><circle cx="306" cy="292" r="1.8"/><circle cx="382" cy="492" r="2.1"/><circle cx="407" cy="895" r="2.2"/><circle cx="793" cy="769" r="0.8"/><circle cx="672" cy="816" r="1.3"/><circle cx="654" cy="88" r="2.0"/><circle cx="239" cy="883" r="1.8"/><circle cx="55" cy="480" r="1.0"/><circle cx="351" cy="602" r="0.9"/><circle cx="896" cy="620" r="1.9"/><circle cx="349" cy="98" r="1.7"/><circle cx="722" cy="850" r="1.9"/><circle cx="806" cy="417" r="1.2"/><circle cx="582" cy="840" r="1.7"/><circle cx="60" cy="571" r="2.2"/><circle cx="525" cy="616" r="1.1"/><circle cx="728" cy="483" r="2.1"/><circle cx="536" cy="401" r="1.5"/><circle cx="959" cy="892" r="1.6"/><circle cx="264" cy="661" r="1.2"/><circle cx="960" cy="92" r="1.4"/><circle cx="987" cy="32" r="2.1"/><circle cx="652" cy="639" r="0.9"/><circle cx="797" cy="851" r="0.8"/><circle cx="252" cy="744" r="2.1"/><circle cx="635" cy="845" r="1.7"/><circle cx="246" cy="719" r="1.3"/><circle cx="241" cy="246" r="1.1"/><circle cx="217" cy="708" r="1.5"/></g>
+  <g fill="none" stroke-linecap="round"><path stroke="#131313" stroke-width="1.300" opacity=".5" d="M548 512C542 511 536 508 532 503M115 272C117 267 122 263 127 261M1045 830C1037 823 1027 826 1019 833M570 66C570 73 577 74 580 68M560 556C555 548 549 541 543 534M1062 856C1058 845 1049 836 1038 831M319 75C309 82 299 77 294 67M1020 731C1021 736 1017 739 1013 737M93 547C91 559 102 564 112 559M1026 656C1026 662 1032 664 1038 663M851 166C842 169 839 179 845 186M153 559C148 562 147 568 149 574M1034 694C1039 689 1039 681 1034 675M911 558C917 557 921 553 921 547M826 294C833 297 838 292 836 285M406 399C392 400 379 398 367 393M968 706C971 713 968 720 962 722M222 818C212 810 200 805 188 801M57 829C55 822 49 818 42 820M641 264C640 257 633 257 628 261"/><g stroke-width="1.700"><path stroke="#2846d2" d="M232 236C227 243 231 251 239 254"/><path stroke="#2846d2" d="M300 318C306 321 310 315 305 311"/><path stroke="#e33f29" d="M436 344C439 351 436 357 430 361"/><path stroke="#f4b31a" d="M596 292C589 296 587 304 589 311"/><path stroke="#f4b31a" d="M826 268C835 270 841 263 843 253"/><path stroke="#e33f29" d="M862 392C868 387 876 388 879 395"/><path stroke="#e33f29" d="M566 446C565 451 569 454 573 452"/><path stroke="#f5a5ba" d="M838 506C845 511 842 519 834 515"/><path stroke="#f5a5ba" d="M572 560C567 565 569 572 575 576"/><path stroke="#e33f29" d="M858 612C865 614 866 621 863 628"/><path stroke="#0f8260" d="M846 762C854 766 863 763 862 753"/><path stroke="#0f8260" d="M566 742C560 743 555 741 554 735"/></g></g>
+  <g fill="#131313" opacity=".45"><circle cx="972" cy="649" r="1.0"/><circle cx="857" cy="805" r="1.2"/><circle cx="92" cy="416" r="0.8"/><circle cx="941" cy="367" r="0.8"/><circle cx="933" cy="504" r="2.2"/><circle cx="715" cy="334" r="0.8"/><circle cx="658" cy="71" r="0.8"/><circle cx="1073" cy="774" r="1.2"/><circle cx="420" cy="647" r="2.2"/><circle cx="494" cy="407" r="2.2"/><circle cx="90" cy="660" r="0.8"/><circle cx="335" cy="77" r="0.8"/><circle cx="249" cy="615" r="1.6"/><circle cx="842" cy="581" r="1.6"/><circle cx="276" cy="10" r="1.2"/><circle cx="155" cy="538" r="2.2"/><circle cx="183" cy="797" r="1.6"/><circle cx="538" cy="213" r="1.6"/><circle cx="719" cy="175" r="1.6"/><circle cx="868" cy="664" r="1.0"/><circle cx="951" cy="338" r="2.2"/><circle cx="994" cy="185" r="1.0"/><circle cx="536" cy="737" r="0.8"/><circle cx="768" cy="836" r="1.2"/><circle cx="888" cy="99" r="1.6"/><circle cx="297" cy="188" r="1.6"/><circle cx="413" cy="458" r="1.2"/><circle cx="774" cy="741" r="2.2"/><circle cx="489" cy="66" r="0.8"/><circle cx="300" cy="535" r="1.2"/><circle cx="616" cy="272" r="2.2"/><circle cx="21" cy="120" r="1.6"/><circle cx="205" cy="677" r="1.2"/><circle cx="256" cy="124" r="0.8"/><circle cx="1063" cy="101" r="0.8"/><circle cx="680" cy="576" r="1.2"/><circle cx="1035" cy="602" r="1.0"/><circle cx="890" cy="225" r="0.8"/><circle cx="815" cy="471" r="0.8"/><circle cx="193" cy="240" r="1.2"/><circle cx="583" cy="833" r="2.2"/><circle cx="664" cy="665" r="1.6"/><circle cx="917" cy="616" r="1.0"/><circle cx="94" cy="821" r="1.6"/><circle cx="140" cy="399" r="0.8"/><circle cx="407" cy="501" r="2.2"/><circle cx="861" cy="831" r="1.6"/><circle cx="353" cy="864" r="0.8"/><circle cx="780" cy="720" r="0.8"/><circle cx="230" cy="792" r="0.8"/><circle cx="1056" cy="473" r="1.2"/><circle cx="283" cy="632" r="0.8"/><circle cx="376" cy="73" r="1.6"/><circle cx="369" cy="371" r="1.2"/><circle cx="526" cy="25" r="0.8"/><circle cx="463" cy="31" r="2.2"/><circle cx="362" cy="693" r="1.0"/><circle cx="508" cy="880" r="2.2"/><circle cx="907" cy="607" r="1.6"/><circle cx="625" cy="606" r="1.0"/><circle cx="475" cy="492" r="2.2"/><circle cx="690" cy="460" r="2.2"/><circle cx="277" cy="591" r="2.2"/><circle cx="225" cy="749" r="2.2"/><circle cx="566" cy="504" r="1.0"/><circle cx="444" cy="101" r="0.8"/><circle cx="654" cy="24" r="0.8"/><circle cx="557" cy="353" r="2.2"/><circle cx="132" cy="82" r="1.0"/><circle cx="71" cy="474" r="1.6"/><circle cx="994" cy="704" r="1.6"/><circle cx="291" cy="416" r="1.0"/><circle cx="367" cy="793" r="1.6"/><circle cx="567" cy="96" r="1.6"/><circle cx="667" cy="814" r="1.0"/><circle cx="758" cy="860" r="0.8"/><circle cx="210" cy="200" r="1.2"/><circle cx="348" cy="313" r="2.2"/><circle cx="539" cy="440" r="2.2"/><circle cx="133" cy="449" r="1.2"/></g>
 
   <g transform="translate(540 460) scale(1.02) translate(-540 -448)">
   <defs>
-    <!-- 티셔츠: 바로 놓으면 ㅜ, 오른쪽으로 눕히면 ㅓ, 뒤집으면 ㅗ -->
-    <g id="tee">
-      <path fill="#e2402b" d="M116 3C126 25 158 25 168 3C202 4 244 8 275 13Q284 15 284 24L282 60Q281 69 271 69C240 67 212 65 186 67Q177 68 177 78L179 150Q180 160 170 160L114 160Q104 160 105 150L107 78Q107 68 98 67C72 65 44 67 13 69Q3 69 2 60L0 24Q0 15 9 13C40 8 82 4 116 3Z"/>
-      <path fill="#fff" d="M109 3C119 35 165 35 175 3L167 3C158 25 126 25 117 3Z"/>
-      <path fill="#fff" d="M249 9.500L258 10.700L256.500 68.200L247.500 67.700ZM35 9.500L26 10.700L27.500 68.200L36.500 67.700Z"/>
-      <path fill="none" stroke="#a32417" stroke-width="3" stroke-linecap="round" d="M196 5C186 24 180 44 178 66M88 5C98 24 104 44 106 66"/>
-      <path fill="none" stroke="#a32417" stroke-width="3" stroke-linecap="round" d="M142 46C141 66 143 88 140 112M161 82C160 92 161 100 160 110M206 30C214 34 222 36 232 35M58 36C66 38 72 37 80 33"/>
-    </g>
+    <clipPath id="c-tee"><path d="M116 3C126 25 158 25 168 3C202 3 244 7 275 13Q284 15 284 24L282 61Q281 70 271 70C240 67 212 65 187 67Q177 68 177 78L179 150Q180 160 170 160L114 160Q104 160 105 150L107 78Q107 68 97 67C72 65 44 67 13 70Q3 70 2 61L0 24Q0 15 9 13C40 7 82 3 116 3Z"/></clipPath>
+    <clipPath id="c-s1"><path d="M3 8Q3 1 9 1L62 0Q69 0 69 6L70 66C71 80 78 85 92 85L128 83C156 83 172 97 172 117C172 139 156 151 130 151L42 151C14 151 2 138 3 112Z"/></clipPath>
+    <clipPath id="c-s2"><path d="M2 7Q2 1 8 1L62 -1Q69 -1 69 5L70 34C71 46 77 50 90 50L200 46C228 46 244 60 244 80C244 102 228 114 200 114L42 114C14 114 2 102 2 78Z"/></clipPath>
+    <clipPath id="c-s3"><path d="M2 7Q2 0 8 0L58 0Q65 0 65 6L66 26C67 36 72 40 84 40L196 38C222 38 238 50 238 68C238 87 222 97 196 97L38 97C12 97 2 87 2 66Z"/></clipPath>
+    <clipPath id="c-pants"><path d="M80 40C78 82 54 118 20 145Q14 150 20 155L72 191Q78 195 84 190C112 166 132 138 142 106C152 138 172 166 200 190Q206 195 212 191L264 155Q270 150 264 145C230 118 206 82 204 40Z"/></clipPath>
+    <clipPath id="c-tank"><path d="M50 7Q50 1 56 1L92 0Q98 0 98 6C100 36 114 53 142 53C170 53 184 36 186 6Q186 0 192 0L228 1Q234 1 234 7C233 28 236 42 245 54L242 120Q242 128 234 128L50 128Q42 128 42 120L39 54C48 42 51 28 50 7Z"/></clipPath>
+    <filter id="cloth" x="-12%" y="-12%" width="130%" height="130%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="-5" dy="-8"/><feGaussianBlur stdDeviation="7" result="lit"/>
+      <feFlood flood-color="#1a0d18" flood-opacity=".5"/><feComposite in2="lit" operator="out"/><feComposite in2="SourceAlpha" operator="in" result="shade"/>
+      <feTurbulence type="fractalNoise" baseFrequency=".5 .8" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 .08  0 0 0 0 .04  0 0 0 0 .08  1.5 0 0 0 -.62"/><feComposite in2="SourceAlpha" operator="in" result="weave"/>
+      <feOffset in="SourceAlpha" dx="5" dy="9"/><feGaussianBlur stdDeviation="3.500" result="far"/>
+      <feFlood flood-color="#131313" flood-opacity=".34"/><feComposite in2="far" operator="in" result="cast"/>
+      <feMerge><feMergeNode in="cast"/><feMergeNode in="SourceGraphic"/><feMergeNode in="shade"/><feMergeNode in="weave"/></feMerge>
+    </filter>
+    <!-- 티셔츠 한 벌: 바로 놓으면 ㅜ, 오른쪽으로 눕히면 ㅓ, 뒤집으면 ㅗ -->
+    <g id="tee"><path fill="#e33f29" d="M116 3C126 25 158 25 168 3C202 3 244 7 275 13Q284 15 284 24L282 61Q281 70 271 70C240 67 212 65 187 67Q177 68 177 78L179 150Q180 160 170 160L114 160Q104 160 105 150L107 78Q107 68 97 67C72 65 44 67 13 70Q3 70 2 61L0 24Q0 15 9 13C40 7 82 3 116 3Z"/><g clip-path="url(#c-tee)">
+      <path fill="#fff" d="M246 0H256L254 80H244ZM38 0H28L30 80H40Z"/>
+      <path fill="#a9230f" d="M177 72Q163.5 82.0 158 98Q159.9 79.5 177 72ZM107 72Q121.0 82.0 127 98Q124.5 79.3 107 72ZM208 58Q219.8 45.6 236 40Q217.9 42.6 208 58ZM76 58Q64.2 45.6 48 40Q66.1 42.6 76 58ZM142 54Q136.0 85.8 140 118Q132.0 85.7 142 54ZM163 104Q165.0 127.1 161 150Q168.0 127.3 163 104Z"/>
+      <path fill="none" stroke="#a9230f" stroke-width="2.400" d="M197 0C186 22 180 44 178 70M87 0C98 22 104 44 106 70"/>
+      <path fill="#fff" d="M106 -4C117 37 167 37 178 -4L168 -4C158 26 126 26 116 -4Z"/></g></g>
   </defs>
 
   <!-- 건 -->
   <g transform="translate(240 146)">
-    <g transform="translate(286 -2) rotate(90) scale(.72 1)"><use href="#tee"/></g>
-    <!-- ㄱ: 거꾸로 선 양말 -->
-    <g transform="rotate(181 85 76)">
-      <path fill="#2743c9" d="M3 7Q3 1 9 1L62 0Q68 0 68 6L70 66C71 80 78 85 92 85L128 83C156 83 172 97 172 117C172 139 156 151 130 151L42 151C14 151 2 138 3 112Z"/>
-      <path fill="#fff" d="M126 83C117 103 118 130 128 151L130 151C156 151 172 139 172 117C172 97 156 83 128 83ZM3 104C30 104 48 122 49 151L42 151C14 151 2 138 3 112Z"/>
-      <path fill="#fff" d="M3 26L68.800 24L69 33L3 35ZM3 44L69.300 42L69.600 51L3 53Z"/>
-    </g>
-    <!-- ㄴ: 짝이 맞는 양말 -->
-    <g transform="translate(40 178) rotate(-1.500 120 56)">
-      <path fill="#2743c9" d="M2 7Q2 1 8 1L62 -1Q68 -1 68 5L69 34C70 46 77 50 90 50L200 46C228 46 244 60 244 80C244 102 228 114 200 114L42 114C14 114 2 102 2 78Z"/>
-      <path fill="#fff" d="M197 46C188 66 189 94 199 114L200 114C228 114 244 102 244 80C244 60 228 46 200 46ZM2 70C28 70 46 86 47 114L42 114C14 114 2 102 2 78Z"/>
-      <path fill="#fff" d="M2 18L68.500 16L68.800 25L2 27ZM2 36L69.200 34L69.800 40Q70.300 43 71 43L2 45Z"/>
-    </g>
+  <g filter="url(#cloth)"><g transform="translate(286 -2) rotate(90) scale(.72 1)"><use href="#tee"/></g></g>
+  <g filter="url(#cloth)"><g transform="rotate(183 85 76)"><path fill="#2846d2" d="M3 8Q3 1 9 1L62 0Q69 0 69 6L70 66C71 80 78 85 92 85L128 83C156 83 172 97 172 117C172 139 156 151 130 151L42 151C14 151 2 138 3 112Z"/><g clip-path="url(#c-s1)"><path fill="#fff" d="M126 80C116 103 117 132 128 156H180V80ZM0 103C30 103 49 122 50 156H0ZM0 25L74 23V32.500L0 34.500ZM0 43L74 41V50.500L0 52.500Z"/><path stroke="#162c93" stroke-width="2" d="M9.0 0V17M16.7 0V17M24.4 0V17M32.1 0V17M39.9 0V17M47.6 0V17M55.3 0V17M63.0 0V17"/><path fill="#162c93" d="M72 74Q57.9 85.9 54 104Q53.7 83.4 72 74ZM84 90Q74.2 105.6 74 124Q70.4 104.5 84 90Z"/></g></g></g>
+  <g filter="url(#cloth)"><g transform="translate(40 178) rotate(-2.500 120 56)"><path fill="#2846d2" d="M2 7Q2 1 8 1L62 -1Q69 -1 69 5L70 34C71 46 77 50 90 50L200 46C228 46 244 60 244 80C244 102 228 114 200 114L42 114C14 114 2 102 2 78Z"/><g clip-path="url(#c-s2)"><path fill="#fff" d="M197 40C187 66 188 94 199 120H250V40ZM0 69C28 69 47 86 48 120H0ZM0 19L74 17V26L0 28ZM0 35L74 33V42L0 44Z"/><path stroke="#162c93" stroke-width="2" d="M8.0 -2V13M15.9 -2V13M23.7 -2V13M31.6 -2V13M39.4 -2V13M47.3 -2V13M55.1 -2V13M63.0 -2V13"/><path fill="#162c93" d="M72 44Q58.8 55.0 56 72Q54.6 52.6 72 44ZM96 54Q86.3 67.4 86 84Q82.5 66.2 96 54Z"/></g></g></g>
   </g>
-
   <!-- 조 -->
   <g transform="translate(556 146)">
-    <g transform="rotate(181 142 145) translate(0 -1)"><use href="#tee"/></g>
-    <g transform="rotate(-1.500 142 90)">
-      <path fill="#f2b21b" d="M80 40C78 82 54 118 20 145Q14 150 20 155L72 191Q78 195 84 190C112 166 132 138 142 108C152 138 172 166 200 190Q206 195 212 191L264 155Q270 150 264 145C230 118 206 82 204 40Z"/>
-      <path fill="none" stroke="#a87400" stroke-width="3" stroke-linecap="round" d="M36 133L98 177M248 133L186 177"/>
-      <path fill="none" stroke="#a87400" stroke-width="3" stroke-linecap="round" d="M142 52L142 106M154 52C155 74 152 86 143 92M84 58C94 66 98 74 96 86M200 58C190 66 184 74 186 88M78 128C84 122 90 114 94 106M206 128C200 122 196 116 192 110"/>
-      <!-- 주머니 속 영수증 -->
-      <g transform="translate(170 70) rotate(-28)">
-        <path fill="#fff" d="M0 0H31V62L25.800 56L20.700 62L15.500 56L10.300 62L5.200 56L0 62Z"/>
-        <path stroke="#7d7b76" stroke-width="2.600" d="M6 14H25M6 22H19M6 30H25M6 38H16"/>
-      </g>
-      <path fill="none" stroke="#a87400" stroke-width="4" stroke-linecap="round" d="M166 73L202 53"/>
-      <path fill="#f2b21b" d="M50 8Q50 1 57 0C112 -5 172 -5 227 0Q234 1 234 8L232 43Q232 50 224 50C168 46 116 46 60 50Q52 50 52 43Z"/>
-      <path fill="none" stroke="#a87400" stroke-width="3" stroke-linecap="round" d="M54 41C112 37 172 37 230 41"/>
-      <circle cx="142" cy="19" r="8" fill="#fff"/><circle cx="142" cy="19" r="2.600" fill="#131313"/>
-    </g>
+  <g filter="url(#cloth)"><g transform="rotate(179 142 145) translate(0 -1)"><use href="#tee"/></g></g>
+  <g filter="url(#cloth)"><g transform="rotate(2 142 90)"><path fill="#f4b31a" d="M80 40C78 82 54 118 20 145Q14 150 20 155L72 191Q78 195 84 190C112 166 132 138 142 106C152 138 172 166 200 190Q206 195 212 191L264 155Q270 150 264 145C230 118 206 82 204 40Z"/><g clip-path="url(#c-pants)"><path fill="none" stroke="#b67a00" stroke-width="2.600" d="M34 130L100 176M250 130L184 176M142 46V108M156 46C157 74 154 86 142 92M84 74C98 70 104 60 104 46"/><path fill="#b67a00" d="M140 108Q128.0 118.7 112 118Q129.6 123.2 140 108ZM144 108Q155.3 120.4 172 122Q153.2 124.7 144 108ZM60 128Q76.0 115.0 84 96Q79.2 117.4 60 128ZM216 122Q209.0 108.3 196 100Q211.9 105.6 216 122Z"/></g><!-- 주머니 속 영수증 --><g transform="translate(170 70) rotate(-28)"><path fill="#fff" d="M0 0H31V62L25.800 56L20.700 62L15.500 56L10.300 62L5.200 56L0 62Z"/><path stroke="#6f6d68" stroke-width="2.600" d="M6 14H25M6 22H19M6 30H25M6 38H16"/></g><path fill="none" stroke="#b67a00" stroke-width="4" stroke-linecap="round" d="M166 73L203 52"/><path fill="#f4b31a" d="M50 8Q50 1 57 0C112 -5 172 -5 227 0Q234 1 234 8L232 43Q232 50 224 50C168 46 116 46 60 50Q52 50 52 43Z"/><path fill="none" stroke="#b67a00" stroke-width="2.600" d="M54 42C112 38 172 38 230 42"/><path fill="#b67a00" d="M84 -3H92V48L84 48.500ZM194 -3H202V49L194 48.500Z"/><circle cx="142" cy="19" r="8.500" fill="#fff"/><circle cx="142" cy="19" r="2.700" fill="#131313"/></g></g>
   </g>
-
   <!-- 45: 카운트다운 숫자 -->
   <g transform="translate(228 466)" fill="#131313">
     <path fill-rule="evenodd" d="M74 0H140V172H156V224H140V300H80V224H0V174ZM80 103.500L50.900 172H80Z"/>
     <path transform="translate(162 0)" d="M12 0H122V54H68V94C75 88 82 85 91 85C117 85 132 106 132 142V226C132 271 107 300 66 300C25 300 0 273 0 231V198H57V229C57 243 60 249 67 249C73 249 76 243 76 229V150C76 138 73 132 66 132C60 132 57 137 57 146V156H8Z"/>
   </g>
-
-  <!-- 분 -->
-  <g transform="translate(556 464)">
-    <!-- ㅜ -->
-    <g transform="translate(0 138) scale(1 .88)"><use href="#tee"/></g>
-    <!-- ㅂ: 러닝셔츠 -->
-    <g transform="rotate(1.500 142 64)">
-      <path fill="#f3a3b7" d="M50 7Q50 1 56 1L92 0Q98 0 98 6C100 36 114 53 142 53C170 53 184 36 186 6Q186 0 192 0L228 1Q234 1 234 7C233 28 236 42 245 54L242 120Q242 128 234 128L50 128Q42 128 42 120L39 54C48 42 51 28 50 7Z"/>
-      <path fill="#fff" d="M86 78Q86 74 90 74L194 74Q198 74 198 78L197 101Q197 105 193 105L91 105Q87 105 87 101Z"/>
-      <path fill="none" stroke="#fff" stroke-width="6" d="M95 1C97 38 112 56 142 56C172 56 187 38 189 1"/>
-      <path fill="none" stroke="#c9647f" stroke-width="3" stroke-linecap="round" d="M44 119H240M60 64C62 72 60 80 62 90M222 66C220 78 222 88 220 98"/>
-    </g>
-    <!-- ㄴ: 양말 한 짝 -->
-    <g transform="translate(22 206) rotate(1 110 50)">
-      <path fill="#0e7d5b" d="M2 6Q2 0 8 0L58 0Q64 0 64 6L65 26C66 36 72 40 84 40L196 38C222 38 238 50 238 68C238 87 222 97 196 97L38 97C12 97 2 87 2 66Z"/>
-      <path fill="#f2b21b" d="M193 38C185 56 186 80 195 97L196 97C222 97 238 87 238 68C238 50 222 38 196 38ZM2 58C26 60 42 74 43 97L38 97C12 97 2 87 2 66Z"/>
-      <path fill="#fff" d="M96 40L106 39.800L106 97L96 97ZM122 39.500L132 39.300L132 97L122 97ZM148 39L158 38.800L158 97L148 97Z"/>
-      <path fill="#fff" d="M2 13H64.300V20H2Z"/>
-    </g>
+  <!-- 분: 마지막 ㄴ은 짝이 없는 양말 -->
+  <g transform="translate(556 463)">
+  <g filter="url(#cloth)"><g transform="translate(0 139) rotate(1 142 30) scale(1 .88)"><use href="#tee"/></g></g>
+  <g filter="url(#cloth)"><g transform="rotate(2 142 64)"><path fill="#f5a5ba" d="M50 7Q50 1 56 1L92 0Q98 0 98 6C100 36 114 53 142 53C170 53 184 36 186 6Q186 0 192 0L228 1Q234 1 234 7C233 28 236 42 245 54L242 120Q242 128 234 128L50 128Q42 128 42 120L39 54C48 42 51 28 50 7Z"/><g clip-path="url(#c-tank)"><path fill="none" stroke="#fff" stroke-width="13" d="M98 0C100 36 114 53 142 53C170 53 184 36 186 0"/><path fill="none" stroke="#fff" stroke-width="11" d="M50 0C51 28 48 42 37 56M234 0C233 28 236 42 247 56"/><path fill="#fff" d="M86 78Q86 74 90 74L194 74Q198 74 198 78L197 101Q197 105 193 105L91 105Q87 105 87 101Z"/><path fill="none" stroke="#d0637f" stroke-width="2.600" d="M40 119H246"/><path fill="#d0637f" d="M54 66Q55.2 84.1 64 100Q51.3 85.3 54 66ZM230 66Q228.9 85.1 220 102Q232.7 86.1 230 66Z"/></g></g></g>
+  <g filter="url(#cloth)"><g transform="translate(22 209) rotate(1 110 50)"><path fill="#0f8260" d="M2 7Q2 0 8 0L58 0Q65 0 65 6L66 26C67 36 72 40 84 40L196 38C222 38 238 50 238 68C238 87 222 97 196 97L38 97C12 97 2 87 2 66Z"/><g clip-path="url(#c-s3)"><path fill="#f4b31a" d="M193 30C184 56 185 80 195 104H244V30ZM0 57C26 57 43 74 44 104H0Z"/><path fill="#fff" d="M98 30H108V104H98ZM123 30H133V104H123ZM148 30H158V104H148ZM0 16H70V23H0Z"/><path stroke="#07543d" stroke-width="2" d="M8.0 -2V12M15.4 -2V12M22.9 -2V12M30.3 -2V12M37.7 -2V12M45.1 -2V12M52.6 -2V12M60.0 -2V12"/><path fill="#07543d" d="M68 34Q56.7 43.5 54 58Q53.2 41.5 68 34Z"/></g></g></g>
   </g>
   </g>
 
-  <rect width="1080" height="960" filter="url(#grain)" opacity=".34"/>
+  <rect width="1080" height="950" filter="url(#grain)" opacity=".3"/>
 
-  <g transform="translate(0 -16)">
-  <!-- 앞줄 의자 여섯: 사람과 빨래가 나란히 -->
-  <g>
-    <!-- 2번 의자: 빨래 바구니 -->
-    <g transform="translate(0 0)">
-      <path fill="#f2b21b" d="M214 902C206 876 224 852 252 856C270 858 280 872 278 902Z"/>
-      <path fill="#e2402b" d="M246 902C240 862 262 836 292 842C318 847 330 868 326 902Z"/>
-      <path fill="#fff" d="M268 902C270 884 284 874 300 878C314 881 322 890 322 902Z"/>
-      <path fill="#2743c9" d="M212 902C210 890 218 880 232 880C246 880 256 888 258 902Z"/>
-      <path fill="#2743c9" d="M318 894C330 894 338 900 338 912L336 934C335 944 330 950 322 950C313 950 309 943 310 934L312 902Z"/>
-      <path fill="#fff" d="M310 934L336 934C335 944 330 950 322 950C313 950 309 943 310 934Z"/>
-      <path fill="none" stroke="#a32417" stroke-width="3" stroke-linecap="round" d="M262 868C268 860 278 856 288 858M306 862C312 866 316 872 317 880"/>
+  <!-- 앞줄 의자 여섯 -->
+  <g transform="translate(0 -26)">
+    <g filter="url(#cloth)">
+      <path fill="#f4b31a" d="M206 892C196 856 204 826 226 816C246 808 266 820 270 846L272 892Z"/>
+      <path fill="#f5a5ba" d="M300 892C296 862 306 846 322 846C338 846 346 862 342 892Z"/>
     </g>
-    <!-- 5번 의자: 이불 -->
-    <g>
-      <path fill="#f3a3b7" d="M738 940C730 906 734 868 746 852C756 838 776 842 810 840C846 838 868 836 878 852C890 872 892 908 884 940Z"/>
-      <path fill="none" stroke="#fff" stroke-width="4" d="M744 862L812 930M768 844L852 930M806 840L884 918M846 838L886 878M880 858L808 930M856 838L768 930M816 840L740 916M776 842L740 878"/>
-      <path fill="#fff" d="M733 908C760 902 860 900 889 906L889 922C860 916 760 918 733 924Z"/>
+    <g filter="url(#cloth)">
+      <path fill="#e33f29" d="M238 892C232 858 244 836 268 832C296 828 316 846 316 892Z"/>
+      <path fill="none" stroke="#fff" stroke-width="7" d="M252 839C256 858 280 860 288 835"/>
+      <path fill="none" stroke="#a9230f" stroke-width="2.600" d="M298 846C290 860 288 874 290 892M246 850C252 864 254 876 252 892"/>
+    </g>
+    <g filter="url(#cloth)">
+      <path fill="#fff" d="M200 892C196 868 206 856 220 857C236 858 244 870 246 892Z"/>
+      <path fill="none" stroke="#0f8260" stroke-width="6" d="M203 872C214 868 230 869 243 876M201 886C214 881 232 882 246 888"/>
+    </g>
+    <path fill="#e33f29" d="M200 884H340L330 926H210Z"/><path fill="#2846d2" d="M262 884H300V926H262Z"/><path fill="#f4b31a" d="M206 884H238V926H210Z"/>
+    <path fill="#131313" fill-rule="evenodd" d="M194 876H346L334 968H206ZM214 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0ZM233 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0ZM252 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0ZM271 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0ZM290 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0ZM309 896a5 5 0 0 1 10 0v16a5 5 0 0 1 -10 0Z"/>
+    <rect fill="#131313" x="186" y="872" width="168" height="15" rx="7.500"/>
+    <g filter="url(#cloth)" transform="translate(0 -13)"><path fill="#2846d2" d="M298 868Q298 862 304 862L324 861Q331 861 331 868L332 902C333 909 337 911 344 911C356 910 363 917 363 926C363 936 355 941 343 941L316 942C303 942 298 936 299 924Z"/>
+      <path fill="#fff" d="M345 911C340 920 340 932 345 941C356 941 363 936 363 926C363 917 356 910 345 911ZM298.300 874L331 873V880L298.300 881ZM298.500 888L331.500 887V894L298.500 895Z"/></g>
+    <g filter="url(#cloth)">
+      <path fill="none" stroke="#f5a5ba" stroke-width="35" stroke-linecap="round" d="M748 917H862A18.500 18.500 0 0 0 862 880H758A18.500 18.500 0 0 1 758 843H872"/>
+      <path fill="none" stroke="#fff" stroke-width="35" d="M866 843H880"/>
+      <path fill="none" stroke="#fff" stroke-width="3.500" stroke-dasharray="9 8" d="M748 917H862A18.500 18.500 0 0 0 862 880H758A18.500 18.500 0 0 1 758 843H872"/>
     </g>
     <g fill="#131313">
-      <!-- 바구니 -->
-      <path d="M198 903Q198 896 205 896H335Q342 896 342 903V911Q342 918 335 918H205Q198 918 198 911Z"/>
-      <path d="M206 914H334L328 970H212Z"/>
-      <!-- 1번: 짧은 머리 -->
-      <path d="M90 802C116 802 132 822 132 850C139 850 141 858 138 866C136 873 133 876 129 875C126 890 118 900 113 905L113 914C140 920 172 924 176 962H6C10 924 40 920 69 914L69 905C63 900 56 890 53 875C48 876 45 873 43 866C40 858 42 850 49 850C49 822 64 802 90 802Z"/>
-      <!-- 3번: 머리를 묶은 사람 -->
-      <path d="M450 828C462 828 470 836 470 846C470 850 469 853 467 856C480 862 488 876 488 892C488 908 480 920 470 927L471 934C492 938 520 942 526 966H374C380 942 408 938 429 934L430 927C420 920 412 908 412 892C412 876 420 862 433 856C431 853 430 850 430 846C430 836 438 828 450 828Z"/>
-      <!-- 4번: 방울 모자를 쓴 아이 -->
-      <path d="M630 852C639 852 646 859 646 867C646 871 644 875 641 878C657 882 666 895 666 912L668 914Q671 915 671 919V924Q671 928 667 928H664C661 936 656 941 650 944C672 948 690 954 694 972H566C570 954 588 948 610 944C604 941 599 936 596 928H593Q589 928 589 924V919Q589 915 592 914L594 912C594 895 603 882 619 878C616 875 614 871 614 867C614 859 621 852 630 852Z"/>
-      <!-- 6번: 긴 머리 -->
-      <path d="M990 798C1022 798 1040 822 1041 856C1042 884 1052 900 1056 922C1070 928 1078 940 1080 962H900C902 940 912 928 926 922C930 900 938 884 939 856C940 822 958 798 990 798Z"/>
-      <!-- 의자 등받이 -->
-      <path d="M10 970V950Q10 930 30 930H150Q170 930 170 950V970ZM190 970V950Q190 930 210 930H330Q350 930 350 950V970ZM370 970V958Q370 938 390 938H510Q530 938 530 958V970ZM550 970V958Q550 938 570 938H690Q710 938 710 958V970ZM730 970V950Q730 930 750 930H870Q890 930 890 950V970ZM910 970V950Q910 930 930 930H1050Q1070 930 1070 950V970Z"/>
-      <rect y="968" width="1080" height="382"/>
+      <!-- 짧은 머리 -->
+      <path d="M90 802C116 802 132 822 132 850C139 850 141 858 138 866C136 873 133 876 129 875C126 890 118 900 113 905L113 914C140 920 172 924 176 968H6C10 924 40 920 69 914L69 905C63 900 56 890 53 875C48 876 45 873 43 866C40 858 42 850 49 850C49 822 64 802 90 802Z"/>
+      <!-- 뽀글머리 -->
+      <g transform="rotate(7 450 930)"><circle cx="485.0" cy="884.0" r="12.5"/><circle cx="479.4" cy="902.9" r="12.5"/><circle cx="464.5" cy="915.8" r="12.5"/><circle cx="445.0" cy="918.6" r="12.5"/><circle cx="427.1" cy="910.5" r="12.5"/><circle cx="416.4" cy="893.9" r="12.5"/><circle cx="416.4" cy="874.1" r="12.5"/><circle cx="427.1" cy="857.5" r="12.5"/><circle cx="445.0" cy="849.4" r="12.5"/><circle cx="464.5" cy="852.2" r="12.5"/><circle cx="479.4" cy="865.1" r="12.5"/><circle cx="450" cy="884" r="35"/><path d="M430 912H470V944H430Z"/></g>
+      <path d="M374 970C378 944 404 936 430 932H472C498 936 522 944 526 970Z"/>
+      <!-- 양갈래 아이 -->
+      <g transform="rotate(-5 630 940)"><path d="M630 872C652 872 664 888 664 908C664 926 654 940 641 944V956H619V944C606 940 596 926 596 908C596 888 608 872 630 872Z"/>
+        <path d="M602 890C592 878 575 880 571 896C567 912 572 928 580 934C590 926 598 912 604 900ZM658 890C668 878 685 880 689 896C693 912 688 928 680 934C670 926 662 912 656 900Z"/></g>
+      <path d="M572 972C576 954 596 948 616 946H644C664 948 684 954 688 972Z"/>
+      <!-- 방울 모자와 목도리 -->
+      <circle cx="988" cy="794" r="16"/>
+      <path d="M988 804C1020 804 1036 822 1036 846H1037Q1043 846 1043 853V859Q1043 866 1036 866H1030L1027 886H1031Q1044 886 1044 900Q1044 911 1034 914C1062 920 1080 936 1082 968H898C900 936 916 920 942 914Q932 911 932 900Q932 886 945 886H949L946 866H940Q933 866 933 859V853Q933 846 939 846H940C940 822 956 804 988 804Z"/>
+      <path stroke="#dcd9d1" stroke-width="1.600" d="M627 877C625 892 626 908 628 922" fill="none" transform="rotate(-5 630 940)"/>
+      <path fill="url(#seat)" d="M10 970V950Q10 930 30 930H150Q170 930 170 950V970ZM190 970V950Q190 930 210 930H330Q350 930 350 950V970ZM370 970V958Q370 938 390 938H510Q530 938 530 958V970ZM550 970V958Q550 938 570 938H690Q710 938 710 958V970ZM730 970V954Q730 934 750 934H870Q890 934 890 954V970ZM910 970V950Q910 930 930 930H1050Q1070 930 1070 950V970Z"/>
+      <rect y="968" width="1080" height="410"/>
     </g>
-  </g>
   </g>
 
   <g fill="#131313">
-    <text class="kind" x="46" y="86">빨래방</text>
-    <text class="kind" x="46" y="140">영화제</text>
+    <text class="kind" x="50" y="92">빨래방</text>
+    <text class="kind" x="50" y="148">영화제</text>
   </g>
-  <g class="subtitle" fill="#131313"><text x="1044" y="62">빨</text><text x="1044" y="94">래</text><text x="1044" y="126">가</text><text x="1044" y="170">마</text><text x="1044" y="202">르</text><text x="1044" y="234">는</text><text x="1044" y="278">45</text><text x="1044" y="310">분</text><text x="1044" y="354">안</text><text x="1044" y="386">에</text><text x="1044" y="430">볼</text><text x="1044" y="474">수</text><text x="1044" y="518">있</text><text x="1044" y="550">는</text><text x="1002" y="62">짧</text><text x="1002" y="94">은</text><text x="1002" y="138">영</text><text x="1002" y="170">화</text><text x="1002" y="202">만</text><text x="1002" y="246">틀</text><text x="1002" y="278">어</text><text x="1002" y="310">요</text></g>
+  <g class="subtitle" fill="#131313"><text x="1034" y="70">빨</text><text x="1034" y="101">래</text><text x="1034" y="132">가</text><text x="1034" y="175">마</text><text x="1034" y="206">르</text><text x="1034" y="237">는</text><text x="1034" y="280">45</text><text x="1034" y="311">분</text><text x="1034" y="354">안</text><text x="1034" y="385">에</text><text x="1034" y="428">볼</text><text x="1034" y="471">수</text><text x="1034" y="514">있</text><text x="1034" y="545">는</text><text x="994" y="70">짧</text><text x="994" y="101">은</text><text x="994" y="144">영</text><text x="994" y="175">화</text><text x="994" y="206">만</text><text x="994" y="249">틀</text><text x="994" y="280">어</text><text x="994" y="311">요</text></g>
 
   <g fill="#f4f2ec">
-    <text class="fee" x="52" y="1046">표값은 빨래 한 통</text>
-    <text class="note" x="728" y="982">빨랫감을 들고 오시면</text>
-    <text class="note" x="728" y="1014">그게 입장권이에요.</text>
-    <text class="note" x="728" y="1046">건조기 값은 저희가 냅니다.</text>
+    <text class="fee" x="51" y="1042">표값은 빨래 한 통</text>
+    <text class="note" x="728" y="978">빨랫감을 들고 오시면</text>
+    <text class="note" x="728" y="1010">그게 입장권이에요.</text>
+    <text class="note" x="728" y="1042">건조기 값은 저희가 냅니다.</text>
 
-    <text class="main" x="56" y="1122">1월 16일 토요일</text>
-    <text class="main" x="56" y="1167"><tspan visibility="hidden">1월 </tspan>17일 일요일</text>
-    <text class="main" x="56" y="1212">우물길 12</text>
-    <text class="main" x="56" y="1257">빨래방 물마루</text>
+    <text class="main" x="56" y="1121">1월 16일 토요일</text>
+    <text class="main" x="56" y="1166"><tspan visibility="hidden">1월 </tspan>17일 일요일</text>
+    <text class="film" x="56" y="1211">하루에 두 번</text>
 
-    <text class="main" x="384" y="1122">저녁 7시</text>
-    <text class="film" x="384" y="1169">보풀 <tspan class="min">7분</tspan></text>
-    <text class="film" x="384" y="1212">양말 한 짝 <tspan class="min">9분</tspan></text>
-    <text class="film" x="384" y="1255">주머니 속 영수증 <tspan class="min">21분</tspan></text>
+    <text class="main" x="384" y="1121">저녁 7시</text>
+    <text class="film" x="384" y="1168">보풀 <tspan class="min">7분</tspan></text><text class="film" x="384" y="1211">양말 한 짝 <tspan class="min">9분</tspan></text><text class="film" x="384" y="1254">주머니 속 영수증 <tspan class="min">21분</tspan></text>
 
-    <text class="main" x="728" y="1122">저녁 8시 반</text>
-    <text class="film" x="728" y="1169">이불 <tspan class="min">12분</tspan></text>
-    <text class="film" x="728" y="1212">다림질하는 사람 <tspan class="min">24분</tspan></text>
+    <text class="main" x="728" y="1121">저녁 8시 반</text>
+    <text class="film" x="728" y="1168">이불 <tspan class="min">12분</tspan></text><text class="film" x="728" y="1211">다림질하는 사람 <tspan class="min">24분</tspan></text>
 
-    <text class="note" x="56" y="1308">세탁기 여덟 대, 건조기 여섯 대 있는 곳이에요. 건조기 앞 의자에서 봐요.</text>
+    <text class="main" x="56" y="1308">우물길 12 빨래방 물마루</text>
+    <text class="note" x="728" y="1276">세탁기 여덟 대, 건조기 여섯 대</text>
+    <text class="note" x="728" y="1308">건조기 앞 의자에서 봐요.</text>
   </g>
 </svg>
 </body>

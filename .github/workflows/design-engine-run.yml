@@ -23,6 +23,10 @@ jobs:
       matrix:
         include:
           - { os: macos-26, what: bare }
+          - { os: ubuntu-24.04, what: afar }
+          - { os: ubuntu-24.04, what: core }
+          - { os: ubuntu-24.04, what: text }
+          - { os: ubuntu-24.04, what: checks }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

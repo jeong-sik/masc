@@ -351,13 +351,6 @@ let test_every_kind_of_queue_entry () =
              })
       , {|{"kind":"delegate","operation":"operation-1","keeper":"frank"}|} )
     ; ( queued
-          (Composition_completed
-             { cc_request_id = "request-2"
-             ; cc_tool = "compose"
-             ; cc_terminal = Composition_succeeded
-             })
-      , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
-    ; ( queued
           (Check_run_finished
              { cr_run_id = "run-1"; cr_sentence = "a sentence"; cr_channel = channel })
       , {|{"kind":"check_run","run":"run-1"}|} )

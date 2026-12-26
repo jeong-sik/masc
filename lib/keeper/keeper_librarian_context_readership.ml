@@ -97,8 +97,8 @@ let check reader ~reference (stimulus : Keeper_event_queue.stimulus) =
   | Bootstrap
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Task_outcome _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> Ok ()
+  | Workspace_message _ | Delegate_completed _ | Tool_result_ready _ | Check_run_finished _
+  | Fork_completed _ | Patchbay_event _ -> Ok ()
 
 let check_selection reader (selection : Keeper_event_queue_state.pending_selection) =
   check reader selection.source ~reference:(fun () -> (Context.source_of_event selection).reference)

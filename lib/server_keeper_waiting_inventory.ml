@@ -34,7 +34,6 @@ type wake_producer =
   | Keeper_task_cancellation
   | Keeper_workspace_message
   | Keeper_delegate
-  | Keeper_composition
   | Keeper_fork
   | Keeper_check_run
   | Patchbay_runtime
@@ -186,7 +185,6 @@ let wake_producer_to_string = function
   | Operator_pending_confirm_store -> "operator_pending_confirm_store"
   | Keeper_task_cancellation -> "keeper_task_cancellation"
   | Completion_authority -> "completion_authority"
-  | Keeper_composition -> "keeper_composition"
   | Keeper_fork -> "keeper_fork"
   | Keeper_check_run -> "keeper_check_run"
   | Patchbay_runtime -> "patchbay_runtime"
@@ -209,7 +207,6 @@ let wake_producer_of_payload : Keeper_event_queue.stimulus_payload -> wake_produ
   | Task_cancelled _ -> Keeper_task_cancellation
   | Workspace_message _ -> Keeper_workspace_message
   | Delegate_completed _ -> Keeper_delegate
-  | Composition_completed _ -> Keeper_composition
   | Tool_result_ready _ -> Keeper_owner_actor
   | Fork_completed _ -> Keeper_fork
   | Check_run_finished _ -> Keeper_check_run
@@ -286,10 +283,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
   | Check_run_finished finish ->
     [ "check_run_id", `String finish.cr_run_id
     ; "channel", Keeper_continuation_channel.public_yojson finish.cr_channel ]
-  | Composition_completed cc ->
-    [ "composition_request_id", `String cc.cc_request_id
-    ; "composition_tool", `String cc.cc_tool
-    ]
   | Patchbay_event event -> [ "patchbay_event_id", `String event.pe_event_id ]
 ;;
 
@@ -334,14 +327,6 @@ let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> 
   (* The sentence can quote what the check printed, so only the run is
      named. *)
   | Check_run_finished finish -> "검사 종료 · " ^ finish.cr_run_id
-  | Composition_completed cc ->
-    (match cc.cc_terminal with
-     | Composition_succeeded ->
-       Printf.sprintf "%s 완료 · %s" cc.cc_tool cc.cc_request_id
-     | Composition_failed _ ->
-       Printf.sprintf "%s 실패 · %s" cc.cc_tool cc.cc_request_id
-     | Composition_cancelled _ ->
-       Printf.sprintf "%s 취소됨 · %s" cc.cc_tool cc.cc_request_id)
   | Patchbay_event event when quotes_patches ->
     "Patchbay 이벤트 · "
     ^ Option.value event.pe_operator_summary ~default:event.pe_sentence
@@ -414,7 +399,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
          | Schedule_due _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-         | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+         | Delegate_completed _ | Tool_result_ready _
          | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
   in
@@ -435,8 +420,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
          | Schedule_due _ | Connector_attention _ | Hitl_resolved _
          | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
-         | Workspace_message _ | Delegate_completed _ | Composition_completed _
-         | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
+         | Workspace_message _ | Delegate_completed _ | Check_run_finished _
+         | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
     |> By_urgency.map List.rev
   in
@@ -456,7 +441,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
          | Connector_attention _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-         | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
+         | Workspace_message _ | Delegate_completed _ | Tool_result_ready _ | Check_run_finished _
          | Fork_completed _
          | Patchbay_event _ -> acc)
       String_map.empty selections
@@ -493,7 +478,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Bootstrap | Schedule_due _ | Connector_attention _
         | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
         | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-        | Composition_completed _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
+        | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
         | Patchbay_event _ ->
         [ "queue_index", `Int queue_index
         ; "post_id", `String stimulus.post_id
@@ -530,7 +515,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Connector_attention _ | Keeper_event_queue.Hitl_resolved _
         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-        | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
+        | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Tool_result_ready _
+        | Keeper_event_queue.Check_run_finished _
         | Keeper_event_queue.Fork_completed _
         | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
       in
@@ -691,8 +677,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
           | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
           | Schedule_due _ | Hitl_resolved _ | Ask_answered _
           | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-          | Delegate_completed _ | Composition_completed _
-          | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> single_row ()))
+          | Delegate_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _
+          | Patchbay_event _ -> single_row ()))
   in
   go 0 [] selections
 ;;

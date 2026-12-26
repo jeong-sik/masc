@@ -189,12 +189,10 @@ let test_the_record_kind () =
   let kind fields =
     match (read (`Assoc (base @ fields))).record_kind with
     | Masc.Keeper_tool_call_log.Tool_call -> "tool_call"
-    | Masc.Keeper_tool_call_log.Composition_run -> "composition_run"
     | Masc.Keeper_tool_call_log.Lifecycle_event -> "lifecycle_event"
   in
   check string "no kind is a call" "tool_call" (kind []);
-  check string "a lifecycle row" "lifecycle_event" (kind [ "record_kind", `String "lifecycle_event" ]);
-  check string "a composition row" "composition_run" (kind [ "record_kind", `String "composition_run" ])
+  check string "a lifecycle row" "lifecycle_event" (kind [ "record_kind", `String "lifecycle_event" ])
 ;;
 
 let test_a_row_it_cannot_read_is_refused_naming_the_key () =

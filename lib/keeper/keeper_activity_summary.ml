@@ -240,7 +240,7 @@ let attention turns rows =
 let is_call (row : Keeper_tool_call_view.row) =
   match row.record_kind with
   | Keeper_tool_call_log.Tool_call -> true
-  | Keeper_tool_call_log.Composition_run | Keeper_tool_call_log.Lifecycle_event -> false
+  | Keeper_tool_call_log.Lifecycle_event -> false
 ;;
 
 let calls rows = List.filter is_call rows

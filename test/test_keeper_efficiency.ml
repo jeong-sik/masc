@@ -142,7 +142,6 @@ let month_tests =
           Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:100.0 ());
           Dated_jsonl.append tools
             (tool_row ~keeper:"polisher" ~disposition:"failed" ~duration_ms:50.0 ());
-          Dated_jsonl.append tools (tool_row ~record_kind:"composition_run" ~keeper:"polisher" ());
           Dated_jsonl.append tools (tool_row ~record_kind:"lifecycle_event" ~keeper:"polisher" ());
           Dated_jsonl.append tools (tool_row ~keeper:"quiet-fixture" ~disposition:"deferred" ());
           Dated_jsonl.append tools (tool_row ~keeper:"quiet-fixture" ~disposition:"none" ());
@@ -270,8 +269,7 @@ let month_tests =
         (match Masc.Keeper_tool_call_log.record_kind_of_string "tool_call" with
          | Some Masc.Keeper_tool_call_log.Tool_call -> true
          | Some
-             ( Masc.Keeper_tool_call_log.Composition_run
-             | Masc.Keeper_tool_call_log.Lifecycle_event )
+             Masc.Keeper_tool_call_log.Lifecycle_event
          | None -> false) )
   ]
 

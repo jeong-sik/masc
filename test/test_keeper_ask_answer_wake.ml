@@ -417,7 +417,7 @@ let pending_asks ~base_path ~keeper_name =
           match source.payload with
           | Keeper_event_queue.Ask_answered payload -> Some (source, payload)
           | Keeper_event_queue.Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-          | Composition_completed _ | Schedule_due _
+          | Schedule_due _
           | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
           | Connector_attention _ | Hitl_resolved _ | Completion_authority_rejected _
           | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
@@ -1853,7 +1853,7 @@ let test_tool_results_belong_to_the_answer_in_the_input () =
     | Ask_answered_row {answer_source_id=None;_}
     | Board_post_created _ | Board_post_updated _ | Board_comment_added _
     | Board_reaction_changed _ | Board_vote_cast _
-    | Delegate_completed _ | Composition_completed | Fork_completed _
+    | Delegate_completed _ | Fork_completed _
     | Schedule_due _ | External_attention _ | Completion_authority_rejected _
     | Task_outcome _ | Task_cancelled _ | Work_event _ ->
       fail "canonical answer input did not retain its exact source" in

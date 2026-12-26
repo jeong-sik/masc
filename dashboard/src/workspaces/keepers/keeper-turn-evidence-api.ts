@@ -94,7 +94,7 @@ export function fetchKeeperToolCallsApi(
         // it happened to request. Keep older single-Keeper previews readable.
         if (scope === 'workspace' && (rec.keeper !== keeper || list.some(item =>
           !isRecord(item) || item.keeper !== keeper ||
-          (item.record_kind !== 'tool_call' && item.record_kind !== 'composition_run' && item.record_kind !== 'lifecycle_event')))) {
+          (item.record_kind !== 'tool_call' && item.record_kind !== 'lifecycle_event')))) {
           throw new Error('Keeper 또는 도구 기록의 출처가 일치하지 않습니다.')
         }
         const entries: KeeperToolCallEntry[] = []
@@ -103,7 +103,7 @@ export function fetchKeeperToolCallsApi(
           const rk = item.record_kind
           entries.push({
             ts: asFiniteNumber(item.ts) ?? 0,
-            record_kind: rk === 'composition_run' || rk === 'lifecycle_event' ? rk : 'tool_call',
+            record_kind: rk === 'lifecycle_event' ? rk : 'tool_call',
             keeper: asNonEmptyString(item.keeper) ?? keeper,
             tool: asNonEmptyString(item.tool) ?? 'unknown',
             duration_ms: asFiniteNumber(item.duration_ms) ?? 0,

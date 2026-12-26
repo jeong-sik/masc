@@ -575,9 +575,6 @@ let prepare_agent_setup
         ; load_receipts
         ; keeper_turn_id
         }
-      ~on_inline_receipt_committed:
-        (Keeper_run_tools_hook_accumulator.record_inline_receipt_committed
-           acc ~keeper_turn_id)
       ~turn_ctx_cell
       ?execution_scope:
         (Option.map Keeper_repetition_scope.Execution.scope repetition_execution)

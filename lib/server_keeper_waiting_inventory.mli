@@ -71,7 +71,6 @@ type wake_producer =
   | Keeper_task_cancellation
   | Keeper_workspace_message
   | Keeper_delegate
-  | Keeper_composition
   | Keeper_fork
   | Keeper_check_run
   | Patchbay_runtime

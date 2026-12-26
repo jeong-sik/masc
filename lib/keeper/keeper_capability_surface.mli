@@ -2,8 +2,8 @@
 
     The caller supplies an already-frozen global catalog.
     This module applies the Keeper's [tool_deny] and Skill-name selections
-    once; ordinary Tools, instruction Skills, named compositions, and ad-hoc
-    plans must consume this value instead of reopening either catalog. *)
+    once; Tools and Skills must consume this value instead of reopening either
+    catalog. *)
 
 type t
 
@@ -116,8 +116,8 @@ val find_descriptor_by_name : t -> string -> Keeper_tool_descriptor.t option
 val descriptors : t -> Keeper_tool_descriptor.t list
 
 val admits : t -> Keeper_tool_descriptor.t -> bool
-(** Whether this exact descriptor value is on the surface. Direct dispatch and
-    composition withholding both decide with this predicate. *)
+(** Whether this exact descriptor value is on the surface. Dispatch
+    decides with this predicate. *)
 
 val tool_row_availability :
   t -> Keeper_tool_descriptor.t -> capability_availability option

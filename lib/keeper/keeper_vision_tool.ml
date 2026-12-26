@@ -939,8 +939,7 @@ let run_candidates_outcome
                   json_object flake, not a verdict: which backends break
                   escaping differs per model, exactly as token ceilings do
                   (2026-09-12, msx-retro-mania: one broken reply ended the
-                  whole vision call and the terminal composition killed the
-                  turn). The SDK classifies refusal and other nonterminal
+                  whole vision call). The SDK classifies refusal and other nonterminal
                   response states before parsing; those return the terminal
                   provider-failure arm below. The detail names the runtime so
                   an exhausted walk reports who answered. *)

@@ -248,21 +248,6 @@ let payload_to_yojson = function
       ; "sentence", `String finish.cr_sentence
       ; "channel", Keeper_continuation_channel.to_yojson finish.cr_channel
       ]
-  | Composition_completed cc ->
-    let terminal =
-      match cc.cc_terminal with
-      | Composition_succeeded -> `Assoc [ "kind", `String "succeeded" ]
-      | Composition_failed detail ->
-        `Assoc [ "kind", `String "failed"; "message", `String detail ]
-      | Composition_cancelled reason ->
-        `Assoc [ "kind", `String "cancelled"; "message", `String reason ]
-    in
-    `Assoc
-      [ "kind", `String "keeper_composition_completed"
-      ; "request_id", `String cc.cc_request_id
-      ; "tool", `String cc.cc_tool
-      ; "terminal", terminal
-      ]
   | Task_outcome outcome ->
     `Assoc
       [ "kind", `String "task_outcome"
@@ -663,52 +648,6 @@ let payload_of_yojson json =
          ; to_producer = producer
          ; to_authority = authority
          })
-  | "keeper_composition_completed" ->
-    let* () =
-      Json_decode_fields.object_members
-        ~context
-        ~required:[ "kind"; "request_id"; "tool"; "terminal" ]
-        fields
-    in
-    let* request_id = string_field ~context "request_id" fields in
-    let* tool = string_field ~context "tool" fields in
-    let* terminal_json = required_field ~context "terminal" fields in
-    let* terminal_fields =
-      assoc_fields ~context:"stimulus.payload.terminal" terminal_json
-    in
-    let* terminal_kind =
-      string_field ~context:"stimulus.payload.terminal" "kind" terminal_fields
-    in
-    let with_message terminal =
-      let* () =
-        Json_decode_fields.object_members
-          ~context:"stimulus.payload.terminal"
-          ~required:[ "kind"; "message" ]
-          terminal_fields
-      in
-      let* message =
-        string_field ~context:"stimulus.payload.terminal" "message" terminal_fields
-      in
-      Ok (terminal message)
-    in
-    let* terminal =
-      match terminal_kind with
-      | "succeeded" ->
-        let* () =
-          Json_decode_fields.object_members
-            ~context:"stimulus.payload.terminal"
-            ~required:[ "kind" ]
-            terminal_fields
-        in
-        Ok Composition_succeeded
-      | "failed" -> with_message (fun message -> Composition_failed message)
-      | "cancelled" -> with_message (fun message -> Composition_cancelled message)
-      | value ->
-        Error (Printf.sprintf "unknown keeper composition terminal kind: %s" value)
-    in
-    Ok
-      (Composition_completed
-         { cc_request_id = request_id; cc_tool = tool; cc_terminal = terminal })
   | "fork_completed" ->
     let* () = Json_decode_fields.object_members ~context ~required:["kind";"fork_id";"receipt";"channel"] fields in
     let* fk_id = string_field ~context "fork_id" fields in

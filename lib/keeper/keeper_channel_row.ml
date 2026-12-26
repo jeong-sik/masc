@@ -4,7 +4,7 @@ let event_id (stimulus : Keeper_event_queue.stimulus) =
     Some event_id
   | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
-  | Task_cancelled _ | Workspace_message _ | Delegate_completed _ | Composition_completed _
+  | Task_cancelled _ | Workspace_message _ | Delegate_completed _
   | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Task_outcome _
   | Patchbay_event _ -> None
 ;;

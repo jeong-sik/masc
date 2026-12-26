@@ -177,7 +177,7 @@ describe('prompt capture wire decoders', () => {
       sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
       destination: 'extra_context',
     }))
-    expect(decodePromptCapture(capture({ blocks })).blocks).toHaveLength(16)
+    expect(decodePromptCapture(capture({ blocks })).blocks.map((block) => block.id)).toEqual([...PROMPT_BLOCK_IDS])
   })
 
   it('refuses unknown block ids, unknown destinations, unknown schemas, and missing fields', () => {

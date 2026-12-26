@@ -134,8 +134,7 @@ val peek_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t -
 val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> unit
 (** Observer-owned references cross the model projection without entering its
     data. The Agent Core logging hook clears them only after its durable row
-    commits. A composition executor takes a child call's references as soon
-    as the handler returns and carries them to that node's row. *)
+    commits. *)
 
 val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> string list -> unit
 val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> string list
@@ -241,17 +240,14 @@ val route_evidence_json_of_tool_io :
     Runtime route/status fields such as [via], [sandbox_profile],
     [network_mode], [status], and redacted command/cwd/path are added when
     present, from the output or, for a completed Execute, from its
-    [execution_evidence]. Composition surface tools are not descriptor-backed;
-    their [tool_kind] is picked up from the tool's own result payload
-    when present. *)
+    [execution_evidence]. *)
 
 val execution_evidence_metadata : (string * Yojson.Safe.t) list -> Yojson.Safe.t
 (** Tool-result metadata carrying a completed Execute's audit fields (shell
     receipts, sandbox labels, a captured stream's output completeness). A
     direct call's metadata reaches the tool-call hook and is not part of the
     provider request, so these fields are recorded without being sent to the
-    model (#39035). A composition node's model-facing result still carries its
-    whole node result, metadata included. *)
+    model (#39035). *)
 
 val execution_evidence_of_metadata : Yojson.Safe.t option -> Yojson.Safe.t option
 (** The audit object {!execution_evidence_metadata} put in tool-result
@@ -301,42 +297,7 @@ val configured_masc_root : unit -> string option
 
 type record_kind =
   | Tool_call
-  | Composition_run
   | Lifecycle_event
-
-type committed_call = private
-  { record_kind : record_kind
-  ; keeper_name : string
-  ; tool_name : string
-  ; execution_id : Ids.Execution_id.t option
-  ; tool_use_id : string option
-  ; trace_id : string option
-  ; task_id : string option
-  ; keeper_turn_id : int option
-  ; composition_node_id : string option
-  ; parent_tool_use_id : string option
-  }
-(** Original producer identities after a durable append. Missing identities
-    remain [None]; this metadata carries no Tool input/output or model text. *)
-
-type commit_observer
-val make_commit_observer : (committed_call -> unit) -> commit_observer
-val with_commit_observer : commit_observer -> (unit -> 'a) -> 'a
-(** Eio-fiber scope inherited by its children, isolated from sibling scopes.
-    Opting into durable observation requires synchronous appends in this scope,
-    including direct SDK calls and native composition leaves. In this scope an
-    unavailable store or a failed append raises from [log_call], even for a
-    row that would otherwise be queued or dropped, so a caller with no handler
-    of its own fails its Tool call. No event is
-    delivered for an unavailable store or failed append. This changes observer
-    I/O cost; matched timing comparisons must use the same observer mode. *)
-val capture_commit_observer : (unit -> 'a) -> unit -> 'a
-(** Capture this exact observer scope for an actor/owner handoff. An absent
-    source observer stays absent even when another scope invokes the closure. *)
-val failed_commit_deliveries : commit_observer -> int
-(** Non-cancellation sink failures are counted and do not turn a committed Tool
-    effect into failure/retry. A consumer with failures must retain a coverage
-    gap. Cancellation propagates; committed rows retain their original truth. *)
 
 val record_kind_of_string : string -> record_kind option
 
@@ -391,12 +352,6 @@ val log_call :
   ?mcp_view:Keeper_mcp_view.t ->
   ?mcp_images:Tool_output.artifact_ref list ->
   ?made_attachments:string list ->
-  ?composition_tool:string ->
-  ?skill_reference:Skill_reference.t ->
-  ?composition_run_id:string ->
-  ?composition_node_id:string ->
-  ?composition_tool_kind:Keeper_tool_descriptor.tool_kind ->
-  ?parent_tool_use_id:string ->
   ?trace_id:string ->
   ?session_id:string ->
   ?turn:int ->
@@ -422,23 +377,17 @@ val log_call :
     the raw input and output at the call boundary, not from the row's redacted
     and truncated [input]/[output]. A row without them cannot match a live
     call and the seed skips it.
-    [record_kind] defaults to [Tool_call]; [Composition_run] is the explicit
-    terminal aggregate for a composition and must not be interpreted as a
-    second physical invocation. [Lifecycle_event] is an opening or progress
+    [record_kind] defaults to [Tool_call]. [Lifecycle_event] is an opening or progress
     marker, not an invocation outcome, and quality aggregators exclude it. A
     step inside an invocation, such as a vision candidate arm starting or
     ending, is one even when it carries the step's own outcome, so a reader
     branches on [record_kind] before it reads an outcome.
-    [skill_reference], when present, is the exact published Skill revision
-    that produced the run; clients must not infer it from the mutable
-    composition tool name.
     [tool_observation] freezes producer-owned attribution, physical turn and
     progress declaration in this same authoritative row. It forces a synchronous
     append, independently of any observational sink or bounded queue. Its absence
     means this producer supplied no immutable attribution; readers cannot infer it.
     [execution_id] is the canonical join key; ordinary SDK calls share
-    it with their trajectory row. A Composition node retains this logical
-    identity across result rechecks. [physical_execution_id] identifies the
+    it with their trajectory row. [physical_execution_id] identifies the
     exact dispatched invocation instead: a fresh result recheck has a new one,
     while repeated callbacks on the same opaque invocation share one. Absence
     does not prove a physical call; no identity is inferred from a logical node
@@ -461,10 +410,8 @@ val log_call :
     are also persisted as actual JSON under [artifact_refs], keeping the
     content-addressed blobs visible to offline maintenance without parsing a
     JSON-bearing model-output string. Those GC roots deliberately carry an
-    empty preview; model/UI preview projection remains owned by [output]. The
-    composition fields are an explicit observation envelope supplied by the
-    caller; readers must not reconstruct them from [tool_use_id]
-    or tool-name strings. [file_change_evidence] is producer-owned typed data,
+    empty preview; model/UI preview projection remains owned by [output].
+    [file_change_evidence] is producer-owned typed data,
     persisted independently of the truncated opaque [output] preview.
     [file_target] is the producer-resolved file of a filesystem tool call,
     persisted as [file_target]; a row without it names no file.

@@ -12,5 +12,5 @@ val of_json : Yojson.Safe.t -> (t, string) result
     or scene fields, so stored observations have one JSON meaning. *)
 val retain : base_path:string -> view:Browser_lane.scene_view -> Tool_result.result -> (Tool_result.result, string) result
 (** Validate and persist a completed scene before publishing its typed retained
-    reference. Model data and its inline/composition projection are unchanged.
+    reference. Model data and its projection are unchanged.
     Failed/deferred results pass through. Storage failures produce no reference. *)

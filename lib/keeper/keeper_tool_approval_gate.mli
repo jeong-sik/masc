@@ -62,9 +62,7 @@ val create :
   keeper_name:string ->
   timeout_sec:(unit -> float option) ->
   t
-(** A gate for one keeper's turn on one chat stream. Its composition plan
-    index has exactly the same lifetime, so another turn cannot overwrite the
-    plan this gate judges.
+(** A gate for one keeper's turn on one chat stream.
 
     [redact_text] is the turn's secret redaction for a text a person approves
     ({!Keeper_secret_redaction.redact_approval_text}: the one for logs hides what

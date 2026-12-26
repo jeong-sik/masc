@@ -95,7 +95,6 @@ const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: string; read
   recalled_memory: { label: '불러온 기억', what: '회상 판정이 가져온 기억 본문' },
   recalled_memory_status: { label: '회상 판정', what: '판정 결과, 그 턴, 가져온 id' },
   operator_note: { label: '운영자 메모', what: '운영자가 이 Keeper에게 남긴 메모' },
-  skill_compositions: { label: '스킬 조합', what: '이 턴의 도구에 실린 조합 스킬 이름' },
   arrived_stimuli: { label: '턴 중 도착', what: '턴이 시작된 뒤 대기열에 들어온 항목. 도구 결과 뒤 라운드에만 실립니다' },
   meter: { label: '계기판', what: '이번 턴의 요청 순번, 직전 요청 크기, 토큰·비용, 경과 시간 한 줄' },
 }

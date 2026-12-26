@@ -14,8 +14,6 @@ let board_event_kind_label = function
   | Keeper_world_observation.Task_cancelled _ -> "task_cancelled"
   | Keeper_world_observation.Work_event _ -> "work_event"
   | Keeper_world_observation.Delegate_completed _ -> "keeper_delegate_completed"
-  | Keeper_world_observation.Composition_completed ->
-    "keeper_composition_completed"
   | Keeper_world_observation.Fork_completed _ -> "fork_completed"
   | Keeper_world_observation.Ask_answered_row _ -> "ask_answered"
 ;;
@@ -152,7 +150,6 @@ let board_event_note_fields = function
     []
   | Keeper_world_observation.Ask_answered_row {answer_source_id; input; answered_by = _} ->
     answered_ask_fields ~answer_source_id input
-  | Keeper_world_observation.Composition_completed -> []
   | Keeper_world_observation.Fork_completed { completion; made_in = (_ : Ids.Turn_ref.t option list) } ->
     [ "fork_id", completion.fk_id; "receipt", completion.fk_receipt
     ; "channel", Yojson.Safe.to_string (Keeper_continuation_channel.public_yojson completion.fk_channel) ]
@@ -314,7 +311,6 @@ let group_scheduled_wake_events events =
     | Keeper_world_observation.Work_event _
     | Keeper_world_observation.Delegate_completed _
     | Keeper_world_observation.Ask_answered_row _
-    | Keeper_world_observation.Composition_completed
     | Keeper_world_observation.Fork_completed _ -> groups
   in
   List.fold_left add_event [] events

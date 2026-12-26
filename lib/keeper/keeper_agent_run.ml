@@ -556,7 +556,7 @@ let run_turn
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
             | Board_post_created _ | Board_post_updated _ | Board_comment_added _
             | Board_reaction_changed _ | Board_vote_cast _
-            | Delegate_completed _ | Composition_completed | Fork_completed _
+            | Delegate_completed _ | Fork_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
             | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)
@@ -742,7 +742,7 @@ let run_turn
       Keeper_turn_record.create ~config ~keeper_name:meta.name ~turn_kind ~trace_id
         ~absolute_turn:manifest_keeper_turn_id
         ~requested_runtime_id:runtime_id_string ~turn_budget:max_context ~temperature
-        ~turn_ctx_cell ~trajectory ~accumulator:acc ~requests ~raw_trace
+        ~turn_ctx_cell ~trajectory ~requests ~raw_trace
     in
     Keeper_turn_record.leave_one turn_record (fun () ->
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)

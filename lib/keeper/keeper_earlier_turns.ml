@@ -72,8 +72,7 @@ let carried_post_id (event : Observation.pending_board_event) =
   | Observation.Board_post_created _ | Observation.Board_post_updated _
   | Observation.Board_comment_added _ | Observation.Board_reaction_changed _
   | Observation.Board_vote_cast _ | Observation.Delegate_completed _
-  | Observation.Ask_answered_row _ | Observation.Composition_completed
-  | Observation.Fork_completed _ | Observation.Schedule_due _
+  | Observation.Ask_answered_row _ | Observation.Fork_completed _ | Observation.Schedule_due _
   | Observation.External_attention _ | Observation.Completion_authority_rejected _
   | Observation.Task_outcome _ | Observation.Task_cancelled _ -> None
 ;;
@@ -129,8 +128,8 @@ let of_events ~config ~keeper_name events =
           | Error (_ : Schedule_store.read_error) -> [ None ])
        | Observation.Board_post_created _ | Observation.Board_post_updated _
        | Observation.Board_comment_added _ | Observation.Board_reaction_changed _
-       | Observation.Board_vote_cast _ | Observation.Composition_completed
-       | Observation.External_attention _ | Observation.Completion_authority_rejected _
+       | Observation.Board_vote_cast _ | Observation.External_attention _
+       | Observation.Completion_authority_rejected _
        | Observation.Task_outcome _ | Observation.Task_cancelled _ -> [])
     events
 ;;

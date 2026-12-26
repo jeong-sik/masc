@@ -1,6 +1,9 @@
 (** The wire shape of one {!Keeper_turn_log.stimulus}: an object with its
     [kind] and its ids and names as text, all at one level. *)
 
+(** Values accepted in the [kind] field by {!of_json}. *)
+val kind_tokens : string list
+
 val to_json : Keeper_turn_log.stimulus -> Yojson.Safe.t
 
 (** Every object has exactly the fields of its kind. *)

@@ -329,6 +329,46 @@ of this occurrence, including an archived departure. Preserve the receiver's
 queue and stamps together. If both are lost, the local files cannot establish
 whether a past operation was already consumed.
 
+#### Before upgrading past tool composition
+
+The replacement has no `keeper_composition_completed` event and refuses a
+queue that still names one. The name can be in a pending event, in the source
+or the compact witness of a transition in the snapshot, or in the transition
+journal's recovery state. A count from another workspace does not establish
+that this workspace is ready to upgrade.
+
+1. Keep the current binary and take a consistent backup of the workspace
+   with writers stopped. Keep each Keeper's snapshot, transition journal and
+   reaction ledger together with its turn log and Memory files.
+2. Run the existing binary, which still reads the full event. Let the affected
+   Keeper process its pending work and project its outstanding transitions
+   through the normal runtime. The latest projected transition still keeps its
+   full source. If that source is a composition event, let a later ordinary
+   turn complete and project its transition so it takes the latest slot. The
+   runtime checkpoints those transitions before retiring their journal. Keep
+   unrelated pending events in the queue for normal processing.
+   A turn that consumes a pending event can record it in the turn log.
+3. Stop the writers again and run the **replacement** build's
+   `validate-stores --base-path /path/to/workspace` against the same workspace.
+   Upgrade only after it passes. If it still refuses a file, keep the old
+   runtime and the backup available and investigate the named store. Do not
+   clear the queue, truncate its journal, or accept quarantine to pass the
+   check. Those operations can discard unrelated pending work and replay
+   evidence.
+
+Check the `keeper turn log` result even when the queue passes. The audit reads
+every complete line in `.masc/keepers/<keeper>/turns.jsonl` and reports the
+Keeper and byte offset of the first refusal. An opening with a `composition`
+stimulus fails this check. If the tail read reaches that opening, the recorder
+leaves the file intact and cannot append the next event. A later closing line
+can bound the tail read, so a successful append alone cannot clear the file
+for deployment.
+
+If the audit refuses the log, keep the workspace on its existing build.
+The turn log is `Preflight_only`. Restart and `--accept-store-quarantine`
+leave it in place. Keep the original bytes and offsets that Memory refers to.
+To start fresh, use a separate base path and retain the original workspace.
+
 ### Keeper reaction ledgers
 
 Files live under
@@ -374,9 +414,8 @@ such an input needs separate inspection before restarting its writer.
 
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not
-queued. Connector attention reads the whole ledger. Ask answers and
-composition completions read it from the UTC day
-of the answer or submission on. Choosing fresh state for a Keeper's ledger
+queued. Connector attention reads the whole ledger. Ask answers read
+it from the UTC day of the answer on. Choosing fresh state for a Keeper's ledger
 loses that record. The next ask answer pass can queue every answered ask
 the Keeper's ask store holds.
 

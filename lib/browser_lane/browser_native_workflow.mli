@@ -1,6 +1,6 @@
 (** A finite list of native Ego Page/Download calls followed by one native snapshot.
     Locators and waits belong to the SDK. This is a browser capability, not
-    host JavaScript, a ref registry or a composition interpreter. *)
+    host JavaScript or a ref registry. *)
 type element_state = Attached | Detached | Visible | Hidden
 type load_state = Dom_content_loaded | Load | Network_idle
 type option_match = { value : string option; label : string option; index : int option }

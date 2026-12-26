@@ -42,15 +42,24 @@ function sustainEvents(performance) {
 // A song that begins at a place strikes no key that went down before it. Rebase a
 // private listening copy to tick zero so a guitar note crossing the selection can be
 // heard.
-export async function auditionMidi(bytes, { startTick, endTick }) {
+export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick = endTick - 1 }) {
   if (!Number.isSafeInteger(startTick) || startTick < 0 || !Number.isSafeInteger(endTick) || endTick <= startTick)
     throw new Error('Select an increasing range in whole MIDI ticks')
+  if (!Number.isSafeInteger(lastAttackTick) || lastAttackTick < startTick || lastAttackTick >= endTick)
+    throw new Error('The last attack must be inside the listening range')
   const performance = midiSourcePattern(importMidiSource(bytes))
   if (performance.timing.kind !== 'ppq') throw new Error('Audition needs a musical tick clock')
   const duration = endTick - startTick, wire = sustainEvents(performance)
-  const entering = new Set(), closing = []
+  const entering = new Set(), closing = [], omitted = new Set()
   const byId = new Map(wire.map(event => [event.id, event]))
   for (const note of performance.notes) {
+    // While the matched voices finish, keep the tempo and controllers
+    // but exclude both events of any note from the following phrase.
+    if (note.start > lastAttackTick && note.start < endTick) {
+      omitted.add(note.id)
+      omitted.add(note.off)
+      continue
+    }
     const release = byId.get(note.off)
     if (note.start >= endTick || release.tick <= startTick) continue
     if (note.start < startTick) entering.add(note.id)
@@ -59,7 +68,10 @@ export async function auditionMidi(bytes, { startTick, endTick }) {
   // A dangling attack in an imported SMF still sounds until the end of that
   // performance. Keep the attack when its voice overlaps the selection.
   for (const diagnostic of performance.diagnostics) {
-    if (diagnostic.kind === 'unclosed-note') entering.add(diagnostic.event)
+    if (diagnostic.kind === 'unclosed-note') {
+      if (byId.get(diagnostic.event).tick > lastAttackTick) omitted.add(diagnostic.event)
+      else entering.add(diagnostic.event)
+    }
   }
   const atEntry = (type, fallback) => {
     const active = performance.events.findLast(event => event.tick <= startTick && event.kind === 'meta' && event.type === type)
@@ -79,6 +91,7 @@ export async function auditionMidi(bytes, { startTick, endTick }) {
     if (event.kind === 'meta') {
       if (event.tick <= startTick || (event.type !== 0x51 && event.type !== 0x58)) continue
     } else if (event.kind === 'channel') {
+      if (omitted.has(event.id)) continue
       const type = event.bytes[0] >> 4
       if (event.tick < startTick && (type === 8 || type === 9) && !entering.has(event.id)) continue
     } else continue // The player takes channel, tempo and meter events.

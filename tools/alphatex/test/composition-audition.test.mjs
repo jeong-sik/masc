@@ -50,6 +50,21 @@ test('a comparison plays only the matched track of the other song at its own tim
   assert.equal(heard.ticks, 1560)
 })
 
+test('the last attack of a match lets the earlier voices ring out without playing the following phrase', async () => {
+  const midi = midiSourceFromTracks([[
+    key(0, 0x90, 64, 80), key(480, 0x90, 67, 80), key(600, 0x80, 67, 0),
+    key(720, 0x90, 68, 80), key(840, 0x80, 68, 0), key(960, 0x80, 64, 0), end(1920),
+  ]], { ppq: 480 })
+  const reference = { id: 'older', kind: 'midi', midi, ...describePerformance({ kind: 'midi' }, midi), parts: [] }
+  const state = { song: { id: 'recent', ppq: 480 }, track: { channel: 0, notes: [note(0, 64, 960), note(480, 67, 120)] },
+    range: { startTick: 0, endTick: 1920 } }
+  const result = await comparePassage(state, reference)
+  const range = { startTick: result.firstTick, lastAttackTick: result.lastTick, endTick: result.endTick }
+  const heard = decode(await passageMidi(reference, reference, range, [result.trackId]))
+  assert.deepEqual(notesOf(heard), [[0, 64, 960], [480, 67, 120]])
+  assert.deepEqual(heard.diagnostics, [])
+})
+
 test('an audition uses one player and an abort prevents another audition', () => {
   const lifetime = new AbortController(), plays = [], notices = []
   let players = 0, closed = 0, stopped = 0

@@ -17,7 +17,7 @@ function topLine(track, range, otherPpq) {
   // Cross-multiply once. Distinct tick fractions stay distinct without rounding.
   const unit = BigInt(otherPpq)
   return attacks.map(({ tick, duration, pitch }, index) => ({
-    tick, pitch, endTick: tick + duration, length: BigInt(duration) * unit,
+    tick, pitch, length: BigInt(duration) * unit,
     step: index ? pitch - attacks[index - 1].pitch : null,
     gap: index ? BigInt(tick - attacks[index - 1].tick) * unit : null,
   }))
@@ -50,7 +50,7 @@ export async function comparePassage({ song, track, range }, reference, signal) 
   const count = source.length
   if (count < 2) return { kind: 'short-selection' }
   const possible = count + 2 * (count - 1)
-  let best = null, resume = performance.now() + frameMs
+  let best = null, matchedTrack, resume = performance.now() + frameMs
   for (const part of [...reference.tracks, ...reference.parts]) {
     const line = topLine(part, null, song.ppq)
     for (let from = 0; from <= line.length - count; from++) {
@@ -62,16 +62,23 @@ export async function comparePassage({ song, track, range }, reference, signal) 
       const hits = matching(source, line, from, best?.hits.total ?? -1)
       if (!hits) continue
       const first = line[from], last = line[from + count - 1]
+      matchedTrack = part
       best = { kind: 'match', track: part.name, trackId: part.id,
-        firstTick: first.tick, lastTick: last.tick, endTick: last.endTick,
+        firstTick: first.tick, lastTick: last.tick,
         count, hits, transposition: hits.intervals === count - 1 ? first.pitch - source[0].pitch : null }
       if (hits.total === possible) break
     }
     if (best?.hits.total === possible) break
   }
   if (!best) return { kind: 'short-reference', count }
-  const bars = selectionSpan(reference, best.firstTick, best.lastTick, best.lastTick + 1)
-  return { ...best, bars }
+  // Compare the top line, but let every voice struck in the passage ring
+  // out. A bass note can easily outlast the final melody attack.
+  let endTick = best.lastTick + 1
+  for (const note of matchedTrack.notes) {
+    if (note.tick >= best.firstTick && note.tick <= best.lastTick) endTick = Math.max(endTick, note.tick + note.duration)
+  }
+  const bars = selectionSpan(reference, best.firstTick, endTick - 1, endTick)
+  return { ...best, bars, endTick }
 }
 
 const ratio = (same, total) => Math.round(100 * same / total) + '% (' + same + '/' + total + ')'

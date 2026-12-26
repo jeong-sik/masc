@@ -599,8 +599,8 @@ export function mountStudio(host, bridge) {
       const song = timing, snapshot = draft, passage = range, id = selectedTrack
       samples.listen(() => passageMidi(song, snapshot, passage, [id]), 'A · 선택 트랙의 현재 구간 듣는 중')
     },
-    compareThere(reference, { firstTick, endTick, trackId }) {
-      samples.listen(() => passageMidi(reference, reference, { startTick: firstTick, endTick }, [trackId]),
+    compareThere(reference, { firstTick, lastTick, endTick, trackId }) {
+      samples.listen(() => passageMidi(reference, reference, { startTick: firstTick, lastAttackTick: lastTick, endTick }, [trackId]),
         'B · ' + reference.title + '의 비슷한 구간 듣는 중')
     },
     stopSample: samples.stop,

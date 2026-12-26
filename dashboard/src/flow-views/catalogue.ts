@@ -14,6 +14,7 @@ import ink from './ink/small.webp'
 import type { LookModule } from './look'
 import machine from './machine/small.webp'
 import news from './news/small.webp'
+import metro from './metro/small.webp'
 
 export type { LookId }
 
@@ -77,5 +78,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.475 0.17 21)',
     small: news,
     load: () => import('./news/index'),
+  },
+  metro: {
+    name: '노선도',
+    ground: 'oklch(0.968 0.016 112)',
+    ink: 'oklch(0.216 0.014 214)',
+    accent: 'oklch(0.51 0.195 24)',
+    small: metro,
+    load: () => import('./metro/index'),
   },
 }

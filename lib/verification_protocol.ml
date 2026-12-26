@@ -192,7 +192,7 @@ let prepare_submit_request ~(config : Workspace.config) ~task_id ~assignee ~veri
   in
   let* collaboration = Verification_collaboration_evidence.capture ~config
     ~authority:(Verification_collaboration_evidence.Task_producer assignee)
-    ~references:collaboration_refs |> Result.map_error Verification_collaboration_evidence.error_to_string in
+    ~references:collaboration_refs |> Result.map_error Verification_collaboration_evidence.capture_error_to_string in
   (* Before any file is stored: a run that cannot be evidence refuses the
      submission. *)
   let* check_runs =

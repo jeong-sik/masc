@@ -408,7 +408,7 @@ export interface PatchbayPatch {
   readonly outsideText?: readonly PatchbayOutsideTextRule[]
   /** Shared only by edits of this file, including across a return to Rack.
    *  The last accepted save advances the base. Observer reads never do. */
-  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText' | 'judges' | 'cables'> | null }
+  readonly editBase?: { current: (Pick<PatchbayPatch, 'id' | 'revision'> & PatchAuthoritySource) | null }
   readonly clearedOutsideText?: boolean
   readonly clearedJudges?: boolean
   readonly cables: readonly PatchbayCable[]
@@ -1085,14 +1085,14 @@ function detectTurnlessCycle(
   return null
 }
 
+export type PatchAuthoritySource = Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
+  & Partial<Pick<PatchbayPatch, 'access' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>
+
 /** As the server's `Patchbay_toml.needs_operator_authority`: a walk, a judge, or a cable into a port that acts for a
  *  Keeper or an Add-on. A fusion seat is the dashboard's way of writing such a cable. A connector path is written as
  *  an operator's unless the patch belongs to a person: the server then asks whether the Keeper is theirs. Posts that
  *  call an app's owner reach a Keeper through an operator's patch only, and so do a Keeper's tool calls their judge. */
-export function patchRequiresOperatorAuthority(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
-    & Partial<Pick<PatchbayPatch, 'access' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
-): boolean {
+export function patchRequiresOperatorAuthority(patch: PatchAuthoritySource): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || (patch.outsideText?.length ?? 0) > 0
     || (patch.walks !== undefined && patch.walks.length > 0)

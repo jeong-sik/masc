@@ -4,6 +4,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
+import { samePatchAuthority, storedTarget } from './patchbay-edit-rights'
 import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import { storageFailureMessage } from './patchbay-rack-helpers'
 import type { PatchbayTransport, SavePatchOutcome } from './patchbay-relay'
@@ -36,6 +37,17 @@ export function patchWriteBase(patch: PatchbayPatch, isNew: boolean) {
   const creating = isNew && base == null
   if (!creating && !revision) return null
   return { source, base, revision, creating }
+}
+
+/** A plan or a previous version belongs to the file whose edit began here.
+ * The same document bytes can be listed under another owner. */
+export function currentPatchEdit(patch: PatchbayPatch, isNew: boolean, listed: PatchbayPatch | null) {
+  const start = patchWriteBase(patch, isNew)
+  if (!start) return null
+  if (start.creating) return listed === null ? start : null
+  if (!start.base || !listed || storedTarget(listed).block !== null || listed.id !== patch.id
+    || listed.revision !== start.revision || !samePatchAuthority(start.base, listed)) return null
+  return start
 }
 
 /** Saves a patch over the version its edit began from. An edit is never rebased on another tab's update. A

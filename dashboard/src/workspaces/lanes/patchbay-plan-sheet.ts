@@ -10,11 +10,12 @@ import { ROUTE } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 import type { GoalItem } from '../work/types'
 import { useDialogWhileMounted } from './patchbay-dialog'
+import { samePatchAuthority } from './patchbay-edit-rights'
 import { createEmptyPatch, nextUniqueSlug, renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import { goalPlan, readCheckedPlan, type CheckedPlan } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
 import type { PatchPlanner, PlanRuntime } from './patchbay-plan-wire'
-import { patchWriteBase } from './patchbay-rack-writes'
+import { currentPatchEdit } from './patchbay-rack-writes'
 import type { PatchbayTransport } from './patchbay-relay'
 import { useEpochAdvance } from './patchbay-webhook-inventory'
 
@@ -45,7 +46,28 @@ type Choices =
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'ready'; readonly options: readonly PlanRuntime[] }
 
+/** The rack can follow an equivalent clone on each live announcement.
+ * The open sheet and the paused input must agree on what is still the same edit. */
+function planOrigin({ account, epoch, draft, isNew, stored }: PlanActionProps) {
+  const edit = draft && currentPatchEdit(draft, isNew, stored)
+  return {
+    account, epoch, toml: draft ? renderPatchToml(draft) : null,
+    revision: edit?.revision ?? null, creating: !draft || edit?.creating === true, base: edit?.base,
+  }
+}
+
+function stillEditing(origin: ReturnType<typeof planOrigin>, props: PlanActionProps): boolean {
+  if (origin.account !== props.account || origin.epoch !== props.epoch) return false
+  const { draft, isNew, stored } = props
+  if (!draft) return origin.toml === null
+  const edit = currentPatchEdit(draft, isNew, stored)
+  if (!edit || edit.creating !== origin.creating || (edit.revision ?? null) !== origin.revision) return false
+  if (!edit.creating && (!edit.base || !origin.base || !samePatchAuthority(origin.base, edit.base))) return false
+  return origin.toml === renderPatchToml(draft)
+}
+
 interface PlanInput {
+  readonly origin: ReturnType<typeof planOrigin>
   readonly id: string
   readonly text: string
 }
@@ -61,12 +83,15 @@ export function PatchPlanAction(props: PlanActionProps) {
   }
   useEpochAdvance(props.epoch, () => close(null))
   useEffect(() => {
-    paused.current = null
-  }, [props.account, props.epoch, props.draft, props.isNew, props.draft?.editBase?.current, props.stored?.revision])
+    if (paused.current && !stillEditing(paused.current.origin, props)) paused.current = null
+  })
   const open = () => {
     if (props.disabled || !isEpochCurrent(props.epoch)) return
     props.onOpen()
-    setInitial(paused.current ?? { id: props.draft?.id ?? nextUniqueSlug('patch', props.taken), text: '' })
+    const saved = paused.current
+    setInitial(saved && stillEditing(saved.origin, props) ? saved : {
+      id: props.draft?.id ?? nextUniqueSlug('patch', props.taken), text: '', origin: planOrigin(props),
+    })
     paused.current = null
   }
   return html`
@@ -90,10 +115,7 @@ function PlanSheet(props: SheetProps) {
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
   const fileInput = useRef<HTMLInputElement>(null)
   const [id, setId] = useState(props.initial.id)
-  const [origin] = useState(() => {
-    const start = draft && patchWriteBase(draft, props.isNew)
-    return { text: draft ? renderPatchToml(draft) : null, revision: start?.revision ?? null, creating: !draft || start?.creating }
-  })
+  const { origin } = props.initial
   const [text, setText] = useState(props.initial.text)
   const [choices, setChoices] = useState<Choices>({ status: 'loading' })
   const [reading, readAgain] = useState(0)
@@ -113,14 +135,11 @@ function PlanSheet(props: SheetProps) {
 
   const runtime = choices.status === 'ready'
     ? choices.options.find((option) => option.id === runtimeId && option.availability === 'available') : undefined
-  const stale = (draft ? renderPatchToml(draft) : null) !== origin.text
-    || (origin.creating
-      ? props.taken.includes(id) || draft?.editBase?.current != null
-      : origin.revision === null || props.stored?.revision !== origin.revision
-        || draft?.editBase?.current?.revision !== origin.revision)
+  const stale = !stillEditing(origin, props)
   const problem = !validatePatchSlug(id) ? `패치 ID는 영문 소문자와 숫자로 ${PATCH_SLUG_MAX_LEN}자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.`
-    : stale ? draft === null ? '이미 쓰는 패치 ID입니다.' : '원본 또는 초안이 바뀌었습니다. 최신 버전에서 다시 열어 주세요.'
-      : props.disabled ? '열려 있는 편집을 먼저 마쳐 주세요.' : null
+    : stale ? '원본 또는 초안이 바뀌었습니다. 계획을 복사한 뒤 최신 버전에서 다시 열어 주세요.'
+      : origin.creating && props.taken.includes(id) ? '이미 쓰는 패치 ID입니다.'
+        : props.disabled ? '열려 있는 편집을 먼저 마쳐 주세요.' : null
   const busy = operation.running !== null
   const reviewing = turn.step === 'review'
   const canAsk = !busy && !problem && !!runtime && !!text.trim()
@@ -170,7 +189,7 @@ function PlanSheet(props: SheetProps) {
     })
   }
 
-  const pause = () => close(!stale && isEpochCurrent(epoch) && text.trim() ? { id, text } : null)
+  const pause = () => close(!stale && isEpochCurrent(epoch) && text.trim() ? { id, text, origin } : null)
   const apply = () => {
     if (turn.step !== 'review' || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
     props.apply(turn.change.patch)

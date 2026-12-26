@@ -11,6 +11,7 @@ import { goalPlan, reviewedConnections, type Proposal } from './patchbay-plan'
 import { PatchPlanAction, type PlanActionProps } from './patchbay-plan-sheet'
 import { readPlanAnswer, readPlanRuntimes, type PatchPlanner, type PlanAnswer } from './patchbay-plan-wire'
 import { PatchbayRack } from './patchbay-rack'
+import { clonePatch } from './patchbay-rack-helpers'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 
 const saved: PatchbayPatch = { ...createEmptyPatch('work'), revision: 'first' }
@@ -163,6 +164,42 @@ describe('planning a patch', () => {
     expect(savePatch).not.toHaveBeenCalled()
   })
 
+  it('keeps the plan when a live refresh follows another copy of the same saved edit', async () => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수 요청' } })
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    const listed = { ...saved }
+    view.rerender(h(PatchPlanAction, { ...props, draft: clonePatch(listed), stored: listed }))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    expect(await view.findByLabelText('내 런타임')).toHaveProperty('value', '')
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', '검수 요청')
+    expect(props.planner.ask).not.toHaveBeenCalled()
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it.each(['owner', 'operator', 'read-only'] as const)('forgets the plan when a refresh changes %s even if the revision is identical', async (change) => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    await view.findByLabelText('내 런타임')
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수 요청' } })
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    const listed: PatchbayPatch = {
+      ...saved, operatorAuthority: change === 'operator',
+      access: { editable: change !== 'read-only', deletable: false, owner: change === 'owner' ? { id: 'other', mine: false } : null },
+    }
+    view.rerender(h(PatchPlanAction, { ...props, draft: clonePatch(listed), stored: listed }))
+    // Returning to the old authority must not bring the discarded text back.
+    view.rerender(h(PatchPlanAction, props))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    await view.findByLabelText('내 런타임')
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', '')
+    expect(props.planner.ask).not.toHaveBeenCalled()
+  })
+
   it.each(['session', 'editor', 'revision'] as const)('drops paused input on a change of %s', async (change) => {
     const props = inputs()
     const view = render(h(PatchPlanAction, props))
@@ -201,6 +238,27 @@ describe('planning a patch', () => {
     expect(props.planner.ask).not.toHaveBeenCalled()
     fireEvent.change(id, { target: { value: 'review-queue' } })
     expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('keeps the words of a new plan when its id is taken and blocks sending until it is changed', async () => {
+    const props = { ...inputs(), draft: null, stored: null, taken: ['held'] }
+    const view = render(h(PatchPlanAction, props))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    await view.findByLabelText('내 런타임')
+    fireEvent.change(view.getByLabelText('새 패치 ID'), { target: { value: 'held' } })
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수 요청' } })
+    fireEvent(view.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', '검수 요청')
+    const submit = view.getByRole('button', { name: '연결 제안받기' })
+    expect(submit).toHaveProperty('disabled', true)
+    fireEvent.click(submit)
+    expect(props.planner.ask).not.toHaveBeenCalled()
+    fireEvent.change(view.getByLabelText('새 패치 ID'), { target: { value: 'available' } })
+    await act(async () => { fireEvent.click(submit) })
+    expect(props.planner.ask).toHaveBeenCalledWith(props.account,
+      expect.objectContaining({ patchId: 'available', plan: '검수 요청', expectedRevision: null }), expect.anything())
   })
 
   it('requires an explicit new choice after the account becomes eligible', async () => {
@@ -285,6 +343,29 @@ describe('planning a patch', () => {
     expect(apply.hasAttribute('disabled')).toBe(true)
     fireEvent.click(apply)
     expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('does not apply or reuse a plan after the listed owner changes without a document edit', async () => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    await view.findByRole('button', { name: '초안에 반영' })
+    const listed = { ...saved, access: { editable: true, deletable: false, owner: { id: 'other', mine: false } } }
+    view.rerender(h(PatchPlanAction, { ...props, stored: listed }))
+    const apply = view.getByRole('button', { name: '초안에 반영' })
+    expect(apply).toHaveProperty('disabled', true)
+    fireEvent.click(apply)
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    const selector = await view.findByLabelText('내 런타임')
+    expect(view.getByLabelText('작업 계획서')).toHaveProperty('value', '')
+    fireEvent.change(selector, { target: { value: runtime.id } })
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '새 연결' } })
+    const submit = view.getByRole('button', { name: '연결 제안받기' })
+    expect(submit).toHaveProperty('disabled', true)
+    fireEvent.click(submit)
+    expect(props.planner.ask).toHaveBeenCalledTimes(1)
   })
 
   it('prevents duplicate spending and discards a delayed answer across a login change', async () => {

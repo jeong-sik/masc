@@ -602,7 +602,7 @@ let rec settle t ~spent ~failure =
   let listed = Probe.list_apple_volumes ~run ~timeout_sec in
   let loaded = Record.load ~base_path ~keeper_name in
   (* While the question cannot be recorded, check the original under the
-     usual boot rules without clearing anything on disk or applying answers. *)
+     usual boot rules without clearing the copy record or applying answers. *)
   let for_choice =
     match recovery with
     | Continue _ -> loaded
@@ -612,11 +612,11 @@ let rec settle t ~spent ~failure =
     Choice.decide ~base_path ~keeper_name ~created_at ~record:for_choice ~listed
       ~legacy_claims:(fun () ->
         let* legacy = Names.work_volume_name ~keeper_name in
-        let+ { Keeper_sandbox_microvm_volume_claims.claimed; left } =
-          Keeper_sandbox_microvm_volume_claims.read_apple_volume_workspaces ~run ~timeout_sec
-            ~keeper_name ~volume_name:legacy ~image
-        in
-        { Choice.paths = claimed; departed = left })
+        let module Claims = Keeper_sandbox_microvm_volume_claims in
+        Claims.observe_apple_volume_workspaces ~run ~timeout_sec ~base_path
+          ~keeper_name ~volume_name:legacy ~image
+        |> Result.map_error (function
+          | Claims.Claims_unreadable detail | Claims.Withdrawal_failed detail -> detail))
   in
   match recovery with
   | Notice_pending { expected; working_on; error } ->

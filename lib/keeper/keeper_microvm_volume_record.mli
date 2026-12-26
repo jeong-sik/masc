@@ -88,6 +88,11 @@ val workspace_of : base_path:string -> string
 
 val path : base_path:string -> keeper_name:string -> string
 
+val recorded_keepers : base_path:string -> (string list, string) result
+(** The distinct Keeper names with a primary or preservation file. An absent
+    directory is empty. An unreadable directory is an error. Use {!load} to
+    decide whether a Keeper's record is readable. *)
+
 val load : base_path:string -> keeper_name:string -> (t option, string) result
 (** [Ok None] only when both files are absent. A lone [.kept] is evidence
     of a write, never enough to reconstruct the last committed decision.
@@ -273,6 +278,9 @@ val deleted : volume:string -> t option -> t option
 
 val origin_gone : volume:string -> t option -> t option
 (** {!leftover.origin_gone} for [volume], a leftover. *)
+
+val origin_returned : volume:string -> t option -> t option
+(** Clear {!leftover.origin_gone} for a volume whose origin was observed to return. *)
 
 val origin_seen : base_path:string -> t option -> t option
 (** {!leftover.origin_gone} is taken back where another folder is at the path: it

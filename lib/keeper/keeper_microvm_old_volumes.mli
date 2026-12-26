@@ -74,9 +74,24 @@ val list :
     [users] are the containers that may have the volume mounted, and
     [claims] what is written on it. [claims] starts a helper on the volume, so it
     is not called while a container may use it. [standing_of_other] is asked
-    about the other workspaces named on it. Even one that said it left still
+    only about a different folder. An old name still pointing at this folder
+    uses the same record with its own claim. Even one that said it left still
     holds the volume when it uses it again or that check failed.
 
     [Error] only when [keeper_name] cannot name a volume. A record that cannot be
     read is an obstacle of the volumes of the older name; the leftovers it names
     are not known then. *)
+
+val left_here :
+  base_path:string ->
+  keeper_name:string ->
+  record:Keeper_microvm_volume_record.t option ->
+  listed:string list ->
+  (string list, string) result
+(** Those of {!list} that this workspace's record says its Keeper left. One whose
+    name carries a path is not among them while another folder stands there,
+    which may use it. Whether another workspace still uses one of the older name
+    is not known without reading it.
+
+    A volume of the older name is not among them while the record names no volume
+    in use: the Keeper may still start on it, or ask about it. *)

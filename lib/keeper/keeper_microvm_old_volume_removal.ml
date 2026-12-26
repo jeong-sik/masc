@@ -1,5 +1,4 @@
 module Record = Keeper_microvm_volume_record
-module Choice = Keeper_microvm_volume_choice
 module Old = Keeper_microvm_old_volumes
 module Microvm = Keeper_sandbox_microvm
 module Claims = Keeper_sandbox_microvm_volume_claims
@@ -28,20 +27,6 @@ let of_older_name volume =
   | Keeper_volume_gc.Foreign_volume _ -> None
 ;;
 
-let recorded_keepers ~base_path =
-  let directory = Filename.dirname (Record.path ~base_path ~keeper_name:"any") in
-  match Sys.readdir directory with
-  | exception Sys_error detail ->
-    if Sys.file_exists directory then Error ("volume records: " ^ detail) else Ok []
-  | names ->
-    Ok
-      (List.filter_map
-         (fun name ->
-            Option.bind (Filename.chop_suffix_opt ~suffix:".json" name) (fun keeper_name ->
-              if Keeper_sandbox_microvm_work_volume.valid_volume_segment keeper_name then Some keeper_name else None))
-         (Array.to_list names))
-;;
-
 (* A path the operator said was gone may have a folder again. That is written, or
    the volume would be free once more when the folder's disk is detached. Returned
    with the record: why it could not be written. *)
@@ -64,47 +49,50 @@ let load_seen ~base_path ~keeper_name =
     Ok seen, not_written
 ;;
 
-let standing_of_other ~base_path ~keeper_name ~volume path =
-  match Record.at_path ~base_path path with
-  | Record.No_folder | Record.This_folder -> Old.Folder_missing
-  | Record.Not_known detail -> Old.Unverified detail
-  | Record.Another_folder ->
-    (match Record.load ~base_path:path ~keeper_name with
-     | Ok (Some { Record.used = Some used; _ }) when String.equal used.Record.volume volume ->
-       Old.Uses_it
-     | Ok (Some _ | None) -> Old.Not_answered
-     | Error detail -> Old.Unverified detail)
+let standing_of_other ~keeper_name ~volume path =
+  match Record.load ~base_path:path ~keeper_name with
+  | Ok (Some { Record.used = Some used; _ }) when String.equal used.Record.volume volume ->
+    Old.Uses_it
+  | Ok (Some _ | None) -> Old.Not_answered
+  | Error detail -> Old.Unverified detail
 ;;
 
 let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name =
   let open Result.Syntax in
   let* older_work = Microvm.work_volume_name ~keeper_name in
-  Old.list ~base_path ~keeper_name ~record ~listed
-    ~keeper_here:(fun () -> keeper_here keeper_name)
-    ~users:(fun volume_name ->
-      Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
-    ~claims:(fun volume_name ->
-      let+ { Claims.claimed; left } =
-        Claims.read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
-      in
-      { Choice.paths = claimed; departed = left })
-    ~standing_of_other:(standing_of_other ~base_path ~keeper_name ~volume:older_work)
+  let not_withdrawn = ref None in
+  let claims volume_name =
+    Claims.observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image
+    |> Result.map_error (function
+      | Claims.Claims_unreadable detail -> detail
+      | Claims.Withdrawal_failed detail ->
+        not_withdrawn := Some detail;
+        detail)
+  in
+  let+ old =
+    Old.list ~base_path ~keeper_name ~record ~listed ~claims
+      ~keeper_here:(fun () -> keeper_here keeper_name)
+      ~users:(fun volume_name ->
+        Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
+      ~standing_of_other:(standing_of_other ~keeper_name ~volume:older_work)
+  in
+  old, !not_withdrawn
 ;;
 
 let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
   let open Result.Syntax in
   let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-  let* recorded = recorded_keepers ~base_path in
+  let* recorded = Record.recorded_keepers ~base_path in
   let older = List.filter_map (fun volume -> Option.map fst (of_older_name volume)) listed in
   let+ rows =
     List.fold_right
       (fun keeper_name rest ->
          let* rest = rest in
          let record, not_written = load_seen ~base_path ~keeper_name in
-         let+ old =
+         let+ old, not_withdrawn =
            of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
          in
-         (keeper_name, record, not_written, old) :: rest)
+         (keeper_name, record, List.filter_map Fun.id [ not_written; not_withdrawn ], old) :: rest)
       (List.sort_uniq String.compare (recorded @ older))
       (Ok [])
   in
@@ -120,11 +108,40 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
            | Error detail -> Some (keeper_name, detail))
         rows
   ; still_marked_gone =
-      List.filter_map
-        (fun (keeper_name, _, not_written, _) ->
-           Option.map (fun detail -> keeper_name, detail) not_written)
+      List.concat_map
+        (fun (keeper_name, _, failures, _) ->
+           List.map (fun detail -> keeper_name, detail) failures)
         rows
   }
+;;
+
+type left_volumes =
+  { sizes : (string * (int, string) result) list
+  ; records_not_read : (string * string) list
+  }
+
+let left_volumes ~run ~timeout_sec ~base_path ~on_disk =
+  let open Result.Syntax in
+  let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+  let* recorded = Record.recorded_keepers ~base_path in
+  let records_not_read, records =
+    List.partition_map
+      (fun keeper_name ->
+         match Record.load ~base_path ~keeper_name with
+         | Error detail -> Either.Left (keeper_name, detail)
+         | Ok record -> Either.Right (keeper_name, record))
+      recorded
+  in
+  let+ volumes =
+    List.fold_right
+      (fun (keeper_name, record) rest ->
+         let* rest = rest in
+         let+ left = Old.left_here ~base_path ~keeper_name ~record ~listed in
+         left @ rest)
+      records
+      (Ok [])
+  in
+  { sizes = List.map (fun volume -> volume, on_disk volume) volumes; records_not_read }
 ;;
 
 type outcome =
@@ -139,7 +156,7 @@ let keeper_of ~base_path volume =
   match of_older_name volume with
   | Some (keeper_name, _) -> Ok (Some keeper_name)
   | None ->
-    let+ recorded = recorded_keepers ~base_path in
+    let+ recorded = Record.recorded_keepers ~base_path in
     List.find_opt
       (fun keeper_name ->
          match Record.load ~base_path ~keeper_name with
@@ -157,9 +174,16 @@ let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   | None -> Ok None
   | Some keeper_name ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+    (* Do not probe unrelated leftovers after judging a shared volume. Its
+       paired build volume is the only other name needed for the decision. *)
+    let listed =
+      match of_older_name volume with
+      | Some _ -> List.filter (fun name -> Option.is_some (of_older_name name)) listed
+      | None -> List.filter (String.equal volume) listed
+    in
     (* While the folder is there the volume is held, whether or not that was written. *)
     let record, (_ : string option) = load_seen ~base_path ~keeper_name in
-    let+ old =
+    let+ old, _ =
       of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
     in
     let named, others = List.partition (fun row -> String.equal row.Old.volume volume) old in
@@ -180,6 +204,28 @@ let build_volume_beside old others =
       others
 ;;
 
+(* A container probe can yield after a leftover's origin was found absent. *)
+let recheck_origin ~base_path ~keeper_name ~expected (old : Old.t) =
+  match old.kind with
+  | Old.Older_build | Old.Older_work -> []
+  | Old.Superseded | Old.Partial_copy ->
+    (match old.workspaces with
+     | [ path, Old.Left ] ->
+       (match Record.at_path ~base_path path with
+        | Record.No_folder -> []
+        | Record.Not_known detail -> [ Old.Unreadable detail ]
+        | Record.Another_folder | Record.This_folder ->
+          let obstacles = [ Old.Another_workspace_at path ] in
+          (match
+             Record.update ~base_path ~keeper_name ~expected
+               (Record.origin_returned ~volume:old.volume)
+           with
+           | Ok () -> obstacles
+           | Error detail -> obstacles @ [ Old.Unreadable detail ]))
+     | [] | [ _, (Old.Uses_it | Old.Not_answered | Old.Folder_missing | Old.Unverified _) ]
+     | _ :: _ :: _ -> [])
+;;
+
 let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   match find ~run ~timeout_sec ~base_path ~image ~keeper_here volume with
   | Error detail -> Failed detail
@@ -192,12 +238,21 @@ let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
        let deleted =
          let* expected = record in
          let* () = Record.require_current ~base_path ~keeper_name ~expected in
-         let* () = Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ] in
-         Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume)
-         |> Result.map_error (Printf.sprintf "volume %s was deleted but its record could not be updated: %s" volume)
+         match recheck_origin ~base_path ~keeper_name ~expected old with
+         | _ :: _ as obstacles -> Ok (Held obstacles)
+         | [] ->
+           let* () =
+             Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ]
+           in
+           let+ () =
+             Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume)
+             |> Result.map_error
+                  (Printf.sprintf "volume %s was deleted but its record could not be updated: %s" volume)
+           in
+           Deleted
        in
        (match deleted with
-        | Ok () -> Deleted
+        | Ok outcome -> outcome
         | Error detail -> Failed detail))
 ;;
 

@@ -126,6 +126,21 @@ export interface VolumeGcCounts {
   readonly reclaimFailed: number | null
 }
 
+export interface ObservedVolumes {
+  readonly count: number
+  /** Leaves out the volumes counted in `sizeUnknown`. */
+  readonly sizeBytes: number
+  readonly sizeUnknown: number
+}
+
+/** Only the records the server could read contribute to the observed count.
+ * Another workspace may still use a volume, so only `masc_sandbox_old_volumes`
+ * can say which can be deleted. */
+export type LeftVolumes =
+  | { readonly kind: 'counted'; readonly observed: ObservedVolumes }
+  | { readonly kind: 'partial'; readonly recordsNotRead: number; readonly observed: ObservedVolumes | null }
+  | { readonly kind: 'not_read'; readonly reason: string }
+
 export interface VolumeGcReport {
   readonly outcome: CodeRead<VolumeGcOutcome>
   /** Unix seconds of the pass. */
@@ -134,6 +149,8 @@ export interface VolumeGcReport {
   readonly reason: string | null
   /** What a reported pass counted; null for any other outcome. */
   readonly counts: VolumeGcCounts | null
+  /** Null when the pass could not ask for volumes. */
+  readonly leftVolumes: LeftVolumes | null
 }
 
 export interface Unobserved {
@@ -368,6 +385,20 @@ function decodeReachability(reach: RelayPool['reachability']): Reachability {
   }
 }
 
+function decodeLeftVolumes(raw: Record<string, unknown> | null): LeftVolumes | null {
+  if (raw === null) return null
+  const reason = text(raw.error)
+  if (reason !== null) return { kind: 'not_read', reason }
+  const count = asFiniteNumber(raw.count)
+  const sizeBytes = asFiniteNumber(raw.size_bytes)
+  const sizeUnknown = asFiniteNumber(raw.size_unknown)
+  const recordsNotRead = asFiniteNumber(raw.records_not_read)
+  if (count === null || sizeBytes === null || sizeUnknown === null || recordsNotRead === null) return null
+  const observed = { count, sizeBytes, sizeUnknown }
+  if (recordsNotRead > 0) return { kind: 'partial', recordsNotRead, observed: count === 0 ? null : observed }
+  return count === 0 ? null : { kind: 'counted', observed }
+}
+
 function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {
   const outcome = readCode(raw.outcome, VOLUME_GC_OUTCOMES)
   const summary = record(record(raw.answer)?.summary)
@@ -384,6 +415,7 @@ function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {
           reclaimFailed: asFiniteNumber(summary.reclaim_failed),
         }
       : null,
+    leftVolumes: decodeLeftVolumes(record(raw.left_volumes)),
   }
 }
 

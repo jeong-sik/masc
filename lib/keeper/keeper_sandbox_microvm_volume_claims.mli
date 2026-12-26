@@ -15,9 +15,17 @@ type volume_claims_read =
 
 val volume_claims_of_output : string -> volume_claims_read
 
+type missing_workspace = private
+  { workspace : string
+  ; at : string
+  }
+
 type volume_workspaces =
   { claimed : string list  (** The workspaces the marker names. *)
   ; left : string list  (** Those that wrote that they no longer use the volume. *)
+  ; gone : missing_workspace list
+      (** Missing-folder decisions on disk, including stale entries.
+          Only [observe_apple_volume_workspaces] decides which apply. *)
   }
 
 val volume_workspaces_of_output : string -> (volume_workspaces, string) result
@@ -75,13 +83,21 @@ val add_apple_work_volume_claim :
   -> claimant:string
   -> (unit, string) result
 
-val read_apple_volume_workspaces :
+type observation_error =
+  | Claims_unreadable of string
+  | Withdrawal_failed of string
+
+val observe_apple_volume_workspaces :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
+  -> base_path:string
   -> keeper_name:string
   -> volume_name:string
   -> image:string
-  -> (volume_workspaces, string) result
+  -> (Keeper_microvm_volume_choice.claims, observation_error) result
+(** Before choosing, listing or deleting, retire confirmations whose claim
+    ended or whose folder returned. Leave explicit departures intact.
+    A changed or unwritable decision stops the operation. *)
 
 val leave_apple_volume :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)

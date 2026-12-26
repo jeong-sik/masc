@@ -22,9 +22,8 @@ type listing =
       (** Keepers whose record cannot be read, and why. The leftovers it names
           are not among [volumes]. *)
   ; still_marked_gone : (string * string) list
-      (** Keepers with a volume of a workspace that was said to be gone and is there
-          again, when that could not be written, and why. Once the workspace is out
-          of sight, the volume can be deleted. *)
+      (** Keepers whose missing-folder decision could not be withdrawn
+          after a folder returned or a claim ended, and why. *)
   }
 
 val read :
@@ -38,6 +37,23 @@ val read :
     volume of the older name is there for. [image] is what the helper runs that
     reads the marker of such a volume. [keeper_here]: whether this workspace has
     a Keeper of that name now. *)
+
+type left_volumes =
+  { sizes : (string * (int, string) result) list
+      (** Every volume a Keeper here left, and how many bytes it takes. *)
+  ; records_not_read : (string * string) list
+      (** Keepers whose record cannot be read, and why. What they left is not
+          among [sizes]. *)
+  }
+
+val left_volumes :
+  run:run ->
+  timeout_sec:float ->
+  base_path:string ->
+  on_disk:(string -> (int, string) result) ->
+  (left_volumes, string) result
+(** {!Keeper_microvm_old_volumes.left_here} for every Keeper this workspace has a
+    record of. Starts no helper and does not need the lock. *)
 
 type outcome =
   | Deleted

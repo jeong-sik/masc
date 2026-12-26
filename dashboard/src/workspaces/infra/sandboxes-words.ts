@@ -7,6 +7,7 @@
  */
 
 import type { CodeRead } from '../../lib/wire-decode'
+import { formatBinaryBytes } from './host-storage-card'
 import type {
   BindingState,
   GuestPresence,
@@ -255,6 +256,22 @@ export function volumeGcWord(report: VolumeGcReport | null): Word {
     return { text: parts.join(' · '), tone, raw: outcome.raw }
   }
   return report.reason !== null ? { ...outcome, text: `${outcome.text} · ${report.reason}` } : outcome
+}
+
+/** Keep the gap visible before any measured subtotal. */
+export function leftVolumesWord(report: VolumeGcReport | null): Word | null {
+  const left = report?.leftVolumes ?? null
+  if (left === null) return null
+  if (left.kind === 'not_read') return { text: `옛 볼륨을 읽지 못함 · ${left.reason}`, tone: 'warn', raw: null }
+  const partial = left.kind === 'partial'
+  const parts = partial ? [`옛 볼륨 전체 수 모름 · Keeper ${left.recordsNotRead}개 기록을 읽지 못함`] : []
+  if (left.observed !== null) {
+    const { count, sizeBytes, sizeUnknown } = left.observed
+    parts.push(partial ? `확인한 옛 볼륨 ${count}개` : `여기서 쓰지 않는 옛 볼륨 ${count}개`)
+    if (count > sizeUnknown) parts.push(formatBinaryBytes(sizeBytes))
+    if (sizeUnknown > 0) parts.push(`크기 모름 ${sizeUnknown}개`)
+  }
+  return { text: parts.join(' · '), tone: partial ? 'warn' : 'muted', raw: null }
 }
 
 // ── MicroVM guests by state ───────────────────────────────────────────────

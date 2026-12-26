@@ -14,6 +14,7 @@ import {
   reachabilityWord,
   scopeWord,
   shimNeedsAction,
+  leftVolumesWord,
   volumeGcWord,
 } from './sandboxes-words'
 
@@ -211,5 +212,30 @@ describe('volumeGcWord', () => {
     expect(report({ observed_at: 1_700_000_000, outcome: 'skipped', reason: 'apple container not running' }).text)
       .toContain('apple container not running')
     expect(report(null).raw).toBeNull()
+  })
+
+  it('keeps an observed subtotal separate from a complete inventory', () => {
+    const left = (left_volumes: unknown) => {
+      const report = fleetOf({
+        volumeGcReportJson: JSON.stringify({ observed_at: 1, outcome: 'failed', reason: 'no image', left_volumes }),
+      }).volumeGc
+      return { state: report?.leftVolumes, tone: leftVolumesWord(report)?.tone }
+    }
+    const counted = (count: number, size_bytes: number, size_unknown = 0, records_not_read = 0) =>
+      left({ count, size_bytes, size_unknown, records_not_read })
+    const observed = { count: 3, sizeBytes: 1024 ** 3, sizeUnknown: 1 }
+    expect(counted(3, observed.sizeBytes, 1)).toEqual({ state: { kind: 'counted', observed }, tone: 'muted' })
+    expect(counted(2, 0, 2)).toEqual({
+      state: { kind: 'counted', observed: { count: 2, sizeBytes: 0, sizeUnknown: 2 } }, tone: 'muted',
+    })
+    expect(counted(0, 0, 0, 1)).toEqual({
+      state: { kind: 'partial', recordsNotRead: 1, observed: null }, tone: 'warn',
+    })
+    expect(counted(3, observed.sizeBytes, 1, 2)).toEqual({
+      state: { kind: 'partial', recordsNotRead: 2, observed }, tone: 'warn',
+    })
+    expect(counted(0, 0)).toEqual({ state: null, tone: undefined })
+    expect(left({ error: 'no answer' })).toEqual({ state: { kind: 'not_read', reason: 'no answer' }, tone: 'warn' })
+    expect(left(undefined)).toEqual({ state: null, tone: undefined })
   })
 })

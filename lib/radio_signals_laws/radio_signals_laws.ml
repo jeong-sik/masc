@@ -719,3 +719,25 @@ let watched holds s =
         | Stopped why -> if paused s why then Paused else Forgotten
         | Delivered -> Forgotten)
   else Forgotten
+
+type notice =
+| From_wire
+| From_listener
+
+(** val using_line : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1 **)
+
+let using_line there candidate other =
+  if there candidate then candidate else other
+
+(** val presenter_line :
+    ('a1 -> bool) -> notice -> 'a1 option -> 'a1 -> 'a1 -> 'a1 **)
+
+let presenter_line there what mic requests cue =
+  let shared =
+    match what with
+    | From_wire -> cue
+    | From_listener -> using_line there requests cue
+  in
+  (match mic with
+   | Some own -> using_line there own shared
+   | None -> shared)

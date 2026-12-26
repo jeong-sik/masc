@@ -20,6 +20,10 @@ type kept = {
 val cue : string
 (** The output that every presenter hears. *)
 
+val presenter_line : outputs:string list -> Laws.notice -> string option -> (string, string) result
+(** The first line for this notice and presenter. An empty list means
+    Patchbay has not reported the installed outputs yet. *)
+
 val kind_to_string : Laws.kind -> string
 val kind_of_string : string -> Laws.kind option
 

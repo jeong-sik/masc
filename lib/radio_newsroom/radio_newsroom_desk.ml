@@ -100,10 +100,7 @@ let sync t =
 (* -- Who is told. -- *)
 
 let mic t presenter =
-  let+ own = Text.port "mic" presenter in
-  match t.station.outputs () with
-  | [] -> own
-  | wired -> if List.mem own wired then own else Signal.cue
+  Signal.presenter_line ~outputs:(t.station.outputs ()) From_wire (Some presenter)
 
 (* The shared output would tell everybody, so an editor needs one of their own. *)
 let desk t (config : Config.t) =

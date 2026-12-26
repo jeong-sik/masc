@@ -12,3 +12,6 @@ Print Assumptions an_unconfirmed_signal_takes_its_receipt.
 Print Assumptions a_delivered_signal_is_final.
 Print Assumptions a_signal_has_one_record.
 Print Assumptions what_gave_up_is_not_asked_again.
+Print Assumptions the_microphone_comes_first.
+Print Assumptions news_never_uses_the_requests_fallback.
+Print Assumptions a_request_without_a_microphone.

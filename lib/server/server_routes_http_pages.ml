@@ -1206,7 +1206,6 @@ let handle_graphql state request reqd =
     Http.Response.method_not_allowed ~allow:[ `GET; `HEAD; `POST ] reqd
 
 module Graphql_transport_for_testing = struct
-  let inline_encode_max_bytes = graphql_inline_encode_max_bytes
   let is_small_graphql_json = is_small_graphql_json
 
   type compressed_cache = graphql_compressed_cache

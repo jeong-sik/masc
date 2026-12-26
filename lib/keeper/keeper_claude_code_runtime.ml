@@ -815,8 +815,6 @@ let answer_of_turn
 ;;
 
 module For_testing = struct
-  let claude_error_to_core_error_for_account ~account error =
-    claude_error_to_core_error ~account error
   let claude_error_to_core_error error = claude_error_to_core_error error
   let request_context_of_request_input = request_context_of_request_input
   let answer_of_turn = answer_of_turn
@@ -847,26 +845,6 @@ module For_testing = struct
 
   let unbounded_capacity_bytes = unbounded_model_input_capacity_bytes
 
-  let observe_resume_shrink_capacity ~input_source ~capacity_bytes ~turn_start
-        ~keeper_name ~runtime_id messages
-    =
-    let observed_capacity = ref Capacity.empty in
-    let* _ =
-      model_input_projection_for_capacity ~input_source
-        ~session_mode:(Runtime_claude_turn.Resume { session_id = "test-session" })
-        ~capacity_bytes
-        ~observed_capacity
-        ~turn_start
-        ~first_message:0
-        ~base_path:Keeper_registry.For_testing.unregistered_base_path
-        ~keeper_name
-        ~runtime_id
-        None
-        messages
-    in
-    let observation = !observed_capacity in
-    Ok (observation.next_capacity_bytes, observation.floor_capacity_bytes)
-  ;;
 end
 
 let recording_effect_attempt ~effect_cell =

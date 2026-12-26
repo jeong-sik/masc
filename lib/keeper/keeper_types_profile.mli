@@ -211,11 +211,6 @@ type declarative_materialization_defaults =
 val materialization_defaults_of_content :
   path:string -> string -> (keeper_profile_defaults, keeper_toml_load_error) result
 
-val load_declarative_materialization_defaults :
-  base_path:string ->
-  string ->
-  (declarative_materialization_defaults, keeper_toml_load_error) result
-
 type materialization_assessment =
   { provisional : declarative_materialization_defaults
   ; finish_repair :
@@ -234,7 +229,7 @@ val assess_declarative_materialization :
   toml_edits:(string * Keeper_toml_loader.toml_edit) list ->
   (materialization_assessment, keeper_toml_load_error) result
 
-(** Like {!load_declarative_materialization_defaults}, but a file the strict
+(** The materialization defaults of the declared Keeper. A file the strict
     load refuses is repaired before it is reported: the call's field edits
     are applied to the current bytes and the merged content is validated
     with the same strict reader. A merged file that validates proceeds with

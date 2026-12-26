@@ -232,10 +232,6 @@ module Ime = struct
     | Some [ k ] -> Some k
     | Some ([] | _ :: _ :: _) | None -> None
 
-  let latin_text name =
-    match latin_keys name with
-    | Some keys -> String.concat "" keys
-    | None -> name
 end
 
 (* ---- Bracketed paste decoder ---- *)

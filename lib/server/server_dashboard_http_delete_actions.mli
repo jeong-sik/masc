@@ -36,9 +36,6 @@ val handle_keeper_lifecycle_completion :
   (unit, string) result
 
 module For_testing : sig
-  val purge_agent_artifacts :
-    Workspace.config -> string list -> (unit, string) result
-
   val purge_keeper_artifacts :
     Workspace.config ->
     keeper_name:string ->

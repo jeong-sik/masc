@@ -194,18 +194,6 @@ type keeper_turn_row = {
   state : keeper_turn_state;
 }
 
-let turn_lane_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "chat" | "chat_operation" | "interactive" | "operator_chat" -> Some Lane_chat
-  | "proactive" | "keepalive" | "autonomous" -> Some Lane_proactive
-  | "schedule" | "scheduled" -> Some Lane_schedule
-  | "board" | "board_attention" -> Some Lane_board
-  | "task" -> Some Lane_task
-  | "verification" | "verifier" -> Some Lane_verification
-  | "maintenance" -> Some Lane_maintenance
-  | "internal" | "librarian" -> Some Lane_internal
-  | _ -> None
-
 let turn_preview_activity_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "preparing" -> Some Preview_preparing

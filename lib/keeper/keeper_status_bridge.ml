@@ -310,18 +310,6 @@ let effective_fault_of_entry ~entry ~latest_receipt runtime_blocker =
   | None -> streak_fault
 ;;
 
-let effective_fault_surface (config : Workspace_utils.config) (meta : keeper_meta)
-    ?registry_entry runtime_blocker =
-  let entry =
-    match registry_entry with
-    | Some entry -> entry
-    | None -> runtime_registry_entry config meta.name
-  in
-  if not (matches_trace ~trace_id:(trace_of meta) entry) then None
-  else effective_fault_of_entry ~entry
-      ~latest_receipt:(read_diagnosis config meta ~registry_entry:entry) runtime_blocker
-;;
-
 type runtime_reading =
   { registry_entry : Keeper_registry.registry_entry option
   ; blocker : runtime_blocker_observation option

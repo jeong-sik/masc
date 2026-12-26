@@ -220,9 +220,6 @@ let sidebar_hidden_below_sections_for ~rows ~inner_h ~start =
   in
   walk 0 [] rows
 
-let sidebar_hidden_below_sections ~inner_h ~start =
-  sidebar_hidden_below_sections_for ~rows:sidebar_visual_rows ~inner_h ~start
-
 let sidebar_viewport_start_for ~rows ~inner_h ~scroll ~cursor =
   let total = List.length rows in
   if inner_h <= 0 || total <= inner_h then 0

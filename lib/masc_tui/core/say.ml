@@ -45,9 +45,6 @@ module Common = struct
   let loading = make ~ko:"불러오는 중…" ~en:"Loading…"
   let empty = make ~ko:"없음" ~en:"Empty"
   let no_data = make ~ko:"데이터 없음" ~en:"No data"
-  let nothing_to_display =
-    make ~ko:"표시할 내용이 없습니다." ~en:"Nothing to display."
-  let select_item = make ~ko:"항목을 선택하세요." ~en:"Select an item."
   let retry = make ~ko:"다시 시도" ~en:"Retry"
   let reload = make ~ko:"다시 불러오기" ~en:"Reload"
   let apply = make ~ko:"적용" ~en:"Apply"

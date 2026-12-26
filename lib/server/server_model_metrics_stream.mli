@@ -83,13 +83,6 @@ val observe_cost_24h_usd_now :
     readers and returns [(observed_at, observation)] sampled when the shared
     scan starts. *)
 
-val read_cost_24h_usd :
-  base_path:string -> now:float -> float option
-(** Refresh or read the 24h provider total cost in USD for [base_path] using
-    the shared 1440-minute retained-row cursor. Returns [None] when the store
-    is unreadable or no model in the window reported cost (never fabricates
-    [0.0]). *)
-
 val is_invalidation : Masc.Sse.external_event -> bool
 (** Select the existing typed [Model_metrics] input. Workspace authority is
     admitted by {!Masc.Sse.subscribe_external} before the initial read. *)

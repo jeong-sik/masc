@@ -90,8 +90,6 @@ val sidebar_has_below_overflow_for :
 val sidebar_visible_data_rows_for :
   rows:sidebar_row list -> inner_h:int -> start:int -> int
 
-val sidebar_hidden_below_sections : inner_h:int -> start:int -> Nav.menu_section list
-
 val sidebar_hidden_below_sections_for :
   rows:sidebar_row list -> inner_h:int -> start:int -> Nav.menu_section list
 

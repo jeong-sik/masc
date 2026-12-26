@@ -24,9 +24,6 @@ type fact_ref =
       }
 
 val fact_ref_to_json : fact_ref -> Yojson.Safe.t
-val fact_ref_of_json : Yojson.Safe.t -> (fact_ref, string) result
-(** Strict source identity codec shared by ledger rows and retained Curator
-    batches. Unknown, missing and repeated fields are rejected. *)
 
 val compare_fact_ref : fact_ref -> fact_ref -> int
 (** Total order: Keeper, then store (ordinary before source-bound), then path,

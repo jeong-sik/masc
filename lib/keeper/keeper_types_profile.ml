@@ -478,10 +478,6 @@ let load_declarative_materialization_defaults_or_merged ~base_path ~name ~toml_e
     (assess_declarative_materialization ~base_path ~name ~toml_edits)
 ;;
 
-let load_declarative_materialization_defaults ~base_path name =
-  load_declarative_materialization_defaults_or_merged ~base_path ~name ~toml_edits:[]
-;;
-
 type keeper_toml_config_error = {
   keeper_name : string;
   keeper_path : string;

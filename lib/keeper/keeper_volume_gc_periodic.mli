@@ -20,10 +20,6 @@ type t =
   ; outcome : outcome
   }
 
-(** ["sandbox_volume_gc_report"]: the envelope field. [null] until the
-    server's first pass ends. *)
-val envelope_field : string
-
 (** One pass: [ready], then [resolve_claims_image], then [judge] with
     {!Keeper_volume_gc.Report_only}. The first step that fails ends the pass
     with its reason, and the steps after it do not run. An exception other

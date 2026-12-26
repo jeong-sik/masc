@@ -179,7 +179,6 @@ module Render_mode : sig
     | Numeric_delta_pill
 
   val equal_glyph_tier : glyph_tier -> glyph_tier -> bool
-  val equal_layout_mode : layout_mode -> layout_mode -> bool
 
   val select_glyph_tier : caps:Presenter.capabilities -> glyph_tier
 

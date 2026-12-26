@@ -27,9 +27,6 @@ let to_string = function
   | Purged -> "purged"
   | Admission_denied -> "admission_denied"
 
-let all_custom_events : t list =
-  [ Started; Reconciled; Restarted; Supervisor_cleaned; Purged; Admission_denied ]
-
 (** {1 Unified lifecycle event sum type (#8856 / #8605 family)}
 
     {!Keeper_event_publisher.publish_keeper_lifecycle} takes this type and

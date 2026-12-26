@@ -1303,9 +1303,6 @@ let handle_keeper_lifecycle_completion config operation = function
 ;;
 
 module For_testing = struct
-  let purge_agent_artifacts config agent_names =
-    purge_agent_filesystem_artifacts ~validate_alias:validate_agent_alias config agent_names
-    |> Result.map (fun _ -> ())
   let purge_keeper_artifacts = purge_keeper_artifacts
 end
 

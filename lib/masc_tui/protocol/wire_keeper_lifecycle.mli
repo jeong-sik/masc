@@ -10,9 +10,6 @@ type keeper_lifecycle_op =
   | Keeper_shutdown
   | Keeper_reset
 
-val equal_keeper_lifecycle_op :
-  keeper_lifecycle_op -> keeper_lifecycle_op -> bool
-
 val keeper_lifecycle_path : keeper:string -> keeper_lifecycle_op -> string
 
 val encode_keeper_lifecycle_body :

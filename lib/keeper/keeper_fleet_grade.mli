@@ -1,6 +1,5 @@
 (** How the fleet scan grades the fleet, as it reports it in [status].
 
-    The runtime-info reader reads the wire name back through {!of_wire_name}.
     The dashboard accepts exactly these three words. *)
 
 type t =
@@ -14,11 +13,5 @@ type t =
       (** No keeper can take a turn, or every target keeper waits on the
           operator. *)
 
-val all : t list
-(** Every value, once each. *)
-
 val wire_name : t -> string
 
-val of_wire_name : string -> t option
-(** The exact wire name only. [None] for any other word -- a newer server's
-    grade, or a spelling the dashboard would also refuse. *)

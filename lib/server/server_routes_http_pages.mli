@@ -156,10 +156,6 @@ val serve_favicon : Httpun.Request.t -> Http_reqd.t -> unit
     {!favicon_svg}). *)
 
 module Graphql_transport_for_testing : sig
-  val inline_encode_max_bytes : int
-  (** Payload byte budget below which GraphQL HTTP encoding stays inline on the
-      request fiber instead of hopping to the CPU domain pool. *)
-
   val is_small_graphql_json : ?budget:int -> Yojson.Basic.t -> bool
   (** O([budget]) upper-bound estimator deciding whether a JSON response can be
       serialized inline without blocking on large payloads. *)

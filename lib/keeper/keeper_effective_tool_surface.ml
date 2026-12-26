@@ -424,10 +424,6 @@ let approval_surface ~base_path ~keeper_name =
   Ok (lane_approval_surface ~declared_servers ~first:(client runtime first) ~project remaining)
 ;;
 
-let approval_posture ~base_path ~keeper_name =
-  approval_surface ~base_path ~keeper_name |> Result.map (fun surface -> surface.strongest_posture)
-;;
-
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
   match runtime.execution with
   | Runtime_execution.Codex_app_server _ -> Tools_delivered

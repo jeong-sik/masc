@@ -303,52 +303,6 @@ module Render_mode = struct
 
   let equal_glyph_tier a b = Int.equal (glyph_tier_rank a) (glyph_tier_rank b)
 
-  let gauge_glyphs_rank = function
-    | Eighth_block -> 0
-    | Half_block -> 1
-    | Ascii_gauge -> 2
-
-  let equal_gauge_glyphs a b =
-    Int.equal (gauge_glyphs_rank a) (gauge_glyphs_rank b)
-
-  let spark_glyphs_rank = function
-    | Spark_eighth_block -> 0
-    | Spark_ascii -> 1
-
-  let equal_spark_glyphs a b =
-    Int.equal (spark_glyphs_rank a) (spark_glyphs_rank b)
-
-  let equal_layout_mode a b =
-    match (a, b) with
-    | Full_area_chart x, Full_area_chart y ->
-        equal_glyph_tier x.glyphs y.glyphs
-        && Int.equal x.plot_cols y.plot_cols
-        && Int.equal x.plot_rows y.plot_rows
-        && Bool.equal x.show_y_axis y.show_y_axis
-        && Bool.equal x.show_x_ticks y.show_x_ticks
-        && Bool.equal x.show_inline_legend y.show_inline_legend
-    | Dual_mirror_chart x, Dual_mirror_chart y ->
-        equal_glyph_tier x.glyphs y.glyphs
-        && Int.equal x.plot_cols y.plot_cols
-        && Int.equal x.half_rows y.half_rows
-        && Bool.equal x.show_y_axis y.show_y_axis
-        && Bool.equal x.show_inline_legend y.show_inline_legend
-    | Half_block_gauge x, Half_block_gauge y ->
-        equal_gauge_glyphs x.glyphs y.glyphs
-        && Int.equal x.bar_cols y.bar_cols
-        && Bool.equal x.multiline_detail y.multiline_detail
-    | Inline_sparkline x, Inline_sparkline y ->
-        equal_spark_glyphs x.glyphs y.glyphs
-        && Int.equal x.spark_cols y.spark_cols
-    | Numeric_delta_pill, Numeric_delta_pill -> true
-    | ( Full_area_chart _
-      | Dual_mirror_chart _
-      | Half_block_gauge _
-      | Inline_sparkline _
-      | Numeric_delta_pill ),
-      _ ->
-        false
-
   let select_glyph_tier ~(caps : Presenter.capabilities) =
     if caps.braille_safe && caps.unicode_blocks then Braille_2x4
     else if caps.unicode_blocks then Block_vertical

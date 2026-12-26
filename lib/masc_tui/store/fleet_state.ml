@@ -199,28 +199,6 @@ let empty =
     keeper_dive_tab = Nav.Keeper_chat;
   }
 
-let equal_chat_display_origin a b =
-  match a, b with
-  | Display_origin_bare, Display_origin_bare
-  | Display_origin_inline, Display_origin_inline
-  | Display_origin_row, Display_origin_row ->
-      true
-  | Display_origin_bare, (Display_origin_inline | Display_origin_row)
-  | Display_origin_inline, (Display_origin_bare | Display_origin_row)
-  | Display_origin_row, (Display_origin_bare | Display_origin_inline) ->
-      false
-
-let equal_thinking_display a b =
-  match a, b with
-  | Thinking_folded, Thinking_folded
-  | Thinking_full, Thinking_full
-  | Thinking_hidden, Thinking_hidden ->
-      true
-  | Thinking_folded, (Thinking_full | Thinking_hidden)
-  | Thinking_full, (Thinking_folded | Thinking_hidden)
-  | Thinking_hidden, (Thinking_folded | Thinking_full) ->
-      false
-
 let equal_group_axis a b =
   match (a, b) with
   | Group_by_company, Group_by_company

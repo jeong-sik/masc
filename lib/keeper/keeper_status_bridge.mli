@@ -131,16 +131,6 @@ type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
-val effective_fault_surface :
-  Workspace_utils.config ->
-  keeper_meta ->
-  ?registry_entry:Keeper_registry.registry_entry option ->
-  runtime_blocker_surface option ->
-  runtime_blocker_surface option
-(** Promotes a [Running] Keeper's [turn_failure_streak] to the fault surface
-    when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
-    Shared by {!attention_of_reading} and the roster row projection. *)
-
 (** Compare a receipt with one registry observation. A known turn number
     beats recording time and a failure reported within a turn wins ties. *)
 val operator_actions :

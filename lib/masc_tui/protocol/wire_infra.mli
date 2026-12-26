@@ -322,9 +322,6 @@ val decode_sandboxes_fleet_read :
   Yojson.Safe.t ->
   (sandboxes_fleet_read, string) result
 
-val decode_sandboxes_read :
-  observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot option, string) result
-
 val decode_sandboxes_snapshot :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (sandboxes_snapshot, string) result
 

@@ -412,8 +412,6 @@ let project_auth_error err =
   in
   Yojson.Safe.to_string (`Assoc fields), diagnostic
 
-let auth_error_json err = fst (project_auth_error err)
-
 let auth_error_headers ~(status : Httpun.Status.t) ~cors =
   match status with
   | `Unauthorized -> ("www-authenticate", "Bearer") :: cors

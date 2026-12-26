@@ -1,7 +1,7 @@
 (** Pin the typed-error -> dashboard auth-error-code mapping.
 
     [Masc_error.dashboard_auth_error_code] writes the code in the HTTP 401/403
-    error body ([Server_auth.auth_error_json]). The dashboard's request layer
+    error body ([Server_auth.respond_auth_error]). The dashboard's request layer
     acts on these codes (dashboard/src/api/core.ts, [authErrorCode]) instead of
     matching the error message. This suite pins the code of each variant, so a
     rename fails a test rather than silently breaking the client. *)

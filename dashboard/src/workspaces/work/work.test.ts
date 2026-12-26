@@ -4017,7 +4017,7 @@ describe('workspaces/work', () => {
     }
     const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
     const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
-    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
+    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.trim() === '승인')
 
     await open()
     expect(heading()).toBe('tool-a')

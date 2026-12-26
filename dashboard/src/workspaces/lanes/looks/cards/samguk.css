@@ -1,0 +1,5 @@
+.lk-card,
+.lk-words {
+  border: 4px ridge var(--lk-accent);
+  border-radius: 0;
+}

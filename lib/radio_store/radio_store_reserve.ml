@@ -20,6 +20,8 @@ type take = {
   revision : int;
 }
 
+type stock = { takes : take list; unreadable : int }
+
 let matches (row : Tracks.kept) (copy : Copy.recording) =
   (* The catalog and the approved revision each check the source
      against the typed id on input. *)
@@ -56,9 +58,14 @@ let approved ~before ((script : Script.kept), (track : Tracks.kept)) =
 
 let candidates db ~channel ~before ?script () =
   let* cutoff = Instant.exact "reserve cutoff" before in
-  let* pairs = Script.aired_pairs db ~channel ~before ?script () in
-  let+ results = Masc_result_list.map (approved ~before:cutoff) pairs in
-  List.filter_map Fun.id results
+  let+ pairs = Script.aired_pairs db ~channel ~before ?script () in
+  let collect stock row =
+    match Result.bind row (approved ~before:cutoff) with
+    | Ok (Some take) -> { stock with takes = take :: stock.takes }
+    | Ok None -> stock
+    | Error _ -> { stock with unreadable = stock.unreadable + 1 } in
+  let stock = List.fold_left collect { takes = []; unreadable = 0 } pairs in
+  { stock with takes = List.rev stock.takes }
 
 let reviewed db ~channel ~before =
   let+ valid = candidates db ~channel ~before () in
@@ -67,11 +74,11 @@ let reviewed db ~channel ~before =
     let track = take.recording.track in
     if Hashtbl.mem seen track then false
     else (Hashtbl.add seen track (); true) in
-  List.filter first valid
+  { valid with takes = List.filter first valid.takes }
 
 let current db ~before take =
   let+ present = candidates db ~channel:take.channel ~before ~script:take.script () in
-  match present with
+  match present.takes with
   | [ same ] -> String.equal same.script take.script && Int.equal same.revision take.revision &&
     Float.equal same.heard take.heard && same.recording = take.recording &&
     Option.equal String.equal same.listen_for take.listen_for

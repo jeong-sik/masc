@@ -171,7 +171,9 @@ let aired_pairs db ~channel ~before ?script () =
     ([ Db.text channel; Db.text (state_to_string Queued); Db.text (decision_to_string Approve);
        Db.text (Piece.sort_to_string Voice); Db.text (Piece.sort_to_string Track);
        Db.text (Piece.status_to_string Finished); Db.text (Piece.status_to_string Finished); Db.real before ] @ selected)
-    pair
+    (* A rejected historical row must not discard every newer broadcast.
+       Keep SQLite failure on the outer result. *)
+    (fun row -> Ok (pair row))
 
 (* What is not given does not count. *)
 let given wanted =

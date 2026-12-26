@@ -1148,7 +1148,7 @@ let run_keeper_cycle
                      suffix's first runtime, so [lane=] takes the deferring
                      assignment from [deferred_runtime_lane] instead. Neither
                      is necessarily the concrete candidate
-                     [attempt_runtime_candidates] dispatched: a lane keyed by
+                     [Keeper_lane_walk.run] dispatched: a lane keyed by
                      one runtime id walks a different candidate first when
                      the head rests or a deferred suffix starts elsewhere.
                      [keeper_cycle_failed_runtime_attribution] takes
@@ -1212,11 +1212,11 @@ let run_keeper_cycle
                        last, its carried messages only (RFC-0521 §4.3). The
                        carried range line prints only an attempt's first
                        request, so a refusal mid-run is sized here. *)
-                    (Keeper_lane_walk.composed_request_to_string
+                    (Keeper_composed_request.to_string
                        (match turn_state.lane_terminal_error with
                         | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
                           terminal.last_composed_request
-                        | None -> Keeper_lane_walk.Not_composed))
+                        | None -> Keeper_composed_request.Not_composed))
                     latency_ms
                     (if Option.is_some provider_rest
                      then

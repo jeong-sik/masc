@@ -457,11 +457,8 @@ let check_no_client_starts id =
     | Ok _ -> failf "%s started without the credential of its account" id
     | Error refusal ->
       check bool "the turn goes on to the next account" true
-        (Keeper_turn_driver.For_testing.lane_should_retry
+        (Keeper_lane_walk.another_may_serve
            ~dispatch:Keeper_attempt_dispatch.Rejected_before_dispatch
-           ~is_last:false
-           ~allow_retry:true
-           ~allow_accept_no_progress_retry:false
            (Keeper_turn_account.account_refused refusal))
   in
   let ask account =

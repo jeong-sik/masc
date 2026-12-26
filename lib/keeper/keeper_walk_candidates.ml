@@ -38,7 +38,7 @@ let assigned_walk walk_owner assignment_id =
 (* Ordering only: a candidate that rests is still called when the lane has
    nothing else (RFC-0370 §3.3), and a rest is never remembered as a
    preference. The walk itself waits for a time the provider stated
-   ([Keeper_lane_walk.attempt_runtime_candidates], K1). *)
+   ([Keeper_lane_walk.run], K1). *)
 let rested_last ~now walk_owner walk =
   Keeper_walk_order.quota_ordered_runtime_ids
     ~now

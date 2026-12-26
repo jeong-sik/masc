@@ -4,7 +4,8 @@ module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
-module Keeper_turn_driver = Masc.Keeper_turn_driver
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
+module Keeper_composed_request = Masc.Keeper_composed_request
 
 (* A 429 that named no wait is a rest MASC chose: it orders the walk and
    takes no candidate out of it (RFC-provider-path-rest 6.1, K4). A wait the
@@ -19,7 +20,7 @@ let test_rate_limit_order_never_excludes_and_success_clears () =
     Alcotest.(check (list string)) "all observed candidates remain in declared order"
       ids (backpressure_order ids);
     let attempts = ref [] in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -349,7 +350,7 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
       let err = rate_limit_error_from_a_429
           ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
       let terminal = ref None and mark = ref None in
-      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      let result = Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:assignment_id ~runtime_id_of:Fun.id
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -432,7 +433,7 @@ let unexpected_candidate id = Alcotest.failf "unexpected candidate %s" id
 let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes ids =
   let attempts = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ?allow_retry
       ?retry_deferral
@@ -457,7 +458,7 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
       let deferred = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+          (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
           deferred
       in
       let checked runtime_id =
@@ -472,11 +473,11 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
       in
       let attempts = ref [] in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch _ ->
             attempts := (runtime_id, dispatch) :: !attempts)
           ~attempt_continuation:(fun ~dispatch _ ->
@@ -521,17 +522,17 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
       let deferred = ref [] and reported = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+          (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
           deferred in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
             reported := (runtime_id, dispatch, error) :: !reported)
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then composition else Keeper_lane_walk.Scope_probe_only)
+            if attempt = 0 then composition else Keeper_composed_request.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             during_attempt runtime_id;
             attempt_without_effect (Error refusal) None)
@@ -554,12 +555,12 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
          | _ -> Alcotest.fail "expected the stated wait")
       | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
   in
-  run Keeper_lane_walk.Scope_probe_only [] expect_wait;
-  run Keeper_lane_walk.Scope_probe_only [other] expect_wait;
-  run (Keeper_lane_walk.Composed { transmitted_bytes = 20 }) [] false;
-  run Keeper_lane_walk.Not_composed [] false;
-  run (Keeper_lane_walk.Composed { transmitted_bytes = 20 }) [other] false;
-  run Keeper_lane_walk.Not_composed [other] false
+  run Keeper_composed_request.Scope_probe_only [] expect_wait;
+  run Keeper_composed_request.Scope_probe_only [other] expect_wait;
+  run (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [] false;
+  run Keeper_composed_request.Not_composed [] false;
+  run (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [other] false;
+  run Keeper_composed_request.Not_composed [other] false
 ;;
 
 (* The second path became unavailable after selection. A check without
@@ -575,21 +576,21 @@ let test_wait_after_dispatch () =
       let on_input_restart () = incr restarted; true in
       let operation_id = Keeper_operation_id.of_string "kmsg-later-wait" |> Result.get_ok in
       let retry_deferral = collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint
+        (Keeper_walk_deferral.Resume_operation_checkpoint
            { operation_id; start = From_admitted_input { on_input_restart } })
         deferred
       in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then Keeper_lane_walk.Composed { transmitted_bytes = 20 }
+            if attempt = 0 then Keeper_composed_request.Composed { transmitted_bytes = 20 }
             else match probe with
-              | `Preflight -> Keeper_lane_walk.Not_composed
-              | `During_check | `Probe_429 -> Keeper_lane_walk.Scope_probe_only)
+              | `Preflight -> Keeper_composed_request.Not_composed
+              | `During_check | `Probe_429 -> Keeper_composed_request.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             if String.equal runtime_id sent then attempt_without_effect (Error failure) None
             else
@@ -615,7 +616,7 @@ let test_wait_after_dispatch () =
         Alcotest.(check string) "transmitting owner" sent origin_runtime_id;
         Alcotest.(check int) "first attempt" 0 origin_attempt;
         Alcotest.(check bool) "transmission kept" true
-          (last_composed_request = Keeper_lane_walk.Composed { transmitted_bytes = 20 });
+          (last_composed_request = Keeper_composed_request.Composed { transmitted_bytes = 20 });
         Alcotest.(check string) "later check stays visible" waiting runtime_id;
         (match probe with
          | `Preflight | `During_check ->
@@ -647,10 +648,10 @@ let test_connection_failure_then_check () =
       let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
       let deferred = ref [] in
       let retry_deferral =
-        collecting_deferral (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start }) deferred
+        collecting_deferral (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start }) deferred
       in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -666,16 +667,16 @@ let test_connection_failure_then_check () =
       result, List.map (fun lane -> lane.Keeper_walk_order.next_runtime_id) !deferred)
   in
   let restarts = ref 0 in
-  let initial = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
+  let initial = Keeper_walk_deferral.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
   let answer, resumed = exercise initial [dns; waiting] in
   Alcotest.(check bool) "DNS failure survives the check" true (answer = Error network);
   Alcotest.(check int) "input restart exactly once" 1 !restarts;
   Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
-  let answer, resumed = exercise Keeper_lane_walk.From_runtime_retry [dns; waiting] in
+  let answer, resumed = exercise Keeper_walk_deferral.From_runtime_retry [dns; waiting] in
   Alcotest.(check bool) "retry keeps DNS error" true (answer = Error network);
   Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
   List.iter (fun ids ->
-    let _, resumed = exercise Keeper_lane_walk.From_runtime_retry ids in
+    let _, resumed = exercise Keeper_walk_deferral.From_runtime_retry ids in
     Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)
     [[sent; dns]; [sent; dns; waiting]]
 ;;
@@ -689,7 +690,7 @@ let test_preflight_limit_keeps_runtime_retry () =
       let deferred = ref [] and attempted = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+          (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
           deferred
       in
       List.iter (fun id ->
@@ -699,11 +700,11 @@ let test_preflight_limit_keeps_runtime_retry () =
       let refusal = Agent_core.Error.Provider (Llm_provider.Error.RateLimit
         { provider = "acp"; retry_after = Some 60.; detail = "model group spent" }) in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Not_composed)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Not_composed)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             attempted := runtime_id :: !attempted;
             attempt_rejected_before_dispatch refusal)
@@ -744,17 +745,17 @@ let test_probe_wait_expires_while_reporting () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+        (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
         deferred in
     let refusal = Agent_core.Error.Api (Agent_core.Retry.RateLimited
       { retry_after = Some 0.001; message = "short wait" }) in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> Unix.sleepf 0.005)
-        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error refusal) None)
         [runtime_id] in
     Alcotest.(check bool) "keep the original response" true (result = Error refusal);
@@ -786,16 +787,16 @@ let test_client_refusal_after_dated_probe () =
       let retry_deferral = collecting_deferral continuation deferred in
       let before = Unix.gettimeofday () in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
           ~composed_request_of:(fun ~attempt ->
             let id = List.nth candidates attempt in
-            if String.equal id sent then Keeper_lane_walk.Composed { transmitted_bytes = 20 }
-            else if String.equal id primary then Keeper_lane_walk.Scope_probe_only
-            else Keeper_lane_walk.Not_composed)
+            if String.equal id sent then Keeper_composed_request.Composed { transmitted_bytes = 20 }
+            else if String.equal id primary then Keeper_composed_request.Scope_probe_only
+            else Keeper_composed_request.Not_composed)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             attempted := runtime_id :: !attempted;
             if String.equal runtime_id primary then attempt_without_effect (Error quota) None
@@ -823,14 +824,14 @@ let test_client_refusal_after_dated_probe () =
       | _ -> Alcotest.fail "the wait must not change the input's continuation policy")
   in
   let operation_id = Keeper_operation_id.of_string "kmsg-probe-client" |> Result.get_ok in
-  let resume = Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry } in
+  let resume = Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry } in
   exercise [primary; other] resume ~rescheduled:true;
   exercise [sent; primary; other] resume ~rescheduled:false;
   exercise [primary; sent; other] resume ~rescheduled:false;
   exercise ~failure:dns [primary; sent; other] resume ~rescheduled:true;
   exercise ~failure:dns [sent; primary; other] resume ~rescheduled:true;
   exercise [primary; other] resume_chat_operation ~rescheduled:false;
-  exercise [primary; other] Keeper_lane_walk.Restart_cycle ~rescheduled:false
+  exercise [primary; other] Keeper_walk_deferral.Restart_cycle ~rescheduled:false
 ;;
 
 let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
@@ -865,15 +866,15 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
       let deferred = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+          (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
           deferred
       in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             let err =
               if String.equal runtime_id primary then first_err
@@ -910,16 +911,16 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] and terminal = ref None in
     let retry_deferral =
       collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+        (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
         deferred
     in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           if String.equal runtime_id other
           then attempt_without_effect (Error payment_error) None
@@ -949,17 +950,17 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+        (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
         deferred
     in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~composed_request_of:(fun ~attempt ->
-          if attempt = 0 then Keeper_lane_walk.Scope_probe_only
-          else Keeper_lane_walk.Composed { transmitted_bytes = 20 })
+          if attempt = 0 then Keeper_composed_request.Scope_probe_only
+          else Keeper_composed_request.Composed { transmitted_bytes = 20 })
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           let err = if String.equal runtime_id primary then dated_429 else server_503 in
           attempt_without_effect (Error err) None)
@@ -978,14 +979,14 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] and restarts = ref 0 in
     let retry_deferral =
       collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint
+        (Keeper_walk_deferral.Resume_operation_checkpoint
            { operation_id
-           ; start = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+           ; start = Keeper_walk_deferral.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
            })
         deferred
     in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1005,11 +1006,11 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
+        (Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry })
         deferred
     in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1237,7 +1238,7 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
     let attempts, (_ : (unit, Agent_core.Error.t) result) =
       recorded_walk
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-        ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+        ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
         (function
           | "other.test_model" ->
             Error (retryable_network_error "other failed after a checkpoint")
@@ -1284,7 +1285,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       let attempt_errors = ref [] in
       let terminal_err = ref None in
       let result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
             attempt_errors := runtime_id :: !attempt_errors)
@@ -1337,7 +1338,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
          Alcotest.(check (option (float 0.))) "no failed response deadline"
            None failure_release_at;
          Alcotest.(check bool) "no request was composed" true
-           (last_composed_request = Keeper_lane_walk.Not_composed);
+           (last_composed_request = Keeper_composed_request.Not_composed);
          Alcotest.(check (list string)) "every waiting candidate is recorded in held"
            [ "shared_a.test_model"; "other.test_model" ]
            (List.map (fun (h : Keeper_runtime_walk_evidence.held) -> h.runtime_id) held)
@@ -1346,7 +1347,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       let oneshot_attempts = ref [] in
       let oneshot_errors = ref [] in
       let oneshot_result =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:Keeper_walk_owner.One_shot_walk
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
             oneshot_errors := runtime_id :: !oneshot_errors)
@@ -1486,8 +1487,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       recorded_walk
         ~retry_deferral:
           (collecting_deferral
-             (Keeper_lane_walk.Resume_operation_checkpoint
-                { operation_id = op_id; start = Keeper_lane_walk.From_runtime_retry })
+             (Keeper_walk_deferral.Resume_operation_checkpoint
+                { operation_id = op_id; start = Keeper_walk_deferral.From_runtime_retry })
              deferred_retry)
         unexpected_candidate
         [ "shared_a.test_model"; "shared_b.test_model" ]
@@ -1513,10 +1514,10 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       recorded_walk
         ~retry_deferral:
           (collecting_deferral
-             (Keeper_lane_walk.Resume_operation_checkpoint
+             (Keeper_walk_deferral.Resume_operation_checkpoint
                 { operation_id = op_id
                 ; start =
-                    Keeper_lane_walk.From_admitted_input
+                    Keeper_walk_deferral.From_admitted_input
                       { on_input_restart = (fun () -> incr restarts; true) }
                 })
              deferred_admitted)
@@ -1613,7 +1614,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
                 (Masc.Keeper_wake_flag.get wakeup);
               reload_runtime_config (config "shared_a"))))));
   (* (b) K4 preservation on single-candidate lane with undated budget
-     exhaustion: attempt_runtime_candidates does not silently exclude it;
+     exhaustion: the walk does not silently exclude it;
      the refusal stays visible and next_dispatch_after_failure waits until cap. *)
   with_runtime_config (config "other") (fun () ->
     reset_quota_lane_rests ();
@@ -1698,7 +1699,7 @@ let test_a_waiting_candidate_is_not_a_remaining_candidate () =
     let seen_by_the_head () =
       let observed = ref [] in
       let (_ : (unit, Agent_core.Error.t) result) =
-        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane"
           ~runtime_id_of:Fun.id

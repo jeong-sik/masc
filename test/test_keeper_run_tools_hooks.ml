@@ -782,45 +782,50 @@ let test_gate_history_drops_orphan_tool_result () =
 ;;
 
 (* ── completed_tool_calls: what the judge is handed ────────────────────
-   The judge bundle has two evidence axes and #26081 bounded only one, against
-   a measured "~41 KB remainder". On 2026-08-09 that remainder was 791,432 B of
-   an 860,589 B bundle - 623,999 B of it a single tool [result] - and the judge
-   slot refused the prompt with code 1261. The fix is not a smaller slice of the
-   old shape but a smaller shape: the judge is asked about a call that has not
-   run yet, so a previous tool's payload is not evidence it was ever asked to
-   weigh. These cases pin the payload out and keep the ceiling honest. *)
+   #26081 bounded one evidence axis of the judge bundle, against a measured
+   "~41 KB remainder". On 2026-08-09 that remainder was 791,432 B of an
+   860,589 B bundle - 623,999 B of it a single tool result - and the judge slot
+   refused the prompt with code 1261. So a call is listed whatever it gave back,
+   and what the calls gave back has a ceiling of its own. These cases keep both
+   ceilings honest. *)
 
-let huge_tool_result index =
-  (* Mirrors the live 623,999 B [result] that refused the prompt. *)
-  Tool_result.Completed
-    { retained_artifacts = []; content_blocks = None; Tool_result.data =
-        `Assoc
-          [ "index", `Int index
-          ; "body", `String (String.make 620_000 'y')
-          ]
-    ; metadata = None
-    ; tool_name = "network_read"
-    ; duration_ms = 1.0
-    }
+module Evidence = Masc.Keeper_gate_causal_context
+
+let turn_evidence () =
+  Evidence.create
+    ~origin:Keeper_approval_origin.unavailable
+    ~turn_id:(Some 1)
+    ~initial:(`Assoc [])
 ;;
+
+let record ?(input = `Assoc []) ?(disposition = Tool_result.Completed ()) context returned =
+  Evidence.record
+    context
+    (Evidence.completed_call ~operation:"network_read" ~input ~returned disposition)
+;;
+
+(* As long as the result that the judge's model refused. *)
+let huge_result = String.make 623_999 '#'
 
 let record_calls context count =
   List.iter
-    (fun index ->
-       Masc.Keeper_gate_causal_context.record_tool_result
-         context
-         ~operation:"network_read"
-         ~input:(`Assoc [ "index", `Int index ])
-         (huge_tool_result index))
+    (fun index -> record context ~input:(`Assoc [ "index", `Int index ]) huge_result)
     (List.init count Fun.id)
 ;;
 
-let completed_calls_of_snapshot (context : Masc.Keeper_gate_causal_context.t) =
+let completed_calls (evidence : Masc.Keeper_gate.causal_context) =
   let open Yojson.Safe.Util in
-  let snapshot = (Masc.Keeper_gate_causal_context.snapshot context).snapshot in
+  let snapshot = evidence.snapshot () in
   ( snapshot |> member "completed_tool_calls" |> to_list
   , snapshot |> member "completed_tool_calls_omitted" |> to_int )
 ;;
+
+let judged_calls context =
+  with_temp_base_path (fun base_path ->
+    completed_calls (Evidence.for_judge ~base_path ~keeper_name:"judged" context))
+;;
+
+let returned call = Yojson.Safe.Util.(call |> member "returned" |> to_string)
 
 let encoded_json_bytes items =
   List.fold_left
@@ -833,96 +838,119 @@ let test_completed_calls_share_the_history_budget () =
   check
     int
     "both evidence axes read one declared budget"
-    Masc.Keeper_gate_causal_context.evidence_budget_bytes
+    Evidence.evidence_budget_bytes
     Setup.gate_history_budget_bytes
 ;;
 
-let test_tool_payload_is_never_rendered () =
-  let context =
-    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
+let test_a_long_result_pushes_no_call_out () =
+  let context = turn_evidence () in
+  let count = 13 in
+  record_calls context count;
+  let kept, omitted = judged_calls context in
+  check int "every call is listed" count (List.length kept);
+  check int "none is dropped" 0 omitted;
+  let shown_and_left_out call =
+    let characters = String.to_seq (returned call) in
+    let shown = Seq.filter (Char.equal '#') characters |> Seq.length in
+    let left_out = Seq.filter (fun c -> c >= '0' && c <= '9') characters |> String.of_seq in
+    shown, int_of_string left_out
   in
-  record_calls context 13;
-  let kept, omitted = completed_calls_of_snapshot context in
-  (* 13 calls each holding a 620 KB payload: on the old shape this was 791,432 B
-     and no budget could keep every call. *)
-  check int "every call is retained" 13 (List.length kept);
-  check int "nothing had to be dropped" 0 omitted;
-  check
-    bool
-    "the whole turn renders in a few KB"
-    true
-    (encoded_json_bytes kept < 4096);
-  let open Yojson.Safe.Util in
+  let read = List.map shown_and_left_out kept in
   List.iter
-    (fun call ->
-       check
-         (list string)
-         "only identity, input and disposition reach the judge"
-         [ "operation"; "input"; "disposition" ]
-         (call |> to_assoc |> List.map fst))
-    kept
+    (fun (shown, left_out) ->
+       check int "each byte is shown or counted" (String.length huge_result) (shown + left_out))
+    read;
+  let shown = List.map fst read in
+  check bool "the results stay inside the declared budget" true
+    (List.fold_left ( + ) 0 shown <= Evidence.evidence_budget_bytes);
+  check bool "the newest is the one that is shown" true
+    (List.nth shown (count - 1) > 0 && List.hd shown = 0)
+;;
+
+let test_a_short_result_is_whole () =
+  let context = turn_evidence () in
+  record context "the page";
+  record context ~disposition:(Tool_result.Failed ()) "upstream refused";
+  let kept, _ = judged_calls context in
+  check (list string) "as the tools wrote them" [ "the page"; "upstream refused" ]
+    (List.map returned kept)
+;;
+
+(* A cut takes the end off a value and the shape off a JSON text, and what is left
+   would pass for ordinary words. *)
+let test_a_secret_is_masked_before_a_result_is_cut () =
+  let context = turn_evidence () in
+  let row =
+    `Assoc
+      [ "db_password", `String "hunter2 with a few more words"
+      ; "note", `String "login with sk-abcdefghijklmnopqrstuvwx"
+      ]
+  in
+  record context (Yojson.Safe.to_string (`List (List.init 2_000 (fun _ -> row))));
+  match judged_calls context with
+  | [ call ], 0 ->
+    let shown = returned call in
+    check bool "the result is cut" true
+      (String.length shown < Evidence.evidence_budget_bytes);
+    List.iter
+      (fun part ->
+         check bool "no part of a secret is shown" false
+           (String_util.contains_substring shown part))
+      [ "hunter2"; "few more words"; "sk-abc"; "uvwx" ]
+  | calls, omitted -> failf "expected one call, got %d and %d omitted" (List.length calls) omitted
+;;
+
+let test_a_cut_leaves_whole_characters () =
+  let context = turn_evidence () in
+  (* Three bytes a character behind one of a single byte: neither end of the cut
+     falls between two characters. *)
+  record context (String.concat "" ("-" :: List.init 20_000 (fun _ -> "\234\176\128")));
+  let kept, _ = judged_calls context in
+  check (list bool) "still UTF-8" [ true ]
+    (List.map (fun call -> String_util.is_valid_utf8 (returned call)) kept)
+;;
+
+(* The evidence is written out later than the call asks, if at all. *)
+let test_a_call_takes_the_calls_that_ended_before_it () =
+  let context = turn_evidence () in
+  record context "before";
+  with_temp_base_path (fun base_path ->
+    let evidence = Evidence.for_judge ~base_path ~keeper_name:"judged" context in
+    record context "after";
+    check (list string) "nothing that ended later" [ "before" ]
+      (List.map returned (fst (completed_calls evidence))))
 ;;
 
 let test_disposition_survives_for_every_call () =
-  (* [disposition] is the part the judgment turns on once the payload is gone. *)
-  let context =
-    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
-  in
-  Masc.Keeper_gate_causal_context.record_tool_result
-    context
-    ~operation:"network_read"
-    ~input:(`Assoc [ "index", `Int 0 ])
-    (huge_tool_result 0);
-  Masc.Keeper_gate_causal_context.record_tool_result
-    context
-    ~operation:"network_read"
-    ~input:(`Assoc [ "index", `Int 1 ])
-    (Tool_result.Failed
-       { Tool_result.effect_disposition = Tool_result.Effect_outcome_unknown
-       ; class_ = Tool_result.Dependency_unavailable
-       ; message = "upstream refused"
-       ; data_source = Tool_result.Explicit_data `Null
-       ; metadata = None
-       ; tool_name = "network_read"
-       ; duration_ms = 1.0
-       });
-  let kept, _ = completed_calls_of_snapshot context in
+  let context = turn_evidence () in
+  record context "";
+  record context ~disposition:(Tool_result.Failed ()) "";
+  record context ~disposition:(Tool_result.Deferred ()) "";
+  let kept, _ = judged_calls context in
   let open Yojson.Safe.Util in
   let dispositions = List.map (fun c -> c |> member "disposition" |> to_string) kept in
-  check int "both calls are present" 2 (List.length dispositions);
-  check
-    bool
-    "the failed call is distinguishable from the completed one"
-    true
-    (List.nth dispositions 0 <> List.nth dispositions 1)
+  check int "every way to end is told apart" 3
+    (List.length (List.sort_uniq String.compare dispositions))
 ;;
 
 let test_budget_still_bounds_a_large_input () =
-  (* The payload is gone but a tool [input] can itself be large, and an axis with
-     no declared ceiling is the one that grows until a provider refuses. *)
-  let context =
-    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
-  in
+  (* A tool [input] can itself be large, and an axis with no declared ceiling is
+     the one that grows until a provider refuses. *)
+  let context = turn_evidence () in
   let total = 40 in
   List.iter
     (fun index ->
-       Masc.Keeper_gate_causal_context.record_tool_result
+       record
          context
-         ~operation:"network_read"
-         ~input:
-           (`Assoc
-             [ "index", `Int index
-             ; "body", `String (String.make 4096 'x')
-             ])
-         (huge_tool_result index))
+         ~input:(`Assoc [ "index", `Int index; "body", `String (String.make 4096 'x') ])
+         "")
     (List.init total Fun.id);
-  let kept, omitted = completed_calls_of_snapshot context in
+  let kept, omitted = completed_calls (Evidence.snapshot context) in
   check
     bool
     "rendered calls stay inside the declared budget"
     true
-    (encoded_json_bytes kept
-     <= Masc.Keeper_gate_causal_context.evidence_budget_bytes);
+    (encoded_json_bytes kept <= Evidence.evidence_budget_bytes);
   check bool "older calls were dropped" true (omitted > 0);
   (* Nothing may vanish unreported: judge.md, slot effect tells the judge to read
      [completed_tool_calls_omitted] before treating the list as the whole turn. *)
@@ -938,25 +966,22 @@ let test_budget_still_bounds_a_large_input () =
      |> to_int)
 ;;
 
-(* Every gated call of a turn takes a snapshot of the calls before it. Writing
-   those calls out again each time would allocate at least their text. *)
+(* Every judged call of a turn writes out the calls before it. Measuring those
+   calls again each time would allocate at least their text. *)
 let test_a_later_snapshot_does_not_write_the_calls_again () =
-  let context =
-    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
-  in
+  let context = turn_evidence () in
   List.iter
     (fun index ->
-       Masc.Keeper_gate_causal_context.record_tool_result
+       record
          context
-         ~operation:"network_read"
          ~input:(`Assoc [ "index", `Int index; "body", `String (String.make 1000 'x') ])
-         (huge_tool_result index))
+         "")
     (List.init 40 Fun.id);
-  let first = (Masc.Keeper_gate_causal_context.snapshot context).snapshot in
+  let first = (Evidence.snapshot context).snapshot () in
   let before = Gc.allocated_bytes () in
-  let second = (Masc.Keeper_gate_causal_context.snapshot context).snapshot in
+  let second = (Evidence.snapshot context).snapshot () in
   let allocated = Gc.allocated_bytes () -. before in
-  let kept, omitted = completed_calls_of_snapshot context in
+  let kept, omitted = completed_calls (Evidence.snapshot context) in
   check int "every call fits" 0 omitted;
   check bool "the same calls make the same snapshot" true (Yojson.Safe.equal first second);
   check
@@ -964,16 +989,6 @@ let test_a_later_snapshot_does_not_write_the_calls_again () =
     "the later snapshot allocates less than the calls' text"
     true
     (allocated < float_of_int (encoded_json_bytes kept))
-;;
-
-let test_completed_calls_short_list_is_whole () =
-  let context =
-    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
-  in
-  record_calls context 3;
-  let kept, omitted = completed_calls_of_snapshot context in
-  check int "nothing is dropped" 0 omitted;
-  check int "every call is kept" 3 (List.length kept)
 ;;
 
 let test_concurrent_tool_observers_commit_as_transactions () =
@@ -2740,16 +2755,21 @@ let () =
             test_gate_history_drops_orphan_tool_result
         ] )
     ; ( "completed_tool_calls_evidence"
-      , [ test_case "tool payloads never reach the judge" `Quick
-            test_tool_payload_is_never_rendered
+      , [ test_case "a long result pushes no call out" `Quick
+            test_a_long_result_pushes_no_call_out
+        ; test_case "a short result is whole" `Quick test_a_short_result_is_whole
+        ; test_case "a secret is masked before a result is cut" `Quick
+            test_a_secret_is_masked_before_a_result_is_cut
+        ; test_case "a cut leaves whole characters" `Quick
+            test_a_cut_leaves_whole_characters
+        ; test_case "a call takes the calls that ended before it" `Quick
+            test_a_call_takes_the_calls_that_ended_before_it
         ; test_case "disposition survives for every call" `Quick
             test_disposition_survives_for_every_call
         ; test_case "both evidence axes share one budget" `Quick
             test_completed_calls_share_the_history_budget
         ; test_case "the budget still bounds a large input" `Quick
             test_budget_still_bounds_a_large_input
-        ; test_case "short call list is passed through whole" `Quick
-            test_completed_calls_short_list_is_whole
         ; test_case "a later snapshot does not write the calls again" `Quick
             test_a_later_snapshot_does_not_write_the_calls_again
         ] )

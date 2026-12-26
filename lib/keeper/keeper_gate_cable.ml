@@ -124,7 +124,7 @@ let evidence ~destination (request : Keeper_gate_types.request) =
       match request.causal_context with
       | None -> `Null
       | Some { Keeper_gate_types.snapshot; _ } ->
-        fst (Hitl_summary_request.drop_thinking_blocks ~keep_newest snapshot)
+        fst (Hitl_summary_request.drop_thinking_blocks ~keep_newest (snapshot ()))
     in
     let call =
       `Assoc

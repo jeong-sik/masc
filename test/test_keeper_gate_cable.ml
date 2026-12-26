@@ -142,7 +142,7 @@ let asked_by operation (call : Gate.request) =
       ~operation_id:(Keeper_operation_id.of_string operation |> get Fun.id)
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:operation ~absolute_turn:1)
   in
-  { call with causal_context = Some { Gate.turn_id = Some 1; origin; snapshot = `Null } }
+  { call with causal_context = Some { Gate.turn_id = Some 1; origin; snapshot = (fun () -> `Null) } }
 ;;
 
 let decide ?cycle_grant ?(keeper_always_allow = false) request =
@@ -583,7 +583,7 @@ let test_what_the_judge_is_shown () =
   with_gate (fun _config base_path ->
     Cable.write ~base_path (for_posts ());
     let token = "sk-abcdefghijklmnopqrstuvwx" in
-    let snapshot =
+    let snapshot () =
       `Assoc
         [ "user_message", `String "tell the others"
         ; "db_password", `String "plain snapshot fixture value"

@@ -293,8 +293,8 @@ audience = "api.atlassian.com"
     .Keeper_identity_tools.offered
 ;;
 
-(* [turn_context] is what the turn's gate context opens with. A bundle built
-   with it also has the clock and the HTTP pool a turn has. *)
+(* [turn_context] is the turn's evidence for a judge. A bundle built with it
+   also has the clock and the HTTP pool a turn has. *)
 let with_bundle_tools
       ?turn_context
       ?(agent_core = false)
@@ -393,12 +393,7 @@ let with_bundle_tools
            ~publication_recovery
            ~ctx_snapshot
            ?clock:(Option.bind turn_context (fun _ -> Eio_context.get_clock_opt ()))
-           ?gate_context:
-             (Option.map
-                (fun initial ->
-                   Keeper_gate_causal_context.create
-                     ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial)
-                turn_context)
+           ?gate_context:turn_context
            ~capability_surface
            ?identity_surface:
              (if with_identity_surface then Some
@@ -1331,7 +1326,10 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
   let current_work = "inspect the current task" in
   let secret = "synthetic-turn-secret" in
   let turn_context =
-    `Assoc [ "user_message", `String current_work; "password", `String secret ]
+    Keeper_gate_causal_context.create
+      ~origin:Keeper_approval_origin.unavailable
+      ~turn_id:(Some 1)
+      ~initial:(`Assoc [ "user_message", `String current_work; "password", `String secret ])
   in
   with_bundle_tools ~turn_context ~install_eio_context:true
     ~check_bundle:(fun _config bundle net sw ->
@@ -1386,8 +1384,53 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
             |> member "initial"
             |> member "user_message"
             |> to_string);
-        check bool "but no secret of the turn" false (contains ~needle:secret request)
+        check bool "but no secret of the turn" false (contains ~needle:secret request);
+        (* The first read ended before this one asked. *)
+        check int "it is told of the call before" 1
+          Yojson.Safe.Util.(
+            state |> member "turn_context" |> member "completed_tool_calls" |> to_list |> List.length);
+        check bool "and not of what that gave back" false
+          Yojson.Safe.(contains ~needle:body (to_string (Util.member "turn_context" state)))
       | requests -> failf "one read asked %d times" (List.length requests))
+    (fun _ _ _ _ _ _ -> ())
+;;
+
+(* The Skill reader and the listing answer the model without the handler of the
+   other tools. The judge of a later call reads their calls all the same. *)
+let test_the_judge_reads_the_calls_of_the_reader_and_the_listing () =
+  let turn_context =
+    Keeper_gate_causal_context.create
+      ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:`Null
+  in
+  with_bundle_tools ~turn_context ~install_eio_context:true
+    ~check_bundle:(fun config bundle _net _sw ->
+      let calls =
+        [ Keeper_instruction_skill.skill_tool_name
+        , `Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ]
+        ; Keeper_identity_tool_search.tool_name, `Assoc [ "names", `List [ `String "no_such_tool" ] ]
+        ]
+      in
+      let told =
+        List.map
+          (fun (name, input) ->
+             let named (tool : Agent_core.Tool.t) = String.equal tool.schema.name name in
+             match
+               List.find_opt named
+                 (bundle.Keeper_tools_agent_core.tools @ bundle.agent_core_tools)
+             with
+             | Some tool -> name, run_tool tool input
+             | None -> failf "the bundle offers no %s" name)
+          calls
+      in
+      let evidence =
+        Keeper_gate_causal_context.for_judge
+          ~base_path:config.Workspace.base_path ~keeper_name:"bundle-classifiable" turn_context
+      in
+      check (list (pair string string)) "each call and what the model was told" told
+        Yojson.Safe.Util.(
+          evidence.snapshot () |> member "completed_tool_calls" |> to_list
+          |> List.map (fun call ->
+               call |> member "operation" |> to_string, call |> member "returned" |> to_string)))
     (fun _ _ _ _ _ _ -> ())
 ;;
 
@@ -1559,6 +1602,8 @@ let () =
             test_the_bundle_reads_a_skill_outside_the_selection_by_name
         ; test_case "the bundle asks once whether a read Skill applies" `Quick
             test_the_bundle_asks_once_whether_a_read_skill_applies
+        ; test_case "the judge reads the calls of the reader and the listing" `Quick
+            test_the_judge_reads_the_calls_of_the_reader_and_the_listing
         ] )
     ; ( "the approval policy"
       , [ test_case "can classify every tool in it" `Quick

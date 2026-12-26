@@ -194,11 +194,11 @@ let invocation () =
     ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1;
                 execution_mode = Agent_core.Tool_contract.Serial }
 
-let execute ?post ?(invocation = invocation ()) ?(accepts_image_input = false) ?(inline_ceiling_bytes = Common.max_tool_result_wire_bytes)
+let execute ?post ?record_gate_result ?(invocation = invocation ()) ?(accepts_image_input = false) ?(inline_ceiling_bytes = Common.max_tool_result_wire_bytes)
     ~base_path tool_fixture arguments =
   let config = Masc.Workspace.default_config base_path in
   let tool =
-    Gate.agent_tool ?transports:(Option.map transports_of_post post) ~accepts_image_input ~config
+    Gate.agent_tool ?transports:(Option.map transports_of_post post) ?record_gate_result ~accepts_image_input ~config
       ~meta:(meta ()) ~inline_ceiling_bytes:(fun () -> inline_ceiling_bytes) tool_fixture
   in
   Agent_core.Base.Tool.execute ~invocation tool arguments
@@ -394,14 +394,14 @@ let stored_body ~base_path marker =
       | Ok None -> Alcotest.fail "the reference names no stored body"
       | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
 
-let allowed_call ?(before_call = fun ~base_path:_ -> ()) ~call_text ~call_is_error () =
+let allowed_call ?record_gate_result ?(before_call = fun ~base_path:_ -> ()) ~call_text ~call_is_error () =
   let base_path = temp_base () in
   allow_external ~base_path;
   project_token ~base_path;
   before_call ~base_path;
   let post, _sent = recording_transport ~call_text ~call_is_error () in
   ( base_path,
-    execute ~post ~base_path
+    execute ~post ?record_gate_result ~base_path
       (offered ~read_only:true "getJiraIssue")
       (`Assoc [ ("key", `String "PK-1") ]) )
 
@@ -627,6 +627,45 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
       (Tool_result.recorded_call_outcome row = Tool_result.Recorded_deferred);
     check Alcotest.bool "the hook consumed this invocation's decision" true
       (Option.is_none (Log.consume_disposition ~invocation:owner ())))
+
+(* The judge of a later call reads how this one ended and what the model was told
+   of it. A call that waits for an approval answers the model with [Ok]. *)
+let test_every_ending_reaches_the_evidence_of_the_turn () =
+  let module Evidence = Masc.Keeper_gate_causal_context in
+  let turn =
+    Evidence.create ~turn_id:(Some 1) ~origin:Keeper_approval_origin.unavailable ~initial:`Null
+  in
+  let record_gate_result = Evidence.record turn in
+  let input = `Assoc [ ("key", `String "PK-1") ] in
+  let base_path = temp_base () in
+  install_queue ~base_path;
+  let told = function
+    | Ok output -> output.Agent_core.Types.content
+    | Error error -> error.Agent_core.Types.message
+  in
+  let _, answered =
+    allowed_call ~record_gate_result ~call_text:"the issue" ~call_is_error:false () in
+  let _, refused =
+    allowed_call ~record_gate_result ~call_text:"no such issue" ~call_is_error:true () in
+  let waits =
+    execute ~post:(unreachable_transport ()) ~record_gate_result ~base_path
+      (offered "addCommentToJiraIssue") input
+  in
+  let calls =
+    let open Yojson.Safe.Util in
+    (Evidence.for_judge ~base_path ~keeper_name turn).snapshot ()
+    |> member "completed_tool_calls" |> to_list
+    |> List.map (fun call ->
+      check Alcotest.bool "as the model called it" true (member "input" call = input);
+      let text field = call |> member field |> to_string in
+      text "operation", text "disposition", text "returned")
+  in
+  check Alcotest.(list (triple string string string)) "each call and its ending"
+    [ "atlassian_getJiraIssue", "completed", told answered
+    ; "atlassian_getJiraIssue", "failed", told refused
+    ; "atlassian_addCommentToJiraIssue", "deferred", told waits
+    ]
+    calls
 
 (* A Gate that cannot record its decision runs nothing; that is a dependency
    being down, not a fault in the call. A workspace whose approval queue was
@@ -1735,6 +1774,8 @@ let () =
             test_a_call_that_was_never_sent_reaches_the_observers_as_pre_effect;
           Alcotest.test_case "a deferral reaches the observers as deferred" `Quick
             test_a_deferral_reaches_the_observers_as_deferred;
+          Alcotest.test_case "every ending reaches the evidence of the turn" `Quick
+            test_every_ending_reaches_the_evidence_of_the_turn;
           Alcotest.test_case "an unavailable Gate is a dependency failure" `Quick
             test_an_unavailable_gate_reaches_the_observers_as_a_dependency_failure;
         ] );

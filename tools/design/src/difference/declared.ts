@@ -1,0 +1,110 @@
+// What was changed in the names of the foundation and in the rules of the
+// styles, told as findings.
+import type { Rule } from '../eyes/rules.ts'
+import type { Named } from '../remember.ts'
+import { type Causes, type NameChange, PAGE, partKey, type RuleChange, STYLES } from './causes.ts'
+import type { Finding } from './finding.ts'
+import { between, listed, piece, pieces, plain, px } from './say.ts'
+
+const MOST = 60
+const cut = (value = '') => (value.length > MOST ? `${piece(value, 0, MOST)}…` : value)
+function short(was: string, is: string): string {
+  const [before, after] = was.length > MOST || is.length > MOST ? pieces(was, is) : [was, is]
+  return `${before} → ${after}`
+}
+
+interface Measure { readonly n: number; readonly unit: string }
+/** A number and its unit, as `remember.ts` keeps it. */
+function measured(value: string | undefined): Measure | undefined {
+  const [, n, unit = ''] = /^(-?[\d.]+)([a-z%]*)$/.exec(value ?? '') ?? []
+  return n === undefined ? undefined : { n: Number(n), unit }
+}
+const rounded = ({ n, unit }: Measure) => (unit === 'px' ? px(n) : String(Math.round(n * 1000) / 1000))
+
+/** What a name comes to, and came to. */
+function valued({ was, is }: NameChange): string {
+  if (!is) return ''
+  const before = measured(was?.is), after = measured(is.is)
+  if (was?.is === is.is) return `${after ? `${rounded(after)}${after.unit}` : plain(is.is)} as before`
+  if (before && after && before.unit === after.unit) return `${rounded(before)} → ${rounded(after)}${after.unit}`
+  return was ? short(plain(was.is), plain(is.is)) : plain(is.is)
+}
+
+/** Its line says no more than what it comes to, but for the quotes around the name of a font. */
+const valueOnly = ({ text, is }: Named) => text.replace(/["']/g, '') === is
+
+/** What was done to its line, where that says more than the values do. */
+function lined({ was, is }: NameChange): string | undefined {
+  if (!was) return 'is new'
+  if (!is) return `is gone, was ${plain(was.is)}`
+  return was.text === is.text || (valueOnly(was) && valueOnly(is)) ? undefined : short(was.text, is.text)
+}
+
+/** More names than these that only followed are told in one line. */
+const FEW = 2
+/** As many of them are listed. */
+const LISTED = 5
+const few = (all: readonly string[], more: string): string => (all.length > LISTED + 1 ? `${all.slice(0, LISTED).join(', ')} and ${all.length - LISTED} more${more}` : listed(all))
+
+/** `told` are the names that were written anew or came to something else in one of the frames. */
+export function names({ names: all }: Causes, told: ReadonlySet<string>): Finding[] {
+  const found: Finding[] = [], made: NameChange[] = []
+  for (const change of all) {
+    const { name, was, is, needs } = change, written = was?.text !== is?.text
+    if (!told.has(name) || (!written && was?.is === is?.is)) continue
+    if (!written && measured(was?.is) && measured(is?.is)) { made.push(change); continue }
+    const always = lined(change)
+    found.push({ key: name, kind: written ? 'name' : 'made', who: name, root: written || !needs.length, hangs: needs, what: { text: valued(change), ...(always ? { always } : {}) } })
+  }
+  if (made.length <= FEW) return [...found, ...made.map((m): Finding => ({ key: m.name, kind: 'made', who: m.name, hangs: m.needs, what: { text: valued(m) } }))]
+
+  // Names that are made of others grow with them, most of them by as much.
+  const grown = made.map(({ was, is }) => { const before = measured(was?.is)?.n; return before ? Math.round(((measured(is?.is)?.n ?? 0) / before - 1) * 100) : 0 })
+  const much = between(grown, '%'), text = grown.every(g => g > 0) ? `${much} larger` : grown.every(g => g < 0) ? `${much} smaller` : `other by ${much}`
+  // The first one speaks for all of them.
+  return [...found, ...made.map(({ name, needs }, i): Finding => (i ? { key: name, kind: 'made', untold: true, hangs: needs, what: { text: '' } }
+    : { key: name, kind: 'made', who: `${few(made.map(m => m.name), ' names')}, made of it,`, hangs: made.flatMap(m => m.needs), what: { text } }))]
+}
+
+const IDLE = 'nothing told here hangs on it'
+/** Why nobody sees anything of a rule. */
+function unseen({ on, idle }: Rule, shown: boolean): string {
+  if (!on) return 'it does not hold'
+  if (idle === 'now') return 'it waits for another state, such as hover'
+  if (idle === 'ever') return 'it matches nothing'
+  return shown ? '' : IDLE
+}
+
+function declared({ kind, sets, selected }: RuleChange): string {
+  const said = ({ property, was, is }: RuleChange['sets'][number]) => `${property} ${cut(is ?? was)}`
+  const fresh = sets.filter(s => s.was === undefined).map(said), gone = sets.filter(s => s.is === undefined).map(said)
+  if (kind !== 'changed') return [...fresh, ...gone].join('; ')
+  const other = sets.flatMap(({ property, was, is }) => (was === undefined || is === undefined ? [] : [`${property} ${short(was, is)}`]))
+  return [
+    ...(selected === undefined ? [] : [`its selector was ${selected}`]), ...other,
+    ...(fresh.length ? [`with ${listed(fresh)}`] : []), ...(gone.length ? [`without ${listed(gone)}`] : []),
+  ].join('; ')
+}
+
+const BEGINS: Readonly<Record<RuleChange['kind'], string>> = { changed: 'the rule', moved: 'the rule', new: 'a new rule', gone: 'gone is the rule' }
+
+/** `typed` when the sheet was typed anew, and its parts may have come with it. Then no rule is told on its own. */
+export function rules({ rules: all, shown }: Causes, typed: boolean): Finding[] {
+  const named = ({ when, selector }: Rule) => `${when ? `${when} ` : ''}${selector}`
+  const told = (of: string, who: string, always: string, text: string): Finding => {
+    const sheet = of === 'sheet'
+    return {
+      key: sheet ? (typed ? PAGE : STYLES) : partKey(of), kind: 'rule', root: true, untold: typed, hangs: typed ? [PAGE] : [],
+      who: `${who}${sheet ? '' : ` of ${of}`}:`, what: { always, text },
+    }
+  }
+  const written = all.filter(c => c.kind !== 'moved'), moved = Map.groupBy(all.filter(c => c.kind === 'moved'), c => c.rule.of)
+  return [
+    ...written.map(c => told(c.rule.of, `${BEGINS[c.kind]} ${named(c.rule)}`, declared(c), unseen(c.rule, shown.has(c.rule)))),
+    // Whoever writes the styles anew can put many of them elsewhere.
+    ...[...moved].map(([of, some]) => {
+      const one = some.length === 1, names = few(some.map(c => named(c.rule)), '')
+      return told(of, `the rule${one ? '' : 's'} ${names}`, `stand${one ? 's' : ''} before or after others now`, some.some(c => shown.has(c.rule)) ? '' : IDLE)
+    }),
+  ]
+}

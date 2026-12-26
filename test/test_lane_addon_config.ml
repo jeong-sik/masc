@@ -535,8 +535,7 @@ let a_manifest_stands_for_its_carried_package () =
     ; "addons/dos-machine/lane.toml", None
     ; "addons/msx-machine/lane.host.toml", Some "msx-machine-host"
     ; "addons/msx-machine/lane.toml", None
-    ; "addons/dos-world/lane.toml", None
-    ; "addons/design-studio/lane.toml", None ]
+    ; "addons/dos-world/lane.toml", None ]
 
 let tool_hooks_are_selected_and_revisioned () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in
@@ -751,7 +750,7 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Candle_appraiser | Lane_addon_carried.Webhook | Lane_addon_carried.Camera
                | Lane_addon_carried.Operator_quiz | Lane_addon_carried.Signal_triggers
                | Lane_addon_carried.Trpg_table | Lane_addon_carried.Vst_phrase
-               | Lane_addon_carried.Music_studio ->
+               | Lane_addon_carried.Music_studio | Lane_addon_carried.Design_studio ->
                    check string (name ^ " declares its own id") name package.id);
               (* Every install puts masc-addon-worker beside masc, so only the
                  packages it runs are written without --host-packages. *)

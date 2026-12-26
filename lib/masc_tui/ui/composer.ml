@@ -312,512 +312,374 @@ let render_voice_waveform ?clip grid ~x ~y ~width ~(theme : Theme.t) ~bg levels 
     done;
     width
 
+(* What completes the draft, then what it does. The chosen row has a rail and
+   the selection's background. *)
+let draw_popup_row grid ~(inner : Rect.t) ~(theme : Theme.t) ~y ~chosen item =
+  let bg = Color.of_rgb (if chosen then theme.selection_bg else theme.surface_2) in
+  let label_style =
+    if chosen then Typography.primary ~bg theme else Typography.structure ~bg theme
+  in
+  let clip = Rect.make ~x:inner.x ~y ~w:inner.w ~h:1 in
+  Cell_grid.fill_rect ~clip:inner grid ~rect:clip ~style:label_style ();
+  if chosen then
+    Cell_grid.put_glyph ~clip grid ~x:inner.x ~y
+      ~style:(Typography.accent ~bg ~bold:true theme)
+      Glyph.Left_rail;
+  let room x = Int.max 0 (Rect.right inner - x - 1) in
+  let put x ~max_width style text =
+    x
+    + Cell_grid.put_text ~clip grid ~x ~y ~style
+        (Grapheme.truncate_to_width ~max_width text)
+  in
+  let trigger_x = inner.x + 2 in
+  let label_x =
+    put trigger_x
+      ~max_width:(Int.min (room trigger_x) (Int.max 8 (inner.w / 2)))
+      (if chosen then Typography.anchor ~bg theme
+       else Typography.accent ~bg ~bold:true theme)
+      item.trigger
+    + 2
+  in
+  if room label_x > 0 then begin
+    let detail_x = put label_x ~max_width:(room label_x) label_style item.label in
+    match item.detail with
+    | Some detail when room detail_x > 4 ->
+        ignore
+          (put detail_x ~max_width:(room detail_x) (Typography.whisper ~bg theme)
+             (Typography.sep_dot ^ detail))
+    | Some _ | None -> ()
+  end
+
 let draw_popup grid ~(anchor : Rect.t) ~(theme : Theme.t) ~lang (popup : popup) =
+  let draw_items ~title ~items ~selected =
+    let items = Array.of_list items in
+    let count = Array.length items in
+    let rows = Int.min 8 (Int.min count (anchor.y - 2)) in
+    if rows <= 0 || anchor.w < 12 then None
+    else begin
+      let selected =
+        Option.map (Masc_tui_core.Text_util.clamp_index count) selected
+      in
+      let h = rows + 2 in
+      let rect =
+        Rect.make ~x:anchor.x ~y:(anchor.y - h)
+          ~w:(Int.min anchor.w (Int.max 44 (anchor.w * 3 / 4)))
+          ~h
+      in
+      let position index : Card.badge =
+        {
+          glyph = None;
+          text = Printf.sprintf "%d/%d" (index + 1) count;
+          tone = Some Theme.Status_active;
+        }
+      in
+      let inner =
+        Card.draw grid ~rect ~theme
+          {
+            (Card.default_spec ~title:(Say.resolve lang title)) with
+            badge = Option.map position selected;
+            footer_hint =
+              Some
+                (Say.resolve lang
+                   (Say.make ~ko:"↑↓ 선택 · Tab 완성 · Enter 실행 · Esc 닫기"
+                      ~en:"↑↓ Select · Tab Complete · Enter Run · Esc Close"));
+            focused = true;
+            elevated = true;
+          }
+      in
+      let first =
+        match selected with
+        | Some index -> Int.max 0 (index - rows + 1)
+        | None -> 0
+      in
+      for row = 0 to rows - 1 do
+        let index = first + row in
+        draw_popup_row grid ~inner ~theme ~y:(inner.y + row)
+          ~chosen:(Option.equal Int.equal (Some index) selected)
+          items.(index)
+      done;
+      Some rect
+    end
+  in
   match popup with
   | Popup_none -> None
-  | Popup_slash { query; items; selected }
+  | Popup_slash { query; items; selected } ->
+      draw_items ~items ~selected
+        ~title:
+          (Say.make
+             ~ko:(Printf.sprintf "슬래시 명령 /%s" query)
+             ~en:(Printf.sprintf "Slash Commands /%s" query))
   | Popup_mention { query; items; selected } ->
-      let count = List.length items in
-      if count = 0 || anchor.y < 3 || anchor.w < 12 then None
-      else
-        let max_rows = Int.min 8 (Int.min count (anchor.y - 2)) in
-        if max_rows <= 0 then None
-        else
-          let selected = Option.map (fun i -> Int.max 0 (Int.min (count - 1) i)) selected in
-          let pop_h = max_rows + 2 in
-          let pop_w = Int.min anchor.w (Int.max 44 (anchor.w * 3 / 4)) in
-          let pop_rect =
-            Rect.make ~x:anchor.x ~y:(anchor.y - pop_h) ~w:pop_w ~h:pop_h
-          in
-          let title =
-            match popup with
-            | Popup_slash _ ->
-                Say.resolve lang
-                  (Say.make
-                     ~ko:(Printf.sprintf "슬래시 명령 /%s" query)
-                     ~en:(Printf.sprintf "Slash Commands /%s" query))
-            | Popup_mention _ ->
-                Say.resolve lang
-                  (Say.make
-                     ~ko:(Printf.sprintf "엔티티 멘션 @%s" query)
-                     ~en:(Printf.sprintf "Mention @%s" query))
-            | Popup_none -> ""
-          in
-          let counter_badge =
-            Option.map
-              (fun index : Card.badge ->
-                { glyph = None; text = Printf.sprintf "%d/%d" (index + 1) count;
-                  tone = Some Theme.Status_active })
-              selected
-          in
-          let footer_hint =
-            Say.resolve lang
-              (Say.make ~ko:"↑↓ 선택 · Tab 완성 · Enter 실행 · Esc 닫기"
-                 ~en:"↑↓ Select · Tab Complete · Enter Run · Esc Close")
-          in
-          let inner =
-            Card.draw grid ~rect:pop_rect ~theme
-              {
-                (Card.default_spec ~title) with
-                badge = counter_badge;
-                footer_hint = Some footer_hint;
-                focused = true;
-                elevated = true;
-              }
-          in
-          let items_arr = Array.of_list items in
-          let start =
-            match selected with
-            | Some index when index >= max_rows -> Int.min (count - max_rows) (index - max_rows + 1)
-            | Some _ | None -> 0
-          in
-          for i = 0 to max_rows - 1 do
-            let idx = start + i in
-            if idx < count then begin
-              let item = items_arr.(idx) in
-              let py = inner.y + i in
-              let is_sel = Option.equal Int.equal (Some idx) selected in
-              let bg =
-                Color.of_rgb (if is_sel then theme.selection_bg else theme.surface_2)
-              in
-              let trig_style =
-                if is_sel then Typography.anchor ~bg theme
-                else Typography.accent ~bg ~bold:true theme
-              in
-              let lbl_style =
-                if is_sel then Typography.primary ~bg theme
-                else Typography.structure ~bg theme
-              in
-              let detail_style = Typography.whisper ~bg theme in
-              let row_r = Rect.make ~x:inner.x ~y:py ~w:inner.w ~h:1 in
-              Cell_grid.fill_rect ~clip:inner grid ~rect:row_r ~style:lbl_style ();
-              if is_sel then
-                Cell_grid.put_glyph ~clip:row_r grid ~x:inner.x ~y:py
-                  ~style:(Typography.accent ~bg ~bold:true theme)
-                  Glyph.Left_rail;
-              let start_x = inner.x + 2 in
-              let avail_row_w = Int.max 0 (Rect.right inner - start_x - 1) in
-              let max_trig_w =
-                Int.min avail_row_w (Int.max 8 (inner.w / 2))
-              in
-              let fitted_trigger =
-                Grapheme.truncate_to_width ~max_width:max_trig_w item.trigger
-              in
-              let adv =
-                Cell_grid.put_text ~clip:row_r grid ~x:start_x ~y:py
-                  ~style:trig_style fitted_trigger
-              in
-              let rest_x = start_x + adv + 2 in
-              let rest_w = Int.max 0 (Rect.right inner - rest_x - 1) in
-              if rest_w > 0 then begin
-                let lbl_adv =
-                  Cell_grid.put_text ~clip:row_r grid ~x:rest_x ~y:py
-                    ~style:lbl_style
-                    (Grapheme.truncate_to_width ~max_width:rest_w item.label)
-                in
-                match item.detail with
-                | Some d ->
-                    let dx = rest_x + lbl_adv in
-                    let dw = Int.max 0 (Rect.right inner - dx - 1) in
-                    if dw > 4 then
-                      let sep_d = Typography.sep_dot ^ d in
-                      ignore
-                        (Cell_grid.put_text ~clip:row_r grid ~x:dx ~y:py
-                           ~style:detail_style
-                           (Grapheme.truncate_to_width ~max_width:dw sep_d))
-                | None -> ()
-              end
-            end
-          done;
-          Some pop_rect
+      draw_items ~items ~selected
+        ~title:
+          (Say.make
+             ~ko:(Printf.sprintf "엔티티 멘션 @%s" query)
+             ~en:(Printf.sprintf "Mention @%s" query))
+
+(* One composer on the screen and the inks all its parts share. *)
+type canvas = {
+  grid : Cell_grid.t;
+  rect : Rect.t;
+  theme : Theme.t;
+  lang : Say.lang;
+  writing : bool;  (** the composer and the terminal both have the focus *)
+  bg : Color.t;
+  caret : Style.t;
+  target : Style.t;
+  input : Style.t;
+  hint : Style.t;
+}
+
+let canvas grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ~terminal_focused
+    ~focused =
+  let writing = focused && terminal_focused in
+  let bg = Color.of_rgb (if writing then theme.surface_2 else theme.surface_1) in
+  let accent = Typography.accent ~bg ~bold:true theme in
+  let away = Typography.structure ~bg theme in
+  {
+    grid;
+    rect;
+    theme;
+    lang;
+    writing;
+    bg;
+    caret = (if terminal_focused then accent else away);
+    target =
+      (if writing then accent
+       else if terminal_focused then Typography.primary ~bg ~bold:true theme
+       else away);
+    input =
+      (if writing then Style.make ~fg:(Color.of_rgb theme.text_bright) ~bg ()
+       else Typography.primary ~bg theme);
+    hint = Typography.whisper ~bg theme;
+  }
+
+let text_x c = c.rect.x + 2
+let row c y = Rect.make ~x:c.rect.x ~y ~w:c.rect.w ~h:1
+
+let cursor_at c ~x ~y =
+  if c.writing then
+    {
+      Presenter.x = Int.min (Rect.right c.rect - 1) x;
+      y;
+      visible = true;
+      shape = Presenter.Bar;
+    }
+  else Presenter.hidden_cursor
+
+(* The caret and the Keeper's name open the first row. Answers the column
+   after them. *)
+let draw_target c target_keeper =
+  let y = c.rect.y in
+  let put x style text = x + Cell_grid.put_text ~clip:(row c y) c.grid ~x ~y ~style text in
+  let max_width =
+    if c.rect.w >= 24 then Int.max 8 (Int.min 28 (c.rect.w / 3))
+    else Int.max 4 (c.rect.w / 2)
+  in
+  let name = Grapheme.truncate_to_width ~max_width ("@" ^ target_keeper) in
+  let after_caret =
+    put (text_x c) c.caret (Glyph.to_utf8 Glyph.Prompt_caret ^ " ")
+  in
+  put after_caret c.target (name ^ " ")
+
+(* Send and editing shortcuts are shown in the footer. *)
+let badges c ~show_pending_tx (st : state) =
+  let bold = Typography.status ~bg:c.bg ~bold:true c.theme in
+  let pending =
+    if show_pending_tx then
+      Option.map
+        (fun (glyph, tone, label) ->
+          (Glyph.to_utf8 glyph ^ " " ^ Say.resolve c.lang label, bold tone))
+        (pending_tx_badge st.pending_tx)
+    else None
+  in
+  let drafts =
+    if st.draft_count_other_keepers > 0 then
+      Some
+        ( Say.resolve c.lang
+            (Say.make
+               ~ko:(Printf.sprintf "초안 %d" st.draft_count_other_keepers)
+               ~en:(Printf.sprintf "drafts %d" st.draft_count_other_keepers)),
+          bold Theme.Status_attention )
+    else None
+  in
+  Option.to_list pending @ Option.to_list drafts
+
+(* At the right end of the first row, when they fit beside what ends at
+   [after]. Answers the columns the draft cannot use. *)
+let draw_badges c ~after badges =
+  let y = c.rect.y in
+  let gap = 2 in
+  let margin = if c.rect.w >= 32 then 1 else 0 in
+  let width =
+    List.fold_left
+      (fun width (text, _) -> width + Grapheme.display_width text + gap)
+      0 badges
+  in
+  let left = Rect.right c.rect - margin - width + gap in
+  if width = 0 || left <= after + 4 then 0
+  else begin
+    ignore
+      (List.fold_left
+         (fun x (text, style) ->
+           x + Cell_grid.put_text ~clip:(row c y) c.grid ~x ~y ~style text + gap)
+         left badges);
+    width + margin
+  end
+
+(* On the last row, or after [after] when there is only one. Answers the rows
+   the draft cannot use. *)
+let draw_voice c ~after voice =
+  let own_row = c.rect.h >= 2 in
+  let x = if own_row then text_x c else after in
+  let y = if own_row then c.rect.y + c.rect.h - 1 else c.rect.y in
+  let clip = Rect.make ~x ~y ~w:(Int.max 0 (Rect.right c.rect - x)) ~h:1 in
+  let say style text =
+    Cell_grid.put_text ~clip c.grid ~x ~y ~style (Say.resolve c.lang text)
+  in
+  match voice with
+  | Voice_off -> 0
+  | Voice_recording { levels; elapsed_s } ->
+      let dot = Glyph.to_utf8 Glyph.Live_working in
+      let label_width =
+        say
+          (Typography.status ~bg:c.bg ~bold:true c.theme Theme.Status_critical)
+          (Say.make
+             ~ko:(Printf.sprintf "%s 음성 녹음 %.1fs " dot elapsed_s)
+             ~en:(Printf.sprintf "%s REC %.1fs " dot elapsed_s))
+      in
+      ignore
+        (render_voice_waveform ~clip c.grid ~x:(x + label_width) ~y
+           ~width:(Int.max 0 (Int.min 28 (clip.w - label_width - 1)))
+           ~theme:c.theme ~bg:c.bg levels);
+      Bool.to_int own_row
+  | Voice_transcribing ->
+      let turning = Glyph.to_utf8 Glyph.Transport_reconnecting in
+      ignore
+        (say
+           (Typography.status ~bg:c.bg ~italic:true c.theme Theme.Status_active)
+           (Say.make ~ko:(turning ^ " 음성 인식 중…") ~en:(turning ^ " Transcribing…")));
+      Bool.to_int own_row
+
+(* The draft beside the Keeper's name, on a composer of one row. *)
+let draw_one_line c ~x ~reserved ~cursor (st : state) =
+  let y = c.rect.y in
+  let max_width = Int.max 0 (Rect.right c.rect - x - reserved) in
+  let put style text =
+    ignore (Cell_grid.put_text ~clip:(row c y) c.grid ~x ~y ~style text)
+  in
+  let cursor_column =
+    if String.equal st.draft "" then begin
+      put c.hint
+        (Grapheme.truncate_to_width ~max_width
+           (Say.resolve c.lang
+              (Say.make ~ko:"i 입력 · / 명령 · @ 멘션 · V 음성"
+                 ~en:"i write · / cmd · @ mention · V voice")));
+      0
+    end
+    else
+      let line =
+        match String.index_opt st.draft '\n' with
+        | Some newline -> String.sub st.draft 0 newline
+        | None -> st.draft
+      in
+      let shown, column =
+        if st.focused then Composer_line.pan ~max_width ~cursor_byte:cursor line
+        else (Grapheme.truncate_to_width ~max_width line, 0)
+      in
+      put c.input shown;
+      column
+  in
+  if max_width = 0 then Presenter.hidden_cursor
+  else cursor_at c ~x:(x + cursor_column) ~y
+
+(* Each chip needs some columns to say anything; one that lacks them is left
+   out and the next may still fit. *)
+let draw_attachments c ~y (st : state) =
+  let chip ~least ~style x text =
+    let max_width = Rect.right c.rect - 1 - x in
+    if max_width < least then x
+    else
+      x
+      + Cell_grid.put_text ~clip:(row c y) c.grid ~x ~y ~style
+          (Grapheme.truncate_to_width ~max_width text)
+      + 1
+  in
+  let file = chip ~least:6 ~style:(Typography.accent ~bg:c.bg ~bold:true c.theme) in
+  let after_files = List.fold_left file (text_x c) st.attachments in
+  let after_uploads =
+    if st.uploading_count > 0 then
+      chip ~least:8
+        ~style:(Typography.status ~bg:c.bg ~italic:true c.theme Theme.Status_active)
+        after_files
+        (Say.resolve c.lang
+           (Say.make
+              ~ko:(Printf.sprintf "업로드 중(%d)…" st.uploading_count)
+              ~en:(Printf.sprintf "Uploading(%d)…" st.uploading_count)))
+    else after_files
+  in
+  if st.attachments <> [] then
+    ignore
+      (chip ~least:12 ~style:c.hint after_uploads
+         (Say.resolve c.lang
+            (Say.make ~ko:"· /detach 또는 Backspace 제거"
+               ~en:"· /detach or Backspace to remove")))
+
+(* The draft on [rows] rows of its own, scrolled so that the cursor's line is
+   among them. *)
+let draw_lines c ~top ~rows ~cursor (st : state) =
+  let x = text_x c in
+  let max_width = Int.max 1 (c.rect.w - 2) in
+  let put y style text =
+    ignore (Cell_grid.put_text ~clip:(row c y) c.grid ~x ~y ~style text)
+  in
+  if String.equal st.draft "" then begin
+    put top c.hint
+      (Grapheme.truncate_to_width ~max_width
+         (Say.resolve c.lang
+            (Say.make ~ko:"메시지를 입력하세요…" ~en:"Type a message…")));
+    cursor_at c ~x ~y:top
+  end
+  else begin
+    let lines = Array.of_list (String.split_on_char '\n' st.draft) in
+    let cursor_line, cursor_byte = Composer_line.locate st.draft ~cursor in
+    let first = Int.max 0 (cursor_line - rows + 1) in
+    let unfocused line = Grapheme.truncate_to_width ~max_width line in
+    let shown, cursor_column =
+      if st.focused then
+        Composer_line.pan ~max_width ~cursor_byte lines.(cursor_line)
+      else (unfocused lines.(cursor_line), 0)
+    in
+    for index = first to Int.min (first + rows) (Array.length lines) - 1 do
+      put (top + index - first) c.input
+        (if Int.equal index cursor_line then shown else unfocused lines.(index))
+    done;
+    cursor_at c ~x:(x + cursor_column) ~y:(top + cursor_line - first)
+  end
 
 let draw ?(show_pending_tx = true) ?(terminal_focused = true) grid
     ~(rect : Rect.t) ~(theme : Theme.t) ~lang ~breakpoint (st : state) =
-  if Rect.is_empty rect then Presenter.hidden_cursor
-  else
-    let mode = resolve_mode ~breakpoint st in
-    let vis_focused = st.focused && terminal_focused in
-    match mode with
-    | Auto_folded_pill -> Presenter.hidden_cursor
-    | Collapsed_bar | Expanded_multiline ->
-        let bg_rgb = if vis_focused then theme.surface_2 else theme.surface_1 in
-        let bg = Color.of_rgb bg_rgb in
-        let input_style =
-          if vis_focused then
-            Style.make ~fg:(Color.of_rgb theme.text_bright) ~bg ()
-          else Typography.primary ~bg theme
-        in
-        Cell_grid.fill_rect ~clip:rect grid ~rect ~style:input_style ();
-        if vis_focused then
-          Card.draw_left_rail ~bg grid ~x:rect.x ~y:rect.y ~h:rect.h ~theme;
-        let left_x = rect.x + 2 in
-        let caret_style =
-          if terminal_focused then Typography.accent ~bg ~bold:true theme
-          else Typography.structure ~bg theme
-        in
-        let target_style =
-          if vis_focused then Typography.accent ~bg ~bold:true theme
-          else if terminal_focused then Typography.primary ~bg ~bold:true theme
-          else Typography.structure ~bg theme
-        in
-        let placeholder_style = Typography.whisper ~bg theme in
-        let header_y = rect.y in
-        let header_r = Rect.make ~x:rect.x ~y:header_y ~w:rect.w ~h:1 in
-        let caret_s = Glyph.to_utf8 Glyph.Prompt_caret ^ " " in
-        let c_adv =
-          Cell_grid.put_text ~clip:header_r grid ~x:left_x ~y:header_y
-            ~style:caret_style caret_s
-        in
-        let max_target_w =
-          if rect.w >= 24 then Int.max 8 (Int.min 28 (rect.w / 3))
-          else Int.max 4 (rect.w / 2)
-        in
-        let target_s =
-          Grapheme.truncate_to_width ~max_width:max_target_w
-            ("@" ^ st.target_keeper)
-          ^ " "
-        in
-        let t_adv =
-          Cell_grid.put_text ~clip:header_r grid ~x:(left_x + c_adv) ~y:header_y
-            ~style:target_style target_s
-        in
-        let pref_end_x = left_x + c_adv + t_adv in
-        (* Send and editing shortcuts are shown in the footer. *)
-        let right_parts = ref [] in
-        if st.draft_count_other_keepers > 0 then begin
-          let badge =
-            Say.resolve lang
-              (Say.make
-                 ~ko:(Printf.sprintf "초안 %d" st.draft_count_other_keepers)
-                 ~en:(Printf.sprintf "drafts %d" st.draft_count_other_keepers))
-          in
-          right_parts :=
-            (badge, Typography.status ~bg ~bold:true theme Theme.Status_attention)
-            :: !right_parts
-        end;
-        if show_pending_tx then
-          Option.iter
-            (fun (glyph, tone, label) ->
-              let text = Glyph.to_utf8 glyph ^ " " ^ Say.resolve lang label in
-              right_parts :=
-                (text, Typography.status ~bg ~bold:true theme tone) :: !right_parts)
-            (pending_tx_badge st.pending_tx);
-        let right_margin = if rect.w >= 32 then 1 else 0 in
-        let right_total_w =
-          List.fold_left
-            (fun acc (s, _) -> acc + Grapheme.display_width s + 2)
-            0 !right_parts
-        in
-        let rx = ref (Rect.right rect - right_margin - right_total_w + 2) in
-        let right_drawn = right_total_w > 0 && !rx > pref_end_x + 4 in
-        if right_drawn then
-          List.iter
-            (fun (text, style) ->
-              let adv =
-                Cell_grid.put_text ~clip:header_r grid ~x:!rx ~y:header_y ~style
-                  text
-              in
-              rx := !rx + adv + 2)
-            !right_parts;
-        (* Voice PTT waveform bar if active *)
-        let voice_row_offset =
-          match st.voice with
-          | Voice_off -> 0
-          | Voice_recording { levels; elapsed_s } ->
-              let vy =
-                if rect.h >= 2 then rect.y + rect.h - 1 else rect.y
-              in
-              let vx = if rect.h >= 2 then left_x else pref_end_x in
-              let vr = Rect.make ~x:vx ~y:vy ~w:(Int.max 0 (Rect.right rect - vx)) ~h:1 in
-              let rec_lbl =
-                Say.resolve lang
-                  (Say.make
-                     ~ko:(Printf.sprintf "%s 음성 녹음 %.1fs " (Glyph.to_utf8 Glyph.Live_working) elapsed_s)
-                     ~en:(Printf.sprintf "%s REC %.1fs " (Glyph.to_utf8 Glyph.Live_working) elapsed_s))
-              in
-              let rec_style =
-                Typography.status ~bg ~bold:true theme Theme.Status_critical
-              in
-              let lw =
-                Cell_grid.put_text ~clip:vr grid ~x:vx ~y:vy ~style:rec_style
-                  rec_lbl
-              in
-              let wave_w = Int.max 0 (Int.min 28 (vr.w - lw - 1)) in
-              ignore
-                (render_voice_waveform ~clip:vr grid ~x:(vx + lw) ~y:vy
-                   ~width:wave_w ~theme ~bg levels);
-              if rect.h >= 2 then 1 else 0
-          | Voice_transcribing ->
-              let vy = if rect.h >= 2 then rect.y + rect.h - 1 else rect.y in
-              let vx = if rect.h >= 2 then left_x else pref_end_x in
-              let vr = Rect.make ~x:vx ~y:vy ~w:(Int.max 0 (Rect.right rect - vx)) ~h:1 in
-              let lbl =
-                Say.resolve lang
-                  (Say.make
-                     ~ko:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " 음성 인식 중…")
-                     ~en:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " Transcribing…"))
-              in
-              ignore
-                (Cell_grid.put_text ~clip:vr grid ~x:vx ~y:vy
-                   ~style:(Typography.status ~bg ~italic:true theme Theme.Status_active)
-                   lbl);
-              if rect.h >= 2 then 1 else 0
-        in
-        (* Horizontal viewport panning around cursor on UAX #29 cluster boundaries,
-           with ‹/› overflow indicators when width permits (>= 8 cells). *)
-        let pan_line_for_cursor ~max_width ~cursor_byte line =
-          if max_width <= 0 then ("", 0)
-          else
-            let line_len = String.length line in
-            let cbyte = Int.max 0 (Int.min line_len cursor_byte) in
-            let cursor_col =
-              Grapheme.display_width (String.sub line 0 cbyte)
-            in
-            let total_w = Grapheme.display_width line in
-            let slice_clusters ~target_start ~budget =
-              let buf = Buffer.create budget in
-              let col = ref 0 in
-              let started = ref false in
-              let stopped = ref false in
-              let actual_start = ref target_start in
-              let taken_w = ref 0 in
-              Grapheme.iter_clusters line
-                (fun ~text ~start_offset ~end_offset ~cell_width ->
-                  if not !started then begin
-                    if !col >= target_start then begin
-                      started := true;
-                      actual_start := !col
-                    end
-                  end;
-                  if !started && not !stopped then begin
-                    if !taken_w + cell_width <= budget then begin
-                      Buffer.add_substring buf text start_offset
-                        (end_offset - start_offset);
-                      taken_w := !taken_w + cell_width
-                    end
-                    else stopped := true
-                  end;
-                  col := !col + cell_width);
-              (Buffer.contents buf, !actual_start)
-            in
-            if total_w <= max_width then (line, cursor_col)
-            else if max_width < 8 then
-              if cursor_col < max_width then
-                let shown =
-                  Grapheme.truncate_to_width ~max_width ~ellipsis:"" line
-                in
-                (shown, cursor_col)
-              else
-                let target_start = Int.max 0 (cursor_col - (max_width - 1)) in
-                let slice, actual_start =
-                  slice_clusters ~target_start ~budget:max_width
-                in
-                let cursor_dx =
-                  Int.max 0 (Int.min (max_width - 1) (cursor_col - actual_start))
-                in
-                (slice, cursor_dx)
-            else if cursor_col < max_width - 1 then
-              let inner_w = max_width - 1 in
-              let shown =
-                Grapheme.truncate_to_width ~max_width:inner_w ~ellipsis:"" line
-                ^ "›"
-              in
-              (shown, cursor_col)
-            else
-              let prelim_start = Int.max 1 (cursor_col - (max_width - 2)) in
-              let need_right = prelim_start + (max_width - 1) < total_w in
-              let inner_w = if need_right then max_width - 2 else max_width - 1 in
-              let target_start = Int.max 1 (cursor_col - (inner_w - 1)) in
-              let slice, actual_start =
-                slice_clusters ~target_start ~budget:inner_w
-              in
-              let shown =
-                "‹" ^ slice ^ (if need_right then "›" else "")
-              in
-              let cursor_dx =
-                1 + Int.max 0 (Int.min (inner_w - 1) (cursor_col - actual_start))
-              in
-              (shown, cursor_dx)
-        in
-        (* Draw draft text (single line on collapsed bar, multiline on expanded) *)
-        let cur = Masc_tui_core.Text_util.clamp_utf8_cursor st.draft st.cursor in
-        if rect.h = 1 || equal_mode mode Collapsed_bar then begin
-          if rect.h = 1 && is_voice_active st.voice then Presenter.hidden_cursor
-          else begin
-            let tx = pref_end_x in
-            let reserved_right =
-              if right_drawn then right_total_w + right_margin else 0
-            in
-            let avail = Int.max 0 (Rect.right rect - tx - reserved_right) in
-            if String.length st.draft = 0 then begin
-              let placeholder =
-                Say.resolve lang
-                  (Say.make ~ko:"i 입력 · / 명령 · @ 멘션 · V 음성"
-                     ~en:"i write · / cmd · @ mention · V voice")
-              in
-              ignore
-                (Cell_grid.put_text ~clip:header_r grid ~x:tx ~y:header_y
-                   ~style:placeholder_style
-                   (Grapheme.truncate_to_width ~max_width:avail placeholder));
-              if vis_focused && avail > 0 then
-                { Presenter.x = tx; y = header_y; visible = true; shape = Presenter.Bar }
-              else Presenter.hidden_cursor
-            end
-            else begin
-              let first =
-                match String.split_on_char '\n' st.draft with
-                | h :: _ -> h
-                | [] -> ""
-              in
-              let first_cur = Int.min (String.length first) cur in
-              let shown, cursor_dx =
-                if st.focused then
-                  pan_line_for_cursor ~max_width:avail ~cursor_byte:first_cur first
-                else
-                  (Grapheme.truncate_to_width ~max_width:avail first, 0)
-              in
-              ignore
-                (Cell_grid.put_text ~clip:header_r grid ~x:tx ~y:header_y
-                   ~style:input_style shown);
-              if vis_focused && avail > 0 then
-                {
-                  Presenter.x = Int.min (Rect.right rect - 1) (tx + cursor_dx);
-                  y = header_y;
-                  visible = true;
-                  shape = Presenter.Bar;
-                }
-              else Presenter.hidden_cursor
-            end
-          end
-        end
-        else begin
-          (* Expanded multiline editor below header row *)
-          let att_tray_rows =
-            if has_attachment_tray st && rect.h - 1 - voice_row_offset >= 2 then
-              let ty = rect.y + rect.h - 1 - voice_row_offset in
-              let tr = Rect.make ~x:rect.x ~y:ty ~w:rect.w ~h:1 in
-              let chip_style = Typography.accent ~bg ~bold:true theme in
-              let upload_style =
-                Typography.status ~bg ~italic:true theme Theme.Status_active
-              in
-              let hint_style = Typography.whisper ~bg theme in
-              let cx = ref left_x in
-              let right_lim = Rect.right rect - 1 in
-              List.iter
-                (fun chip ->
-                  let avail = right_lim - !cx in
-                  if avail >= 6 then begin
-                    let adv =
-                      Cell_grid.put_text ~clip:tr grid ~x:!cx ~y:ty
-                        ~style:chip_style
-                        (Grapheme.truncate_to_width ~max_width:avail chip)
-                    in
-                    cx := !cx + adv + 1
-                  end)
-                st.attachments;
-              if st.uploading_count > 0 && right_lim - !cx >= 8 then begin
-                let lbl =
-                  Say.resolve lang
-                    (Say.make
-                       ~ko:(Printf.sprintf "업로드 중(%d)…" st.uploading_count)
-                       ~en:(Printf.sprintf "Uploading(%d)…" st.uploading_count))
-                in
-                let adv =
-                  Cell_grid.put_text ~clip:tr grid ~x:!cx ~y:ty
-                    ~style:upload_style
-                    (Grapheme.truncate_to_width
-                       ~max_width:(right_lim - !cx) lbl)
-                in
-                cx := !cx + adv + 1
-              end;
-              if st.attachments <> [] && right_lim - !cx >= 12 then begin
-                let hint =
-                  Say.resolve lang
-                    (Say.make ~ko:"· /detach 또는 Backspace 제거"
-                       ~en:"· /detach or Backspace to remove")
-                in
-                ignore
-                  (Cell_grid.put_text ~clip:tr grid ~x:!cx ~y:ty
-                     ~style:hint_style
-                     (Grapheme.truncate_to_width
-                        ~max_width:(right_lim - !cx) hint))
-              end;
-              1
-            else 0
-          in
-          let body_top = rect.y + 1 in
-          let body_rows =
-            Int.max 0 (rect.h - 1 - voice_row_offset - att_tray_rows)
-          in
-          if body_rows = 0 then Presenter.hidden_cursor
-          else begin
-            let lines = String.split_on_char '\n' st.draft in
-            let lines_arr = Array.of_list lines in
-            let total_lines = Array.length lines_arr in
-            let cursor_line = ref 0 in
-            let cursor_byte_in_line = ref cur in
-            let remaining = ref cur in
-            let found = ref false in
-            for li = 0 to total_lines - 1 do
-              if not !found then begin
-                let ll = String.length lines_arr.(li) in
-                if !remaining <= ll then begin
-                  cursor_line := li;
-                  cursor_byte_in_line := !remaining;
-                  found := true
-                end
-                else remaining := !remaining - ll - 1
-              end
-            done;
-            let start_line =
-              if !cursor_line >= body_rows then !cursor_line - body_rows + 1
-              else 0
-            in
-            let content_x = rect.x + 2 in
-            let content_w = Int.max 1 (rect.w - 2) in
-            let active_cursor_dx = ref 0 in
-            if String.length st.draft = 0 then begin
-              let rr = Rect.make ~x:rect.x ~y:body_top ~w:rect.w ~h:1 in
-              let placeholder =
-                Say.resolve lang
-                  (Say.make ~ko:"메시지를 입력하세요…" ~en:"Type a message…")
-              in
-              ignore
-                (Cell_grid.put_text ~clip:rr grid ~x:content_x ~y:body_top
-                   ~style:placeholder_style
-                   (Grapheme.truncate_to_width ~max_width:content_w placeholder))
-            end
-            else
-              for r = 0 to body_rows - 1 do
-                let li = start_line + r in
-                let py = body_top + r in
-                if li < total_lines then begin
-                  let rr = Rect.make ~x:rect.x ~y:py ~w:rect.w ~h:1 in
-                  let text_to_draw =
-                    if st.focused && Int.equal li !cursor_line then
-                      let panned, dx =
-                        pan_line_for_cursor ~max_width:content_w
-                          ~cursor_byte:!cursor_byte_in_line lines_arr.(li)
-                      in
-                      active_cursor_dx := dx;
-                      panned
-                    else
-                      Grapheme.truncate_to_width ~max_width:content_w lines_arr.(li)
-                  in
-                  ignore
-                    (Cell_grid.put_text ~clip:rr grid ~x:content_x ~y:py
-                       ~style:input_style text_to_draw)
-                end
-              done;
-            if vis_focused then
-              let cx =
-                Int.min (Rect.right rect - 1) (content_x + !active_cursor_dx)
-              in
-              let cy =
-                Int.min (body_top + body_rows - 1)
-                  (body_top + (!cursor_line - start_line))
-              in
-              { Presenter.x = cx; y = cy; visible = true; shape = Presenter.Bar }
-            else Presenter.hidden_cursor
-          end
-        end
+  match resolve_mode ~breakpoint st with
+  | Auto_folded_pill -> Presenter.hidden_cursor
+  | Collapsed_bar | Expanded_multiline when Rect.is_empty rect ->
+      Presenter.hidden_cursor
+  | (Collapsed_bar | Expanded_multiline) as mode ->
+      let c = canvas grid ~rect ~theme ~lang ~terminal_focused ~focused:st.focused in
+      Cell_grid.fill_rect ~clip:rect grid ~rect ~style:c.input ();
+      if c.writing then
+        Card.draw_left_rail ~bg:c.bg grid ~x:rect.x ~y:rect.y ~h:rect.h ~theme;
+      let after = draw_target c st.target_keeper in
+      let reserved = draw_badges c ~after (badges c ~show_pending_tx st) in
+      let voice_rows = draw_voice c ~after st.voice in
+      let cursor = Masc_tui_core.Text_util.clamp_utf8_cursor st.draft st.cursor in
+      if rect.h = 1 && is_voice_active st.voice then Presenter.hidden_cursor
+      else if rect.h = 1 || equal_mode mode Collapsed_bar then
+        draw_one_line c ~x:after ~reserved ~cursor st
+      else begin
+        let below_name = rect.h - 1 - voice_rows in
+        let tray = has_attachment_tray st && below_name >= 2 in
+        if tray then draw_attachments c ~y:(rect.y + below_name) st;
+        let rows = below_name - Bool.to_int tray in
+        if rows <= 0 then Presenter.hidden_cursor
+        else draw_lines c ~top:(rect.y + 1) ~rows ~cursor st
+      end

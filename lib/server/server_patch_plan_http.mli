@@ -17,5 +17,5 @@ val plan :
   current:(unit -> (Server_patch_plan_runtime.caller, string) result) ->
   turn:(prompt:string -> tools:Runtime_official_client_tool.dynamic_tool list ->
         (string, string) result) ->
-  patch_id:string -> expected_revision:string option ->
+  patch_id:string -> expected_revision:Agent_core_sha256.t option ->
   draft_toml:string -> plan:string -> Login_routes.answer

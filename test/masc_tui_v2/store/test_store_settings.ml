@@ -690,13 +690,15 @@ let test_help_overlay_live_filter_and_esc () =
     (Option.equal Nav.equal_overlay m_closed.nav.overlay
        (Some (Nav.Settings Nav.Settings_general_ui)))
 
-let name_keeper (m : Model.t) suffix =
-  let press model event = fst (Update.step ~now:t0 model (Msg.Key_event event)) in
-  let typing = press m (char_key "n") in
-  let typed =
-    String.fold_left (fun model c -> press model (char_key (String.make 1 c))) typing suffix
-  in
-  press typed (key Keymap.Input.Enter)
+let press_config model event = fst (Update.step ~now:t0 model (Msg.Key_event event))
+
+let type_keeper_name (m : Model.t) suffix =
+  let typing = press_config m (char_key "n") in
+  String.fold_left
+    (fun model c -> press_config model (char_key (String.make 1 c))) typing suffix
+
+let name_keeper m suffix =
+  press_config (type_keeper_name m suffix) (key Keymap.Input.Enter)
 
 let keeper_draft () =
   let m = Model.initial ~auth_session:Rbac.admin_session () in
@@ -787,6 +789,31 @@ let test_renamed_keeper_reply ~dry_run () =
     let _, save = send_config ~dry_run:false { renamed with config = restored } in
     Alcotest.(check bool) "switching targets keeps the renamed draft" true (save = beta))
 
+let test_save_while_naming () =
+  let sent, alpha = send_config ~dry_run:false (keeper_draft ()) in
+  let saved = config_result ~dry_run:false "alpha" in
+  let finish suffix event =
+    let editing = type_keeper_name sent suffix in
+    let acknowledged, _ = config_reply editing alpha (Ok saved) in
+    press_config acknowledged (key event)
+  in
+  let renamed = finish "b" Keymap.Input.Enter in
+  let _, next = send_config ~dry_run:false renamed in
+  Alcotest.(check (option string)) "the next submission uses the edited name"
+    (Some "alphab") next.keeper_name;
+  Alcotest.(check bool) "the new Keeper inherits the fields present when typing began"
+    true (next.ops = alpha.ops);
+  let keep_original (m : Model.t) =
+    Alcotest.(check bool) "the name editor closed" false (Config_store.is_editing_field m.config);
+    Alcotest.(check string) "the original name stays" "alpha" m.config.new_keeper_name;
+    Alcotest.(check int) "the successful save remains acknowledged" 0
+      (Config_store.dirty_count m.config);
+    Alcotest.(check bool) "no second draft after cancelling or keeping the name" true
+      (m.config.save_state = Config_store.Save_succeeded saved)
+  in
+  keep_original (finish "b" Keymap.Input.Escape);
+  keep_original (finish "" Keymap.Input.Enter)
+
 let settings_file (m : Model.t) (target : Wire_config.config_target) file_sha256 =
   let keeper =
     match target with
@@ -874,6 +901,8 @@ let suites =
             (test_renamed_keeper_reply ~dry_run:false)
       ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
             (test_renamed_keeper_reply ~dry_run:true)
+      ; Alcotest.test_case "a save can finish while typing the next Keeper name" `Quick
+            test_save_while_naming
       ; Alcotest.test_case "new Keeper preview follows the edited role" `Quick
             (test_keeper_preview_after_role_change ~creating:true)
       ; Alcotest.test_case "existing Keeper preview follows the edited role" `Quick

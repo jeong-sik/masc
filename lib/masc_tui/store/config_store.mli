@@ -89,6 +89,7 @@ type t = {
   collapsed_categories : String_set.t;
   selected_field_index : int;
   editing_field_key : string option;
+  fields_at_rename : Wire_config.patch_op String_map.t;
   editing_buffer : string;
   editing_cursor : int;
   live_theme_fallback : string option;

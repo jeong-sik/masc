@@ -24,6 +24,13 @@ type t =
 (** An item no event has described. *)
 val unseen : t
 
+(** Each supplied item id and each function call id may name one position.
+    The two namespaces are independent. Include withdrawn calls in this check. *)
+val distinct_ids
+  :  identify:('a -> string option * string option)
+  -> 'a list
+  -> bool
+
 (** [join_kind held incoming] is the kind of an item that [held] was said of
     before. A message keeps the phase an earlier event gave it when a later one
     gives none. [None] when the two disagree. *)

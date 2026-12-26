@@ -879,6 +879,15 @@ let content_blocks_of_output_item ~drop_function_call item =
 (* [tool_calls] counts the function calls kept so far, readable or not, so an
    unreadable call takes the place the output gave it among them. *)
 let content_and_replay_of_output ~drop_function_call output =
+  let identify item =
+    let string key = opt_bind (Json_util.assoc_member_opt key item) json_string_opt in
+    let call_id =
+      match string "type" with
+      | Some "function_call" -> string "call_id"
+      | Some _ | None -> None
+    in
+    string "id", call_id
+  in
   let rec loop content_rev groups_rev unreadable_rev tool_calls = function
     | [] ->
       let content = List.rev content_rev |> List.concat in
@@ -927,7 +936,9 @@ let content_and_replay_of_output ~drop_function_call output =
         | Some (Reasoning | Function_call | Image_generation), [] | None, _ -> groups_rev in
       loop (blocks :: content_rev) groups_rev unreadable_rev tool_calls rest
   in
-  loop [] [] [] 0 output
+  if drop_function_call || Responses_item.distinct_ids ~identify output
+  then loop [] [] [] 0 output
+  else Error "responses_replay:invalid_block_identity"
 ;;
 
 let telemetry_of_usage (usage : Types.delta_usage) =

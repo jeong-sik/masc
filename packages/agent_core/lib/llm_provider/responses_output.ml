@@ -442,7 +442,8 @@ let item_done state emit output_index json =
 
 (* {1 The finished response} *)
 
-(* The lowest place, when a malformed stream gave one id to two. *)
+(* Repeated frames may describe one position. Distinct positions are checked
+   together after the terminal array has been applied. *)
 let place_of_id (state : state) id =
   Index_map.to_seq state.responses_items
   |> Seq.find_map (fun (output_index, (item : Responses_item.t)) ->
@@ -538,6 +539,11 @@ let response_done (state : state) emit ~response_cut_off response =
   in
   Option.iter (take_items state emit ~response_cut_off) output;
   let items = Index_map.bindings state.responses_items in
+  let identify (index, (entry : Responses_item.t)) =
+    entry.id, provider_call_id state index
+  in
+  if not response_cut_off && not (Responses_item.distinct_ids ~identify items)
+  then emit invalid_block_identity;
   let explicit_output = Option.is_some output in
   let terminal =
     List.filter_map (terminal_item state emit ~response_cut_off ~explicit_output) items

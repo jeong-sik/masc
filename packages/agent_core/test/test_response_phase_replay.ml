@@ -302,6 +302,45 @@ let withdrawal_without_a_start () =
   List.iter check [ `String "incomplete"; `Null ]
 ;;
 
+let repeated_terminal_identity () =
+  let cut =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "call_id", `String "call"
+      ; "status", `String "incomplete"
+      ]
+  in
+  let other =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "call_id", `String "other"
+      ; "name", `String "test"
+      ; "arguments", `String "{}"
+      ]
+  in
+  let reject output =
+    let expected = "responses_replay:invalid_block_identity" in
+    (match Codec.parse_response_result (Sync.response output) with
+     | Error { detail; _ } -> Alcotest.(check string) "whole response" expected detail
+     | Ok _ -> Alcotest.fail "a repeated identity became executable");
+    let state, acc = start () in
+    terminal state acc output;
+    match Acc.finalize_stream_acc acc with
+    | Error (Stream_parse_failed { reason; _ }) ->
+      Alcotest.(check string) "streamed response" expected reason
+    | Error _ | Ok _ -> Alcotest.fail "a repeated identity survived the terminal event"
+  in
+  List.iter reject [ [ cut; call ]; [ call; cut ]; [ named "fc" cut; named "fc" other ] ];
+  let distinct = [ named "other" cut; named "call" other ] in
+  let state, acc = start () in
+  terminal state acc distinct;
+  List.iter
+    (fun (response : api_response) ->
+       Alcotest.(check bool) "item ids and call ids have separate namespaces" true
+         (response.content = [ ToolUse { id = "other"; name = "test"; input = `Assoc [] } ]))
+    [ result acc; Sync.parse (Sync.response distinct) ]
+;;
+
 let terminal_call_correction () =
   let first status =
     `Assoc
@@ -644,6 +683,7 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "completed sibling across sparse output" `Quick Streams.sibling_output;
   Alcotest.test_case "sparse echoes retain done groups" `Quick Streams.sparse_done_groups;
   Alcotest.test_case "withdrawn before any block opens" `Quick Streams.withdrawal_without_a_start;
+  Alcotest.test_case "first delivery has duplicate ids" `Quick Streams.repeated_terminal_identity;
   Alcotest.test_case "terminal call correction" `Quick Streams.terminal_call_correction;
   Alcotest.test_case "invalid terminal echo" `Quick Streams.rejected_terminal_echo;
   Alcotest.test_case "empty output boundaries" `Quick Streams.empty_output_rules;

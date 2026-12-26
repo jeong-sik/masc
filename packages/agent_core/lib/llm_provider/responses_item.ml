@@ -28,6 +28,26 @@ let unseen =
   }
 ;;
 
+module Ids = Set.Make (String)
+
+let distinct_ids ~identify entries =
+  let add seen = function
+    | None -> Some seen
+    | Some id when Api_common.string_is_blank id -> Some seen
+    | Some id when Ids.mem id seen -> None
+    | Some id -> Some (Ids.add id seen)
+  in
+  let rec loop items calls = function
+    | [] -> true
+    | entry :: rest ->
+      let item_id, call_id = identify entry in
+      (match add items item_id, add calls call_id with
+       | Some items, Some calls -> loop items calls rest
+       | None, _ | Some _, None -> false)
+  in
+  loop Ids.empty Ids.empty entries
+;;
+
 let join_kind (held : Response_replay.kind option) (incoming : Response_replay.kind)
   : Response_replay.kind option
   =

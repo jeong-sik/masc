@@ -1,85 +1,140 @@
-// What the letters of a line stand on. The frame is drawn twice, the second
-// time without its letters: where the two pictures differ stands a letter, and
-// the second shows what is behind it. This holds over pictures, gradients and
-// anything that lies across, where styles tell nothing.
+// What the letters of a line stand on. The frame is drawn three times: as it
+// is, without its letters, and with all of them in one loud colour. Where the
+// last two differ stands a letter, be it ever so pale, and the second shows
+// what is behind it. This holds over pictures, gradients and anything that
+// lies across, where styles tell nothing.
 import { distance, fromHex, fromRgb, type Rgb, toHex, toRgb } from '../colour.ts'
 import type { Line, Meeting, Point } from './page.ts'
-import { patchesOf, tally } from './palette.ts'
+import type { Patch } from './palette.ts'
 import type { Pixels } from './png.ts'
 import { ratio } from './reading.ts'
 
+/** One frame, drawn three times. */
+export interface Thrice {
+  readonly shot: Pixels
+  readonly bare: Pixels
+  readonly painted: Pixels
+  /** Pixels of the pictures in one of the page. */
+  readonly scale: number
+}
+
 export interface Lettered extends Line {
-  /** Of the colours behind its letters, the one they are hardest to read on. */
+  /** The colour behind its letters, where they are hardest to read. */
   readonly under: string
   /** The colour that its letters come out in there. */
   readonly shows: string
   /** It is on the picture, and not past its end or scrolled away in a box. */
   readonly shown: boolean
-  /** How much of its letters lies under something, from 0 to 1. Null where that cannot be told, as of letters in the colour of their ground. */
+  /** How much of its letters lies under something, from 0 to 1. Null where that cannot be told. */
   readonly covered: number | null
+  /** Its letters come out much weaker than they are written, as under a veil or a filter. */
+  readonly veiled: boolean
 }
 
-/** Takes the letters out of the page. Runs inside it. */
-export function hideLetters(): void {
-  const s = document.createElement('style')
-  s.id = 'without-letters'
-  s.textContent = `*, ::before, ::after, ::first-letter, ::marker, ::placeholder { transition: none !important; -webkit-text-fill-color: transparent !important; -webkit-text-stroke-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; text-emphasis-color: transparent !important }
-svg text, svg tspan, svg textPath { fill: transparent !important; stroke: transparent !important }`
-  document.head.append(s)
+/** Draws every letter of the page in this colour. Runs inside it. */
+export function paintLetters(colour: string): void {
+  const ID = 'painted-letters', s = document.getElementById(ID) ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: ID }))
+  s.textContent = `*, ::before, ::after, ::first-letter, ::marker, ::placeholder { transition: none !important; text-shadow: none !important;
+  -webkit-text-fill-color: ${colour} !important; -webkit-text-stroke-color: transparent !important;
+  text-decoration-color: transparent !important; text-emphasis-color: transparent !important }
+svg text, svg tspan, svg textPath { fill: ${colour} !important; stroke: transparent !important }`
 }
-export function showLetters(): void { document.getElementById('without-letters')?.remove() }
+export function showLetters(): void { document.getElementById('painted-letters')?.remove() }
 
-const CHANGED = 18      // Summed over three channels of 256 steps.
-const FEWEST = 3        // Pixels that a letter changes, at half size.
-const PART = 0.15       // A colour behind less of the letters is an edge or a speck.
-const ALMOST = 0.03     // In OKLab, the same colour to the eye.
+const LOUD = ['#ff00ff', '#00ff00'] as const, UNLIKE = 0.2
+/** A colour that shows on everything in the picture. */
+export const loudOn = (palette: readonly Patch[]): string =>
+  LOUD.find(loud => palette.every(p => distance(toRgb(fromHex(loud)!), toRgb(p.colour)) > UNLIKE)) ?? LOUD[0]
 
-const differs = (shot: Pixels, bare: Pixels, column: number, row: number): boolean => {
-  const a = (row * shot.width + column) * shot.channels, b = (row * bare.width + column) * bare.channels
-  return Math.abs(shot.data[a]! - bare.data[b]!) + Math.abs(shot.data[a + 1]! - bare.data[b + 1]!) + Math.abs(shot.data[a + 2]! - bare.data[b + 2]!) > CHANGED
+const CHANGED = 0.07    // Summed over three channels.
+const FEWEST = 3        // Points that tell something of a line.
+const ASTRAY = 0.1      // More letters than that between the letters: they were not set again as the page set them.
+const EMOJI = /\p{Emoji_Presentation}|\ufe0f/u   // Drawn in colours of their own, whatever is written.
+const BLUR = 1          // Pixels by which a letter can reach out of its box.
+const VEILED = 0.5      // Of 7,996 lines with nothing over them, on 51 pages, none came out by less than 0.60.
+const STRETCH = 2       // In em. Whoever cannot read two letters loses the word.
+const SPARSE = 0.4      // A stretch with fewer letters than that is mostly the space between two words.
+
+type Spot = readonly [column: number, row: number]
+const isOn = ([column, row]: Spot, { width, height }: Pixels) => column >= 0 && row >= 0 && column < width && row < height
+const spotsOf = (points: readonly Point[], { bare, scale }: Thrice): Spot[] =>
+  points.map(([x, y]): Spot => [Math.floor(x * scale), Math.floor(y * scale)]).filter(s => isOn(s, bare))
+/** The pixels of a box, and so many more on each side. */
+function pixelsIn({ x, y, w, h }: Line['ink'], { bare, scale }: Thrice, more = 0): Spot[] {
+  const left = Math.max(0, Math.floor(x * scale) - more), wide = Math.min(bare.width, Math.ceil((x + w) * scale) + more) - left
+  const top = Math.max(0, Math.floor(y * scale) - more), high = Math.min(bare.height, Math.ceil((y + h) * scale) + more) - top
+  return wide > 0 && high > 0 ? Array.from({ length: wide * high }, (_, i): Spot => [left + (i % wide), top + Math.floor(i / wide)]) : []
 }
+const colourAt = ({ width, channels, data }: Pixels, [column, row]: Spot): Rgb => {
+  const i = (row * width + column) * channels
+  return [data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255]
+}
+const apart = (a: Rgb, b: Rgb) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
+const isLetter = ({ painted, bare }: Thrice, s: Spot) => apart(colourAt(painted, s), colourAt(bare, s)) > CHANGED
 
 /** Whether both of two lines that meet can be seen there. One can lie behind a box of the other. */
-export function bothShow({ ofUpper, ofLower }: Meeting, shot: Pixels, bare: Pixels, scale: number): boolean {
-  const show = (points: readonly Point[]) => {
-    const inside = points.map(([x, y]) => [Math.floor(x * scale), Math.floor(y * scale)] as const).filter(([x, y]) => x >= 0 && y >= 0 && x < shot.width && y < shot.height)
-    return inside.filter(([x, y]) => differs(shot, bare, x, y)).length * 2 > inside.length
-  }
+export function bothShow({ ofUpper, ofLower }: Meeting, drawn: Thrice): boolean {
+  const show = (points: readonly Point[]) => { const spots = spotsOf(points, drawn); return spots.filter(s => isLetter(drawn, s)).length * 2 > spots.length }
   return show(ofUpper) && show(ofLower)
 }
 
-const blend = (ink: Rgb, under: Rgb, share: number): Rgb => [0, 1, 2].map(i => ink[i]! * share + under[i]! * (1 - share)) as unknown as Rgb
-
-const ASTRAY = 0.1      // More letters than that between the letters: they were not set again as the page set them.
-
-/** How much of the letters is not on the picture, though it should be. */
-function coveredOf({ points, blanks }: Line, shot: Pixels, bare: Pixels, scale: number): number | null {
-  const onPicture = (list: readonly Point[]) => list.map(([x, y]) => [Math.floor(x * scale), Math.floor(y * scale)] as const).filter(([x, y]) => x >= 0 && y >= 0 && x < shot.width && y < shot.height)
-  const inside = onPicture(points), between = onPicture(blanks)
-  if (between.filter(([x, y]) => differs(shot, bare, x, y)).length > between.length * ASTRAY) return null
-  // A stroke can be thinner than a pixel of the picture, and then lies in one of two.
-  const shows = ([x, y]: readonly [number, number]) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const c = x + a!, r = y + b!; return c >= 0 && r >= 0 && c < shot.width && r < shot.height && differs(shot, bare, c, r) })
-  return inside.length < FEWEST ? null : inside.filter(p => !shows(p)).length / inside.length
+export function letters(line: Line, drawn: Thrice): Lettered {
+  const box = pixelsIn(line.ink, drawn)
+  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, veiled: false }
+  const { seen, covered } = coverOf(line, drawn), whole = spotsOf(line.points, drawn).length === line.points.length
+  const part = covered === null || !whole || EMOJI.test(line.text) ? 1 : comesOut(line, seen, covered, drawn), veiled = part < VEILED
+  // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
+  const inked = () => { const spots = box.filter(s => isLetter(drawn, s)); return spots.length >= FEWEST ? spots : box }
+  const along = line.ink.w >= line.ink.h ? 0 : 1, strength = line.strength * (veiled ? part : 1)
+  const read = hardest({ ...line, strength }, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, line.size * STRETCH * drawn.scale)
+  return { ...line, ...read, shown: true, covered, veiled }
 }
 
-export function letters(line: Line, shot: Pixels, bare: Pixels, scale: number): Lettered {
-  const { x, y, w, h } = line.ink, ink = toRgb(fromHex(line.colour)!)
-  const x0 = Math.max(0, Math.floor(x * scale)), x1 = Math.min(shot.width, Math.ceil((x + w) * scale))
-  const y0 = Math.max(0, Math.floor(y * scale)), y1 = Math.min(shot.height, Math.ceil((y + h) * scale))
-  const all: number[] = [], behind: number[] = []
-  for (let row = y0; row < y1; row++) for (let column = x0; column < x1; column++) {
-    const b = (row * bare.width + column) * bare.channels, r = bare.data[b]!, g = bare.data[b + 1]!, blue = bare.data[b + 2]!
-    all.push(r, g, blue)
-    if (differs(shot, bare, column, row)) behind.push(r, g, blue)
+/** The points of a line where its letters show, and how much of them lies under something. */
+function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; readonly covered: number | null } {
+  // A stroke can be thinner than a pixel of the picture, and then lies in one of two.
+  const shows = ([x, y]: Spot) => ([[x, y], [x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const).some(s => isOn(s, drawn.bare) && isLetter(drawn, s))
+  const own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
+  const seen = own.filter(shows), lost = own.filter(s => !shows(s))
+  if (own.length < FEWEST || between.filter(s => isLetter(drawn, s)).length > between.length * ASTRAY) return { seen, covered: null }
+  // What cannot be told apart from another line is as its surroundings are.
+  const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
+  const under = lost.length ? mixed.filter(s => away(lost, s) < away(seen, s)) : []
+  return { seen, covered: (lost.length + under.length) / (own.length + mixed.length) }
+}
+
+/** How much of the colour that a line is written in comes out. No style tells what a veil over it takes away. The
+ *  picture does: by how much its letters change it, against how much they would in the colour that is written. */
+function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thrice): number {
+  const { shot, bare, scale } = drawn, ink = toRgb(fromHex(line.colour)!)
+  const written = (line.strength * seen.reduce((sum, s) => sum + apart(ink, colourAt(bare, s)), 0)) / seen.length
+  const came = pixelsIn(line.ink, drawn, BLUR).reduce((sum, s) => sum + apart(colourAt(shot, s), colourAt(bare, s)), 0)
+  return came / (line.area * scale ** 2 * (1 - covered) * written)
+}
+
+/** What is behind the letters in the stretch of a line that is hardest to read: the middle one of its colours there. */
+function hardest({ colour, strength }: Line, spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): { readonly under: string; readonly shows: string } {
+  const ink = toRgb(fromHex(colour)!), known = new Map<string, { under: string; shows: string; reads: number }>()
+  const behind = (spot: Spot) => {
+    const ground = colourAt(bare, spot), under = toHex(fromRgb(ground))
+    let is = known.get(under)
+    if (!is) {
+      const shows = toHex(fromRgb([0, 1, 2].map(i => ink[i]! * strength + ground[i]! * (1 - strength)) as unknown as Rgb))
+      is = { under, shows, reads: ratio(shows, under) }
+      known.set(under, is)
+    }
+    return is
   }
-  const from = behind.length / 3 >= FEWEST ? behind : all
-  if (!from.length || !line.within) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null }
-  const grounds = patchesOf(tally({ width: from.length / 3, height: 1, channels: 3, data: Uint8Array.from(from) }), PART).map(p => {
-    const under = toRgb(p.colour), shows = toHex(fromRgb(blend(ink, under, line.strength)))
-    return { under: toHex(fromRgb(under)), shows, reads: ratio(shows, toHex(fromRgb(under))) }
-  })
-  const worst = grounds.reduce((a, b) => (b.reads < a.reads ? b : a))
-  // Letters in the colour of their ground change nothing either; those are weak, not covered.
-  const alike = distance(toRgb(fromHex(worst.shows)!), toRgb(fromHex(worst.under)!)) < ALMOST
-  return { ...line, under: worst.under, shows: worst.shows, shown: true, covered: alike ? null : coveredOf(line, shot, bare, scale) }
+  const all = spots.map(s => ({ at: s[along], ...behind(s) })).sort((a, b) => a.at - b.at), first = all[0], last = all.at(-1)
+  if (!first || !last) return { under: colour, shows: colour }
+  const middle = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[some.length >> 1]!
+  const least = Math.max(FEWEST, (all.length * wide * SPARSE) / (last.at - first.at + 1))
+  let worst = middle(all)
+  for (let from = first.at; from <= last.at - wide / 2; from += Math.max(1, wide / 4)) {
+    const here = all.filter(s => s.at >= from && s.at < from + wide)
+    if (here.length < least) continue
+    const one = middle(here)
+    if (one.reads < worst.reads) worst = one
+  }
+  return worst
 }

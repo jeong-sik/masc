@@ -30,13 +30,13 @@ export interface Facts extends Boxes {
 
 /** `mark` is the attribute that holds the mark of an element. */
 export function readPage(mark: string): Facts {
-  const tools = inside(mark), words = readWords(tools), { points, meetings } = readMeetings(words), { root, width } = tools
+  const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   return {
     width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.under(document.body) ?? tools.ground),
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width),
-    lines: words.lines.map((l, i) => ({ ...l, ...points[i]! })), meetings, blocks: words.blocks, families: words.families,
+    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), meetings, blocks: words.blocks, families: words.families,
     ...readBoxes(tools), meant: tools.meant,
   }
 }

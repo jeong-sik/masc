@@ -7,7 +7,7 @@ import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
 import { FAINT, type Figured, figured } from './figures.ts'
-import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
+import { bothShow, type Lettered, letters, loudOn, paintLetters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
@@ -172,17 +172,21 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
       const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
-      await page.run(hideLetters)
+      await page.run(paintLetters, 'transparent')
       const bare = await pixels(), figures: Figured[] = []
       for (const f of facts.figures) {
-        const far = figured(f, bare, HALF), x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE)
-        const near = far && far.strongest < FAINT ? figured({ ...f, x: f.x - x, y: f.y - y }, await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, CLOSE), CLOSE) : undefined
-        if (far) figures.push(near ?? far)
+        const far = figured(f, bare, HALF)
+        if (!far) continue
+        if (far.strongest >= FAINT) { figures.push(far); continue }
+        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, CLOSE)
+        figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, CLOSE) ?? far)
       }
+      await page.run(paintLetters, loudOn(palette))
+      const drawn = { shot, bare, painted: await pixels(), scale: HALF }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
+      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, drawn))
       return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

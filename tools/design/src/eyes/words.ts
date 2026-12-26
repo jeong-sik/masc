@@ -18,8 +18,12 @@ export interface Line {
   readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
   /** Points that its letters cover, where they can be seen. None where the line cannot be set again. */
   readonly points: readonly Point[]
+  /** The same, where letters of another line stand so near that a picture does not tell whose they are. */
+  readonly mixed: readonly Point[]
   /** Points beside its letters, clear of all of them. */
   readonly blanks: readonly Point[]
+  /** How much its letters cover, in square px, where they can be seen. */
+  readonly area: number
   /** The colour of its letters as it is written, and how much of it shows, from 0 to 1. */
   readonly colour: string
   readonly strength: number
@@ -35,6 +39,8 @@ export interface Line {
   readonly out: { readonly box: string; readonly by: number } | null
 }
 export type Point = readonly [number, number]
+/** What is known of a line once it is set again. */
+export type Again = 'points' | 'mixed' | 'blanks' | 'area'
 
 export interface Block {
   readonly at: string
@@ -55,11 +61,10 @@ export interface Block {
 export interface Setting { readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string; readonly place: readonly [number, number, number, number, number, number] }
 
 export interface Words {
-  /** Their points are found when they are set again. */
-  readonly lines: readonly Omit<Line, 'points' | 'blanks'>[]
+  readonly lines: readonly Omit<Line, Again>[]
   /** One for each line; undefined where it runs downwards, along a path or in another way that a canvas cannot set. */
   readonly settings: readonly (Setting | undefined)[]
-  /** What of the page each line can show in before anything is scrolled. */
+  /** Where the letters of each line should be seen: in its box, and before anything is scrolled. */
   readonly windows: readonly Rect[]
   readonly blocks: readonly Block[]
   readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
@@ -145,7 +150,7 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
 
   // -- Text, line by line as it was set. --
   interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
-  const lines: Omit<Line, 'points' | 'blanks'>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
+  const lines: Omit<Line, Again>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   const range = document.createRange()
   let broken = false
@@ -192,7 +197,11 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
       const seenWide = Math.min(right, open.right) - Math.max(left, open.left), seenHigh = Math.min(bottom, open.bottom) - Math.max(top, open.top)
       const past = sides ? Math.max(right - scrollX - sides.right, sides.left - left + scrollX, (bottom - scrollY - sides.bottom), (sides.top - top + scrollY)) : 0
-      settings.push(setting); windows.push(open)
+      settings.push(setting)
+      windows.push(!sides ? open : {
+        left: Math.max(open.left, sides.left + scrollX), right: Math.min(open.right, sides.right + scrollX),
+        top: Math.max(open.top, sides.top + scrollY), bottom: Math.min(open.bottom, sides.bottom + scrollY),
+      })
       lines.push({
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,

@@ -1,7 +1,7 @@
 // Where the letters of each line lie, and which run into those of another.
 // Boxes say little here: a line of small letters can stand inside the box of a
 // tall one. So the lines are set again on a canvas. Runs inside the page.
-import type { Line, Point, Setting, Words } from './words.ts'
+import type { Again, Line, Point, Setting, Words } from './words.ts'
 
 /** Letters of two lines that run into each other. */
 export interface Meeting {
@@ -17,9 +17,9 @@ export interface Meeting {
   readonly ofLower: readonly Point[]
 }
 
-export function readMeetings({ lines, settings, windows }: Words): { points: { points: Point[]; blanks: Point[] }[]; meetings: Meeting[] } {
+export function readMeetings({ lines, settings, windows }: Words): { again: Pick<Line, Again>[]; meetings: Meeting[] } {
   // The strokes of small letters are thinner than a pixel, so they are set larger.
-  const MOST_PIXELS = 250_000, FINE = 28, INKED = 128, CLEAR = 0.03, MOST_POINTS = 24
+  const MOST_PIXELS = 250_000, FINE = 28, INKED = 128, CLEAR = 0.03, SOME = 24, PER_LETTER = 6
   // One letter has few strokes, which can slip between those of the word it lies on.
   const SPREAD = 0.08
   const sheet = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
@@ -35,23 +35,36 @@ export function readMeetings({ lines, settings, windows }: Words): { points: { p
     return inked
   }
   const scaleOf = ({ w, h }: Line['ink'], size: number) => Math.min(Math.max(1, FINE / size), Math.sqrt(MOST_PIXELS / (w * h)))
-  /** Some of the points where `is` holds, spread evenly. */
-  const pointsIn = (all: Uint8Array, is: (i: number) => boolean, area: Line['ink'], scale: number): Point[] => {
-    const wide = Math.ceil(area.w * scale), found: number[] = []
+  /** Some of the places where `is` holds, spread evenly. */
+  const some = (all: Uint8Array, is: (i: number) => boolean, most = SOME): number[] => {
+    const found: number[] = []
     for (let i = 0; i < all.length; i++) if (is(i)) found.push(i)
-    const step = Math.max(1, Math.floor(found.length / MOST_POINTS))
-    return found.filter((_, k) => k % step === 0).map(i => [Math.round(area.x + ((i % wide) + 0.5) / scale), Math.round(area.y + (Math.floor(i / wide) + 0.5) / scale)])
+    const step = Math.max(1, Math.floor(found.length / most))
+    return found.filter((_, k) => k % step === 0)
   }
+  const pointOf = (area: Line['ink'], scale: number) => (i: number): Point => {
+    const wide = Math.ceil(area.w * scale)
+    return [Math.round(area.x + ((i % wide) + 0.5) / scale), Math.round(area.y + (Math.floor(i / wide) + 0.5) / scale)]
+  }
+  const cross = (a: Line['ink'], b: Line['ink']) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
   // A blank keeps clear of any letter by this many px, half a pixel of the picture being blur, and stands
   // near one, in em: letters of another shape would lie there.
   const CLEAR_OF = 3, NEAR = 0.08
-  const points = lines.map(({ ink, size, within }, i) => {
+  const again = lines.map(({ ink, size, within, chars }, i) => {
     const setting = settings[i], open = windows[i]!
-    if (!setting || !within || ink.w < 1 || ink.h < 1) return { points: [], blanks: [] }
+    if (!setting || !within || ink.w < 1 || ink.h < 1) return { points: [], mixed: [], blanks: [], area: 0 }
     const scale = scaleOf(ink, size), shows = ([x, y]: Point) => x >= open.left && x < open.right && y >= open.top && y < open.bottom
     const letters = setAgain(setting, ink, scale), close = setAgain(setting, ink, scale, CLEAR_OF), wide = setAgain(setting, ink, scale, CLEAR_OF + 1 + size * NEAR)
-    return { points: pointsIn(letters, k => !!letters[k], ink, scale).filter(shows), blanks: pointsIn(close, k => !close[k] && !!wide[k], ink, scale).filter(shows) }
+    // Letters of other lines that stand here, each with the blur around it.
+    const others = settings.flatMap((its, k) => (its && k !== i && cross(ink, lines[k]!.ink) ? [setAgain(its, ink, scale, CLEAR_OF)] : []))
+    const alone = (k: number) => others.every(o => !o[k]), at = pointOf(ink, scale)
+    const all = some(letters, k => !!letters[k], Math.max(SOME, chars * PER_LETTER))
+    return {
+      points: all.filter(alone).map(at).filter(shows), mixed: all.filter(k => !alone(k)).map(at).filter(shows),
+      area: letters.reduce((n, is, k) => (is && shows(at(k)) ? n + 1 : n), 0) / scale ** 2,
+      blanks: some(close, k => !close[k] && !!wide[k] && alone(k)).map(at).filter(shows),
+    }
   })
 
   const meetings: Meeting[] = []
@@ -78,7 +91,7 @@ export function readMeetings({ lines, settings, windows }: Words): { points: { p
     if (!shared) return
     meetings.push({
       upper, lower, deep: Math.round((deep / scale) * 10) / 10, part: Math.min(1, Math.round((shared / Math.max(1, Math.min(ofFirst, ofSecond))) * 1000) / 1000),
-      ofUpper: pointsIn(first, i => !!first[i] && !second[i], area, scale), ofLower: pointsIn(second, i => !!second[i] && !first[i], area, scale),
+      ofUpper: some(first, i => !!first[i] && !second[i]).map(pointOf(area, scale)), ofLower: some(second, i => !!second[i] && !first[i]).map(pointOf(area, scale)),
     })
   }
   const down = lines.map((_, i) => i).sort((p, q) => lines[p]!.ink.y - lines[q]!.ink.y)
@@ -90,5 +103,5 @@ export function readMeetings({ lines, settings, windows }: Words): { points: { p
       if (b.x < a.x + a.w && a.x < b.x + b.w) meet(upper, down[k]!)
     }
   })
-  return { points, meetings }
+  return { again, meetings }
 }

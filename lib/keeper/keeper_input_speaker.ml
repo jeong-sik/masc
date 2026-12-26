@@ -279,10 +279,9 @@ let request_prefix_of_fields fields =
   match List.assoc_opt "request_bytes" fields, List.assoc_opt "request_sha256" fields with
   | None, None -> Ok None
   | Some (`Int bytes), Some (`String raw) when bytes >= 0 ->
-    (match Agent_core_sha256.consistent_of_hex_opt raw with
-     | Some digest when String.equal raw (Agent_core_sha256.to_hex digest) ->
-       Ok (Some { bytes; digest })
-     | Some _ | None -> malformed "invalid request_sha256 in input speaker")
+    (match Agent_core_sha256.of_hex raw with
+     | Ok digest -> Ok (Some { bytes; digest })
+     | Error _ -> malformed "invalid request_sha256 in input speaker")
   | _ -> malformed "input speaker needs both a nonnegative request_bytes and request_sha256"
 ;;
 

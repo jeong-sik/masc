@@ -188,6 +188,26 @@ describe('workspaces/infra', () => {
     }
   })
 
+  it.each([0, 3])('warns on Disk when only %i volumes can be confirmed', async (count) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      isSandboxesFleetGqlUrl(String(input)) ? sandboxesGqlResponse({
+        probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_000 },
+        summary: { ssh_keepers: 0 },
+        shim_parity: { status: 'undeclared' },
+        volume_gc_report: {
+          observed_at: 1_700_000_000, outcome: 'reported',
+          left_volumes: { count, size_bytes: 0, size_unknown: count, records_not_read: 2 },
+        },
+      }) : jsonResponse({})) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="disk" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      const warning = container.querySelector('[data-testid="sandbox-left-volumes"] [data-tone="warn"]')
+      expect(warning?.textContent).toContain('2')
+      if (count > 0) expect(warning?.textContent).toContain(String(count))
+      else expect(warning?.textContent).not.toContain('0')
+    })
+  })
+
   it('draws the Sandboxes and the Disk screens from one read, and has the server measure on refresh', async () => {
     const calls: { url: string; method: string }[] = []
     const gcObservedAt = Math.floor(Date.now() / 1000) - 3 * 3600
@@ -294,8 +314,13 @@ describe('workspaces/infra', () => {
     expect(volumes).toContain('2')
     expect(volumes).toContain('5')
     expect(volumes).toContain('3시간 전')
-    // Each count names the tool that deletes it: the volume GC does not touch the volumes Keepers left.
-    expect(volumes).toMatch(/masc_sandbox_volume_gc.*옛 볼륨 3개 · 42\.0 GiB.*masc_sandbox_old_volumes/s)
+    const left = container.querySelector('[data-testid="sandbox-left-volumes"]')!
+    expect(left.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('muted')
+    expect(left.textContent).toContain('3')
+    expect(left.textContent).toContain('42.0 GiB')
+    // Only the old-volumes tool handles this subset.
+    expect(left.querySelector('code')?.textContent).toBe('masc_sandbox_old_volumes')
+    expect(volumes).toContain('masc_sandbox_volume_gc')
     expect(container.querySelector('[data-testid="sandbox-cleanup-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
     const cleanup = container.querySelector('[data-testid="sandbox-cleanup-body"]')!.textContent
     expect(cleanup).toContain('slow-keeper')

@@ -91,7 +91,7 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
              | Ok (value, status) -> finish value (Request.Local_status status)
              | exception Not_ready detail ->
                observation := Remote.Execution_unavailable Remote.Connection_not_ready;
-               Request.record_incomplete prepared ~failure:Remote.Transport_failed ~detail;
+               Request.record_incomplete prepared ~failure:Remote.Not_sent ~detail;
                Error (Connection_not_ready detail)
            in
            let budget_spent () =

@@ -696,7 +696,10 @@ sentence saying so is not.
 
 A shim refusal (`remote_ssh_shim_config_error`, `effect_box_unsupported`,
 `effect_box_error`) reaches a Keeper as a failed lane whose detail is the
-shim's text. `keeper_lane_status` shows it as `shim_refused`.
+shim's text. `keeper_lane_status` shows it as `shim_refused`. A request that
+never left this server shows as `not_sent`, and its command did not run. One
+that left and whose answer could not be read shows as `transport_failed`, and
+its command may have run.
 
 When reporting an incident, include timestamp, endpoint, keeper, exact error,
 MASC source revision, shim probe/version, retryability, and observed recovery.

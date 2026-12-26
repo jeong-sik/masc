@@ -70,6 +70,7 @@ let microvm_guest_local_unavailable_reason =
    this process. Dispatches are indexed by Keeper, while the endpoint view
    can read the most recent dispatch across Keepers. A restart empties it. *)
 type dispatch_failure =
+  | Not_sent
   | Local_timeout
   | Remote_timeout
   | Transport_failed
@@ -1050,16 +1051,17 @@ let rec record_dispatch (shared : shared_state) ~dispatcher record =
   then record_dispatch shared ~dispatcher record
 ;;
 
-(* A transport failure is the endpoint not delivering the request, and so is
-   a local timeout: the host budget (connect + payload time + slack) ran out
-   before the shim answered, and the shim's own timer fires at the payload's
-   time, so the lane stalled. The other failures are the shim or the payload
-   answering: the lane works, the command did not. *)
+(* A request that was not sent and a transport failure are the endpoint not
+   delivering it, and so is a local timeout: the host budget (connect +
+   payload time + slack) ran out before the shim answered, and the shim's own
+   timer fires at the payload's time, so the lane stalled. The other failures
+   are the shim or the payload answering: the lane works, the command did
+   not. *)
 let lane_standing_of_dispatch ~endpoint = function
   | Payload_finished { at; status = _ } -> Lane_answering { at }
   | Dispatch_failed { at; failure; detail } ->
     (match failure with
-     | Transport_failed | Local_timeout -> Lane_failed { at; endpoint; detail }
+     | Not_sent | Transport_failed | Local_timeout -> Lane_failed { at; endpoint; detail }
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
@@ -1255,12 +1257,16 @@ let completed_execution_observation record raw_stderr =
             | Dispatch_failed { failure = Shim_refused; _ } -> true
             | Payload_finished _
             | Dispatch_failed
-                { failure = Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; _ } -> false) ->
+                { failure =
+                    ( Not_sent | Local_timeout | Remote_timeout | Transport_failed
+                    | Trailer_disagreement )
+                ; _
+                } -> false) ->
          Execution_unavailable Shim_refused_without_receipt
        | Ok _, Ok None -> Execution_unavailable Peer_receipt_missing
        | Error detail, _ | _, Error detail -> Execution_unavailable (Invalid_receipt detail))
   | Dispatch_failed
-      { failure = Local_timeout | Transport_failed | Trailer_disagreement; _ } -> None
+      { failure = Not_sent | Local_timeout | Transport_failed | Trailer_disagreement; _ } -> None
 ;;
 
 module Stdio_request = struct
@@ -1862,7 +1868,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
          before the shim answered: the shim's own timer fires at T, so this
          is a stalled lane, and a timeout status would invite a longer
          [timeout_sec] against it. *)
-      | Local_timeout | Transport_failed | Shim_refused | Trailer_disagreement ->
+      | Not_sent | Local_timeout | Transport_failed | Shim_refused | Trailer_disagreement ->
         Masc_exec.Sandbox_target.Lane_unavailable
     in
     Masc_exec.Sandbox_target.Transport_failed
@@ -1889,7 +1895,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
       | Openssh _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
         wire_env t env) with
-    | Error error -> transport_failed ~failure:Transport_failed error
+    | Error error -> transport_failed ~failure:Not_sent error
     | Ok env ->
       let injected = injected_env t in
       let env =
@@ -1902,7 +1908,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       let stdin = Option.value stdin_content ~default:"" in
       let cwd = match cwd with Some cwd -> cwd | None -> request_root in
       (match remote_cwd t ~request_root cwd with
-       | Error error -> transport_failed ~failure:Transport_failed error
+       | Error error -> transport_failed ~failure:Not_sent error
        | Ok cwd ->
       Eio.Switch.run (fun sw ->
       (* Both probe a first-time endpoint, so the capability is read after
@@ -1927,11 +1933,11 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         (* Nothing was written and the endpoint did nothing wrong, so no lane
            failure is recorded. *)
         observation := Execution_unavailable Request_withheld_at_deadline;
-        transport_failed ~failure:Transport_failed (transport_error t detail)
+        transport_failed ~failure:Not_sent (transport_error t detail)
       | Start (Error detail, _) ->
         record_dispatch_for t
-          (Dispatch_failed { at = Unix.gettimeofday (); failure = Transport_failed; detail });
-        transport_failed ~failure:Transport_failed detail
+          (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
+        transport_failed ~failure:Not_sent detail
       | Start (Ok v, timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
@@ -1953,7 +1959,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         }
       in
       (match Exec_ssh_protocol.encode_request request ~stdin with
-       | Error error -> transport_failed ~failure:Transport_failed error
+       | Error error -> transport_failed ~failure:Not_sent error
        | Ok frame ->
          if Atomic.compare_and_set t.shared.first_dispatch_logged false true
          then log_first_dispatch t;
@@ -2081,8 +2087,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
              let error = transport_error t detail in
              record_dispatch_for t
                (Dispatch_failed
-                  { at = Unix.gettimeofday (); failure = Transport_failed; detail = error });
-             transport_failed ?prefix_stderr ~failure:Transport_failed error
+                  { at = Unix.gettimeofday (); failure = Not_sent; detail = error });
+             transport_failed ?prefix_stderr ~failure:Not_sent error
            in
            match wire with
            | Wire_not_sent detail ->

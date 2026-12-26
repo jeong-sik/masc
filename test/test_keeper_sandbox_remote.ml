@@ -1049,7 +1049,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Shim_refused; detail; _ }) ->
      check bool "the shim's own words" true (contains "remote_ssh_path_jail_violation" detail)
-   | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; detail; _ }) ->
+   | Some (Dispatch_failed { failure = Not_sent | Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; detail; _ }) ->
      fail ("wrong class for a shim_error trailer: " ^ detail)
    | Some (Payload_finished _) | None -> fail "a shim_error trailer is a lane failure");
   let cli, _ = make_stub ~dir:base_path ~mode:"malformed" in
@@ -1057,7 +1057,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   let _ = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~cwd:None () in
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Transport_failed; _ }) -> ()
-   | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
+   | Some (Dispatch_failed { failure = Not_sent | Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
      fail ("wrong class for an unreadable trailer: " ^ detail)
    | Some (Payload_finished _) | None -> fail "an unreadable trailer is a lane failure");
   (match standing () with
@@ -1511,7 +1511,14 @@ let test_the_lane_status_names_who_acts () =
         { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current; observed_at = 2.0
         ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } }) in
   check bool "a successful probe does not settle an uncertain dispatch" true
-    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" reconnected)))
+    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" reconnected)));
+  let unsent = report
+      (Some (Keeper_sandbox_remote.Dispatch_failed { at; failure = Not_sent; detail = "refused" }))
+      Keeper_sandbox_remote.Probe_not_asked in
+  check string "a request that was not sent is a class of its own" "not_sent"
+    (Yojson.Safe.Util.to_string (field "failure" (field "last_dispatch" unsent)));
+  check bool "and sends nobody to look for effects" false
+    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" unsent)))
 ;;
 
 let test_lane_error_codes () =

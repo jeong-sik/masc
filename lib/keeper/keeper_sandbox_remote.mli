@@ -254,13 +254,16 @@ val observe_supported : t -> bool
     the message. *)
 
 type dispatch_failure =
+  | Not_sent
+      (** no byte of the request was written, so the command did not run: the
+          endpoint did not answer its probe or was not ready for the request,
+          or its shim does not offer the Effect box *)
   | Local_timeout  (** the host budget ran out before the shim answered *)
   | Remote_timeout  (** the shim's own timer killed the payload *)
   | Transport_failed
-      (** no readable trailer: the connection, the transport's exit, or a
-          trailer this build cannot read; a version error names itself in
-          the detail. Also an [Effect] request {!runner} did not send because
-          the shim does not offer the Effect box *)
+      (** the request was written and no readable trailer came back: the
+          connection, the transport's exit, or a trailer this build cannot
+          read; a version error names itself in the detail *)
   | Shim_refused  (** the shim answered a [shim_error]: jail, config, box *)
   | Trailer_disagreement  (** transport status and trailer contradict *)
 
@@ -343,8 +346,8 @@ val report : t -> lane_report
 
 (** What this server process last saw of one Keeper's lane. [Lane_failed]
     is a probe that gave no usable answer, or a dispatch the endpoint did not
-    deliver ([Transport_failed], or a [Local_timeout] before the shim
-    answered); an Execute is refused or fails while it holds.
+    deliver ([Not_sent], [Transport_failed], or a [Local_timeout] before the
+    shim answered); an Execute is refused or fails while it holds.
     [Lane_answering] is a probe that answered or a dispatch the shim replied
     to, whether or not the command succeeded. A failure of the payload or the
     shim's refusal does not make the lane fail. *)

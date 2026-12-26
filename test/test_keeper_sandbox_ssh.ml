@@ -487,15 +487,21 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
     in
     let status, stdout, stderr = run_request runner () in
     check bool (mode ^ ": back before the deadline") false (Monotonic_deadline.passed deadline);
-    !receipt, status, stdout, stderr, frame_path
+    let recorded = (Keeper_sandbox_remote.report state).last_dispatch in
+    !receipt, recorded, status, stdout, stderr, frame_path
   in
   let sent_nothing (mode, said) =
-    let receipt, _, stdout, stderr, frame_path = run mode in
+    let receipt, recorded, _, stdout, stderr, frame_path = run mode in
     check bool (mode ^ ": not sent") true
       (receipt
        = Some
            (Keeper_sandbox_remote.Execution_unavailable
               Keeper_sandbox_remote.Connection_not_ready));
+    check bool (mode ^ ": the lane says so too") true
+      (match recorded with
+       | Some (Keeper_sandbox_remote.Dispatch_failed { failure = Not_sent; _ }) -> true
+       | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _)
+       | None -> false);
     check bool (mode ^ ": the stub got no byte of it") false (Sys.file_exists frame_path);
     check string (mode ^ ": what the machine said is not output") "" stdout;
     check bool (mode ^ ": the failure says why") true (contains said stderr)
@@ -508,7 +514,7 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
   Eio.Fiber.both
     (fun () -> sent_nothing ("silent", "did not say it was ready"))
     (fun () ->
-       let _, status, _, _, frame_path = run "slow-login" in
+       let _, _, status, _, _, frame_path = run "slow-login" in
        check status_testable "a slow login still gets its request run" (Unix.WEXITED 0) status;
        check bool "the machine had it" true (Sys.file_exists frame_path));
   let silent_pid =
@@ -518,14 +524,19 @@ let test_nothing_is_sent_before_the_machine_is_ready () =
     (match Unix.kill silent_pid 0 with
      | () -> false
      | exception Unix.Unix_error (Unix.ESRCH, _, _) -> true);
-  let receipt, _, _, _, frame_path = run "connection-lost" in
+  let receipt, recorded, _, _, _, frame_path = run "connection-lost" in
   check bool "a request that left stays unknown" true
     (receipt
      = Some
          (Keeper_sandbox_remote.Execution_unavailable
             (Keeper_sandbox_remote.Transport_unavailable
                Keeper_sandbox_remote.Acceptance_not_asked)));
-  check bool "because the machine had it" true (Sys.file_exists frame_path)
+  check bool "because the machine had it" true (Sys.file_exists frame_path);
+  check bool "and the lane does not call it unsent" true
+    (match recorded with
+     | Some (Keeper_sandbox_remote.Dispatch_failed { failure = Transport_failed; _ }) -> true
+     | Some (Keeper_sandbox_remote.Dispatch_failed _ | Keeper_sandbox_remote.Payload_finished _)
+     | None -> false)
 ;;
 
 let test_shim_error () =

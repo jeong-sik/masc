@@ -270,6 +270,10 @@ let test_an_ssh_session_that_never_got_ready_sends_nothing () =
     check int "the caller was asked once" 1 !dispatches;
     check bool "one receipt that nothing was sent" true
       (!receipts = [Remote.Execution_unavailable Remote.Connection_not_ready]);
+    check bool "the lane says the same" true
+      (match (Remote.report fixture.endpoint).last_dispatch with
+       | Some (Remote.Dispatch_failed {failure=Remote.Not_sent;_}) -> true
+       | Some (Remote.Dispatch_failed _ | Remote.Payload_finished _) | None -> false);
     let sent = Filename.concat fixture.dir "sent" in
     check string "the client had no byte of the request" ""
       (if Sys.file_exists sent then load sent else ""))
@@ -308,8 +312,8 @@ let test_dispatch_hook_cannot_redirect_carrier_cwd () =
        (match completion.Request.dispatch with
         | Remote.Dispatch_failed {failure=Remote.Trailer_disagreement;_} -> ()
         | Remote.Dispatch_failed
-            {failure=Remote.Local_timeout | Remote.Remote_timeout | Remote.Transport_failed
-              | Remote.Shim_refused;_}
+            {failure=Remote.Not_sent | Remote.Local_timeout | Remote.Remote_timeout
+              | Remote.Transport_failed | Remote.Shim_refused;_}
         | Remote.Payload_finished _ -> fail "scripted mismatch acquired a successful receipt");
        check bool "one final observation" true (!receipts = [completion.execution])
      | Error _ -> fail "host carrier did not complete the scripted request");
@@ -489,8 +493,8 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
       (match completion.dispatch with
        | Remote.Dispatch_failed {failure=Remote.Trailer_disagreement;_} -> ()
        | Remote.Payload_finished _
-       | Remote.Dispatch_failed {failure=(Remote.Local_timeout | Remote.Remote_timeout
-           | Remote.Transport_failed | Remote.Shim_refused);_} ->
+       | Remote.Dispatch_failed {failure=(Remote.Not_sent | Remote.Local_timeout
+           | Remote.Remote_timeout | Remote.Transport_failed | Remote.Shim_refused);_} ->
          fail "mismatched result was accepted");
       (match completion.execution with
        | Remote.Execution_unavailable (Remote.Invalid_receipt _) -> ()

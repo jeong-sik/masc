@@ -258,6 +258,103 @@ let test_preflight_ready_and_unreachable () =
   | Ok () -> fail "stopped endpoint passed preflight"
 ;;
 
+(* What a Keeper reads on a machine that let it in once and then refuses its
+   login: the answer of Execute, and keeper_lane_status. Each command leaves a
+   file, so the machine itself says which of the two ran. *)
+let test_a_refused_login_is_told_as_not_sent () =
+  let fixture = fixture () in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Masc_test_deps.init_eio_clock ~sw env;
+  Process_eio.init ~cwd_default:(Eio.Stdenv.fs env)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+  Eio.Switch.on_release sw (fun () ->
+    Process_eio.reset_for_testing ();
+    Keeper_approval_queue.For_testing.reset_runtime_state ());
+  let base_path = Filename.concat fixture.key_dir "keeper-base" in
+  let save path content =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600 path
+      (fun channel -> output_string channel content)
+  in
+  let key = Filename.concat base_path (Exec_ssh_endpoint.default_identity_file ~name:"fixture") in
+  save key (In_channel.with_open_bin (endpoint fixture).identity_file In_channel.input_all);
+  save (Filename.concat base_path ".masc/config/runtime.toml")
+    (Exec_ssh_endpoint.to_toml
+       { (endpoint fixture) with name = "fixture"; identity_file = key; env_allowlist = [] });
+  save (Filename.concat base_path ".masc/config/keepers/keeper-a.toml")
+    "[keeper]\ninstructions = \"SSH fixture\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"fixture\"\n";
+  let config = Workspace.default_config base_path in
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String "keeper-a"; "trace_id", `String "ssh-fixture" ])
+    with
+    | Ok meta ->
+      { meta with
+        sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      ; always_allow = Some true
+      }
+    | Error error -> fail error
+  in
+  (match Keeper_meta_store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error error -> fail error);
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> fail (Keeper_approval_queue_result.install_error_to_string error));
+  let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p cwd;
+  let execute argv =
+    Keeper_tool_execute_runtime.handle_tool_execute_with_outcome ~turn_sandbox_factory:None
+      ~config ~meta ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+      ~result_projection:Tool_output.default_model_projection
+      ~args:
+        (`Assoc
+          [ "argv", `List (List.map (fun arg -> `String arg) argv); "cwd", `String cwd ])
+      ()
+  in
+  let read path json =
+    List.fold_left (fun json name -> Yojson.Safe.Util.member name json) json path
+    |> Yojson.Safe.Util.to_string
+  in
+  let first = execute [ "touch"; "ran-before" ] in
+  (match first.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Failed _ | Tool_result.Deferred _ ->
+     failf "the machine did not run the first command: %s" first.raw_output);
+  let other = Filename.concat fixture.key_dir "other_ed25519" in
+  (match
+     Process_eio.run_argv_with_status_split ~timeout_sec:5.0 ~env:(Unix.environment ())
+       [ "ssh-keygen"; "-q"; "-t"; "ed25519"; "-N"; ""; "-f"; other ]
+   with
+   | Unix.WEXITED 0, _, _ -> Sys.rename other key
+   | status, _, stderr -> failf "ssh-keygen: %s %s" (status_to_string status) stderr);
+  let refused = execute [ "touch"; "ran-after" ] in
+  (match refused.data with
+   | Some payload ->
+     check string "Execute says it was not sent" "request_not_sent"
+       (read [ "status"; "outcome" ] payload);
+     let output = read [ "output" ] payload in
+     check bool ("with ssh's own reason: " ^ output) true
+       (String_util.contains_substring output "Permission denied")
+   | None -> failf "Execute left no typed result: %s" refused.raw_output);
+  check string "the lane status says the same" "not_sent"
+    (read [ "last_dispatch"; "failure" ]
+       (Keeper_tool_lane_status.handle ~config ~meta ~args:(`Assoc [])));
+  let machine = state fixture in
+  let left_a_file name =
+    direct_status machine
+      (Filename.quote_command "test"
+         [ "-e"; Filename.concat (Keeper_sandbox_remote.workspace_root machine) name ])
+  in
+  check bool "the first command ran on the machine" true
+    (status_is (Unix.WEXITED 0) (left_a_file "ran-before"));
+  check bool "the refused one did not" true
+    (status_is (Unix.WEXITED 1) (left_a_file "ran-after"))
+;;
+
 let () =
   run "keeper SSH integration"
     [ ( "live fixture"
@@ -273,5 +370,7 @@ let () =
         ; test_case "env policy" `Quick test_env_policy
         ; test_case "preflight ready and unreachable" `Quick
             test_preflight_ready_and_unreachable
+        ; test_case "a refused login is told as not sent" `Quick
+            test_a_refused_login_is_told_as_not_sent
         ] )
     ]

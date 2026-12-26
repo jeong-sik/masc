@@ -5,6 +5,9 @@
   that far, the command did not run, and `Execute` says so with
   `request_not_sent`. Some of these used to be answered as `unknown`, which
   told the Keeper to look for effects that could not be there.
+- `keeper_lane_status` shows a request that never left this server as
+  `not_sent`, on SSH endpoints and in microVMs. It used to show it as
+  `transport_failed`, together with requests that may have run.
 - The time a command gets on an SSH endpoint now starts when the endpoint is
   ready. Waiting for that has its own limit: one minute, or the endpoint's
   `connect_timeout_sec` plus five seconds where that is longer. A GitHub

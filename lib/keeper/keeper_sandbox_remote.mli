@@ -200,10 +200,12 @@ val create_ssh_connections :
 
 val end_ssh_connections : (openssh -> bool) -> unit
 (** End the connections of the OpenSSH endpoints that the function picks, with
-    the commands on them, and forget what this process knows of those
-    endpoints. It is asked about every declaration used since the server
-    started, one that was edited since included. Returns when the connections
-    are gone. Call it on the domain of the server's root switch. *)
+    the commands on them, and forget what those endpoints' shims answered. It
+    is asked about every declaration used since the server started, one that
+    was edited since included. What a preflight found is kept until it is due:
+    the next request opens a connection of its own, and that one's answer
+    counts. Returns when the connections are gone. Call it on the domain of the
+    server's root switch. *)
 
 val sessions_on_one_connection : Exec_ssh_endpoint.t -> int
 (** How many SSH sessions an endpoint has to take at once on a connection that

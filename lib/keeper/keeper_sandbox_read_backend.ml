@@ -370,11 +370,16 @@ let run_captured ?read_authority ?turn_sandbox_factory
     match resolve_read_dispatch ~turn_sandbox_factory ~meta ~cwd with
     | Error _ as error -> error
     | Ok Remote_dispatch ->
-      run_endpoint_command_with_status
-        ~acquire_endpoint:(fun ~cwd ->
-          Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory
-            ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
-        ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ()
+      (* The connection to an SSH endpoint belongs to the server's own domain,
+         and a recall checks the sources of a Keeper's memory on a worker
+         domain. A read handed over goes on when its caller is cancelled: it
+         ends within its own time and leaves nothing on the endpoint. *)
+      Eio_context.run_on_owner_domain (fun () ->
+        run_endpoint_command_with_status
+          ~acquire_endpoint:(fun ~cwd ->
+            Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory
+              ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
+          ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
     | Ok Attached_guest ->
       (* Apple endpoint admission observes guest ownership and state before
          returning; other backends rely on exec. After an error, a separate

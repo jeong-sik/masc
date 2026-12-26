@@ -2250,19 +2250,19 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
       in
       let refused detail = Request_not_sent, detail in
-      (* What the request goes out on. [sw] gives the slot back from the
-         moment it is taken, so a deadline that wins the race against the
-         taking cannot keep it. *)
+      (* What the request goes out on, with the shim's answer it is framed by.
+         [sw] gives the slot back from the moment it is taken, so a deadline
+         that wins the race against the taking cannot keep it. *)
       let take () =
         match carrier with
         | Local_process { request; _ } ->
           let* v = Result.map_error refused (major ()) in
           let (_ : session) = take_session ~sw t.shared.semaphore in
-          Ok (v, send_to_process request)
+          Ok (v, Atomic.get t.shared.probe_answer, send_to_process request)
         | Guest_agent { host_socket; expected } ->
           let* v = Result.map_error refused (major ()) in
           let (_ : session) = take_session ~sw t.shared.semaphore in
-          Ok (v, send_to_agent t ~host_socket ~expected)
+          Ok (v, Atomic.get t.shared.probe_answer, send_to_agent t ~host_socket ~expected)
         | Ssh_client { openssh; _ } ->
           (* The slot comes first: a connection borrowed before it could be
              due for replacement by the time the slot is free. *)
@@ -2276,19 +2276,26 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               Connection_not_ready, transport_error t ("the request was not sent: " ^ detail))
           in
           unavailable Request_not_sent;
-          let* v =
+          let* v, answer =
             Result.map_error refused
               (match Keeper_ssh_connection.first_answer lease with
-               | None -> major ()
+               | None ->
+                 let* v = major () in
+                 Ok (v, Atomic.get t.shared.probe_answer)
                | Some probe ->
                  let* answer =
                    Result.map_error
                      (fun failure -> preflight_failure_text (unsent_without_probe t failure))
                      (answer_of_opening t probe)
                  in
-                 Result.map_error preflight_failure_text (major_of_answer t ~mode answer))
+                 let* v =
+                   Result.map_error preflight_failure_text (major_of_answer t ~mode answer)
+                 in
+                 (* A probe that runs beside this request records its own
+                    answer, and may not have done so yet. *)
+                 Ok (v, Some answer))
           in
-          Ok (v, send_over_ssh openssh lease ~session ~deadline)
+          Ok (v, answer, send_over_ssh openssh lease ~session ~deadline)
       in
       let overhead =
         match carrier with
@@ -2308,13 +2315,13 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         record_dispatch_for t
           (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
         transport_failed ~failure:Not_sent detail
-      | Start (Ok (v, send), timeout_sec) ->
+      | Start (Ok (v, answer, send), timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
       let acceptance_frame =
         (* A v2 frame cannot carry the request, so a probe that changed
            between the two reads never yields a frame that cannot be encoded. *)
-        acceptance_requested_of_probe ~v (Atomic.get t.shared.probe_answer)
+        acceptance_requested_of_probe ~v answer
       in
       let request : Exec_ssh_protocol.request =
         { v

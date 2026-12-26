@@ -88,8 +88,9 @@ Keepers. sshd has to take two SSH sessions more than that at once on one
 connection: one for the readiness probe and the connection's own. `MaxSessions`
 in its `sshd_config` sets the limit, and sshd's default of 10 fits the default
 of 8. With a lower limit, requests fail with `the request was not sent` while
-the endpoint is busy. Bootstrap opens that many and stops when the endpoint
-refuses one. On an endpoint that is already registered, look yourself:
+the endpoint is busy. Bootstrap opens that many, and stops when the endpoint
+refuses one or when it cannot tell. On an endpoint that is already registered,
+look yourself:
 
 ```sh
 sudo sshd -T | grep -i maxsessions
@@ -181,7 +182,7 @@ The bootstrap then:
 4. uploads and installs the shim and `/etc/masc-exec-shim.conf`;
 5. records the remote shim probe under `/usr/local/share/masc/`;
 6. checks that one connection takes `max_concurrent_sessions` + 2 SSH sessions
-   at once, and stops there when it takes fewer;
+   at once, and stops there when it takes fewer or when the check itself fails;
 7. prepares `remote_root/<keeper>` for every `--keeper` and
    `--github-token-file` name; when a token is supplied, creates `.config/gh`
    there and sends the token only on SSH stdin;
@@ -586,8 +587,9 @@ them now:
    sudo kill <pid of the line that ends in user@notty>
    ```
 
-A deleted Keeper whose endpoint goes with it needs neither: its connections end
-with the key.
+Deleting a Keeper ends the connections of the endpoint that goes with it, once
+the endpoint's key file is gone. When the server log says that the key was
+kept, the connection stays, with no requests on it, for up to 30 minutes.
 
 ### When a keeper is deleted
 

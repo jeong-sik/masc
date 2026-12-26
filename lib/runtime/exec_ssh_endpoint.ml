@@ -91,7 +91,7 @@ type t =
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
     (** Concurrent SSH requests admitted for this endpoint across Keepers.
-        Each request authenticates its own connection. Default
+        They share one connection. Default
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)

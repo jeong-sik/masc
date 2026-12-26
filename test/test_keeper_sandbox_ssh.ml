@@ -916,6 +916,9 @@ let test_a_deadline_ends_the_wait_for_a_login () =
             Keeper_sandbox_remote.Request_withheld_at_deadline));
   check bool "which is no failure of the machine" true
     (Option.is_none (Keeper_sandbox_remote.report state).last_dispatch);
+  (* The stand-in records the login once its shell has started, which a busy
+     host may do after the deadline. *)
+  eventually ~clock "the login is recorded" (fun () -> not (List.is_empty (dials frame_path)));
   match dials frame_path with
   | [ login ] -> check bool "the login goes on for the next request" false (gone login.pid)
   | dialed -> failf "expected the login alone, got %d ssh" (List.length dialed)

@@ -110,6 +110,9 @@ test('the letters of a sheet are all it can show, not only what it shows at rest
   const found = lettersOf(['<style>b::after{content:"\\2192"}</style><p title="쪽지">빵&middot;<b hidden>숨</b></p>'])
   for (const letter of '빵·숨쪽지→ Zz~\u00a0…') assert.ok(found.has(letter), letter)
   assert.ok(!found.has('밥'))
+  // Written in pieces, and counted by a list.
+  const drawn = lettersOf([`<ol style="list-style: hangul"><li>${'밥'.normalize('NFD')}</ol>`])
+  for (const letter of '밥가하') assert.ok(drawn.has(letter), letter)
 })
 
 test('a levelled face has the usual height, and its middle in the middle of the line', () => {

@@ -6,14 +6,19 @@ import { nodesOf } from './tree.ts'
 // What a browser adds by itself: the end of a line cut short, the points of a
 // list, a hyphen, quotation marks.
 const BY_ITSELF = '\u00a0…•◦▪‐“”‘’'
+// What the counters of a list write that CSS calls hangul, hangul-consonant and
+// korean-…: 가. 나. 다., ㄱ. ㄴ. ㄷ., 일. 이. 삼., 一. 二. 三. and 壹. 貳. 參., with 마이너스 below 0.
+const COUNTER = /hangul|hanja/i, COUNTED = '가나다라마바사아자차카타파하ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ영일이삼사오육칠팔구십백천너스零一二三四五六七八九十百千壹貳參拾仟'
 const FIRST_PRINTED = 0x20, LAST_PRINTED = 0x7e, LAST_CODE = 0x10ffff
 const ESCAPED = /\\([0-9a-f]{1,6})/gi
 
 export function lettersOf(sources: readonly string[]): Set<string> {
   const found = new Set<string>(BY_ITSELF)
   for (let code = FIRST_PRINTED; code <= LAST_PRINTED; code++) found.add(String.fromCodePoint(code))
-  const add = (text: string) => { for (const letter of text) if (letter >= ' ') found.add(letter) }
+  // One that is written in pieces, as in the name of a file on a Mac, is drawn whole where the font has it whole.
+  const add = (text: string) => { for (const letter of text + text.normalize('NFC')) if (letter >= ' ') found.add(letter) }
   for (const source of sources) {
+    if (COUNTER.test(source)) add(COUNTED)
     // The parser turns &middot; and &#8212; into their letters.
     for (const node of nodesOf(parseFragment(source))) {
       if ('value' in node) add(node.value)

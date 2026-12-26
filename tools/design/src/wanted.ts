@@ -68,8 +68,8 @@ const unescaped = (text: string) => text.replace(ESCAPED, (_, digits: string | u
 
 function lettersIn({ styles, said }: Words): Set<string> {
   const written = [...styles.matchAll(ASIDE)].map(m => unescaped(m[1] ?? m[2] ?? '')).join('')
-  // Styles can set any word in capitals.
-  return new Set([...new Set(`${said}${written}`)].flatMap(l => [l, ...l.toUpperCase(), ...l.toLowerCase()]).filter(l => l > ' '))
+  // A letter that is written in pieces is drawn whole. Styles can set any word in capitals.
+  return new Set([...new Set(`${said}${written}`.normalize('NFC'))].flatMap(l => [l, ...l.toUpperCase(), ...l.toLowerCase()]).filter(l => l > ' '))
 }
 
 const MOST_WORDS = [...families.keys()].reduce((most, name) => Math.max(most, name.split(' ').length), 0)

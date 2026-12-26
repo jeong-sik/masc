@@ -41,7 +41,7 @@ describe('ReadAgain', () => {
   afterEach(() => { vi.useRealTimers() })
   const shown = () => screen.queryByTestId('read-again') !== null
 
-  it('stands while a read has failed, kept value or not, and while one stays out too long', () => {
+  it('stands while a read has failed, kept value or not, and while the first one stays out too long', () => {
     const reread = vi.fn(() => Promise.resolve())
     const view = render(html`<${ReadAgain} reads=${[observedValue([])]} onReread=${reread} />`)
     const after = (...reads: Observed<unknown>[]) => {
@@ -54,7 +54,10 @@ describe('ReadAgain', () => {
     expect(after(observedLoading())).toBe(false)
     act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS) })
     expect(shown()).toBe(true)
-    expect(after(observedValue([]))).toBe(false)
+    // A slow re-read of a value that is on screen offers nothing to press.
+    expect(after(observedValue([], 0, true))).toBe(false)
+    act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS) })
+    expect(shown()).toBe(false)
   })
 })
 

@@ -1,8 +1,18 @@
-/* Usage: one chart for each number, side by side where they fit. */
+/* Usage: one chart for each number, side by side where they fit. A number that no model reported has no chart: one
+   line under them says so. */
 
 .us-charts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: var(--sp-3);
   min-width: 0;
+}
+
+/* About as tall as a chart, so that choosing a period does not move the page under the switch. */
+.us-reading { min-height: 17rem; }
+
+.us-unreported {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
 }

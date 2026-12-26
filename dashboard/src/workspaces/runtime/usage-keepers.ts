@@ -154,8 +154,6 @@ function usageRowOf(row: KeeperCostRow): KeeperUsageRow {
   }
 }
 
-const hasSpend = (row: KeeperUsageRow): boolean => row.spendUsd.kind === 'value' && row.spendUsd.data > 0
-
 const COLUMNS: readonly DataTableColumn<KeeperUsageRow>[] = [
   {
     id: 'keeper',
@@ -213,15 +211,19 @@ const COLUMNS: readonly DataTableColumn<KeeperUsageRow>[] = [
   },
 ]
 
-type KeeperQuickFilter = 'all' | 'spend'
+const WITHOUT_SPEND = COLUMNS.filter((column) => column.id !== 'spend')
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   const action = sharedListNavDelta(event)
   return action === 'home' || action === 'end' ? null : action
 }
 
-function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly onNavigate: (path: string) => void }) {
-  const { rows, onNavigate } = props
+function KeeperTable(props: {
+  readonly rows: readonly KeeperUsageRow[]
+  readonly columns: readonly DataTableColumn<KeeperUsageRow>[]
+  readonly onNavigate: (path: string) => void
+}) {
+  const { rows, columns, onNavigate } = props
   const wrapRef = useRef<HTMLDivElement>(null)
   const pendingFocusRef = useRef<string | null>(null)
   const sortedRef = useRef<readonly KeeperUsageRow[]>([])
@@ -229,16 +231,10 @@ function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly
     sortedRef.current = sorted
   }, [])
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<KeeperQuickFilter>('all')
   const [selected, setSelected] = useState<string | null>(null)
 
-  const spenders = useMemo(() => rows.filter(hasSpend).length, [rows])
   const wanted = query.trim().toLowerCase()
-  const filtering = wanted !== '' || filter !== 'all'
-  const shown = useMemo(
-    () => rows.filter((r) => (filter === 'all' || hasSpend(r)) && r.keeper.toLowerCase().includes(wanted)),
-    [rows, filter, wanted],
-  )
+  const shown = useMemo(() => rows.filter((r) => r.keeper.toLowerCase().includes(wanted)), [rows, wanted])
 
   useEffect(() => {
     if (shown.length === 0) {
@@ -317,25 +313,7 @@ function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly
           }
         }}
       />
-      <div role="group" aria-label="Keeper 필터" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className="btn-ghost btn-compact"
-          aria-pressed=${filter === 'all'}
-          onClick=${() => setFilter('all')}
-        >
-          전체 (${rows.length})
-        </button>
-        <button
-          type="button"
-          className="btn-ghost btn-compact"
-          aria-pressed=${filter === 'spend'}
-          onClick=${() => setFilter('spend')}
-        >
-          비용 발생 (${spenders})
-        </button>
-      </div>
-      ${filtering && html`
+      ${wanted !== '' && html`
         <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
           ${shown.length} / ${rows.length}
         </span>
@@ -344,7 +322,7 @@ function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly
     <div ref=${wrapRef}>
       <${DataTable}
         data=${shown}
-        columns=${COLUMNS}
+        columns=${columns}
         getRowId=${(r: KeeperUsageRow) => r.keeper}
         initialSort=${{ id: 'tokens', desc: true }}
         selectedRowId=${selected}
@@ -353,7 +331,7 @@ function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly
         virtualizeThreshold=${30}
         maxHeight=${420}
         caption="Keeper별 토큰과 비용"
-        emptyLabel="필터 조건에 맞는 Keeper가 없습니다."
+        emptyLabel="찾는 이름의 Keeper가 없습니다."
       />
     </div>
   `
@@ -361,6 +339,8 @@ function KeeperTable(props: { readonly rows: readonly KeeperUsageRow[]; readonly
 
 export function UsageKeepers(props: {
   readonly costs: Observed<KeeperCostsPayload>
+  /** The screen shows an amount for its period, so a table without one has to say why. */
+  readonly amountAbove: boolean
   readonly onNavigate: (path: string) => void
 }) {
   const { costs } = props
@@ -368,12 +348,16 @@ export function UsageKeepers(props: {
     () => costs.kind === 'value' ? costs.data.keepers.filter((row) => !restedAllDay(row)).map(usageRowOf) : [],
     [costs],
   )
+  const silent = rows.filter((row) => row.spendUsd.kind === 'unreported').length
+  const spendKnown = silent < rows.length
   return html`
     <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="usage-keepers">
       <div className="wka-h" style=${{ margin: 0, flexWrap: 'wrap' }}>
         <h2>Keeper별 · 최근 24시간</h2>
-        ${rows.length > 0 && html`
-          <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>구독 계정은 비용을 알려 주지 않아 ‘미보고’로 적습니다.</span>
+        ${silent > 0 && (spendKnown || props.amountAbove) && html`
+          <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+            ${spendKnown ? '구독 계정은 비용을 알려 주지 않아 ‘미보고’로 적습니다.' : '최근 24시간에는 비용을 아는 Keeper가 없습니다.'}
+          </span>
         `}
       </div>
       ${costs.kind === 'failed' && html`
@@ -386,7 +370,7 @@ export function UsageKeepers(props: {
       `}
       ${costs.kind === 'loading' && html`<div className="wka-card dtable-absent">불러오는 중…</div>`}
       ${costs.kind === 'value' && rows.length === 0 && html`<div className="wka-card dtable-absent">이 동안 일한 Keeper가 없습니다.</div>`}
-      ${rows.length > 0 && html`<${KeeperTable} rows=${rows} onNavigate=${props.onNavigate} />`}
+      ${rows.length > 0 && html`<${KeeperTable} rows=${rows} columns=${spendKnown ? COLUMNS : WITHOUT_SPEND} onNavigate=${props.onNavigate} />`}
     </section>
   `
 }

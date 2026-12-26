@@ -25,7 +25,30 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function mockUsageResponses() {
+interface UsageAnswer {
+  /** What every Keeper's day cost; left out, the Keepers differ. */
+  readonly costUsd?: number | null
+  readonly buckets?: readonly { readonly ts_start: number; readonly cost: number | null }[]
+}
+
+function modelOf(buckets: NonNullable<UsageAnswer['buckets']>) {
+  const answered = { entryCount: 1, successCount: 1, errorCount: 0, p50LatencyMs: 900, p95LatencyMs: 900 }
+  return {
+    ...answered,
+    modelId: 'model-a',
+    entryCount: buckets.length,
+    successCount: buckets.length,
+    totalCostUsd: null,
+    totalToolCalls: 0,
+    buckets: buckets.map((b) => ({ ...answered, tsStart: b.ts_start, errorRate: 0, totalCostUsd: b.cost })),
+  }
+}
+
+function mockUsageResponses({ costUsd, buckets = [] }: UsageAnswer = {}) {
+  const sameCost = costUsd === undefined ? {} : {
+    totalCostUsd: costUsd,
+    costSamples: { reported: costUsd === null ? 0 : 1, unreported: costUsd === null ? 1 : 0, unread: 0 },
+  }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const relay = parseGraphqlRequest(url, init)
@@ -37,9 +60,9 @@ function mockUsageResponses() {
           modelsMetrics: {
             windowMinutes: vars.windowMinutes,
             bucketMinutes: vars.bucketMinutes,
-            totalEntries: 0,
+            totalEntries: buckets.length,
             totalErrorEntries: 0,
-            models: [],
+            models: buckets.length > 0 ? [modelOf(buckets)] : [],
           },
         },
       })
@@ -95,7 +118,7 @@ function mockUsageResponses() {
                 cacheHitPct: 75,
                 p95LatencyMs: 650,
               },
-            ],
+            ].map((row) => ({ ...row, ...sameCost })),
           },
         },
       })
@@ -195,7 +218,7 @@ describe('UsageTab UX & keyboard navigation', () => {
     })
   })
 
-  it('supports / search focus, Escape clear, quick filters with aria-pressed and active count, and empty filter copy', async () => {
+  it('focuses the Keeper search with /, narrows the rows, and clears it with Escape', async () => {
     mockUsageResponses()
     render(html`<${UsageTab} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
@@ -212,39 +235,40 @@ describe('UsageTab UX & keyboard navigation', () => {
     fireEvent.keyDown(window, { key: '/' })
     expect(document.activeElement).toBe(searchInput)
 
-    const filterGroup = container.querySelector('[role="group"][aria-label="Keeper 필터"]')!
-    const buttons = Array.from(filterGroup.querySelectorAll('button'))
-    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
-      '전체 (3)',
-      '비용 발생 (1)',
-    ])
-    expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true')
-    expect(buttons[1]?.getAttribute('aria-pressed')).toBe('false')
-
-    // Filter: 비용 발생
-    fireEvent.click(buttons[1]!)
+    fireEvent.change(searchInput, { target: { value: 'ALPHA' } })
     await waitFor(() => {
-      expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true')
       expect(container.textContent).toContain('alpha-spend')
       expect(container.textContent).not.toContain('beta-free')
       expect(container.textContent).not.toContain('gamma-unreported')
-      expect(container.textContent).toContain('1 / 3')
-    })
-
-    // Search narrowing to 0 shows contextual empty message
-    fireEvent.change(searchInput, { target: { value: 'missing-keeper' } })
-    await waitFor(() => {
-      expect(container.textContent).toContain('필터 조건에 맞는 Keeper가 없습니다.')
-      expect(container.textContent).toContain('0 / 3')
     })
 
     // Escape clears search only when non-empty
     fireEvent.keyDown(searchInput, { key: 'Escape' })
     await waitFor(() => {
       expect(searchInput.value).toBe('')
-      expect(container.textContent).toContain('alpha-spend')
-      expect(container.textContent).toContain('1 / 3')
+      expect(container.textContent).toContain('beta-free')
     })
+  })
+
+  it('has neither a cost chart nor a cost column while no model reports a cost', async () => {
+    const hour = Math.floor(Date.now() / 3_600_000) * 3600
+    const mount = async (costUsd: number | null) => {
+      mockUsageResponses({ costUsd, buckets: [{ ts_start: hour, cost: costUsd }] })
+      resourceCache.clearAll()
+      render(html`<${UsageTab} key=${String(costUsd)} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await waitFor(() => {
+        expect(container.querySelector('.us-charts')).not.toBeNull()
+        expect(container.textContent).toContain('alpha-spend')
+      })
+      return {
+        charts: container.querySelectorAll('.us-charts > *').length,
+        columns: container.querySelectorAll('.dtable-wrap thead th').length,
+      }
+    }
+    const paid = await mount(0.42)
+    const free = await mount(null)
+    expect(paid.charts - free.charts).toBe(1)
+    expect(paid.columns - free.columns).toBe(1)
   })
 
   it('handles IME/editable/modal-safe j/k/ArrowDown/ArrowUp row selection, stale reset, and Enter / click navigation', async () => {

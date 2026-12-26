@@ -375,6 +375,28 @@ let test_cost_parser_reads_current_hw_decode_field () =
   parse "current cost field" (row "hw_decode_tokens_per_second") (Some 42.0)
 ;;
 
+(* The ledger writes an unreported cost as 0.0 and says so beside it. *)
+let test_cost_parser_keeps_an_unreported_cost_unknown () =
+  let cost ~source ~reason amount =
+    match cost_entry ~model:"model" ~ts:(now_unix ()) () with
+    | `Assoc fields ->
+      let row = `Assoc
+          (("cost_usd", `Float amount)
+           :: ("cost_usd_source", `String source)
+           :: ("cost_status_reason", `String reason)
+           :: List.remove_assoc "cost_usd" fields) in
+      (match Model_inference_metrics_parser.parse_cost_entry row ~since_unix:0.0 with
+       | Ok entry -> entry.cost_usd
+       | Error _ -> fail "cost row did not parse")
+    | _ -> fail "cost entry must be an object"
+  in
+  check (option (float 0.)) "not reported" None
+    (cost ~source:"agent_core_cost_unreported" ~reason:"agent_core_cost_unreported" 0.0);
+  check (option (float 0.)) "reported as zero" (Some 0.0)
+    (cost ~source:"reported_zero" ~reason:"agent_core_reported_cost" 0.0);
+  check (option (float 0.)) "reported" (Some 0.02)
+    (cost ~source:"computed" ~reason:"agent_core_reported_cost" 0.02)
+
 let test_cost_parser_requires_usage_missing () =
   let ts = now_unix () in
   let row =
@@ -2531,6 +2553,8 @@ let () =
         test_hw_decode_parser_reads_current_field;
       test_case "cost parser reads current hw-decode field" `Quick
         test_cost_parser_reads_current_hw_decode_field;
+      test_case "an unreported cost stays unknown" `Quick
+        test_cost_parser_keeps_an_unreported_cost_unknown;
       test_case "cost parser requires usage_missing" `Quick
         test_cost_parser_requires_usage_missing;
       test_case "cost ledger backfills wall tok/sec" `Quick

@@ -91,8 +91,8 @@ let group_counted (counted : counted list) : counted list StringMap.t =
 (* The cost of a set of turns. A failed call can still incur a reported
    charge. Failed calls without reported cost did not contribute to the
    model total before; successful calls still need complete cost coverage.
-   Readings do not add cost: an attempt row writes an unreported cost as
-   0.0, and the row's decoder does not yet say which zero is a known one.
+   Readings do not add cost yet, also where their row reports one, so a
+   runtime's cost leaves out the earlier requests of its turns.
    A row and each of its buckets read cost the same way, so the hours of a
    row never say "unknown" where the row says a number. *)
 let turn_cost_total (entries : raw_entry list) : float option =

@@ -64,7 +64,8 @@ function useReread(onReread: () => Promise<unknown>) {
 
 /**
  * The button alone, for a screen whose parts say in their own place what could not be read. It stands while a read
- * has failed or stays out too long; otherwise the screen follows the server by itself and has nothing to press.
+ * has failed, or while the first one stays out too long. A value on screen that is being read again needs no press:
+ * one would only start that read over.
  */
 export function ReadAgain({ reads, onReread }: {
   readonly reads: readonly Observed<unknown>[]
@@ -72,8 +73,7 @@ export function ReadAgain({ reads, onReread }: {
 }): ReactElement | null {
   const { strip, pressed, reread, onBlur } = useReread(onReread)
   const failed = reads.some((read) => read.kind === 'failed' || (read.kind === 'value' && read.refreshError !== undefined))
-  const out = reads.some((read) => read.kind === 'loading' || (read.kind === 'value' && read.stale))
-  const slow = useStayedTrue(out, READ_LATE_AFTER_MS)
+  const slow = useStayedTrue(reads.some((read) => read.kind === 'loading'), READ_LATE_AFTER_MS)
   if (!failed && !slow && pressed === 'no') return null
   return html`
     <div ref=${strip} style=${{ display: 'flex' }} data-testid="read-again" onBlur=${onBlur}>

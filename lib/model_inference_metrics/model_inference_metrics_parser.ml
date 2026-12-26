@@ -398,7 +398,12 @@ let parse_decoded_cost_entry
       match row.usage with
       | Cost_ledger.Usage_missing -> false, None, None, None
       | Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd } ->
-        true, Some input_tokens, Some output_tokens, Some cost_usd
+        let cost_usd =
+          match Cost_ledger.cost_reporting_of_json json with
+          | Cost_ledger.Cost_complete -> Some cost_usd
+          | Cost_ledger.Cost_incomplete -> None
+        in
+        true, Some input_tokens, Some output_tokens, cost_usd
     in
     let cache_read_tokens =
       if usage_reported then json_int_field_opt "cache_read_tokens" fields else None

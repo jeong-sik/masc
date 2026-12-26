@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { edit, elements, read } from '../src/nodes.ts'
 import type { SheetEdit } from '../src/protocol.ts'
+import { readEdits } from '../src/serve/questions.ts'
 
 const page = `<style>
 h1{color:var(--ink)}
@@ -57,6 +58,13 @@ test('nothing is changed when one of the changes cannot be made', () => {
   assert.match(refused({ put: 'x', where: 'last', of: markOf('img') }).why, /nothing goes inside/)
   // A form in a table ends where it begins, so its removal would take nothing out.
   assert.ok(!edit('<table><form action="/a"><tr><td>x</td></tr></form></table>', [], [{ remove: 'e2' }]).ok)
+})
+
+test('a change that is not written as one is refused, and does not put the page in twice', () => {
+  const put = { put: '<p>x</p>', where: 'last', of: 'e1' }, { where, ...nowhere } = put
+  assert.deepEqual(readEdits([put]), [put])
+  for (const [odd, why] of [[{ ...put, where: 'end' }, /edits\[0\]\.where/], [nowhere, /edits\[0\] .*"where"/], [{ ...put, extra: where }, /edits\[0\] .*"extra"/]] as const) assert.throws(() => readEdits([odd]), why)
+  assert.match(refused({ ...put, where: 'end' as never }).why, /"end" is not a place/)
 })
 
 test('an opening tag can be written anew around what it holds', () => {

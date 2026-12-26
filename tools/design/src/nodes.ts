@@ -104,6 +104,8 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
       case 'after': return e.to
       case 'first': return inside().from
       case 'last': return inside().to
+      // Whoever calls without the types gets an answer too. A place that is no number would put the whole text in once more.
+      default: return refuse(`"${String(where satisfies never)}" is not a place; write before, after, first or last`)
     }
   }
   if ('put' in edit) { const of = element(edit.of), at = place(edit.where, of); return { text: of.text, changes: [{ from: at, to: at, text: edit.put }] } }

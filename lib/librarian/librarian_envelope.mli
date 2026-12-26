@@ -17,6 +17,13 @@ val digest : Current.t -> Digest.digest
     Revision 1, no fact, and [turn_log] as the trace of its source. *)
 val empty : at:float -> turn_log:Keeper_turn_log.Log_id.t -> Current.t
 
+(** The snapshot of a Keeper whose Memory an operator gave up. No fact, [by]
+    as the trace of its source, and the revision after [after], where the
+    journal stands, or after a first boot's when no line says. It is never the
+    snapshot a first boot writes, so a journal that starts on it does not say
+    that nothing came before. *)
+val given_up : after:int option -> at:float -> by:string -> Current.t
+
 type next =
   | Unchanged (** The commit changes no byte of the snapshot. *)
   | Rewritten of

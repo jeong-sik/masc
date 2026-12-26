@@ -166,6 +166,15 @@ let seed config =
   { sound_meta; broken_meta; broken_snapshot; goals; goals_mirror }
 ;;
 
+let snapshot_reads config ~keeper_id =
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+  in
+  match Keeper_memory_os_current.inspect_for_boot ~keepers_dir ~keeper_id with
+  | Boot_readable -> true
+  | Boot_absent | Boot_undecodable _ | Boot_unreadable _ -> false
+;;
+
 let goal_digests fixture = file_digest fixture.goals, file_digest fixture.goals_mirror
 
 let check_goal_digests label fixture (goals, goals_mirror) =
@@ -253,7 +262,7 @@ let test_admit_refuses_only_undecodable_without_the_flag () =
           ; keeper = "sound"
           ; path = "/w/sound.memory-current.json"
           ; rejection = "invalid JSON"
-          ; memory_snapshot_sha256 = Some (String.make 64 'a')
+          ; memory = Some { snapshot_sha256 = String.make 64 'a'; after = Reads_on }
           }
         ]
     }
@@ -279,13 +288,13 @@ let test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves () 
         ; keeper = "broken"
         ; path = "/w/.masc/keepers/broken.json"
         ; rejection = "field set mismatch (missing: trace_id)"
-        ; memory_snapshot_sha256 = None
+        ; memory = None
         }
       ; { R.store = D.Refusing.Memory_current
         ; keeper = "sound"
         ; path = "/w/config/keepers/sound.memory-current.json"
         ; rejection = "invalid JSON: Line 1"
-        ; memory_snapshot_sha256 = Some (String.make 64 'a')
+        ; memory = Some { snapshot_sha256 = String.make 64 'a'; after = Reads_on }
         }
       ])
   in
@@ -331,7 +340,7 @@ let test_each_refusal_names_its_way_forward () =
       ; keeper = "broken"
       ; path = "/w/.masc/keepers/broken.json"
       ; rejection = "field set mismatch (missing: trace_id)"
-      ; memory_snapshot_sha256 = None
+      ; memory = None
       }
   in
   let failure : R.failure =
@@ -389,13 +398,13 @@ let test_an_accepted_quarantine_lists_what_boot_would_move () =
       ; keeper = "broken"
       ; path = "/w/.masc/keepers/broken.json"
       ; rejection = "field set mismatch (missing: trace_id)"
-      ; memory_snapshot_sha256 = None
+      ; memory = None
       }
     ; { R.store = D.Refusing.Memory_current
       ; keeper = "sound"
       ; path = "/w/config/keepers/sound.memory-current.json"
       ; rejection = "invalid JSON: Line 1"
-      ; memory_snapshot_sha256 = Some (String.make 64 'a')
+      ; memory = Some { snapshot_sha256 = String.make 64 'a'; after = Reads_on }
       }
     ]
   in
@@ -559,8 +568,8 @@ let test_undecodable_stores_are_moved_aside_once () =
   check int "quarantined" 2 (List.length report.R.quarantined);
   check int "failed" 0 (List.length report.R.failed);
   check bool "the broken meta is gone from its path" false (Sys.file_exists fixture.broken_meta);
-  check bool "the broken snapshot is gone from its path" false
-    (Sys.file_exists fixture.broken_snapshot);
+  check bool "a snapshot that reads is in the broken one's place" true
+    (snapshot_reads config ~keeper_id:"sound");
   List.iter
     (fun (q : R.quarantined) ->
        check bool (q.R.path ^ " kept as bytes") true (Sys.file_exists q.R.rejected_path);
@@ -575,9 +584,9 @@ let test_undecodable_stores_are_moved_aside_once () =
   check_goal_digests "after the quarantine" fixture digests;
   let again = R.examine config in
   check int "a second boot finds nothing to move" 0 (List.length again.R.undecodable);
-  check int "and still reads the sound meta" 1 again.R.readable;
+  check int "and reads the sound meta and the empty snapshot" 2 again.R.readable;
   let counted = R.quarantine ~now:1_700_000_001.0 config again in
-  check int "quarantine with nothing undecodable only counts" 1 counted.R.examined;
+  check int "quarantine with nothing undecodable only counts" 2 counted.R.examined;
   check int "and moves nothing" 0 (List.length counted.R.quarantined)
 ;;
 
@@ -650,6 +659,35 @@ let test_memory_quarantine_rechecks_exact_snapshot () =
      |> List.filter (fun name -> String_util.contains_substring name ".rejected-"))
 ;;
 
+(* This Keeper's Memory was opened before, so its journal names the snapshot
+   that no longer decodes. *)
+let test_a_quarantined_memory_opens_again () =
+  with_workspace @@ fun config ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path in
+  let turns_dir = Workspace.keepers_runtime_dir config in
+  let keeper_id = "memory-with-a-journal" in
+  let boot at = Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id ~at in
+  Masc_test_deps.start_turn_log ~keepers_dir:turns_dir ~keeper_name:keeper_id
+    ~trace_id:"trace-journal" ~closed_messages:0;
+  check bool "the Keeper has a Memory" true (Result.is_ok (boot 10.));
+  let rejected = "{the snapshot of another build" in
+  write_bytes (Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id) rejected;
+  let examination = R.examine config in
+  check bool "the refusal says that reading goes on" true
+    (match examination.undecodable with
+     | [ { memory = Some { after = Reads_on; _ }; _ } ] -> true
+     | [] | _ :: _ -> false);
+  let report = R.quarantine ~now:300. config examination in
+  (match report.quarantined, report.failed with
+   | [ (moved : R.quarantined) ], [] ->
+     check string "the rejected bytes are kept" rejected (Fs_compat.load_file moved.rejected_path);
+     check bool "and so does the log" true (moved.memory = Some Reads_on)
+   | ([] | _ :: _), _ -> fail "the snapshot was not set aside");
+  match boot 301. with
+  | Ok store -> check int "it starts empty" 0 (List.length (Librarian_store.memory store).facts)
+  | Error (_ : Librarian_store.stop) -> fail "an accepted quarantine left the Memory stopped"
+;;
+
 let test_memory_snapshot_symlink_reads_but_cannot_be_quarantined () =
   with_workspace @@ fun config ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path in
@@ -713,8 +751,8 @@ let test_preparation_refuses_then_moves_aside_with_the_flag () =
        B.For_testing.reset_keeper_persistence_lifecycle ();
        match B.prepare_keeper_persistence ~accept_store_quarantine:true ~config () with
        | Ok _ ->
-         check bool "with the flag the broken snapshot is moved aside" false
-           (Sys.file_exists fixture.broken_snapshot);
+         check bool "with the flag a snapshot that reads takes the broken one's place" true
+           (snapshot_reads config ~keeper_id:"sound");
          check bool "and the broken meta too" false (Sys.file_exists fixture.broken_meta);
          check_goal_digests "after the accepted quarantine" fixture digests;
          check int "one INFO line per boot, two boots" 2
@@ -2480,6 +2518,8 @@ let () =
             test_undecodable_stores_are_moved_aside_once
         ; test_case "memory quarantine rechecks exact snapshot bytes" `Quick
             test_memory_quarantine_rechecks_exact_snapshot
+        ; test_case "a quarantined memory opens again" `Quick
+            test_a_quarantined_memory_opens_again
         ] )
     ; ( "preparation"
       , [ test_case "refuses without the flag and moves aside with it" `Quick

@@ -45,12 +45,21 @@
 
 val store_to_string : Keeper_durable_store.Refusing.t -> string
 
+type unread_memory =
+  { snapshot_sha256 : string
+      (** Of the bytes [examine] read. [quarantine] moves no others. *)
+  ; after : Librarian_store.after_quarantine
+      (** What the Keeper's Memory would do if the snapshot were set aside
+          now. *)
+  }
+
 type undecodable =
   { store : Keeper_durable_store.Refusing.t
   ; keeper : string
   ; path : string
   ; rejection : string
-  ; memory_snapshot_sha256 : string option
+  ; memory : unread_memory option
+      (** [Some] for a Memory snapshot, [None] for every other store. *)
   }
 
 type discovery_failure =
@@ -126,7 +135,8 @@ val validate_stores_command : string
     installed name and its [validate-stores] subcommand. *)
 
 val refusal_to_string : refusal list -> string
-(** The boot refusal: one line per store (kind, keeper, path, rejection) and
+(** The boot refusal: one line per store (kind, keeper, path, rejection, and
+    for a Memory snapshot what quarantine would do to that Keeper) and
     the required repair or quarantine action. File I/O failures, failed
     inventory reads and failed quarantine moves cannot be bypassed with
     the quarantine flag. When the refusal offers the flag, it also names,
@@ -161,6 +171,8 @@ type quarantined =
       (** The file moved together with [path] and where it went: the other
           file of an event queue's snapshot and WAL pair, when it existed.
           [None] for every other store. *)
+  ; memory : Librarian_store.after_quarantine option
+      (** What the Keeper's Memory does now, for a Memory snapshot. *)
   ; rejection : string
   }
 
@@ -179,7 +191,11 @@ type report =
 
 val quarantine : now:float -> Workspace.config -> examination -> report
 (** Move every [undecodable] store to [<path>.rejected-<now>] (a suffix is
-    added if that name is taken). Never raises for a single file; a file that
+    added if that name is taken). A Memory snapshot leaves an empty one in its
+    place ({!Librarian_store.quarantine}). A journal that did not take it stops
+    that Keeper's Memory alone and is no failure here: the row is in
+    [quarantined] and the log says so.
+    Never raises for a single file; a file that
     cannot be moved lands in [failed]. With nothing undecodable the report
     only counts. Any [unreadable] files remain untouched and are carried
     into [failed], even if a caller did not first call [admit]. *)

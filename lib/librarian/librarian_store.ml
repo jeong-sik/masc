@@ -260,14 +260,15 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.li
            | Error () -> Error Store_unwritable)
 ;;
 
-let journal path =
-  match Log_store.confirmed_tail path with
-  | Error (Log_store.Tail_undecodable { rows_end; row_sha; _ }) ->
-    Opening.Damaged (rows_end, row_sha)
+let evidence (tail : (Log_store.tail, Log_store.read_error) result) =
+  match tail with
+  | Error (Tail_undecodable { rows_end; row_sha; _ }) -> Opening.Damaged (rows_end, row_sha)
   | Error (Read_failed _ | Moved_while_reading) -> Unconfirmed
   | Ok Nothing_written -> Absent
   | Ok (Written { rows_end; row_sha; last; _ }) -> Readable (rows_end, row_sha, last)
 ;;
+
+let journal path = evidence (Log_store.confirmed_tail path)
 
 let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   let location = { memory_dir; turns_dir; keeper_id } in
@@ -720,9 +721,58 @@ type adoption_refusal =
   | Snapshot_unreadable
   | Not_adopted of stop
 
-(* Where the adopted snapshot goes in the log is read from the log as it is
-   now. A last line that decodes still says where reading was. Without one
-   that place is not known, and reading starts over. *)
+(* The line that makes [memory] the snapshot the journal goes on from. Where it
+   goes is read from [found], the log as it is now. A last line that decodes
+   still says where reading was. Without one that place is not known, and
+   reading starts over. *)
+let name_snapshot ~location ~log_path ~snapshot_path ~found ~at ~by ~(memory : Current.t) ~observed =
+  let open Result.Syntax in
+  let start_over ~at_end ~row_sha =
+    let turn_log_path =
+      Turn_store.path_for_keepers_dir ~keepers_dir:location.turns_dir ~keeper_id:location.keeper_id
+    in
+    let* start = turn_log_start turn_log_path in
+    Ok (at_end, None, row_sha, started ~at ~start ~memory ~digest:observed)
+  in
+  let* log_end, previous, row_sha, line =
+    match Opening.adopt found with
+    | No_write -> Error Store_unwritable
+    | From_start (Some (rows_end, row_sha)) ->
+      start_over ~at_end:rows_end ~row_sha:(Some row_sha)
+    | From_start None -> start_over ~at_end:0 ~row_sha:None
+    | Continue (rows_end, row_sha, last) ->
+      let* make = prepare last Stays in
+      Ok
+        ( rows_end
+        , Some last
+        , Some row_sha
+        , Log.Committed
+            (make ~at ~basis:(named last) ~after:observed ~revision:memory.revision
+               ~cause:(Adopt { by; observed })
+               ~effects:Librarian_effects.empty) )
+  in
+  let predecessor =
+    match previous, row_sha with
+    | Some _, Some sha -> Some (log_end, sha)
+    | None, _ | Some _, None -> None
+  in
+  match append_at ~path:log_path ~at_end:log_end ~previous ~row_sha ~observed line with
+  | Ok (new_end, row_sha) ->
+    Ok
+      ( { location
+        ; log_path
+        ; snapshot_path
+        ; log_end = new_end
+        ; row_sha
+        ; tail = line
+        ; memory
+        ; digest = observed
+        ; last_promotions = None
+        }
+      , predecessor )
+  | Error _ -> Error Store_unwritable
+;;
+
 let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
   let open Result.Syntax in
   let log_path = Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
@@ -744,46 +794,75 @@ let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
     if confirm_snapshot snapshot_path observed then Ok ()
     else Error (Not_adopted Store_unwritable)
   in
-  let start_over ~at_end ~row_sha =
-    let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
-    let* start = Result.map_error (fun stop -> Not_adopted stop) (turn_log_start turn_log_path) in
-    Ok (at_end, None, row_sha, started ~at ~start ~memory ~digest:observed)
+  name_snapshot
+    ~location:{ memory_dir; turns_dir; keeper_id }
+    ~log_path ~snapshot_path ~found:(journal log_path) ~at ~by ~memory ~observed
+  |> Result.map_error (fun stop -> Not_adopted stop)
+;;
+
+type after_quarantine =
+  | Reads_on
+  | Reads_again
+  | Stays_stopped
+
+let reading_after : (_, _) Opening.evidence -> after_quarantine = function
+  | Readable _ -> Reads_on
+  | Absent | Damaged _ -> Reads_again
+  | Unconfirmed -> Stays_stopped
+;;
+
+(* Reading starts over only from a turn log that says where it starts. *)
+let after_quarantine ~memory_dir ~turns_dir ~keeper_id =
+  let found =
+    Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
+    |> Log_store.read_tail
+    |> evidence
   in
-  let* log_end, previous, row_sha, line =
-    match Opening.adopt (journal log_path) with
-    | No_write -> Error (Not_adopted Store_unwritable)
-    | From_start (Some (rows_end, row_sha)) ->
-      start_over ~at_end:rows_end ~row_sha:(Some row_sha)
-    | From_start None -> start_over ~at_end:0 ~row_sha:None
-    | Continue (rows_end, row_sha, last) ->
-      let* make = Result.map_error (fun stop -> Not_adopted stop) (prepare last Stays) in
-      Ok
-        ( rows_end
-        , Some last
-        , Some row_sha
-        , Log.Committed
-            (make ~at ~basis:(named last) ~after:observed ~revision:memory.revision
-               ~cause:(Adopt { by; observed })
-               ~effects:Librarian_effects.empty) )
+  let turn_log_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
+  match found with
+  | Opening.Damaged _ when Result.is_error (turn_log_start turn_log_path) -> Stays_stopped
+  | Damaged _ | Absent | Readable _ | Unconfirmed -> reading_after found
+;;
+
+(* The journal names the empty snapshot before the file holds it. Cut short
+   before the last step, the file is still the one boot refuses, so the
+   operator is asked again and the next quarantine goes on from the line this
+   one left. *)
+let quarantine ~memory_dir ~turns_dir ~keeper_id ~at ~by ~rejected_path =
+  let open Result.Syntax in
+  let log_path = Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
+  let snapshot_path =
+    Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
   in
-  let predecessor =
-    match previous, row_sha with
-    | Some _, Some sha -> Some (log_end, sha)
-    | None, _ | Some _, None -> None
+  let found = journal log_path in
+  let after =
+    match found with
+    | Opening.Readable (_, _, (Log.Started { revision; _ } | Log.Committed { revision; _ })) ->
+      Some revision
+    | Absent | Damaged _ | Unconfirmed -> None
   in
-  match append_at ~path:log_path ~at_end:log_end ~previous ~row_sha ~observed line with
-  | Ok (new_end, row_sha) ->
-    Ok
-      ( { location = { memory_dir; turns_dir; keeper_id }
-        ; log_path
-        ; snapshot_path
-        ; log_end = new_end
-        ; row_sha
-        ; tail = line
-        ; memory
-        ; digest = observed
-        ; last_promotions = None
-        }
-      , predecessor )
-  | Error _ -> Error (Not_adopted Store_unwritable)
+  let memory = Envelope.given_up ~after ~at ~by in
+  let* bytes =
+    Envelope.checked_bytes memory
+    |> Result.map_error (fun (_ : Envelope.refusal) -> "an empty snapshot could not be encoded")
+  in
+  let* () =
+    match Unix.link ~follow:false snapshot_path rejected_path with
+    | () -> Ok ()
+    | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
+  in
+  let line =
+    match found with
+    | Opening.Absent -> Ok () (* The first boot names the snapshot it finds. *)
+    | Damaged _ | Readable _ | Unconfirmed ->
+      name_snapshot
+        ~location:{ memory_dir; turns_dir; keeper_id }
+        ~log_path ~snapshot_path ~found ~at ~by ~memory
+        ~observed:(Digest.digest_of_bytes bytes)
+      |> Result.map (fun ((_ : t), (_ : tip option)) -> ())
+  in
+  let+ () = Fs_compat.save_file_atomic_strict snapshot_path bytes in
+  match line with
+  | Ok () -> reading_after found
+  | Error (_ : stop) -> Stays_stopped
 ;;

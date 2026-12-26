@@ -366,14 +366,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const { groups, roleByGroupId, previewOnlyGroupIds, missingGroupIds } = useRackGroups(sandbox, liveGroups, draft)
   const wiring = useRackCables({ desk, preset, inSandbox: sandbox.chosen, patches, lastRead: store.lastRead, epoch })
   const { savedPatchId, cables } = wiring
+  // A newer read can change permissions while the rack holds a dirty draft. Keep the
+  // revision it started from, but use the latest authority for that saved patch.
+  const access = savedPatchId === null ? undefined
+    : wiring.savedPatch?.access ?? draft?.editBase?.current?.access ?? draft?.access
+  const viewOnly = access?.editable === false
   const shown = useRackMode({
     shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
     patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
-    viewOnly: practice === 'example' || practice === 'it-studio',
+    viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
   const viewing = shown.mode === 'view'
   const rights = editRights({
-    draft, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
+    draft, access, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
   })
   const canBeginCable = rights.blockedReason === null
   // What a walk may hold, when this caller may write one: only an operator saves a patch that declares a walk.
@@ -497,6 +502,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     sync,
     exits,
     canChange: !rights.readOnly,
+    canDelete: rights.canDelete,
     inPreset: preset !== null,
     inWalkthrough,
     closePopover: menu.close,
@@ -553,7 +559,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       takenPatchIds,
       isAdmin,
       inSandbox: preset !== null || inWalkthrough,
-      writable: canMutateWebhooks && !rights.operatorOnly,
+      writable: canMutateWebhooks && (draft === null || !rights.readOnly),
     },
     transport,
     mountedRef,
@@ -675,7 +681,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const changesGroup = (group: PatchbayGroup) => changesGroups && liveGroups.some((g) => g.id === group.id)
   const qualificationOf = (required: readonly string[], name: string) => memberQualification(required, identityRead, name)
   const walkFormShown = walkVocabulary !== null && walkFormOpen
-  const canWireChannels = canBeginCable && !inWalkthrough && (isAdmin || draft?.owned === true)
+  const canWireChannels = canBeginCable && !inWalkthrough && (isAdmin || draft?.access?.owner != null)
   const shelfCommon = {
     modules: shelf,
     jacks,
@@ -777,7 +783,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   useShownPatchReport({
     patchesRead: snapshot !== null,
-    shownSavedPatchId: !sandbox.chosen && !desk.isNew && patches.some((p) => p.id === desk.patchId) ? desk.patchId : null,
+    shownSavedPatchId: wiring.savedPatch?.id ?? null,
     onChange: props.onShownPatchChange,
   })
 
@@ -882,7 +888,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
         <${EditTools}
           menu=${menu}
-          mode=${draft !== null ? shown.mode : null}
+          mode=${draft !== null && !viewOnly ? shown.mode : null}
           inWalkthrough=${inWalkthrough}
           onSwitchMode=${switchMode}
           add=${showAdd
@@ -905,7 +911,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onRevert=${editsOnRack ? () => exits.ask({ kind: 'revert' }) : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
-          onDelete=${!viewing && !rights.readOnly && preset === null && !inWalkthrough
+          onDelete=${rights.canDelete && (!viewing || viewOnly)
             ? () => void saves.remove()
             : null}
           onCancelDelete=${desk.dropDelete}
@@ -1089,7 +1095,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}
           enabled=${draft.enabled}
-          editable=${isAdmin && !rights.shapeLocked && !draft.owned}
+          editable=${isAdmin && !rights.shapeLocked && draft.access?.owner == null}
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
             edit((prev) => ({
               ...prev, outsideText,
@@ -1102,7 +1108,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${Judges}
           key=${`judges:${draft.id}`}
           judges=${draft.judges ?? []}
-          editable=${isAdmin && !rights.shapeLocked && !draft.owned}
+          editable=${isAdmin && !rights.shapeLocked && draft.access?.owner == null}
           onChange=${(judges: readonly PatchbayJudge[]) =>
             edit((prev) => ({
               ...prev, judges,

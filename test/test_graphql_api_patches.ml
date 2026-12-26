@@ -572,19 +572,22 @@ let test_patchbay_save_and_delete_patch_authority () =
   in
   let read_by ?caller () =
     exec_ok ~config ?caller
-      "{ patchbay { patches { id authority { editable ... on PatchbayOwnedPatch { mine } } } } }"
+      "{ patchbay { patches { id authority { editable deletable ... on PatchbayOwnedPatch { mine } } } } }"
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
     |> gql_list
     |> List.find (fun patch -> gql_member "id" patch = `String "worker-wire")
     |> gql_member "authority"
   in
   List.iter
-    (fun (label, read) ->
-      Alcotest.(check (pair bool bool)) label (false, false)
-        (gql_bool (gql_member "mine" read), gql_bool (gql_member "editable" read)))
+    (fun (label, read, expected) ->
+      Alcotest.(check (triple bool bool bool)) label expected
+        ( gql_bool (gql_member "mine" read),
+          gql_bool (gql_member "editable" read),
+          gql_bool (gql_member "deletable" read) ))
     [
-      ("another person reads it as not theirs to edit", read_by ~caller:other_person ());
-      ("the operator reads it as not theirs to edit", read_by ());
+      ("the owner may edit and delete", read_by ~caller:worker (), (true, true, true));
+      ("another person may do neither", read_by ~caller:other_person (), (false, false, false));
+      ("the operator may only delete", read_by (), (false, false, true));
     ];
   Alcotest.(check (list string))
     "another person's save and the operator's save over it are refused"
@@ -786,6 +789,10 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "worker blocked deleting operator patch" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" r_del_denied));
+  let r_other_delete = run_delete ~caller:other_person ~id:"worker-wire" in
+  Alcotest.(check string)
+    "another person cannot delete the worker's patch" "PatchAuthorityDenied"
+    (gql_string (gql_member "__typename" r_other_delete));
   let r_del_ok = run_delete ~caller:worker ~id:"worker-wire" in
   Alcotest.(check string)
     "worker deletes own normal patch" "DeletePatchSuccess"

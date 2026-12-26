@@ -108,8 +108,8 @@ export interface PresetPlan {
   /** The saved patch that has the preset's id. */
   readonly target: NonNullable<PatchbayPatch['editBase']>['current']
   readonly copyId: string
-  /** The edited patch that was set aside has the preset's id, so the preset can only be saved as a copy. */
-  readonly protectsDraft: boolean
+  /** Why overwriting the original is not offered. */
+  readonly copyOnly: 'held-draft' | 'read-only' | null
   readonly savesCopy: boolean
   /** The approval rules of the replaced patch. They stay, ahead of the preset's own. */
   readonly keptRules: NonNullable<PatchbayPatch['outsideText']>
@@ -141,6 +141,7 @@ function planPreset(input: {
   readonly boundPatch: PatchbayPatch | null
   readonly outputBlocked: boolean
   readonly heldDraftId: string | undefined
+  readonly listedAccess: PatchbayPatch['access']
   readonly takenPatchIds: readonly string[]
   readonly mode: PresetSaveMode
 }): PresetPlan {
@@ -148,8 +149,10 @@ function planPreset(input: {
   const { id } = preset.patch
   const shown = draft !== null && draft.id === id ? draft : null
   const target = shown?.editBase?.current ?? null
-  const protectsDraft = id === heldDraftId
-  const savesCopy = protectsDraft || (target !== null && input.mode === 'new')
+  const access = input.listedAccess ?? target?.access
+  const copyOnly = id === heldDraftId ? 'held-draft'
+    : target !== null && access?.editable === false ? 'read-only' : null
+  const savesCopy = copyOnly !== null || (target !== null && input.mode === 'new')
   const keptRules = savesCopy ? [] : target?.outsideText ?? []
   const raw = input.boundPatch ?? shown ?? preset.patch
   const ownJudges = new Map((raw.judges ?? []).map((judge) => [judge.id, judge]))
@@ -196,10 +199,10 @@ function planPreset(input: {
     }
     const base = raw.name.trim() || preset.patch.name || id
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`
-    return { ...raw, id: copyId, name, enabled: false, editBase: undefined }
+    return { ...raw, id: copyId, name, enabled: false, access: undefined, editBase: undefined }
   }
   return {
-    patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables, replacedToolCables,
+    patch: patch(), target, copyId, copyOnly, savesCopy, keptRules, replacedJudges, keptToolCables, replacedToolCables,
   }
 }
 
@@ -354,6 +357,7 @@ export function usePresetApplication(input: {
     boundPatch: outputs?.patch ?? null,
     outputBlocked,
     heldDraftId: setAside?.dirty ? setAside.draft?.id : undefined,
+    listedAccess: snapshot?.patches.find(patch => patch.id === preset.patch.id)?.access,
     takenPatchIds: input.takenPatchIds,
     mode: sheet.mode,
   })

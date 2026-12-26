@@ -6130,6 +6130,7 @@ enum PatchbayModuleTemplate {
 
 type PatchbayOperatorPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayOutJack {
@@ -6203,6 +6204,7 @@ type PatchbayOutsideTextRule {
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
   owner: String!
   mine: Boolean!
 }
@@ -6243,6 +6245,7 @@ type PatchbayPatch {
 
 interface PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayPlacedModule {
@@ -6273,6 +6276,7 @@ type PatchbayRoutedCable {
 
 type PatchbaySharedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayShutGuestPath {

@@ -1,11 +1,14 @@
 /** What the reader may change on the rack as it stands, and what they are told when they may not. */
 
 import type { PatchbayPractice } from '../../routes/paths'
-import { patchRequiresOperatorAuthority, type PatchbayPatch } from './patchbay-model'
+import { patchRequiresOperatorAuthority, type PatchbayAccess, type PatchbayPatch } from './patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { VIEW_MODE_EDIT_NOTE } from './patchbay-rack-helpers'
 
 export interface EditRights {
+  readonly access: PatchbayAccess | undefined
+  /** Independent of editing: an operator can remove a patch another person owns. */
+  readonly canDelete: boolean
   /** Only an operator may change the patch, and the reader is not one. */
   readonly operatorOnly: boolean
   /** Nothing of the patch can change, its name and its switch included. */
@@ -19,6 +22,7 @@ export interface EditRights {
 
 export function editRights(input: {
   readonly draft: PatchbayPatch | null
+  readonly access: PatchbayAccess | undefined
   readonly preset: PatchbayPreset | null
   readonly inWalkthrough: boolean
   readonly practice: PatchbayPractice | null
@@ -29,11 +33,15 @@ export function editRights(input: {
   readonly patchesRead: boolean
   readonly loading: boolean
 }): EditRights {
-  const { draft, inWalkthrough, viewing, canWrite, loading } = input
-  const operatorOnly = draft !== null && patchRequiresOperatorAuthority(draft) && !input.isAdmin
+  const { draft, access, inWalkthrough, viewing, canWrite, loading } = input
+  const operatorOnly = draft !== null && !input.isAdmin
+    && (access ? !access.editable && draft.operatorAuthority : patchRequiresOperatorAuthority(draft))
   // For a bound preset the displayed jacks are examples, not an editable draft.
   const bindingPreview = input.preset !== null && input.preset.outputBinding !== null
-  const readOnly = draft === null || (!inWalkthrough && (!canWrite || operatorOnly || bindingPreview))
+  const editable = access ? access.editable : !operatorOnly
+  const readOnly = draft === null || (!inWalkthrough && (!canWrite || !editable || bindingPreview))
+  const canDelete = draft !== null && canWrite && !inWalkthrough && input.preset === null
+    && (access ? access.deletable : !readOnly)
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && canWrite && !inWalkthrough && input.patchesRead && !loading
   const permitsEdit = !readOnly || canStartDraft
@@ -43,9 +51,12 @@ export function editRights(input: {
     if (permitsEdit) return VIEW_MODE_EDIT_NOTE
     if (!canWrite && !inWalkthrough) return '읽기 전용입니다. 연결을 바꾸려면 쓰기 권한이 필요합니다.'
     if (operatorOnly) return '운영자 전용 패치입니다. 관리자만 연결을 바꿀 수 있습니다.'
+    if (access?.editable === false) return '이 패치는 읽기 전용입니다.'
     return loading ? '패치를 불러오는 중입니다.' : '패치를 불러오지 못했습니다. 새로고침 뒤 다시 시도해 주세요.'
   }
   return {
+    access,
+    canDelete,
     operatorOnly,
     readOnly,
     shapeLocked: readOnly || viewing,

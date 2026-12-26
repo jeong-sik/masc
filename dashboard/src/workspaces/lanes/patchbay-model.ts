@@ -350,6 +350,20 @@ export interface PatchbayOutsideTextRule {
   readonly ask: readonly string[]
 }
 
+/** The server evaluates both mutations for the current reader. A patch without a personal owner
+ *  may be shared or require operator authority, as its document specifies. */
+export interface PatchbayAccess {
+  readonly editable: boolean
+  readonly deletable: boolean
+  readonly owner: { readonly id: string; readonly mine: boolean } | null
+}
+
+export function patchOwnerLabel(access: PatchbayAccess | undefined): string | null {
+  const owner = access?.owner
+  if (!owner) return null
+  return owner.mine ? '내 패치' : `소유자 ${owner.id}`
+}
+
 export interface PatchbayPatch {
   readonly id: string
   /** Revision of a document read from the server. A local file has none. */
@@ -358,8 +372,8 @@ export interface PatchbayPatch {
   readonly description: string
   readonly enabled: boolean
   readonly operatorAuthority: boolean
-  /** The stored patch belongs to one person. Absent on a draft that was never saved: the server settles its owner. */
-  readonly owned?: boolean
+  /** Local drafts have no server decision yet. */
+  readonly access?: PatchbayAccess
   readonly archetype?: LaneArchetype | null
   readonly cover?: string | null
   /** `[patch].mounted`: module addresses kept on the rack. Absent means none. */
@@ -387,7 +401,7 @@ export interface PatchbayPatch {
   readonly outsideText?: readonly PatchbayOutsideTextRule[]
   /** Shared only by edits of this file, including across a return to Rack.
    *  The last accepted save advances the base. Observer reads never do. */
-  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText' | 'judges' | 'cables'> | null }
+  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'access' | 'outsideText' | 'judges' | 'cables'> | null }
   readonly clearedOutsideText?: boolean
   readonly clearedJudges?: boolean
   readonly cables: readonly PatchbayCable[]
@@ -1070,7 +1084,7 @@ function detectTurnlessCycle(
  *  call an app's owner reach a Keeper through an operator's patch only, and so do a Keeper's tool calls their judge. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
-    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
+    & Partial<Pick<PatchbayPatch, 'access' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || (patch.outsideText?.length ?? 0) > 0
@@ -1080,7 +1094,7 @@ export function patchRequiresOperatorAuthority(
       if (bringsOwnerMentions(cable) || judgesToolCalls(cable)) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
-      return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.owned !== true)
+      return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.access?.owner == null)
     })
 }
 

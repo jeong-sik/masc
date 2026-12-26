@@ -286,6 +286,13 @@ document, the same document the Patchbay screen edits.
   and the shared ones. Only its owner saves over a person's patch, and only
   the operator saves over the operator's. A document that names another
   owner is refused.
+- **Checking access in the dashboard.** The workflow list and the Patchbay
+  editor show the owner of a personal patch. A patch you cannot edit opens
+  in view mode. Applying a preset with that ID saves a disabled copy under
+  a new ID. The dashboard reads `authority.editable` and
+  `authority.deletable` separately from GraphQL. An operator can delete
+  another person's patch after confirmation, even though they cannot
+  edit it.
 - **Everyone reads every patch.** `masc_my_patches` lists each stored patch
   with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
   of an owned one, and `editable`: whether a save of it, unchanged, would

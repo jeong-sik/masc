@@ -231,7 +231,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
   /** Resolve only the group the row still represents. Unknown keys are never ungrouping requests. */
   const groupUnder = (event: ReactDragEvent) => {
     const at = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null
-    const key = at?.closest('[data-group-key]')?.getAttribute('data-group-key') ?? null
+    const target = at?.closest('[data-group-key]') ?? at?.closest('.vlist-row')?.querySelector('[data-group-key]')
+    const key = target?.getAttribute('data-group-key') ?? null
     if (held === undefined || key === null || key === rosterGroupKey(held.group)) return null
     if (key === NEW_GROUP_KEY) return { kind: 'new', key } as const
     const group = groups.find((item) => rosterGroupKey(item) === key)

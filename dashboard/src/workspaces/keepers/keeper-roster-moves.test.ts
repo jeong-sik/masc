@@ -126,6 +126,19 @@ describe('moving a Keeper to another group from the list', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it('moves a Keeper when a drag from its grip lands on another row’s grip', async () => {
+    const { row, shown, save } = open()
+    const grip = (name: string) => row(name)!.closest('.vlist-row')!.querySelector('.kp-roster-grip')!
+    const dataTransfer = carry()
+    fireEvent.dragStart(grip('bo'), { dataTransfer })
+    expect(fireEvent.dragOver(grip('cy'), { dataTransfer })).toBe(false)
+    expect(row('cy')!.dataset.drop).toBe('true')
+    fireEvent.drop(grip('cy'), { dataTransfer })
+
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('bo', 'ops'))
+    expect(shown().ops).toEqual(['bo', 'cy'])
+  })
+
   it('does not turn a stale drop target into a request to leave a group', () => {
     const { row, save } = open()
     const dataTransfer = carry()

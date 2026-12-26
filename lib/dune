@@ -272,6 +272,7 @@
   masc.voice_runtime_overlay
   masc.voice_bridge_core
   masc.exec_policy
+  masc.executable_provenance
   masc.keeper_registry
   masc.keeper_tool_name
   masc.keeper_checkpoint_ref

@@ -52,6 +52,13 @@ release blockers. Cherry-pick a needed repair from `main` or fix it on the
 release branch. Keep unrelated commits on `main`. Never change an assertion,
 skip a suite or raise a timeout just to turn a failure green.
 
+Resolve a conflict on the PR head, then review and check the resulting commit
+before merging. Do not add a conflict resolution directly to the release
+branch at merge time. If the PR changes its target branch, review the complete
+diff against that target. Publication needs an independent approval submitted
+after the last change of target, even if the head SHA stayed the same.
+New commits landing on the same target branch do not count as retargeting.
+
 Record the old and new SHAs, the reason for the replacement, the changes
 and the old run outcome. Repeat full verification and independent review on
 the new candidate. Retry the same commit for an evidenced infrastructure

@@ -14,6 +14,9 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid baseRefName headRefName state reviewDecision changedFiles
+      timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) {
+        nodes { ... on BaseRefChangedEvent { createdAt } }
+      }
       statusCheckRollup {
         commit { oid }
         contexts(first: 100) {
@@ -62,6 +65,7 @@ class PullRequest(TypedDict):
     state: str
     reviewDecision: str | None
     changedFiles: int
+    timelineItems: dict[str, list[dict[str, str]]]
     statusCheckRollup: Rollup | None
 
 

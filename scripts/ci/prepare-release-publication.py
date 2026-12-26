@@ -145,6 +145,16 @@ def pr_problem(repo: str, pr, number: int, head_sha: str, required: frozenset[st
         return 'PR changed during verification'
     if current['baseRefName'] == 'main' and current['reviewDecision'] != 'APPROVED':
         return 'PR lacks approval for main'
+    # Retargeting a stack layer can expand its diff at the same head.
+    # Ordinary pushes to the base branch do not retarget a PR.
+    changes = current['timelineItems']['nodes']
+    if not isinstance(changes, list):
+        return 'Missing PR base change history'
+    if changes:
+        retargeted = REVIEWS.submitted_at(changes[-1]['createdAt'])
+        if not any(review['id'] in verdict['approval_ids']
+                   and REVIEWS.submitted_at(review['submitted_at']) > retargeted for review in reviews):
+            return 'PR needs independent approval after its last base change'
     return check_problem(current, head_sha, required,
                          lambda: api(repo, f'pulls/{number}/files?per_page=100', pages=True))
 

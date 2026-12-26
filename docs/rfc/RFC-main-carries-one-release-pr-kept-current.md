@@ -12,7 +12,12 @@ related: []
 
 # main 에는 늘 최신인 릴리즈 PR 하나가 있고, 그 PR 을 병합하면 릴리즈가 잘린다
 
-> **2026-12-26 결정 변경 안내:** 이 초안은 `check_tag_ancestor`를 유지하고 늘 최신인 릴리스 PR을 `main`에 병합해 릴리스를 자르는 안을 다룬다. 현재 저장소는 이 안을 채택하지 않고 `release/v*` 브랜치에서 검증·발행한 뒤 별도 PR로 `main`에 되가져오는 절차를 쓴다. `scripts/ci/prepare-release-publication.py`의 `check_tag_ancestor`는 `check_candidate`로 바뀌었다. 버전 태그 단독 RC만 `main` 포함을 요구하고, `release/v*` 브랜치 RC는 `main` 밖에 있는 커밋마다 독립 승인된 PR이 있어야 발행을 허용한다. 최신 절차는 [릴리스 안내서](../guides/RELEASE-FREEZE.md)와 [릴리스 증거 문서](../RELEASE-EVIDENCE.md)를 본다.
+> 2026-12-26 저장소 운영자가 요청한 발행 절차와 적용 범위는
+> [PR #63319](https://github.com/jeong-sik/masc/pull/63319)에 기록했다.
+> 아래 글은 버전 올림 PR을 먼저 `main`에 병합하는 초안이다.
+> 새 절차에서는 릴리스 브랜치에서 검증·발행하고 최신 `main`에 백포트한다.
+> [릴리스 안내서](../guides/RELEASE-FREEZE.md)와
+> [발행 검증 방법](../RELEASE-EVIDENCE.md)을 따른다.
 
 ## 0. 요약
 

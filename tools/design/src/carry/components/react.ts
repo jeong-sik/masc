@@ -26,6 +26,18 @@ const FILLED = /asset:((?:[\w./-]|\{[\w-]+(?:=[^}]*)?\})+)|\{[\w-]+(?:=[^}]*)?\}
 /** Whether words mean themselves in JSX. */
 const isLiteral = (text: string) => !/[{}<>&\\"]/.test(text) && escaped(text) === text
 const indented = (text: string, by: string) => by + text.replaceAll('\n', `\n${by}`)
+/** A space that is drawn. JSX leaves out the white space at the ends of a line. */
+const SPACE = "{' '}"
+/** Two texts meet where a style or a comment between them is taken out, and then they are one. */
+function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
+  const all: Tree.ChildNode[] = []
+  for (const node of nodes) {
+    const last = all.at(-1)
+    if (last && isText(last) && isText(node)) all[all.length - 1] = { ...last, value: last.value + node.value }
+    else all.push(node)
+  }
+  return all
+}
 
 export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, sheet: string): { readonly files: readonly Written[]; /** What each part is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
   const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components, sheet)
@@ -123,13 +135,16 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (!inside.length) return tag ? `<${start} />` : '<></>'
       const line = `<${start}>${inside.join('')}</${tag}>`
       if (line.length <= WIDTH && !line.includes('\n') && !(inside.length > 1 && inside.every(i => i.startsWith('<')))) return line
-      // JSX leaves out the white space at the ends of a line, so a space that is drawn is written there.
-      const lines = inside.map(i => (/^[<{]/.test(i) ? i : i.replace(/^ | $/g, "{' '}")))
+      const lines = inside.map(i => (/^[<{]/.test(i) ? i : i.replace(/^ | $/g, SPACE)))
       return `<${start}>\n${indented(lines.join('\n'), '  ')}\n</${tag}>`
     }
     const only = (inside: readonly string[]) => (inside.length === 1 && inside[0]!.startsWith('<') ? inside[0]! : open('', [], inside))
     /** The same as a value. Of a slot that got nothing it is nothing, where a fragment around it would be something. */
-    const content = (inside: readonly string[]) => { const [first = ''] = inside; return inside.length === 1 && /^\{(?!\/\*)/.test(first) ? first.slice(1, -1) : only(inside) }
+    const content = (inside: readonly string[]) => {
+      const [first = ''] = inside
+      if (inside.length !== 1 || /^(?:<|\{\/\*)/.test(first)) return only(inside)
+      return first.startsWith('{') ? first.slice(1, -1) : quoted(first)
+    }
     const element = (node: Tree.Element): string => {
       const tag = node.tagName, slot = slotOf(node), inner = partAt(components, node)
       if (slot !== undefined) {
@@ -170,18 +185,18 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       }
       for (const [slot, property] of inner.slots) if (slot) {
         const inside = into(slot)
-        if (inside.length) props.push(`${property}={${content(inside)}}`)
+        if (inside.length) props.push(written(property, content(inside)))
       }
       return open(tag, props, inner.slots.has('') ? into('') : [])
     }
 
     // -- Words and white space. --
     const commented = (node: Tree.CommentNode) => node.data.trim().replaceAll('*/', '* /')
-    const text = (words: string): string => (words === ' ' ? "{' '}" : isLiteral(words) ? words : `{${quoted(words)}}`)
+    const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
       const within = isElement(parent) ? parent.tagName : '', edge = space.isBlock(parent) || within === 'button'
       // What stands before the markup of a part is about all of it.
-      const nodes = parent.childNodes.filter(n => !(isComment(n) && !within))
+      const nodes = merged(parent.childNodes.filter(n => !(isComment(n) && !within)))
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node)]
         if (isComment(node)) return [`{/* ${commented(node)} */}`]
@@ -198,7 +213,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       })
     }
 
-    const drawn = only(children(tree)), slotted = [...slots.values()], about = tree.childNodes.filter(isComment).map(node => `/** ${commented(node)} */\n`).join('')
+    const inside = children(tree), drawn = only(inside), slotted = [...slots.values()], about = tree.childNodes.filter(isComment).map(node => `/** ${commented(node)} */\n`).join('')
     if (slotted.length) types.add('ReactNode')
     for (const { type } of given.values()) for (const used of ['ComponentProps', 'CSSProperties']) if (type.startsWith(used)) types.add(used)
     const shape = [...[...given.values()].map(p => `  ${p.name}?: ${p.type}`), ...slotted.map(slot => `  ${slot}?: ReactNode`)]
@@ -206,6 +221,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...slotted]
     return { file, text: [
       `// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a page takes once.` : ''}`,
+      ...(inside[0] === SPACE || inside.at(-1) === SPACE ? ['// The space beside it is in the drawings too, as between two words.'] : []),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),
       ...[...others].map(([tag, constant]) => `\n/** React's types have no such element. */\nconst ${constant} = ${JSON.stringify(tag)} as string as 'div'`),

@@ -66,6 +66,14 @@ test('a row of a table is a component and no element, and so is what is built fr
   assert.deepEqual([row.tag, cell.inside], ['tr', ['one']])
 })
 
+test('a row of a table is all that its component makes, whatever stands before it', () => {
+  // React calls a space beside the rows of a table a mistake.
+  const { react } = made({ 'day-row': '<!-- A day. -->\n<style>.a { color: red }</style>\n<tr class="a"><td>{day}</td></tr>\n', 'day-link': '<!-- A day. -->\n<style>.b { color: red }</style>\n<a class="b">{day}</a>\n' })
+  assert.equal(run(react, 'DayRow', {}).tag, 'tr')
+  // Beside a word it is drawn, and once.
+  assert.equal(wordsIn({ inside: run(react, 'DayLink', { day: 'Thu' }) }), ' Thu ')
+})
+
 test('an option of a list is a component and no element, and so is a list that is given its options', () => {
   const { elements, react } = made({ 'loaf-option': '<option value="{id}">{name}</option>', 'loaf-list': '<select><loaf-option id="1" name="rye"></loaf-option></select>', 'any-list': '<select><slot></slot></select>', 'two-loaves': '<select><option>rye</option></select>' })
   assert.deepEqual([...elements.keys()], ['two-loaves'])

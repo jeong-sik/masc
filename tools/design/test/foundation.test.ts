@@ -109,3 +109,25 @@ colour
   assert.equal(colour('too.much').l, 0)
   assert.deepEqual([toHex(colour('words')), toHex(colour('letters'))], ['#101010', '#ffffff'])
 })
+
+test('font family names containing < or \\ are rejected in both primary and fallback positions', () => {
+  const cases = [
+    'a = "Bad</style><script>x</script>", sans-serif',
+    'b = "Bad\\", sans-serif',
+    'c = "IBM Plex Sans KR", "Also</style>"',
+    'd = "IBM Plex Sans KR", "Also\\"',
+  ]
+  const read = readFoundation(`foundation a\ntype\n  ${cases.join('\n  ')}`)
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [3, 4, 5, 6])
+  for (const problem of read.problems) assert.match(problem.why, /cannot contain "<" or "\\"/)
+  const ok = readFoundation('foundation a\ntype\n  good = "IBM Plex Sans KR", "Noto Sans KR", sans-serif')
+  assert.ok(ok.ok, JSON.stringify(ok))
+})
+
+test('names that collapse to the same CSS custom property are rejected', () => {
+  const read = readFoundation('foundation a\ncolour\n  ink.soft = #111111\n  ink-soft = #222222')
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [4])
+  assert.match(read.problems[0]!.why, /--ink-soft/)
+})

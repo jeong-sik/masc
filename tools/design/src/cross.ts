@@ -24,7 +24,16 @@ export function cross(name: string, base: Foundation, taken: readonly Taken[]): 
     for (const d of from.definitions) if (d.facet === facet) bring(d)
   }
   const ours = new Map(base.definitions.map(d => [d.name, d]))
-  const keeps = (d: Definition): boolean => lines.get(d.name) === d && needsOf(d).every(n => { const own = ours.get(n); return !own || keeps(own) })
+  const keeps = (start: Definition): boolean => {
+    const seen = new Set<string>(), left = [start]
+    for (let d = left.pop(); d; d = left.pop()) {
+      if (seen.has(d.name)) continue
+      seen.add(d.name)
+      if (lines.get(d.name) !== d) return false
+      for (const n of needsOf(d)) { const own = ours.get(n); if (own) left.push(own) }
+    }
+    return true
+  }
   const stays = base.definitions.filter(keeps).map(d => d.name)
   return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
 }

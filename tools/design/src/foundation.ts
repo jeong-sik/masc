@@ -195,10 +195,17 @@ export function readRows(source: string): Rows | undefined {
   })]
   if (name === undefined) return undefined
   const first = new Map<string, number>()
+  const cssFirst = new Map<string, { readonly name: string; readonly line: number }>()
   return { name, about, rows: rows.map(row => {
     const earlier = first.get(row.key)
     if (earlier !== undefined && !row.wrong) return { ...row, made: undefined, wrong: `${row.key} is already decided on line ${earlier}` }
     first.set(row.key, row.line)
+    if (row.made && !isPromise(row.made)) {
+      const css = row.key.replaceAll('.', '-')
+      const same = cssFirst.get(css)
+      if (same !== undefined) return { ...row, made: undefined, wrong: `${row.key} shares the CSS name --${css} with ${same.name} on line ${same.line}` }
+      cssFirst.set(css, { name: row.key, line: row.line })
+    }
     return row
   }) }
 }

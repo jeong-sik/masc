@@ -118,11 +118,12 @@ class Reader {
 
   // Families are listed from the first choice to the last, the generic one bare.
   private face(first: string): Expression {
-    const families = [first]
+    const family = (text: string) => (/[<\\]/.test(text) ? refuse(`"${text}" cannot contain "<" or "\\"`) : text)
+    const families = [family(first)]
     while (this.takes(',')) {
       const token = this.next()
       if (token.kind !== 'text' && token.kind !== 'word') return refuse('write a font family in quotes, or a generic one such as serif, sans-serif or monospace')
-      families.push(token.text)
+      families.push(family(token.text))
     }
     return { kind: 'value', value: { kind: 'face', families } }
   }

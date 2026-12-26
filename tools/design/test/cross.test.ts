@@ -64,3 +64,17 @@ test('a foundation that was written out reads back as the same decisions', () =>
   assert.deepEqual(plain(again), plain(both))
   assert.deepEqual([...valuesOf(again)].sort(), [...valuesOf(both)].sort())
 })
+
+test('crossing terminates when the base foundation has circular definitions', () => {
+  const circular = read(`foundation loop
+colour
+  paper = #ffffff
+  ink = #101010
+scale
+  a = b
+  b = a
+  c = d + paper
+  d = c`)
+  const { stays } = cross('looped', circular, [{ facet: 'colour', from: night }])
+  assert.deepEqual(stays, ['a', 'b'])
+})

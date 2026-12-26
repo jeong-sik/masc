@@ -5,8 +5,9 @@ import { useFocusScope } from '../../lib/use-focus-scope'
 import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
 import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
+import { effectFilterLabel } from './patchbay-effect-filter'
 import type { MemberQualification } from './patchbay-group-qualification'
-import { judgesToolCalls, renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { humanGateLabel, judgesToolCalls, renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import type { PresetApplication, PresetPlan, PresetSheetState } from './patchbay-preset-apply'
 import { PresetRoles } from './patchbay-preset-roles'
 import type { PatchbayPreset } from './patchbay-presets'
@@ -77,7 +78,8 @@ function ConflictChoice({ plan, sheet, presetId, saving }:
               기존 패치(<code className="mono">${presetId}</code>) 덮어쓰기
             </span>
             <span className="pb-conflict-hint">
-              기존 승인 규칙, 심판, 심판이 볼 도구 호출 케이블은 유지하고 프리셋의 규칙을 추가합니다. 나머지 설정은 프리셋으로 교체합니다.
+              기존 승인 규칙에 프리셋의 규칙을 추가합니다. 심판은 ID가 같을 때만,
+              도구 호출 케이블은 Keeper가 같을 때만 교체합니다. 나머지 설정은 프리셋으로 바꿉니다.
             </span>
           </span>
         </label>
@@ -222,9 +224,24 @@ export function PresetSheet(props: PresetSheetProps) {
             ID가 같은 심판은 프리셋의 지시문과 모델 순서로 바뀝니다: ${plan.replacedJudges.map((judge) => judge.id).join(', ')}
           </p>
         `}
+        ${patch !== null && plan.replacedToolCables.length > 0 && html`
+          <div className="pb-sheet-conflict" role="status" data-testid="pb-preset-tool-cables-replaced">
+            <p className="pb-sheet-conflict-title">바뀌는 도구 호출 케이블</p>
+            ${plan.replacedToolCables.map(({ keeper, calls, gate, judge }) => html`
+              <div key=${keeper} className="pb-conflict-label">
+                <strong>${keeper}</strong>
+                ${calls && html`<div>검토할 호출 · ${effectFilterLabel(calls.before)} → ${effectFilterLabel(calls.after)}</div>`}
+                ${gate && html`<div>통과 조건 · ${humanGateLabel(gate.before, props.groupNameById)} → ${humanGateLabel(gate.after, props.groupNameById)}</div>`}
+                ${judge && html`<div>심판 · ${judge.before ?? '미지정'} → ${judge.after ?? '미지정'}</div>`}
+              </div>
+            `)}
+          </div>
+        `}
         ${patch !== null && !patch.enabled && !plan.savesCopy && patch.cables.some(judgesToolCalls) && html`
           <p className="pb-sheet-conflict" role="status" data-testid="pb-preset-judges-off">
-            꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 심판이 도구 호출을 판정하지 않습니다.
+            ${plan.target === null
+              ? '꺼진 상태로 저장합니다. 이 패치를 켜야 심판이 도구 호출을 판정합니다.'
+              : '꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 심판이 도구 호출을 판정하지 않습니다.'}
           </p>
         `}
         ${roster !== null && roster.groups.length > 0 && html`

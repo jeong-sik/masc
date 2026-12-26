@@ -100,6 +100,14 @@ export function gateText(gate: Gate): string {
   }
 }
 
+/** Compare the conditions as written by the gate editor, including its two spellings of always open. */
+export function sameGate(left: string | null, right: string | null): boolean {
+  if (left === right) return true
+  const a = parseGate(left)
+  const b = parseGate(right)
+  return a !== null && b !== null && gateText(a) === gateText(b)
+}
+
 /** The gate that opens only while every one of these does. Null when there is none. */
 export function everyGate(gates: readonly string[]): string | null {
   return gates.length > 1 ? `all(${gates.join(',')})` : gates[0] ?? null

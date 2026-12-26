@@ -18,6 +18,19 @@ export function parseEffectFilter(raw: string): EffectFilter {
   return { kind: 'these', effects }
 }
 
+/** A cable takes a call by membership. The order in which the effects were picked does not matter. */
+export function sameEffectFilter(left: string, right: string): boolean {
+  if (left === right) return true
+  const a = parseEffectFilter(left)
+  const b = parseEffectFilter(right)
+  switch (a.kind) {
+    case 'every': return b.kind === 'every'
+    case 'these': return b.kind === 'these' && a.effects.length === b.effects.length
+      && a.effects.every(effect => b.effects.includes(effect))
+    case 'unreadable': return false
+  }
+}
+
 export function isEffectFilter(raw: string): boolean {
   return raw.trim().startsWith(EFFECT_FILTER_PREFIX)
 }

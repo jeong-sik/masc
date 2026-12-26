@@ -3,10 +3,13 @@
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import { mergeApprovalRules } from './patchbay-approval-rules'
 import { recordSavedPatch } from './patchbay-cable-activity'
+import { sameEffectFilter } from './patchbay-effect-filter'
+import { sameGate } from './patchbay-gate'
 import { forgetUnwiredHidden } from './patchbay-hidden-modules'
 import {
   judgesToolCalls,
   nextUniqueSlug,
+  parseOutJack,
   renderPatchToml,
   type PatchbayCable,
   type PatchbayGroup,
@@ -87,6 +90,18 @@ export function usePresetSheetState(saving: boolean): PresetSheetState {
   }
 }
 
+interface Change<T> {
+  readonly before: T
+  readonly after: T
+}
+
+interface ToolCableChange {
+  readonly keeper: string
+  readonly calls: Change<string> | null
+  readonly gate: Change<string | null> | null
+  readonly judge: Change<string | null> | null
+}
+
 export interface PresetPlan {
   /** What a press on 적용 saves. Null until the outputs of an installation are chosen. */
   readonly patch: PatchbayPatch | null
@@ -104,6 +119,8 @@ export interface PresetPlan {
   /** The cables that take tool calls to the judges of the replaced patch. They stay with those judges, but for the
    *  cable of a Keeper whose tool calls the patch on the rack takes itself: a Keeper has one. */
   readonly keptToolCables: readonly PatchbayCable[]
+  /** Stored cables whose choice of calls, gate or judge changes on overwrite. */
+  readonly replacedToolCables: readonly ToolCableChange[]
 }
 
 /** The preset's cables, then the kept ones. A kept cable whose id the preset uses takes a free one. */
@@ -141,9 +158,27 @@ function planPreset(input: {
     const own = ownJudges.get(stored.id)
     return own !== undefined && (own.order !== stored.order || own.instructions !== stored.instructions)
   })
-  const judgedJacks = new Set(raw.cables.filter(judgesToolCalls).map((cable) => cable.fromJack))
-  const keptToolCables = savesCopy ? []
-    : (target?.cables ?? []).filter((cable) => judgesToolCalls(cable) && !judgedJacks.has(cable.fromJack))
+  const ownToolCables = new Map(raw.cables.filter(judgesToolCalls).map((cable) => [cable.fromJack, cable]))
+  const storedToolCables = savesCopy ? [] : (target?.cables ?? []).filter(judgesToolCalls)
+  const keptToolCables: PatchbayCable[] = []
+  const replacedToolCables: ToolCableChange[] = []
+  for (const stored of storedToolCables) {
+    const own = ownToolCables.get(stored.fromJack)
+    if (own === undefined) {
+      keptToolCables.push(stored)
+      continue
+    }
+    const calls = sameEffectFilter(stored.whenFilter, own.whenFilter)
+      ? null : { before: stored.whenFilter, after: own.whenFilter }
+    const gate = sameGate(stored.gate, own.gate) ? null : { before: stored.gate, after: own.gate }
+    const judge = (stored.judge ?? null) === (own.judge ?? null)
+      ? null : { before: stored.judge ?? null, after: own.judge ?? null }
+    if (calls || gate || judge) {
+      const source = parseOutJack(stored.fromJack)?.owner
+      const keeper = source?.kind === 'keeper' ? source.name : stored.fromJack
+      replacedToolCables.push({ keeper, calls, gate, judge })
+    }
+  }
   const copyId = nextUniqueSlug(id, heldDraftId ? [...takenPatchIds, heldDraftId] : takenPatchIds)
 
   const patch = (): PatchbayPatch | null => {
@@ -163,7 +198,9 @@ function planPreset(input: {
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`
     return { ...raw, id: copyId, name, enabled: false, editBase: undefined }
   }
-  return { patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables }
+  return {
+    patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables, replacedToolCables,
+  }
 }
 
 interface Seat {

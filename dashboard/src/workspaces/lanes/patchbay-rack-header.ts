@@ -32,6 +32,7 @@ import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackMode, RackView } from './patchbay-rack-scope'
 import type { PatchStatusParts } from './patchbay-rack-status'
 import type { ShelfView } from './patchbay-shelf-view'
+import { CopyDraftButton } from './patchbay-unsaved-ask'
 import type { WebhookInventory } from './patchbay-webhook-inventory'
 
 export interface PatchStateProps {
@@ -58,6 +59,8 @@ export interface PatchStateProps {
   readonly previewing: boolean
   /** The patch holds edits that a step to another patch would drop. */
   readonly unsaved: boolean
+  /** Offer a copy here when the question about leaving the draft isn't already offering it. */
+  readonly offerCopy: boolean
   /** Beside the state only while 보기 holds edits not saved yet. */
   readonly save: SaveButtonProps | null
 }
@@ -122,6 +125,7 @@ export function PatchState(props: PatchStateProps) {
           <span className="pb-unsaved-tag" data-testid="patchbay-unsaved-tag" role="status">저장 안 한 변경</span>
         `}
         ${props.save !== null && html`<${SaveButton} ...${props.save} />`}
+        ${props.offerCopy && draft !== null && html`<${CopyDraftButton} patch=${draft} />`}
         ${lock !== null && html`<span className="pb-lock-tag" data-testid="patchbay-lock-badge">${lock}</span>`}
       </div>
       ${rights.unlisted && html`<p className="pb-patch-desc" role="status">${rights.blockedReason}</p>`}

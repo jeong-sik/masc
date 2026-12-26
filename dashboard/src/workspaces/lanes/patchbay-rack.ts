@@ -870,6 +870,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         observed=${activity.observedIds.size > 0}
         previewing=${preview.wave !== null}
         unsaved=${editsOnRack}
+        offerCopy=${editsOnRack && rights.unlisted && pendingMove === null}
         save=${viewing && editsOnRack ? save : null}
       />
       <div className="pb-header-tools">

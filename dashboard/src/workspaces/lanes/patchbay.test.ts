@@ -4844,10 +4844,13 @@ describe('PatchbayRack DOM integration', () => {
     expect(saveButton().disabled).toBe(true)
     expect(q('patchbay-delete-btn')).toBeNull()
     await click(saveButton())
+    await click(q('pb-bar-state')!.querySelector('[data-testid="patchbay-unsaved-copy"]')!)
+    expect(parseToml(copy.mock.calls[0]![0])).toMatchObject({ patch: { name: original.name, enabled: false } })
     await choosePatch(other.id)
     expect(q('patchbay-unsaved-save')).toBeNull()
-    await click(q('patchbay-unsaved-copy')!)
-    expect(parseToml(copy.mock.calls[0]![0])).toMatchObject({ patch: { name: original.name, enabled: false } })
+    expect(q('pb-bar-state')!.contains(q('patchbay-unsaved-copy'))).toBe(false)
+    await click(q('patchbay-unsaved-ask')!.querySelector('[data-testid="patchbay-unsaved-copy"]')!)
+    expect(copy.mock.calls[1]![0]).toBe(copy.mock.calls[0]![0])
     await click(q('patchbay-unsaved-cancel')!)
     expect(leavePage()).toBe(true)
     expect(transport.savePatch).not.toHaveBeenCalled()
@@ -4857,6 +4860,7 @@ describe('PatchbayRack DOM integration', () => {
     await send(patchbayChanged())
     await waitFor(() => expect(saveButton().disabled).toBe(false))
     expect(patchSelect().value).toBe(original.id)
+    expect(q('patchbay-unsaved-copy')).toBeNull()
     expect(powerButton().getAttribute('aria-checked')).toBe('false')
     expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('false')
     await click(saveButton())
@@ -4937,6 +4941,30 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.savePatch).toHaveBeenCalledWith(original.id, expect.any(String), false, original.revision)
   })
 
+  it.each(['empty', 'failed'])('can copy a restored draft without a second patch (%s listing)', async outcome => {
+    const original = blankRackSnapshot().patches[0]!
+    keepUnsavedPatch({ ...original, enabled: false, access: { editable: true, deletable: true, owner: null } }, false)
+    const empty = { ...blankRackSnapshot(), patches: [] }
+    const transport = makeMockTransport([])
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(outcome === 'empty' ? ok(empty)
+      : err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true }))
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport }), { container })
+    })
+    await waitFor(() => expect(chassisEl().getAttribute('data-loading')).toBe('false'))
+    expect(patchSelect().value).toBe(original.id)
+    expect(patchSelect().disabled).toBe(true)
+    expect(q('pb-bar-state')?.textContent).toContain(outcome === 'empty' ? '목록에 원본이 없습니다' : '목록을 읽지 못했습니다')
+    expect(saveButton().disabled).toBe(true)
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-copy')!) })
+    expect(parseToml(copy.mock.calls[0]![0])).toMatchObject({ patch: { name: original.name, enabled: false } })
+    expect(leavePage()).toBe(true)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+  })
+
   it('withdraws a selected preset overwrite when its original leaves the listing', async () => {
     const snapshot = blankRackSnapshot()
     const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
@@ -4958,7 +4986,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(parseToml(toml)).toMatchObject({ patch: { enabled: false } })
   })
 
-  it.each(['missing', 'denied', 'replaced', 'unchanged'] as const)(
+  it.each(['missing', 'denied', 'replaced', 'unreadable', 'unchanged'] as const)(
     'rechecks a preset overwrite between group writes when the original is %s',
     async (change) => {
       const snapshot = blankRackSnapshot()
@@ -4986,6 +5014,11 @@ describe('PatchbayRack DOM integration', () => {
         await act(async () => { fireEvent.click(q(id)!) })
       }
       expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+      if (change === 'unreadable') {
+        vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(err({
+          kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true,
+        }))
+      }
       await send(patchbayChanged())
       // Access returning before the receipt cannot authorize the rest of a stopped apply.
       next.current = first
@@ -4999,6 +5032,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(transport.setKeeperGroup).not.toHaveBeenCalled()
       expect(transport.savePatch).not.toHaveBeenCalled()
       expect(q('pb-preset-sheet-error')?.textContent).toContain('그룹 생성 1개')
+      if (change === 'unreadable') expect(q('pb-preset-sheet-error')?.textContent).toContain('목록을 읽지 못해')
       expect((q('pb-preset-mode-new') as HTMLInputElement).checked).toBe(true)
     },
   )

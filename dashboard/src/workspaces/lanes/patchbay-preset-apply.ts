@@ -407,7 +407,9 @@ export function usePresetApplication(input: {
       if (!creating) {
         const listed = read?.patches.find(p => p.id === patch.id)
         if (storedTarget(listed).block !== null || listed?.revision !== revision) {
-          withdrawal = '원본이나 편집 권한을 다시 확인해야 해서 적용을 멈췄습니다. 목록에서 원본을 확인해 주세요.'
+          withdrawal = read === null
+            ? '목록을 읽지 못해 덮어쓰기를 멈췄습니다. 목록을 다시 읽고 원본을 확인해 주세요.'
+            : '원본이나 편집 권한이 바뀌어 덮어쓰기를 멈췄습니다. 목록에서 원본을 확인해 주세요.'
           setMode('new')
           return
         }

@@ -8,6 +8,7 @@ import {
   activeTheme, initUserPrefs, installPalette, removePalette, resetAppearancePrefs,
   resetUserPrefs, sanitizeUserPrefs, updateUserPrefs, userPrefs, USER_PREFS_STORAGE_KEY,
 } from '../lib/user-prefs'
+import { readPaletteLibrary, savePaletteFile, deletePaletteFile } from '../lib/palette-storage'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { AppearancePanel } from '../workspaces/account/appearance-panel'
 import { buildPaletteCommands } from './command-palette'
@@ -26,7 +27,11 @@ const root = document.documentElement
 function saved() {
   const value = localStorage.getItem(USER_PREFS_STORAGE_KEY)
   if (value === null) throw new Error('Missing saved preferences')
-  return sanitizeUserPrefs(JSON.parse(value))
+  const files = readPaletteLibrary()
+  if (!files.ok) throw new Error('Could not read installed palettes')
+  const raw: unknown = JSON.parse(value)
+  expect(raw).not.toHaveProperty('palettes')
+  return { ...sanitizeUserPrefs(raw, files.value.palettes), palettes: files.value.palettes }
 }
 
 describe('local palettes', () => {
@@ -67,9 +72,14 @@ describe('local palettes', () => {
     const collision = { ...day, id: night.id }
     expect(installPalette(collision)).toMatchObject({ ok: false, error: 'duplicate' })
     expect(saved().palettes).toEqual([night])
-    expect(sanitizeUserPrefs({
-      palettes: [false, night, { ...day, text: '#fff' }, collision], theme: 'palette:paper',
-    })).toMatchObject({ palettes: [night], theme: 'dark' })
+    expect(sanitizeUserPrefs({ theme: 'palette:paper' }, [night]).theme).toBe('dark')
+    localStorage.setItem('masc:palette:v1:paper', '{')
+    render(h(AppearancePanel, {}))
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'masc:palette:v1:paper' })) })
+    expect(screen.getByText(/팔레트 1개를 읽지 못했습니다/)).toBeTruthy()
+    act(() => { updateUserPrefs({ uiScale: 1.25 }) })
+    expect(saved().palettes).toEqual([night])
+    expect(localStorage.getItem('masc:palette:v1:paper')).toBe('{')
   })
 
   it('shares commands, picker focus and profile selection without altering the Lanes scene', () => {
@@ -116,17 +126,60 @@ describe('local palettes', () => {
     expect(saved().palettes).toHaveLength(1)
   })
 
-  it('keeps the selection in this tab and reports unavailable storage', () => {
+  it('does not report a successful import on storage failure and keeps preferences usable', () => {
     render(h(AppearancePanel, {}))
     fireEvent.click(screen.getByText('내 팔레트'))
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota') })
-    act(() => { installPalette(day) })
-    expect(root.dataset.localPalette).toBe(day.id)
-    expect(screen.getByText(/브라우저에 저장하지 못했습니다/)).toBeTruthy()
+    expect(installPalette(day)).toEqual({ ok: false, error: 'storage' })
+    expect(root.dataset.localPalette).toBeUndefined()
+    act(() => { updateUserPrefs({ theme: 'ink' }) })
+    expect(root.dataset.dashboardLook).toBe('ink')
+    expect(screen.getByText(/화면 설정을 저장하지 못했습니다/)).toBeTruthy()
     vi.restoreAllMocks()
     act(() => { updateUserPrefs({ accent: 'jade' }) })
-    expect(saved().palettes).toEqual([day])
-    expect(screen.queryByText(/브라우저에 저장하지 못했습니다/)).toBeNull()
+    expect(saved()).toMatchObject({ theme: 'ink', palettes: [] })
+    expect(screen.queryByText(/화면 설정을 저장하지 못했습니다/)).toBeNull()
+  })
+
+  it('merges untimely preferences without deleting a file created in a different tab', () => {
+    expect(savePaletteFile(night).ok).toBe(true)
+    localStorage.setItem(USER_PREFS_STORAGE_KEY, JSON.stringify({ theme: 'palette:ocean', accent: 'jade' }))
+    // Both writes are already visible, but the browser has not delivered the event yet.
+    updateUserPrefs({ uiScale: 1.1 })
+    expect(saved()).toMatchObject({ palettes: [night], theme: 'palette:ocean', accent: 'jade', uiScale: 1.1 })
+    expect(installPalette(day).ok).toBe(true)
+    expect(saved().palettes).toEqual([night, day])
+    expect(deletePaletteFile(day).ok).toBe(true)
+    expect(savePaletteFile({ ...day, name: '새 팔레트' }).ok).toBe(true)
+    expect(removePalette(day)).toEqual({ ok: false, error: 'changed' })
+    expect(saved().palettes.map(p => p.name)).toEqual([night.name, '새 팔레트'])
+  })
+
+  it('follows a storage event without writing it back or resurrecting a deleted palette', () => {
+    expect(installPalette(day).ok).toBe(true)
+    const key = USER_PREFS_STORAGE_KEY
+    localStorage.setItem(key, JSON.stringify({ theme: 'ink', uiScale: 1.25 }))
+    expect(deletePaletteFile(day).ok).toBe(true)
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+    window.dispatchEvent(new StorageEvent('storage', { key: 'masc:palette:v1:paper' }))
+    expect(write).not.toHaveBeenCalled()
+    expect(userPrefs.value).toMatchObject({ theme: 'ink', palettes: [], uiScale: 1.25 })
+    expect(root.dataset.localPalette).toBeUndefined()
+    expect(root.dataset.dashboardLook).toBe('ink')
+  })
+
+  it('keeps a newer theme selection when an import finishes and still adds the file', async () => {
+    render(h(AppearancePanel, {}))
+    fireEvent.click(screen.getByText('내 팔레트'))
+    const file = { size: 240, text: () => Promise.resolve(JSON.stringify(night)) }
+    act(() => {
+      fireEvent.change(screen.getByLabelText('팔레트 가져오기'), { target: { files: [file] } })
+      updateUserPrefs({ theme: 'ink' })
+    })
+    await screen.findByText(/심해 팔레트를 추가하고/)
+    expect(saved()).toMatchObject({ theme: 'ink', palettes: [night] })
+    expect(root.dataset.dashboardLook).toBe('ink')
   })
 
   it('ignores a late read after another file is chosen and reports malformed and oversized files', async () => {

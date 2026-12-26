@@ -21,12 +21,9 @@ let node_to_yojson = function
 let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
 
 let judge_catalog (p:P.preset) =
-  let main : P.judge_spec =
-    {jmodel=p.judge; jlabel=""; jsystem_prompt=p.judge_system_prompt; jweb_tools=false;
-     jmax_output_tokens=p.judge_max_output_tokens; jtimeout_s=p.judge_timeout_s} in
   let first (spec:P.judge_spec) =
     let identity = P.panelist_id ~label:spec.jlabel ~model:spec.jmodel in T.First identity,(identity,spec) in
-  List.map first p.judges @ [T.Single,(P.panelist_id ~label:"single" ~model:p.judge, main)]
+  List.map first p.judges @ [T.Single,(P.panelist_id ~label:"single" ~model:p.judge.jmodel, p.judge)]
 
 let panel_node id = Seat (T.Panel_seat id)
 let judge_node role = Seat (T.Judge_seat role)
@@ -46,8 +43,7 @@ let default preset =
   @ [{source=main;target=Output}]
 
 type error =
-  | Policy_denied of T.deny_reason
-  | Profile_unavailable of string
+  | Invalid_declaration of string
   | Unknown_seat of T.seat
   | Invalid_cable of cable
   | Duplicate_cable of cable
@@ -58,9 +54,7 @@ type error =
   | Panel_results_mismatch of {expected:string list;actual:string list}
 
 let error_to_string = function
-  | Profile_unavailable detail -> detail
-  | Policy_denied T.Disabled -> "Fusion policy is disabled"
-  | Policy_denied (T.Preset_unknown name) -> Printf.sprintf "unknown Fusion preset %S" name
+  | Invalid_declaration detail -> detail
   | Unknown_seat seat -> "seat is absent from the Fusion preset: " ^ node_to_string (Seat seat)
   | Invalid_cable c -> "incompatible Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
   | Duplicate_cable c -> "duplicate Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
@@ -163,7 +157,3 @@ let validate_preset preset graph =
     | Input | Output | Seat (T.Panel_seat _) | Seat (T.Judge_seat _) -> None in
   let judge_waves = List.filter_map (fun wave -> match List.filter_map step wave with [] -> None | steps -> Some steps) all_waves in
   Ok {preset;panels;judge_waves;terminal}
-
-let validate ~policy ~preset graph =
-  let* admitted = P.admit ~policy ~preset |> Result.map_error (fun why -> Policy_denied why) in
-  validate_preset admitted graph

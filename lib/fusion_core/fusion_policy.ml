@@ -1,53 +1,30 @@
-(* Fusion — 결정론적 발동 게이트 (구현).
-   계약: fusion_policy.mli *)
-
-(* 한 패널 그룹 — 공통 system_prompt/web_tools 설정으로 실행되는
-   모델 묶음. 한 preset이 이종(heterogeneous) 그룹 여럿을 가질 수 있다.
-   닫힌 record (option-dual 없음); preset이 [panel_group list]를 deriving하므로
-   nested deriving 필수. *)
+(** The panel groups, first judges and final judge of one Patchbay deliberation. *)
 type panel_group =
-  { models : string list  (** 자리마다 순서 이름 *)
+  { models : string list
   ; label : string
-      (** 패널 정체성 라벨. 같은 model을 다른 system_prompt로 여러 그룹에
-          둘 때(identity ensemble) 패널을 구분한다. ""(기본)이면 정체성=model 그대로
-          → legacy/단일-occurrence는 byte-identical. 정체성 derive는 [panelist_id]. *)
-  ; system_prompt : string  (** 그룹 패널 모델 system prompt (config 필수) *)
-  ; web_tools : bool  (** 그룹에 web_search/web_fetch 주입 여부 *)
-  ; max_output_tokens : int option  (** 그룹 모델당 출력 토큰 예산 override *)
+  ; system_prompt : string
+  ; web_tools : bool
+  ; max_output_tokens : int option
   ; timeout_s : float option
-      (** 그룹 모델당 응답 데드라인(초). [None]이면 런타임/provider 설정이 그대로
-          적용된다 — preset은 그 위에 얹는 소비자 override지 두 번째 SSOT가 아니다. *)
   }
 [@@deriving show, eq]
 
-(* JOJ(judge-of-judges)의 1차 심판 한 명. panel_group과 동형이되 model이
-   복수가 아니라 단수다 (심판은 한 모델이 한 종합을 낸다). [label]로 같은 model을 다른
-   lens(system_prompt)로 여러 1차 심판에 둘 수 있다 (judge_id로 정체성 derive). *)
 type judge_spec =
-  { jmodel : string  (** 순서 이름 *)
-  ; jlabel : string  (** 정체성 라벨 ([panelist_id]와 동형). ""면 정체성=jmodel *)
-  ; jsystem_prompt : string  (** 이 1차 심판의 lens (config 필수) *)
-  ; jweb_tools : bool  (** web_search/web_fetch 주입 여부 *)
-  ; jmax_output_tokens : int option  (** 출력 토큰 예산 override *)
+  { jmodel : string
+  ; jlabel : string
+  ; jsystem_prompt : string
+  ; jweb_tools : bool
+  ; jmax_output_tokens : int option
   ; jtimeout_s : float option
-      (** 이 1차 심판의 응답 데드라인(초). [None]이면 preset의 [judge_timeout_s]. *)
   }
 [@@deriving show, eq]
 
 type preset =
   { name : string
   ; panels : panel_group list
-  ; judge : string
-      (** 심의의 결론을 내는 심판. 자리 배선이 1차 심판을 이으면 그 종합을 읽는다. *)
-  ; judge_system_prompt : string
-  ; judge_max_output_tokens : int option
-  ; judge_timeout_s : float option
-      (** 심판([judge] 및 [jtimeout_s] 없는 1차 심판)의 응답 데드라인(초).
-          [None]이면 런타임/provider 설정. *)
+  ; judge : judge_spec
   ; judges : judge_spec list
-      (** JOJ 1차 심판들. 기본 []. 자리 배선(Fusion_seat_graph)이 이은 것만 돈다. *)
   ; min_answered : int
-      (** 심판 실행에 필요한 응답 패널 최소 수 (런타임 quorum). 기본 1. *)
   }
 [@@deriving show, eq]
 
@@ -69,33 +46,6 @@ let valid_timeout_s = function
 (* 모든 그룹의 모델을 평탄화 — 그룹순 × 그룹내 모델순 보존 (패널 fan-out 순서와 동일). *)
 let preset_models (p : preset) =
   List.concat_map (fun (g : panel_group) -> g.models) p.panels
-
-type seat_kind =
-  | Panel_member
-  | Judge
-  | First_judge
-[@@deriving show, eq]
-
-let seat_kind_key = function
-  | Panel_member -> "panel"
-  | Judge -> "judge"
-  | First_judge -> "judges"
-;;
-
-let preset_seat_routes (p : preset) =
-  List.map (fun model -> Panel_member, model) (preset_models p)
-  @ [ Judge, p.judge ]
-  @ List.map (fun (j : judge_spec) -> First_judge, j.jmodel) p.judges
-;;
-
-let map_seat_routes f (p : preset) =
-  { p with
-    panels =
-      List.map (fun (g : panel_group) -> { g with models = List.map f g.models }) p.panels
-  ; judge = f p.judge
-  ; judges = List.map (fun (j : judge_spec) -> { j with jmodel = f j.jmodel }) p.judges
-  }
-;;
 
 (* 적어도 하나의 패널 모델이 있는가. Provider별 cardinality 한계는 MASC의
    preset 타입을 제한하지 않는다. 실행 시 provider가 거부하면 그 typed failure를
@@ -146,12 +96,10 @@ let preset_prompts_present (p : preset) =
   && List.for_all
        (fun (g : panel_group) -> String.length (String.trim g.system_prompt) > 0)
        p.panels
-  && String.length (String.trim p.judge_system_prompt) > 0
+  && String.length (String.trim p.judge.jsystem_prompt) > 0
 
-(* 심판 모델 id가 비어있지 않은가. judge는 종합을 수행하는 필수 모델이므로 빈
-   문자열(config 누락 시 default)은 런타임에 빈 runtime_id로 agent 빌드를 깨뜨린다.
-   load 단계에서 fail-fast (Unknown→Permissive 회피). *)
-let preset_judge_present (p : preset) = String.length (String.trim p.judge) > 0
+let preset_judge_present (p : preset) =
+  List.for_all (fun spec -> String.trim spec.jmodel <> "") (p.judge :: p.judges)
 
 (* JOJ 1차 심판들의 정체성. 정체성 포맷은 [panelist_id]를 그대로 쓴다
    (label+model → 식별 문자열, SSOT 한 곳). 입력순 보존 = meta 프롬프트 attribution 순서. *)
@@ -183,25 +131,13 @@ let preset_judge_prompts_present (p : preset) =
 let preset_invalid_timeout (p : preset) : float option =
   List.concat
     [ List.map (fun (g : panel_group) -> g.timeout_s) p.panels
-    ; [ p.judge_timeout_s ]
-    ; List.map (fun (j : judge_spec) -> j.jtimeout_s) p.judges
+    ; List.map (fun (j : judge_spec) -> j.jtimeout_s) (p.judge :: p.judges)
     ]
   |> List.find_map (fun v -> if valid_timeout_s v then None else v)
 
-(* 심판은 preset당 1개이므로 그룹들에서 web_tools를 derive한다: 어느 그룹이든
-   web_tools면 심판도 web tool. *)
-let judge_web_tools_of (groups : panel_group list) =
-  List.exists (fun (g : panel_group) -> g.web_tools) groups
-
-(* 검증된 preset을 타입으로 증명한다 (Parse, don't validate).
-   [Validated_preset.t = private preset]이라 외부는 필드를 읽되([preset]/coercion)
-   검증 없이 생성할 수 없다 → invalid preset이 게이트·orchestrator로 흐를 수 없다.
-   검증 SSOT는 [of_preset] 한 곳 — 호출처(게이트)가 재검증하지 않는다. *)
 module Validated_preset = struct
   type t = preset
 
-  (* 검증 실패 사유 — 닫힌 합. config 계층이 이를 자기 [config_error]로 매핑한다
-     (의존 방향: config → policy). *)
   type invalid =
     | No_panel_models  (** 그룹 전체에 모델이 하나도 없음 *)
     | Missing_prompt  (** 패널 또는 심판 system prompt 비어있음 *)
@@ -218,10 +154,6 @@ module Validated_preset = struct
     | Min_answered_above_max of int
         (** [min_answered]가 패널 모델 총합을 초과. *)
 
-  (* 검증 순서는 config 로드 시점과 동일: model presence → 패널 prompt →
-     judge model → 패널 정체성 중복 → 패널 max_output_tokens 범위 →
-     1차 심판 prompt → 1차 심판 정체성 중복 → 심판 max_output_tokens 범위 → min_answered.
-     judges=[]면 1차 심판 관련 셋은 통과. *)
   let of_preset (p : preset) : (t, invalid) result =
     if not (preset_has_models p) then Error No_panel_models
     else if not (preset_prompts_present p) then Error Missing_prompt
@@ -246,8 +178,7 @@ module Validated_preset = struct
              | Some id -> Error (Duplicate_judge id)
              | None ->
                (match
-                  p.judge_max_output_tokens
-                  :: List.map (fun (j : judge_spec) -> j.jmax_output_tokens) p.judges
+                  List.map (fun (j : judge_spec) -> j.jmax_output_tokens) (p.judge :: p.judges)
                   |> List.find_opt (fun v -> not (valid_max_output_tokens v))
                 with
                 | Some (Some n) -> Error (Bad_max_output_tokens n)
@@ -279,31 +210,4 @@ module Validated_preset = struct
     | Min_answered_below_min value | Min_answered_above_max value ->
       Printf.sprintf "min_answered %d is outside 1 to its panel seat count" value
 
-  (* private 타입 deriving 의존을 피해 underlying [preset]에 위임 (Fusion_policy.t가
-     derive할 때 Validated_preset.pp/equal을 참조한다). *)
-  let pp fmt (t : t) = pp_preset fmt t
-  let equal (a : t) (b : t) = equal_preset a b
 end
-
-type t =
-  { enabled : bool
-  ; presets : Validated_preset.t list
-  }
-[@@deriving show, eq]
-
-let find_preset (policy : t) name =
-  List.find_opt
-    (fun (vp : Validated_preset.t) ->
-      String.equal (Validated_preset.preset vp).name name)
-    policy.presets
-
-(* 구조만 본다: 켜져 있는지, preset 이 있는지. 심의할 가치가 있는지는 판정하지
-   않는다. 돌려주는 값이 [Validated_preset.t] 라 부르는 쪽은 다시 검사하지 않는다. *)
-let admit ~(policy : t) ~preset =
-  if not policy.enabled
-  then Error Fusion_types.Disabled
-  else
-    Option.to_result
-      ~none:(Fusion_types.Preset_unknown preset)
-      (find_preset policy preset)
-;;

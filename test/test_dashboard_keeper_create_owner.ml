@@ -108,6 +108,15 @@ let definition_path ~config name =
 
 let definition_exists ~config name = Sys.file_exists (definition_path ~config name)
 
+let check_role_at_boot ~config name expected =
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+          ~base_path:config.Workspace.base_path name with
+  | Error error -> Alcotest.fail error.detail
+  | Ok profile ->
+    Alcotest.(check (option string)) "boot reads the operator's instructions"
+      (Some expected) profile.instructions
+;;
+
 let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-made" in
@@ -120,12 +129,36 @@ let test_a_created_keeper_is_an_operator_keeper () =
       "the log names the created Keeper an operator Keeper"
       "operator"
       (owner_label fx name);
-    match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-            ~base_path:config.Workspace.base_path name with
-    | Error error -> Alcotest.fail error.detail
-    | Ok profile ->
-      Alcotest.(check (option string)) "boot reads the operator's instructions"
-        (Some role) profile.instructions)
+    check_role_at_boot ~config name role)
+;;
+
+let test_a_role_edit_does_not_break_boot () =
+  with_fixture (fun ~config fx ->
+    let name = "role-edit" in
+    let caller = Some (admin_caller fx) in
+    Alcotest.(check int) "created" 200 (status_of (create ~config ~caller ~dry_run:false name));
+    let path = definition_path ~config name in
+    let original = Fs_compat.load_file path in
+    let edit change =
+      Patch.config_patch_json ~config ~actor:"dashboard-test" ~caller
+        ~body_str:(Yojson.Safe.to_string
+          (`Assoc
+             [ "target", `String ("keeper:" ^ name)
+             ; "expected_sha256", `String (Server_dashboard_http_v2_envelope.sha256_hex original)
+             ; "dry_run", `Bool false
+             ; "changes", `List [ change ]
+             ]))
+        ()
+      |> status_of
+    in
+    let remove = `Assoc [ "op", `String "remove"; "table", `String "keeper";
+                          "key", `String "instructions" ] in
+    Alcotest.(check int) "refuses removal" 422 (edit remove);
+    Alcotest.(check int) "refuses a placeholder" 422 (edit (set_keeper "instructions" "OPERATOR_TODO"));
+    let replacement = "Check the release." in
+    Alcotest.(check int) "accepts a new role at the same revision" 200
+      (edit (set_keeper "instructions" replacement));
+    check_role_at_boot ~config name replacement)
 ;;
 
 let test_a_person_keepers_name_is_refused () =
@@ -488,6 +521,10 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "only a usable role can replace the saved instructions"
+            `Quick
+            test_a_role_edit_does_not_break_boot
         ; Alcotest.test_case
             "a person's Keeper name is refused"
             `Quick

@@ -27,6 +27,38 @@ let test_update_refuses_another_keepers_metadata () =
   | Update_refused _ | Runtime_synced _ -> fail "a metadata name mismatch must stop the update"
 ;;
 
+let test_a_placeholder_cannot_replace_the_role () =
+  with_persisting_context @@ fun ctx ->
+  let name = "keeper-role" in
+  let save expected_revision instructions =
+    let args = `Assoc [ "name", `String name; "instructions", `String instructions ] in
+    let parsed =
+      match parse_stating_a_profile ctx args with
+      | Ok parsed -> parsed
+      | Error result -> fail (Keeper_types_profile.tool_result_body result)
+    in
+    let meta =
+      match Masc_test_deps.meta_of_json_fixture args with
+      | Ok meta -> meta
+      | Error detail -> fail detail
+    in
+    Keeper_turn_up_config_persistence.persist ~expected_revision ~config:ctx.config ~parsed ~meta ()
+  in
+  let original = "Summarize the release." in
+  (match save missing_config_revision original with
+   | Ok _ -> ()
+   | Error error -> fail (Keeper_turn_up_config_persistence.error_to_string error));
+  let revision = current_revision_exn ctx.config name in
+  (match save revision "OPERATOR_TODO" with
+   | Error (Keeper_turn_up_config_persistence.Io_error _) -> ()
+   | Error error -> fail (Keeper_turn_up_config_persistence.error_to_string error)
+   | Ok _ -> fail "an unusable role replaced the working one");
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+          ~base_path:ctx.config.base_path name with
+  | Error error -> fail error.detail
+  | Ok profile -> check (option string) "the role still loads" (Some original) profile.instructions
+;;
+
 let test_manifest_revision_allows_only_one_stale_writer () =
   with_persisting_context @@ fun ctx ->
   let name = "manifest-cas-fixture" in
@@ -1460,6 +1492,10 @@ let suites =
             "an update refuses metadata for another Keeper"
             `Quick
             test_update_refuses_another_keepers_metadata
+      ; test_case
+            "an instruction placeholder leaves the working role intact"
+            `Quick
+            test_a_placeholder_cannot_replace_the_role
       ; test_case
             "one expected revision commits exactly one writer"
             `Quick

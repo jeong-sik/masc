@@ -860,11 +860,17 @@ let sync_runtime_connector_hot_reload ~base_path ~ops ~commit_order committed_te
       | errs -> Error (String.concat "; " errs))
 ;;
 
-(* Check the declaration before a preview or a write can accept a new Keeper.
-   An existing Keeper can still be configured over several edits. *)
-let validate_create ~target ~keeper_name (defaults : Keeper_types_profile.keeper_profile_defaults) =
+(* A new declaration must be usable at boot. For an existing Keeper only
+   check instructions when this patch edits them, so a different part of an
+   incomplete profile can still be repaired on its own. *)
+let validate_boot_fields ~target ~ops ~keeper_name
+    (defaults : Keeper_types_profile.keeper_profile_defaults) =
   match target with
-  | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
+  | Target_runtime | Target_group _ -> Ok ()
+  | Target_keeper _ ->
+    if ops_touch_runtime_key ~ops [ "keeper"; "instructions" ]
+    then Keeper_types_profile.validate_keeper_instructions defaults.instructions
+    else Ok ()
   | Target_keeper_create ->
     let open Result.Syntax in
     let* () = Keeper_types_profile.validate_keeper_instructions defaults.instructions in
@@ -964,7 +970,7 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                | Error msg -> Error ("keeper profile validation failed: " ^ msg)
                | Ok defaults ->
                  let open Result.Syntax in
-                 let* () = validate_create ~target ~keeper_name defaults in
+                 let* () = validate_boot_fields ~target ~ops ~keeper_name defaults in
                  (* A [keeper.group] this patch stores has to name a group
                     file that exists and reads, like one stored by any other
                     Keeper write. *)

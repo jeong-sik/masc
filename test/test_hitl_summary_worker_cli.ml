@@ -424,8 +424,8 @@ let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
     Masc_test_deps.with_judges_told_more (fun () ->
       pending_entry ~turn ~keeper_name ~input_tag ~base_path ())
   in
-  let check_sent entry ~reads_results =
-    let _, asked = sent_about ~net ~clock entry in
+  let check_sent entry ~reads_results ~expected ~explains_results =
+    let system, asked = sent_about ~net ~clock entry in
     let question =
       match Astring.String.cut ~rev:true ~sep:"\n" asked with
       | Some (_, context) -> Yojson.Safe.from_string context
@@ -435,12 +435,23 @@ let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
       (if reads_results then Some (`Assoc [ "keeper", `String instructions ]) else None)
       (Request.instructions_told question);
     check (option yojson) "the permitted turn, including its omission count"
-      (Some (Masc_test_deps.Judge_turn.expected ~reads_results))
-      (Request.request_context_told question)
+      (Some expected) (Request.request_context_told question);
+    let slot =
+      if explains_results
+      then Prompt_names.judge_effect_results
+      else Prompt_names.judge_effect_results_unseen
+    in
+    check bool "the explanation matches the calls that were sent" true
+      (Astring.String.is_infix ~affix:(Prompt_registry.get_prompt slot) system)
   in
   Masc_test_deps.with_judges_told_more (fun () ->
-    check_sent (waiting "still enabled") ~reads_results:true);
+    check_sent (waiting "still enabled") ~reads_results:true ~explains_results:true
+      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
+    let turn, expected = Masc_test_deps.Judge_turn.media () in
+    check_sent (pending_entry ~turn ~keeper_name ~input_tag:"attachment" ~base_path ())
+      ~reads_results:true ~explains_results:false ~expected);
   check_sent (waiting "permission withdrawn while pending") ~reads_results:false
+    ~explains_results:false ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false)
 ;;
 
 (* The row keeps no copy of the instructions and their file can change, so the

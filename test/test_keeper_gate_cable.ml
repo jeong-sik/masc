@@ -636,11 +636,8 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
   with_gate (fun _config base_path ->
     Cable.write ~base_path (for_posts ());
     let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name in
-    let call =
-      { (post ~base_path "a post") with causal_context = Some turn }
-    in
-    let check_shown label ~tells =
-      let expected = Masc_test_deps.Judge_turn.expected ~reads_results:tells in
+    let check_shown label ~turn ~expected ~tells =
+      let call = { (post ~base_path "a post") with causal_context = Some turn } in
       Cable.with_host (fun () -> lets_run) (fun heard ->
         check string (label ^ ": its verdict counts") "first-judge let calls-to-run of calls run"
           (said (decide call));
@@ -653,8 +650,12 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
         | judged -> failf "%s: expected one judgment, got %d" label (List.length judged))
     in
     Masc_test_deps.with_judges_told_more (fun () ->
-      check_shown "while enabled" ~tells:true);
-    check_shown "after the operator turns it off" ~tells:false)
+      check_shown "while enabled" ~turn ~tells:true
+        ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
+      let turn, expected = Masc_test_deps.Judge_turn.media () in
+      check_shown "attachment without results" ~turn ~expected ~tells:false);
+    check_shown "after the operator turns it off" ~turn ~tells:false
+      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false))
 ;;
 
 (* Finding out where a call goes can cost a request to a service, so the judge that

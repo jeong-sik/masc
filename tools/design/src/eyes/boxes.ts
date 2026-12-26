@@ -32,7 +32,7 @@ export interface Control extends Thing {
   readonly bounds: Bounds | null
 }
 
-/** A drawing or an icon, as far as its box lets it show before anything is scrolled. */
+/** A drawing or an icon, as far as its box lets it show before anything is scrolled. It has no width where the page goes on with it past the screen. */
 export interface Figure extends Thing {
   /** Its author says that it means nothing. */
   readonly mute: boolean
@@ -156,7 +156,11 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
       if (extent(part)) low = Math.max(low, part.bottom)
     }
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth, box: whole })
-    if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
+    if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) {
+      // The part of a drawing where the screen happens to end tells little of the drawing.
+      const goesOn = part.right > screen.right + 1 || part.left < screen.left - 1, seen = goesOn ? { ...part, right: part.left } : both(part, screen)
+      figures.push({ ...thing(), ...areaOf(seen), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
+    }
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && s.display !== 'inline') || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
       controls.push({ ...thing(), bounds: isField && !isIdle(e) ? boundsOf(e) : null })

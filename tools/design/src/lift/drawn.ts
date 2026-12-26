@@ -2,7 +2,7 @@
 import { compose } from '../compose.ts'
 import { MARK } from '../expand.ts'
 import type { Browser } from '../eyes/browser.ts'
-import { draw, type Drawing, type Frame, type Seen } from '../eyes/look.ts'
+import { asWritten, draw, type Drawing, type Frame, type Seen } from '../eyes/look.ts'
 import type { Pixels } from '../eyes/png.ts'
 import type { Span } from '../expression.ts'
 import { readFrame } from '../frames.ts'
@@ -69,12 +69,13 @@ export interface Laid<T> {
 
 /** Draws a page on each of these screens, and reads it there. `knows` are custom properties that the browser is told of before. */
 export async function laid<T>(browser: Browser, page: { readonly html: string; readonly css: string; readonly lang: string }, { frames, between }: Screens, knows: readonly PropertyDefinition[], reads: (drawing: Drawing, frame: Frame) => Promise<T>): Promise<Laid<T>> {
-  const drawing = await draw(browser, compose({ ...page, parts: [], assets: new Map() }).drawn), seen: Seen[] = [], pixels: Pixels[] = [], read: T[] = [], further: T[] = []
+  const { drawn, outside } = compose({ ...page, parts: [], assets: new Map() })
+  const drawing = await draw(browser, drawn), seen: Seen[] = [], pixels: Pixels[] = [], read: T[] = [], further: T[] = []
   try {
     await drawing.run(register, knows)
     for (const frame of frames) { seen.push(await drawing.see(frame)); pixels.push(await drawing.pixels()); read.push(await reads(drawing, frame)) }
     for (const frame of between) { await drawing.wants(frame); further.push(await reads(drawing, frame)) }
-    return { seen, pixels, read, between: further, scheme: await drawing.run(() => getComputedStyle(document.documentElement).colorScheme), refused: drawing.refused }
+    return { seen, pixels, read, between: further, scheme: await drawing.run(() => getComputedStyle(document.documentElement).colorScheme), refused: [...new Set([...outside.map(asWritten), ...drawing.refused])] }
   } finally { await drawing.close() }
 }
 

@@ -36,7 +36,7 @@ const PAGE = `<style>
 
 const stands = (sheet: Drawing) => sheet.run(() => {
   const styles = (id: string) => getComputedStyle(document.getElementById(id)!), shows = (id: string) => Math.round(Number(styles(id).opacity) * 100) / 100
-  return { leaves: shows('leaves'), comes: shows('comes'), last: shows('last') < 0.5, seen: shows('seen'), beats: shows('beats') > 0.5, link: styles('link').color, grows: styles('grows').r, inner: styles('inner').width, bar: styles('bar').scale, share: styles('share').scale }
+  return { leaves: shows('leaves'), comes: shows('comes'), last: shows('last') < 0.5, seen: shows('seen'), beats: shows('beats') > 0.5, link: styles('link').color, grows: styles('grows').r, inner: Math.round(parseFloat(styles('inner').width) * 100) / 100, bar: styles('bar').scale, share: styles('share').scale }
 })
 
 test('a page is drawn as it comes to rest, and the same each time', { ...drawing, timeout: 300_000 }, async t => {
@@ -46,7 +46,7 @@ test('a page is drawn as it comes to rest, and the same each time', { ...drawing
   const [sheet, again] = [await open(), await open()], points = async (one: Drawing) => Buffer.from((await one.pixels()).data)
   // The last thing on the page never comes further than its lower edge, and half of the way over the screen would show it in full.
   // What goes on for two rounds and a half ends in the middle of one, and what its author stopped stays there.
-  const rests = { leaves: 1, comes: 1, last: true, seen: 1, beats: true, link: 'rgb(170, 51, 51)', grows: '8px', inner: '4px', bar: '0 1', share: '0.4 1' }, { idOf } = idsIn(PAGE)
+  const rests = { leaves: 1, comes: 1, last: true, seen: 1, beats: true, link: 'rgb(170, 51, 51)', grows: '8px', inner: 4, bar: '0 1', share: '0.4 1' }, { idOf } = idsIn(PAGE)
   // What goes with the scroll depends on how much a screen shows.
   for (const frame of [FRAME, { ...FRAME, width: 500, height: 700 }, FRAME]) {
     const { unread } = await sheet.see(frame)

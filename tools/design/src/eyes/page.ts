@@ -1,5 +1,5 @@
-// What a drawing turned out to be, read from the laid-out page. Scripts of the
-// drawing are off there, and so are timers: it only reads.
+// What a drawing turned out to be, read from the laid-out page. Nothing of its
+// own runs there, and no timer does: it only reads.
 import { type Boxes, readBoxes } from './boxes.ts'
 import { inside, type Meant } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
@@ -24,8 +24,9 @@ export interface Facts extends Boxes {
   readonly families: Words['families']
 }
 
-export function readPage(): Facts {
-  const tools = inside(), words = readWords(tools), { points, meetings } = readMeetings(words), { root, width } = tools
+/** `mark` is the attribute that holds the mark of an element. */
+export function readPage(mark: string): Facts {
+  const tools = inside(mark), words = readWords(tools), { points, meetings } = readMeetings(words), { root, width } = tools
   return {
     width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.ground),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.

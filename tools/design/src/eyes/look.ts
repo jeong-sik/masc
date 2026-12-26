@@ -1,5 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import { MARK } from '../expand.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -43,7 +44,6 @@ export interface Seen {
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
 export interface Drawing {
-  run: Page['run']
   /** Lays the page out for this frame, and tells which fonts its words ask for. */
   wants(frame: Frame): Promise<Used[]>
   /** Gives the page these fonts, as the rules of a style sheet. */
@@ -145,7 +145,6 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
 
   return {
     refused,
-    run: page.run,
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
       await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
@@ -154,7 +153,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const facts = await page.run(readPage), nodes = await page.run(readNodes)
+      const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK)
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, facts.height)) }
       const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)

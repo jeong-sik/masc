@@ -58,7 +58,7 @@ export interface Boxes {
   readonly spilling: readonly string[]
 }
 
-export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, placeOf }: Inside): Boxes {
+export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, kids: inOrder, placeOf }: Inside): Boxes {
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), rows: { at: string; n: number; framed: number; w: number }[] = [], runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = [], floating: Rect[] = []
   const gaps: number[] = [], moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
@@ -113,7 +113,7 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
 
     // Siblings of one width side by side, and the space between siblings.
-    const kids = [...e.children].filter(k => shown(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
+    const kids = [...inOrder(e)].filter(k => shown(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
     interface Step { down: boolean; gap: number }
     const steps = kids.slice(1).map((next, i): Step | undefined => {
       const a = kids[i]!.r, b = next.r, down = b.top - a.bottom, along = b.left - a.right

@@ -1,12 +1,12 @@
 // What this program answers, a function for each question.
 import { fold, side } from '../board.ts'
 import { differ } from '../difference/differ.ts'
+import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import type { Fetcher } from '../fetch.ts'
 import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
-import { MARK } from '../nodes.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -19,7 +19,7 @@ import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
-import { refuse } from './refused.ts'
+import { refuse, Refused } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher }
 
@@ -27,6 +27,7 @@ type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
+const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   const hand = openHand(eyes, fonts)
@@ -37,7 +38,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   }
   // One browser draws one thing at a time: two at once take longer than one after the other.
   let before: Promise<unknown> = Promise.resolve()
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(() => within(eyes, work)); before = done.catch(() => undefined); return done }
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(() => within(eyes, work)).catch(heavy); before = done.catch(() => undefined); return done }
 
   return {
     read: async ({ text }) => readLines(text),

@@ -14,11 +14,14 @@ const some = (lines: readonly string[]) => [...lines.slice(0, MOST_OF_A_KIND), .
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 /** What the draft refers to and is not there. */
-export const lackingIn = ({ unnamed, missing, parts, refused }: Made): string[] => [
+export const lackingIn = ({ unnamed, missing, parts, misplaced, refused }: Made): string[] => [
   ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
   ...missing.map(name => `there is no asset named ${name}`),
   ...parts.unknown.map(name => `there is no part named ${name}`),
   ...parts.circular.map(name => `the part ${name} contains itself`),
+  ...parts.inDrawing.map(name => `the part ${name} is not drawn inside an svg; repeat a shape there with symbol and use`),
+  ...some(parts.unplaced.map(({ at, part, slot }) => `what is written in ${at} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`)),
+  ...some(misplaced.map(({ at, tag, holder }) => `${at}, a ${tag}, cannot stand in ${holder ? `${holder.at}, a ${holder.tag}` : 'the page itself'}; a browser takes it out`)),
   ...some(refused.map(address => `nothing outside the sheet is loaded: ${address.slice(0, 100)}`)),
 ]
 
@@ -28,7 +31,8 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
 }
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking }: Made): string[] => [
+export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, stilled }: Made): string[] => [
+  ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
   ...group('fonts', [
     ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),

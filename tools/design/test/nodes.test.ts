@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { edit, elements, marked, read } from '../src/nodes.ts'
+import { edit, elements, read } from '../src/nodes.ts'
 import type { SheetEdit } from '../src/protocol.ts'
 
 const page = `<style>
@@ -19,10 +19,11 @@ const made = (...edits: SheetEdit[]) => { const r = edit(page, [], edits); asser
 const done = (...edits: SheetEdit[]) => made(...edits).sheet
 const refused = (...edits: SheetEdit[]) => { const r = edit(page, [], edits); assert.ok(!r.ok); return r }
 
-test('elements are counted in the order they are written, and only the drawn copy says so', () => {
+test('elements are counted in the order they are written, in a page and in a part', () => {
   assert.deepEqual(elements(page).map(e => e.tag), ['main', 'h1', 'ul', 'li', 'li', 'li', 'p', 'b', 'img', 'svg'])
-  assert.equal(marked(page).replace(/ data-n="[^"]*"/g, ''), page)
-  assert.match(marked(page), /<li data-n="e5">금/)
+  // A part can begin with what a page has in a table alone, and one that closes itself ends there.
+  const row = '<tr><td><day-name/>60개</td></tr>'
+  assert.deepEqual(elements(row, 'day-row').map(e => [e.mark, row.slice(e.from, e.to)]), [['day-row/e1', row], ['day-row/e2', '<td><day-name/>60개</td>'], ['day-row/e3', '<day-name/>']])
 })
 
 test('a change leaves every other letter as it was', () => {

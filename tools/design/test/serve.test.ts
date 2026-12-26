@@ -11,7 +11,7 @@ import { drawing, start } from './program.ts'
 
 const PAGE = '<style>main{padding:24px}h1{font-size:40px;color:#264}</style><main><h1>느린빵</h1><day-card day="목">60개</day-card></main>'
 const CARD = '<article><h2>{day}</h2><slot></slot><a href="#">예약하기</a></article>'
-const marks = (html: string) => [...html.matchAll(/data-n/g)].length
+const marks = (html: string) => [...html.matchAll(/data-design-/g)].length
 
 test('every line is answered, also one that asks nothing', async t => {
   const { ask, write, strays, told, hello } = await start(t)

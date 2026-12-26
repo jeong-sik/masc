@@ -1,9 +1,10 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
 import { draw, type Drawing, type Frame, type Region, type Seen } from './eyes/look.ts'
-import { assetsIn, compose, type Cut, expand, type Asset, type Expanded, face, type Part } from './compose.ts'
+import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
+import type { Part } from './expand.ts'
 import { families } from './faces.ts'
 import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation } from './foundation.ts'
@@ -35,7 +36,7 @@ export interface Font {
 
 export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
 
-export interface Made {
+export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
@@ -45,26 +46,16 @@ export interface Made {
   readonly unfetched: readonly Unfetched[]
   readonly lacking: readonly Lacking[]
   readonly stray: readonly Stray[]
-  readonly parts: Expanded
-  readonly missing: readonly string[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
   readonly refused: readonly string[]
 }
 
-const FONT_SERVICE = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//
 const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
 
 const same = (asked: string, drew: string) => {
   const plain = (name: string) => name.toLowerCase().replace(/[\s_-]/g, '')
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
-}
-
-const whole = (fonts: string) => {
-  // They serve whoever looks at this drawing, and nobody elsewhere.
-  for (const mark of ['data-eyes', 'data-n']) for (const e of document.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark)
-  document.querySelector('style[data-from="fonts"]')!.textContent = fonts
-  return `<!doctype html>\n${document.documentElement.outerHTML}\n`
 }
 
 export interface Hand {
@@ -84,10 +75,10 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, parts: Expanded, all: readonly T[], dressed: Dressed) => Promise<R>): Promise<R> => {
-    const drawing = await draw(browser, compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }))
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>): Promise<R> => {
+    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
-      const parts = await drawing.run(expand), all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
+      const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
       for (const frame of job.frames) {
         // Lines that are set in another font can end elsewhere and ask for more.
@@ -107,7 +98,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         }
         all.push(await at(drawing, await drawing.see(frame)))
       }
-      return await end(drawing, parts, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
+      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
     } finally { await drawing.close() }
   }
 
@@ -118,17 +109,17 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         // Only a page that is cut into columns has to be put together again.
         return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale < 1 ? await drawing.picture(undefined, scale) : picture }
       },
-      async (drawing, parts, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+      async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
         const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase()))
         return {
-          fonts: (await drawing.fonts()).map(({ asked, drew }) => ({ asked, drew: drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && drew.some(d => same(asked, d)) })),
+          // A family draws the letters that it has, which can be the fewer ones on a page.
+          fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined } }),
           stray: strays(await drawing.styles(), values),
-          page: await drawing.run(whole, rules(cuts, true)),
-          shown, parts, unfetched, lacking,
+          page: leaving(rules(cuts, true)),
+          shown, parts, misplaced, stilled, missing, unfetched, lacking,
           bounds: [...hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)), ...house(shown.map(s => s.seen))],
-          missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
           unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
-          refused: drawing.refused.filter(a => !FONT_SERVICE.test(a)),
+          refused: drawing.refused,
         }
       }),
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
@@ -136,7 +127,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         const region: Region | undefined = where === undefined ? whole : await drawing.find(where)
         return region?.width && region.height ? { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale) } : undefined
       },
-      async (_drawing, _parts, [seen]) => seen),
+      async (_drawing, _composed, [seen]) => seen),
   }
 }
 

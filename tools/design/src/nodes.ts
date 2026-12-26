@@ -2,12 +2,10 @@
 // place in one version of the text: e12 is the twelfth that somebody wrote.
 // Nothing is written into the sheet for this, so what its author remembers of
 // it stays true. A change touches the letters it names and no others.
-import { type DefaultTreeAdapterTypes as Tree, parse } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { matched } from './difference/match.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
-
-/** Holds the mark of an element in the copy that is drawn. */
-export const MARK = 'data-n'
+import { pageOf, partOf } from './tree.ts'
 
 interface Span { readonly from: number; readonly to: number }
 export interface Element extends Span {
@@ -22,15 +20,17 @@ export interface Element extends Span {
 }
 
 /** They hold no words or pictures of their own, or are not drawn at all. */
-const PLAIN = new Set(['html', 'head', 'body', 'title', 'meta', 'link', 'base', 'style', 'script', 'template', 'br', 'wbr', 'source', 'track', 'col', 'colgroup', 'option'])
+const PLAIN = new Set(['html', 'head', 'body', 'title', 'meta', 'link', 'base', 'style', 'script', 'noscript', 'template', 'br', 'wbr', 'source', 'track', 'col', 'colgroup', 'option'])
 
 type Found = Omit<Element, 'mark' | 'holder' | 'goesOn'> & { readonly parent: Found | undefined; goesOn: boolean }
 
-/** Every element that somebody wrote, in the order of the text. Those of a part are marked `day-row/e3` when its name is given. */
-export function elements(source: string, part?: string): Element[] {
+/** Every element that somebody wrote, in the order of the text. A text is read as a part when the name of one is given, and marked `day-row/e3`. */
+export const elements = (source: string, part?: string): Element[] => elementsIn(part === undefined ? pageOf(source) : partOf(source), part)
+
+export function elementsIn(root: Tree.Document | Tree.DocumentFragment, part?: string): Element[] {
   const found = new Map<number, Found>()
   // A list of what is left, since some pages nest deeper than a function can call itself.
-  const left: { readonly node: Tree.Node; readonly parent: Found | undefined }[] = [{ node: parse(source, { sourceCodeLocationInfo: true, scriptingEnabled: false }), parent: undefined }]
+  const left: { readonly node: Tree.Node; readonly parent: Found | undefined }[] = [{ node: root, parent: undefined }]
   for (let next = left.pop(); next; next = left.pop()) {
     const { node } = next
     let { parent } = next
@@ -49,17 +49,6 @@ export function elements(source: string, part?: string): Element[] {
   }
   const all = [...found.values()].sort((a, b) => a.from - b.from), before = part === undefined ? '' : `${part}/`, marks = new Map(all.map((one, i) => [one, `${before}e${i + 1}`]))
   return all.map(({ parent, ...one }, i) => ({ ...one, mark: marks.get(all[i]!)!, holder: parent && marks.get(parent) }))
-}
-
-/** The copy that is drawn, in which every element carries its mark. */
-export function marked(source: string): string {
-  let text = '', done = 0
-  for (const { mark, tag, from } of elements(source)) {
-    const named = from + 1 + tag.length
-    text += `${source.slice(done, named)} ${MARK}="${mark}"`
-    done = named
-  }
-  return text + source.slice(done)
 }
 
 /** The markup of one element as it is written. */

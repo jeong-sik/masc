@@ -59,7 +59,8 @@ export function readStyles(): Written[] {
     if (sheet.href || (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-from'))) continue
     walk(sheet.cssRules)
   }
-  for (const e of document.body.querySelectorAll<HTMLElement | SVGElement>('[style]')) read(e.style, `${e.tagName.toLowerCase()}[style]`)
+  // A field of a form can be named "style", and hides that of the form from whoever asks the form.
+  for (const e of document.body.querySelectorAll('[style]')) if ('style' in e) read(Reflect.get(e instanceof SVGElement ? SVGElement.prototype : HTMLElement.prototype, 'style', e), `${e.tagName.toLowerCase()}[style]`)
   for (const e of document.body.querySelectorAll('svg [fill], svg [stroke], svg [stop-color], svg[fill], svg[stroke]')) {
     for (const name of ['fill', 'stroke', 'stop-color']) {
       const value = e.getAttribute(name)

@@ -24,8 +24,9 @@ export interface Placed {
   readonly goes: string | undefined
 }
 
-export function readNodes(): Placed[] {
-  const MARK = 'data-n', MOST_WORDS = 200
+/** `MARK` is the attribute that holds the mark of an element. */
+export function readNodes(MARK: string): Placed[] {
+  const MOST_WORDS = 200
   const tenth = (n: number) => Math.round(n * 10) / 10
   const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
   const hex = (css: string): string | undefined => {

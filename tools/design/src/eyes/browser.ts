@@ -53,6 +53,13 @@ const FLAGS = [
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
 ]
 
+/**
+ * What the functions that read a page know as `document`. An image that is named
+ * "body" or "createRange" takes the place of those of its document for whoever
+ * asks the document itself.
+ */
+const DOCUMENT = `new Proxy(globalThis.document, { get(page, name) { const is = Reflect.get(Document.prototype, name, page); return typeof is === 'function' ? is.bind(page) : is } })`
+
 /** The folder of a browser names the program that started it. */
 const PROFILE = /^design-eyes-(\d+)-/
 const TRIES = { maxRetries: 5, retryDelay: 200 }
@@ -155,7 +162,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
         async run(work, ...input) {
           // What it finds comes back as text: the browser refuses to send an object that holds very many others.
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(async () => { ${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { expression: `(async () => { const document = ${DOCUMENT}\n${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
             { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never

@@ -32,16 +32,6 @@ let nodes preset =
   Input :: (List.map panel_node (P.preset_panelist_ids p)
     @ List.map (fun (role,_) -> judge_node role) (judge_catalog p) @ [Output])
 
-let default preset =
-  let p = P.Validated_preset.preset preset in
-  let panels = List.map panel_node (P.preset_panelist_ids p) in
-  let firsts = List.filter_map (fun (role,_) -> if T.equal_judge_role role T.Single then None else Some (judge_node role)) (judge_catalog p) in
-  let main = judge_node T.Single in
-  let connect sources targets = List.concat_map (fun source -> List.map (fun target -> {source;target}) targets) sources in
-  connect [Input] panels @
-  (match firsts with [] -> connect panels [main] | _::_ -> connect panels firsts @ connect firsts [main])
-  @ [{source=main;target=Output}]
-
 type error =
   | Invalid_declaration of string
   | Unknown_seat of T.seat

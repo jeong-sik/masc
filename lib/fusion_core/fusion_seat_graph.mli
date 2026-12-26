@@ -8,9 +8,6 @@ val equal_node : node -> node -> bool
 val node_to_string : node -> string
 
 val nodes : Fusion_policy.Validated_preset.t -> node list
-val default : Fusion_policy.Validated_preset.t -> t
-(** Without first judges each panel feeds the preset judge. With first judges
-    each receives all panels, and their syntheses feed the preset judge. *)
 
 type error =
   | Invalid_declaration of string

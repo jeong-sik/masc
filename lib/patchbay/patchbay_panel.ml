@@ -36,23 +36,27 @@ let optional entries key read =
       |> Result.map_error (fun why -> key ^ " " ^ why)
   | _ :: _ :: _ -> Error ("duplicate " ^ key)
 
-let text = function
-  | Otoml.TomlString value when String.trim value <> "" -> Ok value
-  | _ -> Error "must be a non-blank string"
+let scalar get accepts why value =
+  match get value with
+  | v -> if accepts v then Ok v else Error why
+  | exception Otoml.Type_error _ -> Error why
+
+let text =
+  scalar (Otoml.get_string ~strict:true) (fun s -> String.trim s <> "")
+    "must be a non-blank string"
 
 (* The editor reads both counts through GraphQL Int. *)
-let positive = function
-  | Otoml.TomlInteger n when n > 0 && n <= Int32.to_int Int32.max_int -> Ok n
-  | _ -> Error "must be a positive GraphQL Int"
+let positive =
+  scalar (Otoml.get_integer ~strict:true)
+    (fun n -> n > 0 && n <= Int32.to_int Int32.max_int)
+    "must be a positive GraphQL Int"
 
-let seconds = function
-  | Otoml.TomlFloat value when Float.is_finite value && value > 0. -> Ok value
-  | Otoml.TomlInteger n when n > 0 -> Ok (float_of_int n)
-  | _ -> Error "must be finite and positive"
+(* The strict reader accepts both TOML integers and floats. *)
+let seconds =
+  scalar (Otoml.get_float ~strict:true)
+    (fun s -> Float.is_finite s && s > 0.) "must be finite and positive"
 
-let boolean = function
-  | Otoml.TomlBoolean value -> Ok value
-  | _ -> Error "must be a boolean"
+let boolean = scalar (Otoml.get_boolean ~strict:true) (Fun.const true) "must be a boolean"
 
 type kind = In | Answer | Judge | Decide | Out
 

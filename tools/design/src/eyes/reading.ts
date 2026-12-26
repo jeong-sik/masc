@@ -57,7 +57,7 @@ function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
 /** A pale figure behind the words is part of the ground, not something to read. */
 const PALE = 1.7
 const isGround = (l: Lettered) => l.drawn && ratio(l.shows, l.under) < PALE
-const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
+export const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
 
 const cutTo = (value: number, digits: number) => Math.floor(value * 10 ** digits) / 10 ** digits
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')

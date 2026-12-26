@@ -35,6 +35,8 @@ export interface Read {
   readonly plain: boolean
   /** They are on the picture, and not past its end or scrolled away in a box. */
   readonly shown: boolean
+  /** They stand there, and none of their letters changes it. */
+  readonly absent: boolean
   /** How much of the letters lies under something, from 0 to 1. Null where that cannot be told. */
   readonly covered: number | null
   /** The same for the two letters that are worst off. In a long line a whole word is only a small part. */
@@ -130,18 +132,18 @@ export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: rea
 
 export function letters<W extends Writing>(line: W, drawn: Thrice): W & Read {
   const box = pixelsIn(line.view, drawn)
-  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, plain: true, shown: false, covered: null, hidden: null, veiled: false }
+  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, plain: true, shown: false, absent: false, covered: null, hidden: null, veiled: false }
   const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
   const { seen, gone, covered, hidden } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
   const turned = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? undefined : comesOut(line, seen, gone, covered === null, drawn)
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
-  const inked = () => { const spots = box.filter(letterIn(drawn)); return spots.length >= FEWEST ? spots : box }
-  const spots = seen.length >= FEWEST ? seen : inked(), on = (ground: Pixels) => hardest(turned ? [turned] : line.tints, spots, ground, along, wide)
+  const inked = seen.length >= FEWEST ? seen : box.filter(letterIn(drawn)), spots = inked.length >= FEWEST ? inked : box
+  const on = (ground: Pixels) => hardest(turned ? [turned] : line.tints, spots, ground, along, wide)
   const read = on(drawn.bare) ?? { under: line.colour, shows: line.colour, plain: true }, shaded = line.cast && drawn.shade ? on(drawn.shade) : undefined
   // A dark shadow lifts white letters off a bright picture. One that does not help is only beside them.
   const best = shaded && ratio(shaded.shows, shaded.under) > ratio(read.shows, read.under) ? shaded : read
-  return { ...line, ...best, shown: true, covered, hidden, veiled: !!turned }
+  return { ...line, ...best, shown: true, absent: !inked.length, covered, hidden, veiled: !!turned }
 }
 
 /** The stretches of a line that are so wide and hold enough of its letters to tell something, from its first letter to its last. */

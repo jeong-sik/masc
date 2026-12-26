@@ -69,6 +69,12 @@ test('white letters on white are read against the dark shadow that they cast', (
   assert.deepEqual({ shows, under }, { shows: '#ffffff', under: '#404040' })
 })
 
+test('letters that no font has leave the picture as it is', () => {
+  const nothing = { points: [], area: 0 }
+  assert.equal(read('#141414', '#ff7330', picture('#ff7330'), picture('#ff7330'), undefined, nothing).absent, true)
+  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', STROKES]), undefined, undefined, nothing).absent, false)
+})
+
 test('a veil weakens letters and covers none', () => {
   const { covered, veiled } = read('#141414', '#f5f5f5', picture('#f5f5f5', ['#c8c8c8', STROKES]), picture('#f5f5f5', ['#f7c4f7', STROKES]))
   assert.deepEqual({ covered, veiled }, { covered: 0, veiled: true })

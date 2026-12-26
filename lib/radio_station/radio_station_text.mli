@@ -9,6 +9,9 @@ val slug : string -> (string, string) result
 (** Lowercase letters and digits in groups joined by single hyphens, at most
     64 characters. *)
 
+val one_line : ?tabs:bool -> string -> string
+(** Collapses runs of spaces and line breaks, optionally including tabs. *)
+
 val plain : most:int -> string -> (string, string) result
 (** One line without control, format, private-use or unassigned characters. At most [most]
     characters are counted before the blanks around it are taken off. The
@@ -42,6 +45,9 @@ val port : string -> string -> (string, string) result
 
 val scalars : string -> Uchar.t list
 (** Of a UTF-8 text. *)
+
+val beginning : most:int -> string -> string
+(** The first characters of a UTF-8 text, at most so many. *)
 
 val folded : string -> string
 (** A UTF-8 text without the difference between capital and small letters, as

@@ -147,8 +147,8 @@ let part total low high =
      | None -> within total low0 (newest total))
   | None ->
     (match high with
-     | Some count ->
-       within total ((fun a b -> if a <= b then 0 else a - b) total count)
+     | Some count0 ->
+       within total ((fun a b -> if a <= b then 0 else a - b) total count0)
          (newest total)
      | None -> None)
 
@@ -158,3 +158,65 @@ let piece_end most low high =
   Stdlib.Int.min high
     ((+) low
       ((fun a b -> if a <= b then 0 else a - b) most (Stdlib.Int.succ 0)))
+
+type count =
+| Unspecified
+| Malformed
+| Negative
+| Given of int
+
+type discovery =
+| No_search
+| Bad_limit
+| Search_for of int
+
+(** val discover : int -> int -> bool -> count -> discovery **)
+
+let discover usual most blank asked =
+  if blank
+  then No_search
+  else (match asked with
+        | Unspecified -> Search_for usual
+        | Malformed -> Bad_limit
+        | Negative -> Search_for (Stdlib.Int.succ 0)
+        | Given amount ->
+          Search_for
+            (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min amount most)))
+
+(** val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list **)
+
+let link_order video typed selected =
+  match typed with
+  | Some given ->
+    (match selected with
+     | Some picked ->
+       if video then picked :: (given :: []) else given :: (picked :: [])
+     | None -> given :: [])
+  | None -> (match selected with
+             | Some picked -> picked :: []
+             | None -> [])
+
+type ('song, 'link, 'word) wish =
+| Our_song of 'song
+| Linked of 'link
+| Typed of 'word
+
+(** val wished :
+    'a1 option -> 'a2 list -> 'a3 option -> ('a1, 'a2, 'a3) wish option **)
+
+let wished known links typed =
+  match known with
+  | Some picked -> Some (Our_song picked)
+  | None ->
+    (match links with
+     | [] -> (match typed with
+              | Some text -> Some (Typed text)
+              | None -> None)
+     | there :: _ -> Some (Linked there))
+
+(** val is_for_now : int option -> int -> bool **)
+
+let is_for_now asked starts =
+  match asked with
+  | Some shown -> (=) shown starts
+  | None -> true

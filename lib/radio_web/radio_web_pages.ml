@@ -48,15 +48,11 @@ let file (path, name, mime) =
 (* Seconds after which a quiet stream gets a sign of life. *)
 let quiet = 15.
 
-let nanoseconds = 1e9
-
 let create ~clock ~mono station policy live =
   let+ files = Masc_result_list.map file names in
-  let now () = Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. nanoseconds in
-  { station; policy; live; files; now; hear = (fun listener -> Live.hear clock listener ~quiet);
-    streams = Visits.create (); tokens = Visits.create () }
+  { station; policy; live; files; now = (fun () -> Visits.seconds mono);
+    hear = (fun listener -> Live.hear clock listener ~quiet); streams = Visits.create (); tokens = Visits.create () }
 
-let seconds t = t.now ()
 let is_open (channel : Config.channel) = channel.air.ch_enabled
 
 let channel (config : Config.t) given =
@@ -69,12 +65,7 @@ let channel (config : Config.t) given =
      | Some channel when not (is_open channel) -> Error "This channel is closed"
      | Some channel -> Ok channel)
 
-let with_mode t answer =
-  match t.station.mode () with
-  | Ok mode -> answer mode
-  | Error why ->
-    t.station.warn why;
-    Reply.problem 500 "Something went wrong here"
+let with_mode t answer = Reply.either (Result.map answer (Reply.own ~warn:t.station.warn (t.station.mode ())))
 
 (* -- Live news. -- *)
 

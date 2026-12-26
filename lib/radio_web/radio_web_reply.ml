@@ -10,6 +10,11 @@ let json ?(status = 200) value =
 
 let problem status why = json ~status (`Assoc [ "error", `String why ])
 let nothing_here = problem 404 "Nothing here"
+let trouble = problem 500 "Something went wrong here"
+
+let own ~warn result = Result.map_error (fun why -> warn why; trouble) result
+let either = function Ok reply | Error reply -> reply
+
 let done_ = { status = 204; headers = []; body = Whole "" }
 
 (* -- Recordings. -- *)

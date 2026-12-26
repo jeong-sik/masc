@@ -30,6 +30,12 @@ let scalars text =
       from (index + Uchar.utf_decode_length decoded) (Uchar.utf_decode_uchar decoded :: kept) in
   from 0 []
 
+let beginning ~most text =
+  let rec ends left index =
+    if left = 0 || index >= String.length text then index
+    else ends (left - 1) (index + Uchar.utf_decode_length (String.get_utf_8_uchar text index)) in
+  String.sub text 0 (ends most 0)
+
 let folded text =
   let kept = Buffer.create (String.length text) in
   List.iter (fun scalar ->
@@ -85,8 +91,8 @@ let holds_a_key text =
     || (index < String.length text && from (index + 1) (if key_character text.[index] then run + 1 else 0)) in
   from 0 0
 
-let one_line value =
-  let breaks = function '\r' | '\n' | ' ' -> true | _ -> false in
+let one_line ?(tabs = false) value =
+  let breaks = function '\r' | '\n' | ' ' -> true | '\t' -> tabs | _ -> false in
   let kept = Buffer.create (String.length value) in
   let blank = ref false in
   String.iter (fun c ->

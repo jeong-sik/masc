@@ -15,6 +15,9 @@ type page =
   | Changed of { allows : asked -> bool; take : asked -> (string * Yojson.Safe.t) list -> Radio_web_reply.t }
       (** Our own page sends an object. [allows] is asked before its text is read. *)
 
+val any_of : (string list -> page) list -> string list -> page
+(** The first of them that has something there. *)
+
 type t = {
   door : Radio_web_door.t;
   policy : Radio_web_policy.t;

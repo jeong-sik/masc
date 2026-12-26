@@ -11,6 +11,9 @@ let window = 60.
 let most_names = 4096
 let create () = { names = Names.empty; turns = Turns.empty; turn = 0 }
 
+let nanoseconds = 1e9
+let seconds mono = Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. nanoseconds
+
 let forget t name (visitor : visitor) =
   t.names <- Names.remove name t.names;
   t.turns <- Turns.remove visitor.turn t.turns

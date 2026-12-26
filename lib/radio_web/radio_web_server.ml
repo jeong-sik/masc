@@ -18,6 +18,12 @@ type page =
   | Followed of (asked -> Reply.t)
   | Changed of { allows : asked -> bool; take : asked -> (string * Yojson.Safe.t) list -> Reply.t }
 
+let any_of pages path =
+  let there page = match page path with
+    | Nothing -> None
+    | (Shown _ | Followed _ | Changed _) as page -> Some page in
+  Option.value (List.find_map there pages) ~default:Nothing
+
 type t = {
   door : Door.t;
   policy : Policy.t;
@@ -165,7 +171,7 @@ let respond t clock disk ~connection ~peer ~next request body =
     | exception raised ->
       (* Whatever is wrong with one answer, the station goes on. *)
       t.warn (Printf.sprintf "%s %s: %s" (Http.Method.to_string meth) target (Printexc.to_string raised));
-      ready disk ~only_head (Reply.problem 500 "Something went wrong here") in
+      ready disk ~only_head Reply.trouble in
   let ends = text || Option.is_none length || not (Http.Request.is_keep_alive request) in
   let length = if reply.status = 204 then None else length in
   let headers =

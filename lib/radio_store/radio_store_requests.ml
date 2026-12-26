@@ -107,9 +107,13 @@ let inbox db ?channel ?state ?since ~prepared ~most () =
 
 let most_open = 200
 
+type added = Added of kept | Full
+
+let full_message = "Listener request queue is full for this channel"
+
 let add db ~channel ~listener ~query ~note ?song ~at () =
   let* there = pending (Database.reading db) ~channel () in
-  if not (Laws.has_room most_open (List.length there)) then Error "Listener request queue is full for this channel"
+  if not (Laws.has_room most_open (List.length there)) then Ok Full
   else
     let* id = Database.fresh_id db in
     let* (_ : int) =
@@ -119,7 +123,8 @@ let add db ~channel ~listener ~query ~note ?song ~at () =
         [ Db.text id; Db.text channel; Db.text listener; Db.text query; Db.text note; Db.text_or_null song;
           Db.text (state_to_string Laws.Pending); Db.real at; Db.real at ] in
     let* kept = find (Database.reading db) id in
-    Option.to_result kept ~none:"the new request is not there"
+    let+ kept = Option.to_result kept ~none:"the new request is not there" in
+    Added kept
 
 let refusal_to_string = function
   | Laws.Elsewhere -> "Listener request not found on this channel"

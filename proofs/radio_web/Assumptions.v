@@ -14,3 +14,9 @@ Print Assumptions a_part_lies_in_the_recording.
 Print Assumptions the_end_of_a_recording_has_the_asked_length.
 Print Assumptions an_asked_part_is_sent_as_asked.
 Print Assumptions every_byte_is_sent_once.
+Print Assumptions blank_words_require_no_search.
+Print Assumptions offers_stay_in_bounds.
+Print Assumptions the_selected_video_only_precedes_a_video.
+Print Assumptions a_named_song_is_not_searched_for_by_words.
+Print Assumptions only_an_empty_request_asks_for_nothing.
+Print Assumptions another_programme_gets_no_praise.

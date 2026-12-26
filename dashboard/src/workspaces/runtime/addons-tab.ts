@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads } from '../../core/observer-notice'
+import { addonAsks, addonAskKey, loadAddonAsks, submitAddonAnswers, watchAddonAsks } from '../../api/addon-asks'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -65,9 +65,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
 import { AddonAskCard } from './addon-asks'
-import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -130,7 +128,6 @@ import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
 import type {
   LaneAddonAskRow,
-  LaneAddonAsksResponse,
   LaneAddonInstanceRow,
   LaneAddonsPayload,
   WorkspaceViewProps,
@@ -231,7 +228,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
   const isAdmin = canManageWorkspaceContent(session)
   const canAdminAddons = isAdmin && !rackError
-  const asksObs = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
+  const asksObs = addonAsks.value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
@@ -329,7 +326,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      readLaneAddonAsks(reason),
+      loadAddonAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -444,12 +441,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
     const unsubResync = subscribeObserverResync(recover)
-    // The server names a change to the questions `installation_asks`; `recover` reads them after a reconnect.
-    const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
-      if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void readLaneAddonAsks('sse')
-    })
+    const stopFollowing = watchAddonAsks()
 
     return () => {
       mountedRef.current = false
@@ -1006,7 +998,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await answerLaneAddonAsk(ask, answers)
+      const res = await submitAddonAnswers(ask, answers)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
         const told = res.value

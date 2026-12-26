@@ -15,6 +15,7 @@
 
 import { batch, computed, signal, type ReadonlySignal } from '@preact/signals-react'
 import { getPublic } from '../api/core'
+import { addonAsks } from '../api/addon-asks'
 import {
   activeWorkspaceId,
   authSession,
@@ -1221,9 +1222,14 @@ export const hitlUncheckedSummary = computed<readonly HitlUncheckedSource[]>(() 
   return out
 })
 
-export const inboxUncheckedSources = computed(
-  () => hitlUncheckedSummary.value.filter((source) => source.key !== 'verification'),
-)
+export const inboxUncheckedSources = computed(() => {
+  const sources = hitlUncheckedSummary.value.filter((source) => source.key !== 'verification')
+  const read = addonAsks.value
+  if (read.kind === 'failed' && canAccessMemberWorkspace(authSession.value)) {
+    return [...sources, { key: 'addon_asks', label: 'Add-on 질문', state: { kind: 'failed', message: read.error.message } } as const]
+  }
+  return sources
+})
 
 export function uncheckedHitlStatusLabel(state: HitlUncheckedSource['state']): string {
   switch (state.kind) {
@@ -1250,7 +1256,7 @@ export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
     + pendingAsks.value.length
-    + pendingAddonAsks.value.length
+    + (canAccessMemberWorkspace(authSession.value) && addonAsks.value.kind === 'value' ? addonAsks.value.data.asks.length : 0)
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )

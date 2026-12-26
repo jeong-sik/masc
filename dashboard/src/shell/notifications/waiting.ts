@@ -9,6 +9,8 @@
  */
 
 import { effect } from '@preact/signals-react'
+import { addonAsks, addonAskKey } from '../../api/addon-asks'
+import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
@@ -31,9 +33,8 @@ import { closeEndedWaitNotifications, showWaitNotification } from './push'
 import { addShellNotifications, markShellNotificationRead } from './store'
 
 /** The lists whose rows the Inbox asks a person to answer. Passing one as a
- *  `WaitSource` checks that the server's pushes use the same names. The server
- *  pushes nothing for the question of an installed Add-on. */
-type WaitingSource = Exclude<HitlSourceKey, 'verification' | 'addon_asks'>
+ *  `WaitSource` checks that the server's pushes use the same names. */
+type WaitingSource = Exclude<HitlSourceKey, 'verification'> | 'addon_asks'
 
 interface WaitingItem {
   /** Names one wait for as long as it lasts. */
@@ -68,6 +69,17 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
   }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)
+}
+
+function installationWaiting(ask: LaneAddonAskRow): WaitingItem {
+  const key = addonAskKey(ask)
+  return waitingItem(key, {
+    id: `ask:addon:${key}`,
+    kind: 'ask',
+    title: ask.title,
+    body: `질문 ${ask.questions.length}개가 도착했어요.`,
+    at: ask.asked_at * MS_PER_SECOND,
+  }, inboxItemPath('addon_ask', key), true)
 }
 
 /** Names the tool only. The question and the arguments can carry what the call
@@ -191,6 +203,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
     const status = hitlSourceStatus.value
     const approvals = pendingApprovals.value
     const asks = pendingAsks.value
+    const installations = addonAsks.value
     const gates = pendingGateApprovals.value
     const goals = pendingGoalConfirmations.value
     const observedAt = Date.now()
@@ -200,6 +213,9 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
     if (status.asks.kind === 'ok') {
       compare('asks', asks.map((item) => askWaiting(item, observedAt)))
+    }
+    if (installations.kind === 'value' && !installations.stale) {
+      compare('addon_asks', installations.data.asks.map(installationWaiting))
     }
     if (status.gate.kind === 'ok') {
       compare('gate', gates.map((item) => gateWaiting(item, observedAt)).filter((item) => item !== null))

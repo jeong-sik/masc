@@ -1,6 +1,8 @@
 import { resourceCache, type FetchReason } from '../core/resource-cache'
 import { apiGet, apiMutate } from '../core/transport'
-import { noticeNamesFor } from '../core/observer-notice'
+import { followReads, noticeNamesFor } from '../core/observer-notice'
+import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { subscribeObserverResync } from '../core/observer'
 import { asNonEmptyString } from '../lib/json-coerce'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
 import type { AskChoiceItem, AskQuestionItem } from '../workspaces/work/types'
@@ -24,6 +26,32 @@ export function loadAddonAsks(reason: FetchReason) {
     (signal) => apiGet(ASK_PATH, { signal, decode: decodeLaneAddonAsksResponse }),
     { ttlMs: 15_000, topics: ['lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
   )
+}
+
+/** The shell and the rack can be mounted together. Invalidate once per
+ *  notice so a second observer cannot queue a redundant read. */
+let watchers = 0
+let stop: (() => void) | null = null
+
+export function watchAddonAsks() {
+  if (watchers === 0) {
+    const refresh = () => {
+      if (!canAccessMemberWorkspace(authSession.peek())) return
+      resourceCache.invalidateKey(ADDON_ASKS_KEY)
+      void loadAddonAsks('sse')
+    }
+    const unfollow = followReads(['lane_addon_asks'], refresh)
+    const unsync = subscribeObserverResync(refresh)
+    stop = () => { unfollow(); unsync() }
+  }
+  watchers++
+  return () => {
+    watchers--
+    if (watchers === 0) {
+      stop?.()
+      stop = null
+    }
+  }
 }
 
 export function decodeStudyLanes(raw: unknown): StudyLanes {

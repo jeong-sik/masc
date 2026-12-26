@@ -33,7 +33,8 @@ beforeEach(() => {
   answered = []
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true })
+    const reply = answered.at(-1) as { declaration_id: string; ask_id: string; answers: readonly unknown[] }
+    return json({ recorded: true, declaration_id: reply.declaration_id, ask_id: reply.ask_id, answer_count: reply.answers.length })
   }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -134,7 +135,7 @@ it('says before the answer whether it goes to the Keeper too, and afterwards whe
   asks = [forKeeper('alpha', true), forKeeper('beta', false)]
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
+    return json({ recorded: true, declaration_id: 'table-alpha', ask_id: 'round-1', answer_count: 1, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
   }
   const view = openTab()
   const cards = await view.findAllByTestId('lane-addon-ask')

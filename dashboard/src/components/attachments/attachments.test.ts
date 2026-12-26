@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +12,7 @@ import {
   uploadAttachment,
   type AttachmentRef,
 } from '../../api/attachments'
-import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok, err } from '../../lib/result'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
@@ -766,6 +766,16 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
     expect(videoCard.contains(document.activeElement)).toBe(true)
     expect(view.queryByRole('dialog')).toBeNull()
+
+    // A native range fetch can also fail inside the portal itself.
+    fireEvent.click(within(videoCard).getByRole('button', { name: 'capture.mp4 크게 보기' }))
+    const reopened = await lightboxDialog()
+    fireEvent.error(reopened.querySelector('video')!)
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull())
+    const retryModal = within(videoCard).getByRole('button', { name: '다시 불러오기' })
+    await waitFor(() => expect(document.activeElement).toBe(retryModal))
+    fireEvent.click(retryModal)
+    await within(videoCard).findByRole('button', { name: 'capture.mp4 크게 보기' })
   })
 
   it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under cookie auth', async () => {
@@ -921,15 +931,32 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     })
     expect(videoCard.querySelector('[role="alert"]')).toBeNull()
 
-    // 3. Browser media decode onError surfaces role="alert" + retry button
+    // 3. A media error alone does not identify a codec failure. The player
+    // can recover even if the user downloads a copy before trying again.
     fireEvent.error(audioCard.querySelector('audio')!)
     fireEvent.error(videoCard.querySelector('video')!)
 
     await waitFor(() => {
-      expect(audioCard.querySelector('[role="alert"]')?.textContent).toContain('디코딩하지 못했습니다')
-      expect(videoCard.querySelector('[role="alert"]')?.textContent).toContain('디코딩하지 못했습니다')
+      expect(within(audioCard).getByRole('alert')).toBeTruthy()
+      expect(within(videoCard).getByRole('alert')).toBeTruthy()
+      expect(audioCard.querySelector('audio')).toBeNull()
+      expect(videoCard.querySelector('video')).toBeNull()
     })
-    expect(videoCard.textContent).not.toContain('비디오를 표시할 수 없습니다.')
+    const files: string[] = []
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push(this.download)
+    })
+    try {
+      for (const [card, item, element] of [[audioCard, audioAtt, 'audio'], [videoCard, videoAtt, 'video']] as const) {
+        fireEvent.click(within(card).getByRole('button', { name: '다운로드' }))
+        await waitFor(() => expect(files).toContain(item.filename))
+        fireEvent.click(within(card).getByRole('button', { name: '다시 불러오기' }))
+        await waitFor(() => expect(card.querySelector(element)?.hasAttribute('src')).toBe(true))
+        expect(within(card).queryByRole('alert')).toBeNull()
+      }
+    } finally {
+      save.mockRestore()
+    }
 
     // 4. Pre-viewport video (IntersectionObserver not yet intersecting) shows idle placeholder, not error
     cleanup()
@@ -994,6 +1021,62 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(iframe?.getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=42')
     expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation')
     expect(iframe?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
+  })
+
+  it('uses range-backed players, defers waveform bytes and unloads the inline and enlarged players together', async () => {
+    authSession.value = makeSignedInSession()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const reset = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    const original: { id: string; range: string | null; bytes: number }[] = []
+    const session = currentSessionEpoch()
+    const sound = makeAttachmentRef({ kind: 'audio', mime_type: 'audio/wav', filename: 'speech.wav' })
+    const video = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, sha256: ATT_SHA_B, url: ATT_URL_B,
+      kind: 'video', mime_type: 'video/mp4', filename: 'meeting.mp4' })
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (request, init) => {
+      const url = new URL(String(request), location.origin)
+      if (url.searchParams.has('max_px')) return new Response(null, { status: 404 })
+      const item = url.pathname === sound.url ? sound : video
+      const range = new Headers(init?.headers).get('range')
+      const bytes = range ? 1 : item.bytes
+      original.push({ id: item.id, range, bytes })
+      return new Response(new Uint8Array(bytes), {
+        status: range ? 206 : 200, headers: {
+          'Content-Type': item.mime_type, ...(range ? { 'Content-Range': `bytes 0-0/${item.bytes}` } : {}),
+        },
+      })
+    }))
+    try {
+      const view = render(html`<${AttachmentGallery} attachments=${[sound, video]} workspaceEpoch=${session} />`)
+      const zoom = await view.findByRole('button', { name: 'meeting.mp4 크게 보기' })
+      const waveform = await view.findByRole('button', { name: '파형 보기' })
+      const inline = view.container.querySelector('video')!
+      const audio = view.container.querySelector('audio')!
+      expect([audio.src, inline.src]).toEqual([sound, video].map(item => new URL(item.url, location.origin).href))
+      expect(original).toHaveLength(2)
+      expect(original).toEqual(expect.arrayContaining([sound, video].map(item => ({ id: item.id, range: 'bytes=0-0', bytes: 1 }))))
+      fireEvent.click(waveform)
+      await waitFor(() => expect(original.at(-1)).toEqual({ id: sound.id, range: null, bytes: sound.bytes }))
+      fireEvent.click(zoom)
+      const modal = (await lightboxDialog()).querySelector('video')!
+      expect(modal.src).toBe(inline.src)
+      const playing = [audio, inline, modal]
+      for (const element of playing) Object.defineProperty(element, 'paused', { configurable: true, value: false })
+      pause.mockClear()
+      reset.mockClear()
+      act(() => { bumpSessionEpoch() })
+      for (const element of playing) {
+        expect(element.hasAttribute('src')).toBe(false)
+        expect(element.hasAttribute('poster')).toBe(false)
+        expect(pause.mock.contexts).toContain(element)
+        expect(reset.mock.contexts).toContain(element)
+      }
+      expect(original.filter(row => row.id === video.id).map(row => row.bytes)).toEqual([1])
+    } finally {
+      cleanup()
+      pause.mockRestore()
+      reset.mockRestore()
+    }
   })
 
   it('does not keep a previous audio source behind an updated title when the next read fails', async () => {

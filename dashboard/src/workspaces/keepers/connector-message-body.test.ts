@@ -384,11 +384,21 @@ describe('Connector message documents', () => {
     expect(page.getByTestId('video-rate-toggle').textContent?.trim()).toBe('1.25x')
     expect(fetchFile).toHaveBeenCalledTimes(3)
     expect(released).toHaveLength(0)
+    fetchFile.mockClear()
     permitted = false
     act(() => { bumpSessionEpoch(); refresh() })
     expect(page.container.querySelector('audio, video')).toBeNull()
     await waitFor(() => expect(page.getAllByRole('alert')).toHaveLength(2))
-    expect(fetchFile).toHaveBeenCalledTimes(6)
+    // The replacement session must recheck the originals. A refused
+    // video may not cause a separate request for its poster.
+    const refused = fetchFile.mock.calls.map(([input, options]) => {
+      const url = new URL(String(input))
+      return { path: url.pathname + url.search, range: new Headers(options?.headers).get('Range') }
+    })
+    expect(refused).toHaveLength(2)
+    expect(refused).toEqual(expect.arrayContaining([audio, video].map(id => ({
+      path: `/api/v1/attachments/${id}`, range: 'bytes=0-0',
+    }))))
     expect(created).toHaveLength(3)
     expect(released.slice().sort()).toEqual(created.slice().sort())
     expect(page.container.querySelector('audio, video')).toBeNull()
@@ -399,6 +409,9 @@ describe('Connector message documents', () => {
       expect(page.container.querySelector('video[src][poster]')).toBeTruthy()
     })
     expect(page.getByTestId('video-rate-toggle').textContent?.trim()).toBe('1x')
+    const newReads = fetchFile.mock.calls.slice(refused.length).map(([input]) => new URL(String(input)))
+    expect(newReads.filter(url => url.searchParams.has('max_px')).map(url => url.pathname))
+      .toEqual([`/api/v1/attachments/${video}`])
     expect(created).toHaveLength(6)
     expect(released).not.toContain(page.container.querySelector('audio')!.getAttribute('src'))
     page.unmount()

@@ -1,0 +1,71 @@
+// Where each marked element came to lie, and how it is set. Runs inside the
+// laid-out page, so it holds everything it uses.
+
+export interface Placed {
+  readonly mark: string
+  readonly tag: string
+  /** The mark of the nearest marked element around it. */
+  readonly within: string | undefined
+  /** Page coordinates in CSS pixels. */
+  readonly x: number; readonly y: number; readonly w: number; readonly h: number
+  /** Its own words, without those of marked elements inside it. */
+  readonly words: string
+  /** The lines that its own words were set in. */
+  readonly rows: number
+  readonly size: number
+  readonly weight: number
+  readonly family: string
+  readonly ink: string
+  readonly fill: string | undefined
+  /** It lies on a picture or gradient of its own. */
+  readonly pictured: boolean
+  /** What a picture says it shows. */
+  readonly shows: string | undefined
+  readonly goes: string | undefined
+}
+
+/** `MARK` is the attribute that holds the mark of an element. */
+export function readNodes(MARK: string): Placed[] {
+  const MOST_WORDS = 200
+  const tenth = (n: number) => Math.round(n * 10) / 10
+  const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
+  const hex = (css: string): string | undefined => {
+    cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1)
+    const [r = 0, g = 0, b = 0, a = 0] = cell.getImageData(0, 0, 1, 1).data
+    return a < 5 ? undefined : `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`
+  }
+  const range = document.createRange(), placed = new Map<string, Placed>()
+  for (const e of document.body.querySelectorAll(`[${MARK}]`)) {
+    const mark = e.getAttribute(MARK)!, s = getComputedStyle(e), r = e.getBoundingClientRect()
+    if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
+    // Words count for the nearest mark above them.
+    let words = ''
+    const bottoms: number[] = []
+    if (e.tagName !== 'svg') {
+      const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+      for (let t = texts.nextNode(); t; t = texts.nextNode()) {
+        const own = t.parentElement?.closest(`[${MARK}]`) === e, said = (t.nodeValue ?? '').replace(/\s+/g, ' ')
+        if (!own || !said.trim() || t.parentElement?.closest('style,script,template,svg')) continue
+        words += (words && !words.endsWith(' ') && !said.startsWith(' ') ? ' ' : '') + said
+        range.selectNodeContents(t)
+        for (const q of range.getClientRects()) if (q.width > 0 && !bottoms.some(b => Math.abs(b - q.bottom) < q.height / 2)) bottoms.push(q.bottom)
+      }
+    }
+    if (!r.width && !r.height && !words) continue
+    const around = e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined
+    const label = e.getAttribute('aria-label') ?? e.getAttribute('alt') ?? e.querySelector(':scope > title')?.textContent ?? undefined
+    const one: Placed = {
+      mark, tag: e.localName, within: around === mark ? undefined : around,
+      x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
+      words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: parseFloat(s.fontSize), weight: Number(s.fontWeight),
+      family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: hex(s.webkitTextFillColor || s.color) ?? s.color, fill: hex(s.backgroundColor),
+      pictured: s.backgroundImage !== 'none', shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
+    }
+    // A part whose markup begins with several elements is one thing on the page.
+    const first = placed.get(mark)
+    if (!first) { placed.set(mark, one); continue }
+    const x = Math.min(first.x, one.x), y = Math.min(first.y, one.y)
+    placed.set(mark, { ...first, x, y, w: tenth(Math.max(first.x + first.w, one.x + one.w) - x), h: tenth(Math.max(first.y + first.h, one.y + one.h) - y), words: `${first.words} ${one.words}`.trim(), rows: first.rows + one.rows })
+  }
+  return [...placed.values()]
+}

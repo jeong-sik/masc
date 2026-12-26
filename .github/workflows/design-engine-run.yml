@@ -1,8 +1,8 @@
 name: Design engine, by hand
 
-# Runs the tests of tools/design on a machine of GitHub's, for the branch
+# Runs the tests of tools/design on machines of GitHub's, for the branch
 # ci/design-engine-run alone. That branch is never merged: it is pushed when
-# somebody wants a run.
+# somebody wants a run. Each folder of variants/ is one state of the engine.
 on:
   push:
     branches: ["ci/design-engine-run"]
@@ -16,13 +16,20 @@ concurrency:
 
 jobs:
   run:
-    name: Types, tests and drawings
+    name: ${{ matrix.what }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26]
+        include:
+          - { os: ubuntu-24.04, what: core }
+          - { os: macos-26, what: core }
+          - { os: ubuntu-24.04, what: difference }
+ROWS@
+    defaults:
+      run:
+        working-directory: variants/${{ matrix.what }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +38,6 @@ jobs:
         with:
           node-version: "24"
       - name: Install
-        working-directory: tools/design
         run: |
           set -euo pipefail
           corepack enable
@@ -41,22 +47,19 @@ jobs:
           node -e "import('./src/find-browser.ts').then(async m => console.log(await m.findBrowser(undefined)))"
       - name: Types
         if: always()
-        working-directory: tools/design
         run: node node_modules/typescript/bin/tsc -p .
       - name: Tests
         if: always()
-        working-directory: tools/design
         run: node --test 'test/**/*.test.ts'
       - name: What is asked for this time
         if: always()
-        working-directory: tools/design
         run: |
           mkdir -p /tmp/out
           if [ -f run/run.sh ]; then bash run/run.sh /tmp/out; else echo "nothing more"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: out-${{ matrix.os }}
+          name: out-${{ matrix.what }}-${{ matrix.os }}
           path: /tmp/out
           if-no-files-found: ignore
           retention-days: 3

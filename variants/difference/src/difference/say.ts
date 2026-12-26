@@ -1,0 +1,61 @@
+// Words for elements and numbers, as the outline of a drawing has them.
+import type { Placed } from '../eyes/nodes.ts'
+import type { Thing } from './laid.ts'
+
+export const quoted = (text: string, most: number): string => `"${text.length > most ? `${text.slice(0, most).trimEnd()}…` : text}"`
+
+/** A length, without digits that nobody sees. */
+export const px = (n: number): string => String(Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n))
+export const sized = (w: number, h: number): string => `${px(w)}x${px(h)}px`
+export const listed = (all: readonly string[]): string => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)!}`)
+/** "26 → 28px", with the unit once. */
+export const step = (was: number, is: number, unit = 'px'): string => `${px(was)} → ${px(is)}${unit}`
+
+/** From the least to the most: "6 to 123px". */
+export const between = (all: readonly number[], unit = 'px'): string => { const sizes = all.map(Math.abs), [least, most] = [px(Math.min(...sizes)), px(Math.max(...sizes))]; return least === most ? `${least}${unit}` : `${least} to ${most}${unit}` }
+
+/** "10px further right and 4px lower" */
+export const further = (right: number, down: number): string => listed([
+  ...(right ? [`${px(Math.abs(right))}px further ${right > 0 ? 'right' : 'left'}`] : []),
+  ...(down ? [`${px(Math.abs(down))}px ${down > 0 ? 'lower' : 'higher'}`] : []),
+])
+
+const IN_RGB = /rgb\((\d+), (\d+), (\d+)\)/g, LENGTH = /-?[\d.]+(?=px)/g
+const hex = (...rgb: readonly string[]) => `#${rgb.map(v => Number(v).toString(16).padStart(2, '0')).join('')}`
+/** A value of a style with colours as they are told, and without digits that nobody sees. */
+export const plain = (value: string): string => value.replace(IN_RGB, (_, r: string, g: string, b: string) => hex(r, g, b)).replace(LENGTH, n => px(Number(n)))
+
+const FEW = 8
+/** Two texts without what is the same at both ends, but for a few letters. */
+export function pieces(was: string, is: string): readonly [was: string, is: string] {
+  const most = Math.min(was.length, is.length)
+  let start = 0, end = 0
+  while (start < most && was[start] === is[start]) start++
+  while (end < most - start && was.at(-1 - end) === is.at(-1 - end)) end++
+  const piece = (text: string) => {
+    const from = start > FEW + 2 ? start - FEW : 0, to = end > FEW + 2 ? text.length - end + FEW : text.length
+    return `${from ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
+  }
+  return [piece(was), piece(is)]
+}
+
+const FEW_WORDS = 20
+/** An element with what helps to find it: `e4 h1 "느린빵"`. One that is gone has its mark from before. */
+export function called({ mark, is, was }: Thing): string {
+  if (mark === 'body' || mark === 'html') return 'the page'
+  const n: Placed | undefined = is?.node ?? was?.node, words = n?.words || n?.shows, said = words ? ` ${quoted(words, FEW_WORDS)}` : ''
+  return is ? `${mark} ${n?.tag ?? ''}${said}` : `${n?.tag ?? ''}${said} (${was!.mark} before)`
+}
+
+const MOST_MARKS = 6
+/** Elements in a row are told by the first and the last of them: "e8 to e11, e15 and 4 more". */
+export function marks(all: readonly string[], order: ReadonlyMap<string, number>): string {
+  const runs: string[][] = []
+  for (const mark of all) {
+    const run = runs.at(-1), last = run?.at(-1)
+    if (run && last !== undefined && order.get(mark) === order.get(last)! + 1) run.push(mark); else runs.push([mark])
+  }
+  const told = runs.flatMap(run => (run.length > 2 ? [{ text: `${run[0]!} to ${run.at(-1)!}`, many: run.length }] : run.map(text => ({ text, many: 1 }))))
+  const left = told.slice(MOST_MARKS).reduce((sum, { many }) => sum + many, 0)
+  return left > 1 ? `${told.slice(0, MOST_MARKS).map(t => t.text).join(', ')} and ${left} more` : listed(told.map(t => t.text))
+}

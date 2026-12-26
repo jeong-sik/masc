@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { compose } from '../src/compose.ts'
+import { MARK, TooMuch } from '../src/expand.ts'
+
+type Parts = Readonly<Record<string, string>>
+const CSS = ':root{--ink:#111}'
+const made = (html: string, parts: Parts = {}) => compose({
+  html, lang: 'ko', css: CSS, parts: Object.entries(parts).map(([name, html]) => ({ name, html })),
+  assets: new Map([['loaf.png', { name: 'loaf.png', type: 'image/png', data: Buffer.from('A') }]]),
+})
+/** What stands in the body of the page that leaves. */
+const body = (html: string, parts?: Parts) => /<body[^>]*>([^]*)<\/body>/.exec(made(html, parts).leaving(''))![1]!
+const marks = (html: string, parts?: Parts) => [...made(html, parts).drawn.matchAll(new RegExp(`<([\\w-]+)[^>]* ${MARK}="([^"]*)"`, 'g'))].map(([, tag, mark]) => `${tag} ${mark}`)
+
+test('what leaves is what was drawn, without the marks', () => {
+  const { drawn, leaving } = made('<style>p{}</style><p data-n="7">하루 <day-card day="목">60개</day-card></p><pre>\n\n두 줄</pre>', { 'day-card': '<b>{day}</b><slot></slot>' })
+  assert.equal(leaving(''), drawn.replaceAll(new RegExp(` ${MARK}="[^"]*"`, 'g'), ''))
+  assert.match(leaving(''), /<p data-n="7">/)
+  assert.match(leaving('@font-face{}'), /<style data-from="fonts">@font-face\{\}<\/style>/)
+})
+
+test('a part takes what its place gives it', () => {
+  const card = '<h2 class="{kind}" title="{day=아무 날}">{day}</h2><slot name="price">무료</slot><slot></slot>'
+  assert.equal(body('<day-card day="목"><b slot="price">3천원</b>60개</day-card>', { 'day-card': card }), '<h2 title="목">목</h2><b>3천원</b>60개')
+  assert.equal(body('<day-card></day-card>', { 'day-card': card }), '<h2 title="아무 날"></h2>무료')
+  assert.equal(body('<day-card><i>글</i></day-card>', { 'day-card': '<p><slot></slot></p><p><slot></slot></p>' }), '<p><i>글</i></p><p><i>글</i></p>')
+  // One hands on what it was given, also to a slot of another name.
+  assert.equal(body('<out-er>안<u slot="top">위</u></out-er>', { 'out-er': '<in-ner><slot name="top" slot="head"></slot><slot></slot></in-ner>', 'in-ner': '<header><slot name="head"></slot></header><slot></slot>' }), '<header><u>위</u></header>안')
+})
+
+test('a part can stand in itself through its slot, and not in its own markup', () => {
+  assert.equal(body('<box-y><box-y>글</box-y></box-y>', { 'box-y': '<div><slot></slot></div>' }), '<div><div>글</div></div>')
+  assert.deepEqual(made('<box-y></box-y>', { 'box-y': '<div><box-y></box-y></div>' }).parts.circular, ['box-y'])
+})
+
+test('a part can be a row of a table, and one that closes itself holds nothing', () => {
+  const row = { 'day-row': '<tr><td>{day}<td><slot>쉽니다</slot></tr>' }
+  assert.equal(body('<table><tbody><day-row day="목"/><day-row day="금">60개</day-row></tbody></table><p>끝', row),
+    '<table><tbody><tr><td>목</td><td>쉽니다</td></tr><tr><td>금</td><td>60개</td></tr></tbody></table><p>끝</p>')
+  assert.deepEqual(made('<table><day-row day="목"/></table>', row).misplaced, [])
+})
+
+test('a part that does not close takes nothing of what follows it', () => {
+  for (const open of ['<div><b>글', '<style>.a{}', '<!-- 글 <i>', '<template>', '</template></div>']) assert.ok(body('<bad-one></bad-one><p>뒤</p>', { 'bad-one': open }).endsWith('<p>뒤</p>'), open)
+})
+
+test('what a part draws is marked by its place, and what is given to it keeps its own mark', () => {
+  assert.deepEqual(marks('<main><day-card><i>글</i></day-card></main>', { 'day-card': '<h2>목</h2><p>하루 <b>60</b> <slot></slot></p>' }),
+    ['main e1', 'h2 e2', 'p e2', 'b e2/e3', 'i e3'])
+})
+
+test('what a browser would move, and what is drawn nowhere, is told with its place', () => {
+  const parts = { 'day-box': '<div>블록</div>', 'day-row': '<tr><td>칸</td></tr>' }, { misplaced, parts: told } = made('<p>글 <day-box></day-box> <b>뒤</b></p><div><day-row>글</day-row></div><svg><day-box/></svg><my-map></my-map>', parts)
+  assert.deepEqual(misplaced, [{ at: 'e2', tag: 'div', holder: { at: 'e1', tag: 'p' } }, { at: 'e5', tag: 'tr', holder: { at: 'e4', tag: 'div' } }])
+  assert.deepEqual(told.unplaced, [{ at: 'e5', part: 'day-row', slot: '' }])
+  assert.deepEqual([told.inDrawing, told.unknown], [['day-box'], ['my-map']])
+})
+
+test('nothing that would run is drawn or leaves', () => {
+  const { drawn, stilled } = made(`<head><meta http-equiv="refresh" content="0;url=about:blank"><script>1</script></head>
+    <body onload="x"><noscript>없음</noscript><run-ner to=" java\nscript:x()"></run-ner><svg><script>2</script><a xlink:href="javascript:x"></a></svg><template><p>글</p></template></body>`, { 'run-ner': '<a href="{to}" onclick="x">가기</a>' })
+  assert.doesNotMatch(drawn, /script|refresh|onload|onclick|없음|template/)
+  assert.equal(stilled.length, 7)
+})
+
+test('in its head the foundation comes first, then the parts, then what the author wrote', () => {
+  const { drawn } = made('<!-- <head> --><html><head><title>빵</title><style>.sheet{}</style></head><body><day-card></day-card><day-card></day-card>', { 'un-used': '<style>.unused{}</style>', 'day-card': '<style>.part{}</style><p>글</p>' })
+  const at = [CSS, 'data-from="fonts"', '.part{}', '.sheet{}', '</head>'].map(text => drawn.indexOf(text))
+  assert.ok(at.every((place, i) => place > (at[i - 1] ?? 0)), JSON.stringify(at))
+  assert.equal(drawn.split('.part{}').length, 2)
+  assert.doesNotMatch(drawn, /unused/)
+})
+
+test('a page is read by the rules of today, and keeps the language it names', () => {
+  // By the older rules a table stands inside the paragraph before it.
+  for (const page of ['<p>글<table>', '<html><body><p>글<table>', '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 3.2 Final//EN"><p>글<table>']) {
+    assert.match(made(page).drawn, /^<!doctype html>\n<html lang="ko"/)
+    assert.equal(body(page), '<p>글</p><table></table>')
+  }
+  assert.match(made('<html lang="en"><p>bread').drawn, /<html lang="en"/)
+})
+
+test('a picture goes where an address stands, and not into the words', () => {
+  const { drawn, missing } = made('<style>p{background:url(asset:loaf.png)}</style><loaf-pic file="loaf.png"></loaf-pic><p>asset:loaf.png</p><img src="asset:crust.png">', { 'loaf-pic': '<img src="asset:{file}">' })
+  assert.equal(drawn.split('data:image/png;base64,QQ==').length, 3)
+  assert.match(drawn, />asset:loaf\.png</)
+  assert.deepEqual(missing, ['crust.png'])
+})
+
+test('a few parts that ask for more than a machine holds are refused', () => {
+  const NESTED = 40, CHAIN = 12
+  assert.throws(() => made('<two-of>'.repeat(NESTED), { 'two-of': '<p><slot></slot><slot></slot></p>' }), TooMuch)
+  assert.throws(() => made('<a-0 t="빵"></a-0>', Object.fromEntries(Array.from({ length: CHAIN }, (_, i) => [`a-${i}`, `<a-${i + 1} t="${'{t}'.repeat(10)}"></a-${i + 1}>`]))), TooMuch)
+})

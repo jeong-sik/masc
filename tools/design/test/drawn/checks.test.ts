@@ -30,6 +30,7 @@ const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="ma
 const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
 
 const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
+  ['a page whose words fell into a style', ['blank'], `<style>p { margin: 0 <p>${TEXT}</p>`],
   ['lines of one text that are set too tight', ['tight'], `<p style="width:20em;line-height:.5">${TEXT}</p>`],
   ['a box in the colour of the letters, with words of its own, over a text', ['covered'],
     under(`<i style="position:absolute;left:4em;top:0;width:9em;padding-left:1em;background:${DARK};color:${PALE}">words of its own</i>`)],

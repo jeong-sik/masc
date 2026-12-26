@@ -40,6 +40,8 @@ export interface Sight {
   readonly lines: readonly Lettered[]
   readonly meetings: readonly Meeting[]
   readonly figures: readonly Figured[]
+  /** The picture has one colour, and no words stand on it. */
+  readonly blank: boolean
   readonly frame: Pick<Frame, 'height' | 'fixed'>
 }
 

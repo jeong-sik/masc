@@ -23,7 +23,7 @@ val config_schema :
 
 val config_patch :
   now:Clock.Mono.t ->
-  request:Wire_config.patch_request ->
+  submission:Cmd.config_submission ->
   (Wire_config.patch_response, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

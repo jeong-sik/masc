@@ -438,12 +438,12 @@ export function postConfigPatchApi(params: {
   readonly expectedSha256?: string
   readonly dryRun: boolean
   readonly changes: readonly ConfigPatchChange[]
-}): Promise<Result<ConfigPatchResult, ApiError>> {
+}, signal?: AbortSignal): Promise<Result<ConfigPatchResult, ApiError>> {
   return apiMutateV2<ConfigPatchResult>('POST', '/api/v1/config/patch', {
     target: params.target,
     keeper_name: params.keeperName,
     expected_sha256: params.expectedSha256,
     dry_run: params.dryRun,
     changes: params.changes,
-  }, { decode: (raw) => decodeConfigPatchResult(raw, params.dryRun) })
+  }, { signal, decode: (raw) => decodeConfigPatchResult(raw, params.dryRun) })
 }

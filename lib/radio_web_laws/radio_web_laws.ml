@@ -62,10 +62,9 @@ let at_the_door same ours hosts packed =
 (** val to_change :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool -> refusal option **)
 
-let to_change same page sites json =
-  if json
-  then if only same (page :: []) sites then None else Some Another_site
-  else Some Not_json
+let to_change same page sites = function
+| true -> if only same (page :: []) sites then None else Some Another_site
+| false -> Some Not_json
 
 (** val trusts_address : bool -> bool -> int -> int -> bool **)
 

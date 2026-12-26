@@ -66,6 +66,11 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      them under single-flight dedup. *)
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_addon_impact target | Cmd.Get_addon_logs target ->
+      (* The URL identifies the installation. A replacement must not join
+         an older read, even when both requests use the same URL. *)
+      scoped ("#addon=" ^ Wire_common.percent_encode target.source_revision
+              ^ "/" ^ Wire_common.percent_encode target.desired_revision)
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
       scoped (Printf.sprintf "#account-read=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
@@ -158,6 +163,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
+  | Cmd.Get_addon_history
   | Cmd.Get_mcp_clients
   | Cmd.Get_repositories
   | Cmd.Get_repository_pulls

@@ -1,0 +1,114 @@
+open Masc_tui_core
+open Masc_tui_protocol
+
+let visible (m : Model.t) =
+  Nav.equal_workspace m.nav.workspace Nav.Runtime
+  && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
+  && Option.is_none (Model.active_inspector m)
+  && Option.is_none m.runtime.machine_view
+  && Rbac.is_allowed m.auth_session Rbac.Workspace_read
+
+let requested ~force (m : Model.t) =
+  let rt = m.runtime in
+  if not (visible m) || Option.is_some m.nav.overlay || m.nav.filter_focused then []
+  else match rt.addon_view with
+  | History | Catalog | Browser -> []
+  | Installations | Logs -> (
+      match Runtime_addon_rows.target rt with
+      | None -> []
+      | Some target ->
+          match rt.addon_view, rt.addon_detail with
+          | Installations, Some (Impact (held, _)) | Logs, Some (Journal (held, _))
+            when not force && Wire_addon_impact.equal_target held target -> []
+          | Installations, _ -> [ Cmd.Get_addon_impact target ]
+          | Logs, _ when Rbac.is_allowed m.auth_session Rbac.Admin_only -> [ Cmd.Get_addon_logs target ]
+          | (Logs | History | Catalog | Browser), _ -> [])
+
+(* The selected installation can change through a cursor move, a filter, or
+   the inventory's own reply. They all pass here before the command leaves. *)
+let follow ~now (m : Model.t) cmds =
+  if not (visible m) then
+    if Option.is_none m.runtime.addon_detail then m, cmds
+    else { m with runtime = { m.runtime with addon_detail = None } }, cmds
+  else
+    let queued req =
+      List.exists
+        (fun command ->
+          (match command with
+          | Cmd.Http_get { epoch; req = current } -> Epoch.equal epoch m.epoch && req = current
+          | _ -> false) [@warning "-4"])
+        (Cmd.flatten cmds)
+    in
+    let reads = requested ~force:false m in
+    let cmds = List.fold_left (fun acc req ->
+        if queued req then acc else Cmd.Http_get { epoch = m.epoch; req } :: acc) cmds reads in
+    let reserve (rt : Runtime_state.t) command =
+      (match command with
+      | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch ->
+          let start () = Observed.reserve (Cmd.read_of_get ~epoch ~now req) Observed.unreported in
+          (match req with
+          | Cmd.Get_addon_history ->
+              { rt with addon_history = Observed.reserve (Cmd.read_of_get ~epoch ~now req) rt.addon_history }
+          | Cmd.Get_addon_impact target ->
+              { rt with addon_detail = Some (Impact (target, start ())) }
+          | Cmd.Get_addon_logs target when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
+              { rt with addon_detail = Some (Journal (target, start ())) }
+          | _ -> rt)
+      | _ -> rt)
+      [@warning "-4"]
+    in
+    let runtime =
+      match m.runtime.addon_detail with
+      | Some (Impact (held, _) | Journal (held, _))
+        when not (Option.exists (Wire_addon_impact.equal_target held) (Runtime_addon_rows.target m.runtime)) ->
+          { m.runtime with addon_detail = None }
+      | Some (Impact _ | Journal _) | None -> m.runtime
+    in
+    let runtime = List.fold_left reserve runtime (Cmd.flatten cmds) in
+    (if runtime == m.runtime then m else { m with runtime }), cmds
+
+let history ~now result (m : Model.t) =
+  if m.runtime.addon_view <> History || not (visible m) then m, []
+  else
+    match result with
+    | Ok snap ->
+        { m with runtime = Runtime_addons_store.apply_history ~observed_at:now snap m.runtime }, []
+    | Error err ->
+        Update_reply_failure.read_err_reply ~now ~source:(Health.Source_runtime "addon_history")
+          ~ko:"Add-on 지난 실행 조회" ~en:"Add-on history"
+          ~fail:(fun { settle_failed_read } (model : Model.t) ->
+            { model with runtime = { model.runtime with
+              addon_history = settle_failed_read model.runtime.addon_history } }) err m
+
+let current (m : Model.t) target held started_at slot =
+  visible m && Wire_addon_impact.equal_target target held
+  && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime)
+  && match slot with
+     | Observed.Loading read -> Clock.Mono.compare started_at read.since_ns >= 0
+     | Observed.Absent | Observed.Unreported | Observed.Value _ | Observed.Failed _ -> false
+
+let settle ~now ~request result slot =
+  let answer = match result with
+    | Ok data -> Observed.answer ~observed_at:now data
+    | Error err -> Observed.answer_failed (Msg.read_failure ~request ~at:now err)
+  in
+  Observed.settle answer slot
+
+let impact ~now ~target ~started_at result (m : Model.t) =
+  match m.runtime.addon_detail with
+  | Some (Impact (held, slot))
+    when m.runtime.addon_view = Installations && current m target held started_at slot ->
+      let request = Say.make ~ko:"설치 영향 조회" ~en:"Add-on impact" in
+      let addon_detail = Some (Runtime_state.Impact (target, settle ~now ~request result slot)) in
+      { m with runtime = { m.runtime with addon_detail } }, []
+  | Some (Impact _ | Journal _) | None -> m, []
+
+let logs ~now ~target ~started_at result (m : Model.t) =
+  match m.runtime.addon_detail with
+  | Some (Journal (held, slot))
+    when m.runtime.addon_view = Logs && Rbac.is_allowed m.auth_session Rbac.Admin_only
+         && current m target held started_at slot ->
+      let request = Say.make ~ko:"설치별 로그 조회" ~en:"Installation logs" in
+      let addon_detail = Some (Runtime_state.Journal (target, settle ~now ~request result slot)) in
+      { m with runtime = { m.runtime with addon_detail } }, []
+  | Some (Impact _ | Journal _) | None -> m, []

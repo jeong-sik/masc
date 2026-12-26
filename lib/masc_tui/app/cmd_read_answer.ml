@@ -442,6 +442,13 @@ let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request)
   | Get_connectors -> reply (Reply_connectors (read Wire_connectors.decode_connectors))
   | Get_browser_lane -> reply (Reply_browser_lane (read Wire_browser_lane.decode_browser_lane))
   | Get_lane_addons -> reply (Reply_lane_addons (read Wire_lane_addons.decode_lane_addons))
+  | Get_addon_history -> reply (Reply_addon_history (read Wire_lane_addons.decode_lane_addons))
+  | Get_addon_impact target ->
+      let result = read (Wire_addon_impact.decode_installation target) in
+      reply (Reply_addon_impact { target; started_at = requested_at; result })
+  | Get_addon_logs target ->
+      let result = read (Wire_addon_impact.decode_logs target) in
+      reply (Reply_addon_logs { target; started_at = requested_at; result })
   | Get_mcp_clients -> reply (Reply_mcp_clients (read Wire_mcp_clients.decode_mcp_clients))
   | Get_sandboxes ->
       reply (Reply_sandboxes (read (Wire_infra.decode_sandboxes_fleet_read ~observed_at)))

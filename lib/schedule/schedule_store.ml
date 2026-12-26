@@ -128,16 +128,17 @@ type read_source =
 
 (* A parsed-or-absent ledger load.
 
-   [Fresh] = neither the primary ledger nor its [.last-good] mirror exists, so
-   [default_state] is correct. [write_state] commits the primary before its
-   mirror, so the mirror can lag an acknowledged write. A parseable mirror
-   beside an absent or broken primary yields [Recovered] for observation only;
-   [load_for_mutation] refuses that source and preserves the surviving bytes.
+   [Fresh] = neither the primary ledger nor its [.last-good] mirror exists and
+   no schedule has finished, so [default_state] is correct. [write_state] commits
+   the primary before its mirror, so the mirror can lag an acknowledged write. A
+   parseable mirror beside an absent or broken primary yields [Recovered] for
+   observation only; [load_for_mutation] refuses that source and preserves the
+   surviving bytes.
 
-   [Corrupt] = at least one of the two files exists and no state can be parsed
-   from either; callers must NOT collapse this to [default_state] and must NOT
-   overwrite the on-disk files, because the bytes may still hold schedule intent
-   worth manual recovery. *)
+   [Corrupt] = at least one of these files exists and no state can be parsed
+   from the ledger or its mirror; callers must NOT collapse this to
+   [default_state] and must NOT overwrite the on-disk files, because the bytes
+   may still hold schedule intent worth manual recovery. *)
 type load_outcome =
   | Loaded of state
   | Recovered of state * recovery_cause
@@ -321,10 +322,15 @@ let read_error_to_string = function
 let now () = Unix.gettimeofday ()
 
 let schedules_filename = "schedules.json"
+let finished_schedules_filename = "schedules-finished.json"
 let schedule_notes_filename = "schedule_notes.jsonl"
 
 let schedules_path config =
   Filename.concat (Workspace_utils.masc_dir config) schedules_filename
+;;
+
+let finished_schedules_path config =
+  Filename.concat (Workspace_utils.masc_dir config) finished_schedules_filename
 ;;
 
 let schedule_notes_path config =
@@ -440,6 +446,74 @@ let state_of_yojson = function
   | json -> Error ("state_of_yojson: " ^ Yojson.Safe.to_string json)
 ;;
 
+let schedule_ids schedules =
+  List.fold_left
+    (fun ids (request : schedule_request) -> Schedule_id_set.add request.schedule_id ids)
+    Schedule_id_set.empty
+    schedules
+;;
+
+(* [schedules.json] is rewritten by every step of every occurrence, and a
+   schedule that finished never changes again. So a finished schedule is stored
+   with its wakes in [schedules-finished.json], which is written only when what
+   it holds changes. On a live workspace 7.0 of the ledger's 8.7 MB were
+   finished schedules, and an occurrence is three writes (2026-12-26).
+
+   A row of a finished schedule may stand in either file: the ledger of an
+   earlier build holds them all, and the next write moves them. *)
+let split_finished (state : state) =
+  let finished, unfinished =
+    List.partition
+      (fun (request : schedule_request) -> Schedule_domain.is_terminal request.status)
+      state.schedules
+  in
+  let finished_ids = schedule_ids finished in
+  let finished_wakes, other_wakes =
+    List.partition
+      (fun (wake : wake_record) -> Schedule_id_set.mem wake.schedule_id finished_ids)
+      state.wakes
+  in
+  ( { state with schedules = unfinished; wakes = other_wakes }
+  , { state with schedules = finished; wakes = finished_wakes } )
+;;
+
+(* The finished file is written before the ledger. When the ledger write does
+   not follow, the ledger still holds the schedule as it was last committed, so
+   its row wins over the finished one. *)
+let join_finished ~(ledger : state) ~(finished : state) =
+  let held = schedule_ids ledger.schedules in
+  let only_finished schedule_id = not (Schedule_id_set.mem schedule_id held) in
+  { ledger with
+    schedules =
+      ledger.schedules
+      @ List.filter
+          (fun (request : schedule_request) -> only_finished request.schedule_id)
+          finished.schedules
+  ; wakes =
+      ledger.wakes
+      @ List.filter (fun (wake : wake_record) -> only_finished wake.schedule_id) finished.wakes
+  }
+;;
+
+type joined =
+  { ledger : state
+  ; finished : state
+  ; whole : state
+  }
+
+let last_joined : joined option Atomic.t = Atomic.make None
+
+(* Readers of unchanged files share one state, which {!prepared_of_state}
+   recognises by identity. *)
+let joined_state ~ledger ~finished =
+  match Atomic.get last_joined with
+  | Some last when last.ledger == ledger && last.finished == finished -> last.whole
+  | Some _ | None ->
+    let whole = join_finished ~ledger ~finished in
+    Atomic.set last_joined (Some { ledger; finished; whole });
+    whole
+;;
+
 (* Probe result for the [.last-good] recovery mirror. An absent mirror and an
    unparseable mirror are kept apart because they lead to opposite outcomes when
    the primary is also absent: no mirror means an uninitialised store ([Fresh]),
@@ -448,20 +522,6 @@ type recovery_outcome =
   | Recovery_loaded of state
   | Recovery_absent
   | Recovery_unparseable of string
-
-(* Parse the [.last-good] recovery file. A mirror that exists but yields no
-   state — unreadable, unparsable, blank, or not a state — is reported as
-   [Recovery_unparseable] either way. *)
-let load_recovery config : recovery_outcome =
-  match Workspace_utils.read_json_doc config (recovery_path config) with
-  | Ok None -> Recovery_absent
-  | Ok (Some recovery_json) ->
-    (match state_of_yojson recovery_json with
-     | Ok raw -> Recovery_loaded raw
-     | Error parse_err -> Recovery_unparseable parse_err)
-  | Error read_err ->
-    Recovery_unparseable (Workspace_utils.json_doc_error_to_string read_err)
-;;
 
 let absent_primary_message path =
   Printf.sprintf "primary ledger file does not exist: %s" path
@@ -474,10 +534,10 @@ type primary_failure =
   | Primary_absent
   | Primary_unparseable of string
 
-(* An existing-but-broken primary — unreadable, unparsable, blank, or not a
-   state — surfaces as [Primary_unparseable] rather than being silently
-   swallowed; only a primary that does not exist is [Primary_absent]. *)
-let decode_primary config path : (state, primary_failure) Result.t =
+(* A file that exists but is broken -- unreadable, unparsable, blank, or not a
+   state -- surfaces as [Primary_unparseable] rather than being silently
+   swallowed; only a file that does not exist is [Primary_absent]. *)
+let decode_file config path : (state, primary_failure) Result.t =
   match Workspace_utils.read_json_doc config path with
   | Ok None -> Error Primary_absent
   | Ok (Some json) ->
@@ -488,26 +548,68 @@ let decode_primary config path : (state, primary_failure) Result.t =
     Error (Primary_unparseable (Workspace_utils.json_doc_error_to_string read_err))
 ;;
 
-(* The decoded primary, kept with the file version it was read from. The
-   ledger keeps terminal schedules until their retention passes, and it is
-   read far more often than it is written -- every Keeper's world observation,
-   the dashboard and the schedule tools read all of it, a runner commit writes
-   it -- so a reader of an unchanged file takes the state the last miss
-   decoded. [write_state] keeps the state it wrote, so its own write is not a
-   miss. A miss reads, parses and decodes as one job on the domain pool when
-   one is installed. *)
-let decoded_primary : state File_version_cache.t = File_version_cache.create ()
+(* The decoded ledger and finished file, each kept with the version of the file
+   it was read from. They are read far more often than they are written --
+   every Keeper's world observation, the dashboard and the schedule tools read
+   all of it, a runner commit writes it -- so a reader of an unchanged file
+   takes the state the last miss decoded. [write_state] keeps what it wrote, so
+   its own write is not a miss. A miss reads, parses and decodes as one job on
+   the domain pool when one is installed. *)
+let decoded_files : state File_version_cache.t = File_version_cache.create ()
 
 (* The Memory backend is authoritative over its local mirror. A mirror's
    inode/mtime cannot version backend state, nor distinguish two independent
    backend instances using the same workspace path. *)
-let load_primary config : (state, primary_failure) Result.t =
-  let path = schedules_path config in
+let load_file config path : (state, primary_failure) Result.t =
   let decode () =
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> decode_primary config path) in
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> decode_file config path) in
   match config.Workspace_utils.backend with
-  | Workspace_utils.FileSystem _ -> File_version_cache.load decoded_primary path ~decode
+  | Workspace_utils.FileSystem _ -> File_version_cache.load decoded_files path ~decode
   | Workspace_utils.Memory _ -> decode ()
+;;
+
+(* [None] until a schedule of this workspace has finished. *)
+let load_finished config : (state option, string) result =
+  let path = finished_schedules_path config in
+  if not (Workspace_utils.path_exists config path)
+  then Ok None
+  else
+    match load_file config path with
+    | Ok finished -> Ok (Some finished)
+    | Error Primary_absent -> Ok None
+    | Error (Primary_unparseable detail) ->
+      Error (Printf.sprintf "%s: %s" finished_schedules_filename detail)
+;;
+
+(* Read after [ledger]: a schedule leaves the ledger only once the finished
+   file holds it, so a reader beside a writer finds it in one of the two. *)
+let with_finished config ledger =
+  let+ finished = load_finished config in
+  match finished with
+  | None -> ledger
+  | Some finished -> joined_state ~ledger ~finished
+;;
+
+let load_primary config : (state, primary_failure) Result.t =
+  let* ledger = load_file config (schedules_path config) in
+  with_finished config ledger |> Result.map_error (fun detail -> Primary_unparseable detail)
+;;
+
+(* Parse the [.last-good] recovery file. A mirror that exists but yields no
+   state -- unreadable, unparsable, blank, or not a state -- is reported as
+   [Recovery_unparseable] either way. The mirror is of the ledger alone: beside
+   a finished file that cannot be read it still shows the schedules that can
+   run, and [load] has the reason from [load_primary]. *)
+let load_recovery config : recovery_outcome =
+  match Workspace_utils.read_json_doc config (recovery_path config) with
+  | Ok None -> Recovery_absent
+  | Ok (Some recovery_json) ->
+    (match state_of_yojson recovery_json with
+     | Ok ledger ->
+       Recovery_loaded (Result.value (with_finished config ledger) ~default:ledger)
+     | Error parse_err -> Recovery_unparseable parse_err)
+  | Error read_err ->
+    Recovery_unparseable (Workspace_utils.json_doc_error_to_string read_err)
 ;;
 
 let primary_failure_message ~path = function
@@ -549,14 +651,24 @@ let load config : load_outcome =
        already carries the difference.
 
        The one cell where the primary axis does decide is [Recovery_absent]:
-       no primary and no mirror is an uninitialised store ([Fresh]), while a
-       broken primary and no mirror is corruption the operator must see. *)
+       no primary, no mirror and nothing finished is an uninitialised store
+       ([Fresh]), while a broken primary and no mirror is corruption the
+       operator must see. *)
     (match primary, load_recovery config with
      | Primary_absent, Recovery_loaded raw ->
        recovered_from_mirror ~primary_err ~cause:Primary_missing raw
      | Primary_unparseable _, Recovery_loaded raw ->
        recovered_from_mirror ~primary_err ~cause:Primary_unusable raw
-     | Primary_absent, Recovery_absent -> Fresh
+     | Primary_absent, Recovery_absent ->
+       if Workspace_utils.path_exists config (finished_schedules_path config)
+       then
+         Corrupt
+           { primary_err =
+               Printf.sprintf "%s, and %s says there was one" primary_err
+                 finished_schedules_filename
+           ; recovery_err = None
+           }
+       else Fresh
      | Primary_unparseable _, Recovery_absent ->
        Corrupt { primary_err; recovery_err = None }
      | (Primary_absent | Primary_unparseable _), Recovery_unparseable recovery_err
@@ -918,40 +1030,65 @@ let read_notes_for_schedule config ~schedule_id =
     failwith ("schedule notes log could not be read: " ^ detail)
 ;;
 
+type encoded_file =
+  { content : Workspace_utils.encoded_json
+  ; reread : state  (* What [content] reads back as. *)
+  }
+
+type encoded_state =
+  { ledger : encoded_file
+  ; finished : encoded_file option  (* [None]: the file already holds it. *)
+  }
+
 (* The encoder repairs text, and a repair can change what a field says: a
    cancellation reason made of control characters is not blank when it is
    asked for, and is blank once they are spaces. The repaired form is read
    back before anything is written, so a state this store could not load is an
    error to the caller and leaves the ledger as it was. *)
-let encode_state_payload state =
+let encode_file state =
+  let raw_json = state_to_yojson state in
+  let* content, json =
+    Workspace_utils.encode_json_compact_with_value raw_json
+    |> Result.map_error (fun msg -> "ledger encoding failed: " ^ msg)
+  in
+  let+ reread =
+    if json == raw_json then Ok state
+    else
+      state_of_yojson json
+      |> Result.map_error (fun msg ->
+        "ledger not written, the schedule reader would refuse it: " ^ msg)
+  in
+  { content; reread }
+;;
+
+(* A mutation passes on the rows it does not change, so a finished file with
+   the same rows holds the very same values. *)
+let already_stored ~(stored : state option) (finished : state) =
+  match stored with
+  | None -> List.is_empty finished.schedules && List.is_empty finished.wakes
+  | Some stored ->
+    List.equal ( == ) stored.schedules finished.schedules
+    && List.equal ( == ) stored.wakes finished.wakes
+;;
+
+let encode_state_payload ~stored state =
   Domain_pool_ref.submit_cpu_or_inline ~name:"Schedule_store.write_state" (fun () ->
-    let raw_json = state_to_yojson state in
-    let* content, json =
-      Workspace_utils.encode_json_compact_with_value raw_json
-      |> Result.map_error (fun msg -> "ledger encoding failed: " ^ msg)
+    let ledger, finished = split_finished state in
+    let* finished =
+      if already_stored ~stored finished
+      then Ok None
+      else encode_file finished |> Result.map Option.some
     in
-    let+ reread =
-      if json == raw_json then Ok state
-      else
-        state_of_yojson json
-        |> Result.map_error (fun msg ->
-          "ledger not written, the schedule reader would refuse it: " ^ msg)
-    in
-    content, reread)
+    let+ ledger = encode_file ledger in
+    { ledger; finished })
   |> Result.map_error (fun msg -> Persistence_failed msg)
 ;;
 
 (* Precondition: caller already holds the lease fence via
-   [Workspace_utils.commit_under_held_lease config (schedules_path config)].
-   Write the primary ledger, update [decoded_primary], then mirror to
-   [.last-good] inside the same fence so a lost lease cannot clobber a newer
-   holder's primary or recovery mirror. [reread] is the state [content] reads
-   back as. *)
-let write_encoded_state_under_fence config ~content ~reread =
-  ensure_dirs config;
-  let path = schedules_path config in
+   [Workspace_utils.commit_under_held_lease config (schedules_path config)]. *)
+let write_encoded_file_under_fence config path { content; reread } =
   let written = Workspace_utils.write_encoded_json_commit_result config path content in
-  (* Every writer of the ledger holds its lock and lease fence, and the
+  (* Every writer of these files holds the ledger's lock and lease fence, and the
      FileSystem backend renames a new file into place, so after a write that
      landed the file at [path] is the bytes [reread] was decoded for. Anything
      else -- a write that failed and may or may not have landed, a Memory
@@ -959,30 +1096,44 @@ let write_encoded_state_under_fence config ~content ~reread =
      is kept for. *)
   (match written, config.Workspace_utils.backend with
    | Ok { Workspace_utils.mirror_error = None }, Workspace_utils.FileSystem _ ->
-     File_version_cache.keep_written decoded_primary path reread
+     File_version_cache.keep_written decoded_files path reread
    | (Ok _ | Error _), (Workspace_utils.FileSystem _ | Workspace_utils.Memory _) ->
-     File_version_cache.forget decoded_primary path);
-  let* commit = written |> Result.map_error (fun msg -> Persistence_failed msg) in
+     File_version_cache.forget decoded_files path);
+  let+ commit = written |> Result.map_error (fun msg -> Persistence_failed msg) in
   (* Memory's backend is authoritative. Its local mirror can fail after that
      commit; reporting failure then would tell the runner to retry a settlement
      whose schedule and wake have already changed. Memory is volatile: this
      success reports in-process authority, not persistence across restart.
      FileSystem publication failures remain errors. *)
-  (match commit.Workspace_utils.mirror_error with
-   | None -> ()
-   | Some msg ->
-     Log.Misc.warn
-       "schedule_store: authoritative ledger committed; local mirror write failed for %s: %s"
-       (schedules_path config)
-       msg);
-  (match Workspace_utils.write_encoded_json_result config (recovery_path config) content with
-   | Ok () -> ()
-   | Error msg ->
-     Log.Misc.warn
-       "schedule_store: primary ledger committed; recovery mirror write failed for %s: %s"
-       (recovery_path config)
-       msg);
-  Ok ()
+  match commit.Workspace_utils.mirror_error with
+  | None -> ()
+  | Some msg ->
+    Log.Misc.warn
+      "schedule_store: authoritative ledger committed; local mirror write failed for %s: %s"
+      path
+      msg
+;;
+
+(* The finished file first, then the primary ledger, whose write is the commit
+   ({!join_finished}), then the ledger's [.last-good] mirror: all inside one
+   fence so a lost lease cannot clobber what a newer holder wrote. Finished
+   schedules the mutation forgets are gone with the first write. *)
+let write_encoded_state_under_fence config { ledger; finished } =
+  ensure_dirs config;
+  let* () =
+    match finished with
+    | None -> Ok ()
+    | Some finished ->
+      write_encoded_file_under_fence config (finished_schedules_path config) finished
+  in
+  let+ () = write_encoded_file_under_fence config (schedules_path config) ledger in
+  match Workspace_utils.write_encoded_json_result config (recovery_path config) ledger.content with
+  | Ok () -> ()
+  | Error msg ->
+    Log.Misc.warn
+      "schedule_store: primary ledger committed; recovery mirror write failed for %s: %s"
+      (recovery_path config)
+      msg
 ;;
 
 let publish_under_ledger_lease config publish =
@@ -1049,9 +1200,12 @@ let with_observed_mutation config f =
     let observed_write config state =
       (* Mark attempted before encoding so failures also trigger revalidation. *)
       mark_attempted ();
-      let* content, reread = encode_state_payload state in
+      let* stored =
+        load_finished config |> Result.map_error (fun msg -> Persistence_failed msg)
+      in
+      let* encoded = encode_state_payload ~stored state in
       publish_under_ledger_lease config (fun () ->
-        write_encoded_state_under_fence config ~content ~reread)
+        write_encoded_state_under_fence config encoded)
     in
     f observed_write)
 ;;
@@ -1715,12 +1869,11 @@ let cancel_request ?expected_instance_id config ~authority ~schedule_id ~cancell
          Ok updated_request))
 ;;
 
-(* How long a finished schedule stays in the ledger after the wake that ended
-   it, when the caller has nothing else to say. Every mutation rewrites the
-   ledger whole, and a live one held 1,250 finished schedules against 22 live
-   ones: 4.3 MB, median finished age 8.6 days (2026-09-16). Seven days is the
-   window the user chose on that date, and it is what the runtime setting
-   starts at; the caller passes the window it wants to each pass.
+(* How long a finished schedule is kept after the wake that ended it, when the
+   caller has nothing else to say. Every schedule that finishes rewrites the
+   finished file whole. Seven days is the window the user chose on 2026-09-16,
+   and it is what the runtime setting starts at; the caller passes the window
+   it wants to each pass.
 
    For a schedule that ran, a recorded cancellation extends the window beyond
    the last wake. Schedules with no finished wake are handled by explicit
@@ -1731,9 +1884,8 @@ let retention_seconds ~retention_days =
   float_of_int retention_days *. 24.0 *. 60.0 *. 60.0
 ;;
 
-(* One pass forgets at most this many, so a tick's write stays near the size of
-   the ledger it already rewrites, and a clock that jumps forward cannot take
-   the whole ledger and its .last-good mirror in a single write. *)
+(* One pass forgets at most this many, so a clock that jumps forward cannot take
+   every finished schedule in a single write. *)
 let schedules_forgotten_per_pass = 64
 
 let past_retention ~now ~retention_days last_written =
@@ -2215,12 +2367,7 @@ let prune_completed ?selection config =
     in
     let after_count = List.length schedules in
     let pruned_count = before_count - after_count in
-    let remaining_ids =
-      List.fold_left
-        (fun acc (r : schedule_request) -> Schedule_id_set.add r.schedule_id acc)
-        Schedule_id_set.empty
-        schedules
-    in
+    let remaining_ids = schedule_ids schedules in
     let wakes =
       List.filter
         (fun (wake : wake_record) ->

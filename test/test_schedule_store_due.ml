@@ -1170,13 +1170,13 @@ let test_prune_removes_orphan_wakes_without_terminal_requests () =
   ignore (cancelled_request_with_wake_receipt config ~schedule_id:"orphan-only");
   let state = read_state config in
   check bool "fixture has a wake receipt" true (state.wakes <> []);
-  let ledger = Workspace_core.read_json config (schedules_path config) in
+  let ledger = Workspace_core.read_json config (finished_schedules_path config) in
   let without_requests = match ledger with
     | `Assoc fields ->
       `Assoc (List.map (fun (key, value) ->
         if String.equal key "schedules" then key, `List [] else key, value) fields)
     | _ -> fail "expected schedule ledger object" in
-  Workspace_core.write_text config (schedules_path config)
+  Workspace_core.write_text config (finished_schedules_path config)
     (Yojson.Safe.to_string without_requests);
   let result, pruned = store_ok "prune orphan" (prune_completed config) in
   check int "no terminal request remained" 0 pruned;

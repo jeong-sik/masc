@@ -11,6 +11,10 @@ let schedules_path config =
   Filename.concat (Workspace_utils.masc_dir config) "schedules.json"
 ;;
 
+let finished_schedules_path config =
+  Filename.concat (Workspace_utils.masc_dir config) Schedule_store.finished_schedules_filename
+;;
+
 let schedule_notes_path config =
   Filename.concat (Workspace_utils.masc_dir config) Schedule_store.schedule_notes_filename
 ;;

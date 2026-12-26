@@ -2459,6 +2459,7 @@
    test_schedule_store_corruption
    test_schedule_store_definitions
    test_schedule_store_due
+   test_schedule_store_finished
    test_schedule_store_fixture
    test_schedule_store_retention)
  (libraries

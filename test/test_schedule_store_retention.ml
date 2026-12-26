@@ -372,9 +372,9 @@ let test_cancelling_a_recurring_schedule_restarts_retention () =
   store_ok "retire consumer"
     (cancel_matching config
        ~should_cancel:(fun request -> String.equal request.schedule_id retired_id));
-  let ledger = Yojson.Safe.from_string (Fs_compat.load_file (schedules_path config)) in
+  let stored = Workspace_core.read_json config (finished_schedules_path config) in
   let persisted =
-    Yojson.Safe.Util.member "schedules" ledger |> Yojson.Safe.Util.to_list
+    Yojson.Safe.Util.member "schedules" stored |> Yojson.Safe.Util.to_list
     |> List.map (fun json ->
       match schedule_request_of_yojson json with
       | Ok request -> request
@@ -386,7 +386,7 @@ let test_cancelling_a_recurring_schedule_restarts_retention () =
       persisted in
     check_status "stored cancellation" Cancelled request.status;
     match request.cancelled_at with
-    | None -> fail "cancellation time missing from the ledger"
+    | None -> fail "cancellation time missing from the finished file"
     | Some at -> at
   in
   let operator_at = cancellation_time operator_id in

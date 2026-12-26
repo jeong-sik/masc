@@ -8,7 +8,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLogsReadGqlUrl, logsReadData, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
-import { LanesWorkspace } from '../lanes'
+import { AddonRoute } from './addon-route'
 
 afterEach(() => {
   cleanup()
@@ -172,7 +172,7 @@ it('retires an open log card when a missing link falls back to the previous inst
     }
     return Response.json({})
   })
-  const view = (id: string) => html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
+  const view = (id: string) => html`<${RoutedScreen} screen=${AddonRoute} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
   const { container, rerender } = render(view('mix'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   await act(async () => {

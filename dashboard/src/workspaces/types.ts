@@ -1,9 +1,8 @@
 /**
  * Shared Workspace View Contract for MASC Web Dashboard Renewal (Proposal A+).
  *
- * All 8 workspaces (`pulse`, `work`, `knowledge`, `keepers`, `runtime`, `infra`,
- * `settings`, `account`) implement `WorkspaceViewProps` and pass read-only
- * inspector payloads via `onInspect` to the single shell-hosted `QuickPeekDrawer`.
+ * Workspaces implement `WorkspaceViewProps` and pass read-only inspector
+ * payloads via `onInspect` to the shell's `QuickPeekDrawer`.
  */
 
 import type { ReactNode, ComponentType } from 'react'

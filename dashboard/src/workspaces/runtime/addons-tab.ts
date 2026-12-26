@@ -93,11 +93,10 @@ import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEdit
 import {
   hasOpenModalDialog,
   KBD_NAV_CONTAINER_SELECTOR,
-  lanesListNavAction,
-  matchesSearchQuery,
+  listStepOrOpen,
   nextNavIndex,
-  useLanesSlashSearchFocus,
-} from '../lanes/lanes-keyboard'
+} from '../../lib/list-keyboard-shortcuts'
+import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   decodeSubscriptionConfig,
   saveRequest,
@@ -598,7 +597,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A settings link names the declaration. Its last worker can be in history,
   // and a deleted installation must never fall through to another file.
   const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
-  useLanesSlashSearchFocus(rootRef, canUseAddons && !showPast)
+  useShortcutSearchTarget(rootRef, canUseAddons && !showPast)
   const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
   const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
   const selectedModule = showPast
@@ -628,7 +627,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const currentIdx = showPast
         ? (selectedPastInstanceId === null ? -1 : past.findIndex((inst) => inst.instance_id === selectedPastInstanceId))
         : (activeSelectedModuleId === null ? -1 : visibleModules.findIndex((module) => module.id === activeSelectedModuleId))
-      const action = lanesListNavAction(event)
+      const action = listStepOrOpen(event)
       let nextIdx = -1
       if (action === -1 || action === 1) {
         nextIdx = nextNavIndex(currentIdx, items.length, action)

@@ -68,11 +68,28 @@ let reads_for_selection ~pane_index ~prev_browser_cid ~prev_catalog_manifest ~pr
     | Some _ | None -> []
   else []
 
-let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
-  let pane_index =
-    if Model.is_zoomed_active m then 1
-    else pane_index
+let focused_pane (m : Model.t) =
+  if Model.is_zoomed_active m then 1 else m.nav.pane_index
+
+let moved ~delta ~viewport_rows (rt : Runtime_state.t) (m : Model.t) =
+  let pane = focused_pane m in
+  let viewport_rows =
+    match rt.active_tab with
+    | Nav.Runtime_addons_browser -> Runtime_table_rows.addons_browser ~pane rt m
+    | Nav.Runtime_tools_usage -> Runtime_table_rows.tools_usage ~pane rt m
+    | Nav.Runtime_models | Nav.Runtime_efficiency_spend | Nav.Runtime_job_runs
+    | Nav.Runtime_connectors ->
+        viewport_rows
   in
+  Runtime_store.move_selection ~pane_index:pane ~viewport_rows ~delta rt
+    ~max_detail_scroll:
+      (lazy (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index:pane m))
+
+let settle ~viewport_rows (m : Model.t) =
+  let rt = Model.sync_runtime_companies_if_needed m in
+  { m with runtime = moved ~delta:0 ~viewport_rows rt m }
+
+let apply_move ~delta ~viewport_rows (m : Model.t) =
   let rt = Model.sync_runtime_companies_if_needed m in
   let prev_browser_cid =
     Option.map
@@ -93,26 +110,9 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
       (fun (c : Wire_connectors.connector_row) -> c.connector_id)
       (Runtime_connectors_store.selected_connector rt)
   in
-  let eff_viewport_rows =
-    match rt.active_tab, pane_index with
-    | Nav.Runtime_addons_browser, pane ->
-        Runtime_table_rows.addons_browser ~pane rt m
-    | Nav.Runtime_tools_usage, pane -> Runtime_table_rows.tools_usage ~pane rt m
-    | ( ( Nav.Runtime_models
-        | Nav.Runtime_efficiency_spend
-        | Nav.Runtime_job_runs
-        | Nav.Runtime_connectors )
-      , _ ) ->
-        viewport_rows
-  in
-  let next_rt =
-    Runtime_store.move_selection ~pane_index
-      ~viewport_rows:eff_viewport_rows
-      ~max_detail_scroll:(lazy (Runtime_scroll_limits.runtime_pane_max_scroll ~pane_index m))
-      ~delta rt
-  in
+  let next_rt = moved ~delta ~viewport_rows rt m in
   let tab_cmds =
-    reads_for_selection ~pane_index ~prev_browser_cid ~prev_catalog_manifest ~prev_connector_id
-      next_rt m
+    reads_for_selection ~pane_index:(focused_pane m) ~prev_browser_cid
+      ~prev_catalog_manifest ~prev_connector_id next_rt m
   in
   ({ m with runtime = next_rt }, tab_cmds)

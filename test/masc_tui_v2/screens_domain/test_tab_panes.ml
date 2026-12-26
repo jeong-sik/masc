@@ -202,6 +202,11 @@ let test_skills_slide_at_the_last_row () =
         (label "the last row that is drawn does not slide the list")
         first
         (skills_drawn (down (shown - 1)));
+      let card = List.nth (Pane_layout.pane_rects m) (if zoomed then 0 else 1) in
+      Alcotest.(check (list int))
+        (label "nor does a click on its card")
+        first
+        (skills_drawn (click (down (shown - 1)) ~x:(card.x + 1) ~y:(card.y + 1)));
       Alcotest.(check (list int))
         (label "the row after it slides the list by one")
         (List.map succ first)
@@ -217,6 +222,53 @@ let test_skills_slide_at_the_last_row () =
            [ false; true ])
        sizes)
 
+let world_graph ~scroll : Knowledge_state.memory_diagram_state =
+  {
+    request_id = 1;
+    keeper = Knowledge_state.world_diagram_scope_key;
+    event_identity = "";
+    source = Knowledge_state.Diagram_source_world_graph;
+    revision = 1;
+    kind = Knowledge_state.Diagram_world_graph;
+    mode = Knowledge_state.Diagram_mode_tree;
+    render =
+      Knowledge_state.Diagram_rendered
+        (Knowledge_state.Diagram_text
+           { lines = List.init 200 string_of_int; note = None });
+    scroll;
+    copy_source = "";
+  }
+
+let test_a_click_leaves_the_diagram_where_it_was () =
+  let scroll = 5 in
+  List.iter
+    (fun (cols, rows) ->
+      let m =
+        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
+          ~lang:Say.Lang_en ()
+      in
+      let m =
+        {
+          m with
+          nav = { m.nav with workspace = Nav.Knowledge; pane_index = 1 };
+          knowledge =
+            {
+              m.knowledge with
+              active_tab = Nav.Knowledge_memory;
+              memory_diagram = Some (world_graph ~scroll);
+            };
+        }
+      in
+      let card = List.nth (Pane_layout.pane_rects m) 1 in
+      let clicked = click m ~x:(card.x + 1) ~y:(card.y + 1) in
+      Alcotest.(check (option int))
+        (Printf.sprintf "%dx%d" cols rows)
+        (Some scroll)
+        (Option.map
+           (fun (diagram : Knowledge_state.memory_diagram_state) -> diagram.scroll)
+           clicked.knowledge.memory_diagram))
+    sizes
+
 let () =
   Alcotest.run "masc_tui_tab_panes"
     [
@@ -228,4 +280,9 @@ let () =
         ] );
       ( "a list slides at its last row"
       , [ Alcotest.test_case "Skills" `Quick test_skills_slide_at_the_last_row ] );
+      ( "a click leaves the text where it was"
+      , [
+          Alcotest.test_case "Memory diagram" `Quick
+            test_a_click_leaves_the_diagram_where_it_was;
+        ] );
     ]

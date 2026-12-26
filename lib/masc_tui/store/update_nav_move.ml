@@ -187,14 +187,15 @@ let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
         ~max_scroll:(Update_nav_scroll_limits.file_inspector_max_scroll peek m)
 
 let move_workspace ~delta ~viewport_rows (m : Model.t) dir =
-  let pane_index = m.nav.pane_index in
   match m.nav.workspace with
   | Nav.Pulse -> move_pulse ~delta ~viewport_rows m
-  | Nav.Keepers -> Update_nav_move_keepers.apply_move ~delta ~pane_index ~viewport_rows m dir
-  | Nav.Work -> Update_nav_move_work.apply_move ~delta ~pane_index ~viewport_rows m dir
-  | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta ~pane_index ~viewport_rows m
-  | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta ~pane_index ~viewport_rows m
-  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta ~pane_index ~viewport_rows m
+  | Nav.Keepers ->
+      Update_nav_move_keepers.apply_move ~delta ~pane_index:m.nav.pane_index
+        ~viewport_rows m dir
+  | Nav.Work -> Update_nav_move_work.apply_move ~delta ~viewport_rows m dir
+  | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta ~viewport_rows m
+  | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta ~viewport_rows m
+  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta ~viewport_rows m
 
 let apply_move (m : Model.t) dir =
   let allow_in_filter =

@@ -55,7 +55,7 @@ export function scoreSurface(host, actions) {
   host.setAttribute('aria-description', '빈 칸을 누르고 화살표로 이동하세요. TAB에서 프렛 번호를 누르고 Enter로 입력합니다. 마디는 드래그로 고릅니다.')
   const lifetime = new AbortController()
   const on = (name, handler) => host.addEventListener(name, handler, { signal: lifetime.signal })
-  let page, state, drawing, drag, typed, click, width, anchor, activePart, playhead
+  let page, state, drawing, drag, typed, click, width, activePart, playhead
   function lead() {
     if (!state.picked.size) return null
     const id = [...state.picked].at(-1)
@@ -111,7 +111,6 @@ export function scoreSurface(host, actions) {
   function draw(next) {
     const resized = state && state.scale !== next.scale
     if (!state || state.song.id !== next.song.id || state.track.id !== next.track.id || state.profile !== next.profile) {
-      anchor = undefined
       activePart = next.profile === 'score' || next.track.channel === drumChannel ? 'staff' : 'tab'
       host.scrollTop = host.scrollLeft = 0
     }
@@ -127,7 +126,7 @@ export function scoreSurface(host, actions) {
     position(state.tick)
     const selected = lead() ?? state.entry
     if (resized || (selected && document.activeElement === host)) {
-      const tick = selected?.tick ?? state.range?.startTick ?? state.tick
+      const tick = selected?.tick ?? state.tick
       const place = atTick(page, tick)
       if (place) reveal(xAt(place.bar, tick), place.row, selected)
     }
@@ -191,8 +190,7 @@ export function scoreSurface(host, actions) {
       if (state.writable) actions.move(start.ids, scoreMove(page, state, start, at))
       return
     }
-    const from = start.shift && anchor !== undefined ? anchor : start.bar.startTick
-    if (!start.shift || anchor === undefined) anchor = start.bar.startTick
+    const from = start.shift ? state.rangeAnchor ?? start.bar.startTick : start.bar.startTick
     if (movedAway || !start.note && (start.shift || start.part === 'ruler')) {
       selectBars(from, at.bar.startTick)
       return
@@ -275,14 +273,7 @@ export function scoreSurface(host, actions) {
   }
   function arrow(horizontal, vertical, expand) {
     const source = cursor(), { instrument, step, picked } = state
-    if (expand && horizontal && state.range) {
-      const { startTick, endTick } = state.range
-      if (anchor === undefined || anchor < startTick || anchor >= endTick) anchor = startTick
-      const edge = anchor === startTick ? endTick - 1 : startTick
-      const at = atTick(page, edge)?.bar
-      if (at) actions.selectRange(anchor, Math.max(0, horizontal < 0 ? at.startTick - 1 : at.endTick))
-      return
-    }
+    if (expand && horizontal && state.range) return actions.extend(horizontal)
     if (picked.size) {
       if (state.writable) actions.move([...picked], { tick: horizontal * step, pitch: vertical })
       return

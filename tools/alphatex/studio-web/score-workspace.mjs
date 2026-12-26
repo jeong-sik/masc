@@ -64,7 +64,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     if (view === 'score') {
       const id = [...state.picked].at(-1)
       const lead = id === undefined ? null : track.notes.find(n => n.id === id)
-      drawPage(playing ? tick : entry?.tick ?? lead?.tick ?? state.range?.startTick ?? tick)
+      drawPage(playing ? tick : entry?.tick ?? lead?.tick ?? tick)
     }
     if (playing) position(tick, true)
     else harmony(state.range, tick, false)

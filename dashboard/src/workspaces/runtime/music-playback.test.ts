@@ -269,6 +269,99 @@ it('auditions the next note with its lead-in before committing it at the next ba
   })))
 })
 
+it('extends a loop in either direction through a page and a meter change, then shortens it from the moving end', async () => {
+  const ppq = 480
+  const bar12 = 11 * 4 * ppq, bar13 = bar12 + 4 * ppq, bar14 = bar13 + 3 * ppq, bar15 = bar14 + 3 * ppq
+  const midi = midiSourceFromTracks([[
+    { tick: bar13, kind: 'meta', type: 0x58, data: [3, 2, 24, 8] },
+    { tick: bar15, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq })
+  const guitar = { name: 'Guitar', id: 'guitar', channel: 0, program: 27,
+    notes: [bar12, bar13, bar14].map((tick, i) => ({ id: 'n' + i, tick, pitch: 60 + i, velocity: 80, duration: ppq })) }
+  const { field, asked } = await studio({ id: 'meter', title: 'Meter', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [guitar] }, 'Guitar')
+  field('scoreView').click()
+  const tools = field('scoreTools'), paper = field('paper')
+  function jump(bar: number) {
+    tools.querySelector<HTMLDetailsElement>('[data-tool=jump]')!.open = true
+    tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = String(bar)
+    tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = ''
+    tools.querySelector<HTMLFormElement>('[data-tool=chooseBars]')!.requestSubmit()
+  }
+  const extend = (key: string) => paper.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true }))
+  function expectLoop(startTick: number, endTick: number) {
+    const loop = tools.querySelector<HTMLButtonElement>('[data-tool=loop]')!
+    loop.click()
+    expect(asked.at(-1)).toMatchObject({ how: 'play', tick: startTick, wish: { repeat: { startTick, endTick } } })
+    field('stop').click()
+    loop.click()
+  }
+  jump(12)
+  extend('ArrowRight')
+  extend('ArrowRight')
+  expect(field('seek').valueAsNumber).toBe(bar14)
+  expect(paper.querySelector('[data-note-id=n2]')).toBeTruthy()
+  expectLoop(bar12, bar15)
+  jump(14)
+  extend('ArrowLeft')
+  extend('ArrowLeft')
+  expect(field('seek').valueAsNumber).toBe(bar12)
+  expect(paper.querySelector('[data-note-id=n0]')).toBeTruthy()
+  extend('ArrowRight')
+  expectLoop(bar13, bar15)
+})
+
+it('transposes the bar selected with a timeline arrow after notes in a different bar were picked', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 3840, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'first', tick: 0, pitch: 60, velocity: 80, duration: 240 },
+    { id: 'second', tick: 1920, pitch: 64, velocity: 80, duration: 240 },
+  ] }
+  const { field, heard, command } = await studio({ id: 'edit', title: 'Study', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part] }, 'Guitar')
+  field('scoreView').click()
+  const tools = field('scoreTools')
+  tools.querySelector<HTMLButtonElement>('[data-tool=pick]')!.click()
+  field('tracks').querySelector('canvas[data-range]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  tools.querySelector<HTMLButtonElement>('[data-tool=octUp]')!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 76]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', parts: [expect.objectContaining({ notes: [part.notes[0], { ...part.notes[1], pitch: 76 }] })],
+  })))
+})
+
+it('finishes a staff drag even if playback crosses the hidden piano roll viewport', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 3840, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'open', tick: 0, pitch: 64, velocity: 87, duration: 240 },
+  ] }
+  const { field, heard, moveTo } = await studio({ id: 'drag', title: 'Test', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part] }, 'Guitar')
+  field('zoom').value = '4'
+  field('zoom').dispatchEvent(new Event('change'))
+  const paper = field('paper')
+  Object.defineProperties(paper, { clientWidth: { value: 900 }, clientHeight: { value: 600 }, setPointerCapture: { value() {} } })
+  field('scoreView').click()
+  field('paperZoom').value = '1'
+  field('paperZoom').dispatchEvent(new Event('change'))
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[64]]))
+  const head = paper.querySelector<SVGRectElement>('[data-part=staff] .ms-sheet-hit')!
+  const x = Number(head.getAttribute('x')) + Number(head.getAttribute('width')) / 2 - paper.scrollLeft
+  const y = Number(head.getAttribute('y')) + Number(head.getAttribute('height')) / 2 - paper.scrollTop
+  const source = { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }
+  head.dispatchEvent(new PointerEvent('pointerdown', source))
+  paper.dispatchEvent(new PointerEvent('pointermove', { ...source, clientY: y - 5 }))
+  moveTo(1920)
+  paper.dispatchEvent(new PointerEvent('pointerup', { ...source, clientY: y - 5 }))
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([65]))
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([64]))
+})
+
 it('moves a staff head at double scale, then cuts, pastes and repeats it on the same string in TAB', async () => {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [

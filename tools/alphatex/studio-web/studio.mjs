@@ -379,7 +379,8 @@ export function mountStudio(host, bridge) {
     // The page does not turn under a drag, which would carry its notes along.
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
       first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
-      drawRoll()
+      // Paging the hidden roll would cancel an in-progress staff drag.
+      if (view === 'roll') drawRoll()
     } else roll.position(tick)
   }
   const notePlayer = bridge.createPlayer({ began() {}, place() {}, ended() {}, loading() {}, failed: fail })
@@ -499,20 +500,28 @@ export function mountStudio(host, bridge) {
   }
   let colors = studioPalette(host)
   const palette = () => colors
+  // Both the timeline and the score address the whole song, including
+  // bars beyond the rendered page. Keep one end fixed while extending.
+  function rangeKey(id, direction, extend) {
+    if (busy) return
+    if (selectedTrack !== id) chooseTrack(id)
+    const previous = selectionBar(timing, rangeFocus ?? tick, horizon())
+    if (!previous) return
+    const target = direction > 0 ? previous.endTick : previous.startTick - 1
+    if (target < 0 || target >= maxTick) return
+    const next = selectionBar(timing, target, maxTick)
+    if (!next) return
+    picked = []
+    entry = null
+    selectRange(id, extend ? rangeAnchor ?? previous.startTick : next.startTick, next.startTick)
+    seek(next.startTick)
+  }
   const arrangement = arrangementView(ui.tracks, ui.ruler, palette, {
     choose: chooseTrack,
     seek,
     range: (id, start, end) => { if (!busy) selectRange(id, start, end) },
     rangeMenu: proposals && openRangeMenu,
-    rangeKey(id, direction, extend) {
-      if (busy) return
-      if (selectedTrack !== id) chooseTrack(id)
-      const previous = selectionBar(timing, rangeFocus ?? tick, maxTick)
-      if (!previous) return
-      const target = direction > 0 ? previous.endTick : Math.max(0, previous.startTick - 1)
-      selectRange(id, extend ? rangeAnchor ?? previous.startTick : target, target)
-      if (range) seek(selectionBar(timing, rangeFocus, maxTick).startTick)
-    },
+    rangeKey,
     mix: (id, action) => {
       const set = action === 'mute' ? mute : solo
       if (set.has(id)) set.delete(id)
@@ -572,6 +581,7 @@ export function mountStudio(host, bridge) {
     message,
     command(name) { ui[name].click() },
     openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
+    extend: direction => rangeKey(selectedTrack, direction, true),
     arrange: (text, invited) => proposals?.open(text, invited),
     selectRange: (from, to) => {
       picked = []
@@ -720,7 +730,7 @@ export function mountStudio(host, bridge) {
   })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
-    notation.draw({ song: timing, draft, track: track(), tracks: all(), view, range, loop, dirty: dirty(), horizon: horizon(),
+    notation.draw({ song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 })

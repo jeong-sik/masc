@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch, currentSessionEpoch } from '../../core/auth'
 import { h } from '../../lib/html'
@@ -136,6 +136,21 @@ describe('rack versions', () => {
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({
       utilities: before.utilities, cables: [expect.objectContaining({ id: oldCable.id, toJack })],
     }))
+  })
+
+  it('removes a displayed version on a session change even before the rack receives new props', () => {
+    rememberReplaced(old, 'one', current)
+    const apply = vi.fn()
+    const view = render(h(ReviewVersions, {
+      epoch: currentSessionEpoch(), draft, stored: current, isNew: false, dirty: false,
+      groups: new Map(), disabled: false, apply,
+    }))
+    fireEvent.click(view.getByRole('button', { name: '이전 버전' }))
+    expect(view.getByRole('dialog')).toBeTruthy()
+    act(() => { bumpSessionEpoch() })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.queryByRole('button', { name: '이전 버전' })).toBeNull()
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it('requires an explicit choice, and refuses it if the server moves during review', () => {

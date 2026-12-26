@@ -11,7 +11,7 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
-import { useEpochAdvance } from './patchbay-webhook-inventory'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 
 export interface CanvasPoke {
   /** The binding a signal is on its way to, as `installation:binding`. */

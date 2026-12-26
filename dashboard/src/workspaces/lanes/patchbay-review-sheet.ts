@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useDialogWhileMounted } from './patchbay-dialog'
 import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
@@ -28,6 +29,10 @@ export function ReviewVersions(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const { draft, stored, dirty, isNew } = props
   const choices = useMemo(() => versionsFor(draft, stored, dirty, isNew), [draft, stored, dirty, isNew])
+  // A route transition may keep the old rack mounted until the next read.
+  // Drop the open comparison, including the prior TOML, on the credential change.
+  useEpochAdvance(props.epoch, () => setOpened(null))
+  if (!isEpochCurrent(props.epoch)) return null
   const first = choices[0]
   const choose = (version: Version) => setOpened({
     version, current: renderPatchToml(draft), revision: stored?.revision ?? null,

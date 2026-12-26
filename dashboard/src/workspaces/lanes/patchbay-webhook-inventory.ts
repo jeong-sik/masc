@@ -1,7 +1,8 @@
 /** The workspace's webhook declarations as the rack reads them, and the drawer that manages them. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   fetchLaneAddonWebhooks,
@@ -13,22 +14,6 @@ import {
 import { addonKey } from './patchbay-rack-helpers'
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import type { PatchbayWebhooksDrawerTab } from './patchbay-webhooks-drawer'
-
-/** Calls `onAdvance` once for each session change, as it happens and not at the next render. */
-export function useEpochAdvance(epoch: number, onAdvance: () => void): void {
-  const latest = useRef(onAdvance)
-  latest.current = onAdvance
-  const lastEpochRef = useRef(epoch)
-  useEffect(() => {
-    const advance = (nextEpoch: number) => {
-      if (lastEpochRef.current === nextEpoch) return
-      lastEpochRef.current = nextEpoch
-      latest.current()
-    }
-    advance(epoch)
-    return sessionEpoch.subscribe(advance)
-  }, [epoch])
-}
 
 /** What the webhook button counts. */
 interface WebhookCounts {

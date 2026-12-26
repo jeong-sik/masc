@@ -319,7 +319,10 @@ let make_closing_typ () =
   in
   typ, wrap
 
-let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
+let make_outcome_typ () =
+  enum "KeeperTurnOutcome" ~name_of:outcome_name Keeper_turn_log.all_of_outcome
+
+let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post =
   let service_typ =
     Schema.obj "KeeperTurnService"
       ~fields:
@@ -416,9 +419,7 @@ let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
             ~args:Arg.[]
             ~resolve:(fun _ (turn : Turns.turn) -> turn.calls_until)
         ; Schema.field "outcome"
-            ~typ:
-              (Schema.non_null
-                 (enum "KeeperTurnOutcome" ~name_of:outcome_name Keeper_turn_log.all_of_outcome))
+            ~typ:(Schema.non_null outcome_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (turn : Turns.turn) -> turn.outcome)
         ; Schema.field "cause"

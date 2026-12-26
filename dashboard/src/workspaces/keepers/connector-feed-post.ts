@@ -14,7 +14,7 @@ import type {
 import { KeeperBadge } from '../../components/keeper-badge'
 import { html } from '../../lib/html'
 import { connectorTimelinePath } from '../../routes/paths'
-import { outcomeLabels } from './activity-summary'
+import { turnOutcomeLabel } from './turn-outcome'
 import { Clamped } from './connector-clamp'
 import { isoTime, postTime } from './connector-feed-model'
 import { ConnectorProse } from './connector-prose'
@@ -51,24 +51,6 @@ const postFragment = graphql`
 `
 
 type Turn = ConnectorFeedPost_turn$data
-
-/** How the turn ended, for one that did not simply finish. */
-function endingOf(outcome: Turn['outcome']): string | null {
-  switch (outcome) {
-    case 'COMPLETED': return null
-    case 'ERRORED': return outcomeLabels.errored
-    case 'CANCELLED': return outcomeLabels.cancelled
-    case 'SAVE_FAILED': return outcomeLabels.save_failed
-    case 'STALE_SAVE': return outcomeLabels.stale_save
-    case 'CLOSE_MISSING': return outcomeLabels.close_missing
-    case 'PROCESS_EXITED': return outcomeLabels.process_exited
-    case 'ROLLED_OVER': return outcomeLabels.rolled_over
-    default: {
-      const unnamed: '%future added value' = outcome
-      return `알 수 없는 결과 (${unnamed}). 페이지를 새로고침하세요.`
-    }
-  }
-}
 
 function absenceWords(reason: Extract<Turn['closing'], { readonly __typename: 'KeeperTurnClosingAbsent' }>['reason']) {
   switch (reason) {
@@ -109,7 +91,7 @@ export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, c
 }) {
   const { keeperName, turnRef, openedAt, closedAt, callsUntil, outcome, services, closing } = useFragment(postFragment, turn)
   const name = nameOf(keeperName)
-  const ending = endingOf(outcome)
+  const ending = outcome === 'COMPLETED' ? null : turnOutcomeLabel(outcome)
   return html`
     <article className="cf-post">
       <${KeeperBadge} id=${keeperName} name=${name} variant="sigil" portrait=${true} />

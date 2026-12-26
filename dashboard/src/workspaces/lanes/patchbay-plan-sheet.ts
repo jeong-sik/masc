@@ -17,7 +17,7 @@ import { ConnectionChanges } from './patchbay-plan-diff'
 import type { PatchPlanner, PlanRuntime } from './patchbay-plan-wire'
 import { currentPatchEdit } from './patchbay-rack-writes'
 import type { PatchbayTransport } from './patchbay-relay'
-import { useEpochAdvance } from './patchbay-webhook-inventory'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 
 export interface PlanActionProps {
   readonly account: string

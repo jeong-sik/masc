@@ -226,6 +226,10 @@ val delivery_slots :
     for an event. *)
 module Row_map : Map.S with type key = string * string
 
+val delivered_row : t -> Row_map.key option
+(** The Keeper and event of the queue row this line added. A duplicate,
+    refusal or delivery to any other kind of receiver added no Keeper row. *)
+
 type delivered_rows
 (** For each row a [Delivered] line added, the cables that added it (patch
     id, cable id and ends) with the time of each line. One event that several

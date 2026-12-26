@@ -218,6 +218,10 @@ val latch_pending_molt
     row name it. *)
 val unanswered_token : Librarian_slot_outcome.unanswered -> string
 
+(** Whether anyone may read the post. [false] too when the Board has not
+    started or does not hold the post. *)
+val is_public_board_post : Board_types.Post_id.t -> bool
+
 (** The store's boot (§8.6): open, or the reason it stopped. *)
 val boot : place -> at:float -> (Librarian_store.t, Librarian_store.stop) result
 

@@ -222,6 +222,36 @@ let test_same_count_replacement_updates_notice_and_demand_search () =
     (match_texts search)
 ;;
 
+(* What a person corrects on the dashboard is what the model reads next. *)
+let test_a_persons_correction_reaches_the_next_turn () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "corrected-recall" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let wrong = "Releases go out every Friday." in
+  let right = "Releases go out every Thursday." in
+  let wrong_id = seed_current ~config ~meta wrong in
+  let turn now = Masc.Keeper_memory_os_recall.render_if_enabled
+    ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get in
+  Alcotest.(check bool) "a turn before the correction reads the wrong text" true
+    (contains ~needle:wrong (turn 100.));
+  Masc_test_deps.Memory_tool_case.writer ~config meta.name;
+  (match
+     Server_dashboard_http_keeper_memory_cleanup.correct_through_writer
+       ~base_path:config.base_path ~keeper:meta.name ~actor:"operator-1"
+       { plan_id = "correct-1"; memory_id = wrong_id; claim = right }
+   with
+   | Corrected (_ : Masc.Librarian_log.commit) -> ()
+   | Already_corrected | Not_current | Same_text | Claim_rests_on_fact | Not_written _
+   | Unreadable _ -> Alcotest.fail "the correction was not written");
+  let next = turn 200. in
+  Alcotest.(check (list bool)) "the next turn reads the corrected text under its own ID"
+    [ true; true; false; false ]
+    (List.map (fun needle -> contains ~needle next)
+       [ right; "memory_id=" ^ Masc.Keeper_memory_os_types.memory_id_of_claim right
+       ; wrong; wrong_id ])
+;;
+
 let test_search_revalidates_query_sources_only () =
   let module Source = Masc.Keeper_memory_source_current in
   with_temp_dir @@ fun base_path ->
@@ -625,6 +655,8 @@ let suites =
             test_demand_recall_does_not_materialize_or_verify_all_memory
       ; tool_case "same-count replacement updates notice and selective recall" `Quick
             test_same_count_replacement_updates_notice_and_demand_search
+      ; tool_case "a person's correction reaches the next turn" `Quick
+            test_a_persons_correction_reaches_the_next_turn
       ; tool_case "source search validates query candidates only" `Quick
             test_search_revalidates_query_sources_only
       ; tool_case "file claim is conditional on the observed whole-file digest" `Quick

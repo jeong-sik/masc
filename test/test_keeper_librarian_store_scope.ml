@@ -294,6 +294,187 @@ let test_operator_retractions_without_writers () =
     (stopped_text outcome)
 ;;
 
+let moved_port = "the port is 8936"
+let clients = "clients connect to 8935"
+
+let correct ?(keeper = keeper_name) (config : Workspace.config) ~memory_id claim =
+  Cleanup.correct_through_writer ~base_path:config.base_path ~keeper ~actor:"operator-1"
+    { plan_id = "plan-1"; memory_id; claim }
+;;
+
+let correction_text : Cleanup.correction_outcome -> string = function
+  | Corrected (_ : Masc.Librarian_log.commit) -> "corrected"
+  | Already_corrected -> "already corrected"
+  | Not_current -> "not current"
+  | Same_text -> "same text"
+  | Claim_rests_on_fact -> "the claim rests on the fact"
+  | Not_written why ->
+    "not written: " ^ Masc.Keeper_tool_memory_validation.memory_unwritable_to_string why
+  | Unreadable (_ : string) -> "unreadable"
+;;
+
+let memory_dir (config : Workspace.config) =
+  Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+;;
+
+let held_facts config =
+  match
+    Masc.Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir:(memory_dir config)
+      ~keeper_id:keeper_name
+  with
+  | Ok (Some (snapshot : Masc.Keeper_memory_os_current.t)) -> snapshot.facts
+  | Ok None -> []
+  | Error detail -> fail detail
+;;
+
+let held_fact config claim =
+  match
+    List.find_opt
+      (fun (fact : Masc.Keeper_memory_os_types.fact) -> String.equal fact.claim claim)
+      (held_facts config)
+  with
+  | Some fact -> fact
+  | None -> failf "Memory does not hold %S" claim
+;;
+
+let keeper_notes config ~category claim basis =
+  match
+    Writers.write (writers config) keeper_name ~by:Masc.Librarian_effects.Keeper ~trace:"turn-2"
+      (Remember { claim; category; basis })
+  with
+  | Written (_ : Masc.Librarian_log.commit) -> ()
+  | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
+    failf "the fixture's %S was not written" claim
+;;
+
+let concluded_from claim =
+  Masc.Keeper_memory_os_types.Derived
+    [ { rule_id = "it follows"; premise_ids = [ memory_id_of claim ] } ]
+;;
+
+(* The Keeper concludes [clients] from [port]. *)
+let keeper_concludes_clients config =
+  keeper_notes config ~category:Masc.Keeper_memory_os_types.Lesson clients (concluded_from port)
+;;
+
+(* A corrected text no longer supports what was concluded from the old one,
+   so the conclusion leaves in the same commit. The corrected fact is known
+   since the old one was, under the same category. *)
+let test_operator_correction_takes_what_rested_on_the_old_text () =
+  with_workspace @@ fun a ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
+  keeper_remembers a port;
+  keeper_concludes_clients a;
+  let old = held_fact a port in
+  let lines = List.length (commits a) in
+  let commit =
+    match correct a ~memory_id:(memory_id_of port) moved_port with
+    | Corrected commit -> commit
+    | (Already_corrected | Not_current | Same_text | Claim_rests_on_fact | Not_written _ | Unreadable _)
+      as outcome -> fail (correction_text outcome)
+  in
+  check int "one commit" (lines + 1) (List.length (commits a));
+  check (list (pair string string)) "it takes both facts out, each for its own reason"
+    [ port, "superseded by " ^ memory_id_of moved_port
+    ; clients, "lost " ^ memory_id_of port
+    ]
+    (List.map
+       (fun ((fact : Masc.Keeper_memory_os_types.fact), (removal : Masc.Librarian_effects.removal)) ->
+          ( fact.claim
+          , match removal with
+            | Superseded_by id -> "superseded by " ^ id
+            | Support_lost { missing } -> "lost " ^ String.concat "," missing
+            | Dropped _ | Merged_into _ | Revised_into _ | Retracted _ | Molted _ -> "something else" ))
+       commit.effects.removed);
+  (match held_facts a with
+   | [ fact ] ->
+     check string "Memory holds the corrected text alone" moved_port fact.claim;
+     check bool "under the category it had" true (fact.category = old.category);
+     check (float 0.0) "first seen when the old text was" old.first_seen fact.first_seen
+   | [] | _ :: _ :: _ -> fail "Memory holds something else beside the corrected fact")
+;;
+
+(* The person changes the text, not where it was read. A conclusion they
+   correct is their own statement and rests on nothing. One that was drawn from
+   what not everyone may read still says so. *)
+let test_operator_correction_keeps_where_a_fact_was_read () =
+  with_workspace @@ fun a ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
+  let module Types = Masc.Keeper_memory_os_types in
+  (* No Board holds the post, so nothing says that it is public. *)
+  let on_the_board =
+    match Types.board_ref_of_ids ~post_id:"p-release-1" ~comment_id:None with
+    | Ok reference -> Types.Observed (Types.Board reference)
+    | Error (_ : Types.wire_error) -> fail "the fixture names no Board post"
+  in
+  let paged = "the release team is paged at night" in
+  keeper_notes a ~category:Types.Preference owner on_the_board;
+  keeper_notes a ~category:Types.Lesson paged (concluded_from owner);
+  keeper_remembers a port;
+  keeper_concludes_clients a;
+  let basis_after_correction old claim =
+    check string old "corrected" (correction_text (correct a ~memory_id:(memory_id_of old) claim));
+    (held_fact a claim).basis
+  in
+  check bool "the conclusion rests on no other fact" true
+    (basis_after_correction clients "clients connect through the gateway"
+     = Types.Observed Types.Transcript);
+  check string "and the fact it was concluded from stays" port (held_fact a port).claim;
+  check bool "the conclusion from the Board post still rests on it" true
+    (basis_after_correction paged "the release team is paged by phone" = concluded_from owner);
+  check bool "the fact read on the Board still names the post" true
+    (basis_after_correction owner "the owner is the platform team" = on_the_board);
+  check (list string) "and takes along what was concluded from its old text"
+    [ "clients connect through the gateway"; "the owner is the platform team"; port ]
+    (List.sort String.compare
+       (List.map (fun (fact : Types.fact) -> fact.claim) (held_facts a)))
+;;
+
+(* The conclusion rests on the fact the person corrects. Writing its text in
+   the fact's place would take both out of Memory. *)
+let test_operator_correction_to_a_conclusion_is_refused () =
+  with_workspace @@ fun a ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
+  keeper_remembers a port;
+  keeper_concludes_clients a;
+  let lines = List.length (commits a) in
+  check string "is refused" "the claim rests on the fact"
+    (correction_text (correct a ~memory_id:(memory_id_of port) clients));
+  check int "commits nothing" lines (List.length (commits a));
+  check (list string) "and Memory keeps both" [ port; clients ]
+    (List.map (fun (fact : Masc.Keeper_memory_os_types.fact) -> fact.claim) (held_facts a))
+;;
+
+(* None of these reaches a commit, and each says which it was. *)
+let test_operator_correction_that_cannot_be_written () =
+  with_workspace @@ fun a ->
+  let port_id = memory_id_of port in
+  check string "a process that started no writers" "not written: no_writer_in_process"
+    (correction_text (correct a ~memory_id:port_id moved_port));
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
+  keeper_remembers a port;
+  let lines = List.length (commits a) in
+  let snapshot_path keeper_id =
+    Masc.Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:(memory_dir a) ~keeper_id
+  in
+  let write_snapshot keeper_id bytes =
+    Out_channel.with_open_bin (snapshot_path keeper_id) (fun channel ->
+      Out_channel.output_string channel bytes)
+  in
+  write_snapshot "another-keeper"
+    (In_channel.with_open_bin (snapshot_path keeper_name) In_channel.input_all);
+  check string "a Keeper out of the registry" "not written: keeper_not_registered"
+    (correction_text (correct a ~keeper:"another-keeper" ~memory_id:port_id moved_port));
+  write_snapshot keeper_name "not a snapshot";
+  check string "a snapshot that does not read" "unreadable"
+    (correction_text (correct a ~memory_id:port_id moved_port));
+  check int "nothing was committed" lines (List.length (commits a))
+;;
+
 (* The writer holds the commit log and its lock while the Keeper is in the
    registry. The purge ends it first, and does not remove the files of a
    Keeper that is registered. *)
@@ -626,6 +807,14 @@ let () =
             test_operator_retracts_a_personal_fact
         ; test_case "operator retractions in a process without writers" `Quick
             test_operator_retractions_without_writers
+        ; test_case "an operator's correction takes what rested on the old text" `Quick
+            test_operator_correction_takes_what_rested_on_the_old_text
+        ; test_case "an operator's correction keeps where a fact was read" `Quick
+            test_operator_correction_keeps_where_a_fact_was_read
+        ; test_case "an operator's correction to a conclusion of the fact" `Quick
+            test_operator_correction_to_a_conclusion_is_refused
+        ; test_case "an operator's correction that cannot be written" `Quick
+            test_operator_correction_that_cannot_be_written
         ; test_case "purge ends the Memory writer first" `Quick
             test_purge_ends_the_memory_writer_first
         ; test_case "the operator's act route and its requests" `Quick test_act_route_and_requests

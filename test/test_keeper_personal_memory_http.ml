@@ -1323,6 +1323,121 @@ let test_the_terminal_client_reads_a_write_no_writer_got () =
   | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "an unregistered Keeper does not read as not taken"
 ;;
 
+let ordinary_claims ~base_path =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  match Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name with
+  | Ok (Some (snapshot : Keeper_memory_os_current.t)) ->
+    List.map (fun (fact : Types.fact) -> fact.claim) snapshot.facts
+  | Ok None -> []
+  | Error detail -> fail detail
+;;
+
+(* Newest first. *)
+let memory_commits ~base_path : Librarian_log.commit list =
+  let path =
+    Librarian_log_store.path_for_keepers_dir ~keeper_id:keeper_name
+      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+  in
+  require_ok Private_jsonl_scan.error_to_string
+    (Librarian_log_store.fold path ~init:[]
+       ~f:(fun newer (scanned : Librarian_log_store.scanned) ->
+         match scanned.line with
+         | Ok (Committed commit) -> commit :: newer
+         | Ok (Started _) -> newer
+         | Error (_ : Librarian_log_store.undecodable) -> fail "a commit line does not decode"))
+;;
+
+(* A person's correction through the mounted route, up to the commit line and
+   the snapshot the Keeper's next turn reads. *)
+let test_an_operator_corrects_a_memory () =
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker:_ ->
+  let open Yojson.Safe.Util in
+  let post ?(keeper = keeper_name) headers body =
+    request ~router ~headers ~body "POST" ("/api/v1/keepers/" ^ keeper ^ "/memory/corrections")
+  in
+  let operator = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+  let correction memory_id claim =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "plan_id", `String "correct-1"
+         ; "memory_id", `String memory_id
+         ; "claim", `String claim
+         ])
+  in
+  let field name json = json |> member name |> to_string in
+  let old_id = Types.memory_id_of_claim ordinary_claim in
+  let corrected_claim = "the port is 8936\nit moved with the last release" in
+  let corrected_id = Types.memory_id_of_claim corrected_claim in
+  let body = correction old_id corrected_claim in
+  let seeded = List.length (memory_commits ~base_path) in
+  check int "a signed-in person who is not an Admin is refused" 403
+    (fst (post (Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) body));
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"person-corrected-id" ~engine_name:"person-corrected";
+  check int "an Admin is refused on a person's own Keeper" 403
+    (fst (post ~keeper:"person-corrected" operator body));
+  check int "a refused request commits nothing" seeded (List.length (memory_commits ~base_path));
+  let status, raw = post operator body in
+  check int "the operator corrects the memory" 200 status;
+  let answer = json_body raw in
+  check (list string) "the answer names the request, the new memory and the outcome"
+    [ keeper_name; "correct-1"; old_id; corrected_id; "corrected" ]
+    (List.map
+       (fun name -> field name answer)
+       [ "keeper"; "plan_id"; "memory_id"; "corrected_memory_id"; "outcome" ]);
+  check (list string) "and what left Memory" [ old_id ]
+    (answer |> member "removed_memory_ids" |> to_list |> List.map to_string);
+  check (list string) "the new text stands in the old one's place" [ corrected_claim ]
+    (ordinary_claims ~base_path);
+  (match memory_commits ~base_path with
+   | [] -> fail "nothing was committed"
+   | last :: _ as committed ->
+     check int "one commit" (seeded + 1) (List.length committed);
+     (match last.cause with
+      | Direct { by = Operator by; trace; write = Supersede { old; claim; category = _; basis = _ } } ->
+        check (list string) "the log names the person, the request and both memories"
+          [ Masc_test_rbac_fixture.admin_actor fx; "correct-1"; old_id; corrected_claim ]
+          [ by; trace; old; claim ]
+      | Direct { by = Keeper | Operator _; write = Remember _ | Supersede _ | Retract _; _ }
+      | Adopt _ | Read _ | Make_room _ | Skip _ | Molt_and_synthesize _ | Checkpoint _ ->
+        fail "the last commit line is not the operator's correction");
+     check (list (pair string string)) "and keeps the old text beside what took its place"
+       [ ordinary_claim, corrected_id ]
+       (List.map
+          (fun ((fact : Types.fact), (removal : Librarian_effects.removal)) ->
+             ( fact.claim
+             , match removal with
+               | Superseded_by id -> id
+               | Dropped _ | Merged_into _ | Revised_into _ | Retracted _ | Support_lost _
+               | Molted _ -> fail "the old memory left for another reason" ))
+          last.effects.removed));
+  let status, raw = post operator body in
+  check int "the same request again" 200 status;
+  check string "finds the memory corrected" "already_corrected" (field "outcome" (json_body raw));
+  let personal_id =
+    let (_ : int), raw = get ~router ~headers:admin personal_path in
+    json_body raw |> member "facts" |> index 0 |> field "memory_id"
+  in
+  List.iter
+    (fun (label, expected_status, expected_code, body) ->
+       let status, raw = post operator body in
+       check int label expected_status status;
+       check string (label ^ ": code") expected_code (field "code" (json_body raw)))
+    [ ( "a memory that is gone"
+      , 409
+      , "memory_fact_not_current"
+      , correction old_id "the port is 9000" )
+    ; ( "the text the memory has"
+      , 400
+      , "invalid_request"
+      , correction corrected_id corrected_claim )
+    ; "a blank text", 400, "invalid_request", correction corrected_id "  "
+    ; "a personal memory", 400, "invalid_request", correction personal_id "reply in English"
+    ];
+  check int "none of them commits" (seeded + 1) (List.length (memory_commits ~base_path));
+  check (list string) "or changes Memory" [ corrected_claim ] (ordinary_claims ~base_path)
+;;
+
 let test_reply_memory_formation () =
   with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
   let module Events = Keeper_memory_os_events in
@@ -2310,6 +2425,7 @@ let () =
             test_the_terminal_client_reads_and_retracts
         ; test_case "the terminal client reads a write no writer got" `Quick
             test_the_terminal_client_reads_a_write_no_writer_got
+        ; test_case "an operator corrects a memory" `Quick test_an_operator_corrects_a_memory
         ] )
     ]
 ;;

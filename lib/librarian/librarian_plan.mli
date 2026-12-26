@@ -23,6 +23,16 @@
 
 open Keeper_memory_os_types
 
+(** Whether a fact of [facts], or anything it is derived from, is a personal
+    fact or was read from a Board post that is not public. A premise that
+    [facts] does not hold counts as one, because nothing says where it was
+    read. No answer promotes such a fact to World Memory. *)
+val rests_on_private
+  :  is_public_board_post:(Board_types.Post_id.t -> bool)
+  -> facts:fact list
+  -> fact
+  -> bool
+
 type read =
   | Range of
       { memory : (string * string) list

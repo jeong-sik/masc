@@ -178,9 +178,9 @@ function StoredMatches({ rows, bySearch, dive }: {
   </div>`
 }
 
-function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive }: {
+function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive, correct }: {
   rows: Row[]; currentIds: ReadonlySet<string>; order: MemoryReadingOrder; range: number
-  keeper: string; canReadChat: boolean; dive: (id: string) => void
+  keeper: string; canReadChat: boolean; dive: (id: string) => void; correct: (fact: RichOrdinaryMemoryFact) => void
 }) {
   const [position, setPosition] = useState({ range, offset: 0 })
   const [selectedId, select] = useState<string | null>(null)
@@ -203,6 +203,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
   return html`<div>
     ${page.map(row => {
       const open = row === selected
+      const { fact } = row
       const turns = order === 'search' ? row.appearances.filter(a => a.searches > 0) : row.appearances
       const observed = turns.find(a => a.turn.turn_ref === turnRef) ?? turns[0]
       const recent = observed?.turn
@@ -238,6 +239,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
             ${row.fact?.basis.kind === 'observed_board' && html`<a href=${boardMemorySourceHref(row.fact.basis)}>
               ${row.fact.basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`}
             ${row.fact && html`<button type="button" className="btn-ghost" onClick=${() => dive(row.id)}>이 기억의 관계 · Dive</button>`}
+            ${fact && html`<button type="button" className="btn-ghost" onClick=${() => correct(fact)}>고치기</button>`}
           </div>
         `}
       </article>`
@@ -246,9 +248,10 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
   </div>`
 }
 
-export function KeeperMemoryReading({ keeper, facts, journal, captures, query, canReadChat, dive }: {
+export function KeeperMemoryReading({ keeper, facts, journal, captures, query, canReadChat, dive, correct }: {
   keeper: string; facts: KeeperMemoryFactsGraphData | null; journal: KeeperMemoryJournalGraphData | null
   captures: PromptCaptureIndexPage | null; query: string; canReadChat: boolean; dive: (id: string) => void
+  correct: (fact: RichOrdinaryMemoryFact) => void
 }) {
   const [range, setRange] = useState(10)
   const scope = useMemo(() => sceneReads(captures?.keeper ?? keeper), [keeper, captures])
@@ -285,7 +288,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
         ${(!facts?.searchHistory || facts.searchHistory === 'unavailable') && ' · 턴별 검색 기록 미확인'}
       </p>`}
     ${linked.length ? html`<${ReadingList} key=${JSON.stringify([keeper, order, query])}
-      rows=${linked} currentIds=${currentIds} keeper=${keeper} order=${order} range=${range} canReadChat=${canReadChat} dive=${dive} />`
+      rows=${linked} currentIds=${currentIds} keeper=${keeper} order=${order} range=${range} canReadChat=${canReadChat} dive=${dive} correct=${correct} />`
       : html`<p>${order === 'changes' ? '표시할 기억 변화가 없습니다.' : '이 범위에서 연결이 확인된 기억이 없습니다.'}</p>`}
     ${stored.length > 0 && html`
       <h4>${order === 'search' ? '이 범위에서 조회한 턴을 확인할 수 없는 기억' : '이 범위에서 대화를 확인할 수 없는 저장 기록'}</h4>

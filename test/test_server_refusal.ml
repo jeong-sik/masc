@@ -208,6 +208,8 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Hitl C.Journal_corrupt, "journal_corrupt", 503
     ; C.Hitl C.Tool_approval_reviewer_unauthorized, "tool_approval_reviewer_unauthorized", 403
     ; C.Hitl C.Tool_approval_review_pending, "tool_approval_review_pending", 503
+    ; C.Memory_cleanup C.Memory_claim_rests_on_fact, "memory_claim_rests_on_fact", 409
+    ; C.Memory_cleanup C.Memory_fact_not_current, "memory_fact_not_current", 409
     ; C.Memory_cleanup C.Memory_unwritable, "memory_unwritable", 503
     ; C.Memory_cleanup C.Snapshot_conflict, "snapshot_conflict", 409
     ; C.Memory_act C.Turn_log_stopped_on_line, "turn_log_stopped_on_line", 409

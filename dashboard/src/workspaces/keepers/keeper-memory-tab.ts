@@ -8,6 +8,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * - `Query.keeperMemoryOsInternals` (compaction, canonical_turns, memory_digest, librarian_molt)
  * - `POST /keepers/:k/memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * - `POST /keepers/:k/memory/retractions` cleanup CRUD with TargetLockedAction safety
+ * - `POST /keepers/:k/memory/corrections` one fact's text, by a form (keeper-memory-correction.ts)
  * - `Query.keeperPersonalMemory` per-account facts, read when opened (keeper-personal-memory.ts)
  */
 
@@ -42,6 +43,7 @@ import {
 import { MemoryGraphView, type MemoryGraphFocusRequest } from '../knowledge/memory-graph-view'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperMemoryReading } from './keeper-memory-reading'
+import { KeeperMemoryCorrection } from './keeper-memory-correction'
 import { fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
 import {
   FactClaim,
@@ -208,6 +210,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const [retractId, setRetractId] = useState('')
   const [retractReason, setRetractReason] = useState('')
   const [retractFeedback, setRetractFeedback] = useState<MemoryActionState | null>(null)
+  const [correcting, setCorrecting] = useState<RichOrdinaryMemoryFact | null>(null)
 
   const actRequest = useRef<AbortController | null>(null)
   const mounted = useRef(false)
@@ -363,6 +366,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       setRetractId('')
       setRetractReason('')
       setRetractFeedback(null)
+      setToolsOpen(true)
     }
   }, [recovery])
 
@@ -428,6 +432,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         >
           철회 선택
         </button>
+        <button type="button" className="btn-ghost btn-compact" onClick=${() => setCorrecting(r)}>고치기</button>
         ${ordinaryMemoryIdPattern.test(r.memory_id) && r.claim.trim() && html`
           <button type="button" className="btn-ghost btn-compact" disabled=${!factsRead.received}
             onClick=${() => { postcardSelection.value = r.memory_id }}>엽서</button>
@@ -544,6 +549,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const revision = factsRead.received && facts?.ordinary.state === 'present'
     ? facts.ordinary.revision
     : '미관측'
+  const recoveryNotice = recovery && html`
+    <div role="alert">${recoveryMessage(recovery)}</div>
+    <button type="button" className="btn-ghost" disabled=${factsRead.loading} onClick=${() => void verifyRecovery()}>
+      저널 확인 후 일반 기억 다시 읽기
+    </button>
+  `
 
   return html`
     <div ref=${memRootRef} className="kp-scroll-pane" data-keeper-tab="memory">
@@ -582,13 +593,15 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       </a>
 
       <div hidden=${diveOpen}>
-        ${!diveOpen && html`<${KeeperReadNotice} label="기억별 턴 캡처" read=${capturesRead} />
+        ${!diveOpen && html`${recoveryNotice}
+          <${KeeperReadNotice} label="기억별 턴 캡처" read=${capturesRead} />
           <${KeeperReadNotice} label="메모리 사실" read=${factsRead} />
           <${KeeperReadNotice} label="기억 변화 저널" read=${journalRead} />
           ${facts?.ordinary.state === 'read_error' && html`<p className="ap-error" role="alert">${facts.ordinary.read_error}</p>`}`}
         <${KeeperMemoryReading} keeper=${keeperName} query=${readingSearch}
           facts=${facts} journal=${journal} captures=${capturesRead.data}
           canReadChat=${!diveOpen && canAccessKeeperChat(props.ownership, authSession.value)}
+          correct=${setCorrecting}
           dive=${(id: string) => {
             returnToReading.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
             setSearch('')
@@ -946,12 +959,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               <div className="kp-card-head">
                 <h3>Fact Retraction Cleanup</h3>
               </div>
-              ${recovery && html`
-                <div role="alert">${recoveryMessage(recovery)}</div>
-                <button type="button" className="btn-ghost" disabled=${factsRead.loading} onClick=${() => void verifyRecovery()}>
-                  저널 확인 후 일반 기억 다시 읽기
-                </button>
-              `}
+              ${recoveryNotice}
               <${TargetLockedAction}
                 target=${{
                   workspaceId: activeWorkspaceId.value,
@@ -1099,6 +1107,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         </div>
       </details>
       `}
+      ${correcting && html`<${KeeperMemoryCorrection} key=${correcting.memory_id} keeper=${keeperName}
+        fact=${correcting} facts=${facts?.ordinary.state === 'present' ? facts.ordinary.facts : []}
+        onChanged=${() => { if (mounted.current) void loadAll() }} onClose=${() => setCorrecting(null)} />`}
     </div>
   `
 }

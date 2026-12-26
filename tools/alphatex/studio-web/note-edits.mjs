@@ -20,9 +20,16 @@ export function someMeet(notes, others) {
   })
 }
 
-function keyIn({ parts }, track) {
-  const lane = parts.includes(track) ? partLane(track) : undefined
-  return note => (lane ?? sourceLane(note)) + ' ' + note.pitch
+export const portAt = (track, tick) => track.ports?.findLast(p => p.tick <= tick)?.port ?? 0
+
+function laneIn({ parts }, track) {
+  if (!parts.includes(track)) return sourceLane
+  const lane = partLane(track)
+  return () => lane
+}
+function keyIn(song, track) {
+  const laneOf = laneIn(song, track)
+  return note => laneOf(note) + ' ' + note.pitch
 }
 function byKey(song, notesOf = track => track.notes) {
   const keys = new Map()
@@ -102,17 +109,35 @@ export function* clashes(song, track, changes) {
 }
 export const editOverlaps = (song, track, changes) => clashes(song, track, changes).next().value
 
-// Whether a step has room for a note. A cursor on a sounding note can pass over
-// it; a later attack inside the step must stay whole.
+// The fretboard needs all occupied keys in one pass. Step entry needs the
+// same ordering rule on just one pitch, including other tracks on its lane.
+function* stepConflicts(song, track, step) {
+  const lane = laneIn(song, track)(step), end = endOf(step)
+  for (const other of [...song.tracks, ...song.parts]) {
+    const laneOf = laneIn(song, other)
+    for (const note of other.notes) {
+      if (step.pitch !== undefined && note.pitch !== step.pitch) continue
+      // An inserted attack follows a zero-length event on its own track.
+      const busy = note.duration > 0
+        ? (note.tick <= step.tick ? endOf(note) > step.tick : note.tick < end)
+        : (other === track ? step.tick < note.tick : step.tick <= note.tick) && note.tick <= end
+      if (busy && laneOf(note) === lane) yield note
+    }
+  }
+}
+export function busyPitches(song, track, tick, duration) {
+  const step = { tick, duration, channel: track.channel, port: portAt(track, tick) }
+  const pitches = new Set()
+  for (const note of stepConflicts(song, track, step)) pitches.add(note.pitch)
+  return pitches
+}
+// A cursor can pass over a sounding note. A later attack must stay whole.
 export function stepOccupancy(song, track, note) {
-  const own = new Set(track.notes)
   let occupiedUntil = note.tick
   let laterAttack = false
-  for (const other of onKey(song, track, note)) {
-    // A new note comes after what its own track has at that tick.
-    if (other.duration <= 0) laterAttack ||= (own.has(other) ? note.tick < other.tick : note.tick <= other.tick) && other.tick <= endOf(note)
-    else if (other.tick <= note.tick && note.tick < endOf(other)) occupiedUntil = Math.max(occupiedUntil, endOf(other))
-    else if (note.tick < other.tick && other.tick < endOf(note)) laterAttack = true
+  for (const other of stepConflicts(song, track, note)) {
+    if (other.duration > 0 && other.tick <= note.tick) occupiedUntil = Math.max(occupiedUntil, endOf(other))
+    else laterAttack = true
   }
   if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
   return { kind: laterAttack ? 'overlap' : 'free' }

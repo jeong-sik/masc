@@ -1,3 +1,5 @@
+import { busyPitches } from './note-edits.mjs'
+
 // The package, the Studio command and the standalone Dashboard all read the
 // same choices. Spell by scale degree so that, for instance, F major has Bb.
 const alphabet = ['C', 'D', 'E', 'F', 'G', 'A', 'B']
@@ -210,7 +212,8 @@ export function composition(state, style = 'jazz') {
   const held = track.notes.filter(note => overlaps(firstStep, note))
   const strings = new Set()
   for (const n of held) if (state.fingers?.has(n.id)) strings.add(state.fingers.get(n.id).string)
-  const occupied = { pitches: new Set(held.map(n => n.pitch)), strings, hand: state.fingers?.get((lead ?? last)?.id) }
+  const pitches = busyPitches(state.draft, track, destination, state.step)
+  const occupied = { pitches, strings, hand: state.fingers?.get((lead ?? last)?.id) }
   const ideas = target && track.channel !== drumChannel ? suggestions(target, current, instrument, anchor, genre, occupied) : []
   return { current, next, target, at, destination, ideas, borrowed }
 }

@@ -6,7 +6,7 @@ import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
-import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
+import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
@@ -276,7 +276,6 @@ export function mountStudio(host, bridge) {
   const dirty = () => draft !== baseline
   // A part keeps its sound in its own fields, a track of the source what was changed about it.
   const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
-  const portAt = (t, tick) => t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
   let fileSettings
   // The sound of a track at a tick of the song. The settings of the file are read once.
   function soundAt(t, { channel = t.channel, port }, tick) {
@@ -714,7 +713,7 @@ export function mountStudio(host, bridge) {
   })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
-    notation.draw({ song: timing, track: track(), tracks: all(), view, range, loop, dirty: dirty(), horizon: horizon(),
+    notation.draw({ song: timing, draft, track: track(), tracks: all(), view, range, loop, dirty: dirty(), horizon: horizon(),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 })

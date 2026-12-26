@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { accidentalsFor, checkedHarmony, composition, fretsOf, hearingAt } from '../studio-web/harmony.mjs'
 import { comparePassage } from '../studio-web/song-comparison.mjs'
 import { fingersFor } from '../studio-web/score-layout.mjs'
+import { stepOccupancy } from '../studio-web/note-edits.mjs'
 
 const note = (pitch, tick, duration = 240) => ({ id: pitch + ':' + tick, pitch, tick, duration })
 const part = (name, notes, channel = 0) => ({ id: name, name, notes, channel })
@@ -12,7 +13,7 @@ const nextBar = { bar: 2, startTick: 1920, endTick: 3840 }
 const guitar = { tuning: [64, 59, 55, 50, 45, 40], capo: 0, frets: 24 }
 const selection = (track, ...others) => {
   const tracks = [track, ...others]
-  return { song: song('a', 480, ...tracks), track, tracks, range, nextBar, tick: 0, step: 240,
+  return { song: song('a', 480, ...tracks), draft: { tracks: [], parts: tracks }, track, tracks, range, nextBar, tick: 0, step: 240,
     entry: null, picked: new Set(), sections: [], instrument: guitar }
 }
 
@@ -111,6 +112,25 @@ test('next-bar suggestions skip keys that would overlap the step and do not assu
   const different = selection(part('lead', [note(60, 0), note(64, 480), note(67, 960), note(66, 1920)]))
   assert.equal(composition(different).borrowed, false)
   assert.deepEqual(composition(different).ideas, [])
+})
+
+test('a suggestion can be entered on its real port and channel when a second track holds the nearest pitch', () => {
+  const source = (id, channel, port, tick) => ({
+    id, channel, ports: [{ tick: 0, port }], notes: [{ ...note(64, tick), channel, port }],
+  })
+  const lead = source('lead', 2, 4, 1440)
+  for (const [channel, port, free] of [[2, 4, false], [3, 4, true], [2, 0, true]]) {
+    const state = selection(lead, source('other', channel, port, 1920))
+    state.draft = { tracks: state.tracks, parts: [] }
+    state.sections = [{ ...nextBar, tonic: 'C', scale: 'major', chord: 'C' }]
+    const { ideas, destination } = composition(state)
+    assert.ok(ideas.length)
+    assert.equal(ideas[0].pitch === 64, free)
+    for (const { pitch } of ideas) {
+      const entry = { pitch, tick: destination, duration: state.step, channel: lead.channel, port: 4 }
+      assert.equal(stepOccupancy(state.draft, lead, entry).kind, 'free')
+    }
+  }
 })
 
 test('a next note avoids a string still ringing or reserved by another strike during its duration', () => {

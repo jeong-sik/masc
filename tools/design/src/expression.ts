@@ -125,6 +125,8 @@ class Reader {
       if (token.kind !== 'text' && token.kind !== 'word') return refuse('write a font family in quotes, or a generic one such as serif, sans-serif or monospace')
       families.push(token.text)
     }
+    // These would end the name, or the whole style, where it is written into the page.
+    if (families.some(family => /[\\<\u0000-\u001f\u007f]/.test(family))) return refuse('the name of a font family has no backslash, no "<" and no control character in it')
     return { kind: 'value', value: { kind: 'face', families } }
   }
 

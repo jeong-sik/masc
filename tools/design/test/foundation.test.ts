@@ -90,6 +90,10 @@ test('a foundation begins with its name, and only a comment can stand before it'
   assert.ok(!readFoundation('space\n  gap = 8px\nfoundation a').ok)
 })
 
+test('the name of a font cannot end the style that it is written into', () => {
+  for (const name of ['Dongle\\', '</style><h1>']) assert.ok(!readFoundation(`foundation a\ntype\n  text.face = "${name}", serif`).ok, name)
+})
+
 test('two names that would be one custom property are not both taken', () => {
   const read = readFoundation('foundation a\ncolour\n  ink.soft = #333333\n  ink-soft = #cccccc\n  ink.soft = #999999')
   assert.ok(!read.ok)

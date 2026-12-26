@@ -245,7 +245,8 @@ test('what an author means holds for a part of a line too, and beside what a box
     // At the place of a part it holds for all that the part draws there, and nowhere else.
     const PALE_INK = '<p style="color:#d8d0c4">Bread</p><p style="color:#d8d0c4"><slot></slot></p>', lines = '<pale-lines data-meant="contrast: pale ink">at ten</pale-lines><pale-lines>at noon</pale-lines><pale-lines data-meant="pale ink">at six</pale-lines>'
     const placed = await see(browser, lines, [{ name: 'pale-lines', html: PALE_INK }]), pale = placed.measured.filter(m => m.check === 'contrast' && m.at)
-    assert.deepEqual([...new Set(pale.map(m => `${m.at} ${m.meant}`))], ['e1 pale ink', 'e2 undefined', 'e3 undefined'])
+    // The four lines of the other two places have the same colours, so they are told together.
+    assert.deepEqual(pale.map(m => [m.at, m.meant, m.say.match(/and (\d) more/)?.[1]]), [['e1', 'pale ink', '1'], ['e2', undefined, '3']])
     assert.deepEqual(placed.unread.filter(u => u.why === 'meant').map(u => u.at), ['e3'])
   } finally { await browser.close() }
 })

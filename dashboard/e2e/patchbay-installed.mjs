@@ -1,4 +1,5 @@
-// Original A12 installed-product browser journey, with no mocked API responses.
+// Measurement branch. The second Board post and the failed comment file are
+// fixtures. All stored comments and the duplicate refusal come from the installed server.
 import { chromium } from 'playwright'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -236,6 +237,393 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+  }
+  // Measurement branch only. Leave the preset journey untouched, and use
+  // isolated pages of the installed Board in the same owned Chromium process.
+  if (phase === 'preset' && output.endsWith('/run-1')) {
+    stage = 'board-composer'
+    const { tsImport } = await import('tsx/esm/api')
+    const { parseGraphqlRequest } = await tsImport('../src/test-support/graphql-request.ts', import.meta.url)
+    const { ROUTE } = await tsImport('../src/routes/paths.ts', import.meta.url)
+    const storageState = await context.storageState()
+    const observations = []
+    const parse = request => parseGraphqlRequest(request.url(), { body: request.postData() })
+    const creation = request => parse(request)?.op === 'BoardPostComposerCreateMutation'
+    const commenting = request => parse(request)?.op === 'BoardCommentWriteMutation'
+    for (const [width, height] of [[320, 784], [390, 844], [1280, 900]]) {
+      const c = await browser.newContext({ storageState, viewport: { width, height }, serviceWorkers: 'block' })
+      const p = await c.newPage()
+      p.setDefaultTimeout(12000)
+      const row = { width, height, reads: 0, writes: [], uploads: [], pickers: 0, passed: false }
+      observations.push(row)
+      p.on('filechooser', () => { row.pickers++ })
+      p.on('response', response => {
+        if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/attachments') {
+          row.uploads.push(response.status())
+        }
+      })
+      const step = name => { check = 'board-' + width + '-' + name; row.step = name }
+      const savedTitle = '공유 기록 ' + width
+      const first = '공개할 첫 번째 글 ' + width
+      const next = '다음 글을 계속 작성합니다 ' + width
+      const refusal = '보류된 게시 요청'
+      let gate, pendingComment
+      let rejectFile = false
+      const comments = { requests: 0, outcomes: [] }
+      row.comments = comments
+      await c.route('**/*', async route => {
+        const req = route.request()
+        if (new URL(req.url()).origin !== origin) return route.abort('blockedbyclient')
+        if (rejectFile && req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/attachments') {
+          return route.fulfill({ status: 507, json: { ok: false, error: '공간이 부족합니다' } })
+        }
+        const op = parse(req)
+        if (op?.op === 'BoardListQuery') row.reads++
+        if (commenting(req)) {
+          comments.requests++
+          if (!pendingComment) return route.abort('blockedbyclient')
+          await pendingComment.wait
+          return route.continue()
+        }
+        if (!creation(req)) return route.continue()
+        const current = gate
+        row.writes.push({ title: op.vars.input.title, body: op.vars.input.body, mode: current?.mode })
+        if (!current) return route.abort('blockedbyclient')
+        await current.wait
+        // Never proxy authenticated writes through the Node request client.
+        // Chromium sends the real mutation with its own session cookie.
+        if (current.mode === 'real') return route.continue()
+        return route.fulfill({ status: 200, json: { data: {
+          createBoardPost: { __typename: 'BoardWriteFailed', detail: refusal },
+        } } })
+      })
+      try {
+        step('navigate')
+        const address = new URL('/dashboard/', origin)
+        address.hash = ROUTE.knowledgeBoard
+        await p.goto(address.href, { waitUntil: 'domcontentloaded' })
+        const create = p.getByRole('button', { name: /새 글/ })
+        const form = p.locator('form').filter({ has: p.getByPlaceholder('제목', { exact: true }) })
+        const title = form.getByPlaceholder('제목', { exact: true })
+        const body = form.getByPlaceholder(/Markdown/)
+        const send = form.getByRole('button', { name: '게시', exact: true })
+        const cancel = form.getByRole('button', { name: '취소', exact: true })
+        const picker = form.getByRole('button', { name: /이미지 · 파일 첨부/ })
+        const native = form.getByTestId('attachment-file-input')
+        const hold = async mode => {
+          let release
+          const wait = new Promise(resolve => { release = resolve })
+          gate = { mode, release, wait }
+          const [request] = await Promise.all([p.waitForRequest(creation), send.click()])
+          return parse(request).vars.input
+        }
+        const deliver = async () => {
+          const pending = p.waitForResponse(res => creation(res.request()))
+          gate.release()
+          const response = await pending
+          row.status = response.status()
+          const data = await response.json()
+          row.outcome = data?.data?.createBoardPost?.__typename
+          return data?.data?.createBoardPost
+        }
+        const geometry = () => form.evaluate(el => {
+          const rect = node => {
+            const { x, y, width, height } = node.getBoundingClientRect()
+            return { x, y, width, height, overflow: node.scrollWidth - node.clientWidth }
+          }
+          return { root: rect(document.documentElement), form: rect(el),
+            title: rect(el.querySelector('input')), body: rect(el.querySelector('textarea')),
+            native: rect(el.querySelector('input[type=file]')),
+            picker: rect(el.querySelector('.att-composer-bar button')),
+            send: rect(el.querySelector('[type=submit]')), cancel: rect(el.querySelector('.kn-actions [type=button]')) }
+        })
+        step('open')
+        await create.click()
+        await title.fill(savedTitle)
+        await body.fill(first)
+        await p.evaluate(() => document.fonts.ready)
+        step('picker-hidden')
+        row.empty = await geometry()
+        assert.equal(await native.count(), 1)
+        assert.equal(await native.isVisible(), false)
+        assert.equal(await picker.isVisible(), true)
+        await p.screenshot({ path: output + '/board-' + width + '-empty.png' })
+        step('picker-open')
+        const [chooser] = await Promise.all([p.waitForEvent('filechooser'), picker.click()])
+        assert.equal(chooser.isMultiple(), true)
+        assert.equal(await chooser.element().evaluate(el => !el.getClientRects().length), true)
+        step('upload')
+        const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=', 'base64')
+        await chooser.setFiles({ name: 'board-probe.png', mimeType: 'image/png', buffer: bytes })
+        const chip = form.getByTestId('attachment-chip')
+        await chip.waitFor()
+        step('upload-confirm')
+        await form.locator('[data-testid=attachment-chip][data-status=ready]').waitFor()
+        assert.equal(row.pickers, 1)
+        assert.equal(row.uploads.length, 1)
+        row.uploadReady = true
+        step('held-post')
+        const submitted = await hold('real')
+        assert.equal(submitted.body, first)
+        assert.equal(submitted.title, savedTitle)
+        assert.equal(submitted.attachmentIds.length, 1)
+        assert.equal(await send.isDisabled(), true)
+        await body.fill(next)
+        row.before = await geometry()
+        step('server-result')
+        const answer = await deliver()
+        row.accepted = answer?.__typename
+        assert.equal(row.accepted, 'BoardPostCreated')
+        step('first-visible')
+        const posted = p.locator('button.kn-board-row').filter({ has: p.getByText(savedTitle, { exact: true }) })
+        await posted.waitFor({ state: 'attached' })
+        step('kept-draft')
+        assert.equal(await title.inputValue(), savedTitle)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        assert.equal(await chip.count(), 1)
+        row.keptDraft = true
+        row.after = await geometry()
+        await p.screenshot({ path: output + '/board-' + width + '-success.png' })
+        step('readback')
+        const readBack = async () => p.evaluate(async ({ token, title }) => {
+          const result = await fetch('/graphql', { method: 'POST', credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', 'x-masc-csrf-token': token },
+            body: JSON.stringify({ query: `query ProbePostedDraft($title: String!) {
+              boardPosts(first: 10, sortBy: RECENT, query: $title) {
+                edges { node { id title body attachments { __typename ... on Attachment { attachmentId } } } }
+              }
+            }`, variables: { title } }) })
+          const graph = await result.json()
+          return graph.data?.boardPosts?.edges.map(edge => edge.node).filter(post => post.title === title)
+        }, { token: csrfToken, title: savedTitle })
+        const saved = await readBack()
+        assert.deepEqual(saved, [{ id: answer.post.id, title: savedTitle, body: first,
+          attachments: [{ __typename: 'Attachment', attachmentId: submitted.attachmentIds[0] }] }])
+        row.verifiedSavedBody = true
+        step('remove-attachment')
+        await chip.getByRole('button', { name: 'board-probe.png 첨부 제거', exact: true }).click()
+        await chip.waitFor({ state: 'detached' })
+        row.removed = await geometry()
+        row.stayed = await send.isVisible()
+        assert.equal(row.stayed, true)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        await p.screenshot({ path: output + '/board-' + width + '-removed.png' })
+        step('held-refusal')
+        const second = await hold('fixture-refusal')
+        assert.equal(second.body, next)
+        assert.deepEqual(second.attachmentIds, [])
+        await cancel.click()
+        await create.click()
+        assert.equal(await body.inputValue(), next)
+        step('reopened')
+        const failed = await deliver()
+        assert.equal(failed?.__typename, 'BoardWriteFailed')
+        await p.getByText('「' + savedTitle + '」 게시글 작성 실패: ' + refusal, { exact: true }).waitFor()
+        assert.equal(await form.getByRole('alert').count(), 0)
+        assert.equal(await title.inputValue(), savedTitle)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        row.refusalOutsideDraft = true
+        row.reopened = await geometry()
+        await p.screenshot({ path: output + '/board-' + width + '-reopened.png' })
+        step('confirm')
+        assert.deepEqual(await readBack(), saved)
+        assert.equal(row.writes.length, 2)
+        for (const state of [row.empty, row.before, row.after, row.reopened]) {
+          assert.equal(state.root.overflow, 0)
+          assert.equal(state.form.overflow, 0)
+          assert.equal(state.native.width, 0)
+          assert.equal(state.native.height, 0)
+          for (const field of [state.title, state.body, state.picker, state.send, state.cancel]) {
+            assert.ok(field.width > 0 && field.height > 0 && field.x >= 0 && field.x + field.width <= width + 0.5)
+          }
+        }
+        step('comment-picker')
+        await cancel.click()
+        await posted.click()
+        const opened = p.getByRole('heading', { level: 2, name: savedTitle, exact: true })
+        await opened.waitFor()
+        row.clicked = true
+        const commentPicker = p.getByRole('button', { name: /댓글 파일 첨부/ })
+        await commentPicker.waitFor()
+        const commentZone = p.getByTestId('attachment-composer').filter({ has: commentPicker })
+        row.comment = await commentZone.evaluate(el => {
+          const input = el.querySelector('input[type=file]')
+          const button = el.querySelector('.att-composer-bar button').getBoundingClientRect()
+          return { nativeRects: input.getClientRects().length, width: button.width, height: button.height,
+            overflow: el.scrollWidth - el.clientWidth }
+        })
+        assert.equal(row.comment.nativeRects, 0)
+        assert.equal(row.comment.overflow, 0)
+        const [commentChooser] = await Promise.all([p.waitForEvent('filechooser'), commentPicker.click()])
+        await commentChooser.setFiles([])
+        assert.equal(row.pickers, 2)
+        assert.equal(row.uploads.length, 1)
+        await p.screenshot({ path: output + '/board-' + width + '-comment.png' })
+        const replyForm = p.locator('form').filter({ has: commentPicker })
+        const text = replyForm.getByRole('textbox')
+        const submit = replyForm.getByRole('button', { name: '댓글 등록', exact: true })
+        const beginComment = async () => {
+          let release
+          const wait = new Promise(resolve => { release = resolve })
+          pendingComment = { release, wait }
+          const [request] = await Promise.all([p.waitForRequest(commenting), submit.click()])
+          const input = parse(request).vars.input
+          assert.equal(input.postId, answer.post.id)
+          assert.deepEqual(input.attachmentIds, [])
+          assert.equal(await submit.isDisabled(), true)
+          return input
+        }
+        const finishComment = async () => {
+          const received = p.waitForResponse(res => commenting(res.request()))
+          pendingComment.release()
+          const response = await received
+          pendingComment = null
+          assert.equal(response.status(), 200)
+          const result = (await response.json()).data?.addBoardComment
+          comments.outcomes.push(result?.__typename)
+          return result
+        }
+        const readComments = async () => p.evaluate(async ({ token, title }) => {
+          const response = await fetch('/graphql', { method: 'POST', credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', 'x-masc-csrf-token': token },
+            body: JSON.stringify({ query: `query ProbeComments($title: String!) {
+              boardPosts(first: 10, sortBy: RECENT, query: $title) {
+                edges { node { id title comments(first: 10) {
+                  edges { node { id commentId content parent { id } } }
+                } } }
+              }
+            }`, variables: { title } }) })
+          const graph = await response.json()
+          const post = graph.data?.boardPosts?.edges.map(e => e.node).find(node => node.title === title)
+          return post?.comments.edges.map(e => e.node)
+        }, { token: csrfToken, title: savedTitle })
+        const measureComment = () => replyForm.evaluate(form => {
+          const box = el => {
+            const { x, width, height } = el.getBoundingClientRect()
+            return { x, width, height, overflow: el.scrollWidth - el.clientWidth }
+          }
+          return { root: box(document.documentElement), form: box(form),
+            field: box(form.querySelector('textarea')), send: box(form.querySelector('[type=submit]')),
+            alerts: form.querySelectorAll('[role=alert]').length }
+        })
+        step('comment-file-refused')
+        const seedText = '첫 댓글 ' + width
+        await text.fill(seedText)
+        rejectFile = true
+        await commentZone.getByTestId('attachment-file-input').setInputFiles({
+          name: 'comment-file.png', mimeType: 'image/png', buffer: bytes,
+        })
+        await replyForm.getByRole('button', { name: 'comment-file.png 재시도', exact: true }).waitFor()
+        rejectFile = false
+        await text.press('Control+Enter')
+        await replyForm.evaluate(form => form.requestSubmit())
+        assert.equal(await submit.isDisabled(), true)
+        comments.failed = await measureComment()
+        assert.equal(comments.failed.alerts, 1)
+        await p.screenshot({ path: output + '/board-' + width + '-comment-file-error.png' })
+        await replyForm.getByRole('button', { name: 'comment-file.png 첨부 제거', exact: true }).click()
+        assert.equal(comments.requests, 0)
+        assert.equal(await submit.isEnabled(), true)
+        assert.equal(await text.inputValue(), seedText)
+        comments.removed = await measureComment()
+        assert.equal(comments.removed.alerts, 0)
+        step('comment-parent')
+        assert.equal((await beginComment()).parentId, null)
+        const seed = await finishComment()
+        assert.equal(seed.__typename, 'BoardCommentAdded')
+        const reply = p.getByRole('button', { name: '답글', exact: true })
+        await reply.waitFor()
+        await replyForm.locator('textarea:placeholder-shown').waitFor()
+        const [parent] = await readComments()
+        assert.equal(parent.commentId, seed.comment.commentId)
+        assert.equal(parent.content, seedText)
+        step('comment-change-parent')
+        const same = '같은 답변 ' + width
+        await text.fill(same)
+        const submittedComment = await beginComment()
+        assert.equal(submittedComment.parentId, null)
+        await reply.click()
+        await replyForm.getByText(parent.commentId, { exact: true }).waitFor()
+        const rootComment = await finishComment()
+        assert.equal(rootComment.__typename, 'BoardCommentAdded')
+        const available = submit.and(p.locator(':enabled'))
+        await available.waitFor()
+        assert.equal(await text.inputValue(), same)
+        assert.equal(await replyForm.getByText(parent.commentId, { exact: true }).isVisible(), true)
+        comments.keptTarget = true
+        await text.scrollIntoViewIfNeeded()
+        comments.retargeted = await measureComment()
+        await p.screenshot({ path: output + '/board-' + width + '-comment-target.png' })
+        step('comment-undo')
+        const child = await beginComment()
+        assert.equal(child.parentId, parent.id)
+        assert.equal(child.content, submittedComment.content)
+        await text.fill('편집 중인 다음 댓글')
+        await text.fill(same)
+        const replySaved = await finishComment()
+        assert.equal(replySaved.__typename, 'BoardCommentAdded')
+        await available.waitFor()
+        assert.equal(await text.inputValue(), same)
+        comments.keptUndo = true
+        step('comment-refused')
+        assert.equal((await beginComment()).parentId, parent.id)
+        const fresh = '다음 답변 ' + width
+        await text.fill(fresh)
+        const duplicate = await finishComment()
+        assert.equal(duplicate.__typename, 'BoardWriteFailed')
+        await p.getByText('댓글 작성 실패: ' + duplicate.detail, { exact: true }).waitFor()
+        await available.waitFor()
+        assert.equal(await text.inputValue(), fresh)
+        comments.refused = await measureComment()
+        assert.equal(comments.refused.alerts, 0)
+        await p.screenshot({ path: output + '/board-' + width + '-comment-refused.png' })
+        step('comment-readback')
+        const persisted = await readComments()
+        assert.equal(persisted.length, 3)
+        assert.equal(comments.requests, 4)
+        for (const [result, parentId] of [[rootComment, null], [replySaved, parent.id]]) {
+          const written = persisted.find(one => one.commentId === result.comment.commentId)
+          assert.equal(written.content, same)
+          assert.equal(written.parent?.id ?? null, parentId)
+        }
+        comments.verifiedParentAndBody = true
+        for (const state of [comments.failed, comments.removed, comments.retargeted, comments.refused]) {
+          assert.equal(state.root.overflow, 0)
+          assert.equal(state.form.overflow, 0)
+          for (const box of [state.field, state.send]) {
+            assert.ok(box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= width + 0.5)
+          }
+        }
+        row.keys = []
+        for (const key of ['Enter', 'Space']) {
+          step('return-for-' + key)
+          await commentPicker.press('Escape')
+          await posted.and(p.locator(':focus')).waitFor()
+          step('open-with-' + key)
+          await p.keyboard.press(key)
+          await opened.waitFor()
+          await p.getByRole('region', { name: '게시글 상세', exact: true }).and(p.locator(':focus')).waitFor()
+          row.keys.push(key)
+        }
+        row.passed = true
+      } catch (error) {
+        row.error = error.name
+        row.requestedTitleOccurrences = await p.getByText(savedTitle, { exact: true }).count()
+        row.fileStates = await p.getByTestId('attachment-chip').evaluateAll(nodes => nodes.map(el => el.dataset.status))
+        console.error('Board proof stopped', width, row.step, row.error)
+        await p.screenshot({ path: output + '/board-' + width + '-failure.png' }).catch(() => {})
+      } finally {
+        pendingComment?.release()
+        gate?.release()
+        writeFileSync(output + '/board-drafts.json', JSON.stringify({ sourceSha, observations }, null, 2))
+        await c.close()
+      }
+    }
+    check = 'board-composer-all-widths'
+    assert.ok(observations.every(row => row.passed))
   }
   receipt.passed = true
 } catch (error) {

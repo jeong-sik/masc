@@ -283,8 +283,10 @@ let load_prepared_source config =
   | Error reason ->
       (match reason, mirror_status_of_read (read_file (goals_recovery_path config)) with
        | Missing_after_init, Mirror_absent -> `Uninitialized
-       | ( (Missing_after_init | Unreadable _ | Nonregular _ | Not_json _ | Schema_rejected _)
-         , mirror ) -> `Unavailable (make_unavailable config ~reason ~mirror))
+       | ( Missing_after_init
+         , ((Mirror_unreadable _ | Mirror_nonregular _ | Mirror_decodes _ | Mirror_rejected _) as mirror) )
+       | (Unreadable _ | Nonregular _ | Not_json _ | Schema_rejected _), mirror ->
+         `Unavailable (make_unavailable config ~reason ~mirror))
 
 (* Only opens and reads: no directory creation, rename, write, delete or log
    line. A primary that decodes is [Available] without the mirror being

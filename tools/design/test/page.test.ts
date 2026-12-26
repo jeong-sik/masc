@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
@@ -47,6 +48,15 @@ test('a page that is too long for twice its size is shown as large as a picture 
 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
 const LOAF = '#b5532a'
+
+test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), loaf = { name: 'loaf.jpg', type: 'image/jpeg', data: Buffer.alloc(8_000_000, 1) }
+  t.after(() => eyes.close())
+  const page = await draw(eyes, compose({ html: '<img src="asset:loaf.jpg" alt="빵" width="40" height="40">', lang: 'ko', css: '', parts: [], assets: new Map([[loaf.name, loaf]]) }).drawn)
+  const { worn } = await page.see(PHONE)
+  await page.close()
+  assert.ok(worn.looks['e1']!.attributes['src']!.length < 100)
+})
 
 test('a page that is longer than a picture can be is seen to its end, and so is a drawing on it', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!), LONG = 20_000, END = 1000, LINE = LONG - END

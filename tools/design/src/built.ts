@@ -64,9 +64,9 @@ export const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) &&
 /** So many letters of it tell what was written before from what is written now. */
 const HASH = 8
 export const hash = (text: string): string => createHash('sha256').update(text).digest('base64url').slice(0, HASH)
-/** A picture that is written out is known by how it begins and by its hash, as in `worn.ts`. */
-const BEGINS = 25
-export const brief = (value: string): string => value.replace(/data:[^"')\s]{100,}/g, picture => `${picture.slice(0, BEGINS)}… ${hash(picture)}`)
+/** A picture that is written out is known by how it begins and by its hash, as in `worn.ts`. An expression that counts the letters itself, as with {100,}, fails at a photograph of a few megabytes. */
+const BEGINS = 25, LONG = 100
+export const brief = (value: string): string => value.replace(/data:[^"')\s]+/g, picture => (picture.length > LONG ? `${picture.slice(0, BEGINS)}… ${hash(picture)}` : picture))
 /** Spaces, and in `own` a place where another element stands between the words. */
 const APART = /[\s|]+/g
 

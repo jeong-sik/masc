@@ -143,6 +143,12 @@ test('a picture goes where an address stands, and not into the words', () => {
   assert.deepEqual(missing, ['crust.png'])
 })
 
+test('a photograph that is written out for a part is known by how it begins, however large it is', () => {
+  const photo = `data:image/jpeg;base64,${'A'.repeat(8_000_000)}`, { drawn, parts } = made(`<loaf-pic file="${photo}"></loaf-pic>`, { 'loaf-pic': '<img src="{file}">' })
+  assert.ok(drawn.includes(photo))
+  assert.ok(parts.built.places['e1']!.given['file']!.length < 100)
+})
+
 test('a few parts that ask for more than a machine holds are refused, with the one that brings the most', () => {
   const NESTED = 40, CHAIN = 12, DEEP = 5000
   const refused = (html: string, parts: Parts, most: RegExp) => { assert.throws(() => made(html, parts), (problem: unknown) => problem instanceof TooMuch && most.test(problem.message)) }

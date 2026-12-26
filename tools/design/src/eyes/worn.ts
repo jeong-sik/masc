@@ -90,7 +90,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
   }
   /** A long value is known by its hash. As somebody wrote it, it stays whole but for the bytes of a picture: it names what it is made of. */
   const short = (value: string) => (value.length > LONG ? `${value.slice(0, LONG / 4)}… ${hash(value)}` : value)
-  const whole = (value: string) => value.replace(/data:[^"')\s]{100,}/g, picture => `${picture.slice(0, LONG / 4)}… ${hash(picture)}`)
+  const whole = (value: string) => value.replace(/data:[^"')\s]+/g, picture => (picture.length > LONG ? `${picture.slice(0, LONG / 4)}… ${hash(picture)}` : picture))
 
   const comes = (s: CSSStyleDeclaration, worded: boolean): Record<string, string> => {
     const style: Record<string, string> = {}, size = parseFloat(s.fontSize)

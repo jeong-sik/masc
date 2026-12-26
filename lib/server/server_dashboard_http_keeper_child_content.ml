@@ -83,6 +83,10 @@ let response state request route =
       | Hints _ -> hints_response ~base_path ~keeper_name request in
     status, Read.to_json body
 
+(* The journal is a store of its own files and the records are redacted one by
+   one, so a worker opens it, redacts and writes the answer. *)
 let handle_get state request reqd route =
-  let status, body = response state request route in
-  Server_auth.respond_json_value_with_cors ~status request reqd body
+  Http_server_eio.Response.json_value_of_work ~request
+    ~extra_headers:(Server_auth.admitted_cors_headers request)
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> response state request route))
+    reqd

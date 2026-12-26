@@ -903,8 +903,43 @@ let test_lane_resumed_between_two_deliveries_is_woken () =
        check bool "a lane resumed on the way is woken" true (List.exists woken lanes))
 ;;
 
-let test_cancelled_caller_still_reaches_every_lane () =
+(* The settings a delivery read can be older than the lane it finds after the
+   queue write. Here they still say paused, and the lane has resumed. *)
+let test_lane_resumed_after_its_settings_were_read_is_woken () =
   Eio_main.run @@ fun _env ->
+  with_board_workspace @@ fun config ->
+  Fun.protect
+    ~finally:Keeper_registry.For_testing.clear
+    (fun () ->
+       let meta = make_board_resume_meta "alpha" in
+       persist_and_register_board_lane config meta;
+       (match
+          Keeper_meta_store.replace_snapshot config
+            { meta with Keeper_meta_contract.paused = true }
+        with
+        | Ok () -> ()
+        | Error detail -> fail ("write_meta failed: " ^ detail));
+       KKS.wakeup_relevant_keeper_for_board_signal ~config (two_lane_mention ());
+       check int "the durable queue" 1 (board_queue_length config "alpha");
+       match Keeper_registry.get ~base_path:config.base_path "alpha" with
+       | Some entry ->
+         check bool "the resumed lane is woken" true (Keeper_wake_flag.get entry.fiber_wakeup)
+       | None -> fail "alpha registry entry missing")
+;;
+
+(* With a pool, as the server has, listing the stored Keepers is a wait before
+   the first of them is reached. *)
+let with_worker env f =
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+;;
+
+let without_worker _env f = f ()
+
+let cancelled_caller_still_reaches_every_lane setting () =
+  Eio_main.run @@ fun env ->
   with_board_workspace @@ fun config ->
   Fun.protect
     ~finally:Keeper_registry.For_testing.clear
@@ -914,9 +949,10 @@ let test_cancelled_caller_still_reaches_every_lane () =
        let signal = two_lane_mention () in
        (* The second fiber returns at once, which cancels the delivery the
           first time it lets another fiber run. *)
-       Eio.Fiber.first
-         (fun () -> KKS.wakeup_relevant_keeper_for_board_signal ~config signal)
-         (fun () -> ());
+       setting env (fun () ->
+         Eio.Fiber.first
+           (fun () -> KKS.wakeup_relevant_keeper_for_board_signal ~config signal)
+           (fun () -> ()));
        check int "alpha durable queue" 1 (board_queue_length config "alpha");
        check int "beta durable queue" 1 (board_queue_length config "beta"))
 ;;
@@ -2574,8 +2610,13 @@ let () =
             test_exact_mentions_deliver_and_wake_each_lane_independently
         ; test_case "lane resumed between two deliveries is woken" `Quick
             test_lane_resumed_between_two_deliveries_is_woken
+        ; test_case "lane resumed after its settings were read is woken" `Quick
+            test_lane_resumed_after_its_settings_were_read_is_woken
         ; test_case "cancelled caller still reaches every lane" `Quick
-            test_cancelled_caller_still_reaches_every_lane
+            (cancelled_caller_still_reaches_every_lane without_worker)
+        ; test_case "caller cancelled before the first lane still reaches every lane"
+            `Quick
+            (cancelled_caller_still_reaches_every_lane with_worker)
         ; test_case "mixed address signal is dropped at routing" `Quick
             test_mixed_address_signal_is_dropped_at_routing
         ; test_case "paused exact mention is durable without wake" `Quick

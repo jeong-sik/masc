@@ -170,6 +170,9 @@ type live_ctx = {
   verification_page :
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
   runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
+  tool_quality :
+    Dashboard_http_tool_quality.sampling ->
+    (Dashboard_http_tool_quality.Summary.t, Gql_field_error.t) result;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
@@ -266,6 +269,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       runtime_metrics =
         answer_each_once (fun () ->
           Runtime_metrics_history.history_now ~base_path:config.base_path);
+      tool_quality = answer_each_once Graphql_tool_quality_cache.read;
       board_post_memories =
         answer_each_once (fun () ->
           (* Decodes the memory snapshot of every Keeper the caller may read. *)

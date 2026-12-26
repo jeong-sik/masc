@@ -63,7 +63,13 @@ type t
 
 val write_piece_bytes : int
 (** 256 KiB. With {!write_bound_s} that is 2.9 KiB a second, the slowest
-    peer that is not cut while more than a piece waits. *)
+    peer that is not cut while more than a piece waits. Under a TLS session a
+    write is one record ({!Tls_stream_socket.record_bytes}) and so is its
+    piece: there the slowest peer takes one record per bound. *)
+
+val head_within : room:int -> Cstruct.t list -> Cstruct.t list
+(** The longest run of bytes at the head of the buffers that fits in [room],
+    which is positive. *)
 
 val write_bound_s : float
 (** {!Server_mcp_transport_http_headers.sse_stalled_after_s}: the server

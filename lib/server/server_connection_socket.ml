@@ -110,7 +110,6 @@ let write_piece t piece =
      | exception Eio.Io (Eio.Net.E (Eio.Net.Connection_reset _), _) -> raise End_of_file)
 ;;
 
-(* The longest run of bytes at the head of [bufs] that fits in [room]. *)
 let rec head_within ~room = function
   | [] -> []
   | buf :: rest ->

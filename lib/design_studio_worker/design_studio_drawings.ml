@@ -86,9 +86,11 @@ let find studio what ~by =
   let asked, values = match by with
     | None -> "", []
     | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
-  Result.map Option.join (Store.read studio.store (fun db ->
+  let found = Store.read studio.store (fun db ->
       Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
-        (Store.text what :: values) of_row))
+        (Store.text what :: values) of_row) in
+  (* The store writes down its own trouble, which names folders of this machine. *)
+  Result.map_error (fun (_ : string) -> Records "the records of its drawings cannot be read") (Result.map Option.join found)
 
 (* The row that takes the place of an old one is the last one again. Whoever
    looks for a drawing takes the last one, whichever engine made it. *)
@@ -121,7 +123,7 @@ let draw studio { address; what; to_ask; question } ~fetch () =
 
 let made studio asked ~by ~fetch ~until =
   let* subject = subject studio asked in
-  let* kept = Result.map_error (fun why -> Records why) (find studio subject.what ~by) in
+  let* kept = find studio subject.what ~by in
   match kept with
   | Some made when can_be_read studio made -> Ok made
   | Some _ | None ->
@@ -158,7 +160,7 @@ let state studio asked =
   | Ok { what; _ } ->
     (* One whose files are gone can be made again and is as good as none. *)
     (match find studio what ~by:None, Jobs.state studio.jobs what with
-     | Error why, _ -> Not_drawn (Records why)
+     | Error trouble, _ -> Not_drawn trouble
      | Ok (Some made), _ when has_files studio made -> Drawn made.drawn
      | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Drawn made.drawn
      | Ok (Some _ | None), Some Jobs.Goes_on -> Being_drawn

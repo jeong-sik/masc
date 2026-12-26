@@ -106,7 +106,7 @@ let a_page_is_kept_without_the_engine ~sw folder =
   let broken = start ~sw folder ~begins:(fun _ () -> Error "node is not on PATH") in
   let told = call broken "design_draw" (List.remove_assoc "foundation" first) in
   Alcotest.(check bool) "it is kept" false told.refused;
-  has told.text "node is not on PATH";
+  has told.text "the engine does not start";
   numbers "it is there" [ 1 ] (kept broken);
   let mended = start ~sw folder in
   texts "and is drawn when there is one" [ "glance of " ^ page ^ " at 390" ]

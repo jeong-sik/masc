@@ -83,10 +83,11 @@ let facts_of_both (before : Protocol.drawn) (after : Protocol.drawn) =
         (List.find_opt (fun (first : Protocol.shown) -> String.equal first.frame shown.frame) before.shown)) after.shown
 
 let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
-  let* parent, change = Store.read kit.store (fun db ->
+  let records = Store.read kit.store (fun db ->
       let* parent = Drafts.find db ~design:draft.design n in
       let+ change = Drafts.change db ~design:draft.design draft.n in
       parent, change) in
+  let* parent, change = Result.map_error (fun (_ : string) -> "its records cannot be read") records in
   match parent, change with
   | None, (Some _ | None) | Some _, None -> Error "its records are gone"
   | Some parent, Some change ->

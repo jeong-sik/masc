@@ -6,6 +6,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Pictures = Design_studio_pictures
 module Protocol = Design_studio_protocol
 module Records = Design_records_laws
 module Reply = Design_studio_reply
@@ -109,28 +110,6 @@ let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
 
 (* -- A page as a whole. -- *)
 
-let picture (kit : Kit.t) root { Tools.called; file } =
-  let named = Address.quoted file in
-  let* path = Result.map_error (fun why -> Reply.Wrong (Printf.sprintf "%s is not a file of the shared folder: %s" named why))
-      (Fs_compat.owned_relative_path (String.split_on_char '/' file)) in
-  match Fs_compat.load_single_link_regular_file_beneath ~root path with
-  | Error why ->
-    Error (Reply.Down (Printf.sprintf "%s cannot be read: %s" named (Fs_compat.owned_regular_file_read_error_to_string why)))
-  | Ok None -> wrong (Printf.sprintf "There is no %s in the shared folder." named)
-  | Ok (Some { content; snapshot = _ }) ->
-    (match Image_format.of_bytes content with
-     | None -> wrong (named ^ " is not a PNG, JPEG, GIF or WebP picture. An SVG goes into the page itself.")
-     | Some format ->
-       let+ bytes = put kit content in
-       { Words.called; media = Image_format.wire_mime format; bytes })
-
-let given_pictures (kit : Kit.t) = function
-  | None -> Ok None
-  | Some files ->
-    (match kit.folder with
-     | None -> wrong "This installation has no shared folder for pictures. The operator names one with --folder."
-     | Some root -> Result.map Option.some (Masc_result_list.map (picture kit root) files))
-
 type base = { draft : Drafts.t; words : Words.t }
 
 let base_of kit ~keeper ({ design; from; _ } : Tools.draw) = match from with
@@ -204,7 +183,7 @@ let draw (kit : Kit.t) ~keeper ((asked : Tools.draw), sent) =
     | Nothing_there, None ->
       wrong (Printf.sprintf "There is no design %s yet. Send a brief with its first draft: what was asked for, in the \
                              words of whoever asked." asked.design) in
-  let* pictures = given_pictures kit asked.pictures in
+  let* pictures = Pictures.given kit asked.pictures in
   let call = call ~keeper Tools.draw_name sent (Option.value pictures ~default:[]) in
   let* before = match whose with
     | New (_ : string) -> Ok None

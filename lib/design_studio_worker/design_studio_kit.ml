@@ -44,7 +44,11 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
     { store; names; kept; engine; drawings; looks; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
-let down result = Result.map_error (fun why -> Reply.Down ("Design Studio cannot use its records: " ^ why)) result
+(* What the disk says names folders of this machine. That is for the log. *)
+let down result = Result.map_error (fun why ->
+    prerr_endline ("Design Studio could not use its records: " ^ why);
+    Reply.Down "Design Studio cannot use its records now. Send the same call again. If that says the same, tell the \
+                operator: the log says why.") result
 let records kit act = down (Store.read kit.store act)
 
 (* -- Who comes in. -- *)

@@ -278,6 +278,13 @@ export interface Changed {
   readonly because: readonly string[]
   /** A whole line, frame included. */
   readonly say: string
+  /**
+   * Where that is seen in the drawing before, and in this one. Left out for what
+   * only moved or grew because something else did, and for the page itself. What
+   * is in one of the drawings alone has no place in the other.
+   */
+  readonly was?: readonly Spot[]
+  readonly is?: readonly Spot[]
 }
 
 export interface Answers {

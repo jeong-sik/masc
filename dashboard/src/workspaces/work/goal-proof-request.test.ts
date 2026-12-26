@@ -10,6 +10,7 @@ import { graphqlOperation } from '../../test-support/graphql-request'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { expectedVerification, proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
+import { goalListKey } from './goals-tab-reads'
 
 const id = 'goal-one'
 const when = '2026-12-07T00:00:00Z'
@@ -78,17 +79,22 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
+function snapshot(completion: typeof previous | typeof idle, droppedFor?: string) {
+  const first = { ...goal(completion), criterionRevision: observedRevision }
+  return Response.json({ data: { goals: { __typename: 'GoalsSnapshot',
+    goals: [
+      droppedFor === undefined ? first
+        : { ...first, phase: { kind: 'DROPPED', resumePhase: null }, lastReviewNote: droppedFor },
+      { ...goal(idle, 'goal-two'), title: 'Another goal', priority: 2 },
+    ],
+  } } })
+}
+
 async function open(completion: typeof previous | typeof idle = idle, lookup?: (params: unknown) => unknown) {
+  let readGoals: () => Response | Promise<Response> = () => snapshot(completion)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const operation = graphqlOperation(input, init)
-    if (operation === 'GoalsTabGoalsQuery') {
-      return Response.json({ data: { goals: { __typename: 'GoalsSnapshot',
-        goals: [
-          { ...goal(completion), criterionRevision: observedRevision },
-          { ...goal(idle, 'goal-two'), title: 'Another goal', priority: 2 },
-        ],
-      } } })
-    }
+    if (operation === 'GoalsTabGoalsQuery') return readGoals()
     if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({ data: { verificationRequests: {
         truncated: false, backlogError: null, backlogRecovery: null,
@@ -113,7 +119,7 @@ async function open(completion: typeof previous | typeof idle = idle, lookup?: (
   const submit = section.getByRole('button', { name: '완료 검증 요청' }) as HTMLButtonElement
   await waitFor(() => expect(submit.disabled).toBe(false))
   fireEvent.click(section.getByText(/검증 근거 선택/))
-  return { section, submit, view }
+  return { section, submit, view, onRead: (read: typeof readGoals) => { readGoals = read } }
 }
 
 it('submits selected Board and Task sources once, keeping the phase note out of the proof', async () => {
@@ -135,7 +141,123 @@ it('submits selected Board and Task sources once, keeping the phase note out of 
   expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
   await act(async () => finish(Response.json(receipt([...refs].reverse()))))
   await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  expect((section.getByLabelText('단계 전환 메모') as HTMLInputElement).value).toBe('pause only')
   expect(calls).toHaveLength(1)
+})
+
+function phaseReply(action: string, goal: Record<string, unknown>, noop: boolean) {
+  return Response.json({ ok: true, message: JSON.stringify({
+    status: 'ok', goal_id: id, action, noop, goal: { id, ...goal },
+  }) })
+}
+
+it('requires a reason only for dropping and keeps proof input independent of a pause', async () => {
+  const { section, view } = await open()
+  const note = section.getByLabelText('단계 전환 메모')
+  const drop = section.getByRole('button', { name: /중단/ }) as HTMLButtonElement
+  expect(drop.disabled).toBe(true)
+  fireEvent.input(note, { target: { value: '    ' } })
+  fireEvent.click(drop)
+  expect(calls).toEqual([])
+  fireEvent.change(section.getByLabelText('할 일 ID'), { target: { value: 'task-7' } })
+  answer = () => phaseReply('pause', { phase: 'paused', resume_phase: 'executing' }, false)
+  fireEvent.click(section.getByRole('button', { name: '일시정지' }))
+  await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  expect(calls).toEqual([{ goal_id: id, action: 'pause', expected_workspace: workspace }])
+  expect((view.getByLabelText('할 일 ID') as HTMLTextAreaElement).value).toBe('task-7')
+})
+
+it('keeps the typed reason when another operator already dropped the Goal', async () => {
+  const { section, view, onRead } = await open()
+  const typed = '  이 요청은 취소합니다  '
+  fireEvent.input(section.getByLabelText('단계 전환 메모'), { target: { value: typed } })
+  onRead(() => snapshot(idle, '상담에서 합의함'))
+  answer = () => phaseReply('drop', { phase: 'dropped', last_review_note: '상담에서 합의함' }, true)
+  fireEvent.click(section.getByRole('button', { name: /중단/ }))
+  await view.findByText(/입력한 사유는 저장되지 않았습니다/)
+  await view.findByRole('button', { name: '다시 열기' })
+  expect(calls).toEqual([{ goal_id: id, action: 'drop', note: typed.trim(), expected_workspace: workspace }])
+  expect((view.getByLabelText('단계 전환 메모') as HTMLInputElement).value).toBe(typed)
+  expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
+})
+
+it.each(['dropped', 'unavailable', 'unchanged'] as const)(
+  'rereads after a lost reply before offering another change (%s)', async outcome => {
+    const { section, view, onRead } = await open()
+    const typed = '확인된 사유'
+    fireEvent.input(section.getByLabelText('단계 전환 메모'), { target: { value: typed } })
+    let finish!: (response: Response) => void
+    onRead(() => new Promise<Response>(resolve => { finish = resolve }))
+    answer = () => {
+      if (outcome === 'unavailable') return new Response(null, { status: 504 })
+      throw new TypeError('connection lost after sending the request')
+    }
+    const drop = () => view.getByRole('button', { name: /중단/ }) as HTMLButtonElement
+    fireEvent.click(drop())
+    await waitFor(() => expect(finish).toBeTypeOf('function'))
+    await waitFor(() => expect((view.getByLabelText('단계 전환 메모') as HTMLInputElement).disabled).toBe(false))
+    expect(drop().disabled).toBe(true)
+    fireEvent.click(drop())
+    expect(calls).toHaveLength(1)
+    await act(async () => {
+      if (outcome === 'unavailable') finish(new Response(null, { status: 503 }))
+      else finish(snapshot(idle, outcome === 'dropped' ? typed : undefined))
+    })
+    await waitFor(() => expect(resourceCache.isFetching(goalListKey)).toBe(false))
+    if (outcome === 'dropped') {
+      await view.findByRole('button', { name: '다시 열기' })
+      expect(view.queryByRole('button', { name: /중단/ })).toBeNull()
+    } else {
+      await waitFor(() => expect(drop().disabled).toBe(outcome === 'unavailable'))
+      if (outcome === 'unavailable') fireEvent.click(drop())
+    }
+    expect((view.getByLabelText('단계 전환 메모') as HTMLInputElement).value).toBe(typed)
+    expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
+    expect(calls).toEqual([{ goal_id: id, action: 'drop', note: typed, expected_workspace: workspace }])
+  },
+)
+
+it.each([false, true])('settles only the original Goal’s matching reason after navigation (saved=%s)', async saved => {
+  let finish!: (response: Response) => void
+  answer = () => new Promise(resolve => { finish = resolve })
+  const { view } = await open()
+  const note = () => view.getByLabelText('단계 전환 메모') as HTMLInputElement
+  const select = async (name: string) => {
+    fireEvent.click(view.getByText(name))
+    await view.findByRole('heading', { name })
+  }
+  await select('Another goal')
+  fireEvent.input(note(), { target: { value: 'second' } })
+  await select(criterion.title)
+  expect(note().value).toBe('')
+  fireEvent.input(note(), { target: { value: ' first ' } })
+  fireEvent.click(within(view.getByRole('region', { name: '목표 단계 전환' })).getByRole('button', { name: '차단' }))
+  await waitFor(() => expect(calls).toHaveLength(1))
+  await select('Another goal')
+  expect(note().value).toBe('second')
+  await act(async () => finish(phaseReply('block', {
+    phase: 'blocked', resume_phase: 'executing', last_review_note: saved ? 'first' : 'unrelated',
+  }, false)))
+  await waitFor(() => expect(shellToasts.peek().some(t => t.tone === (saved ? 'success' : 'error'))).toBe(true))
+  expect(calls).toEqual([{ goal_id: id, action: 'block', note: 'first', expected_workspace: workspace }])
+  expect(note().value).toBe('second')
+  await select(criterion.title)
+  expect(note().value).toBe(saved ? '' : ' first ')
+})
+
+it('does not carry a reason or an old response into a new session', async () => {
+  let finish!: (response: Response) => void
+  answer = () => new Promise(resolve => { finish = resolve })
+  const { section, view } = await open()
+  fireEvent.input(section.getByLabelText('단계 전환 메모'), { target: { value: 'original' } })
+  fireEvent.click(section.getByRole('button', { name: /중단/ }))
+  await waitFor(() => expect(calls).toHaveLength(1))
+  await act(async () => {
+    bumpSessionEpoch()
+    finish(phaseReply('drop', { phase: 'dropped', last_review_note: 'original' }, false))
+  })
+  await waitFor(() => expect((view.getByLabelText('단계 전환 메모') as HTMLInputElement).value).toBe(''))
+  expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
 })
 
 it.each([false, true])('distinguishes reusing the previous snapshot from removing it (clear=%s)', async clear => {

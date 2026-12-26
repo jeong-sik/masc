@@ -89,7 +89,7 @@ export function useGroupMoves(onChanged: (change: KeeperGroupChange) => Promise<
         })
       }
       if (result.created) {
-        pushShellToast(`그룹 ‘${result.created.groupId}’을 만들었지만 ${keeper.name}의 이동을 확인하지 못했습니다. ${result.reason}`, 'error')
+        pushShellToast(`‘${result.created.groupId}’ 그룹은 만들었지만 ${keeper.name}의 이동을 확인하지 못했습니다. ‘새 그룹’에서 같은 이름으로 다시 시도할 수 있습니다. ${result.reason}`, 'error')
         await onChanged(result.created)
       } else {
         pushShellToast(`${keeper.name} 그룹을 바꾸지 못했습니다: ${result.reason}`, 'error')

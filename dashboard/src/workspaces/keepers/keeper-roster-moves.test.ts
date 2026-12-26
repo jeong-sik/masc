@@ -215,6 +215,27 @@ describe('moving a Keeper to another group from the list', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it('retries the assignment from the same new-group form without a second creation', async () => {
+    const { view, shown, save, create, changed } = open()
+    save.mockResolvedValueOnce(ok({ kind: 'group_not_found' as const, reason: 'missing' }))
+      .mockResolvedValueOnce(ok({ kind: 'validation_failure' as const, reason: 'temporarily locked' }))
+    const move = async (text: string) => {
+      fireEvent.click(view.getByRole('button', { name: 'bo 그룹 옮기기' }))
+      fireEvent.click(await view.findByRole('menuitem', { name: '새 그룹…' }))
+      const form = within(view.getByTestId('keeper-new-group'))
+      fireEvent.input(form.getByRole('textbox'), { target: { value: text } })
+      fireEvent.click(form.getByRole('button', { name: '만들기' }))
+    }
+    await move('Night Shift')
+    await waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith({ kind: 'created', groupId: 'night-shift' }))
+    expect(shown().art).toEqual(['ada', 'bo'])
+    await move('night-shift')
+    await waitFor(() => expect(changed).toHaveBeenLastCalledWith({ kind: 'updated', keeperName: 'bo', groupId: 'night-shift' }))
+    expect(shown()['night-shift']).toEqual(['bo'])
+    expect(create).toHaveBeenCalledExactlyOnceWith('night-shift')
+    expect(save).toHaveBeenCalledTimes(3)
+  })
+
   it('asks the name of a new group, and sends only a name that can be one', async () => {
     const { view, row, save } = open()
     const dataTransfer = carry()

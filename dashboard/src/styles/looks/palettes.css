@@ -3,19 +3,21 @@
 :root[data-local-palette] {
   --bg-0: var(--palette-background);
   --bg-1: var(--palette-panel);
-  --bg-2: color-mix(in srgb, var(--bg-1) 97%, var(--palette-text));
-  --bg-3: color-mix(in srgb, var(--bg-1) 93%, var(--palette-text));
-  --bg-4: color-mix(in srgb, var(--bg-1) 88%, var(--palette-text));
+  /* Linear light keeps the contrast bound on tinted surfaces. Starting
+     from 7:1, the closest pair is 6.70 / 1.42 on a light base. */
+  --bg-2: color-mix(in srgb-linear, var(--bg-1) 99%, var(--palette-text));
+  --bg-3: color-mix(in srgb-linear, var(--bg-1) 97%, var(--palette-text));
+  --bg-4: color-mix(in srgb-linear, var(--bg-1) 95%, var(--palette-text));
   --line-1: color-mix(in srgb, var(--bg-1) 76%, var(--palette-text));
   --line-2: color-mix(in srgb, var(--bg-1) 61%, var(--palette-text));
   --line-3: color-mix(in srgb, var(--bg-1) 47%, var(--palette-text));
   --fg-1: var(--palette-text);
-  --fg-2: color-mix(in srgb, var(--fg-1) 94%, var(--bg-1));
-  --fg-3: color-mix(in srgb, var(--fg-1) 88%, var(--bg-1));
-  --fg-4: color-mix(in srgb, var(--fg-1) 78%, var(--bg-1));
+  --fg-2: color-mix(in srgb-linear, var(--fg-1) 98%, var(--bg-1));
+  --fg-3: color-mix(in srgb-linear, var(--fg-1) 96%, var(--bg-1));
+  --fg-4: color-mix(in srgb-linear, var(--fg-1) 93%, var(--bg-1));
   --cta-bg: var(--palette-action);
   --cta-fg: var(--palette-panel);
-  --cta-bg-hover: color-mix(in srgb, var(--cta-bg) 84%, var(--fg-1));
+  --cta-bg-hover: color-mix(in srgb-linear, var(--cta-bg) 84%, var(--fg-1));
   --look-active: linear-gradient(115deg, color-mix(in srgb, var(--brass-1) 14%, var(--bg-1)), var(--bg-2));
   --look-rule: linear-gradient(90deg, var(--brass-1), var(--cta-bg), var(--brass-1));
 }

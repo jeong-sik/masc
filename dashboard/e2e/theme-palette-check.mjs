@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { ROUTE } from '../src/routes/paths.ts'
+import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 
 async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
   const data = JSON.parse(await readFile(await file.path(), 'utf8'))
   assert.equal(file.suggestedFilename(), 'masc-' + data.id + '.json')
   return data
+}
+
+async function upload(details, data) {
+  await details.locator('input[type=file]').setInputFiles({
+    name: data.id + '.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
+  })
 }
 
 export async function checkCustomPalettes(page, choose, size, capture) {
@@ -22,13 +28,10 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   const profile = page.getByTestId('account-appearance')
   const details = profile.locator('.dl-files')
   const button = name => details.getByRole('button', { name, exact: true })
-  const upload = data => details.locator('input[type=file]').setInputFiles({
-    name: 'palette.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
-  })
   await details.locator('summary').click()
   const palette = { ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' }
   const swatch = profile.locator('[data-theme-option="palette:tide"]')
-  await upload(palette)
+  await upload(details, palette)
   await swatch.waitFor()
   assert.equal(await swatch.getAttribute('aria-pressed'), 'true')
   assert.deepEqual(await download(page, button('내보내기')), palette)
@@ -50,7 +53,7 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   await check()
   await details.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, 'routes/' + size + '/palette')
-  await upload({ ...palette, id: 'bad', action: palette.panel })
+  await upload(details, { ...palette, id: 'bad', action: palette.panel })
   await details.getByRole('alert').waitFor()
   assert.equal(await profile.locator('.dl-local-grid button').count(), 1)
   await check()
@@ -78,7 +81,110 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   assert.equal(await page.locator('html[data-local-palette]').count(), 0)
   assert.equal(await swatch.count(), 0)
   await choose('dark')
+  const plain = await checkSharedStorage(page, example)
+  await checkPlainBases(page, visit, choose, plain, file => capture(page, 'routes/' + size + '/' + file))
+  await choose('dark')
   await visit(ROUTE.lanes)
   await page.locator('.ln-spot-card').first().waitFor()
   console.info(size, 'palette download, install, contrast, reload and removal')
+}
+
+// The other tab exists before the first import. Its next preference write
+// must not erase the first file, and importing there must preserve both.
+async function checkSharedStorage(page, example) {
+  const other = await page.context().newPage()
+  const dark = { ...example, base: 'dark', id: 'night', name: '밤바다' }
+  const light = {
+    base: 'light', id: 'chalk', name: '백지', background: '#ffffff', panel: '#ffffff',
+    text: '#595959', accent: '#175295', action: '#8c3636',
+  }
+  try {
+    const profile = tab => tab.getByTestId('account-appearance')
+    const files = tab => profile(tab).locator('.dl-files')
+    const selected = (tab, id) => profile(tab).locator('[data-theme-option="palette:' + id + '"][aria-pressed=true]').waitFor()
+    await other.goto(page.url())
+    await files(other).locator('summary').click()
+    await files(page).locator('summary').click()
+    await upload(files(page), dark)
+    await selected(other, dark.id)
+    const scale = profile(other).getByRole('slider', { name: '전체 크기' })
+    const initial = await scale.inputValue()
+    await scale.press('ArrowRight')
+    assert.notEqual(await scale.inputValue(), initial)
+    await upload(files(other), light)
+    await selected(page, light.id)
+    await page.reload()
+    await selected(page, light.id)
+    assert.equal(await profile(page).locator('.dl-local-grid button').count(), 2)
+    assert.equal(await profile(page).getByRole('slider', { name: '전체 크기' }).inputValue(), await scale.inputValue())
+    await scale.press('ArrowLeft')
+    await page.waitForFunction(value =>
+      document.querySelector('[data-testid=account-appearance] input[type=range]')?.value === value, initial)
+    assert.deepEqual((await other.pageErrors()).map(e => e.message), [])
+  } finally {
+    await other.close()
+  }
+  return [dark, light]
+}
+
+async function checkPlainBases(page, visit, choose, palettes, capture) {
+  await visit(patchbayPath())
+  const chassis = page.locator('[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]').first()
+  await chassis.waitFor()
+  for (const file of palettes) {
+    await choose('palette:' + file.id)
+    const colours = await chassis.evaluate(el => {
+      const context = document.createElement('canvas').getContext('2d')
+      const css = getComputedStyle(el)
+      const hex = value => {
+        context.fillStyle = value
+        context.fillRect(0, 0, 1, 1)
+        return '#' + [...context.getImageData(0, 0, 1, 1).data].slice(0, 3)
+          .map(x => x.toString(16).padStart(2, '0')).join('')
+      }
+      const colour = name => hex(css.getPropertyValue(name))
+      const light = name => {
+        const ink = colour(name)
+        const channel = offset => {
+          const t = parseInt(ink.slice(offset, offset + 2), 16) / 255
+          return t <= 0.04045 ? t / 12.92 : ((t + 0.055) / 1.055) ** 2.4
+        }
+        return channel(1) * 0.2126 + channel(3) * 0.7152 + channel(5) * 0.0722
+      }
+      const a = light('--fg-4')
+      const b = light('--bg-4')
+      return {
+        background: hex(css.backgroundColor), text: hex(getComputedStyle(el.closest('.pb-root')).color),
+        action: colour('--pb-primary'), contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+        picture: document.documentElement.hasAttribute('data-dashboard-look'),
+      }
+    })
+    const { contrast, ...measured } = colours
+    const { background, text, action } = file
+    assert.deepEqual(measured, { background, text, action, picture: false })
+    assert(contrast >= 4.5, 'Secondary text on raised surface: ' + contrast)
+    console.info('plain palette', file.base, 'contrast', contrast)
+    if (file.base === 'dark') await capture('palette-patchbay')
+  }
+
+  await visit(keeperPath('dawn', 'portrait-candle'))
+  const wall = page.locator('button.kp-shopkeeper-wall')
+  await wall.click()
+  const paper = page.getByRole('article', { name: '영수증 7' })
+  await paper.waitFor()
+  for (const file of palettes) {
+    await choose('palette:' + file.id)
+    const actual = await paper.evaluate(node => {
+      const css = getComputedStyle(node)
+      const wall = getComputedStyle(document.querySelector('button.kp-shopkeeper-wall'))
+      return [wall.backgroundColor, css.backgroundColor, css.color]
+    })
+    const rgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(x => parseInt(x, 16)).join(', ') + ')'
+    const sheet = file.base === 'dark' ? file.text : file.panel
+    const ink = file.base === 'dark' ? file.panel : file.text
+    assert.deepEqual(actual, [file.panel, sheet, ink].map(rgb))
+    assert.equal(await wall.getAttribute('aria-expanded'), 'true')
+    await paper.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await capture('receipt-' + file.base)
+  }
 }

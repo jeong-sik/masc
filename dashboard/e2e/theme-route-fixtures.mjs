@@ -16,7 +16,7 @@ import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql
 import { scheduleFailuresPath } from '../src/workspaces/work/schedule-observation.ts'
 
 export const documentId = 'artifact-' + 'b'.repeat(32)
-const page = '<html data-masc-foundation="theme" lang="ko"><body><article class="masc-doc">' +
+const page = '<html data-masc-foundation="on" data-masc-surfaces lang="ko"><body><article class="masc-doc">' +
   '<p class="masc-eyebrow">현장 기록 · 04</p><h1>오늘의 관측</h1>' +
   '<section class="masc-card"><h2>해가 뜨기 전</h2><p>동쪽 하늘의 구름이 먼저 밝아졌습니다.</p>' +
   '<a class="masc-action" href="#notes">관측 일지</a></section></article></body></html>'
@@ -37,7 +37,8 @@ function installations() {
     application: { kind: 'applied', instance_id: instance.instance_id },
     package: instance.package, binding: instance.binding, visibility: instance.visibility,
   }))
-  return { ...rack, configuration: { ...rack.configuration, declarations } }
+  const instances = rack.instances.map(worker => ({ ...worker, stopping: false }))
+  return { ...rack, instances, configuration: { ...rack.configuration, declarations } }
 }
 
 export function routeQuery(request) {
@@ -57,6 +58,7 @@ export function routeQuery(request) {
     case 'DashboardShellPathsQuery':
       return data({ dashboardShell: { paths: { effectiveBasePath: '/preview', effectiveMascRoot: '/preview/.masc' } } })
     case 'DashboardGateQuery': return data(gqlDashboardGateData())
+    case 'KeeperCandleLedgerQuery':
     case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady())
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
@@ -131,6 +133,17 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/keepers/dawn/items':
+      return Response.json({
+        keeper: 'dawn', status: 'ready', owned_items: ['crown'], balance_milli: '1000',
+        equipment: { face: 'bare_face', neck: 'bare_neck', head: 'crown', hand: 'empty_hand', base: 'no_dish', back: 'bare_back' },
+        catalog: [{ slot: 'head', id: 'crown', price_status: 'priced', price_milli: '2450' }],
+      })
+    case '/api/v1/keepers/dawn/shop-receipts':
+      return Response.json({
+        keeper: 'dawn', next_before_seq: null,
+        receipts: [{ seq: 7, item: 'crown', amount_milli: '2450', at: '2026-12-20T21:00:00Z' }],
+      })
     case '/api/v1/lane-addons/declaration': {
       const path = url.searchParams.get('source_path')
       const row = installations().configuration.declarations.find(d => d.source_path === path)

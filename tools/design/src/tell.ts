@@ -21,8 +21,10 @@ const group = (title: string, lines: readonly string[]) => (lines.length ? [titl
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
 export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }: Made): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
+  const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
   return [
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
+    ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
     ...[...files].filter(([address]) => !told.has(address)).map(([, name]) => `there is no picture named ${name}: send its file in pictures`),
     ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),
     ...parts.circular.map(name => `the part ${name} contains itself`),

@@ -56,13 +56,15 @@ test('without an edit the texts come back as they are, and every mark stands for
 test('what a page asks for and does not get is told once, however it was asked for', { ...drawing, timeout: 120_000 }, async t => {
   const { told, draft, hello } = await start(t)
   await hello()
-  const made = await told({ ask: 'draw', frames: ['390', '1440'], brief: '', draft: await draft(`<style>main { background: url(asset:sea.png) } p { background: url(https://bread.example/flour.png) }</style>
+  const made = await told({ ask: 'draw', frames: ['390', '1440'], brief: '', draft: await draft(`<style>main { background: url(asset:sea.png) } p { background: url(https://bread.example/flour.png); animation: raise var(--slow) both }
+    :root { --slow: 2s; --enter: drift 1s; --way: sway } main { animation: var(--enter) } a { animation-name: var(--way) } a:hover { animation: nudge 1s } day-row { animation: inherit } img { animation: bob 1s } @media print { @keyframes bob { to { scale: 0 } } }</style>
     <main><img src="asset:boat.png" alt="A boat"><img src="asset:boat.png" alt="Another"><img src="https://bread.example/crust.png" alt="A crust" style="display:block;width:200px;height:120px"><img src="빵 하나.png#top" alt="A loaf">
-    <img src="asset:oven.png" style="display:none"><day-row></day-row><p>Bread</p><img src="https://bread.example/%ED%95%9C%20salt.png" alt=""></main>`) })
+    <img src="asset:oven.png" style="display:none"><day-row></day-row><p>Bread</p><img src="https://bread.example/%ED%95%9C%20salt.png" alt=""><a href="#">Order</a></main>`) })
   const said = [...made.lacking, ...made.bounds.flatMap(b => b.readings.map(r => r.say))]
-  for (const name of ['sea.png', 'flour.png', 'boat.png', 'crust.png', '빵 하나.png', 'oven.png', 'day-row', 'salt.png']) assert.equal(said.join('\n').split(name).length - 1, 1, name)
+  for (const name of ['sea.png', 'flour.png', 'boat.png', 'crust.png', '빵 하나.png', 'oven.png', 'day-row', 'salt.png', 'raise', 'drift', 'sway', 'nudge']) assert.equal(said.join('\n').split(name).length - 1, 1, name)
   // An empty place is told with its size, also where nothing holds it open.
   for (const [name, place] of [['boat.png', /\be2\b.*\be3\b/], ['crust.png', /\be4\b.*\b200x120px/], ['salt.png', /\be9\b.*\b0x[\d.]+px/]] as const) assert.match(said.find(line => line.includes(name))!, place)
+  assert.doesNotMatch(said.join('\n'), /bob|inherit|var\(/, 'these @keyframes are there, and those are no names')
 })
 
 test('the program that masc carries draws what the sources draw', { ...drawing, timeout: 300_000 }, async t => {

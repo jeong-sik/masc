@@ -4,6 +4,7 @@ import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
 import { breaks } from './breaks.ts'
 import { inside } from './inside.ts'
+import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
@@ -36,6 +37,8 @@ export interface Facts extends Boxes {
   /** The places where they wrote it. */
   readonly marked: readonly string[]
   readonly blocks: readonly Block[]
+  /** The names of animations that no @keyframes has. */
+  readonly unmoved: readonly Unmoved[]
   /** What stands on the page and is in none of the above. */
   readonly unread: readonly Unread[]
 }
@@ -51,9 +54,9 @@ export function readPage(mark: string, lost: string): Facts {
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
-    ...readBoxes(tools, words.lines, lost),
+    ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }
 }
-readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf]

@@ -8,7 +8,7 @@ import { area } from './eyes/palette.ts'
 import { type Measure, type Keep, sortOf } from './foundation.ts'
 import { nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
-import { inParts, type Share, toNumber, written } from './share.ts'
+import { atMost, fits, inParts, type Share, toNumber, written } from './share.ts'
 import type { Settled, Values } from './values.ts'
 
 /** How fine each measure is. The others are counted. */
@@ -20,11 +20,26 @@ const colourOf = (settled: Settled | undefined, dark: boolean) => {
   return value?.kind === 'colour' ? value.colour : undefined
 }
 
-function read({ measure, of }: Keep, values: Values, seen: Seen): Share | undefined {
+function read(promise: Keep, values: Values, seen: Seen): Share | undefined {
+  const { measure, of, low, high } = promise
   const [first, second] = of.map(name => colourOf(values.get(name), seen.frame.dark))
   if (measure === 'area') return first && area(seen.tally, toRgb(first))
   const value = measure === 'contrast' ? (first && second ? contrast(first, second) : null) : measured(seen.counts, measure)
-  return value === null ? undefined : inParts(value, FINE[measure] ?? 1)
+  if (value === null || !Number.isFinite(value)) return undefined
+
+  const exact = written(value)
+  if (fits(exact)) return exact
+
+  // The wire bounds the size of both integers. A coarser reading must
+  // agree with the measured value on both sides of the promise.
+  const whole = FINE[measure] ?? 1
+  const below = inParts(value, whole)
+  const above: Share = [Math.ceil(value * whole), whole]
+  const lower = Number.isFinite(low) ? bound(promise, low) : undefined
+  const upper = Number.isFinite(high) ? bound(promise, high) : undefined
+  return [below, above].find(part => fits(part)
+    && (!lower || atMost(lower, part) === (low <= value))
+    && (!upper || atMost(part, upper) === (value <= high)))
 }
 
 /** A share of the picture is written in percent. */

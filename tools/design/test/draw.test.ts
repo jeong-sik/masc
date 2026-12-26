@@ -4,6 +4,9 @@ import { readSheetEdits } from '../src/edits.ts'
 import { edit } from '../src/nodes.ts'
 import { detectScripts, type Made, sealPage, STANDALONE_CSP } from '../src/studio.ts'
 import { tell } from '../src/tell.ts'
+import { readFoundation } from '../src/foundation.ts'
+import { hold } from '../src/promises.ts'
+import { verdictOf } from '../src/verdict.ts'
 
 function minimalMade(overrides: Partial<Made> = {}): Made {
   return {
@@ -31,6 +34,17 @@ function minimalMade(overrides: Partial<Made> = {}): Made {
     ...overrides,
   }
 }
+
+test('a radius beyond the bound is broken before display rounding', () => {
+  const seen = minimalMade().shown[0]!.seen
+  for (const comparison of ['<=', '=']) {
+    const foundation = readFoundation(`foundation a\nkeep radius ${comparison} 12px`)
+    assert.ok(foundation.ok)
+    const [bound] = hold(foundation.value.promises, new Map(), [{ ...seen, counts: { ...seen.counts, radius: 12.009 } }])
+    assert.ok(bound)
+    assert.equal(verdictOf(bound, bound.readings).kind, 'broken')
+  }
+})
 
 test('readSheetEdits and nodes.place reject malformed edits instead of duplicating the page', () => {
   const fail = (why: string): never => { throw new Error(why) }

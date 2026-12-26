@@ -153,7 +153,7 @@ function callWords(outlook: Outlook, model: string, on: { readonly ko: string; r
     case 'answers':
       return html`${say('다음 턴은 ', 'The next turn is answered by ')}${b}${say(` 모델이 답합니다. ${on.ko}`, `, ${on.en}`)}`
     case 'retried':
-      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 불러 봅니다. ${on.ko}`, ` again, ${on.en}`)}`
+      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 시도합니다. ${on.ko}`, ` again, ${on.en}`)}`
     case 'unknown':
       return html`${say('다음 턴은 ', 'The next turn calls ')}${b}${say(` 모델을 부릅니다. ${on.ko}`, `, ${on.en}`)}`
   }
@@ -172,7 +172,7 @@ function doubtWords(outlook: Outlook | null): string | null {
       )
     case 'unknown':
       return say(
-        '이 화면이 상태를 모르는 계정이 있어서 답이 올지 알 수 없습니다. 화면을 새로 고치세요.',
+        '상태를 알 수 없는 계정이 있어 응답 여부를 확인할 수 없습니다. 화면을 새로고침하세요.',
         'This page does not know the state of an account, so whether there will be an answer cannot be told. Reload the page.',
       )
   }

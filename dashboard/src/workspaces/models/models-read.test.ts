@@ -48,13 +48,13 @@ it.each([
     return Promise.resolve(answer({ data: { modelSettings: sent.length === 0 ? { ...settings('r1'), running, changedRevision: 'corrected' } : settings('r2') } }))
   }))
   render(html`<${ModelsScreen} onNavigate=${() => {}} />`)
-  const again = await screen.findByRole('button', { name: '다시 읽기' })
+  const again = await screen.findByRole('button', { name: '다시 불러오기' })
   isCorrected = true
   fireEvent.click(again)
   await waitFor(() => expect(modelsLine.now.value).toBeNull())
   expect(sent).toMatchObject(saves)
   // One that runs takes it in only when the person asks for just that.
-  await waitFor(() => expect(screen.queryAllByRole('button', { name: /읽기/ }).length > 0).toBe(running))
+  await waitFor(() => expect(screen.queryAllByRole('button', { name: /불러오기/ }).length > 0).toBe(running))
 })
 
 it('sends a change again on what a newer read brings, when that one took the place of its own', async () => {

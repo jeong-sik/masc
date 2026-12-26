@@ -52,7 +52,7 @@ export function missingOf(settings: ModelSettings, { why }: Unsaved): Missing | 
   const first = accounts.find((account) => asked.some((entry) => entry.account === account))
   if (first) {
     return {
-      label: say('동시에 부르는 수', 'Calls at once'),
+      label: say('동시 호출 제한', 'Concurrency limit'),
       note: null,
       first: String(countBeside(settings, first) ?? ''),
       read: readCount,
@@ -67,7 +67,7 @@ export function missingOf(settings: ModelSettings, { why }: Unsaved): Missing | 
   // Whoever took a limit away did that in the field that takes another one.
   if (!job || typeof job.maxOutputTokens === 'number') return null
   return {
-    label: say('답 길이', 'Answer length'),
+    label: say('출력 길이', 'Output length'),
     note: lengthNote(null),
     first: '',
     read: readLength,

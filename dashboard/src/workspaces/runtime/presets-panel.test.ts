@@ -259,7 +259,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(text()).toContain('지금 설정과 다름')
     expect(Array.from(container.querySelectorAll('[data-testid="preset-job"] li'), step => step.textContent)).toEqual([
       'claude-opus-5-6 high · claude-code · 계정 second',
-      'glm-5.3-flash 생각 끔 · zai · temperature 0.2',
+      'glm-5.3-flash 사고 끔 · zai · temperature 0.2',
     ])
     expect(text()).toContain('기본 순서를 따릅니다')
   })
@@ -506,7 +506,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(jobs).toEqual([
       'hitl_auto_judge: 기본 순서를 따릅니다.',
       'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
-      'librarian_memory: 답 길이 한도가 없어 돌지 않습니다.',
+      'librarian_memory: 출력 길이 한도가 없어 돌지 않습니다.',
       'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
     ])
     expect(server.posts).toEqual([])

@@ -17,14 +17,14 @@ export function readCount(text: string): Reading<number> {
 export function readLength(text: string): Reading<number> {
   const tokens = readTokens(text)
   if (tokens !== null) return { ok: true, value: tokens }
-  return { ok: false, says: text.trim() === '' ? null : say('8k, 16000 처럼 적어 주세요.', 'Write it like 8k or 16000.') }
+  return { ok: false, says: text.trim() === '' ? null : say('8k, 16000처럼 적어 주세요.', 'Write it like 8k or 16000.') }
 }
 
 /** What stands under the field of that length, by the limit there is now. */
 export function lengthNote(limit: number | null): string {
   const what = say('한 번 부를 때 받는 가장 긴 답입니다. 토큰으로 셉니다.', 'The longest answer one call may give, in tokens.')
   const how = limit === null
-    ? say('8k 처럼 적으세요.', 'Write it like 8k.')
+    ? say('8k처럼 적으세요.', 'Write it like 8k.')
     : say('비우면 모델에 맡깁니다.', 'Leave it empty to leave it to the model.')
   return `${what} ${how}`
 }

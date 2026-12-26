@@ -350,7 +350,7 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
 
 /** A step on one line: the model and how hard it thinks, then who answers and what goes along with a call. */
 function stepWords(step: PresetStep): string {
-  const thinking = step.thinking === undefined ? null : step.thinking ? '생각 켬' : '생각 끔'
+  const thinking = step.thinking === undefined ? null : step.thinking ? '사고 켬' : '사고 끔'
   return [
     [step.model, step.effort, thinking].filter(Boolean).join(' '),
     step.service,
@@ -384,7 +384,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="mono">${l.job}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
-            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">답 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
+            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">출력 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
           </div>
           ${l.steps === null
             ? html`<div style=${noteStyle}>기본 순서를 따릅니다.</div>`
@@ -400,7 +400,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
 }
 
 const LACK_WORDS: Record<NonNullable<JobBackToDefault['lacks']>, string> = {
-  OUTPUT_LIMIT: '답 길이 한도가 없어 돌지 않습니다.',
+  OUTPUT_LIMIT: '출력 길이 한도가 없어 돌지 않습니다.',
   MODEL: '따를 기본 순서가 없어 돌지 않습니다.',
   ABLE_ACCOUNT: '기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
 }

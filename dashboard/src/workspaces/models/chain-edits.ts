@@ -223,8 +223,8 @@ export function removeSteps(chain: ChainRef, out: readonly { readonly at: StepAt
   return chainEdit(
     chain,
     {
-      says: { ko: `${where.ko}에서 ${what.ko} 뺐습니다.`, en: `Removed ${what.en} from ${where.en}.` },
-      deed: { ko: `${where.ko}에서 ${what.ko} 뺀 것`, en: `removing ${what.en} from ${where.en}` },
+      says: { ko: `${where.ko}에서 ${what.ko} 제거했습니다.`, en: `Removed ${what.en} from ${where.en}.` },
+      deed: { ko: `${where.ko}에서 ${what.ko} 제거한 것`, en: `removing ${what.en} from ${where.en}` },
     },
     (steps) => {
       const gone = out.map(({ at }) => locate(steps, at))

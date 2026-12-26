@@ -342,9 +342,15 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
     let heading =
       if hidden = 0 then Window.title view heading
       else
+        let warnings = if hidden = 1 then "warning" else "warnings" in
         let more =
-          say view ~ko:(Printf.sprintf "경고 %d건 더 있음" hidden)
-            ~en:(Printf.sprintf "%d more %s" hidden (if hidden = 1 then "warning" else "warnings"))
+          match details with
+          | [] ->
+              say view ~ko:(Printf.sprintf "경고 %d건" hidden)
+                ~en:(Printf.sprintf "%d %s" hidden warnings)
+          | _ :: _ ->
+              say view ~ko:(Printf.sprintf "경고 %d건 더 있음" hidden)
+                ~en:(Printf.sprintf "%d more %s" hidden warnings)
         in
         T.line [ T.gap margin; T.text Resting more; T.gap 2; T.text Title (Say.resolve view.lang heading) ]
     in

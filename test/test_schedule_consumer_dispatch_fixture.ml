@@ -283,9 +283,15 @@ let page_runner_status page =
   | Error error -> fail (Schedule_contract_values.decode_error_to_string error)
 ;;
 
+let failures_for_an_operator config =
+  Server_dashboard_schedule_failures.to_json
+    ~caller:(Keeper_access.Caller (Masc_test_deps.operator_caller ()))
+    config
+;;
+
 let inbox_failures config =
   let open Yojson.Safe.Util in
-  let response = Server_dashboard_schedule_failures.to_json config in
+  let response = failures_for_an_operator config in
   check string "failure selection is available" "ok" (member "status" response |> to_string);
   member "requests" response |> to_list
 ;;

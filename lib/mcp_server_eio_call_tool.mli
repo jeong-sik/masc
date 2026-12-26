@@ -38,16 +38,6 @@ module For_testing : sig
     Tool_result.result ->
     (Tool_result.tool_failure_class * string) option
 
-  val activity_tool_called_payload :
-    tool_name:string ->
-    success:bool ->
-    duration_ms:int ->
-    source:string ->
-    ?error_detail:string ->
-    ?tool_args_preview:string ->
-    Yojson.Safe.t ->
-    Yojson.Safe.t
-
   val record_mcp_server_operation_duration :
     Tool_result.result -> duration_ms:int -> unit
 end

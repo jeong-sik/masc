@@ -16,6 +16,7 @@
   masc_log
   masc_process
   masc.agent_observation
+  masc.json_encode
   masc.sqlite_file
   threads
   unix

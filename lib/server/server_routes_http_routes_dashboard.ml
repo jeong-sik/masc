@@ -384,9 +384,11 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Ready_read_signed_in
        "/api/v1/dashboard/scheduled-automation/failures" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
+         (* Asked here, because the pool job runs off the request's fiber. *)
+         let caller = Server_auth_context.keeper_caller () in
          let json =
            Domain_pool_ref.submit_io_or_inline ~name:"dashboard_schedule_failures" (fun () ->
-             Server_dashboard_schedule_failures.to_json config)
+             Server_dashboard_schedule_failures.to_json ~caller config)
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )

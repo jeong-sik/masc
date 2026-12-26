@@ -33,7 +33,7 @@ let check_code label expected reply = check string label expected (field_string 
 let check_json label expected actual =
   check string label (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
 
-let with_gateway ?resources run =
+let with_gateway ?resources ?(prepare = fun (_ : Masc_test_rbac_fixture.t) -> ()) run =
   let base_path = Filename.temp_dir "h2-artifacts-" "" |> Unix.realpath in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Masc.Server_startup_state.snapshot () in
@@ -50,6 +50,7 @@ let with_gateway ?resources run =
           Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
             ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
               Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+                prepare fx;
                 let state = Masc.Mcp_server.For_testing.create_state ~base_path in
                 ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
                 let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -216,6 +217,53 @@ let test_schedule_workspace_read_h1_h2 () =
     pair_status "partial schedule workspace" 400
       (both gateway ~auth:admin
          (failures ^ "?expected_base_path=" ^ Uri.pct_encode base_path)))
+
+(* A failed schedule names its Keeper and quotes the message meant for it. *)
+let test_schedule_failures_follow_their_keeper_h1_h2 () =
+  with_gateway
+    ~prepare:(fun fx ->
+      Masc_test_rbac_fixture.register_operator_keeper fx "operator-keeper";
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"member-keeper" ~engine_name:"member-keeper")
+    (fun ~base_path:_ ~worker ~player:_ ~admin ~admin_actor:_ gateway ->
+      let config = Masc.Mcp_server.workspace_config gateway.state in
+      let actor : Schedule_domain.actor =
+        { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None } in
+      let stored = function
+        | Ok value -> value
+        | Error error -> fail (Schedule_store.store_error_to_string error) in
+      let wake keeper = `Assoc
+        [ "kind", `String "masc.keeper_wake"
+        ; "body", `Assoc [ "keeper_name", `String keeper; "message", `String "for this Keeper" ] ] in
+      let board_post = `Assoc
+        [ "kind", `String "masc.board_post"; "body", `Assoc [ "title", `String "for everyone" ] ] in
+      let candidates = List.map (fun (schedule_id, payload) ->
+        match Schedule_service.create config ~runner_tick_sec:1.0 ~now:100.0 ~schedule_id
+            ~requested_at:100.0 ~requested_by:actor ~scheduled_by:actor ~due_at:200.0
+            ~payload ~source:Schedule_domain.Operator_request () with
+        | Ok candidate -> candidate
+        | Error error -> fail (Schedule_service.service_error_to_string error))
+        [ "operator-wake", wake "operator-keeper"
+        ; "member-wake", wake "member-keeper"
+        ; "no-keeper", board_post ] in
+      ignore (stored (Schedule_store.refresh_due config ~now:201.0
+        ~retention_days:Schedule_store.terminal_schedule_retention_days)
+        : Schedule_store.state * int);
+      List.iter (fun candidate ->
+        ignore (stored (Schedule_store.fail_due_candidate config ~now:201.0 ~candidate
+          ~error:"not delivered") : Schedule_domain.schedule_request)) candidates;
+      let shown auth =
+        let h1, h2 = both gateway ~auth "/api/v1/dashboard/scheduled-automation/failures" in
+        pair_status "schedule failures" 200 (h1, h2);
+        List.map (fun reply ->
+          member "requests" (json reply) |> Yojson.Safe.Util.to_list
+          |> List.map (field_string "schedule_id") |> List.sort String.compare) [ h1; h2 ] in
+      let on_both_transports = Alcotest.list (Alcotest.list string) in
+      let admins = [ "no-keeper"; "operator-wake" ] and owners = [ "member-wake"; "no-keeper" ] in
+      check on_both_transports "an Admin session is not shown a member's Keeper"
+        [ admins; admins ] (shown admin);
+      check on_both_transports "a member is not shown an Operator Keeper"
+        [ owners; owners ] (shown worker))
 
 let test_goal_planning_workspace_read_h1_h2 () =
   with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
@@ -705,6 +753,8 @@ let () =
   run "H2 artifact gateway"
     ["access and workspace", ["H1/H2 parity, publication, body admission", `Quick, test_access_and_preconditions;
        "Schedule reads bind workspaces on H1 and H2", `Quick, test_schedule_workspace_read_h1_h2;
+       "Schedule failures follow their Keeper on H1 and H2", `Quick,
+         test_schedule_failures_follow_their_keeper_h1_h2;
        "Goal planning binds workspace reads on H1 and H2", `Quick, test_goal_planning_workspace_read_h1_h2;
        "Goal confirmation shares H1 and H2 authority and completion", `Quick, test_goal_confirmation_h1_h2];
      "response capacity", ["a write commits before its H2 capacity refusal", `Quick,

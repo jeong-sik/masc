@@ -566,18 +566,29 @@ let add_routes router =
               (match resolve_ide_scope_for_query ~state ~uri with
                | Error err -> respond_ide_error ~status:`Bad_request ~request err reqd
                | Ok scope ->
-                 (let keeper_id = keeper_id_param uri in
-                    let codebase = codebase_of_ide_scope scope in
+                 (let reads_keeper =
+                      match Server_auth_context.current () with
+                      | None -> fun (_ : string) -> false
+                      | Some { Server_auth_context.caller; state } ->
+                        fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
+                    in
                     let events =
-                      Keeper_tool_call_log.read_addressed
-                        ~base_path:base
-                        ~codebase
-                        ?keeper_name:keeper_id
-                        ~limit
-                        ~offset
-                        ()
-                      |> Result.map_error (fun _ -> "Canonical tool activity is unavailable")
-                      |> (fun result -> Result.bind result Ide_bridge.events_of_rows)
+                      let* keeper_names =
+                        match keeper_id_param uri with
+                        | Some name -> Ok [ name ]
+                        | None ->
+                          Keeper_meta_store.keeper_names_result (Mcp_server.workspace_config state)
+                      in
+                      let* rows =
+                        Keeper_tool_call_log.read_addressed
+                          ~base_path:base
+                          ~codebase:(codebase_of_ide_scope scope)
+                          ~keeper_names:(List.filter reads_keeper keeper_names)
+                          ~limit
+                          ~offset
+                        |> Result.map_error (fun (Keeper_tool_call_log.Index_unavailable detail) -> detail)
+                      in
+                      Ide_bridge.events_of_rows rows
                     in
                     match events with
                     | Error _ ->

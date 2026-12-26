@@ -164,10 +164,12 @@ val fold_by_execution_ids :
     A callback's semantic error is returned without rebuilding the index. *)
 
 val addressed_rows :
-  store:Dated_jsonl.t -> codebase:string -> ?keeper_name:string ->
-  limit:int -> offset:int -> unit -> (Yojson.Safe.t list, string) result
-(** Exact newest-first page of producer-addressed canonical tool rows. Filtering
-    precedes pagination and uses immutable journal metadata, never current Git.
+  store:Dated_jsonl.t -> codebase:string -> keeper_names:string list ->
+  limit:int -> offset:int -> (Yojson.Safe.t list, string) result
+(** Exact newest-first page of the named Keepers' producer-addressed canonical
+    tool rows; no name selects no row. Filtering precedes pagination, so [limit]
+    and [offset] count no row of a Keeper that [keeper_names] leaves out. It
+    uses immutable journal metadata, never current Git.
     Invalid observation metadata or ambiguous execution identity is an error.
     These refusals preserve the derived index. Rebuilding it would observe
     the same invalid or ambiguous ledger rows. *)

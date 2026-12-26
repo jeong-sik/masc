@@ -1554,11 +1554,11 @@ let index_rows ?keeper_name ~n () : (Yojson.Safe.t list, index_error) result =
         (Keeper_tool_call_index.recent_rows ~store ?keeper_name ~n ()))
 ;;
 
-let read_addressed ~base_path ~codebase ?keeper_name ~limit ~offset () =
+let read_addressed ~base_path ~codebase ~keeper_names ~limit ~offset =
   try
     let store = Dated_jsonl.open_store
         (location (Common.masc_dir_from_base_path ~base_path)) in
-    Keeper_tool_call_index.addressed_rows ~store ~codebase ?keeper_name ~limit ~offset ()
+    Keeper_tool_call_index.addressed_rows ~store ~codebase ~keeper_names ~limit ~offset
     |> Result.map_error (fun detail -> Index_unavailable detail)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn

@@ -928,57 +928,82 @@ let test_call_captures_admission_scope_across_workspace_switch () =
         (Masc.Mcp_server.workspace_config state).workspace_path)
 ;;
 
-let test_activity_payload_sanitizes_invalid_utf8 () =
-  let payload =
-    Masc.Mcp_server_eio_call_tool.For_testing.activity_tool_called_payload
-      ~tool_name:"tool_execute"
-      ~success:false
-      ~duration_ms:42
-      ~source:"keeper_internal"
-      ~error_detail:"bad\xfferror"
-      ~tool_args_preview:"preview\xfe"
-      (`Assoc
-        [
-          ("cmd", `String "printf '\xff'");
-          ("message", `String "message\xfd");
-          ("title", `String "title\xfc");
-          ("pr_number", `Int 15310);
-        ])
-  in
-  check_json_strings_valid_utf8 "activity_payload" payload;
-  check string "tool name preserved" "tool_execute"
-    (payload |> U.member "tool_name" |> U.to_string);
-  check int "numeric field preserved" 15310
-    (payload |> U.member "pr_number" |> U.to_int)
-
-let test_activity_payload_masks_the_secrets_of_a_command () =
-  let payload =
-    Masc.Mcp_server_eio_call_tool.For_testing.activity_tool_called_payload
-      ~tool_name:"tool_execute" ~success:true ~duration_ms:1 ~source:"external"
-      (`Assoc [ "cmd", `String "tool --password fakepw99 deploy" ])
-  in
-  check string "the value is masked and the command stays" "tool --password [REDACTED] deploy"
-    (payload |> U.member "cmd" |> U.to_string)
-
-let test_board_activity_has_no_private_request_preview () =
-  List.iter (fun board_name ->
-    let tool_name = Tool_name.Board_name.to_string board_name in
-    let payload = Masc.Mcp_server_eio_call_tool.For_testing.activity_tool_called_payload
-        ~tool_name ~success:false ~duration_ms:42 ~source:"external"
-        ~error_detail:"private-error" ~tool_args_preview:"private-preview"
-        (`Assoc ["title", `String "private-title"; "content", `String "private-body";
-          "post_id", `String "private-post-id"; "message", `String "private-message"])
+(* Every signed-in reader of the activity feed is given the row of a call,
+   whoever the call was meant for. *)
+let test_the_activity_row_of_a_call_has_none_of_its_words () =
+  with_call_tool_state (fun env sw state ->
+    let words = "meant for one Keeper" in
+    let call request_id ~task_id =
+      ignore
+        (Masc.Mcp_server_eio_call_tool.handle_call_tool_eio
+           ~execute_tool_eio:
+             (fun
+               ~sw:_
+               ~clock:_
+               ~workspace_scope:_
+               ?profile:_
+               ?mcp_session_id:_
+               ?invocation_ref:_
+               ~bearer:_
+               ?on_caller_resolved:_
+               _state
+               ~name
+               ~arguments:_ ->
+               Tool_result.make_err
+                 ~tool_name:name
+                 ~class_:Tool_result.Dependency_unavailable
+                 ~start_time:(Tool_timing.start ())
+                 ("not delivered: " ^ words))
+           ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
+           ~broadcast_tools_list_changed:(fun () -> ())
+           ~bearer:Masc_test_deps.operator_principal
+           ~sw
+           ~clock:(Eio.Stdenv.clock env)
+           state
+           (`Int request_id)
+           (admit_call
+              (`Assoc
+                [ "name", `String "masc_keeper_msg"
+                ; ( "arguments"
+                  , `Assoc
+                      [ "message", `String words
+                      ; "title", `String words
+                      ; "cmd", `String words
+                      ; "path", `String words
+                      ; "task_id", `String task_id
+                      ] )
+                ]))
+         : Yojson.Safe.t)
     in
-    check string "the operation remains observable" tool_name
-      (payload |> U.member "tool_name" |> U.to_string);
-    check bool "the outcome remains observable" false
-      (payload |> U.member "success" |> U.to_bool);
-    check bool "public projection can retain the redacted occurrence" true
-      (payload |> U.member "tool_io_redacted" |> U.to_bool);
-    List.iter (fun field -> check bool (tool_name ^ ": no " ^ field) true
-      (payload |> U.member field = `Null))
-      ["error"; "tool_args_preview"; "title"; "content"; "post_id"; "message"])
-    Tool_name.Board_name.all
+    call 1 ~task_id:"task-007";
+    call 2 ~task_id:words;
+    let called = Activity_event_kind.(to_string (Tool_execution External_tool_called)) in
+    let rows =
+      match Public_activity_window.read (Masc.Mcp_server.workspace_config state) with
+      | Ok window ->
+        List.filter
+          (fun (row : Activity_graph.event) -> String.equal row.kind called)
+          window.events
+      | Error error -> fail (Dated_jsonl.read_error_to_string error)
+    in
+    check
+      (list (triple string bool (option string)))
+      "each call is shown with its tool, its outcome and its task"
+      [ "masc_keeper_msg", false, Some "task-007"; "masc_keeper_msg", false, None ]
+      (List.map
+         (fun (row : Activity_graph.event) ->
+            ( U.(row.payload |> member "tool_name" |> to_string)
+            , U.(row.payload |> member "success" |> to_bool)
+            , U.(row.payload |> member "task_id" |> to_string_option) ))
+         rows);
+    List.iter
+      (fun row ->
+         check bool "and with none of its words" false
+           (String_util.contains_substring
+              (Yojson.Safe.to_string (Activity_graph.event_to_yojson row))
+              words))
+      rows)
+;;
 
 let test_failure_observation_uses_typed_failed_payload () =
   let failed : Tool_result.result =
@@ -1631,12 +1656,8 @@ let () =
             test_threads_exact_mcp_invocation_identity;
           test_case "media blocks become MCP items" `Quick test_media_blocks_become_mcp_items;
           test_case "media MCP cannot carry is named" `Quick test_media_mcp_cannot_carry_is_named;
-          test_case "activity payload sanitizes invalid UTF-8" `Quick
-            test_activity_payload_sanitizes_invalid_utf8;
-          test_case "activity payload masks the secrets of a command" `Quick
-            test_activity_payload_masks_the_secrets_of_a_command;
-          test_case "Board activity exposes no private request preview" `Quick
-            test_board_activity_has_no_private_request_preview;
+          test_case "the activity row of a call has none of its words" `Quick
+            test_the_activity_row_of_a_call_has_none_of_its_words;
           test_case "failure observation follows typed failed payload" `Quick
             test_failure_observation_uses_typed_failed_payload;
           test_case "records MCP server operation duration metric" `Quick

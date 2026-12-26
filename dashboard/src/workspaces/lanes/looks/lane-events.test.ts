@@ -49,6 +49,13 @@ describe('the events that are offered', () => {
     expect(offered([flow('a', [line('one', FILED, inbox('lee'), brought(0, 0))])], 'sender').ids).toEqual([FILED, DRAFT])
   })
 
+  it('does not rank a missing day as a measured zero with a later timestamp', () => {
+    const { ids } = offered([flow('a', [
+      line('one', DRAFT, inbox('lee'), { lastFiredAt: 40 }), line('two', FILED, inbox('lee'), brought(0, 10)),
+    ])], 'flow')
+    expect(ids).toEqual([FILED, DRAFT])
+  })
+
   it('stand together by sender, and the sender of the likeliest is first', () => {
     const { ids, options } = offered([flow('a', [
       line('one', DRAFT, inbox('lee'), brought(3, 1)), line('two', DONE, inbox('lee'), brought(9, 1)), line('three', FILED, inbox('lee'), brought(20, 1)),

@@ -7,7 +7,7 @@ import {
 } from '../../../patchbay/patchbay-model'
 import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
-import type { MoveQuestion } from './lane-moves'
+import { groupOptions, type MoveQuestion } from './lane-moves'
 
 type Option = MoveQuestion['options'][number]
 
@@ -119,22 +119,31 @@ export interface Offer {
   readonly detail: string | null
 }
 
-/**
- * The likeliest first: what a cable carries already, then what delivered most in the last day, then what delivered
- * last. The offers of one sender stand together, under its name.
- */
+/** Unknown counts follow all observations, including an observed zero. */
+export function mostDeliveredFirst(a: number | null, b: number | null): number {
+  if (a === null) return b === null ? 0 : 1
+  return b === null ? -1 : b - a
+}
+
+/** Existing outputs first, then daily volume and time of delivery. Keep
+ * each sender's options together, even if another sender has its title. */
 export function offerBySender(patches: PatchbaySnapshot, flow: PatchbayPatch | null, offers: readonly Offer[]): readonly Option[] {
   const rows = offers.map((offer) => {
     const owner = parseOutJack(offer.jack)?.owner
     return {
       ...offer, owner, sender: owner === undefined ? '' : moduleAddrKey(owner), carried: offer.cables.length > 0,
-      delivered: deliveredOver(offer.cables) ?? 0, last: Math.max(0, ...offer.cables.map((cable) => cable.lastFiredAt ?? 0)),
+      delivered: deliveredOver(offer.cables), last: Math.max(0, ...offer.cables.map((cable) => cable.lastFiredAt ?? 0)),
     }
-  }).sort((a, b) => Number(b.carried) - Number(a.carried) || b.delivered - a.delivered || b.last - a.last)
-  return [...new Set(rows.map(({ sender }) => sender))].flatMap((sender) => rows.filter((row) => row.sender === sender))
-    .map(({ id, jack, detail, owner }) => ({
-      id, label: eventLabel(jack), detail, ...(owner === undefined ? {} : { group: moduleTitle(patches, flow, owner) }),
-    }))
+  }).sort((a, b) => Number(b.carried) - Number(a.carried) || mostDeliveredFirst(a.delivered, b.delivered) || b.last - a.last)
+  const senders = new Map<string, NonNullable<Option['group']>>()
+  const options = rows.map(({ sender, owner, id, jack, detail }): Option => {
+    const option = { id, label: eventLabel(jack), detail }
+    if (!owner) return option
+    const group = senders.get(sender) ?? { key: sender, title: moduleTitle(patches, flow, owner) }
+    senders.set(sender, group)
+    return { ...option, group }
+  })
+  return groupOptions(options).flatMap(group => group.options)
 }
 
 /** The events that can be chosen, each with what it brought in the last day. */

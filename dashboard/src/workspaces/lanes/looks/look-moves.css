@@ -18,6 +18,13 @@
   color: var(--lk-soft);
   font-size: var(--fs-12);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lk-senders h3 small {
+  display: block;
+  font: inherit;
+  font-weight: 400;
 }
 
 .lk-options {

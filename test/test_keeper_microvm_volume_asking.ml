@@ -28,9 +28,15 @@ type service =
   | Stops_during_the_copy
   | Stopped
 
+type listing =
+  | Unavailable
+  | On_disk of string list
+
 type machine =
   { base_path : string
   ; mutable volumes : string list
+  ; mutable listings : listing list
+  ; mutable deletions : string list
   ; mutable claimed : string list
   ; mutable left : string list
   ; mutable free : int
@@ -48,7 +54,16 @@ let run machine ~timeout_sec:_ argv =
   match argv with
   | "container" :: _ when machine.service = Stopped -> Unix.WEXITED 1, "", "not running"
   | [ "container"; "volume"; "list"; "--format"; "json" ] ->
-    json (`List (List.map (fun id -> `Assoc [ "id", `String id ]) machine.volumes))
+    let listed () = json (`List (List.map (fun id -> `Assoc [ "id", `String id ]) machine.volumes)) in
+    (match machine.listings with
+     | [] -> listed ()
+     | next :: rest ->
+       machine.listings <- rest;
+       (match next with
+        | Unavailable -> Unix.WEXITED 1, "", "listing unavailable"
+        | On_disk volumes ->
+          machine.volumes <- volumes;
+          listed ()))
   | [ "container"; "list"; "--all"; "--format"; "json" ] -> json (`List [])
   | [ "container"; "volume"; "inspect"; name ] ->
     json
@@ -69,6 +84,7 @@ let run machine ~timeout_sec:_ argv =
     machine.volumes <- name :: machine.volumes;
     Unix.WEXITED 0, "", ""
   | [ "container"; "volume"; "delete"; name ] ->
+    machine.deletions <- name :: machine.deletions;
     machine.volumes <- List.filter (fun volume -> volume <> name) machine.volumes;
     Unix.WEXITED 0, "", ""
   | [ "container"; "delete"; "--force"; _ ] -> Unix.WEXITED 1, "", ""
@@ -137,6 +153,8 @@ let with_machine ?(volumes = [ legacy ]) ?(claimed = [ "/ws/other" ]) check =
        check
          { base_path
          ; volumes
+         ; listings = []
+         ; deletions = []
          ; claimed
          ; left = []
          ; free = kibibytes_on_disk * 1024
@@ -616,11 +634,12 @@ let test_a_copy_chosen_later_that_fails () =
     run_jobs machine;
     says machine "microvm_volume_copy_failed";
     let asked = (open_ask machine).Ask.ask_id in
+    Alcotest.(check (option string)) "the failed copy remains pending without an inventory"
+      (Some copy) (record machine).Record.copying_to;
     machine.service <- Up;
     goes_on machine;
     Alcotest.(check string) "it is asked once" asked (open_ask machine).Ask.ask_id;
-    Alcotest.(check bool) "what could not be deleted is on the list" true
-      (Record.left_behind (Some (record machine)) ~volume:copy))
+    Alcotest.(check (list string)) "only after the original is confirmed" [ copy ] machine.deletions)
 ;;
 
 let test_a_copy_chosen_later_when_the_server_stops () =
@@ -655,11 +674,14 @@ let test_a_copy_chosen_later_when_the_host_stops () =
       first_try machine;
       says machine "서버가 꺼졌습니다";
       let asked = (open_ask machine).Ask.ask_id in
+      Alcotest.(check (option string)) "the outage preserves the copy marker"
+        (Some copy) (record machine).Record.copying_to;
+      Alcotest.(check bool) "and the copy" true (List.mem copy machine.volumes);
       machine.service <- Up;
       goes_on machine;
       Alcotest.(check string) "it is asked once" asked (open_ask machine).Ask.ask_id;
-      Alcotest.(check bool) "what could not be deleted is on the list" true
-        (Record.left_behind (Some (record machine)) ~volume:copy))
+      Alcotest.(check (list string)) "the confirmed original remains" [ legacy ] machine.volumes;
+      Alcotest.(check (list string)) "only the copy was deleted" [ copy ] machine.deletions)
   in
   stopped (fun machine ->
     refused "the service is not up" ~prefix:"microvm_volume_unknown" (boot machine));
@@ -673,6 +695,44 @@ let interrupt_copy machine =
    | exception Eio.Cancel.Cancelled _ -> ()
    | () -> Alcotest.fail "the server did not stop");
   machine.stops <- false
+;;
+
+let test_unknown_or_missing_original_keeps_the_interrupted_copy () =
+  let check first_try =
+    with_copy_chosen_later (fun machine ~copy ->
+      interrupt_copy machine;
+      machine.listings <- [ Unavailable; On_disk [ copy ] ];
+      Alcotest.(check bool) "the failed listing cannot authorize a choice" true
+        (Result.is_error (first_try machine));
+      let notice = (open_ask machine).Ask.ask_id in
+      Alcotest.(check (option string)) "the notice and marker coexist"
+        (Some copy) (record machine).Record.copying_to;
+      Alcotest.(check (list string)) "nothing was deleted without an inventory" [] machine.deletions;
+      waits "the next listing contains only the copy" machine;
+      Alcotest.(check bool) "the source is no longer offered" false
+        (String.equal notice (open_ask machine).Ask.ask_id);
+      Alcotest.(check (list string)) "no keep or retry of a missing original" [ "start_empty" ]
+        (choices machine);
+      Alcotest.(check (option string)) "the choice still owns this copy"
+        (Some copy) (record machine).Record.copying_to;
+      answer machine "start_empty" ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
+      starts_on "the chosen empty volume" (own ~base_path:machine.base_path) machine;
+      Alcotest.(check (list string)) "the only surviving copy stays" [ copy ] machine.volumes;
+      Alcotest.(check bool) "it remains discoverable" true
+        (Record.left_behind (Some (record machine)) ~volume:copy);
+      Alcotest.(check (list string)) "no delete request" [] machine.deletions)
+  in
+  check boot;
+  check choose_again;
+  with_copy_chosen_later (fun machine ~copy ->
+    interrupt_copy machine;
+    machine.listings <- [ On_disk machine.volumes; On_disk [ copy ] ];
+    waits "the original disappeared while saving the notice and stopping the helper" machine;
+    Alcotest.(check (list string)) "only a new volume can be chosen" [ "start_empty" ] (choices machine);
+    Alcotest.(check (option string)) "the last listing controls retirement of the marker"
+      (Some copy) (record machine).Record.copying_to;
+    Alcotest.(check (list string)) "the copy is still on disk" [ copy ] machine.volumes;
+    Alcotest.(check (list string)) "no stale delete" [] machine.deletions)
 ;;
 
 let test_an_interrupted_copy_waits_for_its_question_to_be_saved () =
@@ -820,6 +880,8 @@ let () =
             test_a_copy_chosen_later_when_the_server_stops
         ; Alcotest.test_case "a copy when the host stops" `Quick
             test_a_copy_chosen_later_when_the_host_stops
+        ; Alcotest.test_case "an unavailable listing or a missing original keeps the copy" `Quick
+            test_unknown_or_missing_original_keeps_the_interrupted_copy
         ; Alcotest.test_case "an interrupted copy waits for its question to be saved" `Quick
             test_an_interrupted_copy_waits_for_its_question_to_be_saved
         ; Alcotest.test_case "an answer while the copy marker cannot be cleared" `Quick

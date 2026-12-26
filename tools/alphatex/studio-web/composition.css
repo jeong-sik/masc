@@ -1,0 +1,180 @@
+.music-studio .ms-composition {
+  container: music-composition / inline-size;
+  min-width: 0;
+  background: var(--bg-1);
+  color: var(--fg-2);
+  border-block-end: 1px solid var(--line-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.music-studio .ms-composition > summary {
+  display: list-item;
+  padding: 6px 12px;
+  background: var(--bg-2);
+  border: 0;
+  border-radius: 0;
+  font-weight: 600;
+}
+.ms-composition [data-compose=scope] {
+  color: var(--brass-1);
+  font-weight: 400;
+  margin-inline-start: 8px;
+}
+.ms-harmony {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 12px;
+}
+.ms-harmony :is(header, footer, form), .ms-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.music-studio .ms-harmony :is(input, button, select, summary) {
+  padding-block: 3px;
+  min-height: 24px;
+}
+.ms-harmony input {width: 8rem}
+.ms-harmony strong {color: var(--fg-1); font-weight: 600}
+.ms-harmony [data-compose=notice] {color: var(--warn-fg)}
+.ms-harmony [data-compose=scaleNotes] {font-family: var(--font-mono, monospace); color: var(--fg-3)}
+.ms-harmony form label {min-width: 0; max-width: 100%}
+.ms-composition-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15.5rem, 23%);
+  border: 1px solid var(--line-1);
+  border-radius: 4px;
+  background: var(--bg-2);
+}
+.ms-neck, .ms-next-bar {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 7px;
+  padding: 8px 10px;
+}
+.ms-neck .ms-group {margin-inline-start: auto; flex-wrap: wrap}
+.ms-neck [data-compose=ahead] {margin-inline-end: 6px}
+.ms-harmony [data-compose=candidates] {max-width: min(12rem, 65vw)}
+.music-studio .ms-neck button[aria-pressed=true] {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+}
+.ms-neck-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline-start: 4.2rem;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+}
+.ms-fretboard {
+  display: grid;
+  grid-template-columns: 4.2rem repeat(var(--ms-fret-count), minmax(2rem, 1fr));
+  text-align: center;
+  font: 11px/1.4 var(--font-mono, monospace);
+  isolation: isolate;
+}
+.ms-fretboard > span {
+  background: var(--bg-2);
+  color: var(--fg-3);
+  align-content: center;
+  padding-block: 3px;
+}
+.ms-fretboard .ms-string-label, .ms-fretboard > span:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  grid-column: 1;
+  z-index: 2;
+}
+.ms-fretboard .ms-fret-marker {color: var(--fg-1); font-weight: 700}
+.music-studio .ms-fretboard button[data-fret] {
+  display: grid;
+  place-items: center;
+  padding: 2px 0;
+  min-width: 0;
+  min-height: 27px;
+  border: 0;
+  border-inline-end: 1px solid var(--line-3);
+  border-radius: 0;
+  background: linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+  font: 600 11px/1 var(--font-mono, monospace);
+}
+.music-studio .ms-fretboard button[data-fret="0"] {
+  border-inline-end: 3px solid var(--fg-3);
+  background-color: var(--bg-2);
+}
+.music-studio .ms-fretboard button[data-fret]:is(:hover, :focus-visible) {
+  background-color: var(--selection-bg);
+  outline-offset: -2px;
+}
+.ms-fretboard button > span {
+  display: grid;
+  place-items: center;
+  min-width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--bg-1);
+  border: 1px solid var(--line-3);
+  color: var(--fg-2);
+}
+.ms-fretboard button[data-tone=other] > span {border-color: transparent; color: var(--fg-3); font-weight: 400}
+.ms-fretboard button[data-tone=chord] > span {
+  background: var(--brass-1);
+  color: var(--bg-0);
+  border-color: var(--brass-1);
+}
+.ms-fretboard button[data-tone=tension] > span {
+  border-radius: 4px;
+  border-color: var(--err-fg);
+  color: var(--err-fg);
+}
+.ms-fretboard button.ms-picked-pitch > span {outline: 2px solid var(--focus); outline-offset: 1px}
+.ms-neck footer {color: var(--fg-3); gap: 3px 10px}
+.ms-neck .ms-key-chord {color: var(--brass-1)}
+.ms-neck .ms-key-tension {color: var(--err-fg)}
+.ms-neck [data-compose=mark] {color: var(--focus)}
+.ms-neck [data-compose=caution], .ms-next-bar [data-compose=nextCaution] {color: var(--warn-fg)}
+.ms-next-bar {
+  border-inline-start: 1px solid var(--line-1);
+  gap: 5px;
+}
+.ms-next-bar header {justify-content: space-between}
+.ms-next-bar p:empty, .ms-next-bar [data-compose=ideas]:empty {display: none}
+.ms-next-bar [data-compose=direction] {color: var(--fg-3)}
+.ms-next-bar [data-compose=ideas] {display: grid; gap: 3px}
+.ms-next-bar [data-compose=ideas] > div {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+}
+.music-studio .ms-next-bar [data-idea] {
+  min-width: 4.1rem;
+  font-family: var(--font-mono, monospace);
+  text-align: start;
+  color: var(--brass-1);
+}
+.ms-comparison output {overflow-wrap: anywhere; font-variant-numeric: tabular-nums}
+.ms-comparison select {max-width: min(60vw, 19rem)}
+.ms-comparison details {margin-inline-start: auto; color: var(--fg-3)}
+.ms-comparison details[open] {flex-basis: 100%}
+.music-studio .ms-comparison summary {
+  background: transparent;
+  color: var(--fg-2);
+  border: 0;
+  padding-inline: 0;
+}
+@container music-composition (max-width: 46rem) {
+  .ms-composition-grid {grid-template-columns: minmax(0, 1fr)}
+  .ms-next-bar {border-inline-start: 0; border-block-start: 1px solid var(--line-1)}
+  .ms-neck .ms-group {margin-inline-start: 0}
+  .ms-harmony {padding: 6px}
+  .ms-neck, .ms-next-bar {padding: 7px}
+}
+@media (pointer: coarse) {
+  .music-studio .ms-fretboard button[data-fret] {min-height: 36px}
+}

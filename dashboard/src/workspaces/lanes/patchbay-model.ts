@@ -31,7 +31,8 @@ export type { LaneArchetype }
 export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
 
 export type PatchbayControlKind = 'GATE' | 'SWITCH'
-export type FusionUtilityKind = 'FUSION_INPUT' | 'FUSION_PANEL' | 'FUSION_JUDGE' | 'FUSION_FINAL' | 'FUSION_OUTPUT'
+export type PanelMemberKind = 'FUSION_PANEL' | 'FUSION_JUDGE'
+export type FusionUtilityKind = 'FUSION_INPUT' | PanelMemberKind | 'FUSION_FINAL' | 'FUSION_OUTPUT'
 export type PatchbayUtilityKind = PatchbayControlKind | FusionUtilityKind
 
 export type PatchbayMemberStatus = 'IDLE' | 'BUSY' | 'STOPPED'
@@ -199,7 +200,7 @@ export interface PatchbayModelSeat {
 type FusionSeatBinding =
   | { readonly kind: 'FUSION_INPUT' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
   | {
-      readonly kind: 'FUSION_PANEL' | 'FUSION_JUDGE'
+      readonly kind: PanelMemberKind
       readonly fusionPreset: string
       readonly fusionMember: string
       readonly modelSeat: PatchbayModelSeat
@@ -214,10 +215,25 @@ export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: Patchbay
 
 export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
 
-export function modelSeatProblem(seat: PatchbayModelSeat): { field: keyof PatchbayModelSeat; reason: string } | null {
+// The server reads these counts back through GraphQL Int.
+const MAX_GRAPHQL_INT = 2_147_483_647
+
+export function modelSeatProblem(
+  utility: ModelUtility,
+  utilities: readonly PatchbayUtility[],
+): { field: keyof PatchbayModelSeat | 'fusionMember'; reason: string } | null {
+  if ('fusionMember' in utility) {
+    if (isBlank(utility.fusionMember)) return { field: 'fusionMember', reason: '자리 이름을 적어 주세요.' }
+    if (utilities.some((u) => 'fusionMember' in u && u.kind === utility.kind && u.fusionPreset === utility.fusionPreset
+      && u.id !== utility.id && u.fusionMember === utility.fusionMember)) {
+      return { field: 'fusionMember', reason: '같은 역할에 이 이름을 쓰는 자리가 있습니다.' }
+    }
+  }
+  const seat = utility.modelSeat
   if (isBlank(seat.instructions)) return { field: 'instructions', reason: '지시문을 적어 주세요.' }
-  if (seat.maxOutputTokens !== null && (!Number.isSafeInteger(seat.maxOutputTokens) || seat.maxOutputTokens < 1)) {
-    return { field: 'maxOutputTokens', reason: '최대 출력 토큰 수는 1 이상의 정수로 적어 주세요.' }
+  if (seat.maxOutputTokens !== null && (!Number.isInteger(seat.maxOutputTokens)
+    || seat.maxOutputTokens < 1 || seat.maxOutputTokens > MAX_GRAPHQL_INT)) {
+    return { field: 'maxOutputTokens', reason: `최대 출력 토큰 수는 1부터 ${MAX_GRAPHQL_INT}까지의 정수로 적어 주세요.` }
   }
   if (seat.timeoutS !== null && (!Number.isFinite(seat.timeoutS) || seat.timeoutS <= 0)) {
     return { field: 'timeoutS', reason: '답을 기다리는 시간은 0보다 길어야 합니다.' }
@@ -227,6 +243,11 @@ export function modelSeatProblem(seat: PatchbayModelSeat): { field: keyof Patchb
 
 export function isFusionSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & FusionSeatBinding {
   return utility !== undefined && 'fusionPreset' in utility
+}
+
+/** A panel needs its input, final judge and output even as a draft. */
+export function removableUtility(utility: PatchbayUtility): boolean {
+  return !isFusionSeat(utility) || 'fusionMember' in utility
 }
 
 export interface PatchbayCable {
@@ -1667,14 +1688,10 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  * so a bay left with none is removed too.
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
+  const removed = patch.utilities.find((u) => u.id === utilityId)
+  if (removed === undefined || !removableUtility(removed)) return patch
   const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
-  const removed = cleared.utilities.find((u) => u.id === utilityId)
-  const next = { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
-  // Removing the last seat removes its panel's external jacks as well.
-  if (isFusionSeat(removed) && !next.utilities.some((u) => isFusionSeat(u) && u.fusionPreset === removed.fusionPreset)) {
-    return withoutModule(next, moduleAddrKey({ kind: 'fusion', id: removed.fusionPreset }))
-  }
-  return next
+  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
 }
 
 /**

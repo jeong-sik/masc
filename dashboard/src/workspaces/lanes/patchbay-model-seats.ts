@@ -27,7 +27,7 @@ function quorum(final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>, { utilit
 
 function seatControls(seat: ModelUtility, props: Props) {
   const { order, instructions, webTools, maxOutputTokens, timeoutS } = seat.modelSeat
-  const problem = modelSeatProblem(seat.modelSeat)
+  const problem = modelSeatProblem(seat, props.utilities)
   const change = (fields: Partial<PatchbayModelSeat>) => {
     const model = { ...seat.modelSeat, ...fields }
     props.onChange(seat.kind === 'FUSION_FINAL'
@@ -40,6 +40,14 @@ function seatControls(seat: ModelUtility, props: Props) {
   }
   return html`
     <div className="pb-approval-options">
+      ${'fusionMember' in seat && html`
+        <label>자리 이름
+          <input type="text" className="pb-judge-id" value=${seat.fusionMember} required
+            aria-invalid=${problem?.field === 'fusionMember'}
+            onInput=${(event: SyntheticEvent<HTMLInputElement>) =>
+              props.onChange({ ...seat, fusionMember: event.currentTarget.value })} />
+        </label>
+      `}
       <${OrderField} order=${order} onChange=${(next: string | null) => change({ order: next })} />
       ${seat.kind === 'FUSION_FINAL' && quorum(seat, props)}
       <label><input type="checkbox" checked=${webTools}

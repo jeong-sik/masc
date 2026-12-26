@@ -623,11 +623,8 @@ describe('patchbay-model', () => {
     expect(canConnectJacks(source, target, seats, [], { peerEnabledPatches: [copy] })).toEqual({ ok: true })
     expect(canConnectJacks(source, target, seats, [back])).toEqual({ ok: false, reason: 'turnless_addon_cycle' })
     expect(canConnectJacks(source, target, [], [], { peerEnabledPatches: [copy] })).toEqual({ ok: false, reason: 'undeclared_panel' })
-    const partial = removeUtilityFromPatch(copy, 'ask')
-    expect(partial.cables).toEqual([back])
-    const empty = removeUtilityFromPatch(partial, 'answer')
-    expect(empty.cables).toEqual([])
-    expect(empty.mounted).toEqual([])
+    expect(removeUtilityFromPatch(copy, 'ask')).toBe(copy)
+    expect(removeUtilityFromPatch(copy, 'answer')).toBe(copy)
   })
 
   it('accepts task_created from the owners that accept task_submitted', () => {
@@ -3978,7 +3975,8 @@ describe('PatchbayRack DOM integration', () => {
       resetRelayEnvironmentForTest()
     })
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const orders = ['main', 'research'].map((name) => makeOrder(name, [makeStep('example', name)]))
+    const chosen = ' research '
+    const orders = ['main', 'research', chosen].map((name) => makeOrder(name, [makeStep('example', 'review')]))
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (parseGraphqlRequest(input, init)?.op !== 'modelsScreenQuery') return new Response('{}', { status: 503 })
       return new Response(JSON.stringify({ data: { modelSettings: makeSettings({ orders }) } }),
@@ -3993,10 +3991,10 @@ describe('PatchbayRack DOM integration', () => {
     const panel = within(rack.getByTestId('pb-model-seat-panel-1'))
     const final = within(rack.getByTestId('pb-model-seat-final-judge'))
     const order = panel.getByTestId('pb-judge-order')
-    await waitFor(() => expect(order.querySelector('option[value="research"]')).not.toBeNull())
+    await waitFor(() => expect(order.querySelector(`option[value="${chosen}"]`)).not.toBeNull())
     const save = () => act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
     const write = (field: HTMLElement, value: string) => act(async () => { fireEvent.input(field, { target: { value } }) })
-    await act(async () => { fireEvent.change(order, { target: { value: 'research' } }) })
+    await act(async () => { fireEvent.change(order, { target: { value: chosen } }) })
     const prompt = panel.getByTestId('pb-judge-instructions')
     await write(prompt, '  ')
     await save()
@@ -4016,7 +4014,7 @@ describe('PatchbayRack DOM integration', () => {
     const { utilities, patch } = parseToml(saved[0]!.toml)
     expect(patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(utilities).toContainEqual(expect.objectContaining({
-      id: 'panel-1', order: 'research', instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
+      id: 'panel-1', order: chosen, instructions: 'Check the cited evidence.', web_tools: true, max_output_tokens: 400, timeout_s: 12.5,
     }))
     expect(utilities).toContainEqual(expect.objectContaining({
       id: 'final-judge', min_answered: 2, instructions: 'Keep the dissenting answer.',

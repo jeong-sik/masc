@@ -166,6 +166,19 @@ let test_detail () =
   Alcotest.(check bool) "non-admin never asks for logs" true
     (denied.runtime.addon_view = Installations && not (has denied (Get_addon_logs (Registered target)) cmds))
 
+let test_display () =
+  let open Runtime_addon_detail in
+  let start = initial Rbac.admin_session in
+  let read = Cmd.read_of_get ~epoch:start.epoch ~now (Get_addon_impact target) in
+  let ready = Observed.settle (Observed.answer ~observed_at:now 3) Observed.unreported in
+  let pending = Observed.supersede read ready in
+  let failure = Observed.failure ~reason:"offline" ~retryable:true ~at:now in
+  let failed = Observed.settle (Observed.answer_failed failure) pending in
+  Alcotest.(check bool) "only a settled fresh count may be displayed" true
+    (display ready = Current 3 && display (Observed.invalidate ready) = Outdated
+     && display pending = Checking && display failed = Unavailable "offline"
+     && display Observed.unreported = Not_read)
+
 let test_connection_changes () =
   let answer = Msg.Reply_addon_impact
       {target; started_at = now; result = Ok { complete = true; items = [] }} in
@@ -175,8 +188,8 @@ let test_connection_changes () =
   Alcotest.(check bool) "detach checks the current wiring, even for an unchanged file" true
     (Option.is_some confirmation.inline_modal && has confirmation (Get_addon_impact target) commands
      && match confirmation.runtime.addon_detail with
-        | Some (Impact (held, Observed.Loading _)) -> held = target
-        | Some (Impact _ | Journal _) | None -> false);
+        | Some (Impact (held, slot)) -> held = target && Observed.is_loading slot
+        | Some (Journal _) | None -> false);
   let notice (m : Model.t) event =
     Update.step ~now m (Msg.Sse_event {epoch = m.epoch; event = Msg.Sse_observer_delivery {
         cursor = Some 1; decoded = Wire_observer.Event event }})
@@ -345,5 +358,6 @@ let () =
                      Alcotest.test_case "independent list positions" `Quick test_list_cursors;
                      Alcotest.test_case "connection changes" `Quick test_connection_changes;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
-      "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;
+      "detail", [ Alcotest.test_case "stale and refreshing counts" `Quick test_display;
+                  Alcotest.test_case "permissions and response identity" `Quick test_detail;
                   Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]

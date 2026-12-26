@@ -69,15 +69,27 @@ let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
      | [] -> line ~width (word lang "이 기간에 읽을 수 있는 로그가 없습니다" "No readable logs in this period")
      | rows -> List.concat_map entry rows)
 
-let observed ~width ~lang render = function
-  | Observed.Value { data; freshness = Fresh; _ } -> render data
-  | Observed.Failed failure
-  | Observed.Value { freshness = Stale; reading = Observed.Read_failed failure; _ } ->
-      line ~width ~tone:Line_error (failure.reason ^ " · [r] " ^ word lang "다시 읽기" "Reload")
-  | Observed.Value { freshness = Stale; _ } ->
+type 'a display = Current of 'a | Checking | Outdated | Unavailable of string | Not_read
+
+let display = function
+  | Observed.Value { data; freshness; reading; _ } ->
+      (match reading with
+       | Observed.Idle -> (match freshness with Fresh -> Current data | Stale -> Outdated)
+       | Reading _ -> Checking
+       | Read_failed failure -> Unavailable failure.reason)
+  | Observed.Failed failure -> Unavailable failure.reason
+  | Observed.Loading _ -> Checking
+  | Observed.Absent | Observed.Unreported -> Not_read
+
+let observed ~width ~lang render slot =
+  match display slot with
+  | Current data -> render data
+  | Unavailable reason ->
+      line ~width ~tone:Line_error (reason ^ " · [r] " ^ word lang "다시 읽기" "Reload")
+  | Outdated ->
       line ~width ~tone:Line_warn (word lang "정보가 바뀌었습니다 · [r] 다시 읽기" "Out of date · [r] Reload")
-  | Observed.Loading _ -> line ~width (word lang "읽는 중" "Loading")
-  | Observed.Absent | Observed.Unreported -> line ~width (word lang "[r] 다시 읽기" "[r] Reload")
+  | Checking -> line ~width (word lang "읽는 중" "Loading")
+  | Not_read -> line ~width (word lang "[r] 다시 읽기" "[r] Reload")
 
 let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
   let say = word m.lang in
@@ -169,12 +181,12 @@ let lines ~width (m : Model.t) =
           match Runtime_addons_store.selected_catalog_preview rt with
           | Some (p, _) -> preview_lines ~width ~lang p
           | None ->
-              match rt.addon_package_preview with
-              | Observed.Failed error | Observed.Value { reading = Observed.Read_failed error; _ } ->
-                  line ~width ~tone:Line_error error.reason
-              | Observed.Value { data = (path, _); _ } when String.equal path manifest_path ->
+              match display rt.addon_package_preview with
+              | Unavailable reason -> line ~width ~tone:Line_error reason
+              | Checking -> line ~width (word lang "미리보기 읽는 중" "Loading preview")
+              | Current (path, _) when String.equal path manifest_path ->
                   line ~width ~tone:Line_warn (word lang "패키지 변경됨 · [r] 다시 읽기" "Package changed · [r] Reload")
-              | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Value _ ->
+              | Outdated | Not_read | Current _ ->
                   line ~width (word lang "[Enter] 미리보기" "[Enter] Preview"))
   | Logs _ -> journal_lines ~width m
   | Installations | History ->

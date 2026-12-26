@@ -358,18 +358,19 @@ let detach_rows (model : Model.t) instance_id =
                                     "The affected connections could not all be checked." ] in
   let summary (d : Wire_lane_addons.addon_declaration) =
     match model.runtime.addon_detail with
-    | Some (Impact (target, Observed.Loading _))
+    | Some (Impact (target, slot))
       when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
-        [ `Hint, say "연결을 다시 확인하는 중입니다." "Reading current connections." ]
-    | Some (Impact (target, Observed.Value { data; freshness = Fresh; reading = Idle; _ }))
-      when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
+      (match Runtime_addon_detail.display slot with
+      | Checking -> [ `Hint, say "연결을 다시 확인하는 중입니다." "Reading current connections." ]
+      | Outdated | Unavailable _ | Not_read -> incomplete
+      | Current data ->
         let count change = List.fold_left (fun n (row : Wire_addon_impact.item) ->
           if row.change = change then n + 1 else n) 0 data.items in
         let provided = count Provided and dependent = count Dependent and kept = count Retained in
         [ `Hint, Printf.sprintf "%s %d · %s %d · %s %d"
             (say "사라짐" "Removed") provided (say "연결 끊김" "Disconnected") dependent
             (say "남음" "Kept") kept ]
-        @ (if data.complete then [] else incomplete)
+        @ (if data.complete then [] else incomplete))
     | Some (Impact _ | Journal _) | None -> incomplete
   in
   match Runtime_addon_rows.selected model.runtime with

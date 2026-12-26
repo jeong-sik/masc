@@ -52,6 +52,30 @@ describe('regional calendar rules', () => {
     expect(preview({ ...cron, zone: '-05:00' }, '2024-01-01T00:00:00Z', 1)).toEqual(['2024-03-10T07:00:00.000Z'])
   })
 
+  it.each([
+    { kind: 'daily', hour: 0, minute: 15, second: 0, zone: newYork } as const,
+    { kind: 'cron', expression: '15 0 * * *', zone: newYork } as const,
+  ])('does not turn a saved $kind run into the previous day on a different clock', repeat => {
+    const now = Date.parse('2027-01-02T00:00:00Z')
+    // Midnight plus fifteen minutes with a -03:00 offset. The browser sees
+    // 23:15 on June 30. Neither that day nor "start now" is a valid guess.
+    const due = '2027-07-01T03:15:00Z'
+    const edit = storedWhenEdit({
+      repeat, nextDueAt: due, dueAt: null, expiresAt: null, expiresAtUnix: null,
+    }, now)
+    if (edit === null) throw new Error('could not open the schedule')
+    expect(whenEditArguments(edit, now)).toEqual({ ok: true, value: {} })
+    expect(editRuns(edit, now, 2).storedDue).toBe(Date.parse(due))
+    expect(edit.draft.weekly.from).toBeNull()
+    const weekly = { ...edit.draft.weekly, minute: 30 }
+    const change = (from: string | null) =>
+      whenEditArguments({ ...edit, draft: { ...edit.draft, weekly: { ...weekly, from } } }, now)
+    expect(change(null).ok).toBe(false)
+    expect(change('2027-07-01')).toMatchObject({
+      ok: true, value: { recurrence_minute: 30, recurrence_start_date: '2027-07-01' },
+    })
+  })
+
   it('uses the offset on the stored run to recover its date and keeps that run until an edit', () => {
     const now = Date.parse('2024-01-02T00:00:00Z')
     const due = '2024-07-01T04:30:17Z'

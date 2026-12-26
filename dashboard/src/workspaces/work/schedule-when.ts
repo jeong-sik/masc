@@ -11,7 +11,7 @@
 import { daysAhead, MS_PER_DAY, readInstantMs, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
 import {
-  calendarRuns, cronFields, cronNumbers, cronWeekDays, hasDay, inWeekOrder, readCron, sameDays, WEEK_DAYS, WORK_DAYS,
+  calendarRuns, cronFields, cronNumbers, cronWeekDays, hasDay, inWeekOrder, namesInstant, readCron, sameDays, WEEK_DAYS, WORK_DAYS,
   type CalendarRule, type WeekDay,
 } from './schedule-calendar'
 import type { ScheduleRow } from './schedule-observation'
@@ -83,12 +83,24 @@ function newWhen(now: number): WhenDraft {
   }
 }
 
-/** The day somebody chose for a stored rule to start on: its next run is later than the rule's own. */
+function calendarRule(when: WeeklyWhen | CronWhen): CalendarRule | null {
+  return when.kind === 'weekly' ? weeklyRule(when) : readCron(when.expression)
+}
+
+function clockForStart(when: WeeklyWhen | CronWhen, due: number) {
+  const zone = calendarZone(when.zone)
+  if (zone === null || zone.kind === 'fixed') return zone
+  const rule = calendarRule(when)
+  return rule !== null && namesInstant(rule, zone, due) ? zone : null
+}
+
+/** A later first run can reveal the start day only on a clock that agrees with the saved instant. */
 function storedStart(when: WeeklyWhen | CronWhen, due: number | null, now: number): string | null {
   if (due === null || due <= now) return null
-  const zone = calendarZone(when.zone)
+  const zone = clockForStart(when, due)
+  if (zone === null) return null
   const [next] = nextRuns(when, now, 1) ?? []
-  return zone === null || next === undefined || due <= next ? null : zoneDay(due, zone)
+  return next === undefined || due <= next ? null : zoneDay(due, zone)
 }
 
 function storedWhen(row: Pick<ScheduleRow, 'repeat' | 'nextDueAt' | 'dueAt'>, now: number): WhenDraft | null {
@@ -239,7 +251,7 @@ export function nextRuns(when: When, now: number, count: number): readonly numbe
     }
     case 'weekly':
     case 'cron': {
-      const rule = when.kind === 'weekly' ? weeklyRule(when) : readCron(when.expression)
+      const rule = calendarRule(when)
       const zone = calendarZone(when.zone)
       return rule === null || zone === null ? null : calendarRuns(rule, zone, now, count, when.from)
     }
@@ -283,7 +295,9 @@ function whenArguments(when: When, now: number): Result<Record<string, unknown>,
 
 /** The server uses its own zone data to choose the first instant, just as it will for later runs. */
 function startingOn({ zone, from }: CalendarPlace, rule: Record<string, unknown>): Result<Record<string, unknown>, string> {
-  return ok({ ...rule, recurrence_timezone: zone, ...(from === null ? {} : { recurrence_start_date: from }) })
+  const name = zone.trim()
+  if (name === '') return err('시간대를 고르거나 지역 이름을 적으세요.')
+  return ok({ ...rule, recurrence_timezone: name, ...(from === null ? {} : { recurrence_start_date: from }) })
 }
 
 /** A schedule's time while a person sets it. */
@@ -330,17 +344,20 @@ export function editRuns(edit: WhenEdit, now: number, count: number): {
   return { storedDue, preview }
 }
 
+/** A future start date is implicit in the stored instant. A browser that
+ *  cannot place it on the original clock must ask the person editing it. */
+export function needsStartDate(edit: WhenEdit, now: number): boolean {
+  if (edit.stored === null || edit.due === null || edit.due <= now || isAsStored(edit)) return false
+  const original = chosenWhen(edit.stored)
+  return 'zone' in original && clockForStart(original, edit.due) === null
+}
+
 /** The arguments to save it with: none while it is what the server already has, which leaves the next run alone. */
 export function whenEditArguments(edit: WhenEdit, now: number): Result<Record<string, unknown>, string> {
   if (isAsStored(edit)) return ok({})
   const when = chosenWhen(edit.draft)
-  // A future first date is implicit in the saved instant. Without the
-  // original clock, dropping it could move the first run forward by months.
-  if (edit.stored !== null && edit.due !== null && edit.due > now && 'zone' in when && when.from === null) {
-    const original = chosenWhen(edit.stored)
-    if ('zone' in original && calendarZone(original.zone) === null) {
-      return err('저장된 시간대에서 시작일을 확인할 수 없습니다. 시간대와 시작 날짜를 직접 골라 주세요.')
-    }
+  if ('zone' in when && when.from === null && needsStartDate(edit, now)) {
+    return err('저장된 시각에서 시작일을 확인할 수 없습니다. 시작 날짜를 직접 골라 주세요.')
   }
   const timing = whenArguments(when, now)
   return timing.ok && edit.expiry !== null ? ok({ ...timing.value, expires_at_unix: edit.expiry }) : timing

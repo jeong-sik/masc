@@ -18,6 +18,7 @@ import metro from './metro/small.webp'
 import stitch from './stitch/small.webp'
 import najeon from './najeon/small.webp'
 import city from './city/small.webp'
+import samguk from './samguk/small.webp'
 
 export type { LookId }
 
@@ -113,5 +114,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.84 0.118 78)',
     small: city,
     load: () => import('./city/index'),
+  },
+  samguk: {
+    name: '촛불지',
+    ground: 'oklch(0.225 0.06 282)',
+    ink: 'oklch(0.959 0.05 83)',
+    accent: 'oklch(0.864 0.135 78)',
+    small: samguk,
+    load: () => import('./samguk/index'),
   },
 }

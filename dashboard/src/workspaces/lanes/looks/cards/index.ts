@@ -13,4 +13,5 @@ export const cardStyles: Readonly<Record<LookId, () => Promise<string>>> = {
   stitch: async () => (await import('./stitch.css?inline')).default,
   najeon: async () => (await import('./najeon.css?inline')).default,
   city: async () => (await import('./city.css?inline')).default,
+  samguk: async () => (await import('./samguk.css?inline')).default,
 }

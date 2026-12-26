@@ -116,6 +116,13 @@ let test_a_header_that_is_sent_goes_whole () =
     ; ( {|curl -H 'Cookie: a=it'\''s; sid=fakepw1' h && run|}
       , {|curl -H 'Cookie: [REDACTED]' h && run|} )
     ; "curl -H'Cookie: a&fakepw1' h; run", "curl -H'Cookie: [REDACTED]' h; run"
+    ; "curl -sH'Cookie: a|fakepw1' h; run", "curl -sH'Cookie: [REDACTED]' h; run"
+    ; "curl -oH'Cookie: a|path' h; run", "curl -oH'Cookie: [REDACTED]|path' h; run"
+    ; ( {|curl -sSLH"Authorization: Bearer 1|fakepw1" h; run|}
+      , {|curl -sSLH"Authorization: Bearer [REDACTED]" h; run|} )
+    ; "curl -H ' X-Api-Key: a&fakepw1' h; run", "curl -H ' X-Api-Key: [REDACTED]' h; run"
+    ; ( "curl -fsSH'\tCookie: ab$fakepw1' https://cookie:x1@h/up"
+      , "curl -fsSH'\tCookie: [REDACTED]' https[REDACTED]h/up" )
     ; {|curl "--header=Cookie: a&fakepw1" h; run|}, {|curl "--header=Cookie: [REDACTED]" h; run|}
     ];
   (* It does when the text says so. *)
@@ -236,6 +243,10 @@ let test_a_text_that_nobody_runs () =
       , {|curl -H "Authorization: [REDACTED]" u; run|} )
     ; ( "curl -H X-Api-Key:abc https://h.test/v1/items"
       , "curl -H X-Api-Key:[REDACTED] https://h.test/v1/items" )
+    ; ( {|curl -H Authorization:Bearer\ fakepw1 https://h.test/v1/items|}
+      , {|curl -H Authorization:Bearer\ [REDACTED] https://h.test/v1/items|} )
+    ; ( {|curl -H X-Api-Key:abc\\ https://h.test/v1/items|}
+      , {|curl -H X-Api-Key:[REDACTED]\\ https://h.test/v1/items|} )
     ; ( {|X-Goog-Api-Key: "abc" # 배포에 써요|}
       , {|X-Goog-Api-Key: "[REDACTED]" # 배포에 써요|} )
     ; "curl https://u:a;b;c@h/x", "curl https[REDACTED]h/x"

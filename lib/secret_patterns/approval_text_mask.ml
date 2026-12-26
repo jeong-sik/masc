@@ -313,20 +313,27 @@ let header_values text =
     values [] (List.rev placed)
 ;;
 
-let header_flags = [ "-H"; "--header="; "--proxy-header=" ]
+(* Only short options without an argument can precede [-H] in the same word.
+   In [-oH...] the H belongs to the output path. See [curl --help all]. *)
+let curl_switch = String.contains "012346:#afgijklnpqsvBGIJLMNORSVZ"
+
+let after_curl_header_flag argument flag =
+  match List.find_opt (starts_at argument flag) [ "--header="; "--proxy-header=" ] with
+  | Some sign -> flag + String.length sign
+  | None when starts_at argument flag "-" ->
+    let next = skip argument (flag + 1) curl_switch in
+    if starts_at argument next "H" then next + 1 else flag
+  | None -> flag
+;;
 
 (* Whether an argument of [curl] is a header from its start. In
    [https://cookie:x1@h/up] the name is a user, and what is behind it says where [curl]
    sends the rest. *)
 let is_a_header argument =
   let flag = quote_signs argument 0 in
-  let behind_flag =
-    match List.find_opt (starts_at argument flag) header_flags with
-    | Some sign -> quote_signs argument (flag + String.length sign)
-    | None -> flag
-  in
+  let value = quote_signs argument (after_curl_header_flag argument flag) in
   match Prose.headers argument with
-  | { Prose.name; name_stop = _; value = _ } :: _ -> name = behind_flag
+  | { Prose.name; name_stop = _; value = _ } :: _ -> name = skip argument value is_space
   | [] -> false
 ;;
 

@@ -249,10 +249,12 @@ let around sign open_quotes =
   List.filter (fun other -> not (String.equal sign (String.make 1 other))) open_quotes
 ;;
 
-(* [-H Cookie:a=b; c=d h/x]: a blank ends the argument, but not behind a [;] or a [,]. *)
+(* A blank ends the argument, except after [;] or [,] or when escaped,
+   as in [-H Authorization:Bearer\ token h/x]. *)
 let rec argument_past text i ~stop =
   if i >= stop
      || (is_blank text.[i]
+         && (i - slashes_before text i) mod 2 = 0
          &&
          match text.[i - 1] with
          | ';' | ',' -> false

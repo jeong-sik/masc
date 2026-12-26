@@ -44,7 +44,13 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
-`pr-python-bin-free.yml` also runs on every pull request, and
+The same diff selects the optional jobs. Only a change to an OCaml source
+or interface starts suite selection. At the top of a native stack the selector
+compares the tested tree with the stack base, including changes below the top.
+The Python checks in `pr-python-bin-free.yml` run for installer, script, test
+fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
+workflow inputs selected by `pr_source_changes.py`. They also support manual
+dispatch. A skipped job provides no test result.
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.

@@ -199,8 +199,8 @@ class GraphqlSchemaInputs(unittest.TestCase):
         self.assertFalse(SOURCES.needs_graphql_schema_check([]))
 
 
-class RocqAnswer(unittest.TestCase):
-    """The command line answer, read from a real two-commit repository."""
+class PullRequestChecks(unittest.TestCase):
+    """Select work from real commits, including changes below a stack top."""
 
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
@@ -233,66 +233,112 @@ class RocqAnswer(unittest.TestCase):
         self.run_git("commit", "-q", "-m", path)
         return self.run_git("rev-parse", "HEAD")
 
-    def answer(self, merge: str, stack: str = "", answer: str = "rocq-proofs") -> str:
+    def decision(self, merge: str, stack: str = "") -> dict[str, bool | str | None]:
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--git-dir", self.git, "--remote", "origin",
-             "--merge", merge, "--answer", answer],
+             "--merge", merge],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
-        return done.stdout.strip()
+        return json.loads(done.stdout)
+
+    def test_fetch_failure_does_not_skip_checks(self) -> None:
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": "b" * 40}})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, stack)
+
+    def test_a_doc_change_skips_both_jobs(self) -> None:
+        merge = self.commit("docs/guide.md", "guide\n")
+        plan = self.decision(merge)
+        self.assertIsNone(plan["ocaml_since"])
+        self.assertIs(plan["binary_free"], False)
+
+    def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        merge = self.commit("lib/keeper.ml", "let x = 1\n")
+        plan = self.decision(merge)
+        self.assertEqual(plan["ocaml_since"], base)
+        self.assertIs(plan["binary_free"], False)
+        self.assertIs(plan["src"], True)
+
+    def test_installer_change_runs_python_without_selecting_ocaml_suites(self) -> None:
+        merge = self.commit("scripts/install-runtime-setup.py", "value = 1\n")
+        plan = self.decision(merge)
+        self.assertIs(plan["binary_free"], True)
+        self.assertIsNone(plan["ocaml_since"])
+
+    def test_a_stack_checks_lower_changes_only_at_the_top(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.run_git("rev-parse", "HEAD")
+        lower = self.commit("lib/masc_tui/protocol/notes_graphql_query.mli", "val note : string\n")
+        top = self.commit("dashboard/src/note.ts", "export const note = 1\n")
+        stack = {"number": 1, "size": 2, "base": {"sha": base}}
+        bottom = self.decision(lower, json.dumps({**stack, "position": 1}))
+        self.assertIsNone(bottom["ocaml_since"])
+        self.assertIs(bottom["binary_free"], False)
+        plan = self.decision(top, json.dumps({**stack, "position": 2}))
+        self.assertEqual(plan["ocaml_since"], base)
+        self.assertEqual(plan["dashboard_since"], base)
+        self.assertIs(plan["binary_free"], True)
+        self.assertIs(plan["src"], True)
+        self.assertIsNone(self.decision(top)["ocaml_since"])
+
+    def test_a_malformed_stack_still_checks_the_pull_request(self) -> None:
+        merge = self.commit("test/test_installer.py", "value = 2\n")
+        self.assertIs(self.decision(merge, "invalid")["binary_free"], True)
 
     def test_a_proof_change_answers_true(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
-        self.assertEqual(self.answer(merge), "true")
+        self.assertIs(self.decision(merge)["rocq"], True)
 
     def test_an_ordinary_source_change_answers_false(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_a_lower_stack_layer_answers_false(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack), "false")
+        self.assertIs(self.decision(merge, stack)["rocq"], False)
 
     def test_a_radio_change_answers_true_for_radio_web_only(self) -> None:
         merge = self.commit("addons/radio/web.py", "x = 1\n")
-        self.assertEqual(self.answer(merge, answer="radio-web"), "true")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["radio_web"], True)
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_an_ordinary_source_change_answers_false_for_radio_web(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge, answer="radio-web"), "false")
+        self.assertIs(self.decision(merge)["radio_web"], False)
 
     def test_a_lower_stack_layer_answers_false_for_radio_web(self) -> None:
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack, answer="radio-web"), "false")
+        self.assertIs(self.decision(merge, stack)["radio_web"], False)
 
     def test_a_schema_change_answers_true_for_graphql_schema_only(self) -> None:
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_an_ordinary_source_change_answers_false_for_graphql_schema(self) -> None:
         merge = self.commit("lib/graphql_api.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge)["graphql_schema"], False)
 
     def test_a_lower_stack_layer_answers_false_for_graphql_schema(self) -> None:
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge, stack)["graphql_schema"], False)
 
     def test_a_hive_cli_bump_answers_true_for_graphql_schema(self) -> None:
         merge = self.commit("scripts/ci/hive-cli/package.json", "{}\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_deleting_the_schema_answers_true_for_graphql_schema(self) -> None:
         self.commit("schema.graphql", "type Query { ping: String }\n")
         self.run_git("rm", "-q", "schema.graphql")
         self.run_git("commit", "-q", "-m", "rm schema.graphql")
         merge = self.run_git("rev-parse", "HEAD")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_moving_the_schema_answers_true_for_graphql_schema(self) -> None:
         # The script lists a move under both names (--no-renames).
@@ -300,7 +346,7 @@ class RocqAnswer(unittest.TestCase):
         self.run_git("mv", "schema.graphql", "api.graphql")
         self.run_git("commit", "-q", "-m", "mv schema.graphql")
         merge = self.run_git("rev-parse", "HEAD")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_a_top_stack_layer_reads_the_schema_change_of_a_lower_layer(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
@@ -308,15 +354,15 @@ class RocqAnswer(unittest.TestCase):
         self.commit("schema.graphql", "type Query { ping: String }\n")
         merge = self.commit("lib/x.ml", "let x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "true")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge, stack)["graphql_schema"], True)
+        self.assertIs(self.decision(merge)["graphql_schema"], False)
 
     def test_a_top_stack_layer_answers_true_for_radio_web(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
         base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertEqual(self.answer(merge, stack, answer="radio-web"), "true")
+        self.assertIs(self.decision(merge, stack)["radio_web"], True)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,8 @@ interface Case {
   /** Of whom something is said that comes from this rule of WCAG. */
   readonly told?: readonly (readonly [rule: string, whom: readonly string[]])[]
 }
+const TABS = `<div role="tablist"><button role="tab" id="day" aria-selected="true" aria-controls="of-day">Today</button> <button role="tab" id="week" aria-selected="false" aria-controls="of-week">This week</button></div>
+  <p role="tabpanel" id="of-day">Rye and spelt</p><p role="tabpanel" id="of-week" hidden>Rye, spelt, oats and a loaf of buckwheat on Friday</p>`
 const CASES: readonly Case[] = [
   {
     state: 'hover', shows: ['kept', 'pale', 'grows', 'card', 'turns'], hides: ['same'], moves: ['turns'], flaws: ['contrast pale'],
@@ -65,10 +67,10 @@ const CASES: readonly Case[] = [
       <dialog id="ask"><p id="faint">Shall it be cancelled?</p></dialog><div id="map" popover><p>Past the bridge</p></div>`,
   },
   {
-    state: 'checked', shows: ['picked', 'one', 'two', 'held'], hides: ['lost'], written: ['one'],
-    styles: `.hidden input { position: absolute; opacity: 0 } .hidden span { padding: 4px 12px } #picked:checked + span, [aria-pressed="true"] { background: ${INK}; color: #fff }`,
+    state: 'checked', shows: ['picked', 'one', 'two', 'held', 'day', 'week'], hides: ['lost'], written: ['one', 'day'],
+    styles: `.hidden input { position: absolute; opacity: 0 } .hidden span { padding: 4px 12px } #picked:checked + span, [aria-pressed="true"], [aria-selected="true"] { background: ${INK}; color: #fff }`,
     body: `<label class="hidden"><input type="checkbox" id="picked"><span>Sliced</span></label> <label class="hidden"><input type="checkbox" id="lost"><span>Wrapped</span></label>
-      <label><input type="radio" name="size" id="one" checked> One</label> <label><input type="radio" name="size" id="two"> Two</label> <button id="held" aria-pressed="false">Remember</button>`,
+      <label><input type="radio" name="size" id="one" checked> One</label> <label><input type="radio" name="size" id="two"> Two</label> <button id="held" aria-pressed="false">Remember</button> ${TABS}`,
   },
   {
     // What cannot be used may be pale.
@@ -143,6 +145,13 @@ test('what becomes of elements in a state is told, and nothing of it stays', PAT
     assert.deepEqual(await during(eyes, html, 'focus', markOf('below')), { missing: false, unseen: [] })
     assert.deepEqual(await during(eyes, html, 'hover', markOf('shut')), { missing: false, unseen: [markOf('shut')] })
     assert.deepEqual(await during(eyes, html, 'hover', 'e99'), { missing: true, unseen: [] })
+  })
+
+  await t.test('a tab that is chosen takes the choice and the place of the panel from another', async () => {
+    const html = sheetOf('[aria-selected="true"] { background: #222; color: #fff }', TABS), { markOf } = idsIn(html), { tried: [week] } = await triedOn(eyes, html, 'checked', markOf('week'))
+    const shown = (id: string) => week!.changes.laid.things.filter(thing => thing.mark === markOf(id)).map(({ was, is }) => [was, is].map(one => !!one?.node))
+    assert.deepEqual([shown('of-day'), shown('of-week')], [[[true, false]], [[false, true]]])
+    assert.ok(week!.changes.findings.some(f => f.thing?.mark === markOf('day')), 'the other looks otherwise too')
   })
 
   await t.test('what its foundation promises', async () => {

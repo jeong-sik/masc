@@ -56,9 +56,23 @@ function turn(state: State, which: readonly number[], HELD: string, UNDO: string
     // A press leaves no ring on what it opens.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
+  /** What holds several of which one is chosen at a time. */
+  const GROUPS = new Map([['tab', '[role="tablist"]'], ['radio', '[role="radiogroup"]'], ['option', '[role="listbox"]'], ['menuitemradio', ':is([role="group"], [role="menu"])']])
   const check = (e: HTMLElement) => {
-    if (e instanceof HTMLInputElement) e.checked = !e.checked
-    else flip(e, ['aria-pressed', 'aria-selected', 'aria-checked'].find(name => e.hasAttribute(name)) ?? (e.matches('[role="tab"], [role="option"]') ? 'aria-selected' : 'aria-checked'))
+    if (e instanceof HTMLInputElement) { e.checked = !e.checked; return }
+    const name = ['aria-pressed', 'aria-selected', 'aria-checked'].find(name => e.hasAttribute(name)) ?? (e.matches('[role="tab"], [role="option"]') ? 'aria-selected' : 'aria-checked')
+    flip(e, name)
+    const role = e.getAttribute('role') ?? '', holds = GROUPS.get(role)
+    const group = holds && e.getAttribute(name) === 'true' ? e.closest(`${holds}:not([aria-multiselectable="true"])`) : null
+    if (!group) return
+    // On the page a script lets go of the one that was chosen, and shows the panel of the new one instead.
+    const comes = named(e, 'aria-controls')
+    for (const other of group.querySelectorAll(`[role="${role}"][${name}="true"]`)) if (other !== e) {
+      const goes = named(other, 'aria-controls')
+      set(other, name, 'false')
+      if (goes && comes?.hasAttribute('hidden')) set(goes, 'hidden', '')
+    }
+    if (comes) set(comes, 'hidden', null)
   }
   const disable = (e: HTMLElement) => {
     // A button that only says that it cannot be used can still have the focus.

@@ -98,7 +98,7 @@ let while_damaged ~base_path path_of check =
   Out_channel.with_open_bin path (fun out -> output_string out whole);
   open_board ~base_path
 
-let with_board_workspace f =
+let with_board_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -112,7 +112,9 @@ let with_board_workspace f =
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
       open_board ~base_path;
-      f ~base_path ~config)
+      f ~env ~base_path ~config)
+
+let with_board_workspace f = with_board_workspace_env (fun ~env:_ -> f)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?board_reader ?reads_attachment ?reads_keeper query =
@@ -398,6 +400,48 @@ let read_post_root ~config ~caller ~board_reader ~fields post_id =
        post_id fields)
   |> fun response ->
   Yojson.Safe.Util.(response |> member "data" |> member "boardPost")
+
+let graphql_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane ->
+    lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* The roots read the Board, and a row reads its reactions, the karma and the
+   chains when a field asks for them. All of it is one job on a worker. *)
+let test_a_board_query_is_answered_on_a_worker () =
+  with_board_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  let (_ : Board.Sub_board_id.t) = create_sub_board ~slug:"ops" ~access:Board.Open in
+  let post_id = create_post ~author:"alice" ~hearth:"ops" ~title:"Plan" "Hello @bob" in
+  let (_ : string) =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"bob" "a reply"
+  in
+  let query =
+    Printf.sprintf
+      "{ boardSubBoards { ... on BoardSubBoardsReady { subBoards { slug postCount } } } \
+         boardHearths { name count } \
+         boardPosts(sortBy: RECENT) { count posts { %s } } \
+         boardPost(id: %S) { ... on BoardPostFound { post { %s } comments { content \
+         reactions { emoji } } } } }"
+      post_fields post_id post_fields
+  in
+  let answer () =
+    let json = exec_ok ~config query in
+    Alcotest.(check (list string)) "no error" [] (error_messages json);
+    Yojson.Safe.to_string json
+  in
+  let expected = answer () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let jobs = graphql_pool_jobs () in
+  Alcotest.(check string) "a worker gives the same answer" expected (answer ());
+  Alcotest.(check int) "in one job" 1 (graphql_pool_jobs () - jobs)
 
 (* [boardPosts], [boardPost] and [node(id:)] give one post the same values.
    The post has a vote and a reaction of the caller and stands second in a
@@ -1594,6 +1638,8 @@ let () =
             `Quick test_two_closed_posts_with_one_successor_are_one_chain
         ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"
             `Quick test_board_post_chain_matches_the_list_for_the_reader
+        ; Alcotest.test_case "a Board query is answered on a worker" `Quick
+            test_a_board_query_is_answered_on_a_worker
         ; Alcotest.test_case "a BoardPost Node is the listed post" `Quick
             test_post_node_is_the_listed_post
         ; Alcotest.test_case "a BoardComment Node is the thread's comment" `Quick

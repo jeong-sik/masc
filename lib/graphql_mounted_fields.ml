@@ -591,6 +591,7 @@ let world_memory_and_skills_fields =
         Ok
           { Graphql_world_memory_and_skills.config = live.Graphql_request_context.workspace_config
           ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+          ; verification_page = live.Graphql_request_context.verification_page
           })
 
 (* ------------------------------------------------------------------------- *)

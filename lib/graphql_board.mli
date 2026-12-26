@@ -36,6 +36,9 @@ type attachment_reader = {
 
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Gql_field_error.Schema.field list;
+      (** Execute on a pool domain ([Graphql_execution.create]'s [pool_fields]):
+          each root and each value a row reads later comes from the Board, which
+          a worker may read, and the other fields take theirs from those. *)
   post_typ : ('ctx, post_row option) Gql_field_error.Schema.typ;
   comment_typ : ('ctx, comment_row option) Gql_field_error.Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;

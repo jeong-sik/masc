@@ -167,6 +167,8 @@ type live_ctx = {
   lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
+  verification_page :
+    Verification_requests_page.question -> (Verification_requests_page.page, string) result;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -182,24 +184,24 @@ type ctx =
   | Introspection_only
   | Live of live_ctx
 
-(* One request asks for a window twice: before its pool job and in it. *)
-let read_each_window_once read =
+(* One request asks a question twice: before its pool job and in it. *)
+let answer_each_once read =
   let answers = ref [] in
-  fun window ->
-    match List.assoc_opt window !answers with
+  fun question ->
+    match List.assoc_opt question !answers with
     | Some answer -> answer
     | None ->
-        let answer = read window in
-        answers := (window, answer) :: !answers;
+        let answer = read question in
+        answers := (question, answer) :: !answers;
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
   let models_metrics =
-    read_each_window_once (fun (window_minutes, bucket_minutes) ->
+    answer_each_once (fun (window_minutes, bucket_minutes) ->
       sources.models_metrics ~window_minutes ~bucket_minutes)
   in
   let keeper_costs =
-    read_each_window_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+    answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
   in
   let tasks_cache = ref None in
   let load_tasks () =
@@ -251,6 +253,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       lane_runs_cache = ref None;
       keeper_groups_cache = ref None;
       keeper_reader_cache = ref None;
+      verification_page = answer_each_once (Verification_requests_page.answer ~config);
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
       response_cache_taint = ref false;

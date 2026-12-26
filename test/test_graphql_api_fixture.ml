@@ -15,7 +15,7 @@ let temp_dir () =
 let cleanup_dir dir =
   try Fs_compat.remove_tree dir with _ -> ()
 
-let with_workspace f =
+let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -28,7 +28,28 @@ let with_workspace f =
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
-      f ~base_path ~config)
+      f ~env ~base_path ~config)
+
+let with_workspace f = with_workspace_env (fun ~env:_ -> f)
+
+(* A pool of one worker, as the server installs one. *)
+let with_worker env f =
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+
+(* The jobs handed to the pool under a name that ends with [suffix]. A job
+   that starts another one runs it itself, and that one is not counted. *)
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane ->
+    lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
 
 let ok_or_fail label = function
   | Ok v -> v

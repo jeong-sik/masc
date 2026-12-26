@@ -597,6 +597,168 @@ let preset_query_field =
                          ; pdf_default_prompts
                          })))
 
+(* These read the Board behind its lock, or the records of the Keepers the
+   caller names. Nothing under them reads more than the value their resolver
+   returns. *)
+let board_hearths_query_field =
+  Schema.io_field "boardHearths"
+    ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_mounted_fields.board_hearth_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"boardHearths" with
+      | Error msg -> Error msg
+      | Ok live -> Graphql_mounted_fields.read_board_hearths live)
+
+let keeper_board_attention_query_field =
+  Schema.io_field "keeperBoardAttention"
+    ~typ:(Schema.non_null Graphql_keeper_waits.keeper_board_attention_typ)
+    ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () keeper ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"keeperBoardAttention"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+              Keeper_board_attention_status.read
+                ~base_path:live.Graphql_request_context.workspace_config.base_path
+                ~keeper_names:[ keeper ]))
+
+let keeper_waiting_inventory_query_field =
+  Schema.io_field "keeperWaitingInventory"
+    ~typ:(Schema.non_null Graphql_keeper_waits.keeper_waiting_inventory_typ)
+    ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () keeper ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"keeperWaitingInventory"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+              Server_keeper_waiting_inventory.keeper_summary_for_keeper
+                live.Graphql_request_context.workspace_config ~keeper_name:keeper))
+
+let keeper_tool_stats_query_field =
+  Schema.io_field "keeperToolStats"
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_stats_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "windowHours" ~typ:Arg.int
+        ]
+    ~resolve:(fun info () keeper window_hours ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolStats"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+              Keeper_tool_stats.read
+                ~masc_root:(Workspace.masc_dir live.Graphql_request_context.workspace_config)
+                ~keeper_name:keeper
+                ~window_hours:
+                  (Keeper_tool_stats.clamp_window_hours
+                     (Option.value
+                        ~default:Keeper_tool_stats.default_window_hours
+                        window_hours))))
+
+let keeper_tool_calls_by_execution_ids_query_field =
+  Schema.io_field "keeperToolCallsByExecutionIds"
+    ~typ:
+      (Schema.non_null
+         (Schema.list (Schema.non_null Graphql_keeper_records.keeper_tool_call_typ)))
+    ~args:
+      Arg.
+        [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
+        ; Arg.arg "executionIds"
+            ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
+        ]
+    ~resolve:(fun info () keeper execution_ids ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
+          ~field:"keeperToolCallsByExecutionIds"
+      with
+      | Error msg -> Error msg
+      | Ok live -> (
+          match
+            Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                Keeper_tool_call_view.read_by_execution_ids
+                  ~config:live.Graphql_request_context.workspace_config ~keeper_name:keeper
+                  ~execution_ids)
+          with
+          | Error msg -> Error msg
+          | Ok (Error error) ->
+              Error
+                (Gql_field_error.Failed
+                   (Keeper_tool_call_view.error_message error))
+          | Ok (Ok rows) -> Ok rows))
+
+let keeper_failed_turns_query_field =
+  Schema.io_field "keeperFailedTurns"
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_failed_turns_typ)
+    ~args:
+      Arg.
+        [ Arg.arg "keepers"
+            ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
+        ]
+    ~resolve:(fun info () keepers ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperFailedTurns"
+      with
+      | Error msg -> Error msg
+      | Ok live -> Graphql_keeper_records.read_keeper_failed_turns live keepers)
+
+let keeper_checkpoints_query_field =
+  Schema.io_field "keeperCheckpoints"
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_checkpoints_typ)
+    ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () keeper ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperCheckpoints"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Result.join
+            (Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                 match
+                   Keeper_checkpoint_inventory.read live.Graphql_request_context.workspace_config
+                     keeper
+                 with
+                 | Ok inventory -> Ok { Graphql_keeper_records.keeper; inventory }
+                 | Error (Keeper_checkpoint_inventory.Meta_unreadable msg)
+                   -> Error (Gql_field_error.Failed msg)
+                 | Error Keeper_checkpoint_inventory.Keeper_not_found ->
+                     Error
+                       (Gql_field_error.Failed
+                          (Printf.sprintf "keeper %S not found" keeper)))))
+
+let keeper_metrics_query_field =
+  Schema.io_field "keeperMetrics"
+    ~typ:(Schema.non_null Graphql_keeper_records.keeper_metrics_typ)
+    ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () keeper ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperMetrics"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          Result.join
+            (Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
+                 match
+                   Keeper_metrics_window.read live.Graphql_request_context.workspace_config
+                     ~keeper_name:keeper
+                 with
+                 | Ok metrics -> Ok { Graphql_keeper_records.keeper; metrics }
+                 | Error (Keeper_metrics_window.Store_unavailable detail) ->
+                     Error (Gql_field_error.Failed detail)
+                 | Error Keeper_metrics_window.Projection_disagrees ->
+                     Error
+                       (Gql_field_error.Failed
+                          "metrics projection row count disagrees with the \
+                           read window"))))
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -606,6 +768,7 @@ let execution =
     ~pool_fields:
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields
+      @ Graphql_mounted_fields.board_bundle.query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.runtime_resolved_query_field
         ; Graphql_mounted_fields.dashboard_shell_field
@@ -633,9 +796,18 @@ let execution =
         ; keeper_tool_calls_query_field
         ; presets_query_field
         ; preset_query_field
+        ; board_hearths_query_field
+        ; keeper_board_attention_query_field
+        ; keeper_waiting_inventory_query_field
+        ; keeper_tool_stats_query_field
+        ; keeper_tool_calls_by_execution_ids_query_field
+        ; keeper_failed_turns_query_field
+        ; keeper_checkpoints_query_field
+        ; keeper_metrics_query_field
         ])
     ~read_first_fields:
       (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
+       :: Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
        :: Graphql_mounted_fields.sandboxes_query_fields)
     ([ Schema.io_field "node"
         ~typ:Graphql_nodes.node_typ
@@ -921,13 +1093,7 @@ let execution =
                    Ok (Graphql_tool_approvals.late_approval_as_unavailable Graphql_tool_approvals.Laur_journal_unavailable)))
     ; prompts_query_field
     ; keeper_tool_approval_modes_query_field
-    ; Schema.io_field "boardHearths"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_mounted_fields.board_hearth_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"boardHearths" with
-          | Error msg -> Error msg
-          | Ok live -> Graphql_mounted_fields.read_board_hearths live)
+    ; board_hearths_query_field
     ; Schema.io_field "asyncRequests"
         ~typ:(Schema.non_null Graphql_keeper_waits.async_requests_observation_typ)
         ~args:Arg.[]
@@ -1106,98 +1272,12 @@ let execution =
               Ok
                 (Keeper_slack_channel_names.channels
                    ~keeper_name:(String.trim keeper)))
-    ; Schema.io_field "keeperBoardAttention"
-        ~typ:(Schema.non_null Graphql_keeper_waits.keeper_board_attention_typ)
-        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () keeper ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"keeperBoardAttention"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                  Keeper_board_attention_status.read
-                    ~base_path:live.Graphql_request_context.workspace_config.base_path
-                    ~keeper_names:[ keeper ]))
-    ; Schema.io_field "keeperWaitingInventory"
-        ~typ:(Schema.non_null Graphql_keeper_waits.keeper_waiting_inventory_typ)
-        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () keeper ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"keeperWaitingInventory"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                  Server_keeper_waiting_inventory.keeper_summary_for_keeper
-                    live.Graphql_request_context.workspace_config ~keeper_name:keeper))
-    ; Schema.io_field "keeperToolStats"
-        ~typ:(Schema.non_null Graphql_keeper_records.keeper_tool_stats_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
-            ; Arg.arg "windowHours" ~typ:Arg.int
-            ]
-        ~resolve:(fun info () keeper window_hours ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperToolStats"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                  Keeper_tool_stats.read
-                    ~masc_root:(Workspace.masc_dir live.Graphql_request_context.workspace_config)
-                    ~keeper_name:keeper
-                    ~window_hours:
-                      (Keeper_tool_stats.clamp_window_hours
-                         (Option.value
-                            ~default:Keeper_tool_stats.default_window_hours
-                            window_hours))))
+    ; keeper_board_attention_query_field
+    ; keeper_waiting_inventory_query_field
+    ; keeper_tool_stats_query_field
     ; keeper_tool_calls_query_field
-    ; Schema.io_field "keeperToolCallsByExecutionIds"
-        ~typ:
-          (Schema.non_null
-             (Schema.list (Schema.non_null Graphql_keeper_records.keeper_tool_call_typ)))
-        ~args:
-          Arg.
-            [ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string)
-            ; Arg.arg "executionIds"
-                ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
-            ]
-        ~resolve:(fun info () keeper execution_ids ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-              ~field:"keeperToolCallsByExecutionIds"
-          with
-          | Error msg -> Error msg
-          | Ok live -> (
-              match
-                Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                    Keeper_tool_call_view.read_by_execution_ids
-                      ~config:live.Graphql_request_context.workspace_config ~keeper_name:keeper
-                      ~execution_ids)
-              with
-              | Error msg -> Error msg
-              | Ok (Error error) ->
-                  Error
-                    (Gql_field_error.Failed
-                       (Keeper_tool_call_view.error_message error))
-              | Ok (Ok rows) -> Ok rows))
-    ; Schema.io_field "keeperFailedTurns"
-        ~typ:(Schema.non_null Graphql_keeper_records.keeper_failed_turns_typ)
-        ~args:
-          Arg.
-            [ Arg.arg "keepers"
-                ~typ:(Arg.non_null (Arg.list (Arg.non_null Arg.string)))
-            ]
-        ~resolve:(fun info () keepers ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperFailedTurns"
-          with
-          | Error msg -> Error msg
-          | Ok live -> Graphql_keeper_records.read_keeper_failed_turns live keepers)
+    ; keeper_tool_calls_by_execution_ids_query_field
+    ; keeper_failed_turns_query_field
     ; Schema.io_field "keeperTurnRecords"
         ~typ:(Schema.non_null Graphql_keeper_records.keeper_turn_records_typ)
         ~args:
@@ -1231,28 +1311,7 @@ let execution =
                               (Dated_jsonl.read_error_to_string error))
                      | Ok (records, skipped_rows) ->
                          Ok { Graphql_keeper_records.keeper; skipped_rows; records })))
-    ; Schema.io_field "keeperCheckpoints"
-        ~typ:(Schema.non_null Graphql_keeper_records.keeper_checkpoints_typ)
-        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () keeper ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperCheckpoints"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Result.join
-                (Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                     match
-                       Keeper_checkpoint_inventory.read live.Graphql_request_context.workspace_config
-                         keeper
-                     with
-                     | Ok inventory -> Ok { Graphql_keeper_records.keeper; inventory }
-                     | Error (Keeper_checkpoint_inventory.Meta_unreadable msg)
-                       -> Error (Gql_field_error.Failed msg)
-                     | Error Keeper_checkpoint_inventory.Keeper_not_found ->
-                         Error
-                           (Gql_field_error.Failed
-                              (Printf.sprintf "keeper %S not found" keeper)))))
+    ; keeper_checkpoints_query_field
     ; Schema.io_field "keeperPromptCaptures"
         ~typ:(Schema.non_null Graphql_prompts.prompt_capture_index_typ)
         ~args:
@@ -1384,29 +1443,7 @@ let execution =
                    | Some s -> Graphql_request_context.record_backing_stamp live s
                    | None -> Graphql_request_context.taint_response_cache live);
                   Ok view)))
-    ; Schema.io_field "keeperMetrics"
-        ~typ:(Schema.non_null Graphql_keeper_records.keeper_metrics_typ)
-        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () keeper ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperMetrics"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              Result.join
-                (Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
-                     match
-                       Keeper_metrics_window.read live.Graphql_request_context.workspace_config
-                         ~keeper_name:keeper
-                     with
-                     | Ok metrics -> Ok { Graphql_keeper_records.keeper; metrics }
-                     | Error (Keeper_metrics_window.Store_unavailable detail) ->
-                         Error (Gql_field_error.Failed detail)
-                     | Error Keeper_metrics_window.Projection_disagrees ->
-                         Error
-                           (Gql_field_error.Failed
-                              "metrics projection row count disagrees with the \
-                               read window"))))
+    ; keeper_metrics_query_field
     ; task_loop_query_field
     ; Schema.io_field "setupInventory"
         ~typ:(Schema.non_null Graphql_integrations.setup_inventory_typ)

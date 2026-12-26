@@ -1,0 +1,271 @@
+/* The cards over the desk: a unit of the same cream plastic with the display and the keys of the machine, and the paper of a question pulled out of its printer. */
+
+.lk-card,
+.lk-hung {
+  --lk-ground: #FBF7EE;
+  --lk-ink: #3A322A;
+  --lk-soft: #655A4F;
+  --lk-accent: #BE1A0E;
+  --lk-card: #F1ECE1;
+  --lk-touch: #7A5F3424;
+  --lk-touch-on: #7A5F343D;
+  --print: var(--lk-ink);
+  --plastic: #F28A1C;
+  --top: #FFC93C;
+  --figures: 'look-machine-figures', 'look-machine-korean', 'Apple SD Gothic Neo', sans-serif;
+  --narrow: 'look-machine-narrow', 'look-machine-korean', 'Apple SD Gothic Neo', sans-serif;
+  font-family: 'look-machine-korean', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  font-synthesis: none;
+}
+
+.lk-card {
+  border-radius: 24px;
+  background: linear-gradient(158deg, #FAF7EF, var(--lk-card) 40%, #E6DFD0);
+  box-shadow:
+    inset 0 2px 0 #fff, inset 2px 0 0 rgb(255 255 255 / 0.6), inset 0 -3px 3px rgb(120 100 70 / 0.16),
+    0 7px 0 #B4AB98, 0 9px 2px rgb(96 20 44 / 0.5), 0 18px 20px rgb(96 20 44 / 0.35), 14px 40px 70px rgb(96 20 44 / 0.6);
+  font-weight: 500;
+}
+
+.lk-card:focus-visible {
+  box-shadow: inset 0 2px 0 #fff, 0 0 0 4px var(--lk-accent), 0 7px 0 4px #B4AB98, 14px 40px 70px rgb(96 20 44 / 0.6);
+}
+
+.lk-card h2 {
+  font-weight: 800;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+
+.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2 {
+  font: 600 27px/1.1 var(--narrow);
+}
+
+.lk-card :is(strong, b, .lk-owner, .lk-off) {
+  font-weight: 700;
+}
+
+/* The face in the dial of its key. */
+.lk-head .lk-face {
+  width: 82px;
+  height: 82px;
+  margin: 6px 4px 6px 6px;
+  box-shadow: 0 0 0 7px #14100D, 0 0 0 8.5px #fff, 0 5px 7px 6px rgb(80 50 10 / 0.35);
+}
+
+.lk-card :is(.lk-lines, .lk-keepers) .lk-face {
+  box-shadow: 0 0 0 1.5px #fff, 0 1px 3px 1px rgb(60 40 10 / 0.5);
+}
+
+:is(.lk-big, .lk-numbers dd, .lk-line-count b) {
+  color: var(--print);
+  font-family: var(--figures);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.lk-big {
+  font-size: 84px;
+  line-height: 0.82;
+}
+
+.lk-big small {
+  margin-inline-start: 5px;
+  font: 700 21px/1 'look-machine-korean', 'Apple SD Gothic Neo', sans-serif;
+}
+
+/* The yellow display: what the Keeper does now. */
+.lk-card[data-kind="keeper"] .lk-big {
+  align-items: center;
+  flex: none;
+  min-height: 92px;
+  box-sizing: border-box;
+  margin-inline: 5px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  background: radial-gradient(110% 150% at 38% 12%, #FFEA78, #FFCB12 62%, #F0AC00);
+  box-shadow: 0 0 0 5px #1D1810, 0 6px 0 4px #fff, inset 0 3px 7px rgb(90 50 0 / 0.45);
+  color: #1D1810;
+  text-shadow: 1.5px 2.5px 0 rgb(120 70 0 / 0.3);
+}
+
+.lk-card .lk-big--word {
+  font: 800 27px/1.15 'look-machine-korean', 'Apple SD Gothic Neo', sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.lk-now > p:first-child:not(.lk-soft) {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.lk-card blockquote {
+  font-style: normal;
+}
+
+.lk-numbers dd {
+  font-size: 40px;
+  line-height: 0.95;
+}
+
+.lk-line-count b {
+  font-size: 27px;
+  line-height: 1;
+}
+
+.lk-line-count,
+.lk-line-count .lk-soft {
+  font-weight: 600;
+}
+
+/* The dot matrix of a module: ten dots high, and a half hour with anything in it lights one. */
+.lk-bars {
+  --row: 7px;
+  height: calc(var(--row) * 10);
+}
+
+.lk-bars i {
+  padding: 0;
+  mask: radial-gradient(circle closest-side, #000 76%, transparent 84%) 50% 100% / 100% var(--row);
+}
+
+.lk-bars i:not([data-unknown]) {
+  background: #CDC4B2;
+  box-shadow: none;
+}
+
+.lk-bars b,
+.lk-bars i:is(:last-child, :hover) b {
+  border-radius: 0;
+  background: linear-gradient(0deg, var(--print), var(--plastic) 45%, var(--top)) 0 100% / 100% calc(var(--row) * 10) no-repeat;
+}
+
+.lk-bars b:not([style*=" 0%"]) {
+  min-height: var(--row);
+}
+
+.lk-bars i:hover {
+  background: #A79B84;
+}
+
+.lk-card[data-kind="keeper"] {
+  --print: #9A4300;
+}
+
+.lk-card[data-kind="keeper"] :is(.lk-numbers, .lk-line-count) {
+  --print: var(--lk-ink);
+}
+
+/* A flow wears the plastic of its cable. */
+.lk-card[data-kind="flow"] .lk-switch[aria-checked="true"] {
+  background: var(--plastic);
+}
+
+.lk-card .lk-big[data-off] {
+  color: var(--lk-soft);
+}
+
+.lk-card[data-kind="flow"]:has(.lk-big[data-off]) {
+  --print: var(--lk-soft);
+  --plastic: #9A907F;
+  --top: #B9AF9D;
+  background: linear-gradient(158deg, #D9D1C1, #CBC2B0);
+  --lk-card: #D2C9B8;
+  --lk-soft: #51483E;
+}
+
+.lk-switch {
+  background: #8D8475;
+  box-shadow: inset 0 3px 4px rgb(40 28 10 / 0.6), 0 1.5px 0 #fff;
+}
+
+.lk-switch > span,
+.lk-switch[aria-checked="true"] > span {
+  background: radial-gradient(circle at 36% 30%, #fff, #E4DCCB 72%);
+  box-shadow: 0 2px 4px rgb(30 20 5 / 0.7);
+}
+
+/* The keys: cream ones, and the red one that does it. They give way under the finger. */
+:is(.lk-press, .lk-quiet, .lk-link) {
+  border-radius: 13px;
+  background: linear-gradient(180deg, #FFFCF5, #E7E0D1);
+  box-shadow: inset 0 1.5px 0 #fff, 0 3px 0 #A99F8B, 0 6px 7px rgb(80 60 25 / 0.35);
+  font-weight: 700;
+  transition: translate var(--t-fast);
+}
+
+:is(.lk-press, .lk-quiet, .lk-link):hover {
+  background: linear-gradient(180deg, #fff, #F1EBDE);
+}
+
+:is(.lk-press, .lk-quiet, .lk-link):active {
+  translate: 0 2px;
+}
+
+.lk-press:is(:not(:disabled), :not(:disabled):hover) {
+  background: radial-gradient(120% 130% at 28% 20%, #E8402A, #C91C0F 48%, #A90F07);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / 0.5), 0 3px 0 #6D0A05, 0 6px 9px rgb(150 20 10 / 0.45);
+  color: #FFF6EA;
+}
+
+.lk-card > .lk-foot {
+  border-radius: 0 0 24px 24px;
+  background: linear-gradient(transparent, var(--lk-card) var(--sp-4));
+}
+
+/* The paper of the printer: torn off at the foot, with the slot it came from above. */
+.lk-card[data-kind="ask"] {
+  --lk-card: #FBF7EE;
+  padding: 44px 30px 34px;
+  border-radius: 14px 14px 0 0;
+  background: linear-gradient(180deg, #2C2722 0 14px, #14110F 14px 22px, rgb(120 95 60 / 0.42) 22px, transparent 52px), var(--lk-card);
+  box-shadow: none;
+  filter: drop-shadow(0 4px 2px rgb(96 20 44 / 0.4)) drop-shadow(10px 26px 26px rgb(96 20 44 / 0.55));
+  mask: conic-gradient(from -45deg at 50% 100%, transparent, #000 1deg 89deg, transparent 90deg) 50% 100% / 14px 8px repeat-x, linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 7.5px) no-repeat;
+}
+
+.lk-card[data-kind="ask"] > .lk-foot {
+  position: static;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.lk-ask .wk-section > div > .wk-prose {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.lk-ask .wk-chip {
+  border-radius: 13px;
+  font-weight: 700;
+}
+
+/* A choice is a key of the board: cream until it is held down, then lit. */
+.lk-options button,
+.lk-ask :is(.wk-ask-choice-card, .wk-chips .wk-chip) {
+  background: linear-gradient(180deg, #FFFDF7, #E9E2D4);
+  box-shadow: inset 0 1.5px 0 #fff, 0 3px 0 #B5AC99, 0 5px 7px rgb(80 60 25 / 0.3);
+}
+
+.lk-options button[aria-checked="true"],
+.lk-ask .wk-ask-choice-card[data-selected="true"],
+.lk-ask .wk-chips .wk-chip[aria-pressed="true"] {
+  translate: 0 2px;
+  background: radial-gradient(120% 140% at 40% 10%, #FFF6CF, #FFE27A 46%, #FFCB2E);
+  box-shadow: inset 0 1.5px 0 #fff, 0 1px 0 #C28E00, 0 3px 12px rgb(255 190 0 / 0.6);
+  color: #33270F;
+}
+
+.lk-ask .wk-ask-choice-card[data-selected="true"] :is(.wk-chip, .wk-prose) {
+  background: none;
+  color: #33270F;
+}
+
+/* What came of a move, on the label of the display. */
+.lk-hung .lk-words {
+  border-radius: 13px;
+  background: linear-gradient(170deg, #4A433B, #2C2722 75%);
+  box-shadow: inset 0 1.5px 0 rgb(255 255 255 / 0.28), 0 4px 0 #14110F, 0 12px 20px rgb(96 20 44 / 0.5);
+  color: #FBF3E4;
+}

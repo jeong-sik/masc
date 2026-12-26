@@ -21,6 +21,12 @@ export function measuring(): Measure {
 
 export const amount = (n: number): string => n.toLocaleString('ko-KR')
 
+/** Adds up what is known. `least` when a part is not, so that the sum may be larger. Null when nothing is known. */
+export function sumOf(parts: readonly (number | null)[]): { readonly n: number; readonly least: boolean } | null {
+  const known = parts.filter((n) => n !== null)
+  return known.length === 0 && parts.length > 0 ? null : { n: known.reduce((a, b) => a + b, 0), least: known.length < parts.length }
+}
+
 export interface Span { readonly n: number; readonly unit: string }
 
 /** A length of time in its largest whole unit, rounded down. */

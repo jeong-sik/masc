@@ -229,8 +229,7 @@ type dispatched_effect =
     }
   | Trigger_fusion_deliberate of {
       authority : act_authority;
-      preset : Patchbay_first_class.slug;
-      graph : Fusion_seat_graph.t option;   (* 패치가 선언한 좌석 배치 *)
+      wiring : Patchbay_fusion_wiring.t;   (* 질문을 받았을 때 패치에 있던 자리와 연결 *)
       subject_key : string;
     }
 ```
@@ -364,7 +363,7 @@ type dispatched_effect =
   - `kind = "switch"` 는 `branches = ["<name>=<filter>", ...]` 가 반드시 있고 `gate` 는 둘 수 없다. `<filter>` 는 `when` 과 같은 문법이다.
   - 패널의 각 자리는 `preset`으로 한 패치 안에서 심의를 구분한다. `fusion_input`과 `fusion_output`은 모델을 부르지 않는다.
   - `fusion_panel`과 `fusion_judge`는 자리 이름 `seat`를 갖는다. `fusion_final`에는 심의에 필요한 최소 응답 수 `min_answered`를 적는다. 생략하면 한 자리의 답이 필요하다.
-  - 모델을 부르는 세 종류에는 `instructions`가 필요하다. `order`를 생략하면 작업 공간의 기본 순서를 쓴다. `web_tools`, `max_output_tokens`, `timeout_s`는 각 자리에서 정한다.
+  - 모델을 부르는 세 종류에는 `instructions`가 필요하다. `order`를 생략하면 작업 공간의 기본 순서를 쓴다. `timeout_s`는 각 자리에서 정한다. `web_tools`와 `max_output_tokens`는 그 자리에서 Agent_core로 호출할 때만 쓴다.
 
 ### 7.2 `<config_root>/patches/<id>.toml` 표준 형식
 

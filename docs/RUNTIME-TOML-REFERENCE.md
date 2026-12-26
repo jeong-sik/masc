@@ -1124,7 +1124,8 @@ starts on one logs it, goes past it and lists it in `steps_passed_over` of `/hea
 a step that another of its accounts answers, it goes past the one account. An order that
 has no other step refuses the file; a job or a media seat is unavailable by itself.
 `masc doctor`, `masc setup` and `masc runtime-verify` judge the file as such a server
-does, and say what it goes past.
+does, and say what it goes past. `masc-lane-cli-probe` and
+`masc-keeper-capability-probe` come up on it the same way.
 
 **At a call**
 

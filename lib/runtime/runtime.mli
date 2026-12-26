@@ -99,8 +99,9 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
 
 val steps_passed_over : unit -> Runtime_config_error.order_refusal list
 (** What the loaded file asks for and the turns and jobs of this server go past:
-    the steps its catalog says cannot run, and the tables of services nobody
-    knows. The steps of a job that is off are not here. *)
+    the steps that cannot run, the accounts that cannot be called for a step that
+    another account answers, the jobs nobody answers, and the tables of services
+    nobody knows. The steps of a job that is off are not here. *)
 
 val accounts_passed_over : unit -> Runtime_account_admission.at_fault list
 (** The accounts of the loaded file something is wrong with. A turn goes past one

@@ -68,8 +68,11 @@ val record_images : image_state option list -> t -> t
     their order. Raises [Invalid_argument] when the answer count is not the
     package row count. *)
 
-val to_json : t -> Yojson.Safe.t
-(** A package row carries its answer as ["image"]: [{"state","available"}] or
+val to_json : studio_arguments:string list Lazy.t -> t -> Yojson.Safe.t
+(** A carried package addressed by a preset or Studio can suggest a run
+    and arguments for its declaration. The workspace's project folder is
+    requested only when the catalog includes Studio.
+    A package row carries its answer as ["image"]: [{"state","available"}] or
     [{"state","unverified";"detail",reason}]. A row without an answer carries
     no ["image"] field, so a reader written before the question was asked
     still decodes the catalog. *)

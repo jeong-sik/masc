@@ -68,16 +68,45 @@ export function visibleMachineStreamSources(
 /** The packages in `Lane_addon_carried.all` that this form offers by itself, by `Lane_addon_carried.name`.
  * The list of installed packages opens the form for the others. */
 export const CARRIED_PACKAGES = ['candle-appraiser'] as const
+export const DEFAULT_RUN_ID = 'default'
+
+export interface PackageRegistration {
+  readonly run_id: string
+  readonly arguments: readonly string[]
+}
 
 /** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
 export type DeclarationPackageRef =
   | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
-  | { readonly kind: 'package'; readonly packageName: string }
+  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[] }
 
 export interface InitialDeclarationInput {
   readonly id: string
   readonly runId: string
   readonly source: DeclarationPackageRef
+}
+
+export interface DeclarationChoices {
+  readonly id: string
+  readonly source: DeclarationPackageRef
+  readonly runId: string | null
+  readonly inheritedRunId: string
+  readonly suggestion: { readonly packageName: string; readonly registration: PackageRegistration } | null
+}
+
+// A second worker must not inherit the first worker's song folder. Bind
+// suggested arguments to the same address the consumer checks.
+export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
+  const { id, source, runId, inheritedRunId, suggestion } = choices
+  if (source.kind === 'package' && suggestion && suggestion.packageName === source.packageName) {
+    const { registration } = suggestion
+    const group = runId ?? registration.run_id
+    if (id.trim() !== suggestion.packageName || group.trim() !== registration.run_id) {
+      return { id, runId: group, source, otherAddress: registration }
+    }
+    return { id, runId: group, source: { ...source, arguments: registration.arguments } }
+  }
+  return { id, runId: runId ?? inheritedRunId, source }
 }
 
 const TOML_SUFFIX = '.toml'
@@ -133,7 +162,8 @@ export function declarationFileNameOf(id: string): string {
  */
 export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
   const id = input.id.trim()
-  const runId = input.runId.trim() || 'default'
+  const runId = input.runId.trim() || DEFAULT_RUN_ID
+  const args = input.source.kind === 'package' ? input.source.arguments : undefined
   const runsOnHost = input.source.kind === 'package' || input.source.runsOnHost
   const sourceLine = input.source.kind === 'manifest_path'
     ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
@@ -143,6 +173,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     `run_id = ${tomlBasicString(runId)}`,
     ...(runsOnHost ? ['operator_authority = true'] : []),
     sourceLine,
+    ...(args?.length ? [`arguments = [${args.map(tomlBasicString).join(', ')}]`] : []),
     '',
     '[binding]',
     'sources = []',

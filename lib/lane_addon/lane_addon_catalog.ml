@@ -95,7 +95,25 @@ let discover ~base_path ~root ~load_package =
     let packages, refused = List.partition (function Package _ -> true | Issue _ -> false) found in
     Ok {root; entries = packages @ refused}
 
-let to_json snapshot =
+(* The TRPG preset and Studio each address their worker by the carried
+   package name in both positions. A manifest's own fields never supply
+   arguments to a proposed host command. *)
+let carried_fields ~studio_arguments (id : Lane_addon_carried.id) =
+  let name = Lane_addon_carried.name id in
+  let registration arguments =
+    [ "registration", `Assoc
+        [ "run_id", `String name
+        ; "arguments", `List (List.map (fun arg -> `String arg) arguments)
+        ] ]
+  in
+  ("carried", `String name) ::
+  (match id with
+   | Trpg_table -> registration []
+   | Music_studio -> registration (Lazy.force studio_arguments)
+   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
+   | Operator_quiz | Signal_triggers | Vst_phrase -> [])
+
+let to_json ~studio_arguments snapshot =
   let nullable = function None -> `Null | Some s -> `String s in
   (* A row nobody asked about carries no image field: a reader written before
      the question existed decodes the catalog unchanged. *)
@@ -112,7 +130,7 @@ let to_json snapshot =
         @ (match metadata.ui_category with None -> []
            | Some category -> ["ui_category", Lane_addon_category.to_json category])
         @ (match metadata.carried with None -> []
-           | Some carried -> ["carried", `String (Lane_addon_carried.name carried)]))
+           | Some carried -> carried_fields ~studio_arguments carried))
         @ image answer) in
   `Assoc ["root",`String snapshot.root; "entries",`List (List.map entry snapshot.entries)]
 

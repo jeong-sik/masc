@@ -58,12 +58,40 @@ let images () =
               | _ -> None) entries
           | _ -> fail "entries")
       | _ -> fail "catalog did not encode an object" in
-    let encoded = Catalog.to_json recorded in
+    let render = Catalog.to_json ~studio_arguments:(lazy (fail "unrelated package requested the Studio folder")) in
+    let encoded = render recorded in
     check (list (option yojson)) "the wire carries a missing image's reason and nothing for a row nobody asked about"
       [Some (`Assoc ["state",`String "unverified";"detail",`String reason]); None] (package_images encoded);
     check (list (option yojson)) "a confirmed image is one state field"
       [Some (`Assoc ["state",`String "available"]); Some (`Assoc ["state",`String "available"])]
-      (package_images (Catalog.to_json (Catalog.record_images [Some Catalog.Image_available; Some Catalog.Image_available] catalog))))
+      (package_images (render (Catalog.record_images [Some Catalog.Image_available; Some Catalog.Image_available] catalog))))
+
+let registration_defaults () =
+  let module Carried = Masc.Lane_addon_carried in
+  let row id carried =
+    let metadata : Catalog.metadata =
+      { id; title = id; revision = "1"; description = None; ui_category = None; carried } in
+    Catalog.Package { manifest_path = id ^ "/lane.toml"; metadata; image = None } in
+  let table = Carried.name Carried.Trpg_table and studio = Carried.name Carried.Music_studio in
+  let catalog : Catalog.t = { root = "packages"; entries = [
+    row table (Some Carried.Trpg_table); row studio (Some Carried.Music_studio);
+    row studio None; row (Carried.name Carried.Camera) (Some Carried.Camera)] } in
+  let arguments = ["--project-root"; "/workspace with spaces/.masc/music/projects"] in
+  let render () = Catalog.to_json ~studio_arguments:(lazy arguments) catalog in
+  let open Yojson.Safe.Util in
+  let registration = member "registration" in
+  match render () |> member "entries" |> to_list with
+  | [game; music; file; other] ->
+    check string "preset run" table (registration game |> member "run_id" |> to_string);
+    check (list string) "no Studio arguments for a table" []
+      (registration game |> member "arguments" |> to_list |> List.map to_string);
+    check string "Studio run" studio (registration music |> member "run_id" |> to_string);
+    check (list string) "the workspace supplies the Studio argument vector" arguments
+      (registration music |> member "arguments" |> to_list |> List.map to_string);
+    check yojson "a name alone supplies no host arguments" `Null (registration file);
+    check yojson "other packages leave the run to the operator" `Null (registration other)
+  | _ -> fail "catalog entries changed while rendering suggestions"
+
 let real_manifests () =
   let base = Filename.temp_file "masc-manifest-catalog-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
@@ -182,6 +210,7 @@ let hidden_host_manifest_and_duplicates () =
       [Filename.concat resolved "both-broken/lane.toml";
        Filename.concat resolved "msx-broken/lane.host.toml"] issue_paths)
 let () = run "Package catalog manifest integration" ["manifest",[
+  test_case "carried packages offer registration values for their consumers" `Quick registration_defaults;
   test_case "real parser controls selectable metadata" `Quick real_manifests;
   test_case "hidden dot-entries skipped, lane.host.toml discovered, duplicate ids ordered" `Quick
     hidden_host_manifest_and_duplicates];

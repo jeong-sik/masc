@@ -88,7 +88,7 @@ let write_archive config tasks =
   | Error detail -> Alcotest.fail ("archive write failed: " ^ detail)
 ;;
 
-let write_links config links = Workspace_goal_index.write_goal_task_links config links
+let write_links config links = Masc_test_deps.write_goal_links config links
 let lookups config ids = Candle_tasks.lookups config ~goal_id:"goal-1" ids
 
 let lookup_of task_id = function

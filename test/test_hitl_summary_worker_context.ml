@@ -530,16 +530,27 @@ let test_host_context_reports_a_missing_durable_task_link () =
             ~task_id:"task-001" ());
        let entry = pending_entry ~base_path ~keeper_name:"fixture-keeper" () in
        let open Yojson.Safe.Util in
-       let task_link =
+       let read_task_link () =
          Request.capture_context_bundle ~entry
          |> member "host_context"
          |> member "task_link"
        in
+       let task_link = read_task_link () in
        check string "request/backlog disagreement is explicit" "request_link_missing"
          (task_link |> member "state" |> to_string);
        check (list string) "the authoritative active task is still visible"
          [ "task-001" ]
-         (task_link |> member "active_task_ids" |> to_list |> List.map to_string))
+         (task_link |> member "active_task_ids" |> to_list |> List.map to_string);
+       let goals task_link =
+         ( task_link |> member "linked_goal_ids" |> to_option (convert_each to_string)
+         , task_link |> member "goal_links_unread" |> to_option (fun _ -> ()) )
+       in
+       let answer = Alcotest.(pair (option (list string)) (option unit)) in
+       check answer "a Task with no Goal" (Some [], None) (goals task_link);
+       Workspace_utils.write_json config (Workspace_goal_index.goal_task_links_path config)
+         (`Assoc [ "links", `Int 7 ]);
+       check answer "links that cannot be read are not no links" (None, Some ())
+         (goals (read_task_link ())))
 ;;
 
 let test_missing_context_is_reported_as_partial () =

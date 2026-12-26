@@ -122,13 +122,20 @@ let task_create_failure_route : Workspace_task.add_task_error -> task_create_fai
 ;;
 
 
-let find_task_goal_id config task_id =
-  let index = Workspace_goal_index.build_task_goal_map_for_config config in
-  (* Match the list directly instead of [List.hd]: the builder appends every
-     goal id, and returning the first preserves persisted link order. *)
-  match Workspace_goal_index.Task_id_map.find_opt task_id index with
-  | Some (goal_id :: _) -> Some goal_id
-  | Some [] | None -> None
+(* The claimed Task's Goal. Links that cannot be read are said, not shown as a
+   Task with no Goal. *)
+let claimed_task_goal_fields config task_id =
+  match Workspace_goal_index.read_task_goal_map_r config with
+  | Ok goals_by_task ->
+    [ ( "goal_id"
+      , Json_encode.string_opt
+          (List.nth_opt (Workspace_goal_index.goals_for_task goals_by_task ~task_id) 0) )
+    ]
+  | Error detail ->
+    Log.Keeper.warn
+      "could not read Goal links for claimed Task %s. See claimed_task.goal_links_unread"
+      task_id;
+    [ "goal_id", `Null; "goal_links_unread", `String detail ]
 ;;
 
 let sync_keeper_meta_current_task
@@ -797,7 +804,6 @@ let handle_keeper_task_tool_with_outcome
       match result with
       | Workspace.Claim_next_claimed
           { task_id; title; priority; _ } ->
-          let matched_goal_id = find_task_goal_id config task_id in
           [
             ( "claim_observation",
               Task.Tool.build_claim_observation_payload
@@ -805,12 +811,11 @@ let handle_keeper_task_tool_with_outcome
                 ~task_id );
             ( "claimed_task",
               `Assoc
-                [
+                ([
                   ("task_id", `String task_id);
                   ("title", `String title);
                   ("priority", `Int priority);
-                  ("goal_id", Json_encode.string_opt matched_goal_id);
-                ] );
+                ] @ claimed_task_goal_fields config task_id) );
           ]
       | Workspace.Claim_next_no_unclaimed
       | Workspace.Claim_next_error _ -> []

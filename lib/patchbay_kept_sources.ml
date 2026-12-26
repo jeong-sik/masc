@@ -12,7 +12,7 @@ let goals_of_task config ~task_id : Patchbay_producer.task_goals =
   match Workspace_goal_index.read_task_goal_map_r config with
   | Ok by_task ->
       Patchbay_producer.Goals_linked
-        (Workspace_goal_index.goals_for_task_in_map by_task ~task_id
+        (Workspace_goal_index.goals_for_task by_task ~task_id
         |> List.sort_uniq String.compare)
   | Error reason ->
       Log.Keeper.warn

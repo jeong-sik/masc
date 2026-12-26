@@ -392,7 +392,7 @@ let test_rows_are_goal_first_and_the_claim_order_is_unchanged () =
       [ goal_in Goal_phase.Executing "goal-executing"
       ; goal_in Goal_phase.Completed "goal-completed"
       ];
-    Workspace_goal_index.write_goal_task_links
+    Masc_test_deps.write_goal_links
       config
       [ "goal-executing", [ goal_p3 ]; "goal-completed", [ done_goal_p3 ] ];
     let rows = (snapshot config meta).claimable_tasks in
@@ -453,7 +453,7 @@ let unread_goals_leave_goal_order_out ~break_read () =
     let p2 = add_p 2 "P2" in
     let goal_p3 = add_p 3 "Goal P3" in
     write_goals config [ goal_in Goal_phase.Executing "goal-executing" ];
-    Workspace_goal_index.write_goal_task_links config [ "goal-executing", [ goal_p3 ] ];
+    Masc_test_deps.write_goal_links config [ "goal-executing", [ goal_p3 ] ];
     check
       (list string)
       "readable Goals and links put the Goal-linked row first"

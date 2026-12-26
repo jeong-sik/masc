@@ -121,7 +121,7 @@ let test_links_goalless_task () =
     (match Goal_assignment.set_task_goal config ~task_id ~goal_id:"goal-a" with
      | Ok () -> ()
      | Error e -> failf "expected Ok, got %s" (err_to_string e));
-    let links = Workspace_goal_index.read_goal_task_links config in
+    let links = Masc_test_deps.goal_links config in
     check
       bool
       "registry records goal-a -> task link"
@@ -193,13 +193,13 @@ let test_assignment_rejects_ambiguous_goal_rows () =
       replace_goal_rows config (function
         | [ goal ] -> rows goal
         | _ -> fail "expected one fixture Goal");
-      let before = Workspace_goal_index.read_goal_task_links config in
+      let before = Masc_test_deps.goal_links config in
       (match Goal_assignment.set_task_goal config ~task_id ~goal_id:"goal-a" with
        | Error (Goal_assignment.Ambiguous_goal "goal-a") -> ()
        | Error other -> failf "%s: expected Ambiguous_goal, got %s" label (err_to_string other)
        | Ok () -> failf "%s: ambiguous Goal was assigned" label);
       check bool (label ^ ": no link changed") true
-        (before = Workspace_goal_index.read_goal_task_links config))) cases
+        (before = Masc_test_deps.goal_links config))) cases
 ;;
 
 let test_assignment_rejects_ambiguous_task_rows () =
@@ -217,13 +217,13 @@ let test_assignment_rejects_ambiguous_task_rows () =
         | [task] -> rows task
         | _ -> fail "expected one fixture task" in
       Workspace_backlog.write_backlog config { backlog with tasks };
-      let before = Workspace_goal_index.read_goal_task_links config in
+      let before = Masc_test_deps.goal_links config in
       (match Goal_assignment.set_task_goal config ~task_id ~goal_id:"goal-a" with
        | Error (Goal_assignment.Ambiguous_task id) -> check string "names task" task_id id
        | Error other -> failf "%s: expected Ambiguous_task, got %s" label (err_to_string other)
        | Ok () -> failf "%s: ambiguous task was assigned" label);
       check bool (label ^ ": no link changed") true
-        (before = Workspace_goal_index.read_goal_task_links config))) cases
+        (before = Masc_test_deps.goal_links config))) cases
 ;;
 
 let test_assignment_checks_goal_phase_at_link_write () =
@@ -232,14 +232,14 @@ let test_assignment_checks_goal_phase_at_link_write () =
       make_goal config ~id:"goal-a";
       let task_id = make_unassigned_task config ~title:"t" in
       replace_goal_rows config (List.map (fun (goal : Goal_store.goal) -> { goal with phase }));
-      let before = Workspace_goal_index.read_goal_task_links config in
+      let before = Masc_test_deps.goal_links config in
       let result = Goal_assignment.set_task_goal config ~task_id ~goal_id:"goal-a" in
       match phase, result with
       | (Goal_phase.Completed | Goal_phase.Dropped),
         Error (Goal_assignment.Goal_closed { goal_id = "goal-a"; phase = actual }) ->
         check bool "reports current Goal phase" true (actual = phase);
         check bool "closed Goal leaves links unchanged" true
-          (before = Workspace_goal_index.read_goal_task_links config)
+          (before = Masc_test_deps.goal_links config)
       | (Goal_phase.Executing | Goal_phase.Verifying | Goal_phase.Awaiting_confirmation
         | Goal_phase.Paused _ | Goal_phase.Blocked _), Ok () -> ()
       | _, Error other -> failf "phase %s: %s" (Goal_phase.to_string phase) (err_to_string other)
@@ -284,7 +284,7 @@ let test_verdict_preserves_suspended_goal () =
        | Done { assignee; _ } -> check string "approved producer" agent_name assignee
        | _ -> fail "Task was not approved");
       check bool "membership retained" true
-        (goal_has_task (Workspace_goal_index.read_goal_task_links config) ~goal_id ~task_id);
+        (goal_has_task (Masc_test_deps.goal_links config) ~goal_id ~task_id);
       match Goal_store.find_goal config ~goal_id with
       | Goal_found goal -> check bool "suspension and resume target retained" true (goal.phase = phase)
       | Goal_absent | Store_unavailable _ -> fail "Goal could not be read after Task approval"))
@@ -346,7 +346,7 @@ let test_link_after_takeover close_goal () =
           | Error e -> fail (Masc_domain.masc_error_to_string e))
     in
     check bool "no stale link" false
-      (goal_has_task (Workspace_goal_index.read_goal_task_links config) ~goal_id ~task_id);
+      (goal_has_task (Masc_test_deps.goal_links config) ~goal_id ~task_id);
     match result with
     | Error (Goal_assignment.Link_write_failed _) -> ()
     | Error other -> fail (err_to_string other)
@@ -394,7 +394,7 @@ let test_index_after_takeover () =
     in
     check bool "no update from stale index" true (Result.is_error result);
     check (list (pair string (list string))) "takeover retained"
-      ["new", ["task-2"]] (Workspace_goal_index.read_goal_task_links config);
+      ["new", ["task-2"]] (Masc_test_deps.goal_links config);
     let primary = Workspace_goal_index.goal_task_links_path config in
     check bool "recovery matches the current owner" true
       (Yojson.Safe.equal (Yojson.Safe.from_file primary)
@@ -438,7 +438,7 @@ let test_creation_after_takeover ~batch ~close_goal () =
             | Ok ids -> winners := ids))
     in
     check bool "stale creator refused" true (Result.is_error result);
-    let linked = Workspace_goal_index.read_goal_task_links config
+    let linked = Masc_test_deps.goal_links config
       |> List.assoc_opt goal_id |> Option.value ~default:[] in
     check (list string) "only committed links" !winners (List.sort String.compare linked);
     check (list string) "only committed announcements" !winners (List.rev !heard);
@@ -475,7 +475,7 @@ let test_rejects_finished_task () =
            (label ^ ": no link was written")
            false
            (goal_has_task
-              (Workspace_goal_index.read_goal_task_links config)
+              (Masc_test_deps.goal_links config)
               ~goal_id:"goal-a"
               ~task_id)))
     finished_statuses
@@ -565,7 +565,7 @@ let test_set_goal_tool_rejects_a_finished_task () =
       "no link was written"
       false
       (goal_has_task
-         (Workspace_goal_index.read_goal_task_links config)
+         (Masc_test_deps.goal_links config)
          ~goal_id:"goal-a"
          ~task_id))
 ;;
@@ -596,14 +596,14 @@ let test_set_goal_tool_checks_expected_workspace_before_linking () =
          | Some (Tool_result.Failed { class_ = Tool_result.Workflow_rejection; _ }) -> ()
          | _ -> fail "invalid workspace was not rejected before assignment");
         check bool "refusal did not write a link" false
-          (goal_has_task (Workspace_goal_index.read_goal_task_links config)
+          (goal_has_task (Masc_test_deps.goal_links config)
              ~goal_id:"goal-a" ~task_id))
       refused;
     (match call [ "expected_workspace", expected base ] with
      | Some (Tool_result.Completed _) -> ()
      | _ -> fail "the matching workspace did not allow assignment");
     check bool "matching workspace linked the task" true
-      (goal_has_task (Workspace_goal_index.read_goal_task_links config)
+      (goal_has_task (Masc_test_deps.goal_links config)
          ~goal_id:"goal-a" ~task_id))
 ;;
 
@@ -798,7 +798,7 @@ let test_creation_checks_goal_phase_at_link_write () =
       | Goal_phase.Paused _ | Goal_phase.Blocked _ ->
         (match single, batch with
          | Ok created, Ok created_batch ->
-           let links = Workspace_goal_index.read_goal_task_links config in
+           let links = Masc_test_deps.goal_links config in
            check bool "single Task links to the open Goal" true
              (goal_has_task links ~goal_id:"goal-a" ~task_id:created.task_id);
            (match created_batch.task_ids with
@@ -1021,7 +1021,7 @@ let test_delete_and_binding_share_membership_lock () =
        | _ -> fail "Goal deletion did not complete cleanly"));
     check (list string) "commit precedes deletion" ["bound";"deleted"] !events;
     check (list (pair string (list string))) "deleted Goal has no links" []
-      (Workspace_goal_index.read_goal_task_links config);
+      (Masc_test_deps.goal_links config);
     (match Goal_assignment.add_task_with_result ~goal_id:"goal-a" config
       ~title:"after deletion" ~priority:3 ~description:"" with
      | Error (Workspace_task.Unknown_goal "goal-a") -> ()
@@ -1041,7 +1041,7 @@ let test_whitespace_padded_ids_are_trimmed_before_lookup () =
      | Error err -> failf "expected trimmed IDs to link cleanly, got %s" (err_to_string err));
     check (option (list string)) "canonical goal id resolves linked task"
       (Some [ task_id ])
-      (List.assoc_opt "goal-a" (Workspace_goal_index.read_goal_task_links config)))
+      (List.assoc_opt "goal-a" (Masc_test_deps.goal_links config)))
 ;;
 
 let test_same_goal_reassignment_is_idempotent () =
@@ -1065,10 +1065,8 @@ let test_same_goal_reassignment_is_idempotent () =
       (Unix.stat links_path).Unix.st_ino;
     check (option (list string)) "link list has no duplicates"
       (Some [ task_id ])
-      (List.assoc_opt "goal-a" (Workspace_goal_index.read_goal_task_links config));
-    (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-b" ~task_id with
-     | Ok () -> ()
-     | Error err -> fail err);
+      (List.assoc_opt "goal-a" (Masc_test_deps.goal_links config));
+    Masc_test_deps.link_task_to_goal config ~goal_id:"goal-b" ~task_id;
     match Goal_assignment.set_task_goal config ~task_id ~goal_id:"goal-a" with
     | Error (Goal_assignment.Already_assigned { existing_goal_ids; _ }) ->
       check (list string) "multi-goal link still reports Already_assigned"

@@ -225,7 +225,7 @@ let test_delete_goal_prunes_goal_task_links () =
   Goal_store.write_state
     config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [ deleted; preserved ] };
-  Workspace_goal_index.write_goal_task_links
+  Masc_test_deps.write_goal_links
     config
     [ "g-1", [ "task-a"; "task-b" ]; "g-2", [ "task-c" ] ];
   (match Goal_store.delete_goal config ~goal_id:"g-1" with
@@ -233,7 +233,7 @@ let test_delete_goal_prunes_goal_task_links () =
    | Ok (Goal_store.Deleted_with_orphaned_links msg) ->
      fail ("unexpected partial cleanup failure: " ^ msg)
    | Error msg -> fail (Goal_store.delete_goal_error_to_string msg));
-  let links = Workspace_goal_index.read_goal_task_links config in
+  let links = Masc_test_deps.goal_links config in
   check bool
     "deleted goal links removed"
     false
@@ -256,7 +256,7 @@ let test_delete_refuses_duplicate_goal_identity () =
       { pending_events = []; measurement_revision_bound = None; version = 3; updated_at = iso_now ();
         goals = [goal; duplicate; independent] } with
    | Ok () -> () | Error detail -> fail detail);
-  Workspace_goal_index.write_goal_task_links config
+  Masc_test_deps.write_goal_links config
     [goal.id, ["task-a"]; independent.id, ["task-b"]];
   let primary = Goal_store.goals_path config in
   let mirror = goals_recovery_path config in
@@ -275,7 +275,7 @@ let test_delete_refuses_duplicate_goal_identity () =
    | Ok (Goal_store.Deleted_with_orphaned_links detail) -> fail detail
    | Error error -> fail (Goal_store.delete_goal_error_to_string error));
   check bool "independent delete keeps both decoded Goal rows" true ((available config).goals = [goal; duplicate]);
-  let remaining_links = Workspace_goal_index.read_goal_task_links config in
+  let remaining_links = Masc_test_deps.goal_links config in
   check bool "ambiguous Goal link remains" true
     (List.exists (fun (id, tasks) -> String.equal id goal.id && List.mem "task-a" tasks) remaining_links)
 
@@ -285,7 +285,7 @@ let test_delete_goal_wraps_prune_failure_after_goal_delete () =
   let deleted = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [ deleted ] };
-  Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
+  Masc_test_deps.write_goal_links config [ "g-1", [ "task-a" ] ];
   let links_path = Workspace_goal_index.goal_task_links_path config in
   Sys.remove links_path;
   Unix.mkdir links_path 0o755;
@@ -308,7 +308,7 @@ let test_delete_goal_reports_ambiguous_link_cleanup () =
   let goal = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [goal] };
-  Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
+  Masc_test_deps.write_goal_links config [ "g-1", [ "task-a" ] ];
   let path = Workspace_goal_index.goal_task_links_path config in
   let mirror = path ^ ".last-good" in
   let raw = {|{"links":[{"goal_id":" g-1 ","task_ids":["task-a"]}]}|} in

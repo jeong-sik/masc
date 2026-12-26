@@ -146,14 +146,11 @@ let status_summary_string (ctx : context) =
      renderer takes the built index as an argument — its contract says every
      line is a deliberate operator surface, which a store read inside it
      would quietly break. *)
-  match Workspace_goal_index.read_goal_task_links_r ctx.config with
+  match Workspace_goal_index.read_task_goal_map_r ctx.config with
   | Error error ->
     Error
       (Printf.sprintf "status snapshot unavailable: goal link read failed: %s" error)
-  | Ok goal_task_links ->
-  let task_goal_index =
-    Workspace_goal_index.build_task_goal_index ~goal_task_links ()
-  in
+  | Ok goals_by_task ->
   let session_bound, session_binding_failures =
     (* status_summary_string is read-only on the workspace file; a missing
        or malformed file is treated as "session not bound" because that's the
@@ -311,7 +308,7 @@ let status_summary_string (ctx : context) =
        ~done_count
        ~cancelled_count
        ~binding
-       ~task_goal_index
+       ~goals_by_task
        ~attention_items
        ~state
        ~backlog

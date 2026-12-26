@@ -536,12 +536,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
          })
   in
   write_test_tasks config [ t1; t2 ];
-  ok_or_fail "link eg-task-1"
-    (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"eg-goal-1"
-       ~task_id:"eg-task-1");
-  ok_or_fail "link eg-task-2"
-    (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"eg-goal-1"
-       ~task_id:"eg-task-2");
+  Masc_test_deps.write_goal_links config [ "eg-goal-1", [ "eg-task-1"; "eg-task-2" ] ];
   let module Vrr = Masc.Verification_run_registry in
   let vreg = Vrr.global () in
   Vrr.register_running vreg ~verification_id:"eg-vr-1" ~task_id:"eg-task-1"
@@ -890,12 +885,8 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
         Masc_domain.Todo)
   in
   write_test_tasks config tasks;
-  List.iter
-    (fun (t : Masc_domain.task) ->
-      ok_or_fail ("link " ^ t.id)
-        (Workspace_goal_index.link_task_to_goal_result config
-           ~goal_id:"budget-goal-1" ~task_id:t.id))
-    tasks;
+  Masc_test_deps.write_goal_links config
+    [ "budget-goal-1", List.map (fun (t : Masc_domain.task) -> t.id) tasks ];
   let contains_substr ~needle haystack =
     let nlen = String.length needle in
     let hlen = String.length haystack in

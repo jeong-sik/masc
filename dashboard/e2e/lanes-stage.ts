@@ -157,4 +157,4 @@ async function refreshAsk(partial: boolean) {
   }
   await settle()
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle, reveal, refreshAsk, slots: DAY_SLOTS } })
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, slots: DAY_SLOTS } })

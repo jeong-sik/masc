@@ -101,6 +101,8 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_replay.test.cjs",
             "addons/tests/radio_notes.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
+            "scripts/ci/radio-pr.json",
+            "scripts/ci/run-radio-tests.sh",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
             "scripts/lib/stable_executable.py",
@@ -137,7 +139,7 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_radio_test_imports_are_covered_by_radio_inputs(self) -> None:
         discovered: set[str] = set()
-        queue = list(SOURCES.RADIO_TESTS)
+        queue = list(SOURCES.radio_inputs().tests)
         visited: set[str] = set()
         while queue:
             test_rel = queue.pop(0)
@@ -238,10 +240,10 @@ class PullRequestChecks(unittest.TestCase):
         self.run_git("commit", "-q", "-m", path)
         return self.run_git("rev-parse", "HEAD")
 
-    def decision(self, merge: str, stack: str = "") -> dict[str, bool | str | None]:
+    def decision(self, merge: str, stack: str = "", *, script: Path = SCRIPT) -> dict[str, bool | str | None]:
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), "--git-dir", self.git, "--remote", "origin",
+            [sys.executable, "-I", str(script), "--git-dir", self.git, "--remote", "origin",
              "--merge", merge, "--paths-out", str(self.paths)],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
@@ -367,6 +369,73 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         self.assertIs(self.decision(merge)["radio_web"], True)
         self.assertIs(self.decision(merge)["rocq"], False)
+
+    def test_registering_radio_tests_selects_and_runs_them_without_the_prover(self) -> None:
+        root = Path(self.git)
+        script = root / "scripts/ci/pr_source_changes.py"
+        script.parent.mkdir(parents=True)
+        script.write_bytes(SCRIPT.read_bytes())
+        manifest = "scripts/ci/radio-pr.json"
+        web = "addons/tests/test_radio_new_page.py"
+        program = "addons/tests/test_radio_new_driver.py"
+        automatic = "addons/tests/test_radio_new_in_ocaml.py"
+        helper = "addons/tests/new_page.py"
+        base = self.run_git("rev-parse", "HEAD")
+        registration = self.commit(manifest, json.dumps({
+            "web": ["addons/tests/test_radio_web.py", web], "programs": [program], "inputs": [helper],
+        }))
+        for change in (registration, self.commit(web, ""), self.commit(program, ""), self.commit(helper, "")):
+            plan = self.decision(change, script=script)
+            for check in ("radio_web", "src", "binary_free"):
+                self.assertIs(plan[check], True)
+            self.assertIs(plan["rocq"], False)
+
+        # Exercise the very same commands as the two jobs, including discovery
+        # and the single ffmpeg exception. Record which test bodies actually run.
+        runner = SCRIPT.with_name("run-radio-tests.sh")
+        assertion = SCRIPT.with_name("run_tests_without_skips.py")
+        (script.parent / assertion.name).write_bytes(assertion.read_bytes())
+        (root / "addons/tests/test_radio_web.py").write_text(
+            "import unittest\nclass MultiChannelWebReceiverTests(unittest.TestCase):\n"
+            "    def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):\n"
+            "        self.skipTest('ffmpeg')\n", encoding="utf-8",
+        )
+        for path in (web, program, automatic):
+            (root / path).write_text(
+                "import unittest\nclass Example(unittest.TestCase):\n"
+                "    def test_runs(self):\n"
+                "        with open('ran', 'a') as log:\n"
+                f"            print({path!r}, file=log)\n", encoding="utf-8",
+            )
+        for group, expected in (("web", [web]), ("programs", [web, program, automatic])):
+            subprocess.run(["bash", str(runner), group, sys.executable], check=True, cwd=root, env=self.env)
+            self.assertEqual((root / "ran").read_text().splitlines(), expected)
+
+        (root / web).write_text((root / "addons/tests/test_radio_web.py").read_text())
+        rejected = subprocess.run(["bash", str(runner), "web", sys.executable], cwd=root, env=self.env,
+                                  check=False, capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("skipped without --allow-skip", rejected.stderr)
+
+        self.run_git("remote", "add", "origin", self.git)
+        proof = self.commit("lib/demo_laws.ml", "let x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base, "ref": "main"}})
+        combined = self.decision(proof, stack, script=script)
+        self.assertIs(combined["radio_web"], True)
+        self.assertIs(combined["rocq"], True)
+
+    def test_an_incomplete_radio_manifest_fails_the_required_check(self) -> None:
+        script = Path(self.git) / SCRIPT.name
+        script.write_bytes(SCRIPT.read_bytes())
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, script=script)
+        for bad in ([], [None], ["../outside.py"], ["addons/tests/test_radio_x_in_ocaml.py"]):
+            with self.subTest(web=bad), self.assertRaises(subprocess.CalledProcessError):
+                script.with_name("radio-pr.json").write_text(json.dumps({
+                    "web": bad, "programs": ["addons/tests/test_radio_driver.py"], "inputs": ["driver.ml"],
+                }))
+                self.decision(merge, script=script)
 
     def test_an_ordinary_source_change_answers_false_for_radio_web(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")

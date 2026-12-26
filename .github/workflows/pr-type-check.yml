@@ -234,13 +234,13 @@ jobs:
           export GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C "$work" fetch -q --depth=2 --filter=blob:none origin "$GITHUB_SHA"
-          # The decision script is read from the merge commit, as this
-          # workflow file is; the filtered fetch made origin a promisor
-          # remote, so git fetches this one file's contents here.
+          # Read the selector and its radio inputs from the same merge
+          # commit as the workflow and both test jobs.
           decider="$RUNNER_TEMP/pr-source-changes"
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
+          git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
           # Fetch and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
           python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
@@ -356,8 +356,8 @@ jobs:
       # serve the station and the receiver over HTTP skip, and those were the
       # only proof of the receiver's page follow (#60904). A skip reads as a
       # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
-      # test skips, except the one named below: it needs ffmpeg, which the
-      # runner image does not carry. A failure fails `changes`, and
+      # test skips, except the one named in run-radio-tests.sh. It needs
+      # ffmpeg, which the runner image does not carry. A failure fails `changes`, and
       # `type-check` is then skipped until a push fixes it.
       - name: Check out the merge tree for suite selection and the radio tests
         id: source
@@ -383,13 +383,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python="$RUNNER_TEMP/radio-venv/bin/python"
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_web.py \
-            --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_notes.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_cards.py
-          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_show_songs.py
+          bash scripts/ci/run-radio-tests.sh web "$RUNNER_TEMP/radio-venv/bin/python"
 
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure
@@ -532,10 +526,7 @@ jobs:
           python="$RUNNER_TEMP/radio-venv/bin/python"
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          for tests in addons/tests/test_radio_recording_decider.py addons/tests/test_radio_canonical_recordings.py \
-              addons/tests/test_radio_*_in_ocaml.py; do
-            "$python" -I scripts/ci/run_tests_without_skips.py "$tests"
-          done
+          bash scripts/ci/run-radio-tests.sh programs "$python"
 
   rocq-proofs:
     needs: [changes]

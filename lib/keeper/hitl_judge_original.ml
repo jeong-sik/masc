@@ -40,12 +40,39 @@ let canonical_output_contract () =
     schema_json
 ;;
 
+let named_first names fields =
+  List.filter_map
+    (fun name -> Option.map (fun value -> name, value) (List.assoc_opt name fields))
+    names
+  @ List.filter (fun (name, _) -> not (List.mem name names)) fields
+;;
+
+(* A provider that got the same start a short time before reads it from its cache, at a
+   small part of the price. The questions of one turn share most of what they hold: the
+   instructions, the start of the turn and the calls that ended earlier. *)
+let question_text (context_bundle : Yojson.Safe.t) =
+  let turn = "request_context" in
+  let shared_first name value =
+    match (value : Yojson.Safe.t) with
+    | `Assoc fields when String.equal name turn ->
+      `Assoc (named_first [ "initial"; "completed_tool_calls" ] fields)
+    | other -> other
+  in
+  Yojson.Safe.to_string
+    (match context_bundle with
+     | `Assoc fields ->
+       `Assoc
+         (List.map (fun (name, value) -> name, shared_first name value) fields
+          |> named_first [ "keeper_name"; Hitl_summary_request.instructions_key; turn ])
+     | other -> other)
+;;
+
 (* Exact-output requests go straight to a provider: no history, no media. *)
 let message role text = Llm_provider.Types.text_message role text
 
 let messages_of ~system_prompt ~output_contract ~context_bundle =
   [ message Llm_provider.Types.System system_prompt
   ; message Llm_provider.Types.User output_contract
-  ; message Llm_provider.Types.User (Yojson.Safe.to_string context_bundle)
+  ; message Llm_provider.Types.User (question_text context_bundle)
   ]
 ;;

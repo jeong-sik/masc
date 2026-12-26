@@ -14,6 +14,10 @@ val canonical_output_contract : unit -> string
 (** The output-contract sentence with the canonical schema. A template that does
     not render is logged and falls back to the bare schema JSON. *)
 
+val question_text : Yojson.Safe.t -> string
+(** The context bundle as a judge reads it. Same content. What the questions of one turn
+    share comes first, so that a provider can read it from its cache. *)
+
 val messages_of
   :  system_prompt:string
   -> output_contract:string

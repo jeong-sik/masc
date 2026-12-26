@@ -36,3 +36,10 @@
   finished calls that these judges read. They were missing.
 - The question whether an attached reader may open a picture or a file lists the calls that ended
   before it. That list was always empty.
+
+### Performance
+
+- What the questions of one turn have in common comes first in a question to the model that decides
+  on an approval: the instructions, the start of the turn, the calls that ended earlier. A provider
+  that got the same start a short time before reads it from its cache. In 83 saved questions of one
+  afternoon that is 39% of the text. It is 12% in the old order.

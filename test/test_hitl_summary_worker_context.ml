@@ -123,6 +123,45 @@ let test_the_judge_is_not_shown_the_keepers_reasoning () =
   check yojson "and the judge is told how much was cut" (`Int 1)
     (bundle |> member "thinking_blocks_omitted")
 
+(* A provider reads from its cache what the start of a question has in common with the
+   question before. For two calls of one turn that is all but the later of the calls. *)
+let test_the_questions_of_a_turn_share_their_start () =
+  with_temp_dir "hitl-shared-start" @@ fun base_path ->
+  install_queue base_path;
+  let instructions = "You look after the release notes." in
+  declare_keeper ~base_path ~instructions "keeper";
+  let entry = pending_entry ~base_path () in
+  let bundle ~input ~ended =
+    let ended = List.map (fun text -> `Assoc [ "returned", `String text ]) ended in
+    let request_context =
+      `Assoc
+        [ "initial", `Assoc [ "user_message", `String "write this week's notes" ]
+        ; "completed_tool_calls", `List ended
+        ]
+    in
+    context_bundle { entry with input; request_context = Some request_context }
+  in
+  let earlier = bundle ~input:(`Assoc [ "a", `Int 1 ]) ~ended:[ "the merged list" ] in
+  let later =
+    bundle ~input:(`Assoc [ "z", `Int 2 ]) ~ended:[ "the merged list"; "the old notes" ]
+  in
+  let first = Original.question_text earlier in
+  let second = Original.question_text later in
+  let rec shared n =
+    if n < Int.min (String.length first) (String.length second)
+       && Char.equal first.[n] second.[n]
+    then shared (n + 1)
+    else n
+  in
+  let start = String.sub second 0 (shared 0) in
+  List.iter
+    (fun text ->
+       check bool (text ^ " is in the shared start") true
+         (Astring.String.is_infix ~affix:text start))
+    [ instructions; "write this week's notes"; "the merged list" ];
+  check yojson "the judge reads the same content" later (Yojson.Safe.from_string second)
+;;
+
 let test_the_judge_uses_the_approval_display_policy () =
   with_temp_dir "hitl-display-policy" @@ fun base_path ->
   install_queue base_path;
@@ -943,6 +982,8 @@ let suites =
             test_the_judge_is_not_shown_the_keepers_reasoning
       ; test_case "the judge sees what the box refused" `Quick
             test_the_judge_sees_what_the_box_refused
+      ; test_case "the questions of a turn share their start" `Quick
+          test_the_questions_of_a_turn_share_their_start
       ; test_case "the judge uses the approval display policy" `Quick
             test_the_judge_uses_the_approval_display_policy
       ; test_case "a turn without reasoning reports nothing cut" `Quick

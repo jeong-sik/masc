@@ -588,8 +588,9 @@ let test_a_setting_says_what_it_holds () =
       ])
 ;;
 
-(* The settings screen says when a save applies. A preset's name is the
-   operator's own word, so [server] names no listener here. A save does not
+(* The settings screen says when a save applies. The name of a preset or of an
+   SSH server is the operator's own word, so [server] names no listener here,
+   and neither does the port of an SSH server. A save does not
    publish the Skill snapshot. *)
 let test_a_save_names_when_its_table_applies () =
   List.iter
@@ -603,6 +604,10 @@ let test_a_save_names_when_its_table_applies () =
     ; "fusion.enabled", Candle_cfg_api.Hot_reload
     ; "fusion.presets.trio.judge", Candle_cfg_api.Hot_reload
     ; "fusion.presets.server.judge", Candle_cfg_api.Hot_reload
+    ; "exec.ssh.endpoints.server.port", Candle_cfg_api.Hot_reload
+    ; "egress.keepers.alpha.allow", Candle_cfg_api.Hot_reload
+    ; "voice.tts.default_voice", Candle_cfg_api.Hot_reload
+    ; "transport.https_port", Candle_cfg_api.Restart_required
     ; "skills.available-list", Candle_cfg_api.Restart_required
     ]
 ;;

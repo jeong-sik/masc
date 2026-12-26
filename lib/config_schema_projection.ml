@@ -620,9 +620,12 @@ let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
     | [] -> ""
   in
   match segs_norm with
-  (* Read at each use. A Fusion preset carries the operator's own name, so a
-     preset called [server] is not one of the restart-only names below. *)
-  | ("keeper_readers" | "fusion") :: _ -> Hot_reload
+  (* Read at each use: an SSH server and the hosts of a Keeper from the file
+     itself, and voice too. A Fusion preset, an SSH server and a Keeper carry
+     the operator's own name, so one called [server], and the [port] of an SSH
+     server, are not the restart-only names below. *)
+  | ("keeper_readers" | "fusion" | "voice" | "egress") :: _
+  | "exec" :: "ssh" :: "endpoints" :: _ -> Hot_reload
   | _ when saved_value_holds_at_once full_key -> Hot_reload
   | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
   | _ ->

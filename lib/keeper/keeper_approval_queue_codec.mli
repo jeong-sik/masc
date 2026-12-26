@@ -70,18 +70,16 @@ val replay_results_to_yojson :
 val log_row_to_yojson : generation:int -> next_sequence:int -> log_row -> Yojson.Safe.t
 
 val pending_entry_of_yojson : base_path:string -> Yojson.Safe.t -> (pending_approval, string) result
-val snapshot_of_yojson :
-  base_path:string -> Yojson.Safe.t ->
+val snapshot_of_text :
+  base_path:string -> string ->
   (pending_approval Set_util.StringMap.t * persisted_delivery Set_util.StringMap.t
    * int * int * string list, string) result
-(** Maps, next sequence, generation, and rejected pending-entry evidence.
-    Fatal invariants reject the whole snapshot; recoverable drops retain errors. *)
-val validate_pending_snapshot : base_path:string -> Yojson.Safe.t -> (unit, string) result
-(** Run the snapshot decode {!Keeper_approval_queue.install_persistence} runs on
-    [gate/pending.json], without installing anything. [Error] carries the
-    loader's own message: an unsupported [version] (which names the runtime
-    reset), a malformed snapshot, or the first entry the loader would drop.
-    The append log is not read. *)
+(** Maps, next sequence, generation, and rejected pending-entry evidence of the
+    text of [gate/pending.json]. Fatal invariants reject the whole snapshot;
+    recoverable drops retain errors. It takes the file's own bytes: a text that
+    was repaired to UTF-8 no longer matches the hashes its requests carry.
+    {!Keeper_approval_queue.install_persistence} and the deployment preflight
+    both read the snapshot here. *)
 val replay_results_of_yojson :
   Yojson.Safe.t -> (resolution_replay_outcome Set_util.StringMap.t, string) result
 (** Private retained roots are strict normalized references with empty previews.

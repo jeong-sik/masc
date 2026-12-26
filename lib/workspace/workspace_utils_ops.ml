@@ -146,6 +146,14 @@ let encode_json_compact_with_value json =
   let repaired = Safe_ops.sanitize_json_utf8 json in
   Result.map (fun encoded -> encoded, repaired) (encode_repaired_json_compact repaired)
 
+let readable_json ~read json =
+  let written = Safe_ops.sanitize_json_utf8 json in
+  if written == json then Ok json
+  else
+    match read written with
+    | Ok _ -> Ok written
+    | Error detail -> Error ("not written, its reader would refuse it: " ^ detail)
+
 let write_encoded_json_local path (content : encoded_json) =
   try
     mkdir_p (Filename.dirname path);

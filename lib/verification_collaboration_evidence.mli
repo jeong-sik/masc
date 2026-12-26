@@ -28,8 +28,9 @@ val capture : config:Workspace.config -> authority:authority -> references:strin
   (Workspace_verification_store.submitted_evidence_item list, error) result
 (** Capture explicit collaboration references before the submission commits.
     All Task references in one capture use the same strict primary backlog
-    observation. Captured items carry all source bytes and ownership; reads
-    never consult live Board or Task state. *)
+    observation. Captured items carry the whole source and its ownership, with
+    bytes that are not UTF-8 replaced as the stores replace them; reads never
+    consult live Board or Task state. *)
 val read_board : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 val read_task : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->

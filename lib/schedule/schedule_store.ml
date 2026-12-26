@@ -918,25 +918,35 @@ let read_notes_for_schedule config ~schedule_id =
     failwith ("schedule notes log could not be read: " ^ detail)
 ;;
 
+(* The encoder repairs text, and a repair can change what a field says: a
+   cancellation reason made of control characters is not blank when it is
+   asked for, and is blank once they are spaces. The repaired form is read
+   back before anything is written, so a state this store could not load is an
+   error to the caller and leaves the ledger as it was. *)
 let encode_state_payload state =
   Domain_pool_ref.submit_cpu_or_inline ~name:"Schedule_store.write_state" (fun () ->
     let raw_json = state_to_yojson state in
-    let+ content, json =
+    let* content, json =
       Workspace_utils.encode_json_compact_with_value raw_json
+      |> Result.map_error (fun msg -> "ledger encoding failed: " ^ msg)
     in
-    let reread =
+    let+ reread =
       if json == raw_json then Ok state
-      else state_of_yojson json
+      else
+        state_of_yojson json
+        |> Result.map_error (fun msg ->
+          "ledger not written, the schedule reader would refuse it: " ^ msg)
     in
     content, reread)
-  |> Result.map_error (fun msg -> Persistence_failed ("ledger encoding failed: " ^ msg))
+  |> Result.map_error (fun msg -> Persistence_failed msg)
 ;;
 
 (* Precondition: caller already holds the lease fence via
    [Workspace_utils.commit_under_held_lease config (schedules_path config)].
    Write the primary ledger, update [decoded_primary], then mirror to
    [.last-good] inside the same fence so a lost lease cannot clobber a newer
-   holder's primary or recovery mirror. *)
+   holder's primary or recovery mirror. [reread] is the state [content] reads
+   back as. *)
 let write_encoded_state_under_fence config ~content ~reread =
   ensure_dirs config;
   let path = schedules_path config in
@@ -945,12 +955,12 @@ let write_encoded_state_under_fence config ~content ~reread =
      FileSystem backend renames a new file into place, so after a write that
      landed the file at [path] is the bytes [reread] was decoded for. Anything
      else -- a write that failed and may or may not have landed, a Memory
-     backend whose local file is a mirror, a state that does not decode from
-     its own encoding -- leaves the file a version nothing is kept for. *)
-  (match written, reread, config.Workspace_utils.backend with
-   | Ok { Workspace_utils.mirror_error = None }, Ok written_raw, Workspace_utils.FileSystem _ ->
-     File_version_cache.keep_written decoded_primary path written_raw
-   | (Ok _ | Error _), (Ok _ | Error _), (Workspace_utils.FileSystem _ | Workspace_utils.Memory _) ->
+     backend whose local file is a mirror -- leaves the file a version nothing
+     is kept for. *)
+  (match written, config.Workspace_utils.backend with
+   | Ok { Workspace_utils.mirror_error = None }, Workspace_utils.FileSystem _ ->
+     File_version_cache.keep_written decoded_primary path reread
+   | (Ok _ | Error _), (Workspace_utils.FileSystem _ | Workspace_utils.Memory _) ->
      File_version_cache.forget decoded_primary path);
   let* commit = written |> Result.map_error (fun msg -> Persistence_failed msg) in
   (* Memory's backend is authoritative. Its local mirror can fail after that

@@ -116,7 +116,11 @@ type wake_record =
 open Result.Syntax
 
 
+(* Judged and returned as the ledger keeps it. The encoder turns control
+   characters into spaces, so a text of nothing else is blank to the reader,
+   and one such row stops the load of every schedule. *)
 let nonempty field value =
+  let value = Safe_ops.sanitize_text_utf8 value in
   if String.trim value = "" then Error (field ^ " must be non-empty") else Ok value
 ;;
 

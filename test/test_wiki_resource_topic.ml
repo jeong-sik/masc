@@ -1061,6 +1061,12 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
              ; "note", `String "overflow"
              ; "body_artifact", `String sha_rendered_overflow
              ] )
+         ; ( "update oversized inline body"
+           , [ "page", `String "artifact-page"
+             ; "base_revision", `Int 2
+             ; "note", `String "inline overflow"
+             ; "body", `String (String.make max_page_bytes 'x')
+             ] )
          ];
        (* Inline body without trailing LF keeps the default trailing newline behavior. *)
        let inline_created =

@@ -258,6 +258,11 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
         finish primary ~can_abort:(fun _ -> false) (Some "Goal ledger changed during recovery")
 
 let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
+  (* The words as goals.json keeps them, so that the checks, the content
+     revision and the comparison with the previous reading are about the row
+     that is kept. *)
+  let observed_value = Safe_ops.sanitize_text_utf8 observed_value in
+  let evidence = Safe_ops.sanitize_text_utf8 evidence in
   let blank value = String.trim value = "" in
   let actor_name = Goal_event_row.caller_id actor in
   if blank goal_id || blank criterion_revision || blank observed_value

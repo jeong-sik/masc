@@ -368,7 +368,9 @@ let publish_state ~after_primary_commit ~projection_effect config state =
   ensure_dirs config;
   let path = goals_path config in
   clear_goals_cache_for path;
-  let json = state_to_yojson state in
+  let* json =
+    Workspace_utils.readable_json ~read:validate_state_json (state_to_yojson state)
+  in
   (* [load_source] reads the local primary for every workspace backend. Publish
      to that same authority through the shared encoder and atomic writer. *)
   let* () =
@@ -573,6 +575,9 @@ let pending_rows ~previous_measurement_bound ~previous (updated : goal) ~revisio
         (match Goal_event_row.encode ~previous_measurement_bound ~previous updated row with
          | Error detail -> Error (Rejected detail)
          | Ok (kind, payload) ->
+             (* The checks below judge the row in the form goals.json keeps,
+                which is the form the ledger pass reads it in. *)
+             let payload = Safe_ops.sanitize_json_utf8 payload in
              let event_id = match row with
                | Goal_event_row.Measured { measurement_id; _ } -> measurement_id
                | Phase_changed _ | Proof_reopened _ | Criterion_reviewed _ -> Random_id.hex ~bytes:16 in

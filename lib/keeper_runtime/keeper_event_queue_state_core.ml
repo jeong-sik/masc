@@ -590,8 +590,8 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
   then Error "accepted transfer source post id must not be empty"
   else if Int64.compare transfer.source_incarnation 0L < 0
   then Error "accepted transfer source incarnation must not be negative"
-  else if String.equal (String.trim transfer.operator_operation_id) ""
-  then Error "accepted transfer operator operation id must not be empty"
+  else if not (Keeper_event_queue_operation_id.is_storable transfer.operator_operation_id)
+  then Error "accepted transfer operator operation id must be non-empty text without control characters"
   else if String.equal (String.trim transfer.from_keeper) ""
   then Error "accepted transfer source Keeper must not be empty"
   else if String.equal (String.trim transfer.to_keeper) ""
@@ -1017,9 +1017,11 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation source post id must not be empty"
   else if Int64.compare cancellation.source_incarnation 0L < 0
   then Error "accepted cancellation source incarnation must not be negative"
-  else if String.equal (String.trim cancellation.operator_operation_id) ""
-  then Error "accepted cancellation operator operation id must not be empty"
-  else if String.equal (String.trim cancellation.reason) ""
+  else if not (Keeper_event_queue_operation_id.is_storable cancellation.operator_operation_id)
+  then Error "accepted cancellation operator operation id must be non-empty text without control characters"
+  (* The snapshot keeps the text with control characters turned into spaces,
+     and one blank reason there would close this Keeper's whole queue. *)
+  else if String.equal (String.trim (Safe_ops.sanitize_text_utf8 cancellation.reason)) ""
   then Error "accepted cancellation reason must not be empty"
   else Keeper_event_queue.validate_delivery_identity cancellation.source
 ;;
@@ -1063,8 +1065,8 @@ let validate_accepted_source_terminal
   then Error "source-terminal ACK source post id must not be empty"
   else if Int64.compare source_terminal.source_incarnation 0L < 0
   then Error "source-terminal ACK source incarnation must not be negative"
-  else if String.equal (String.trim source_terminal.operator_operation_id) ""
-  then Error "source-terminal ACK operation id must not be empty"
+  else if not (Keeper_event_queue_operation_id.is_storable source_terminal.operator_operation_id)
+  then Error "source-terminal ACK operation id must be non-empty text without control characters"
   else (
     match source_terminal.source_receipt with
     | Turn_completed -> Ok ()

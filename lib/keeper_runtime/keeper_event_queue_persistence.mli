@@ -634,7 +634,8 @@ val cancel_pending_accepted_result :
   (transition_result, string) result
 (** Append and fsync an external cancellation before checkpointing the
     exact pending source removal. This entry point rejects automatic ids
-    before replay. WAL replay uses the committed pre-removal state. *)
+    before replay. WAL replay uses the committed pre-removal state. The reason
+    is stored with its control characters turned into spaces. *)
 
 val cancel_pending_if_present_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->

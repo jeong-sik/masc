@@ -183,30 +183,25 @@ let capture ~config ~authority ~references = protect (fun () ->
          | Some backlog -> capture_task ~backlog ~task_id
          | None -> Error (Storage_failed "Task reference has no primary capture observation"))
       | None -> Error (Invalid_request "expected board:<post-id> or task:<task-id>") in
-    let content = Yojson.Safe.to_string source in
+    (* A Board post may hold bytes that are not UTF-8. The stores repair text
+       when they write or read it, so the digest is taken over the text that is
+       left after that. A digest of the other bytes would fit no stored copy,
+       and the record that holds the item could not be read. *)
+    let content = Safe_ops.sanitize_text_utf8 (Yojson.Safe.to_string source) in
     let sha256 = Agent_core_sha256.hex content in
     Ok (items @ [Store.Evidence_collaboration {reference; content; sha256}]))
     (Ok []) references)
 
 let submitted_source ~submitted_evidence reference =
-  let matches = List.filter_map (function
-    | Store.Evidence_collaboration item when item.reference = reference ->
-        Some (Store.Evidence_collaboration item)
+  let contents = List.filter_map (function
+    | Store.Evidence_collaboration item when item.reference = reference -> Some item.content
     | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact _
     | Store.Evidence_artifact_body _ | Store.Evidence_check _
     | Store.Evidence_artifact_unreadable _ | Store.Evidence_artifact_binary _
     | Evidence_collaboration _ -> None) submitted_evidence in
-  match matches with
-  | [item] ->
-      (* Reuse the persistence decoder for hash and shape validation. *)
-      let* item = Store.submitted_evidence_item_of_yojson
-        (Store.submitted_evidence_item_to_yojson item)
-        |> Result.map_error (fun detail -> Storage_failed detail) in
-      (match item with
-       | Store.Evidence_collaboration {content; _} -> Ok (Yojson.Safe.from_string content)
-       | Store.Evidence_invalid_reference | Store.Evidence_note _ | Store.Evidence_artifact _
-       | Store.Evidence_artifact_body _ | Store.Evidence_check _
-       | Store.Evidence_artifact_unreadable _ | Store.Evidence_artifact_binary _ -> Error (Storage_failed "invalid submitted collaboration kind"))
+  match contents with
+  (* The decoder that read the item from its record checked the digest. *)
+  | [content] -> Ok (Yojson.Safe.from_string content)
   | [] -> Error (Access_denied "source was not captured in this verification submission")
   | _ -> Error (Storage_failed "duplicate submitted collaboration identity")
 

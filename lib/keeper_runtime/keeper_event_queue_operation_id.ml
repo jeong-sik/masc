@@ -1,5 +1,9 @@
 module Law = Keeper_queue_operation_laws
 
+let is_storable id =
+  (not (String.equal (String.trim id) ""))
+  && String.equal id (Safe_ops.sanitize_text_utf8 id)
+
 let turn_prefix = "turn-attempt-terminal:"
 let schedule_prefix keeper_name = "schedule-cancel:" ^ keeper_name ^ ":"
 

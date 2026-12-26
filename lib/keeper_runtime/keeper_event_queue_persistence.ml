@@ -2449,14 +2449,23 @@ let commit_transition_unlocked =
     ~compact_wal:(fun _owner -> Ok ())
 ;;
 
+(* The snapshot turns control characters into spaces, and the journal keeps a
+   text as it came. Both are given the reason in the words of the snapshot:
+   after a stop between the two writes, a line with other words is taken for a
+   conflict and closes the queue. *)
+let in_stored_words (cancellation : State.accepted_cancellation) =
+  { cancellation with reason = Safe_ops.sanitize_text_utf8 cancellation.reason }
+;;
+
 let cancel_pending_accepted_result
       ?(after_commit = fun _ -> ())
       ~base_path
       ~keeper_name
       ~applied_at
-      ~(cancellation : State.accepted_cancellation)
+      ~cancellation
       ()
   =
+  let cancellation = in_stored_words cancellation in
   with_locked_state
     ~base_path
     ~keeper_name
@@ -2487,6 +2496,7 @@ let cancel_pending_if_present_result
       ~cancellation
       ()
   =
+  let cancellation = in_stored_words cancellation in
   with_locked_state
     ~base_path
     ~keeper_name

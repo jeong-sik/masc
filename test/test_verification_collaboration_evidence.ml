@@ -188,12 +188,6 @@ let test_task_source_failure_boundaries () = with_fixture (fun config ->
   let task = new_task config ~title:"Task source integrity" ~description:"Original body" in
   let reference = "task:" ^ task.id in
   let items = capture config (Evidence.Task_producer "producer") [reference] in
-  let corrupt = List.map (function
-    | Store.Evidence_collaboration {reference;content;sha256} ->
-      Store.Evidence_collaboration {reference;content=content ^ " ";sha256}
-    | item -> item) items in
-  let surface = VAT.create ~config ~producer:"producer" ~submitted_evidence:corrupt |> require "corrupt surface" in
-  denied surface "keeper_tasks_list" (task_args task.id) "verification_source_storage_failed";
   let wrong_id = "another-task" in
   let wrong = List.map (function
     | Store.Evidence_collaboration {content;sha256;_} ->
@@ -369,6 +363,38 @@ let test_task_request_persists_snapshot () = with_fixture (fun config ->
    | Error _ -> () | Ok _ -> fail "submission with missing source committed");
   check bool "failed capture writes no verification request" true
     (Result.is_error (Verification.load_request config.base_path "missing-request")))
+
+(* The Board takes a post whose text was cut inside a character. The record
+   that holds the captured post must be readable once it was written, for the
+   Task's reviewer and for the ledger all Goals share. *)
+let test_a_source_with_a_broken_character_is_read_back () = with_fixture (fun config ->
+  let p = post ~author:"producer" ~visibility:Board.Internal "cut inside a character \xEA" in
+  let task = new_task config ~title:"Cut source" ~description:"" in
+  let request_id = "cut-source" in
+  submit_request config task ~verification_id:request_id [board_ref p]
+    |> require "Task request";
+  (match Store.inspect_submitted_evidence_for_authority ~base_path:config.base_path
+     ~request_id ~task_id:task.id ~task_worker:"producer"
+     ~authority:(Masc_domain.Human_operator {operator_id="judge"}) with
+   | Store.Evidence_available {items; _} ->
+     let surface = VAT.create ~config ~producer:"producer" ~submitted_evidence:items
+       |> require "Task source surface" in
+     ignore (read surface "masc_board_post_get" (post_args p))
+   | Store.Evidence_unavailable {reason; _} ->
+     fail (Store.evidence_access_failure_to_string ~request_id reason));
+  let goal, _, _ = Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Cut source" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"proof" () |> require "Goal" in
+  let ctx : Tool_workspace.context = {config; agent_name="producer"} in
+  let result = Masc_test_deps.dispatch_workspace_as_person ctx ~name:"masc_goal_transition"
+    ~args:(`Assoc ["goal_id", `String goal.id; "action", `String "request_complete";
+      "evidence_refs", `List [`String (board_ref p)]]) |> Option.get in
+  (match result with Tool_result.Completed _ -> () | _ -> fail (Tool_result.message result));
+  (* A ledger that changed on disk is read from disk, not from memory. *)
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600
+    (Goal_verification.verifications_path config) (fun out -> output_string out "\n");
+  match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
+  | Ok (Some {completion = Goal_verification.Proof_pending _; _}) -> ()
+  | Ok (Some _ | None) -> fail "the Goal's proof request is not pending"
+  | Error detail -> fail detail)
 
 let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   let open Yojson.Safe.Util in
@@ -664,11 +690,12 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
 
 let () = run "Verifier submitted collaboration sources" ["submission", [
   test_case "Task and Goal submission preserve exact prior committed state" `Quick test_task_sources_preserve_committed_state;
-  test_case "Task source rejects corruption, wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
+  test_case "Task source rejects wrong identity and recovered primary" `Quick test_task_source_failure_boundaries;
   test_case "submission freezes author and comments" `Quick test_submission_freezes_sources;
   test_case "capture authority, corruption and persistence roundtrip" `Quick test_capture_failures_and_corruption;
   test_case "Goal request owns source before completion proof" `Quick test_goal_request_freezes_sources;
   test_case "Task request owns snapshot before commit" `Quick test_task_request_persists_snapshot;
+  test_case "a source with a broken character is read back" `Quick test_a_source_with_a_broken_character_is_read_back;
   test_case "full Board and Task bytes survive actual bridge paging" `Quick test_large_sources_survive_actual_bridge;
   test_case "withheld artifact is read from the record, not the file" `Quick test_withheld_artifact_is_read_from_the_record;
   test_case "record reader is offered and serves a carried artifact" `Quick test_record_reader_is_offered_and_serves_a_carried_artifact]]

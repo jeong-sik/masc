@@ -114,7 +114,8 @@ let validate_request ~actor request =
   then Error ("body", "body is required and must not be empty")
   else Ok (author_line, title_line, summary_line, tags, note_line)
 
-let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rendered
+let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
+    ~(rendered : Wiki_page.rendered)
     ~frontmatter ~updated
     ~(author_line : Wiki_page.Line.t)
     ~(journal_note : Wiki_page.Line.t)
@@ -144,7 +145,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rende
        | Ok () -> None
        | Error msg -> Some ("index.md write failed: " ^ msg))
   in
-  let sha256 = Agent_core_sha256.hex rendered in
+  let sha256 = Agent_core_sha256.hex (rendered :> string) in
   let audit_action =
     match action with
     | Created -> "wiki_create"
@@ -255,14 +256,16 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                             ; tags = Option.value tags ~default:current_fm.tags
                             }
                           in
-                          let rendered = Wiki_page.render_page next_fm ~updated ~body:request.body in
-                          (match Fs_compat.save_file_atomic path rendered with
-                           | Error msg -> Unavailable ("atomic write failed: " ^ msg)
-                           | Ok () ->
-                             finish_save ~config ~root ~now ~action:Updated ~slug:valid_slug
-                               ~revision:next_rev ~before_sha256:(Some current_sha) ~rendered
-                               ~frontmatter:next_fm ~updated ~author_line
-                               ~journal_note:note_line ~body:request.body))))
+                          (match Wiki_page.render_page next_fm ~updated ~body:request.body with
+                           | Error message -> validation (Some "body") message
+                           | Ok rendered ->
+                             (match Fs_compat.save_file_atomic path (rendered :> string) with
+                              | Error msg -> Unavailable ("atomic write failed: " ^ msg)
+                              | Ok () ->
+                                finish_save ~config ~root ~now ~action:Updated ~slug:valid_slug
+                                  ~revision:next_rev ~before_sha256:(Some current_sha) ~rendered
+                                  ~frontmatter:next_fm ~updated ~author_line
+                                  ~journal_note:note_line ~body:request.body)))))
                else (
                  match request.expected_sha256, request.expected_revision with
                  | Some _, _ | _, Some _ ->
@@ -284,13 +287,15 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                         ; tags = Option.value tags ~default:[]
                         }
                       in
-                      let rendered = Wiki_page.render_page frontmatter ~updated ~body:request.body in
-                      (match Fs_compat.save_file_atomic path rendered with
-                       | Error msg -> Unavailable ("atomic write failed: " ^ msg)
-                       | Ok () ->
-                         finish_save ~config ~root ~now ~action:Created ~slug:valid_slug
-                           ~revision:1 ~before_sha256:None ~rendered ~frontmatter
-                           ~updated ~author_line ~journal_note:summary ~body:request.body))))
+                      (match Wiki_page.render_page frontmatter ~updated ~body:request.body with
+                       | Error message -> validation (Some "body") message
+                       | Ok rendered ->
+                         (match Fs_compat.save_file_atomic path (rendered :> string) with
+                          | Error msg -> Unavailable ("atomic write failed: " ^ msg)
+                          | Ok () ->
+                            finish_save ~config ~root ~now ~action:Created ~slug:valid_slug
+                              ~revision:1 ~before_sha256:None ~rendered ~frontmatter
+                              ~updated ~author_line ~journal_note:summary ~body:request.body)))))
            with
            | Ok outcome -> outcome
            | Error err ->

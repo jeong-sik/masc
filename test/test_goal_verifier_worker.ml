@@ -1418,6 +1418,22 @@ let test_cloned_workspace_cannot_commit_original () = with_workspace (fun config
     Alcotest.(check bool) "neither original nor clone changed phase" true
       (phase config subject.goal_id=Goal_phase.Verifying && phase other subject.goal_id=Goal_phase.Verifying)))
 
+(* The Goal ledger writes a control character as a space. The reviewer's words
+   hold the space from the start, so the host knows the proof it has just
+   committed and does not take it for another review's. *)
+let test_a_reason_with_control_characters_is_committed () = with_workspace (fun config store _ ->
+  let authority, retained = host_prepared config store in
+  let original = W.original retained in
+  let verdict = match AR.step_verdict_call AR.empty_verdict_call
+      (`Assoc ["verdict", `String "APPROVE"; "reason", `String "\027[32mtarget measured\027[0m"]) with
+    | _, AR.Verdict_recorded verdict -> verdict
+    | _, (AR.Verdict_refused {detail} | AR.Verdict_already_recorded {detail}) -> Alcotest.fail detail in
+  with_reviewer (actual_review verdict (ref 0)) (fun () ->
+    ignore (checked (run store retained authority));
+    hosted (H.commit_proof ~config ~store ~registry:(R.global ()) (host_load store original)));
+  Alcotest.(check bool) "the proven Goal waits for its confirmation" true
+    (phase config (V.subject original).goal_id = Goal_phase.Awaiting_confirmation))
+
 (* The agent asks a refused attempt again in the same processing. The refused
    attempt's run row ends deferred with no evaluated verdict, runtime or tool,
    and its next attempt reaches the reviewer and commits. A processing cut
@@ -1976,4 +1992,6 @@ let () = match restart_probe with
     test_candle_config_repair_recovers_the_actual_retained_judgment;
   Alcotest.test_case "reasonless Goal reply needs an explicit linked retry" `Quick test_reasonless_goal_reply_requires_explicit_retry;
   Alcotest.test_case "actual bound suspend and drop" `Quick test_actual_bound_suspend_and_drop;
-  Alcotest.test_case "cloned workspace refuses the original judgment" `Quick test_cloned_workspace_cannot_commit_original]]
+  Alcotest.test_case "cloned workspace refuses the original judgment" `Quick test_cloned_workspace_cannot_commit_original;
+  Alcotest.test_case "a reason with control characters is committed" `Quick
+    test_a_reason_with_control_characters_is_committed]]

@@ -215,7 +215,9 @@ let transaction config change =
     let* records = load config in
     let* next, value = change records in
     let* () = if next = records then Ok () else
-      let json = `Assoc ["version", `Int 1; "records", `List (List.map record_to_json next)] in
+      let* json = Workspace_utils.readable_json ~read:records_of_json
+          (`Assoc ["version", `Int 1; "records", `List (List.map record_to_json next)])
+        |> Result.map_error (fun detail -> Store_unavailable detail) in
       let* () = Workspace_utils.write_json_local (path config) json
         |> Result.map_error (fun detail -> Store_unavailable detail) in
       Goal_store.projection_source_changed config;

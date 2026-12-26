@@ -550,6 +550,11 @@ let goal_verdict_fault_to_string = function
    below, so they cannot disagree about what was refused. *)
 let classify_review_verdict_json (args : Yojson.Safe.t)
   : (verdict, verdict_refusal * string) result =
+  (* The ledgers of Tasks and Goals replace broken characters and turn control
+     characters into spaces when they write. The verdict holds that text from
+     the start, so the blank check below is about the words that are kept, and
+     the host that commits a verdict finds the same words in the ledger. *)
+  let args = Safe_ops.sanitize_json_utf8 args in
   try
     let verdict_str =
       match Json_util.assoc_member_opt "verdict" args with

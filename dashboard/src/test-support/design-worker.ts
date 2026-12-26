@@ -99,6 +99,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   const kept = new Map<string, readonly Submission[]>()
   let incarnation = 1
   let state: 'running' | 'starting' | 'gone' = 'running'
+  let called = true
 
   const rounds = () => designs.flatMap(one => one.rounds)
   const open = (round: Round) => round.answer === null && round.withdrawn === null
@@ -170,7 +171,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     kept.set(ask_id, given)
     return reply({
       recorded: true, declaration_id: installation, ask_id, answer_count: given.length,
-      told: { keeper: round.who, delivered: true },
+      told: called ? { keeper: round.who, delivered: true } : { keeper: round.who, delivered: false, detail: 'it has not called this plugin' },
     })
   }
 
@@ -182,6 +183,8 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     restart() { incarnation += 1; state = 'running' },
     /** The worker stops: it is only starting again, or it is gone and the installation with it. */
     stop(next: 'starting' | 'gone') { state = next },
+    /** The host has not seen the Keeper call the plugin, so no answer goes to it. */
+    unseen() { called = false },
     /** The plugin list with this installation, as the Relay reading answers it. */
     addons: () => laneAddonsRelayData({
       configuration: {
@@ -211,6 +214,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
             asks: rounds().filter(round => open(round) && !kept.has(round.ask)).map(round => ({
               declaration_id: installation, title: 'Design Studio', ask_id: round.ask,
               context: `**${round.design}** · ${designs.find(one => one.design === round.design)?.brief ?? ''}`,
+              keeper: { name: round.who, called },
               questions: questionsOf(round),
             })),
           })

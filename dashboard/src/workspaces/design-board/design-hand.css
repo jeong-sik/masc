@@ -182,6 +182,11 @@ button.db-strap {
   font-weight: 700;
 }
 
+/* Under the button that it speaks of. */
+.db-hears {
+  text-align: end;
+}
+
 .db-note {
   line-height: 1.5;
 }
@@ -258,7 +263,7 @@ button.db-strap {
     gap: var(--sp-3) var(--sp-5);
   }
 
-  .db-hand > :is(.db-say:first-child, .db-note) {
+  .db-hand > :is(.db-say:first-child, .db-hears, .db-note) {
     grid-column: 1 / -1;
   }
 }

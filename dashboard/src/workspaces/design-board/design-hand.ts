@@ -1,6 +1,6 @@
 /** What the person says about the drafts: why, in words, and 「맡기기」. After that, the answer that stands. */
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import './design-hand.css'
 import { html } from '../../lib/html'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -29,17 +29,19 @@ function sayOf(handIn: HandIn): string | null {
 /** The facets in which the drafts differ are straps: a pressed one is pulled tight and buckled. */
 export function DesignHand({ round, marks, handIn, locked, writes, recipient, onMark, onHandIn }: {
   round: Round
-  recipient: string | null
   marks: Marks
   handIn: HandIn
   /** An answer is on its way, or none is taken any more. */
   locked: boolean
   /** The person came here to write. */
   writes: boolean
+  /** Who hears of the answer. */
+  recipient: string
   onMark: (change: Partial<Marks>) => void
   onHandIn: () => void
 }) {
   const words = useRef<HTMLTextAreaElement>(null)
+  const hears = useId()
   useEffect(() => { if (writes) words.current?.focus() }, [writes])
   const turn = (facet: Facet) => onMark({
     because: marks.because.includes(facet) ? marks.because.filter(one => one !== facet) : [...marks.because, facet],
@@ -65,9 +67,10 @@ export function DesignHand({ round, marks, handIn, locked, writes, recipient, on
         ></textarea>
         <button
           type="button" className="db-key db-hand-in" disabled=${!saysSomething(marks)} aria-disabled=${locked} onClick=${onHandIn}
+          aria-describedby=${hears}
         >${handIn.kind === 'sending' ? '맡기는 중' : '맡기기'}</button>
       </div>
-      ${recipient !== null && html`<p className="db-note">${recipient}</p>`}
+      <p id=${hears} className="db-quiet db-hears">${recipient}</p>
       <p className="db-note" role="status">${sayOf(handIn)}</p>
     </div>`
 }

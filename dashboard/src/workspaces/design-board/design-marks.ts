@@ -1,4 +1,5 @@
-/** What a person has marked on a question and not handed in. It is kept in this browser and nowhere else. */
+/** What a person has marked on a question and not handed in. It is kept in this browser and nowhere else, for that person
+ *  alone (`Board.marksScope`). */
 
 import type { Signal } from '@preact/signals-react'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
@@ -32,7 +33,7 @@ const readMarks = Schema.decodeUnknownSync(MarksShape)
 const kept = new Map<string, Signal<Marks>>()
 
 /** Each question has a key of its own, so that two open tabs do not write over each other's questions. */
-const keyOf = (installationId: string, round: Round) => `dashboard:design-board:${JSON.stringify([installationId, round.ask])}`
+const keyOf = (scope: string, round: Round) => `dashboard:design-board:${JSON.stringify([scope, round.ask])}`
 
 function keptMarks(key: string): Signal<Marks> {
   const had = kept.get(key)
@@ -43,8 +44,8 @@ function keptMarks(key: string): Signal<Marks> {
 }
 
 /** A mark on a draft or a facet that this question does not have is no mark. */
-export function marksOn(installationId: string, round: Round): Marks {
-  const { which, because, words } = keptMarks(keyOf(installationId, round)).value
+export function marksOn(scope: string, round: Round): Marks {
+  const { which, because, words } = keptMarks(keyOf(scope, round)).value
   return {
     which: which?.kind === 'this' && !round.order.includes(which.draft) ? null : which,
     because: because.filter(facet => round.differ.includes(facet)),
@@ -52,14 +53,14 @@ export function marksOn(installationId: string, round: Round): Marks {
   }
 }
 
-export function mark(installationId: string, round: Round, change: Partial<Marks>): void {
-  const marks = keptMarks(keyOf(installationId, round))
+export function mark(scope: string, round: Round, change: Partial<Marks>): void {
+  const marks = keptMarks(keyOf(scope, round))
   marks.value = { ...marks.peek(), ...change }
 }
 
 /** The question has its answer: nothing marked here can become one. */
-export function forgetMarks(installationId: string, round: Round): void {
-  const key = keyOf(installationId, round)
+export function forgetMarks(scope: string, round: Round): void {
+  const key = keyOf(scope, round)
   keptMarks(key).value = NO_MARKS
   kept.delete(key)
   try {

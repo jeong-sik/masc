@@ -81,6 +81,20 @@ it('keeps draft words with the account that wrote them', async () => {
     bumpSessionEpoch()
   })
   expect((await screen.findByLabelText<HTMLTextAreaElement>('하고 싶은 말')).value).toBe('첫 계정의 초안')
+
+  // The answer of the first account arrives when the second one is at the screen again.
+  let arrive: (() => void) | undefined
+  between = (path) => path.endsWith('/ask-answer') ? new Promise((done) => { arrive = () => done(undefined) }) : undefined
+  await press('맡기기')
+  await waitFor(() => expect(arrive).toBeDefined())
+  await act(async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acct-second' })
+    bumpSessionEpoch()
+  })
+  await press('2번, 이것')
+  await act(async () => { arrive?.() })
+  expect(studio.answers).toHaveLength(1)
+  expect(pressed('2번, 이것')).toBe(true)
 })
 
 it('answers every question of the host with the draft that was pressed, the reasons and the words', async () => {
@@ -113,6 +127,18 @@ it('answers in words alone, and skips what was left open', async () => {
     { question_id: 'why', response: { kind: 'skipped' } },
     { question_id: 'words', response: { kind: 'skipped' } },
   ])
+})
+
+it('says before the answer is handed in whether the Keeper will hear of it', async () => {
+  openQuestion()
+  await press('비슷합니다')
+  await screen.findByText('맡기면 bakery에게도 전합니다.')
+  cleanup()
+
+  studio.unseen()
+  resourceCache.clearAll()
+  openQuestion()
+  await screen.findByText(/답은 디자인 스튜디오에만 남습니다/)
 })
 
 it('says why when the answer is written down and the Keeper did not hear of it', async () => {

@@ -63,14 +63,18 @@ export interface Counter {
   of(round: Round): ReadonlySignal<HandIn>
   /** Whether the host still waits for the answer. The worker, which keeps the rounds, hears of one a moment later. */
   waits(round: Round): boolean
-  recipient(round: Round): string | null
+  /** Who hears of the answer, for whoever is about to hand it in. */
+  recipient(round: Round): string
   /** Reads what the host asks about the questions that wait, so that an answer can leave at once. */
   prepare(): void
   /** Hands in what is marked. While one answer is on its way no other leaves. */
   handIn(round: Round): Promise<void>
 }
 
-/** `reread` reads the rounds again: they say what became of an answer. */
+/**
+ * `reread` reads the rounds again: they say what became of an answer. `available` says whether this board still takes one:
+ * not when its installation was taken away or another person signed in, however long an answer took to leave.
+ */
 export function openCounter(installationId: string, marksScope: string, reread: () => void, available: () => boolean): Counter {
   const states = new Map<string, Signal<HandIn>>()
   function stateOf(round: Round): Signal<HandIn> {
@@ -126,10 +130,13 @@ export function openCounter(installationId: string, marksScope: string, reread: 
     recipient(round) {
       const asks = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
       const ask = askedIn(asks, round)
-      if (ask === undefined) return null
-      return ask.keeper?.called
-        ? `답하면 Keeper ${ask.keeper.name} 에게도 전합니다.`
-        : '답은 Add-on 에만 갑니다.'
+      if (ask === undefined) {
+        return asks.kind === 'loading' ? '답을 들을 Keeper를 확인하고 있습니다.' : '답을 들을 Keeper를 확인하지 못했습니다.'
+      }
+      const { keeper } = ask
+      if (keeper === null) return '답은 디자인 스튜디오에만 남습니다.'
+      return keeper.called ? `맡기면 ${keeper.name}에게도 전합니다.`
+        : `이 물음이 ${keeper.name}의 것인지 서버가 확인하지 못했습니다. 답은 디자인 스튜디오에만 남습니다.`
     },
     prepare() { void readLaneAddonAsks('mount') },
     async handIn(round) {

@@ -24,6 +24,7 @@ import { DesignAsked, DesignWaiting } from './design-waiting'
 /** What the screens of one board share. */
 export interface Board {
   readonly installationId: string
+  /** Names what this browser keeps for one person until it is handed in: one account, in one workspace, on this board. */
   readonly marksScope: string
   readonly store: DesignStore
   readonly shelf: Shelf

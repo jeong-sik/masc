@@ -281,6 +281,11 @@ module Problem_report_state : sig
 end
 
 module For_testing : sig
+  val retained_keepers_after_listing
+    :  after_listing:(unit -> unit)
+    -> Workspace.config
+    -> (retained_keepers, string) result
+
   val settle_durable_replace
     :  string
     -> (unit, Keeper_fs.durable_write_error) result

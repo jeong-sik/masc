@@ -353,6 +353,13 @@ let validate_current_meta_file_result path : (unit, current_meta_rejection) resu
        | Error detail -> Error (Not_current detail))
 ;;
 
+let persisted_keeper_names_of_entries entries =
+  entries
+  |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
+  |> List.filter validate_name
+  |> List.sort String.compare
+;;
+
 (* The Keeper directory also holds each Keeper's databases, locks and logs, so
    a listing is many times longer than the roster it yields. Reading the names
    and picking the roster out of them is one pool job: on a fiber of the main
@@ -368,17 +375,14 @@ let persisted_keeper_names_result config =
       ~labels:[("keeper", "aggregate"); ("site", "persisted_listdir")]
       ();
     Error (Printf.sprintf "failed to list keeper directory %s: %s" dir e)
-  | Ok files ->
-    Ok
-      (files
-       |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
-       |> List.filter validate_name
-       |> List.sort String.compare)
+  | Ok files -> Ok (persisted_keeper_names_of_entries files)
 ;;
 
-let retained_root_entries_in_dir_read_only_result dir =
+(* Include per-entry inspection in the interval guarded by the directory's
+   identity. A vanished child must not hide a vanished or replaced store. *)
+let with_retained_root_entries dir inspect =
   match Unix.lstat dir with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (dir, [])
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> inspect []
   | exception Unix.Unix_error (cause, _, _) ->
     Error
       (Printf.sprintf
@@ -408,16 +412,19 @@ let retained_root_entries_in_dir_read_only_result dir =
          | exception Unix.Unix_error (cause, _, _) ->
            Error (Unix.error_message cause)
        in
-       (match entries, closed, Unix.lstat dir with
-        | Ok files, Ok (), final_stat
+       let result =
+         match entries, closed with
+         | Ok files, Ok () -> inspect files
+         | Error detail, _ | _, Error detail ->
+           Error (Printf.sprintf "failed to list keeper directory %s: %s" dir detail)
+       in
+       (match Unix.lstat dir with
+        | final_stat
           when final_stat.Unix.st_kind = Unix.S_DIR
                && final_stat.st_dev = initial_stat.st_dev
                && final_stat.st_ino = initial_stat.st_ino ->
-          Ok (dir, files)
-        | Error detail, _, _ | _, Error detail, _ ->
-          Error
-            (Printf.sprintf "failed to list keeper directory %s: %s" dir detail)
-        | Ok _, Ok (), _ -> Error ("keeper store changed while listing: " ^ dir)
+          result
+        | _ -> Error ("keeper store changed while listing: " ^ dir)
         | exception Unix.Unix_error (cause, _, _) ->
           Error
             (Printf.sprintf
@@ -428,32 +435,18 @@ let retained_root_entries_in_dir_read_only_result dir =
     Error (Printf.sprintf "keeper store is not a directory: %s" dir)
 ;;
 
-let retained_root_entries_read_only_result config =
-  retained_root_entries_in_dir_read_only_result (Workspace.keepers_runtime_dir config)
-;;
-
-let persisted_keeper_names_of_entries entries =
-  entries
-  |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
-  |> List.filter validate_name
-  |> List.sort String.compare
+let persisted_keeper_names_in_dir_read_only_result dir =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+  with_retained_root_entries dir @@ fun entries ->
+  Ok (persisted_keeper_names_of_entries entries)
 ;;
 
 let persisted_keeper_names_read_only_result config =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let open Result.Syntax in
-  let* _, entries = retained_root_entries_read_only_result config in
-  Ok (persisted_keeper_names_of_entries entries)
+  persisted_keeper_names_in_dir_read_only_result (Workspace.keepers_runtime_dir config)
 ;;
 
 let persisted_keeper_names_in_base_path_read_only_result ~base_path =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let open Result.Syntax in
-  let* _, entries =
-    retained_root_entries_in_dir_read_only_result
-      (Common.keepers_runtime_dir_of_base ~base_path)
-  in
-  Ok (persisted_keeper_names_of_entries entries)
+  persisted_keeper_names_in_dir_read_only_result (Common.keepers_runtime_dir_of_base ~base_path)
 ;;
 
 type refused_keeper =
@@ -469,10 +462,11 @@ type retained_keepers =
 (* A pre-upgrade workspace may still contain a directory called [alpha.json].
    It is a refused name, never metadata for [alpha]. A non-directory keeps
    its existing metadata-owner interpretation without following any links. *)
-let inventory_keeper_names ~dir ~definition_paths =
+let inventory_keeper_names ?(after_listing = fun () -> ()) ~definition_paths dir =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
-  let* dir, entries = retained_root_entries_in_dir_read_only_result dir in
+  with_retained_root_entries dir @@ fun entries ->
+  after_listing ();
   let keep (names, refused) name =
     match Keeper_id.Keeper_name.of_string name with
     | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
@@ -499,6 +493,9 @@ let inventory_keeper_names ~dir ~definition_paths =
              (match Keeper_runtime_root_entry.metadata_keeper_name entry with
               | Some name -> Ok (keep acc name)
               | None -> Ok acc)
+           (* A writer may have renamed a temporary file since readdir.
+              Only absence is benign. The store itself is checked afterwards. *)
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok acc
            | exception Unix.Unix_error (cause, _, _) ->
              Error
                (Printf.sprintf
@@ -514,11 +511,11 @@ let inventory_keeper_names ~dir ~definition_paths =
 ;;
 
 let retained_keepers_read_only_result config =
-  inventory_keeper_names ~dir:(Workspace.keepers_runtime_dir config) ~definition_paths:[]
+  inventory_keeper_names ~definition_paths:[] (Workspace.keepers_runtime_dir config)
 ;;
 
 let refused_keeper_names_read_only_result ~base_path ~definition_paths =
-  inventory_keeper_names ~dir:(Common.keepers_runtime_dir_of_base ~base_path) ~definition_paths
+  inventory_keeper_names ~definition_paths (Common.keepers_runtime_dir_of_base ~base_path)
   |> Result.map (fun inventory -> inventory.refused)
 ;;
 
@@ -885,6 +882,10 @@ let remove_snapshot config ~name =
 ;;
 
 module For_testing = struct
+  let retained_keepers_after_listing ~after_listing config =
+    inventory_keeper_names ~after_listing ~definition_paths:[] (Workspace.keepers_runtime_dir config)
+  ;;
+
   let settle_durable_replace = settle_durable_replace
   let settle_durable_remove = settle_durable_remove
 end

@@ -974,6 +974,25 @@ let fixed_domains () =
   + (if Env_config.Transport.serving_domain_enabled () then 1 else 0)
 ;;
 
+(* One budget for every domain of this process. The execution codec is
+   needed as early as boot recovery: an open Keeper checkpoint can name
+   its request journal. Its workers outlive the session switch. *)
+let start_execution_codec ~runtime_sw ~domain_mgr =
+  let budget =
+    match
+      Domain_budget.plan ~recommended:(Domain.recommended_domain_count ())
+        ~fixed:(fixed_domains ()) ~override:(Env_config.Executor.domain_count_override ())
+    with
+    | Ok budget -> budget
+    | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
+  in
+  match Runtime_agent_execution_runtime.initialize ~sw:runtime_sw ~domain_mgr
+          ~domain_count:budget.Domain_budget.execution_codec with
+  | Ok () -> budget
+  | Error error ->
+    raise (Owner_initialization_failed (Native_execution_runtime_failed error))
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -1184,7 +1203,7 @@ let initialize_owner_state_blocking
      a-persons-keeper-runs-on-the-engine, S1). *)
   let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
-  let state, t1, failed_operations, prepared_keeper_persistence =
+  let state, t1, failed_operations, prepared_keeper_persistence, budget =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
   (* Keep constructor configuration reads, runtime publication and owner
@@ -1289,6 +1308,7 @@ let initialize_owner_state_blocking
     Keeper_failed_operation_retry.of_installed_owners
       ~base_path:(Mcp_server.workspace_config state).base_path
   in
+  let budget = start_execution_codec ~runtime_sw ~domain_mgr in
   let prepared_keeper_persistence =
     match
       Server_bootstrap_loops.prepare_keeper_persistence
@@ -1303,7 +1323,7 @@ let initialize_owner_state_blocking
         (Owner_initialization_failed
            (Keeper_persistence_preparation_failed error))
   in
-  (state, t1, failed_operations, prepared_keeper_persistence)) with
+  (state, t1, failed_operations, prepared_keeper_persistence, budget)) with
     | Ok initialized -> initialized
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
@@ -1343,22 +1363,13 @@ let initialize_owner_state_blocking
    | Ok () -> ()
    | Error rejections ->
      raise (Owner_initialization_failed (Message_rows_rejected rejections)));
-  (* One budget for every domain of the process. *)
-  let budget =
-    match
-      Domain_budget.plan ~recommended:(Domain.recommended_domain_count ())
-        ~fixed:(fixed_domains ()) ~override:(Env_config.Executor.domain_count_override ())
-    with
-    | Ok budget -> budget
-    | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
-  in
   (* What refuses a start for a setting or a stored record is above this line, and
      what can write a Lane record is below it. *)
   Startup_progress.enter Startup_progress.Removing_unnamed_evidence;
   Server_lane_evidence_sweep.finish evidence_sweep;
   Startup_progress.enter Startup_progress.Starting_executors;
-  (* The pools belong to the outer runtime switch, like the codec runtime
-     below. Graceful shutdown fails the session switch [sw]. A cancelled
+  (* The pools belong to the outer runtime switch, like the codec runtime.
+     Graceful shutdown fails the session switch [sw]. A cancelled
      service may still submit pool work from a [Cancel.protect] cleanup (a
      cancelled completion review rereads its verifier records through
      [Lane_addon_tool_request_owner.load_chain]). Workers on [sw] would be
@@ -1372,15 +1383,9 @@ let initialize_owner_state_blocking
   install_domain_pool_references ~read:read_pool domain_pool;
   Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock ~state;
   Systhread_host.start ~minor_heap ();
-  (match Runtime_agent_execution_runtime.initialize ~sw:runtime_sw ~domain_mgr
-      ~domain_count:budget.Domain_budget.execution_codec with
-   | Ok () -> ()
-   | Error error ->
-     raise (Owner_initialization_failed (Native_execution_runtime_failed error)));
   (* Owners are registered and shutdown fences restored, but no Keeper loop
-     has been claimed or started. Canonical journal projection now has its
-     application-owned runtime; its Eio reads run outside registry locks and
-     operation Store transactions. *)
+     has been claimed or started. Direct operations can now be settled
+     outside registry locks and operation Store transactions. *)
   let runtime = match Runtime_agent_execution_runtime.get () with
     | Some runtime -> runtime
     | None -> raise (Owner_initialization_failed Native_execution_runtime_unavailable) in

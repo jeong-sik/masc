@@ -18,11 +18,12 @@ let fresh = "fresh"
 let exit_code = 86
 let child_flag = "--crash-after-result"
 let prompt = "Record the work."
-type boundary = Completed | Deferred | Reused_id | Failed | In_batch
+type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch
 type fault = Available | Missing | Broken
 
 let cuts =
-  [ "deferred", Deferred; "reuse", Reused_id; "failed", Failed; "batch", In_batch ]
+  [ "deferred", Deferred; "unlinked", Unlinked; "reuse", Reused_id
+  ; "failed", Failed; "batch", In_batch ]
 
 let () = ignore (Server_startup_state.mark_state_ready ())
 
@@ -118,6 +119,9 @@ let begin_run boundary root =
   let meta = Masc_test_deps.meta_of_json_fixture
       (`Assoc ["name",`String keeper_name; "trace_id",`String session_id]) |> get in
   Keeper_meta_store.replace_snapshot config meta |> get;
+  let owners = Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config
+    |> Result.map_error Keeper_owner_registry.install_error_to_string |> get in
+  check int "one Keeper owns its input checkpoint" 1 owners;
   let session_dir = Keeper_fs.keeper_session_dir config session_id in
   Fs_compat.mkdir_p session_dir;
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
@@ -159,7 +163,8 @@ let begin_run boundary root =
       in
       let config = { config with checkpoint_sink = Some sink
         ; hooks = Some (Checkpoints.observe_stop_reason checkpoints Agent_core.Hooks.empty) } in
-      let journal, config = Journal.prepare ~history_trace_id:session_id ~first_message:0
+      let history_trace_id = if boundary = Unlinked then None else Some session_id in
+      let journal, config = Journal.prepare ?history_trace_id ~first_message:0
           ~base_path:root ~keeper_name ~config () |> get in
       Out_channel.with_open_bin (Filename.concat root "call") (fun ch ->
         output_string ch (Journal.call_id journal));
@@ -200,10 +205,11 @@ let test_restart ?(fault=Available) boundary () =
   let pending = match boundary with
     | In_batch -> [first; target]
     | Completed -> []
-    | Deferred | Failed | Reused_id -> [target] in
+    | Deferred | Unlinked | Failed | Reused_id -> [target] in
   let checkpoint = load session_dir in
   let linked checkpoint = Option.is_some (Keeper_native_result_link.read checkpoint |> get) in
-  check bool "only an open tool round names its journal" crash (linked checkpoint);
+  check bool "only a linked open tool round names its journal"
+    (crash && boundary <> Unlinked) (linked checkpoint);
   let live = Keeper_context_core.context_of_agent_core_checkpoint checkpoint
     |> Keeper_context_core.resume_checkpoint_of_context in
   check bool "the live agent never sees the journal reference" false (linked live);
@@ -231,12 +237,14 @@ let test_restart ?(fault=Available) boundary () =
   let config = runtime root server.base_url in
   let recovered = load session_dir in
   check bool "the closed checkpoint no longer names the journal" false (linked recovered);
-  let unknown = fault <> Available || boundary = In_batch in
+  let unknown = fault <> Available || boundary = In_batch || boundary = Unlinked in
   let open Agent_core.Types in
   let outcomes = List.concat_map (fun (message : message) ->
     List.filter_map (function
       | ToolResult {tool_use_id; outcome; _} when String.equal tool_use_id target -> Some outcome
-      | _ -> None) message.content) recovered.messages in
+      | ToolResult _ | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+      | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _ -> None)
+      message.content) recovered.messages in
   (match List.rev outcomes with
    | Tool_failed {failure_kind=Unattributed_tool_error; error_class=Some Unknown} :: _ ->
      check bool "only unconfirmed effects are unknown" true unknown
@@ -269,6 +277,8 @@ let () =
   | _ -> run "Keeper autonomous tool results"
       [ "restart",
         [ test_case "normal completion keeps both results" `Quick (test_restart Completed)
+        ; test_case "an unlinked checkpoint cannot recover the settled result" `Quick
+            (test_restart Unlinked)
         ; test_case "hard exit after the second result" `Quick (test_restart Deferred)
         ; test_case "same ID in two rounds" `Quick (test_restart Reused_id)
         ; test_case "a settled tool error" `Quick (test_restart Failed)

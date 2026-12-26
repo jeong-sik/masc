@@ -64,6 +64,7 @@ YOUTUBE_QUERY_TIMEOUT = 12.0
 DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
+USER_AGENT = "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"
 RESOLUTION_OK_TTL = 86400.0
 RESOLUTION_SINGLE_SOURCE_TTL = 3600.0
 RESOLUTION_RETRY_TTL = 900.0
@@ -449,7 +450,7 @@ def _http_get_json_sync(url: str, *, timeout: float = 6.0, no_page: Collection[i
         return None
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"},
+        headers={"User-Agent": USER_AGENT},
     )
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
@@ -949,7 +950,7 @@ class TrackSearcher:
             return None
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"},
+            headers={"User-Agent": USER_AGENT},
         )
         req.add_unredirected_header("Authorization", f"Bearer {tok}")
         req.add_unredirected_header("Origin", origin)

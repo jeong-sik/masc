@@ -334,6 +334,7 @@
     }
     $("more").hidden = true;
     schedule = null;
+    notes?.show(null);
     cabinet?.show({ shows: [], now: -1, live: false, spoken: new Set() });
     clearNowPlaying();
     renderReactions({});
@@ -443,6 +444,23 @@
     },
   });
   if (replay) window.RadioReplay.session = replay;
+  const notes = $("notes") && window.RadioNotes?.create({
+    parts: {
+      box: $("notes"), cover: $("notes-cover"), title: $("notes-title"),
+      performer: $("notes-performer"), pages: $("notes-pages"),
+    },
+    words: {
+      get story() { return requestText("About this song", "이 노래 이야기"); },
+      get source() { return requestText("Wikipedia", "위키백과"); },
+      shortened: (licence) => requestText(`shortened, ${licence}`, `줄여 실음, ${licence}`),
+      albums: (count) => requestText(`${count} albums`, `앨범 ${count}장`),
+      plays: (count) => requestText(`Played here ${count} times before`, `우리 방송에서 ${count}번`),
+      day: (at) => airedAt(at, { month: "numeric", day: "numeric" }),
+    },
+    fetchJson, picture,
+    link: (address, text) => songLink({ url: address }, text),
+  });
+
   const STANDBY_SUFFIX = " (Standby)";
   const SPEAKER_PAGE_SIZE = 60;
   let stationName = "";
@@ -592,7 +610,7 @@
 
   // A list row is a picture, what it is, and when. The picture is drawn by the
   // cabinet's code, so a page without it shows the words alone.
-  function fillRow(row, { title, sub, end, kind, subject }) {
+  function fillRow(row, { title, sub, end, kind, subject, cover }) {
     row.className = row.className ? `${row.className} row` : "row";
     title.className = `${title.className || ""} row-title`.trim();
     row.appendChild(title);
@@ -603,9 +621,27 @@
       el.textContent = text;
       row.appendChild(el);
     }
-    const mark = kind && subject && window.RadioNacre?.stamp(kind, subject);
+    const mark = picture(cover, subject, kind);
     if (mark) row.appendChild(mark);
     return row;
+  }
+
+  // A picture the station keeps. Without one, or when it does not load, the
+  // cabinet's own drawing stands in.
+  function picture(address, subject, kind) {
+    const drawn = () => (kind && subject && window.RadioNacre?.stamp(kind, subject)) || null;
+    if (!address) return drawn();
+    const el = document.createElement("img");
+    el.className = "mark";
+    el.alt = "";
+    el.loading = "lazy";
+    el.addEventListener("error", () => {
+      const instead = drawn();
+      if (instead) el.replaceWith(instead);
+      else el.remove();
+    });
+    el.src = address;
+    return el;
   }
 
   const clockText = (at) => (Number.isFinite(at)
@@ -625,10 +661,10 @@
     return el;
   }
 
-  function songRow(row, { track, title }, end) {
+  function songRow(row, { track, title, cover }, end) {
     return fillRow(row, {
       title: songLink(track, track?.title || title), sub: track?.title ? track.artist : "", end,
-      kind: "song", subject: title || track?.title,
+      kind: "song", subject: title || track?.title, cover,
     });
   }
 
@@ -1190,6 +1226,7 @@
 
     renderStage(data);
     updateCabinet();
+    if (data.state === "live" && !data.continuity && data.playing?.kind === "track") notes?.show(data.playing.id);
     window.RadioListening?.render(window.RadioListening.slot(data));
     updateProgress();
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;

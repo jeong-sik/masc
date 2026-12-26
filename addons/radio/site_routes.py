@@ -23,6 +23,7 @@ _SCRIPTS = (
     "mini.js",
     "nacre.js",
     "replay.js",
+    "notes.js",
     "player.js",
     "report.js",
     "app.js",

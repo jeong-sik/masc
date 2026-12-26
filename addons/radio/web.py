@@ -53,6 +53,7 @@ from models import (
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
 import replay
+import song_notes
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
 from song_rotation import expand
@@ -74,6 +75,7 @@ MAX_SSE_SUBSCRIBERS = 256
 MAX_SSE_PER_IP = 8
 SSE_QUEUE_MAX = 32
 SSE_KEEPALIVE_SECONDS = 15.0
+PICTURE_CACHE_SECONDS = 86400
 HEARTBEAT_STALE_SECONDS = 15.0
 
 CSP = (
@@ -300,6 +302,7 @@ def build_app(
     sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
     interval_checks: IntervalChecks | None = None,
     receiver: ReceiverWatch | None = None,
+    notes: song_notes.NotesShelf | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
     # The page this package serves. A public receiver holding its own copy
@@ -390,6 +393,7 @@ def build_app(
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     replay_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    notes_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_resolve_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # Sized from listener_tab_limit on each report, so a reload takes effect.
@@ -1423,7 +1427,39 @@ def build_app(
                 "track": tr,
             })
         next_before = items[-1]["started_at"] if items else None
+        await add_covers(items)
         return web.json_response({"channel": cid, "items": items, "next_before": next_before})
+
+    async def add_covers(items: list[dict]) -> None:
+        songs = [item for item in items if item.get("track")]
+        if not notes or not songs:
+            return
+        found = await asyncio.to_thread(
+            song_notes.covers, store.db_path, notes, [item["id"] for item in songs], float(air.clock()))
+        for item in songs:
+            if cover := found.get(item["id"]):
+                item["cover"] = cover
+
+    async def handle_notes(request: web.Request) -> web.Response:
+        if not notes_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
+        found = await asyncio.to_thread(
+            song_notes.read, store.db_path, notes, request.match_info["segment"],
+            since=replay_since(), now=float(air.clock()),
+        )
+        if found is None:
+            raise web.HTTPNotFound()
+        channel, page = found
+        resolve_channel_id(channel, require_enabled=True)
+        return web.json_response(page)
+
+    async def handle_notes_picture(request: web.Request) -> web.Response:
+        found = await asyncio.to_thread(notes.picture, request.match_info["key"]) if notes else None
+        if found is None:
+            raise web.HTTPNotFound()
+        # The key names the address it came from, so a page may keep the picture.
+        return web.Response(body=found.body, content_type=found.kind,
+                            headers={"Cache-Control": f"public, max-age={PICTURE_CACHE_SECONDS}"})
 
     async def handle_scripts(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
@@ -1717,6 +1753,7 @@ def build_app(
         )
         if not items:
             raise web.HTTPNotFound()
+        await add_covers(items)
         return web.json_response({"channel": cid, "items": items})
 
     async def handle_replay_voice(request: web.Request) -> web.StreamResponse:
@@ -1773,6 +1810,8 @@ def build_app(
     app.router.add_post("/listening", handle_listening)
     app.router.add_get("/voice/{name}", handle_voice)
     app.router.add_get("/voice-buffer/{segment:[0-9a-f]{64}}", handle_voice_buffer, allow_head=False)
+    app.router.add_get("/notes/{segment:[0-9a-f]{64}}", handle_notes)
+    app.router.add_get("/notes/pictures/{key:[0-9a-f]{64}}", handle_notes_picture)
     app.router.add_get("/replays", handle_replays)
     app.router.add_get("/replays/{programme:[0-9a-f]{64}}", handle_replay)
     app.router.add_get("/replays/voice/{segment:[0-9a-f]{64}}.mp3", handle_replay_voice)
@@ -1800,6 +1839,7 @@ async def start_web_servers(
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
     receiver: ReceiverWatch | None = None,
+    notes: song_notes.NotesShelf | None = None,
 ):
     runners: list[web.AppRunner] = []
     interval_checks = IntervalChecks()
@@ -1814,6 +1854,7 @@ async def start_web_servers(
             spotify=spotify,
             interval_checks=interval_checks,
             receiver=receiver,
+            notes=notes,
         )
         primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
@@ -1832,6 +1873,7 @@ async def start_web_servers(
                 spotify=spotify,
                 interval_checks=interval_checks,
                 receiver=receiver,
+                notes=notes,
             )
             local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()

@@ -2,9 +2,9 @@
  * intended move or its inverse and enforces the shared revision protocol. */
 import { ok } from '../src/lib/result'
 import { HALF_HOUR_SEC } from '../src/flow-views/scene'
-import { inJack, outJack } from '../src/workspaces/lanes/patchbay-address'
-import { createEmptyPatch, newCable, renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../src/workspaces/lanes/patchbay-model'
-import type { PatchbayTransport } from '../src/workspaces/lanes/patchbay-relay'
+import { inJack, outJack } from '../src/lib/patchbay-address'
+import { createEmptyPatch, newCable, renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../src/patchbay/patchbay-model'
+import type { PatchbayTransport } from '../src/patchbay/patchbay-relay'
 
 const group = inJack('group:press', 'broadcast')
 const target = inJack('keeper:morning-editor', 'inbox')

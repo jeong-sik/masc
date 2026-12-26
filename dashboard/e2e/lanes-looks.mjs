@@ -28,6 +28,7 @@ async function exercise(page, id, width, height, keepers, flows) {
   await page.evaluate(args => window.probe.show(...args), [id, keepers, flows])
   const measured = await page.evaluate(() => window.probe.measure())
   const { boxes, errors, overflow, stage } = measured
+  assert.deepEqual(measured.answerable, measured.originalAnswers)
   const visible = boxes.filter(({ box }) => box !== null && box.x >= 0 && box.y >= 0 &&
     box.width > 0 && box.height > 0 && box.x + box.width <= width && box.y + box.height <= height)
   const label = id + '-' + width + '-' + keepers
@@ -359,7 +360,14 @@ async function examineBelow(page, card, phase) {
     }
     const [x, y, w, h] = bounds(node)
     const layers = document.elementsFromPoint(x + w/2, y + h + 32).map(e => [e.tagName, String(e.className).slice(0,36)])
+    const canvas = node.closest('.lk-frame').querySelector('.lk-stage').firstElementChild.shadowRoot.querySelector('canvas')
+    const header = node.querySelector('.lk-head')
+    const [ax,ay,aw,ah] = bounds(canvas)
+    const [hx,hy,hw,hh] = bounds(header)
+    const mirrored = [hx, ay + ah - (hy - ay) - hh, hx + hw, ay + ah - (hy - ay)]
     return { x, y, w, h, foot: bounds(node.querySelector('.lk-foot')), layers,
+      header: bounds(header), color: getComputedStyle(header).backgroundColor,
+      canvas: [ax,ay,aw,ah], mirrored, alpha: canvas.getContext('webgl2').getContextAttributes().alpha,
       overflow: node.scrollHeight - node.clientHeight, transform: getComputedStyle(node).transform }
   })
   const png = await page.screenshot({ path: join(out, 'below-' + phase + '.png') })
@@ -518,9 +526,11 @@ async function isolated(browser, url, exercisePage) {
 async function viewOnly(page, id) {
   await page.setViewportSize({ width: 1304, height: 730 })
   await page.evaluate(id => window.probe.show(id, 4, 2, false, true), id)
-  const { editable, originalWritable, extraStyles, errors, boxes } = await page.evaluate(() => window.probe.measure())
+  const { editable, originalWritable, answerable, originalAnswers, extraStyles, errors, boxes } = await page.evaluate(() => window.probe.measure())
   assert.ok(originalWritable)
   assert.deepEqual(editable, [])
+  assert.equal(originalAnswers.length, 2)
+  assert.deepEqual(answerable, [])
   assert.deepEqual(errors, [])
   assert.equal(extraStyles, 0)
   const source = boxes.find(i => i.thing.kind === 'flow' && i.box)
@@ -536,7 +546,7 @@ async function viewOnly(page, id) {
   const result = await page.evaluate(() => window.probe.measure())
   assert.deepEqual(result.opening, [target.thing])
   assert.deepEqual(result.moves, [])
-  record({ label: id + '-viewer', originalWritable, editable, extraStyles, opened: target.thing })
+  record({ label: id + '-viewer', originalWritable, editable, answerable, originalAnswers, extraStyles, opened: target.thing })
   // Same host, and now no source for flows at all. The people still open.
   await page.evaluate(id => window.probe.show(id, 4, 0, false, true, true), id)
   const next = await page.evaluate(() => window.probe.measure())
@@ -574,17 +584,19 @@ async function run(engine, url, tab) {
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     if (engine !== chromium) return
+    const heading = '.lk-card[data-kind="flow"] .lk-head'
+    const solid = heading + ' { background-color: oklch(var(--glass)) !important }'
     for (const [name, css, context] of [
       ['trace', ''],
-      ['opaque-original', '', {alpha:false}],
-      ['preserve', '', {preserveDrawingBuffer:true}],
-      ['opaque-preserve', '', {alpha:false,preserveDrawingBuffer:true}],
-      ['stage-isolated', '.lk-stage { isolation: isolate !important }'],
-      ['stage-clipped', '.lk-stage { clip-path: inset(0) !important }'],
-      ['card-contained', '.lk-card { contain: paint !important }'],
-      ['card-backing', '.lk-card { will-change: transform !important }'],
-      ['no-footer', '.lk-card > .lk-foot { visibility: hidden !important }'],
-      ['no-card', '.lk-card { opacity: 0 !important }'],
+      ['solid', solid],
+      ['narrow', solid + heading + ' { margin-inline: 38px !important }'],
+      ['down', solid + heading + ' { transform:translateY(36px) !important }'],
+      ['no-heading', heading + ' { visibility: hidden !important }'],
+      ['no-fill', heading + ' { background: transparent !important }'],
+      ['clear-card', '.lk-card { background:transparent !important; border-color:transparent !important }'],
+      ['no-shade', '.lk-card { box-shadow:none !important }'],
+      ['color-image', heading + ' { background: linear-gradient(168deg, color-mix(in srgb, var(--pane) 80%, white),var(--pane) 40%,color-mix(in srgb, var(--pane) 72%, black)) !important }'],
+      ['shorter', heading + ' { min-height:56px !important }'],
     ]) {
       try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name(), {name, css, context})) }
       catch (error) { report.failures.push('below ' + name + ': ' + error.message); console.error(error) }

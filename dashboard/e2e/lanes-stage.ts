@@ -46,6 +46,7 @@ const facts = signal(sample(59, 17))
 const opening: Thing[] = []
 const moves: unknown[] = []
 const hand: LookHand = {
+  opensAnswerForm: true,
   point: thing => { lit.value = thing }, open: thing => { opening.push(thing) },
   edits: {
     refusal: () => null,
@@ -63,6 +64,7 @@ const settle = async () => {
 }
 const globalStyles = document.adoptedStyleSheets.length
 let editable: string[] = []
+let answerable: string[] = []
 window.addEventListener('pagehide', () => { end?.abort() }, { once: true })
 const stage = document.getElementById('stage')!
 async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false, missing = false) {
@@ -98,6 +100,7 @@ async function show(id: LookId, count: number, routes: number, group = false, vi
   const built = new Promise<void>(resolve => { done = resolve })
   drawing = await openStage(stage, { ...look, mount(host) {
     editable = host.scene.peek().flows?.filter(f => f.canChange).map(f => f.id) ?? []
+    answerable = host.scene.peek().asks?.filter(a => a.canAnswer).map(a => a.id) ?? []
     let requested = false
     const mounted = look.mount({ ...host, wake() { requested = true; host.wake() } })
     return { ...mounted, draw(frame) {
@@ -127,7 +130,8 @@ function measure() {
     ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
   ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
   return { boxes, errors, opening, moves, frameTimes, pointed: lit.peek(), overflow: document.documentElement.scrollWidth - innerWidth,
-    stage: [stage.clientWidth, stage.clientHeight], editable,
+    stage: [stage.clientWidth, stage.clientHeight], editable, answerable,
+    originalAnswers: s.asks?.filter(a => a.canAnswer).map(a => a.id) ?? [],
     originalWritable: s.flows?.some(f => f.canChange), extraStyles: document.adoptedStyleSheets.length - globalStyles }
 }
 async function reveal(thing: Thing) {

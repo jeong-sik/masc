@@ -1599,9 +1599,9 @@ let openai_wire_stop_admission finish_reason =
     ]
 ;;
 
-let test_responses_wire_withdraws_just_one_call () =
-  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
-  let module E = Masc.Keeper_chat_events in
+let finished_response_arguments = {|{"prompt":"handoff"}|}
+
+let responses_wire_admission ~completed =
   let module Stream = Agent_core.Llm_provider.Streaming in
   let state = Stream.create_openai_stream_state () in
   let events_of (kind, data) =
@@ -1628,21 +1628,36 @@ let test_responses_wire_withdraws_just_one_call () =
       ]
   in
   let partial = {|{"prompt":"unfinished"}|} in
-  let finished = {|{"prompt":"handoff"}|} in
-  let output = [ message; call "cut" "incomplete" partial; call "kept" "completed" finished ] in
-  (* The first block to open is the second output item. Both calls have
-     valid arguments and the same name, and only one of them can run. *)
-  let keeper, bridge, emitted, result, admission =
-    wire_admission ~events_of
-      [ "response.created", response [ "model", `String "wire-model" ]
-      ; "response.output_item.added",
-        `Assoc [ "output_index", `Int 1; "item", call "cut" "in_progress" "" ]
-      ; "response.function_call_arguments.delta",
-        `Assoc [ "output_index", `Int 1; "item_id", `String "fc_cut"; "delta", `String partial ]
-      ; "response.completed",
-        response [ "status", `String "completed"; "output", `List output ]
-      ]
+  let kept = call "kept" "completed" finished_response_arguments in
+  let output = [ message; call "cut" "incomplete" partial; kept ] in
+  let terminal =
+    if completed
+    then "response.completed", response [ "status", `String "completed"; "output", `List output ]
+    else
+      "response.incomplete",
+      response
+        [ "status", `String "incomplete"
+        ; "incomplete_details", `Assoc [ "reason", `String "max_output_tokens" ]
+        ; "output", `List output
+        ]
   in
+  (* The first block to open is the second output item. Both calls have
+     valid arguments and the same name. *)
+  wire_admission ~events_of
+    [ "response.created", response [ "model", `String "wire-model" ]
+    ; "response.output_item.added",
+      `Assoc [ "output_index", `Int 1; "item", call "cut" "in_progress" "" ]
+    ; "response.function_call_arguments.delta",
+      `Assoc [ "output_index", `Int 1; "item_id", `String "fc_cut"; "delta", `String partial ]
+    ; "response.output_item.done", `Assoc [ "output_index", `Int 2; "item", kept ]
+    ; terminal
+    ]
+;;
+
+let test_responses_wire_withdraws_just_one_call () =
+  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
+  let module E = Masc.Keeper_chat_events in
+  let keeper, bridge, emitted, result, admission = responses_wire_admission ~completed:true in
   check bool "sibling requests execution" true (result.stop_reason = Agent_core.Types.StopToolUse);
   check bool "message reaches chat" true (B.terminal_message_had_text !bridge);
   check int "one admitted source" 1 admission.tool_source_map.source_tool_use_count;
@@ -1650,7 +1665,8 @@ let test_responses_wire_withdraws_just_one_call () =
    | Ok _ -> ()
    | Error detail -> fail detail);
   check (list tool_call) "only the finished call persists"
-    [ { call_id = "kept"; call_name = "masc_keeper_delegate"; args = finished; execution_id = None } ]
+    [ { call_id = "kept"; call_name = "masc_keeper_delegate"
+      ; args = finished_response_arguments; execution_id = None } ]
     (A.to_tool_calls keeper);
   let errors = List.filter_map
       (function E.Agent_core_stream_protocol_error error -> Some error | _ -> None)
@@ -1666,6 +1682,27 @@ let test_responses_wire_withdraws_just_one_call () =
     (List.filter_map
        (function E.Tool_call_end { tool_call_id; _ } -> tool_call_id | _ -> None)
        emitted)
+;;
+
+let test_responses_wire_cut_response () =
+  let module E = Masc.Keeper_chat_events in
+  let keeper, _, emitted, result, admission = responses_wire_admission ~completed:false in
+  check bool "whole response stop" true (result.stop_reason = Agent_core.Types.MaxTokens);
+  check int "no admitted source" 0 admission.tool_source_map.source_tool_use_count;
+  (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  check (list tool_call) "no calls persist" [] (A.to_tool_calls keeper);
+  let cut_ids =
+    List.filter_map
+      (function
+        | E.Agent_core_stream_protocol_error { kind = E.Sse_stream_incomplete; tool_call_id; _ } ->
+          tool_call_id
+        | E.Agent_core_stream_protocol_error _ -> fail "unexpected per-item diagnostic"
+        | _ -> None)
+      emitted
+  in
+  check (list string) "the whole stream closes both calls" [ "cut"; "kept" ] cut_ids
 ;;
 
 let test_openai_wire_stop_reasons_align_admission_and_seal () =
@@ -2222,6 +2259,8 @@ let () =
             test_openai_wire_stop_reasons_align_admission_and_seal
         ; test_case "a Responses item can stop while a sibling finishes" `Quick
             test_responses_wire_withdraws_just_one_call
+        ; test_case "an incomplete Responses stream closes all remaining calls" `Quick
+            test_responses_wire_cut_response
         ] )
     ; ( "execution identity"
       , [ test_case "recovered admission emits exact source and persists registered name" `Quick

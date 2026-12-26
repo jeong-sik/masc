@@ -130,7 +130,7 @@ let unfinished_sibling () =
     [ []; [ {|{"q":|} ]; [ {|{"q":|}; "1}" ]; [ "{}" ] ]
 ;;
 
-let unfinished_item_done_without_echo () =
+let unfinished_item_done_survives_echo () =
   let check output_fields =
     let state, acc = start () in
     let cut = unfinished_call state acc [ "{}" ] in
@@ -138,7 +138,7 @@ let unfinished_item_done_without_echo () =
     feed state acc "response.completed"
       (response_event (("status", `String "completed") :: output_fields));
     let response = result acc in
-    Alcotest.(check bool) "no tool or repair after an omitted item" true
+    Alcotest.(check bool) "no tool or repair after an unfinished item" true
       (response.content = [] && response.unreadable_tool_uses = []);
     Alcotest.(check bool) "no call is replayed" true
       (Option.bind response.telemetry (fun t -> t.response_replay) = Some []);
@@ -146,7 +146,34 @@ let unfinished_item_done_without_echo () =
       (response.stop_reason = EndTurn)
   in
   check [];
-  check [ "output", `List [] ]
+  check [ "output", `List [] ];
+  let echo =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "id", `String "fc_cut"
+      ; "call_id", `String "cut"
+      ; "name", `String "test"
+      ; "arguments", `String "{}"
+      ]
+  in
+  check [ "output", `List [ echo ] ]
+;;
+
+let sibling_done_without_output () =
+  let state, acc = start () in
+  let cut = unfinished_call state acc [ "{}" ] in
+  done_item state acc 1 cut;
+  done_item state acc 2 call;
+  let response = response_event [ "status", `String "completed" ] in
+  let events, _ =
+    Stream.responses_sse_to_events state (Some "response.completed") (Yojson.Safe.to_string response)
+  in
+  List.iter (Acc.accumulate_event acc) events;
+  Alcotest.(check bool) "the wire stop includes a completed sibling from item.done" true
+    (List.exists
+       (function MessageDelta { stop_reason = Some StopToolUse; _ } -> true | _ -> false)
+       events);
+  Alcotest.(check bool) "only the sibling is replayed" true (equal_items (replay acc) [ call ])
 ;;
 
 let conflicting_phase ()=let state,acc=start()in done_item state acc 0(item ~phase:(`String"commentary")["same"]);terminal state acc[item ~phase:(`String"final_answer")["same"]];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"a completed item changed its phase"
@@ -434,7 +461,8 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "unsupported custom terminal" `Quick Streams.unsupported_custom;
   Alcotest.test_case "incomplete malformed call" `Quick Streams.incomplete_malformed_tool;
   Alcotest.test_case "unfinished sibling at every argument boundary" `Quick Streams.unfinished_sibling;
-  Alcotest.test_case "unfinished item without a terminal echo" `Quick Streams.unfinished_item_done_without_echo;
+  Alcotest.test_case "unfinished item survives a partial terminal echo" `Quick Streams.unfinished_item_done_survives_echo;
+  Alcotest.test_case "sibling done without a terminal output" `Quick Streams.sibling_done_without_output;
   Alcotest.test_case "encrypted reasoning key order" `Quick Streams.encrypted_reasoning_reordered;
   Alcotest.test_case "changed encrypted reasoning" `Quick Streams.encrypted_reasoning_changed;
   Alcotest.test_case "id-less encrypted reasoning echo" `Quick Streams.encrypted_reasoning_blank_echo_id;

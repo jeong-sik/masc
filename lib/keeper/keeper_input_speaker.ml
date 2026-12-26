@@ -121,7 +121,13 @@ let split_request request (blocks : Agent_core.Types.content_block list) =
       else Agent_core.Types.Text (String.sub text bytes (String.length text - bytes)) :: rest
     in
     Some (String.sub text 0 bytes, suffix)
-  | None, _ | Some _, _ -> None
+  | ( None, _
+    | Some _, []
+    | ( Some _
+      , Agent_core.Types.(
+          ( Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
+          | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ ))
+        :: _ ) ) -> None
 ;;
 
 let to_json = function

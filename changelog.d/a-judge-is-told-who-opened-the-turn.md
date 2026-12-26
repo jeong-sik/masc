@@ -4,8 +4,9 @@
   Slack, nor the `request_sent_again` mark of a request that went on after an approval. After going
   back to one of them, a Keeper with such a message still runs its turns, but without the turns in its
   turn store (`canonical turn store hydration skipped` in the log), so what was said on another model
-  can be missing from what the model reads. Upgrading again does not bring all of it back. A later
-  build without this change keeps those turns and takes such a message for one of an unknown sender.
+  can be missing from what the model reads. Upgrading again does not bring all of it back. A build
+  with #63175 but without this change keeps those turns and takes such a message for one of an unknown
+  sender.
 - If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
   stays as it is and does not say what the marks mean. Put `{{input_speaker}}` in it where the judge
   should read that.

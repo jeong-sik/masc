@@ -42,12 +42,12 @@ type person =
   | Guest of external_speaker
   | Agent_session of string
 
-(** Text the host wrote. The kind is fixed where the host creates the message,
-    never recovered from the wording, which an operator can change. *)
 type request_prefix
 (** The byte boundary and digest of the actual request before the host appends
     an approval outcome. It holds no second copy of the request. *)
 
+(** Text the host wrote. The kind is fixed where the host creates the message,
+    never recovered from the wording, which an operator can change. *)
 type host_prompt =
   | Autonomous_wake of { answered_asks : person list }
       (** The autonomous-turn cue. An answered Ask is quoted in the same

@@ -102,6 +102,58 @@ let test_recorded_with_warning () =
     [Ok (Some { Wire_lane_addons.keeper_name = "alpha"; detail = "unavailable" });
      Error (Msg.Decode_error "malformed delivery report")]
 
+let test_uncertain_answer () =
+  let result = Error (Msg.Transport Health.Timeout) in
+  let pending = submitted () in
+  let _, unrelated = receipt ~declaration_id:"other" ~result pending in
+  let _, refused = receipt ~result:(Error (Msg.Transport Health.Connect_refused)) pending in
+  Alcotest.(check bool) "a known refusal or another installation cannot start recovery"
+    true (study_reads (unrelated @ refused) = []);
+  let checking, reads = receipt ~result pending in
+  let first = request reads in
+  let _, repeated = key checking Keymap.Input.Enter in
+  Alcotest.(check bool) "a lost reply looks up only the original quiz and blocks duplicate submission"
+    true (first.query = Resolve { declaration_id = "learning"; ask_id = "round" }
+          && Study_window.recovery checking = Checking && not (posted (reads @ repeated)));
+  let interrupted, effects = receive checking (Msg.Reply_study
+    { generation = first.generation; result = Error (Msg.Transport Health.Timeout) }) in
+  let retained model =
+    Study_window.recovery model = Check_record
+    && match model.ask_modal with
+       | Some modal -> not modal.submitting
+          && Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]]
+       | None -> false
+  in
+  Alcotest.(check bool) "failure retains the draft without polling" true
+    (retained interrupted && study_reads effects = [] && not (posted effects));
+  let closed, _ = receive interrupted (Msg.Reply_lane_addon_asks (Ok [])) in
+  let retry, reads = key closed (Keymap.Input.Function 9) in
+  let lookup = request reads in
+  let target : Wire_study.target =
+    { declaration_id = "learning"; ask_id = "round"; title = "Recovered"; study = presentation } in
+  let left, _ = key checking Keymap.Input.Escape in
+  let late, ignored = answer left first (Latest_answer (Some target)) in
+  Alcotest.(check bool) "a delayed lookup cannot take over a closed screen" true
+    (Option.is_none late.nav.overlay && study_reads ignored = []);
+  List.iter (fun other ->
+    let still_here, effects = answer retry lookup (Latest_answer other) in
+    Alcotest.(check bool) "another quiz cannot claim the draft" true
+      (retained still_here && study_reads effects = [] && not (posted effects)))
+    [None; Some { target with declaration_id = "other" }; Some { target with ask_id = "other" }];
+  let recovered, reads = answer retry lookup (Latest_answer (Some target)) in
+  Alcotest.(check bool) "F9 recovers that exact quiz even after its question closes" true
+    (lookup.query = first.query && lookup.generation > first.generation
+     && Study_window.active recovered && (request reads).query = Snapshot target && not (posted reads));
+  let ordinary = { ask with study = None } in
+  let inbox, _ = receive (session Nav.Work) (Msg.Reply_lane_addon_asks (Ok [ordinary])) in
+  let opened, _ = key inbox (Keymap.Input.Function 7) in
+  let sending, _ = key (fst (key opened (Keymap.Input.Char "b"))) Keymap.Input.Enter in
+  let trouble, effects = receipt ~result sending in
+  let dismissed, _ = receive trouble (Msg.Reply_lane_addon_asks (Ok [])) in
+  let _, pressed = key dismissed (Keymap.Input.Function 9) in
+  Alcotest.(check bool) "a non-study question has no recovery action" true
+    (Study_window.recovery dismissed = Unavailable && study_reads (effects @ pressed) = [])
+
 let test_answers_and_review () =
   let model = submitted () in
   let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
@@ -238,6 +290,7 @@ let () =
     [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
                    Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;
+                 Alcotest.test_case "recover a quiz when the answer reply gets lost" `Quick test_uncertain_answer;
                  Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
                  Alcotest.test_case "local review, repeat, finish and restart"
                    `Quick Test_study_practice.test_practice;

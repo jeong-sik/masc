@@ -37,7 +37,8 @@ let frame (m : Model.t) ask_modal =
 
 let show_question row (m : Model.t) =
   let modal = Ask_modal_draft.ask_modal_for_lane_addon ~lang:m.lang row in
-  frame m (Some modal), []
+  let runtime = { m.runtime with study_session = Study_session.leave m.runtime.study_session } in
+  frame { m with runtime } (Some modal), []
 
 let apply (m : Model.t) (study_session, read) =
   let cmd request = Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_study request } in
@@ -50,6 +51,44 @@ let show query (m : Model.t) =
   | Rbac.Allowed ->
       let session, request = Study_session.open_sheet query m.runtime.study_session in
       apply (frame m None) (session, Some request)
+
+let recorded ~declaration_id ~ask_id (m : Model.t) =
+  let keep (row : Wire_lane_addons.lane_addon_ask_row) =
+    not (String.equal declaration_id row.declaration_id && String.equal ask_id row.ask_id)
+  in
+  let lane_addon_asks =
+    m.runtime.lane_addon_asks |> Observed.map (List.filter keep) |> Observed.invalidate
+  in
+  { m with runtime = { m.runtime with lane_addon_asks } },
+  Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }
+
+type recovery = Unavailable | Check_record | Checking
+
+let recovery (m : Model.t) =
+  let session = m.runtime.study_session in
+  match m.ask_modal with
+  | Some ({ opens_study = true; lane_addon_declaration_id = Some declaration_id; _ } as modal)
+    when Rbac.can_admin m.auth_session && not modal.editing_free_text
+         && Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer) ->
+      let lookup = Wire_study.Resolve { declaration_id; ask_id = modal.ask.ask_id } in
+      if modal.submitting then
+        if session.read <> Idle && session.request.query = lookup then Checking
+        else Unavailable
+      else if Option.is_some modal.error || Ask_modal_draft.ask_live_status m modal = Ask_live_closed
+      then Check_record
+      else Unavailable
+  | Some _ | None -> Unavailable
+
+(* A transport failure can arrive after the write. Keep the draft in its
+   modal until this exact installation and question turn up as answered. *)
+let check_record (m : Model.t) =
+  match recovery m, m.ask_modal with
+  | Check_record, Some ({ lane_addon_declaration_id = Some declaration_id; _ } as modal) ->
+      let query = Wire_study.Resolve { declaration_id; ask_id = modal.ask.ask_id } in
+      let session, request = Study_session.open_sheet query m.runtime.study_session in
+      let ask_modal = Some { modal with submitting = true } in
+      apply { m with ask_modal } ({ session with page = Dormant }, Some request)
+  | (Unavailable | Check_record | Checking), (Some _ | None) -> m, []
 
 let refresh (m : Model.t) =
   if active m then apply m (Study_session.refresh m.runtime.study_session)
@@ -66,10 +105,41 @@ let failure err =
       Study_session.Access_changed reason
   | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ -> Study_session.Read_failed reason
 
+let receive_check ~now result (modal : Model.ask_modal) (m : Model.t) =
+  match result with
+  | Ok (Wire_study.Latest_answer (Some target))
+    when modal.lane_addon_declaration_id = Some target.declaration_id
+         && String.equal modal.ask.ask_id target.ask_id ->
+      let next, refresh = recorded ~declaration_id:target.declaration_id ~ask_id:target.ask_id m in
+      let next = Model.with_toast ~now ~level:Model.Toast_success
+          (Say.make ~ko:"저장된 답안을 확인했어요." ~en:"Found the recorded answer.") next in
+      let next, reads = show (Wire_study.Snapshot target) next in
+      next, refresh :: reads
+  | Ok (Latest_answer _ | Results _) | Error _ ->
+      let error, next, cmds = match result with
+        | Ok _ ->
+            Say.make ~ko:"이 퀴즈의 풀이를 아직 찾지 못했어요." ~en:"No recorded answer found for this quiz yet.",
+            m, []
+        | Error err ->
+            let next, cmds =
+              Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "study")
+                ~context:(Say.make ~ko:"답안 기록 확인" ~en:"Check recorded answer") err m
+            in
+            Msg.http_error_summary err, next, cmds
+      in
+      let ask_modal = Option.map (fun (current : Model.ask_modal) ->
+          { current with submitting = false; error = Some error }) next.ask_modal in
+      let study_session = Study_session.leave next.runtime.study_session in
+      { next with ask_modal; runtime = { next.runtime with study_session } }, cmds
+
 let receive ~now ~generation result (m : Model.t) =
   let session = m.runtime.study_session in
-  if not (active m) || generation <> session.request.generation || session.read = Idle then m, []
-  else
+  if generation <> session.request.generation || session.read = Idle then m, []
+  else match m.ask_modal with
+  | Some modal when recovery m = Checking -> receive_check ~now result modal m
+  | Some _ -> m, []
+  | None when not (active m) -> m, []
+  | None ->
     let next, cmds = apply m
       (Study_session.receive ~generation (Result.map_error failure result) session) in
     match result with

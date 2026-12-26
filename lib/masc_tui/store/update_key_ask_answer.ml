@@ -167,6 +167,11 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
               | Some _ | None -> Some (m, []))))
   | Some modal -> (
       match norm.key with
+      | Keymap.Input.Function _ when
+          Option.equal Keymap.equal_action
+            (Keymap.dispatch ~scope_chain:[Keymap.Unfocused_nav] norm)
+            (Some Keymap.Open_study_review) ->
+          Some (Study_window.check_record m)
       | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
           Some (Attention_answers.submit_ask_modal ~now m)
       | Keymap.Input.Char _

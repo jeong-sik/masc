@@ -222,22 +222,14 @@ let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
          | None -> m.nav, None, false)
     | Some _ | None -> m.nav, m.ask_modal, false
   in
-  let keep (row : Wire_lane_addons.lane_addon_ask_row) =
-    not (same_question row.declaration_id row.ask_id)
-  in
-  let lane_addon_asks =
-    m.runtime.lane_addon_asks |> Observed.map (List.filter keep) |> Observed.invalidate
-  in
-  let next = { m with nav; ask_modal; runtime = { m.runtime with lane_addon_asks } } in
+  let next, refresh = Study_window.recorded ~declaration_id ~ask_id { m with nav; ask_modal } in
   let next, reads =
     (* A worker can restart during submission. Resolve the recorded pair
        before reading a grade, even if the Keeper was not notified. *)
     if show_grade then Study_window.show (Wire_study.Resolve { declaration_id; ask_id }) next
     else next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
   in
-  ( next
-  , Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }
-    :: reads )
+  next, refresh :: reads
 
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
     (result : (Wire_lane_addons.untold_keeper option, Msg.http_error) result) (m : Model.t) =
@@ -285,9 +277,9 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
       , cmds @ reads )
   | Error ((Msg.Workspace_mismatch _ | Msg.Transport _ | Msg.Http_error _) as err)
     ->
-      let ask_modal =
+      let ask_modal, verify =
         match (err, m.ask_modal) with
-        | Msg.Workspace_mismatch _, _ -> None
+        | Msg.Workspace_mismatch _, _ -> None, false
         | ( (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _)
           , Some modal )
           when String.equal modal.ask.ask_id ask_id
@@ -297,19 +289,24 @@ let lane_addon_ask_answer ~now ~declaration_id ~ask_id
                 modal with
                 submitting = false;
                 error = Some (Msg.http_error_summary err);
-              }
+              }, modal.submitting && Msg.write_outcome err = Msg.Write_unknown
         | (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _), (Some _ | None)
           ->
-            m.ask_modal
+            m.ask_modal, false
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "lane_addon_asks")
           ~context:(Say.make ~ko:"Add-on 질문 응답" ~en:"Lane Add-on ask answer")
           err { m with ask_modal }
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      let next, reads = if verify then Study_window.check_record next else next, [] in
+      let level, message =
+        match Study_window.recovery next with
+        | Checking -> Model.Toast_info, Say.make ~ko:"답안이 저장됐는지 확인 중입니다."
+                                           ~en:"Checking whether your answer was recorded."
+        | Unavailable | Check_record -> Model.Toast_error, Msg.http_error_summary err
+      in
+      Model.with_toast ~now ~level message next, cmds @ reads
 
 let addon_package_catalog ~now
     (result : (Wire_lane_addon_packages.addon_package_catalog, Msg.http_error) result) (m : Model.t) =

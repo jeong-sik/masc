@@ -30,6 +30,27 @@ let with_manifest_read_warnings warnings result =
           :: fields))
       result
 
+let create_only_requested = function
+  | `Assoc fields ->
+    (match List.filter_map (function "create_only", v -> Some v | _ -> None) fields with
+     | [] -> Ok false
+     | [ `Bool value ] -> Ok value
+     | [ _ ] -> Error "create_only must be a boolean"
+     | _ :: _ :: _ -> Error "create_only must occur only once")
+  | _ -> Error "keeper_up arguments must be a JSON object"
+
+(* A normal boot can rebuild an old snapshot from the declaration. Neither
+   way to create a new Keeper may take the name of that snapshot. *)
+let read_for_up ~intent config name =
+  match intent with
+  | Keeper_turn_up_admission.Upsert -> read_meta config name
+  | Create_only | Start_declaration _ ->
+    (match read_meta_presence config name with
+     | Ok Meta_absent -> Ok None
+     | Ok (Meta_present meta) -> Ok (Some meta)
+     | Ok (Meta_not_current _) -> Error "Keeper metadata already exists and cannot be decoded"
+     | Error _ as error -> error)
+
 let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool_result =
   match Runtime_startup_state.get () with
   | Setup_required reason ->
@@ -43,7 +64,7 @@ let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool
        Keeper_turn_up_config_persistence.with_current_config_revision
          ~config:ctx.config
          ~keeper_name:p.name
-         (fun revision -> revision, read_meta ctx.config p.name)
+         (fun revision -> revision, read_for_up ~intent ctx.config p.name)
      with
      | Error e ->
        tool_result_error ~class_:Tool_result.Runtime_failure (Printf.sprintf "%s" e)
@@ -72,15 +93,12 @@ let start_declaration ctx ~name ~sha256 =
   apply ~intent:(Start_declaration sha256) ctx (`Assoc [ "name", `String name ])
 
 let handle ?docker_preflight ?judged_keeper ctx args =
-  let intent =
-    match Json_util.assoc_member_opt "create_only" args with
-    | None | Some (`Bool false) -> Ok Keeper_turn_up_admission.Upsert
-    | Some (`Bool true) -> Ok Keeper_turn_up_admission.Create_only
-    | Some _ -> Error "create_only must be a boolean"
-  in
-  match intent with
+  match create_only_requested args with
   | Error detail -> tool_result_error ~class_:Tool_result.Workflow_rejection detail
-  | Ok intent ->
+  | Ok create_only ->
+    let intent =
+      if create_only then Keeper_turn_up_admission.Create_only else Keeper_turn_up_admission.Upsert
+    in
     let configuration_args = match args with
       | `Assoc fields -> `Assoc (List.remove_assoc "create_only" fields)
       | value -> value

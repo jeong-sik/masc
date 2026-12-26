@@ -6,6 +6,10 @@
 
 type tool_result = Keeper_types_profile.tool_result
 
+(** The HTTP handler needs the same admission control before it can record
+    an operator owner. A repeated field is ambiguous even when one is false. *)
+val create_only_requested : Yojson.Safe.t -> (bool, string) result
+
 (** Handle the [masc_keeper_up] MCP tool call: parse args, look up the
     existing Keeper metadata, and dispatch to create or update. Both paths
     reject a manifest change since parsing and check the full configuration

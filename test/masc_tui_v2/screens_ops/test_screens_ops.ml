@@ -2779,10 +2779,9 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
             keeper = "e-masc-the-leader";
             tool = "masc_board_post";
             decision = "approve";
-            decision_kind = Some "approve";
+            decision_kind = Wire_gate.Gate_approved;
             decision_reason = Some "safe post";
             decision_source = Some "operator";
-            authorization_source = None;
             actor = Some "jeong-sik";
             ts = now_unix -. 60.0;
           };
@@ -2805,14 +2804,17 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
         };
     }
   in
-  let g_audit =
-    render_to_grid ~cols:140 ~rows:40 (Screen_work.render ~model:m_server_audit)
+  let shows lang needle =
+    contains_sub ~needle
+      (grid_all_text
+         (render_to_grid ~cols:140 ~rows:40
+            (Screen_work.render ~model:{ m_server_audit with lang })))
   in
-  let txt_audit = grid_all_text g_audit in
   Alcotest.(check bool) "Empty Work Inbox surfaces the server's live 'approve' decision"
     true
-    (contains_sub ~needle:"approve" txt_audit
-     && contains_sub ~needle:"masc_board_post" txt_audit)
+    (shows Say.Lang_en "approve" && shows Say.Lang_en "masc_board_post");
+  Alcotest.(check bool) "with Korean on, the decision is not left in English" true
+    (shows Say.Lang_ko "masc_board_post" && not (shows Say.Lang_ko "approve"))
 
 (* --- Chat history rows: laid out once, kept while nothing changed --- *)
 

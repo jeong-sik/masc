@@ -6,7 +6,7 @@ import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
-import { FAINT, type Figured, figured } from './figures.ts'
+import { FAINT, type Figured, figured, groundAround } from './figures.ts'
 import { bothShow, type Lettered, letters, loudOn, paintLetters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
@@ -186,6 +186,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
+      // Over a picture or a gradient no style tells what is around a field.
+      const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
       const loud = loudOn(palette)
       await page.run(paintLetters, loud)
       const drawn = { shot, bare, painted: await pixels(), loud, scale: HALF }
@@ -193,7 +195,10 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadOf(facts, lines)] }
+      return {
+        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
+        measured: measure({ facts: { ...facts, controls }, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadOf(facts, lines)],
+      }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

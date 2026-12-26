@@ -9,7 +9,7 @@ import { setting } from './setting.ts'
 import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Words } from './words.ts'
 
-export type { Box, Control, Figure } from './boxes.ts'
+export type { Area, Box, Control, Figure } from './boxes.ts'
 export type { Meant, Rect } from './inside.ts'
 export type { Meeting } from './meetings.ts'
 export type { Block, Line, Point } from './words.ts'

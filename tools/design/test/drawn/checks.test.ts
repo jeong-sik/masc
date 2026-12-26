@@ -62,6 +62,10 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<div style="background:#000;padding:20px"><p style="margin:0;background:#737373;color:#fff;opacity:.7">${TEXT}</p></div>`],
   ['words on a dark card that is half clear, and as clear as the card', [], `<p style="background:#222;color:#ddd;opacity:.7;padding:20px">${TEXT}</p>`],
   ['letters in the colour of the page with a dark outline', [], `<b style="font-size:40px;color:${PALE};-webkit-text-stroke:2px ${DARK}">Outlined</b>`],
+  ['fields that a ring or a wrapper bounds', [], `<input style="border:0;box-shadow:inset 0 0 0 1px #6b7280;padding:12px;background:#fff">
+    <div style="margin-top:20px;border:1px solid #6b7280;padding:16px"><input style="border:0;background:${PALE}"> <button>Go</button></div>`],
+  ['a field on a gradient with a line that is nearly clear', ['field'], `<div style="padding:20px;background:linear-gradient(${DARK}, #3a2a20)">
+    <input style="border:1px solid rgb(255 255 255 / .15);background:none"></div>`],
   ['words of a button that cannot be pressed', [], '<button disabled style="border:0;padding:8px 16px;background:#e9e9e9;color:#8d8d8d">Order</button>'],
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],

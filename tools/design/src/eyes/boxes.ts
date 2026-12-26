@@ -1,6 +1,7 @@
 // The boxes of a page that show themselves, and what stands in them besides
 // words. Runs inside the page.
-import type { Inside, Paint } from './inside.ts'
+import type { Inside } from './inside.ts'
+import { setting, type Tint } from './setting.ts'
 
 export interface Box {
   readonly at: string
@@ -17,17 +18,17 @@ export interface Box {
   readonly depth: number
 }
 
-interface Place { readonly at: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+export interface Area { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+interface Place extends Area { readonly at: string }
 /** Something that stays on the screen can lie over it, until the page is scrolled. */
 interface Thing extends Place { readonly behind: boolean }
 
+/** The box that shows where a field begins and ends, with its lines and its fill, and the colour around it, or null over a picture or gradient. */
+export interface Bounds extends Area { readonly tints: readonly Tint[]; readonly on: string | null }
+
 export interface Control extends Thing {
-  /** Something is typed or chosen in it, so its bounds have to be seen. */
-  readonly field: boolean
-  /** The colours that bound it, as far as there are any, and the one around it. */
-  readonly line: string | null
-  readonly fill: string | null
-  readonly on: string | null
+  /** For what is typed or chosen in, as far as anything is drawn around it. */
+  readonly bounds: Bounds | null
 }
 
 /** A drawing or an icon. */
@@ -51,7 +52,8 @@ export interface Boxes {
   readonly spilling: readonly string[]
 }
 
-export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, isBehind, kids: inOrder, placeOf }: Inside): Boxes {
+export function readBoxes(tools: Inside): Boxes {
+  const { root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
@@ -59,11 +61,27 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
   const sideOf = (s: CSSStyleDeclaration, k: (typeof SIDES)[number]) => (s[`border${k}Style`] === 'none' || paint(s[`border${k}Color`])[3] < FAINT ? 0 : parseFloat(s[`border${k}Width`]))
-  /** What bounds an element: its outline and its fill, where it has them. */
-  const bounds = (e: Element, sides: number) => {
-    const s = style(e), drawn = SIDES.filter(k => sideOf(s, k) > 0), fill = paint(s.backgroundColor), on = under(e.parentElement)
-    const seen = (c: Paint) => hex(over(c, on ?? ground))
-    return { line: drawn.length >= sides ? seen(paint(s[`border${drawn[0]!}Color`])) : null, fill: fill[3] > FAINT ? seen(fill) : null, on: on && hex(on) }
+  const placed = (r: DOMRect): Area => ({ x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) })
+  /** What is drawn around an element: its border, its outline, a shadow without blur, which is a line too, and its fill. */
+  const drawnAround = (e: Element): Bounds => {
+    const s = style(e), side = SIDES.find(k => sideOf(s, k) > 0), on = under(e.parentElement)
+    const rings = [...s.boxShadow.matchAll(/([\w-]+\([^)]*\))((?: -?[\d.]+px){4})/g)].filter(([, , lengths = '']) => {
+      const [x, y, blur, spread] = lengths.trim().split(' ').map(parseFloat)
+      return !blur && (x || y || spread)
+    }).map(([, colour = '']) => colour)
+    const inks = [...(side ? [s[`border${side}Color`]] : []), ...(s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? [s.outlineColor] : []), ...rings, s.backgroundColor]
+    return { ...placed(e.getBoundingClientRect()), tints: inks.map(c => through(e, paint(c))).filter(t => t.strength > FAINT), on: on && hex(on) }
+  }
+  const TYPED = 'input:not([type="hidden"]), select, textarea', TALLER = 1.8, LOW = 72
+  /** The box of a field can be drawn by an element that wraps it, and no other. */
+  const boundsOf = (field: Element): Bounds | null => {
+    const highest = Math.max(field.getBoundingClientRect().height * TALLER, LOW), own = drawnAround(field)
+    for (let e: Element | null = field; e && e !== document.body && (e === field || (e.getBoundingClientRect().height <= highest && e.querySelectorAll(TYPED).length === 1)); e = e.parentElement) {
+      const is = drawnAround(e), on = is.on === null ? null : paint(is.on)
+      // Nothing is seen in the colour that is around it.
+      if (is.tints.some(({ colour, strength }) => { const [r, g, b] = paint(colour); return !on || hex(over([r, g, b, strength], on)) !== is.on })) return is
+    }
+    return own.tints.length ? own : null
   }
   /** Whether a thing stands where the page puts it, and nobody moved it from there. A finished entrance leaves a move of nothing. */
   const UNMOVED = /^(none|matrix\(1, 0, 0, 1, 0, 0\)|0px( 0px)*|0deg|1)$/
@@ -88,7 +106,7 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     const r = e.getBoundingClientRect()
     if (r.width < 1 || r.height < 1) continue
     const fill = paint(s.backgroundColor), tag = e.localName
-    const place = () => ({ at: placeOf(e), x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
+    const place = () => ({ at: placeOf(e), ...placed(r) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
     const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const
     const shadow = s.boxShadow !== 'none', gradient = s.backgroundImage.includes('gradient(')
     const framed = border.filter(Boolean).length >= 3 || shadow || (fill[3] > FAINT && parseFloat(s.borderTopLeftRadius) > 0)
@@ -106,12 +124,8 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
     if (tag === 'svg' || (tag === 'img' && !broken)) figures.push({ ...thing(), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && !s.display.startsWith('inline')) || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
-      const field = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
-      // The box of a field can be drawn by an element that wraps it.
-      let bounded = e
-      const AROUND = 1.8
-      while (field && bounded.parentElement && !bounds(bounded, 1).line && [null, bounds(bounded, 1).on].includes(bounds(bounded, 1).fill) && bounded.parentElement.getBoundingClientRect().height < r.height * AROUND) bounded = bounded.parentElement
-      controls.push({ ...thing(), field, ...(e.matches(':disabled, [aria-disabled="true"]') ? { line: null, fill: null, on: null } : bounds(bounded, field ? 1 : 3)) })
+      const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
+      controls.push({ ...thing(), bounds: isField && !e.matches(':disabled, [aria-disabled="true"]') ? boundsOf(e) : null })
     }
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
 

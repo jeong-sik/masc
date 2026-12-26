@@ -82,6 +82,9 @@ const minus = (a: Rgb, b: Rgb): Rgb => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const blend = (a: Rgb, b: Rgb, share: number): Rgb => [a[0] * share + b[0] * (1 - share), a[1] * share + b[1] * (1 - share), a[2] * share + b[2] * (1 - share)]
 const apart = (a: Rgb, b: Rgb) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
 
+/** What a colour comes out in on this ground. */
+export const laidOn = ({ colour, strength }: Tint, ground: string): string => toHex(fromRgb(blend(toRgb(fromHex(colour)!), toRgb(fromHex(ground)!), strength)))
+
 type Is = (s: Spot) => boolean
 const letterIn = ({ painted, bare }: Thrice): Is => s => apart(colourAt(painted, s), colourAt(bare, s)) > CHANGED
 /** A stroke can be thinner than a pixel of the picture, and then lies in one of two. */

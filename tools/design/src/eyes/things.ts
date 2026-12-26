@@ -2,6 +2,7 @@
 // pictures, drawings, and the spaces between things of one kind.
 import { inParts } from '../share.ts'
 import { boundOf, HUNDREDTHS, MILLIONTHS, type Notes, type Sight } from './checks.ts'
+import { laidOn } from './ink.ts'
 import type { Control } from './page.ts'
 import { ratio } from './reading.ts'
 
@@ -26,10 +27,10 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   const tight = new Map(controls.filter(c => crowded(c, controls)).map(c => [c.at, c]))
   for (const c of tight.values()) note('control', inParts(Math.min(c.w, c.h), HUNDREDTHS), `${c.at} is ${c.w}x${c.h}px and crowded; a finger needs ${PRESS}x${PRESS}`, c.at)
   if (controls.some(c => !tight.has(c.at))) note('control', [PRESS, 1], '', undefined)
-  for (const { at, field, line, fill, on } of controls) {
-    if (!field || !on || (!line && !fill)) continue
-    const best = Math.max(...[line, fill].flatMap(c => (c ? [ratio(c, on)] : [])))
-    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${line ?? fill} on ${on}, contrast ${best.toFixed(2)}, needs ${boundOf('field')}`, at, `${line} ${fill} ${on}`)
+  for (const { at, bounds } of controls) {
+    if (!bounds?.on) continue
+    const { on } = bounds, [ink, best] = bounds.tints.map(t => laidOn(t, on)).map(c => [c, ratio(c, on)] as const).reduce((a, b) => (b[1] > a[1] ? b : a))
+    note('field', inParts(best, MILLIONTHS), `where ${at} begins and ends is hard to see: ${ink} on ${on}, contrast ${best.toFixed(2)}, needs ${boundOf('field')}`, at, `${ink} on ${on}`)
   }
 
   for (const p of pictures) if (p.broken) note('picture', [1, 1], `the picture at ${p.at} did not load`, p.at)

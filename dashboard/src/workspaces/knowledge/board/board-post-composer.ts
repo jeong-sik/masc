@@ -1,6 +1,6 @@
 /** Writes a new post. What was typed stays while the form is closed. */
 
-import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
 import { AttachmentComposer } from '../../../components/attachments'
@@ -8,7 +8,7 @@ import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
-import { useDraftAttachments } from './board-draft-attachments'
+import { useBoardDraft } from './board-draft'
 
 const createMutation = graphql`
   mutation BoardPostComposerCreateMutation($input: CreateBoardPostInput!) {
@@ -44,16 +44,9 @@ export function BoardPostComposer(props: {
   readonly onPosted: () => void
 }) {
   const [commit, sending] = useMutation<BoardPostComposerCreateMutation>(createMutation)
-  const [draft, setDraft] = useState(EMPTY)
+  const { draft, setDraft, files, revision } = useBoardDraft(EMPTY, { open: props.open })
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  const files = useDraftAttachments()
-  // An accepted post clears its own draft even if it was closed. Reopening
-  // the form or editing anything starts a new revision, even after an undo.
-  const revision = useRef<symbol | null>(null)
-  useLayoutEffect(() => {
-    if (props.open) revision.current = Symbol()
-  }, [props.open, draft, files.items])
   if (!props.open) return null
   const { title, hearth, body } = draft
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }))

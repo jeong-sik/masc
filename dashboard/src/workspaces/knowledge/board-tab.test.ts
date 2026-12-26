@@ -67,6 +67,14 @@ const hearths = () => list().getByLabelText('Hearth') as HTMLSelectElement
 const pick = (hearth: string) => { fireEvent.change(hearths(), { target: { value: hearth } }) }
 const write = (field: HTMLElement, value: string) => { fireEvent.input(field, { target: { value } }) }
 const draft = () => (post().getByRole('textbox') as HTMLTextAreaElement).value
+const submitComment = () => post().getByRole('button', { name: '댓글 등록' })
+async function holdComment(text: string) {
+  const release = hold('BoardCommentWriteMutation')
+  write(post().getByRole('textbox'), text)
+  press(submitComment())
+  await waitFor(() => expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1))
+  return release
+}
 const deleteIt = () => {
   press(post().getByRole('button', { name: '삭제' }))
   press(within(post().getByRole('alertdialog')).getByRole('button', { name: '삭제 확인' }))
@@ -548,6 +556,43 @@ describe('the comments', () => {
     expect(board.posts[0]?.comments.map((one) => one.parentId)).toEqual([null, 'c-1', 'c-1'])
   })
 
+  it('keeps the same words when the reader has chosen a reply target since sending them', async () => {
+    openBoard([fakePost('p-1', { comments: [fakeComment('c-1')] })])
+    await screen.findByText('Says c-1')
+    const release = await holdComment('I agree')
+    press(post().getByRole('button', { name: '답글' }))
+    await release()
+    await waitFor(() => expect(submitComment().hasAttribute('disabled')).toBe(false))
+    expect(draft()).toBe('I agree')
+    press(submitComment())
+    await waitFor(() => expect(draft()).toBe(''))
+    expect(board.posts[0]?.comments.map(({ parentId }) => parentId)).toEqual([null, null, 'c-1'])
+  })
+
+  it('preserves a comment edited back to the submitted text', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const release = await holdComment('first')
+    write(post().getByRole('textbox'), 'second')
+    write(post().getByRole('textbox'), 'first')
+    await release()
+    await waitFor(() => expect(submitComment().hasAttribute('disabled')).toBe(false))
+    expect(board.posts[0]?.comments.map(comment => comment.content)).toEqual(['first'])
+    expect(draft()).toBe('first')
+  })
+
+  it('keeps the refusal of a previous comment out of the edited draft', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const release = await holdComment('first')
+    write(post().getByRole('textbox'), 'next')
+    board.refusal = 'the post is closed'
+    await release()
+    await waitFor(() => expect(shellToasts.value.map(toast => toast.message).join()).toContain('the post is closed'))
+    expect(post().queryByRole('alert')).toBeNull()
+    expect(draft()).toBe('next')
+  })
+
   it('keep an answer on the screen when the pages it stands behind are not loaded', async () => {
     openBoard([fakePost('p-1', { comments: thread(90) })])
     await screen.findByText('Says c-39')
@@ -820,15 +865,17 @@ describe('a new post', () => {
     expect(board.variablesOf('BoardListQuery')).toHaveLength(1)
   })
 
-  it('is not told to the account that signs in before the answer, and neither is a vote', async () => {
+  it('does not tell a new session about a pending post, comment or vote', async () => {
     const { release } = await sendSlowly()
     const releaseVote = hold('BoardVotesCastMutation')
+    const releaseComment = await holdComment('By the previous account')
     press(post().getByRole('button', { name: '추천 0' }))
     await waitFor(() => expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(1))
     act(() => { bumpSessionEpoch() })
     await screen.findByText('Body of p-1')
     await release()
     await releaseVote()
+    await releaseComment()
     announce('p-1')
     await list().findByText('My post')
     expect(shellToasts.value).toEqual([])

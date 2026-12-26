@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { AttachmentComposer } from '../../../components/attachments'
+import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import type { WriteComment } from './board-comment-write'
-import { useDraftAttachments } from './board-draft-attachments'
+import { useBoardDraft } from './board-draft'
 import { tellError } from './board-entry-write'
 
 export interface ReplyTarget {
@@ -22,12 +23,9 @@ export function BoardCommentComposer(props: {
   readonly onStopReply: (target: ReplyTarget) => void
 }) {
   const { replyTo } = props
-  const [text, setText] = useState('')
-  const latest = useRef(text)
-  latest.current = text
+  const { draft: text, setDraft: setText, files, revision } = useBoardDraft('', { replyTo })
   const [sending, setSending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const files = useDraftAttachments()
   const field = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -43,19 +41,21 @@ export function BoardCommentComposer(props: {
     const refusal = files.blocked ?? (empty ? '댓글 본문을 입력하세요.' : null)
     setFailure(refusal)
     if (refusal !== null) return
+    const submitted = revision.current
+    const epoch = currentSessionEpoch()
     setSending(true)
     try {
       await props.write({ content: text.trim(), parentId: replyTo?.id ?? null, attachmentIds: files.ids })
+      if (!isEpochCurrent(epoch)) return
       pushShellToast('댓글이 등록되었습니다.', 'success')
-      // What was typed since it was sent is another draft, and what it answers and carries stays with it.
-      if (latest.current === text) {
+      if (revision.current === submitted) {
         setText('')
         files.clear()
         if (replyTo !== null) props.onStopReply(replyTo)
       }
     } catch (error) {
-      // The answer can come after another post was opened, and this form went with the one before.
-      if (field.current === null) tellError('댓글 작성 실패', error)
+      if (!isEpochCurrent(epoch)) return
+      if (field.current === null || revision.current !== submitted) tellError('댓글 작성 실패', error)
       else setFailure(`댓글 작성 실패: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setSending(false)

@@ -1,6 +1,6 @@
-/** The files of a post or a comment that is being written. */
+/** A post or comment being written, including its attachments. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   hasFailedAttachments,
   hasUploadingAttachments,
@@ -9,7 +9,23 @@ import {
   type ComposerAttachmentItem,
 } from '../../../components/attachments'
 
-export function useDraftAttachments() {
+/** A write owns the revision it was sent from. Editing and undoing, reopening
+ * the form or picking a reply target again all start a new revision. Closing
+ * the form alone still lets an accepted post clear its own draft. */
+export function useBoardDraft<T>(initial: T, {
+  open = true,
+  replyTo = null,
+}: { readonly open?: boolean; readonly replyTo?: object | null }) {
+  const [draft, setDraft] = useState(initial)
+  const files = useDraftAttachments()
+  const revision = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    if (open) revision.current = Symbol()
+  }, [open, draft, files.items, replyTo])
+  return { draft, setDraft, files, revision }
+}
+
+function useDraftAttachments() {
   const [items, setItems] = useState<readonly ComposerAttachmentItem[]>([])
   const latest = useRef(items)
   latest.current = items

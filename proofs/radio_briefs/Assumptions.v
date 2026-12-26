@@ -16,3 +16,10 @@ Print Assumptions a_passage_is_a_part.
 Print Assumptions the_same_work_keeps_its_edition.
 Print Assumptions a_later_editor_is_not_asked.
 Print Assumptions a_moved_programme_keeps_its_edition.
+Print Assumptions a_team_needs_the_exact_start.
+Print Assumptions only_a_substitute_uses_the_booking.
+Print Assumptions an_unwired_or_removed_editor_has_no_line.
+Print Assumptions only_the_next_desk_is_active.
+Print Assumptions only_the_team_edits_a_show_that_has_not_ended.
+Print Assumptions unavailable_names_exactly_the_missing_songs.
+Print Assumptions a_list_is_ready_only_as_a_whole.

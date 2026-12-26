@@ -15,4 +15,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_briefs_laws.ml"
   current last_number plan_of commission save songs_first is_a_part asked_now
-  asked_before.
+  asked_before occurrence assignment editor_line active_desk open_to_edit unavailable.

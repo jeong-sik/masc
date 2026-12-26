@@ -68,9 +68,11 @@ let occurrences zone (channel : Config.channel) now ~counts =
 
 let today zone channel now = occurrences zone channel now ~counts:(fun ~first:_ ~past -> past > now)
 
-let next zone (channel : Config.channel) ~after =
-  if not channel.air.ch_enabled then None
-  else List.nth_opt (occurrences zone channel after ~counts:(fun ~first ~past:_ -> first > after)) 0
+let future zone (channel : Config.channel) ~after =
+  if not channel.air.ch_enabled then []
+  else occurrences zone channel after ~counts:(fun ~first ~past:_ -> first > after)
+
+let next zone channel ~after = List.nth_opt (future zone channel ~after) 0
 
 let host (channel : Config.channel) on_air = Laws.host_during channel.air on_air.show
 

@@ -223,6 +223,7 @@ let choice id label = `Assoc [ "choice_id", `String id; "label", `String label ]
 
 let draft ?(key = [ "a" ]) ?(mode = "single") ?(reask = []) ?(topic = "ledger") ?(rubric = []) record quote =
   `Assoc [ "topic", `String topic; "header", `String "Ledger"; "prompt", `String "What does it hold?";
+           "explanation", `String ("The record says: " ^ quote);
            "mode", `String mode; "choices", `List [ choice "a" "Facts"; choice "b" "Plans"; choice "c" "Both" ];
            "key", strings key; "rubric", strings rubric; "reask_of", strings reask;
            "sources", `List [ `Assoc [ "kind", get "kind" record; "source_id", get "source_id" record;

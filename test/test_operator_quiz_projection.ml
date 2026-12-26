@@ -53,7 +53,7 @@ let asked n item topic time =
   [ E.Session_opened { session_id = session n; action_request_id = Printf.sprintf "act-%d" n; questions = 1; grants;
                        language = "ko"; opened_at = time -. 60. };
     E.Posed { session_id = session n; ask_id = session n ^ "-ask"; question_id = "q1"; item_id = item; topic; question;
-              key = P.Key.Choices [ "a" ]; sources = [ source ] } ]
+              key = P.Key.Choices [ "a" ]; explanation = None; sources = [ source ] } ]
 
 let answer_with n time response =
   E.Answer_received { ask_id = session n ^ "-ask"; answers = [ { P.Answer.question_id = "q1"; response } ];

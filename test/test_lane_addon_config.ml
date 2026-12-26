@@ -1665,8 +1665,7 @@ let shipped_operator_quiz_package () = with_directory (fun _root packages direct
   check int "the example grants a Board and a repository" 2
     (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true loaded.binding))))
 
-(* The quiz's binding contract, read by the host before the worker starts: a
-   time zone R is counted in, no source, and record grants of the four kinds. *)
+(* The host checks the quiz's record grants and clock before starting its worker. *)
 let operator_quiz_binding_contract () = with_directory (fun _root packages directory ->
   ignore (place_carried packages Lane_addon_carried.Operator_quiz);
   let path = Filename.concat directory "quiz.toml" in
@@ -1689,6 +1688,32 @@ visibilities = ["public"]
                [[binding.records]]\nsource_id = \"prs\"\nkind = \"github_pulls\"\nrepository_id = \"masc\"\n";
   check int "the binding also takes wiki and github_pulls grants" 3
     (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true (unwrap (load_declaration ~path)).binding)));
+  declaration {|timezone = "Asia/Seoul"
+
+[[binding.records]]
+source_id = "publications"
+kind = "artifacts"
+visibilities = ["shared"]
+
+[[binding.records]]
+source_id = "backlog"
+kind = "tasks"
+
+[[binding.records]]
+source_id = "targets"
+kind = "goals"
+|};
+  let binding = (unwrap (load_declaration ~path)).binding in
+  let grants = unwrap (Lane_addon_records.grants ~operator_owned:true binding) in
+  let open Lane_addon_records_world in
+  let allowed source_id source =
+    List.mem (Lane_addon_records.World { source_id; source }) grants in
+  check bool "only shared publications" true (allowed "publications" (Artifacts Shared));
+  check bool "no private publications" false (allowed "publications" (Artifacts Private));
+  check bool "the worker can read task changes" true (allowed "backlog" Tasks);
+  check bool "the worker can read goal changes" true (allowed "targets" Goals);
+  check bool "only the operator grants access" true
+    (Result.is_error (Lane_addon_records.grants ~operator_owned:false binding));
   (* The schema names the field that does not fit. *)
   declaration "";
   check_refusal "a missing time zone is named" path "\"value/timezone\": MISSING";
@@ -1790,12 +1815,16 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
               "action", Yojson.Safe.from_string action ]) in
   List.iter (fun (label, action) -> check bool label true (Result.is_ok (send action)))
     [ "a compose with a count", {|{"kind":"compose","questions":2}|};
+      "quick questions on the past day", {|{"kind":"compose","questions":2,"mode":"quick","initial_window_hours":24}|};
+      "review a miss", {|{"kind":"compose","questions":1,"mode":"review"}|};
       "a dispute with its three members", {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n"}|};
       "an export alone", {|{"kind":"export"}|} ];
   List.iter (fun (label, action) -> check bool label true (Result.is_error (send action)))
     [ "a dispute that names questions",
       {|{"kind":"dispute","ask_id":"a","question_id":"q1","note":"n","questions":1}|};
       "a compose without a count", {|{"kind":"compose"}|};
+      "unknown mode", {|{"kind":"compose","questions":1,"mode":"unknown"}|};
+      "zero hours", {|{"kind":"compose","questions":1,"initial_window_hours":0}|};
       "a dispute without a note", {|{"kind":"dispute","ask_id":"a","question_id":"q1"}|} ];
   (* The shipped dispute row action is offered on the Dispute alternative of
      the schema this worker advertises, and leaves only the note. *)

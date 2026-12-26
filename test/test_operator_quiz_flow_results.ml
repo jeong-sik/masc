@@ -314,7 +314,7 @@ let question = [ "question_id", `String "q1"; "header", `String "h"; "prompt", `
 
 let posed ?(session_id = "s1") key =
   { Event.Posed.session_id; ask_id = session_id ^ "-ask"; question_id = "q1"; item_id = "i-1"; topic = "t";
-    question; key = Q.Parts.Key.Choices key; sources = [] }
+    question; key = Q.Parts.Key.Choices key; explanation = None; sources = [] }
 
 let opened session_id =
   let grant = ok "grant" (Addon_records.Grant.of_json (`Assoc [ "source_id", `String "board"; "kind", `String "board"; "paths", `List [] ])) in

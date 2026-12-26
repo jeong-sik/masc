@@ -464,6 +464,8 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     await view.findByRole('button', { name: '댓글 등록' })
 
     // 1. Failed upload blocks Board New Post submit & preserves failed chip
+    const backToList = () => fireEvent.click(view.getByRole('button', { name: '게시글 목록' }))
+    backToList()
     fireEvent.click(view.getByRole('button', { name: '+ 새 글' }))
     const titleInput = view.getByPlaceholderText('제목') as HTMLInputElement
     fireEvent.input(titleInput, { target: { value: '실패 첨부 글' } })
@@ -488,13 +490,19 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     expect(postSubmitCalls).toBe(0)
     expect(createComposer.querySelector('[data-testid="attachment-chip"]')?.getAttribute('data-status')).toBe('error')
 
-    // Remove the failed chip so we can test collapsing mid-upload next
+    // The selected post is still available, but removing an attachment
+    // must leave the editor in front on a phone.
     fireEvent.click(view.getByRole('button', { name: 'bad.png 첨부 제거' }))
     await waitFor(() => {
       expect(createComposer.querySelector('[data-testid="attachment-chip"]')).toBeNull()
     })
+    expect(view.getByRole('button', { name: '게시글 목록', pressed: true })).toBeTruthy()
+    expect(bodyTextarea.value).toBe('본문 있음')
+    expect(postSubmitBtn.disabled).toBe(false)
 
     // 2. Failed upload blocks Board Comment submit & preserves failed chip
+    fireEvent.click(await view.findByRole('button', { name: /기존 게시글/ }))
+    expect(view.getByRole('button', { name: '게시글 상세', pressed: true })).toBeTruthy()
     const replyTextarea = replyComposer.querySelector('textarea') as HTMLTextAreaElement
     fireEvent.input(replyTextarea, { target: { value: '댓글 본문 있음' } })
     const badReplyFile = new File([PNG_BYTES], 'bad-reply.png', { type: 'image/png' })
@@ -514,6 +522,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     expect(replyComposer.querySelector('[data-testid="attachment-chip"]')?.getAttribute('data-status')).toBe('error')
 
     // 3. Closing New Post form via header toggle while upload is in-flight cleans up uploading state
+    backToList()
     uploadMode = 'hang'
     const slowFile = new File([PNG_BYTES], 'slow.png', { type: 'image/png' })
     fireEvent.paste(createComposer, {

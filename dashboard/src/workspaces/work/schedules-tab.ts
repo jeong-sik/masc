@@ -410,6 +410,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
               <button
                 type="button"
                 className="wk-schedule-row"
+                data-opens-detail
                 aria-current=${selectedSchedule !== null && matches(s, selectedSchedule)}
                 onClick=${() => select({ scheduleId: s.scheduleId, scheduleInstanceId: s.scheduleInstanceId })}
               >

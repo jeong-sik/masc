@@ -944,6 +944,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             <button
               type="button"
               className="kn-row-btn"
+              data-opens-detail
               data-selected=${selectedId === a.id ? 'true' : 'false'}
               data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
               onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {

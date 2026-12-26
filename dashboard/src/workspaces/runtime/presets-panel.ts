@@ -422,6 +422,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
               : visiblePresets.map(p => html`
               <div key=${p.name} role="listitem">
                 <button type="button" className="btn-ghost" data-preset-row=${p.name} aria-current=${p.name === selected ? 'true' : undefined}
+                  data-opens-detail
                   onClick=${() => (p.name === selected ? void loadPresetShow(p.name, 'manual') : setSelected(p.name))}
                   style=${{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-0)', width: '100%', textAlign: 'left', background: p.name === selected ? 'var(--bg-4)' : undefined }}>
                   <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>

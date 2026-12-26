@@ -1935,6 +1935,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       <button
         type="button"
         className="kn-row-btn kn-board-row"
+        data-opens-detail
         data-selected=${selectedPostId === p.id ? 'true' : 'false'}
         data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
         onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {

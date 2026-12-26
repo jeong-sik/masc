@@ -44,7 +44,7 @@
 :root[data-dashboard-look] :is(.ap-topbar, .ap-mobile-bar) {
   background-image: var(--look-rule), var(--look-panel);
   background-position: left bottom, center;
-  background-size: 100% var(--sp-0), cover;
+  background-size: 100% var(--sp-0), cover, cover;
   background-repeat: no-repeat;
 }
 
@@ -74,18 +74,44 @@
   font-family: var(--look-heading);
 }
 
-/* The two sides of the header contain controls. Leave those on the surface
-   colour and let the illustration show through the space between them. */
-:root[data-dashboard-look] :is(.ln-hero, .kp-hero:not([data-compact="true"])) {
+/* Keep a whole scene in the middle of the Lanes header. The Keeper header
+   also has tabs and wrapping status text, so it uses a light wash. */
+:root[data-dashboard-look] .ln-hero {
   background-image:
-    linear-gradient(90deg, var(--bg-2) 29%, color-mix(in oklch, var(--bg-2) 42%, transparent) 50%, var(--bg-2) 74%),
+    linear-gradient(90deg, var(--bg-2) calc(50% - 6.25rem), transparent 50%, var(--bg-2) calc(50% + 6.25rem)),
+    var(--look-panorama);
+  background-position: center;
+  background-size: 100% 100%, auto 120%;
+  background-repeat: no-repeat;
+}
+
+:root[data-dashboard-look] .kp-hero:not([data-compact="true"]) {
+  background-image:
+    linear-gradient(90deg, var(--bg-1) 31%, color-mix(in oklch, var(--bg-1) 82%, transparent) 50%, var(--bg-1) 71%),
     var(--look-panorama);
   background-position: center;
   background-size: 100% 100%, 50% auto;
   background-repeat: no-repeat;
 }
 
-/* Keep the artwork quiet on phones, where a header can span several rows. */
+/* Phones have no rail. Give the space left between the account and actions
+   to the picture. It can shrink to zero when status alerts need that space. */
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left:where(:not(:has(+ .ap-mobile-subtabs))) {
+  flex: 1 0 auto;
+  gap: 0;
+
+  &::after {
+    content: "";
+    flex: 1 1 0;
+    align-self: stretch;
+    max-width: calc(var(--topbar-h) * 3.5);
+    margin-inline: auto;
+    pointer-events: none;
+    background: var(--look-panorama) center / cover no-repeat;
+    mask-image: linear-gradient(to right, transparent, black 22% 78%, transparent);
+  }
+}
+
 :root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-stage::before {
   width: 100%;
   opacity: 0.18;
@@ -93,6 +119,7 @@
 
 :root[data-dashboard-look] .ap-shell[data-mobile="true"] :is(.ln-hero, .kp-hero) {
   background-image: var(--look-panel);
+  background-size: cover;
 }
 
 /* Lists, editing panes, and the headers of shared overlays. A surface keeps its
@@ -122,6 +149,7 @@
 /* Paper and ink remain legible without translucency or the decorative layer. */
 @media (prefers-reduced-transparency: reduce), print {
   :root[data-dashboard-look] .ap-stage::before,
+  :root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left::after,
   :root[data-dashboard-look] .dl-vignette { display: none; }
 
   :root[data-dashboard-look] :is(.ln-hero, .kp-hero:not([data-compact="true"])) {

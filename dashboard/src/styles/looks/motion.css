@@ -2,6 +2,7 @@
    controls: a selection can be followed immediately by typing or navigation. */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-dashboard-look]:not([data-reduce-motion="on"]) .dl-vignette,
+  :root[data-dashboard-look]:not([data-reduce-motion="on"]) .ap-topbar-left::after,
   :root:not([data-reduce-motion="on"]) .up-theme-swatch:is(:focus-visible, :hover) .dl-print {
     animation: var(--look-arrival, none) 780ms var(--ease-out) backwards;
   }

@@ -40,6 +40,27 @@ async function checkWindowReturn(page) {
     'Returning to the window must leave the illustration in place')
 }
 
+async function checkLanesPicture(page, choose) {
+  // Reload with a saved Lanes scene, then switch the surrounding dashboard
+  // twice. A remount would lose canvas state even if the same name came back.
+  await page.getByTestId('lanes-look-glass').click()
+  await page.getByTestId('lanes-looks').click()
+  await page.getByTestId('lanes-look-cult').click()
+  await page.locator('.ln-root[data-look="cult"]').waitFor()
+  await page.reload()
+  const canvas = page.locator('.ln-root[data-look="cult"] .lk-stage canvas').first()
+  await canvas.waitFor()
+  const original = await canvas.elementHandle()
+  for (const theme of ['machine', 'ink']) {
+    await choose(theme)
+    assert.equal((await inspect(page, false)).selected, theme)
+    assert(await canvas.evaluate((el, before) => before === el, original), 'Keep the Lanes scene mounted')
+  }
+  await capture(page, 'desktop-ink-with-candle-lanes')
+  await page.getByTestId('lanes-view-flows').click()
+  await page.locator('.ln-spot-card').first().waitFor()
+}
+
 async function checkNarrowBar(page) {
   await page.setViewportSize({ width: 320, height: 568 })
   await page.route(url => url.pathname === '/health/ready', route =>
@@ -105,6 +126,11 @@ async function inspect(page, mobile) {
     }
     const artwork = [getComputedStyle(find('.ap-stage'), '::before')]
     if (!small) artwork.push(getComputedStyle(find('.dl-vignette')))
+    else if (!document.querySelector('[data-disk-level]')) {
+      const strip = getComputedStyle(find('.ap-topbar-left'), '::after')
+      if (root.dataset.dashboardLook && !(parseFloat(strip.width) > 0)) throw new Error('No room for the phone picture')
+      artwork.push(strip)
+    }
     if (root.dataset.dashboardLook) {
       for (const style of artwork) {
         const url = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1]
@@ -152,7 +178,8 @@ async function scenario(origin, mobile) {
     }
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
     const filter = page.getByTestId('lanes-filter-input')
-    await page.locator('.ln-spot-card').first().waitFor()
+    const dawn = page.getByTestId('lanes-spotlight-card-dawn')
+    await dawn.waitFor()
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
@@ -162,6 +189,8 @@ async function scenario(origin, mobile) {
     await capture(page, size + '-gallery')
     await page.keyboard.press('ArrowRight')
     assert(await option('glass').evaluate(button => document.activeElement === button))
+    await page.keyboard.press('ArrowDown')
+    assert(await option(mobile ? 'btop' : 'machine').evaluate(button => document.activeElement === button))
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     assert.equal((await inspect(page, mobile)).selected, null)
@@ -169,9 +198,12 @@ async function scenario(origin, mobile) {
     const backgrounds = new Set([original.background])
     for (const id of PICTURE_THEMES) {
       await filter.fill('dawn')
+      await dawn.waitFor()
       await choose(id)
       assert.equal(await filter.inputValue(), 'dawn')
+      assert.equal(await page.locator('.ln-spot-card').count(), 1)
       await filter.fill('')
+      await page.getByTestId('lanes-spotlight-card-moon').waitFor()
       const result = await inspect(page, mobile)
       console.info(size, id, result)
       assert.equal(result.selected, id)
@@ -184,6 +216,7 @@ async function scenario(origin, mobile) {
       await capture(page, size + '-' + id)
     }
 
+    if (!mobile) await checkLanesPicture(page, choose)
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await page.reload()
@@ -201,14 +234,18 @@ async function scenario(origin, mobile) {
 
     if (!mobile) {
       for (const [path, selector, id] of [
-        [ROUTE.keepers, '.kp-roster-row', 'cult'], [ROUTE.knowledgeBoard, '.kn-detail-pad .dtable-absent', 'glass'],
+        [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
+        [ROUTE.knowledgeBoard, '.kn-detail-pad .dtable-absent', 'glass'],
         [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
         [ROUTE.accountProfile, '[data-testid=account-appearance]', 'glass'],
       ]) {
         await visit(path, selector)
+        const draft = page.locator('.kp-composer textarea.kp-textarea')
+        if (path === ROUTE.keepers) await draft.fill('어제 메모부터 보여줘')
         await choose(id)
+        if (path === ROUTE.keepers) assert.equal(await draft.inputValue(), '어제 메모부터 보여줘')
         assert.equal((await inspect(page, false)).selected, id)
         await capture(page, size + '-' + path.split('?')[0].split('/').at(-1))
       }
@@ -221,7 +258,7 @@ async function scenario(origin, mobile) {
     }
     await choose('dark')
     assert.equal((await inspect(page, mobile)).background, original.background)
-    await visit(ROUTE.lanes, '[data-testid=lanes-filter-input]')
+    await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')

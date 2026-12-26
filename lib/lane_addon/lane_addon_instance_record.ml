@@ -252,6 +252,53 @@ let named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~
         changed_outputs ~instance_id ports ~committed
           ~next:(namespace ~instance_id committed_seq output).rows in
   Ok (changed, namespace ~instance_id seq output)
+(* What the installation observed last before this worker: the instance that
+   did, the sequence and the rows. [None] when no worker of it has observed.
+   An unreadable record of the installation may hold that observation unless
+   its instance is older than the one found. *)
+let previous_observation ~store ~run_id ~(owner : Lane_addon_retained_binding.configuration_owner) ~max_bytes =
+  let* stored = Lane_addon_store.read_bindings store in
+  let reading = Lane_addon_retained_binding.split_retained stored.Lane_addon_store.readable in
+  let last = Lane_addon_retained_binding.Installation_map.find_opt (run_id, owner.id)
+    (Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable) in
+  let may_hold_it (fault : Lane_addon_retained_binding.retained_fault) =
+    Lane_addon_retained_binding.owner_concerns ~id:owner.id ~source_path:owner.source_path fault.fault_owner
+    && (match last, fault.fault_instance with
+        | Some (found, _), Some unreadable -> String.compare unreadable found > 0
+        | Some _, None | None, (Some _ | None) -> true) in
+  let faults = reading.Lane_addon_retained_binding.faults
+    @ List.map Lane_addon_retained_binding.fault_of_unreadable stored.Lane_addon_store.unreadable in
+  match List.find_opt may_hold_it faults, last with
+  | Some fault, (Some _ | None) -> Error (Lane_addon_retained_binding.blocking_fault_detail fault)
+  | None, None -> Ok None
+  | None, Some (instance_id, seq) ->
+      let* output = Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes store in
+      Ok (Some (instance_id, seq, output.rows))
+(* A worker that has observed nothing changes every output that selects rows.
+   Of those, its first observation announces the ones whose rows are not what
+   the installation observed last, so a restart does not ring a cable again for
+   rows it rang for. An output that selects no rows yet, such as one that waits
+   for another installation, stays silent and rings once it has some. *)
+let changed_since_previous_worker m e ~changed output =
+  match e.Lane_addon_instance.configuration with
+  | Some owner when e.Lane_addon_instance.seq = 0 && changed <> [] ->
+      let store = m.Lane_addon_instance.store and run_id = e.Lane_addon_instance.run_id in
+      let max_bytes = Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package in
+      let ports = List.filter (fun (id, _) -> List.mem id changed) e.Lane_addon_instance.package.outputs in
+      let compared = Lane_addon_instance.offload (fun () ->
+        let* previous = previous_observation ~store ~run_id ~owner ~max_bytes in
+        Ok (match previous with
+          | None -> changed
+          | Some (instance_id, seq, committed) ->
+              changed_outputs ~instance_id ports ~committed
+                ~next:(namespace ~instance_id seq output).rows)) in
+      (match compared with
+       | Ok changed -> changed
+       | Error detail ->
+           Log.Misc.warn "Lane instance %s announces every output that selects rows: the last observation of installation %s could not be read: %s"
+             e.Lane_addon_instance.instance_id owner.Lane_addon_retained_binding.id detail;
+           changed)
+  | Some _ | None -> changed
 let commit_output ?(refresh_dependents = true) m e ~sources output =
   (* A held observation is committed before another is written, so at most
      one is held and the next sequence follows the committed one. *)
@@ -269,8 +316,9 @@ let commit_output ?(refresh_dependents = true) m e ~sources output =
     let committed_seq = e.Lane_addon_instance.seq and committed = e.Lane_addon_instance.output.rows in
     let max_bytes = Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package in
     let ports = match e.Lane_addon_instance.configuration with None -> [] | Some _ -> observed_outputs e in
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let* changed, named = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~seq output) in
+    Ok (changed_since_previous_worker m e ~changed output, named) in
   let published = Lane_addon_instance.offload (fun () -> write ~store:m.Lane_addon_instance.store ~instance_id ~seq ~sources output) in
   (* A renamed file reserves its sequence: it is held, never rewritten, and
      published by the binding write that names it. *)

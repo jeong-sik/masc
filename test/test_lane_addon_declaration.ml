@@ -428,7 +428,8 @@ let test_a_changed_declaration_is_announced () =
     check "the reading that finds the refusal gone announces once" (1, 1) (reconciled ()))
 
 (* The real configuration pass removes a released instance that a newer
-   binding of the same owner supersedes, and folders no binding claims. *)
+   binding of the same owner supersedes once that newer one has observed, and
+   folders no binding claims. *)
 let test_superseded_instance_records_leave () = with_fixture (fun clock config directory root _started ->
   let store = Filename.concat root ".masc/lane-addons" in
   let at relative = Filename.concat store relative in
@@ -436,7 +437,9 @@ let test_superseded_instance_records_leave () = with_fixture (fun clock config d
   let attach () =
     write path (declaration ());
     ignore (reconcile config directory);
-    await clock (fun () -> live config <> []);
+    await clock (fun () -> match live config with
+      | [entry] -> member "observation_seq" entry |> Yojson.Safe.Util.to_int > 0
+      | [] | _ :: _ :: _ -> false);
     one_live config |> text "instance_id" in
   let folder folder = at (Lane_addon_store.instance_folder_path folder) in
   let fill relative =

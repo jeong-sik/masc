@@ -99,6 +99,13 @@ val fault_of_unreadable : Lane_addon_store.unreadable_binding -> retained_fault
 
 val split_retained : Yojson.Safe.t list -> retained_reading
 
+module Installation_map : Map.S with type key = string * string
+(** By world and installation id, the two a cable names an add-on by. *)
+
+val last_observed : retained_binding list -> (string * int) Installation_map.t
+(** The latest instance of each declared installation that has observed, and
+    the sequence of its last observation. *)
+
 val blocking_faults :
   id:string -> source_path:string -> retained_fault list -> retained_fault list
 

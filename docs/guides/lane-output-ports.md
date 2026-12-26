@@ -71,9 +71,18 @@ row was looked at and may differ on every observation of a world that did not
 change. A row value that does change on every observation, such as a timestamp
 or a counter in `fields`, rings the port on every observation; to ring on one
 state, keep that state in a Lane of its own and declare a port for that Lane.
-The first observation of an instance is compared with no rows, so an
-installation that is attached again, a server restart included, rings once
-for each port that selects rows.
+
+An installation that is attached again, a server restart included, runs as a
+new instance. Its first observation is compared with the last one the
+installation made before, so a port whose rows are the same does not ring.
+When there is no earlier observation or it cannot be read, each port that
+selects rows rings once. A port that selects no rows in the first observation
+does not ring then and rings when rows come. An installation that reads the
+output of another one can start before it, and such a port rings once after a
+restart although its rows end up the same.
+
+A ring is sent once. One that was lost when the server stopped is not sent
+again, and the port rings the next time its rows change.
 
 The shipped DOS world publishes `guest` (`dos/guest`). For the DOS
 installation in `addons/dos-world/install.toml`, a consumer installation uses

@@ -7,31 +7,39 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 const xmlOf = bytes => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'))
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 
-// Keep unfamiliar GPIF elements, fonts, audio, and stylesheet files. Passing
-// every edition through a fresh GP7 exporter would rebuild these from scratch.
-export function openGpArchive(source, { engine, zip }) {
-  const settings = new engine.Settings()
-  const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
-  const converted = source[0] !== 0x50 || source[1] !== 0x4b
-  const original = converted ? new engine.exporter.Gp7Exporter().export(read(source)) : source
+function unpack(bytes, zip, limit) {
   const paths = new Set()
   let total = 0
-  const files = zip.unzipSync(original, {
+  const files = zip.unzipSync(bytes, {
     filter({ name, originalSize }) {
       if (paths.has(name) || Object.hasOwn(Object.prototype, name) || name.split('/').includes('..'))
         throw new Error('GP 파일에 중복되거나 사용할 수 없는 항목이 있습니다.')
       total += originalSize
-      if (total > settings.importer.maxDecodingBufferSize) throw new Error('압축을 푼 악보가 읽기 한도를 넘습니다.')
+      if (total > limit) throw new Error('압축을 푼 악보가 읽기 한도를 넘습니다.')
       paths.add(name)
       return true
     },
   })
-  const entries = [...paths].filter(name => name.split('/').at(-1) === 'score.gpif')
+  return { files, entries: [...paths].filter(name => name.split('/').at(-1) === 'score.gpif') }
+}
+
+// Keep unfamiliar GPIF elements, fonts, audio, and stylesheet files. Passing
+// every edition through a fresh GP7 exporter would rebuild these from scratch.
+export function openGpArchive(source, { engine, zip }) {
+  const limit = new engine.Settings().importer.maxDecodingBufferSize
+  const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  const packed = source[0] === 0x50 && source[1] === 0x4b ? unpack(source, zip, limit) : null
+  const converted = !packed || (!packed.entries.length && Object.hasOwn(packed.files, 'META-INF/container.xml'))
+  const input = converted ? read(source) : null
+  const original = converted ? new engine.exporter.Gp7Exporter().export(input) : source
+  const { files, entries } = converted ? unpack(original, zip, limit) : packed
   if (entries.length !== 1) throw new Error('GP 파일에는 편집할 악보가 하나 있어야 합니다.')
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
   let state = { tree: xmlOf(files[path]), bytes: original, score: read(original), id: serial }
+  if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
+    throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
   function candidate(xml, id) {
     const tree = xmlOf(xml)

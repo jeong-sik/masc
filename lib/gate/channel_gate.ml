@@ -68,8 +68,6 @@ let max_content_length () =
 
 let validation_error_to_string = Gate_protocol.validation_error_to_string
 let gate_error_to_string = Gate_protocol.gate_error_to_string
-let inbound_of_json = Gate_protocol.inbound_of_json
-let outbound_to_json = Gate_protocol.outbound_to_json
 let error_json = Gate_protocol.error_json
 
 (* ── Validation (uses local dedup) ───────────────────────────── *)

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { runFinished } from '../../test-support/keeper-run-frames'
 import {
   acceptedReplyState,
   appendStreamNotice,
@@ -69,6 +70,27 @@ describe('keeper chat stream notices', () => {
     expect(callbacks.onStreamProtocolError).toHaveBeenCalledTimes(1)
     dispatch(callbacks, 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { attempt_index: 'two' })
     expect(callbacks.onAttemptStarted).toHaveBeenCalledWith(null)
+  })
+
+  it('goes on with the reply after a frame that it cannot read', () => {
+    const heard: string[] = []
+    const reply = createChatStreamFrameDispatcher({
+      operationId: 'op-1',
+      startEpoch: 1,
+      callbacks: {
+        onTextDelta: (delta) => heard.push(delta),
+        onToolStart: (name) => heard.push(`tool ${name}`),
+        onStreamProtocolError: () => heard.push('notice'),
+        onFinished: () => heard.push('finished'),
+        onError: () => heard.push('error'),
+      },
+    })
+    reply.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'before' })
+    // The call has no name.
+    reply.dispatch({ type: 'TOOL_CALL_START', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
+    reply.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'after' })
+    reply.dispatch(runFinished())
+    expect(heard).toEqual(['before', 'notice', 'after', 'finished'])
   })
 
   it('reads a continuation checkpoint message', () => {

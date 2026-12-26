@@ -165,17 +165,19 @@ function suggestions(target, current, instrument, anchor, style, occupied) {
   const tonic = target.chord?.tonic ?? target.scale?.tonic
   if (!tonic) return []
   const root = tones.get(tonic).pitch
-  const pitches = [...new Set(fretsOf(instrument).map(position => position.pitch))].filter(pitch => !occupied.has(pitch))
-  if (!pitches.length) return []
-  const near = anchor ?? pitches[0]
+  const positions = fretsOf(instrument).filter(p => !occupied.pitches.has(p.pitch) && !occupied.strings.has(p.string))
+  if (!positions.length) return []
+  const near = anchor ?? positions[0].pitch
   const distance = pitch => Math.abs(near - pitch)
-  pitches.sort((a, b) => distance(a) - distance(b) || a - b)
+  const reach = fret => Math.abs(fret - (occupied.hand?.fret ?? 0))
+  positions.sort((a, b) => distance(a.pitch) - distance(b.pitch) || a.pitch - b.pitch ||
+    reach(a.fret) - reach(b.fret) || a.fret - b.fret)
   const ideas = []
   const add = (kind, title, test) => {
-    const pitch = pitches.find(p => !ideas.some(idea => idea.tone.pc === pc(p)) && test(pc(p)))
-    if (pitch === undefined) return
-    const tone = hearingAt(target, pitch)
-    ideas.push({ kind, title, pitch, tone, fresh: !current.classes.has(tone.pc) })
+    const position = positions.find(({ pitch }) => !ideas.some(idea => idea.tone.pc === pc(pitch)) && test(pc(pitch)))
+    if (!position) return
+    const tone = hearingAt(target, position.pitch)
+    ideas.push({ kind, title, ...position, tone, fresh: !current.classes.has(tone.pc) })
   }
   const stable = target.chord?.notes ?? target.scale.notes
   add('land', target.chord ? '가까운 코드톤' : '가까운 음계음', p => stable.some(tone => p === tone.pc))
@@ -205,7 +207,10 @@ export function composition(state, style = 'jazz') {
   if (!genre) throw new Error('장르를 다시 고르세요.')
   const anchor = lead?.pitch ?? last?.pitch ?? entry?.pitch
   const firstStep = { startTick: destination, endTick: destination + state.step }
-  const occupied = new Set(track.notes.filter(note => overlaps(firstStep, note)).map(note => note.pitch))
+  const held = track.notes.filter(note => overlaps(firstStep, note))
+  const strings = new Set()
+  for (const n of held) if (state.fingers?.has(n.id)) strings.add(state.fingers.get(n.id).string)
+  const occupied = { pitches: new Set(held.map(n => n.pitch)), strings, hand: state.fingers?.get((lead ?? last)?.id) }
   const ideas = target && track.channel !== drumChannel ? suggestions(target, current, instrument, anchor, genre, occupied) : []
   return { current, next, target, at, destination, ideas, borrowed }
 }

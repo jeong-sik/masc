@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { accidentalsFor, checkedHarmony, composition, fretsOf, hearingAt } from '../studio-web/harmony.mjs'
 import { comparePassage } from '../studio-web/song-comparison.mjs'
+import { fingersFor } from '../studio-web/score-layout.mjs'
 
 const note = (pitch, tick, duration = 240) => ({ id: pitch + ':' + tick, pitch, tick, duration })
 const part = (name, notes, channel = 0) => ({ id: name, name, notes, channel })
@@ -110,6 +111,24 @@ test('next-bar suggestions skip keys that would overlap the step and do not assu
   const different = selection(part('lead', [note(60, 0), note(64, 480), note(67, 960), note(66, 1920)]))
   assert.equal(composition(different).borrowed, false)
   assert.deepEqual(composition(different).ideas, [])
+})
+
+test('a next note avoids a string still ringing or reserved by another strike during its duration', () => {
+  const held = note(67, 1680, 480), soon = note(60, 2040, 240)
+  const instrument = { ...guitar, tuning: [64, 59] }
+  const state = selection(part('duo', [held]))
+  state.instrument = instrument
+  state.sections = [{ ...nextBar, tonic: 'C', scale: 'major', chord: 'C' }]
+  state.fingers = fingersFor([held], instrument, new Map([[held.id, 1]]))
+  const choices = composition(state).ideas
+  assert.ok(choices.length)
+  for (const idea of choices) {
+    assert.equal(idea.string, 2)
+    assert.equal(idea.pitch, 59 + idea.fret)
+  }
+  state.track.notes = [held, soon]
+  state.fingers = fingersFor(state.track.notes, instrument, new Map([[held.id, 1], [soon.id, 2]]))
+  assert.deepEqual(composition(state).ideas, [])
 })
 
 test('comparison finds a transposed top voice within the chosen song across tick resolutions and a meter change', async () => {

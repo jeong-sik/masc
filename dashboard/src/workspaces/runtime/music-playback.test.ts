@@ -215,6 +215,10 @@ it('auditions the next note with its lead-in before committing it at the next ba
   const hear = () => host.querySelector<HTMLButtonElement>('[data-idea=land]')
   await vi.waitFor(() => expect(hear()).toBeTruthy())
   const pitch = Number(hear()!.dataset.pitch)
+  host.querySelector<HTMLButtonElement>('[data-compose=ahead]')!.click()
+  const selected = host.querySelector<HTMLButtonElement>('.ms-picked-pitch[data-pitch="' + pitch + '"]')!
+  const finger = Number(selected.dataset.string)
+  expect(pitch).toBe([64, 59, 55, 50, 45, 40][finger - 1]! + Number(selected.dataset.fret))
   host.querySelector<HTMLInputElement>('[data-compose=leadIn]')!.checked = true
   hear()!.click()
   await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => n.pitch)).toEqual([64, pitch]))
@@ -225,6 +229,9 @@ it('auditions the next note with its lead-in before committing it at the next ba
     op: 'save', parts: [expect.objectContaining({ notes: [
       expect.objectContaining({ tick: 1440, pitch: 64 }), expect.objectContaining({ tick: 1920, pitch }),
     ] })],
+    sheet: expect.objectContaining({ staves: [expect.objectContaining({
+      id: 'lead', positions: [expect.objectContaining({ string: finger })],
+    })] }),
   })))
 })
 

@@ -1,6 +1,8 @@
 import { checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
+import { fingersFor } from './score-layout.mjs'
+import { staffFor } from '../studio-sheet.mjs'
 
 const chordBasis = { given: '지정', held: '동시에 울리는 음', collection: '구간의 음 모음' }
 const kindLabel = { chord: '코드톤', scale: '음계음', tension: '어보이드 후보', other: '다른 음' }
@@ -72,23 +74,23 @@ function neck(board, play) {
       }
       const dot = caption('')
       button.append(dot)
-      return { pitch, button, dot, location: string + '번 줄 ' + fret + '프렛 ' + pitchName(pitch) }
+      return { pitch, string, button, dot, location: string + '번 줄 ' + fret + '프렛 ' + pitchName(pitch) }
     })
     board.replaceChildren(...labels, ...cells.map(cell => cell.button))
   }
-  return (instrument, harmony, picked) => {
+  return (instrument, harmony, picked, suggested) => {
     const key = JSON.stringify([instrument.tuning, instrument.capo, instrument.frets])
     if (key !== shape) {
       build(instrument)
       shape = key
     }
-    for (const { pitch, button, dot, location } of cells) {
+    for (const { pitch, string, button, dot, location } of cells) {
       const tone = hearingAt(harmony, pitch)
       const label = location + ' · ' + tone.name + ' · ' + kindLabel[tone.kind] + (tone.resolves ? ' → ' + tone.resolves : '')
       button.title = label
       button.setAttribute('aria-label', label)
       button.dataset.tone = tone.kind
-      button.classList.toggle('ms-picked-pitch', picked.has(pitch))
+      button.classList.toggle('ms-picked-pitch', suggested ? suggested.get(pitch) === string : picked.has(pitch))
       dot.textContent = tone.name
     }
   }
@@ -153,6 +155,7 @@ export function compositionPanel(host, actions) {
   ui.genre.append(...Array.from(styles, ([value, { name }]) => new Option(name, value)))
   ui.ask.hidden = !actions.ask
   let state, analysis, formKey, pending, writing = false, ahead = false
+  let fretting
 
   function setWriting(enabled) {
     writing = enabled
@@ -199,12 +202,13 @@ export function compositionPanel(host, actions) {
         else play(idea.pitch, destination, false)
       }
       insert.textContent = '＋'
-      insert.title = name + '을 다음 마디 첫 박에 입력'
+      const finger = fretting ? idea.string + '번 줄 ' + idea.fret + '프렛' : ''
+      insert.title = name + '을 다음 마디 첫 박에 입력' + (finger && ' · ' + finger)
       insert.setAttribute('aria-label', insert.title)
       insert.disabled = busy || !writable
       insert.dataset.insertIdea = idea.kind
-      insert.onclick = () => play(idea.pitch, destination, true)
-      row.append(hear, caption(idea.title), insert)
+      insert.onclick = () => play(idea.pitch, destination, true, fretting ? idea.string : undefined)
+      row.append(hear, caption(idea.title + (finger && ' · ' + finger)), insert)
       return row
     }))
     const color = ideas.find(idea => idea.kind === 'style')
@@ -238,9 +242,14 @@ export function compositionPanel(host, actions) {
 
   function draw() {
     if (!state || !panel.open) return
-    analysis = composition(state, ui.genre.value)
-    const { current, target, borrowed } = analysis
     const { track, instrument, picked, entry, busy, writable } = state
+    const staff = staffFor(state.song.sheet, track)
+    if (!staff && !['bass8', 'treble8'].includes(instrument.clef)) fretting = undefined
+    else if (fretting?.track !== track || fretting.staff !== staff) {
+      fretting = { track, staff, fingers: fingersFor(track.notes, instrument, state.strings) }
+    }
+    analysis = composition({ ...state, fingers: fretting?.fingers }, ui.genre.value)
+    const { current, target, borrowed } = analysis
     drawForm()
     if (!target) ahead = false
     const displayed = ahead ? target : current
@@ -259,7 +268,8 @@ export function compositionPanel(host, actions) {
       new Set(track.notes.filter(note => picked.has(note.id)).map(note => note.pitch))
     if (!ahead && !pitches.size && entry) pitches.add(entry.pitch)
     ui.mark.textContent = !pitches.size ? '' : ahead ? '◎ 추천 음높이' : '◎ 선택 음높이'
-    drawNeck(instrument, displayed, pitches)
+    const suggested = ahead && fretting ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
+    drawNeck(instrument, displayed, pitches, suggested)
     drawIdeas()
     compare(state)
   }
@@ -313,6 +323,7 @@ export function compositionPanel(host, actions) {
     panel.hidden = !state
     if (!state || !previous || state.song.id !== previous.song.id || state.track.id !== previous.track.id) {
       if (previous) actions.stopSample()
+      fretting = undefined
       setWriting(false)
       ahead = false
       pending = undefined

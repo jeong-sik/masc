@@ -1164,14 +1164,20 @@ let make_tool_bundle_for_capability_surface
   ; gate_replay_inputs
   ; gate_outside_text =
       (fun review ->
-        let called = Keeper_outside_text.tool_name review in
+        (* Every other effect is the host's own word for what the call does. Beside it a
+           description only gives the judge new doubts. *)
         let tool_description =
-          List.find_map
-            (fun (tool : Agent_core.Tool.t) ->
-               if String.equal tool.schema.name called
-               then Some tool.schema.description
-               else None)
-            tools
+          match Keeper_outside_text.effect_kind review with
+          | Outside_text_laws.Writes_outside ->
+            let called = Keeper_outside_text.tool_name review in
+            List.find_map
+              (fun (tool : Agent_core.Tool.t) ->
+                 if String.equal tool.schema.name called
+                 then Some tool.schema.description
+                 else None)
+              tools
+          | Within | Answers_here | Posts_elsewhere | Hands_off | Persists | Sends_to_network
+          | Runs_code -> None
         in
         Keeper_outside_text.gate review ~cycle_grants:held_grants
           ~causal_context:(Option.map (for_judge ?tool_description) gate_context)

@@ -7,9 +7,9 @@
   call is. Both shipped prompts explain `returned`. The shipped `judge.effect` also explains
   `request_context.tool_description`.
 - More of a turn now goes to the models of the `hitl_auto_judge` lane: the instructions of the
-  Keeper and of its group, what the tools gave back in the turn, and, once the Keeper has read
-  someone else's text, what the called tool says of itself. What the tools gave back also goes to
-  the model of a patch's judge. These models can belong to another provider than the Keeper's.
+  Keeper and of its group, what the tools gave back in the turn, and, for a call that the host
+  files as `writes_outside`, what the called tool says of itself. What the tools gave back also goes
+  to the model of a patch's judge. These models can belong to another provider than the Keeper's.
   Stored secrets, texts that look like tokens and JSON fields that are named like a secret are
   masked. A password in other text is not: `DB_PASSWORD=x`, a sentence, or JSON that the tool cut
   before, such as a page of a long file or the preview of a long command output.
@@ -31,9 +31,9 @@
   saw only which tools ran. So they could not check whether the shift is still the Keeper's or an
   offer is still open, and could not see that a text the Keeper had just read asked for the call. A
   question holds at most 64 KiB of it: the newest results, each with its first 12 KiB and its last
-  4 KiB, and how many bytes are left out. Once the Keeper has read someone else's text, the model
-  that decides on an approval reads the called tool's description too, because the host files a
-  tool of unknown effect as one that changes something outside.
+  4 KiB, and how many bytes are left out. For a call that the host files as `writes_outside`, the
+  model that decides on an approval reads the called tool's description too, because the host files
+  a tool whose effect it does not know under that name.
 - The calls of attached services, of the Skill reader and of the tool listing are in the list of
   finished calls that these judges read. They were missing.
 - The question whether an attached reader may open a picture or a file lists the calls that ended

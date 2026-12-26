@@ -353,6 +353,7 @@ let rec check ?before_review ?(approval_requested = false) turn
 
 let answerer review = review.answerer
 let tool_name review = review.tool_name
+let effect_kind review = review.target.kind
 let shown review = review.shown
 
 let because review =

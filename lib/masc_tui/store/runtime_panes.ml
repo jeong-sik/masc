@@ -6,15 +6,6 @@ let two rect = function [ a; b ] -> (a, b) | _ -> (rect, Rect.empty)
 
 let addons ~bp = Pane_split.tab ~bp ~beside:0.52 ~over:0.50
 
-let addon_instances (inner : Rect.t) rt =
-  let detail_rows =
-    if Option.is_none (Runtime_addons_store.selected_addon_instance rt) then 0
-    else if inner.h >= 12 then 5
-    else if inner.h >= 10 then 4
-    else 0
-  in
-  Rect.split_v inner ~top_h:(inner.h - detail_rows)
-
 type browser = {
   clients : Rect.t;
   issues : Rect.t;

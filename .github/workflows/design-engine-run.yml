@@ -22,10 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: rows }
-          - { os: macos-26, what: rows }
-          - { os: ubuntu-24.04, what: heldopen }
-          - { os: macos-26, what: specimen }
+          - { os: ubuntu-24.04, what: tests }
+          - { os: macos-26, what: tests }
+          - { os: ubuntu-24.04, what: hang }
+          - { os: macos-26, what: hang }
+          - { os: ubuntu-24.04, what: pairs }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

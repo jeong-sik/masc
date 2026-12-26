@@ -317,8 +317,13 @@ let open_addon_attach_modal source (m : Model.t) =
     match source with
     | `Manual -> None, None, None
     | `Path (path, run) -> Some path, Some run, None
-    | `Package (p : Wire_lane_addon_packages.addon_package_preview) ->
-        Some p.manifest_path, None, Some p
+    | `Package ((p : Wire_lane_addon_packages.addon_package_preview),
+                (carried : Wire_lane_addon_packages.carried_package option)) ->
+        let run = match carried with
+          | Some { registration = Some {run_id; _}; _ } -> Some run_id
+          | None | Some {registration = None; _} -> None
+        in
+        Some p.manifest_path, run, Some p
   in
   let fields =
     List.map

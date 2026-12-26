@@ -560,7 +560,7 @@ let inline_modal_for kind =
           {
             Model.key = "addon_binding_json";
             label = Say.make ~ko:"바인딩 JSON 객체" ~en:"Binding JSON object";
-            value = "{}";
+            value = {|{"sources":[]}|};
             required = true;
             secret = false;
           };
@@ -1041,7 +1041,12 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"패키지 매니페스트 경로 (카탈로그 모드에서 [n] 누르면 자동 입력)"
            ~en:"Manifest path (auto-seeded when pressing [n] in Catalog mode)")
-  | "addon_binding_json" | "addon_action_payload" ->
+  | "addon_binding_json" ->
+      Some
+        (Say.make
+           ~ko:"입력이 없어도 sources 배열을 남겨 두세요."
+           ~en:"Keep the sources array even when the package has no inputs.")
+  | "addon_action_payload" ->
       Some
         (Say.make
            ~ko:"유효한 JSON 객체 입력 (예: {})"

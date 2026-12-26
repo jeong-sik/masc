@@ -68,7 +68,7 @@ let in_runtime ~now (m : Model.t) =
       | Installations -> open_addon_attach_modal `Manual m
       | Catalog -> (
           match Runtime_addons_store.catalog_action_preview m.runtime with
-          | Ok (preview, _) -> open_addon_attach_modal (`Package preview) m
+          | Ok selection -> open_addon_attach_modal (`Package selection) m
           | Error reason -> info ~now reason m)
       | Logs _ | History | Browser -> m, [])
   | Runtime_tools_usage -> (

@@ -333,6 +333,13 @@ let preview listed package_data =
 let modal (m : Model.t) =
   match m.inline_modal with Some form -> form | None -> Alcotest.fail "expected an open form"
 
+let submitted_attach commands =
+  match List.find_map (function
+    | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } -> Some (Cmd.post_request_body req)
+    | _ -> None) (Cmd.flatten commands) with
+  | Some body -> body
+  | None -> Alcotest.fail "missing attachment"
+
 let test_reviewed_attach () =
   let listed = catalog None in
   let changed = preview listed {package with revision = "2"} in
@@ -345,13 +352,11 @@ let test_reviewed_attach () =
   let opened, _ = press (preview listed package) "n" in
   let refreshed = preview opened {package with execution_revision = String.make 64 'b'} in
   let submitted, cmds = Update_nav_submit.submit_inline_modal ~now refreshed in
-  let read_revision =
-    List.find_map (function
-      | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } ->
-          Some Yojson.Safe.Util.(Cmd.post_request_body req |> member "expected_execution_revision" |> to_string)
-      | _ -> None) (Cmd.flatten cmds)
-  in
-  Alcotest.(check (option string)) "retain the reviewed execution revision" (Some package.execution_revision) read_revision;
+  let body = submitted_attach cmds in
+  Alcotest.(check string) "retain the reviewed execution revision" package.execution_revision
+    Yojson.Safe.Util.(body |> member "expected_execution_revision" |> to_string);
+  Alcotest.(check bool) "the server requires a sources array even for a package with no inputs" true
+    (Yojson.Safe.Util.member "binding" body = `Assoc ["sources", `List []]);
   let attached, commands = reply submitted (Reply_action_ack {
       ack_scope = Ack_close_modal_and_refresh; for_modal = Some Nav.Addon_attach_form;
       label = Say.make ~ko:"연결" ~en:"Attached"; result = Ok () }) in
@@ -417,10 +422,19 @@ let test_image_verdict () =
 let test_registration_address () =
   let suggestion args = "registration", `Assoc ["run_id", `String "concert"; "arguments", `List args] in
   let args = ["--project-root"; "/home/operator/\"my songs\"/projects"] in
-  let source declarations arguments =
+  let open_package declarations arguments =
     let extra = [suggestion (List.map (fun s -> `String s) arguments)] in
-    let listed = catalog ~declarations ~extra (Some package.id) in
-    let draft, _ = press (preview listed package) "e" in
+    preview (catalog ~declarations ~extra (Some package.id)) package
+  in
+  let once, _ = press (open_package [] args) "n" in
+  let _, commands = Update_nav_submit.submit_inline_modal ~now once in
+  let body = submitted_attach commands in
+  Alcotest.(check string) "manual attachment and registration suggest the same group" "concert"
+    Yojson.Safe.Util.(body |> member "run_id" |> to_string);
+  Alcotest.(check bool) "manual attachment has no registration arguments" true
+    (not (List.mem_assoc "arguments" (Yojson.Safe.Util.to_assoc body)));
+  let source declarations arguments =
+    let draft, _ = press (open_package declarations arguments) "e" in
     let _, commands = Update_nav_submit.submit_inline_modal ~now draft in
     let text = List.find_map (function
       | Cmd.Http_post {req = Post_lane_addon_declaration_save {mode = `Create; source_text; _}; _} ->

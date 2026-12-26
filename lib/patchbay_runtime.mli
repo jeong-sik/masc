@@ -14,23 +14,27 @@ val on_keeper_idle :
 (** Emits [Group_all_idle] on [group:<id>.out.all_idle] when [keeper_name]'s
     group has nothing in progress: a member is [Member_idle] and none is
     [Member_busy] ({!keeper_status}). A member about to open a turn for a
-    row in its queue is busy, so the event waits for the turn that takes the
-    row.
-
-    A Keeper whose declaration could not be read may be in any group. While
-    one is in a turn no group's event is emitted. The end of any Keeper's turn
-    asks again for an event held back so, until one finds the group at rest and
-    emits it. Held events live in memory: a restart forgets them. A row that
-    waits in the unread Keeper's queue does not count: no turn opens for it
+    row in its queue is busy. A Keeper whose declaration could not be read may
+    be in any group, so while one is in a turn no group's event is emitted. A
+    row that waits in that Keeper's queue does not count: no turn opens for it
     before the declaration reads.
 
-    The end of a turn of a Keeper whose own declaration does not read, or
-    that the engine does not start now, asks for the held events alone: its
-    group is not known. If it was the last to work in its group and nothing was
-    held, the group's event is not emitted before the next end of a known
-    member's turn. While the authorization records cannot be read nothing is
-    emitted, and what is held stays held.
-    Non-fatal on error (logs a warning).
+    An event that was asked for and not emitted is held back. The end of any
+    Keeper's turn asks for it again, and so does a cycle that opened no turn
+    ({!on_keeper_cycle_without_turn}), until one finds the group at rest and
+    emits it. The work it waits for can go without a turn: an operator takes a
+    row out of the queue, or a turn is stopped. While every member is stopped
+    it waits for one that is back and has nothing to do. Held events live in
+    memory: a restart forgets them, and so does the removal of their group.
+
+    Some ends of a turn cannot ask for their group: the authorization records
+    or the group's files do not read, or the Keeper's own declaration does not
+    read, or the engine does not start this Keeper now. They ask for the held
+    events at most. If such a turn was the last work of its group and nothing
+    was held, the event is not emitted before the next end of a known member's
+    turn.
+    Non-fatal on error: it logs a warning, and an event whose emission raised
+    is not emitted again.
 
     The queue must already show what [keeper_name]'s last turn left of the
     rows it carried: {!on_keeper_rows_settled} and {!on_keeper_turn_finished}
@@ -159,3 +163,11 @@ val on_keeper_rows_settled : config:Workspace.config -> keeper_name:string -> un
     The fiber is not ordered against the one that routes the same turn's
     [Turn_closed]. A row that routing hands a member after the group was
     seen idle arrives as a row from any later event does. *)
+
+val on_keeper_cycle_without_turn :
+  config:Workspace.config -> keeper_name:string -> unit
+(** Called by the heartbeat after a cycle that ended without opening a turn.
+    Such a cycle can take the last row out of the Keeper's queue, so it asks
+    for the events that {!on_keeper_idle} held back, and for no other. Forks a
+    fiber as {!on_keeper_turn_finished} does. Does nothing when no event of the
+    workspace is held back. *)

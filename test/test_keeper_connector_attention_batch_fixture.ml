@@ -71,6 +71,23 @@ let discord_surface ~channel_id =
     }
 ;;
 
+(* What a gateway does with a message: record it, then queue the row that names
+   it. *)
+let record_and_name ~base_path ~channel (item : A.item) : Q.stimulus =
+  (match A.record ~base_path item with
+   | `Recorded -> ()
+   | `Duplicate _ -> failf "unexpected duplicate external attention: %s" item.event_id
+   | `Error detail -> failf "external attention record failed: %s" detail);
+  match channel with
+  | Error detail -> failf "channel fixture failed: %s" detail
+  | Ok channel ->
+    { Q.post_id = item.event_id
+    ; urgency = Q.Low
+    ; arrived_at = item.received_at
+    ; payload = Q.Connector_attention { event_id = item.event_id; channel }
+    }
+;;
+
 (* Mirrors [server_discord_in_process_gateway.handle_ambient]: every ambient
    message is recorded as its own [Keeper_external_attention] item and
    enqueued as its own [Connector_attention] stimulus whose channel carries
@@ -113,29 +130,79 @@ let connector_attention_stimulus
     ; attachments = None
     }
   in
-  (match A.record ~base_path item with
-   | `Recorded -> ()
-   | `Duplicate _ -> failf "unexpected duplicate external attention: %s" event_id
-   | `Error detail -> failf "external attention record failed: %s" detail);
-  let channel =
-    match
-      Keeper_continuation_channel.discord
-        ~guild_id:(Some "guild-batch")
-        ~channel_id
-        ~parent_channel_id:None
-        ~thread_id:None
-        ~reply_to_message_id:message_id
-        ~user_id:"user-batch"
-        ()
-    with
-    | Ok channel -> channel
-    | Error detail -> failf "channel fixture failed: %s" detail
+  record_and_name ~base_path item
+    ~channel:
+      (Keeper_continuation_channel.discord
+         ~guild_id:(Some "guild-batch")
+         ~channel_id
+         ~parent_channel_id:None
+         ~thread_id:None
+         ~reply_to_message_id:message_id
+         ~user_id:"user-batch"
+         ())
+;;
+
+(* A colleague's Slack post that calls the owner. A cable from the Keeper's
+   [out.owner_mention] brings it. *)
+let owner_call_stimulus ~base_path ~keeper_name ~arrived_at =
+  let event_id = "owner-call" in
+  let channel_id = "C111" in
+  let team_id = Some "T123" in
+  let surface = A.Slack { team_id; channel_id; channel_name = None; thread_ts = None } in
+  let item : A.item =
+    { A.event_id
+    ; dedupe_key = event_id
+    ; keeper_name
+    ; conversation = { conversation_id = "slack:" ^ channel_id; surface }
+    ; external_message =
+        Some { surface; message_id = "1700000000.000100"; reply_to_message_id = None }
+    ; source_label = "slack"
+    ; actor =
+        { actor_id = Some "UCOLLEAGUE"
+        ; display_name = Some "Colleague"
+        ; authority = Keeper_chat_store.External
+        ; account = None
+        }
+    ; urgency = A.Ambient
+    ; content_preview = "when does it ship?"
+    ; content_ref = None
+    ; received_at = arrived_at
+    ; metadata = [ "route", Slack_message_admission.(route_name Owner_mention_route) ]
+    ; attachments = None
+    }
   in
-  { Q.post_id = event_id
-  ; urgency = Q.Low
-  ; arrived_at
-  ; payload = Q.Connector_attention { event_id; channel }
-  }
+  record_and_name ~base_path item
+    ~channel:
+      (Keeper_continuation_channel.slack ~sender_team_id:team_id ~team_id ~channel_id
+         ~thread_ts:None ~user_id:"UCOLLEAGUE")
+;;
+
+(* The patch whose cable brings those posts. [`Unread] writes a file nobody can
+   parse, which could hold any cable. *)
+let write_owner_call_patch ~base_path ~keeper_name cable =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"calls" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let wired ~enabled =
+    Printf.sprintf
+      {|[patch]
+name = "Calls"
+operator_authority = true
+enabled = %b
+[[cables]]
+id = "owner-called"
+from = "keeper:%s.out.owner_mention"
+to = "keeper:%s.in.inbox"
+wake = "now"
+when = "channel:any"
+|}
+      enabled keeper_name keeper_name
+  in
+  Fs_compat.save_file path
+    (match cable with
+     | `On -> wired ~enabled:true
+     | `Off -> wired ~enabled:false
+     | `Unread -> "[[cables]\n")
 ;;
 
 (* A Board_signal distractor that is never expected to be read: it exists

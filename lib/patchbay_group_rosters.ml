@@ -11,37 +11,46 @@ module StringMap = Map.Make (String)
    that is due (a wake is latched) or under way and still before its turn
    ([cycle_due]) opens a turn for any row but a carried one
    ([Keeper_keepalive_signal.carried]); a cycle whose request waits behind
-   the Keeper's chat turn is under way for as long as it waits. A row queued
-   without a wake waits for the periodic boundary, so the Keeper it waits
+   the Keeper's chat turn is under way for as long as it waits. A low row that
+   is not followed up waits for the periodic boundary, so the Keeper it waits
    for is free: a [carry] cable's row is one, a reaction on the Board
-   another. A due cycle with no such row to serve opens no turn either; the
-   row its wake was sent for went into the turn that was running. A row the
+   another. A channel message is low too, but it is followed up. A due cycle
+   with no row to serve opens no turn either; the row its wake was sent for
+   went into the turn that was running. A row the
    heartbeat cannot use ([Keeper_arrived_stimuli.usable_wake_input]: a time
    that is not finite, a malformed Task verdict) stays queued for inspection
    and opens no turn, so it does not count. Neither does a row that opens no
    turn on the Runtime of the person who owns the Keeper
-   ([Keeper_person_wake]).
+   ([Keeper_person_wake]), or a channel message that no turn can take
+   ([Keeper_channel_row]).
 
    A queue that cannot be read is taken to hold a row that opens a turn: the
    Keeper is then not handed work ahead of a member whose queue is known to
-   hold none. *)
+   hold none. The same goes for the messages of channel rows when the read
+   fails ([Keeper_channel_row.Not_read]). *)
 let turn_about_to_open ~base_path ~cycle_due ~meta keeper_name =
   let enabled = Keeper_fork_workspace.may_open_alone meta in
   let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error (_ : string) -> true
-  | Ok queue ->
-      List.exists
-        (fun (stimulus : Keeper_event_queue.stimulus) ->
-          (Keeper_arrived_stimuli.follows_up_at_once stimulus
-           || Keeper_arrived_stimuli.wakes_at_tick stimulus
-           || (cycle_due
-               && Keeper_arrived_stimuli.usable_wake_input stimulus
-               && not (Keeper_keepalive_signal.carried stimulus)))
-          && opens_a_turn stimulus
-          && Keeper_fork_workspace.may_wake ~base_path ~keeper:keeper_name ~trace ~enabled stimulus)
-        (Keeper_event_queue.to_list queue)
+  | Ok queue -> (
+      let asks_for_a_turn (stimulus : Keeper_event_queue.stimulus) =
+        (Keeper_arrived_stimuli.follows_up_at_once stimulus
+         || Keeper_arrived_stimuli.wakes_at_tick stimulus
+         || (cycle_due
+             && Keeper_arrived_stimuli.usable_wake_input stimulus
+             && not (Keeper_keepalive_signal.carried stimulus)))
+        && opens_a_turn stimulus
+        && Keeper_fork_workspace.may_wake ~base_path ~keeper:keeper_name ~trace ~enabled stimulus
+      in
+      match
+        List.to_seq (Keeper_event_queue.to_list queue)
+        |> Seq.filter asks_for_a_turn
+        |> Keeper_channel_row.opening ~base_path ~keeper_name
+      with
+      | Keeper_channel_row.Opens | Keeper_channel_row.Not_read _ -> true
+      | Keeper_channel_row.Opens_nothing -> false)
 
 (* Whether a wake reaches [keeper_name] now and whether it is free. The
    conditions that stop a wake are the ones [Keeper_registry.wakeup_running]

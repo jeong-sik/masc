@@ -415,6 +415,157 @@ let test_failed_connector_batch_skips_shared_store_without_starving_other_work (
        |> Result.map Q.length |> Result.value ~default:(-1)))
 ;;
 
+(* Two conversations write while the Keeper works, and their two wakes are one.
+   A turn answers one conversation. The turn that ends opens the next one for the
+   message it left, however ordinary that message is. *)
+let test_a_message_of_another_conversation_opens_the_next_turn () =
+  let module Loop = Keeper_heartbeat_loop in
+  with_ctx "connector-two-conversations" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let write channel_id arrived_at =
+      let message =
+        connector_attention_stimulus ~base_path ~keeper_name ~channel_id ~message_id:"1"
+          ~arrived_at ~content:("written in " ^ channel_id)
+      in
+      enqueue_exn ~base_path keeper_name message;
+      message.post_id
+    in
+    let first = write "first-channel" 1. in
+    let second = write "second-channel" 2. in
+    let turn ~answers ~another =
+      let taken =
+        (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta)
+          .source_batch
+      in
+      check (list string) "one conversation is answered" answers
+        (List.map (fun (source : Q.stimulus) -> source.post_id)
+           (Keeper_heartbeat_source_batch.stimuli taken));
+      let settled =
+        Loop.settle_turn_batch
+          ~complete:(fun selection ->
+            Keeper_registry_event_queue.terminalize_pending_turn_completed_result ~base_path
+              keeper_name ~applied_at:1000. ~selection
+            |> Loop.turn_terminal_settlement ~label:"fixture"
+            |> Option.some)
+          (Keeper_heartbeat_source_batch.selections taken)
+      in
+      check bool "the next turn opens at once" another
+        (Loop.For_testing.next_cycle_starts_now ~after_failure:None ~rollover:Loop.No_rollover
+           ~stimuli_acked:(Loop.batch_settled settled)
+           ~pending_stimulus:(fun () ->
+             Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false))
+    in
+    turn ~answers:[ first ] ~another:true;
+    turn ~answers:[ second ] ~another:false)
+;;
+
+(* A row whose message the log does not hold stays queued for an operator. No
+   turn can take it, so the end of a turn opens none for it. *)
+let test_a_message_its_log_does_not_hold_opens_no_turn () =
+  with_ctx "connector-message-gone" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
+    let pending () =
+      Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name
+        ~waiting_for_slack:false
+    in
+    let kept =
+      connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"a-channel"
+        ~message_id:"1" ~arrived_at:1. ~content:"kept"
+    in
+    enqueue_exn ~base_path keeper_name
+      { kept with
+        post_id = "gone"
+      ; payload =
+          Q.Connector_attention
+            { event_id = "gone"
+            ; channel = Option.get (Q.connector_attention_channel kept.payload)
+            }
+      };
+    check bool "a message that is gone" false (pending ());
+    enqueue_exn ~base_path keeper_name kept;
+    check bool "a message that is there" true (pending ()))
+;;
+
+(* What waiting channel messages ask for, read at the end of a turn and by the
+   Keeper's group. A post that called the owner asks for a turn while a cable
+   brings it. A log that holds a damaged row answers nothing until somebody
+   repairs it. A read that failed may work the next time. *)
+let test_a_waiting_message_asks_for_a_turn_that_can_take_it () =
+  with_ctx "connector-asks" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
+    let asks what answer =
+      check (pair bool bool) what (answer, answer)
+        ( Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name
+            ~waiting_for_slack:false
+        , match Patchbay_group_rosters.keeper_status ~base_path keeper_name with
+          | Patchbay_engine.Member_busy -> true
+          | Patchbay_engine.Member_idle -> false
+          | Patchbay_engine.Member_stopped -> fail "the Keeper of this case runs" )
+    in
+    let cable = write_owner_call_patch ~base_path ~keeper_name in
+    enqueue_exn ~base_path keeper_name
+      (owner_call_stimulus ~base_path ~keeper_name ~arrived_at:1.);
+    cable `On;
+    asks "a cable brings the post" true;
+    cable `Off;
+    asks "its cable is off" false;
+    cable `Unread;
+    asks "its cable cannot be read" false;
+    enqueue_exn ~base_path keeper_name
+      (connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"a-channel"
+         ~message_id:"1" ~arrived_at:2. ~content:"needs no cable");
+    asks "a message that needs no cable waits behind it" true;
+    (* One that was made more urgent, so the Keeper's tick looks at it too. *)
+    enqueue_exn ~base_path keeper_name
+      { (connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"a-channel"
+           ~message_id:"2" ~arrived_at:3. ~content:"at the next tick") with
+        urgency = Q.Normal
+      };
+    let path = A.attention_path ~base_path ~keeper_name in
+    let whole = Fs_compat.load_file path in
+    Fs_compat.save_file path (whole ^ "{");
+    asks "the log holds a damaged row" false;
+    Fs_compat.save_file path whole;
+    let kept = path ^ ".kept" in
+    Sys.rename path kept;
+    (* A link to itself: the file is there and cannot be opened. *)
+    Unix.symlink path path;
+    Fun.protect
+      ~finally:(fun () ->
+        Unix.unlink path;
+        Sys.rename kept path)
+      (fun () ->
+        asks "the log cannot be opened now" true;
+        check bool "the next tick reads it again" true
+          (Keeper_heartbeat_loop.For_testing.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+             ~waiting_for_slack:false)))
+;;
+
+(* A post whose cable is off is retired, and one whose cable cannot be read
+   waits. Neither chooses the conversation of the turn, so the message of
+   another conversation behind it is taken. *)
+let test_a_post_no_cable_brings_chooses_no_conversation cable ~left () =
+  with_ctx "connector-no-cable" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    write_owner_call_patch ~base_path ~keeper_name cable;
+    let call = owner_call_stimulus ~base_path ~keeper_name ~arrived_at:1. in
+    let behind =
+      connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"another"
+        ~message_id:"1" ~arrived_at:2. ~content:"read me"
+    in
+    List.iter (enqueue_exn ~base_path keeper_name) [ call; behind ];
+    let ids = List.map (fun (source : Q.stimulus) -> source.post_id) in
+    let taken =
+      (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta)
+        .source_batch
+    in
+    check (list string) "the turn takes the message behind it" [ behind.post_id ]
+      (ids (Keeper_heartbeat_source_batch.stimuli taken));
+    check (list string) "what is left in the queue"
+      (match left with
+       | `The_message -> [ behind.post_id ]
+       | `Both -> [ call.post_id; behind.post_id ])
+      (match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+       | Ok queue -> ids (Q.to_list queue)
+       | Error detail -> fail detail))
+;;
+
 let suites =
   [ ( "rows that cannot be read"
     , [ test_case "missing connector file survives other completion and restoration" `Quick
@@ -427,6 +578,16 @@ let suites =
             (test_missing_prefix_does_not_starve_readable_connector ~cross_conversation:true)
       ; test_case "shared connector read failure skips backlog and admits independent work" `Quick
             test_failed_connector_batch_skips_shared_store_without_starving_other_work
+      ; test_case "a message of another conversation opens the next turn" `Quick
+            test_a_message_of_another_conversation_opens_the_next_turn
+      ; test_case "a message its log does not hold opens no turn" `Quick
+            test_a_message_its_log_does_not_hold_opens_no_turn
+      ; test_case "a waiting message asks for a turn that can take it" `Quick
+            test_a_waiting_message_asks_for_a_turn_that_can_take_it
+      ; test_case "a post whose cable is off chooses no conversation" `Quick
+            (test_a_post_no_cable_brings_chooses_no_conversation `Off ~left:`The_message)
+      ; test_case "a post whose cable cannot be read chooses no conversation" `Quick
+            (test_a_post_no_cable_brings_chooses_no_conversation `Unread ~left:`Both)
       ; test_case "torn connector store survives other completed work and restoration" `Quick
             (test_unread_connector_sources_survive_other_completed_work ~failure:`Torn_tail)
       ; test_case "unreadable connector store survives other completed work and restoration" `Quick

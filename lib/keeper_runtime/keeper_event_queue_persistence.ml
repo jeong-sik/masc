@@ -2227,15 +2227,6 @@ let delivery_view_result ~base_path ~keeper_name ~order =
     Ok { state; deliverable = List.rev ready; held = List.rev blocked })
 ;;
 
-(* The supplied predicate can do its own reads. It runs after the lock
-   has been released, in the same order the heartbeat uses for intake. *)
-let peek_when_result ~base_path ~keeper_name ~now:_ ~ready =
-  let open Result.Syntax in
-  let+ view = delivery_view_result ~base_path ~keeper_name ~order:`Intake in
-  List.find_map (fun (s : State.pending_selection) ->
-    if ready s.source then Some s.source else None) view.deliverable
-;;
-
 let pending_selections_result ~base_path ~keeper_name =
   match load_state_result ~base_path ~keeper_name with
   | Error _ as error -> error

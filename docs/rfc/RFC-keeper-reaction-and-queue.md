@@ -239,7 +239,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 이 함수를 세 곳이 같이 부른다. 세 곳을 손으로 따로 맞추지 않는다.
   - `keeper_cycle_decision` 의 `Board_event_pending`. 지금 `has_pending_board_activity` 는 반응·투표를 포함해 모든 pending 이벤트를 센다.
   - `event_queue_trigger_of_stimulus`. `Task_outcome` 은 trigger 와 observation 주입 두 길로 들어온다.
-  - `pending_stimulus_remains`. `peek_when_result` 가 이미 `~ready` 를 받으니, 이 함수를 넘기면 된다.
+  - `pending_stimulus_remains`. 행을 거르는 함수를 이미 받으니, 이 함수를 넘기면 된다.
 - `Carry` 행은 주기 경계가 된 사이클에서만 턴을 연다. 그 밖의 사이클에서 `Carry` 행만으로 턴을 열지 않는다(§5.5-3, `TurnHasCause`).
 - 주기 경계가 된 사이클은 `Carry` 가 기다리면 gate 와 상관없이 턴을 연다(§5.5-5).
   - 지금은 큐 행이 있으면 판정이 그 행을 반응형 트리거로 세어 턴을 연다. 그래서 지금은 문제가 없다.

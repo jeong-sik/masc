@@ -159,6 +159,19 @@ let piece_end most low high =
     ((+) low
       ((fun a b -> if a <= b then 0 else a - b) most (Stdlib.Int.succ 0)))
 
+(** val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list **)
+
+let link_order video typed selected =
+  match typed with
+  | Some given ->
+    (match selected with
+     | Some picked ->
+       if video then picked :: (given :: []) else given :: (picked :: [])
+     | None -> given :: [])
+  | None -> (match selected with
+             | Some picked -> picked :: []
+             | None -> [])
+
 type ('song, 'link, 'word) wish =
 | Our_song of 'song
 | Linked of 'link

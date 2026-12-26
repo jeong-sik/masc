@@ -91,8 +91,8 @@ let holds_a_key text =
     || (index < String.length text && from (index + 1) (if key_character text.[index] then run + 1 else 0)) in
   from 0 0
 
-let one_line value =
-  let breaks = function '\r' | '\n' | ' ' -> true | _ -> false in
+let one_line ?(tabs = false) value =
+  let breaks = function '\r' | '\n' | ' ' -> true | '\t' -> tabs | _ -> false in
   let kept = Buffer.create (String.length value) in
   let blank = ref false in
   String.iter (fun c ->

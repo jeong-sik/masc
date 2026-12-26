@@ -582,6 +582,26 @@ Qed.
 
 (* -- What a listener asks for. -- *)
 
+(** The page can carry a video in addition to the typed request. A
+    directly named recording on another service takes priority. For two
+    videos the explicit selection wins. *)
+Definition link_order {link : Type} (video : bool)
+  (typed selected : option link) : list link :=
+  match typed with
+  | Some given =>
+      match selected with
+      | Some picked => if video then [picked; given] else [given; picked]
+      | None => [given]
+      end
+  | None => match selected with Some picked => [picked] | None => [] end
+  end.
+
+Theorem the_selected_video_only_precedes_a_video :
+  forall (link : Type) (given picked : link),
+  link_order true (Some given) (Some picked) = [picked; given] /\
+  link_order false (Some given) (Some picked) = [given; picked].
+Proof. intros. split; reflexivity. Qed.
+
 (** A song that the catalog has, the address of one, or what was typed. *)
 Inductive wish (song link word : Type) :=
 | Our_song (picked : song)
@@ -592,7 +612,7 @@ Arguments Our_song {song link word} picked.
 Arguments Linked {song link word} there.
 Arguments Typed {song link word} text.
 
-(** [links]: the one that was typed, and the one that the page sent along. *)
+(** [links] are in the order given by [link_order]. *)
 Definition wished {song link word : Type} (known : option song)
   (links : list link) (typed : option word) : option (wish song link word) :=
   match known with

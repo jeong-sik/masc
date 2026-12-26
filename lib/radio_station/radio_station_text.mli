@@ -9,6 +9,9 @@ val slug : string -> (string, string) result
 (** Lowercase letters and digits in groups joined by single hyphens, at most
     64 characters. *)
 
+val one_line : ?tabs:bool -> string -> string
+(** Collapses runs of spaces and line breaks, optionally including tabs. *)
+
 val plain : most:int -> string -> (string, string) result
 (** One line without control, format, private-use or unassigned characters. At most [most]
     characters are counted before the blanks around it are taken off. The

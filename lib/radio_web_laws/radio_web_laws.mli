@@ -57,6 +57,8 @@ val part : int -> int option -> int option -> (int * int) option
 
 val piece_end : int -> int -> int -> int
 
+val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list
+
 type ('song, 'link, 'word) wish =
 | Our_song of 'song
 | Linked of 'link

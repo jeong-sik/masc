@@ -210,7 +210,7 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
                    trusts: bool = False, token: str | None = None, mode: PlaybackMode = PlaybackMode.LIVE,
                    recording: str = "song.mp3", size: int = 11, template: str = SETTINGS,
                    prepare: Callable[[RadioStore], None] = lambda store: None, outputs: Sequence[str] = (),
-                   replies: Sequence[object] = ()) -> AsyncIterator[Stations]:
+                   replies: Sequence[object] = (), expected_warnings: int = 0) -> AsyncIterator[Stations]:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         settings = root / "station.toml"
@@ -261,7 +261,9 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
             finally:
                 await both.tell("stop")
             said = await asyncio.wait_for(server.stdout.readline(), PATIENCE)
-            test.assertEqual(json.loads(said), {"ok": []})
+            result = json.loads(said)
+            test.assertIn("ok", result)
+            test.assertEqual(len(result["ok"]), expected_warnings, result)
             test.assertEqual(await asyncio.wait_for(server.wait(), PATIENCE), 0)
         finally:
             await runner.cleanup()

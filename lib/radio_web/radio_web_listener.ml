@@ -126,11 +126,18 @@ let name_of sent =
   | Some (`String name) when not (Json.is_blank name) -> one_line "listener" ~most:longest_name name
   | Some _ | None -> Ok somebody
 
+(* Missing query and note fields are empty. JSON null is not a string. *)
+let optional_text sent key =
+  match one_of sent key with
+  | None -> Ok ""
+  | Some (`String value) -> Ok value
+  | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> Error (key ^ " must be a text")
+
 let note_of sent =
-  let* note = text_of sent "note" in
-  match Json.words (Option.value note ~default:"") with
-  | [] -> Ok ""
-  | words -> one_line "note" ~most:longest_note (String.concat " " words)
+  let* note = optional_text sent "note" in
+  match Text.one_line ~tabs:true note with
+  | "" -> Ok ""
+  | words -> one_line "note" ~most:longest_note words
 
 let is_a_video = function
   | Track.Video _ -> true
@@ -158,39 +165,57 @@ let written_as (place : Track.place) =
 
 type wanted = { song : string option; query : string }
 
+type address = Pasted of Track.place | Selected of Track.place
+
+let longest_link_text = 1024
+let longest_caption = 144
+
+(* Keep the identifying video id in the recorded request even when a page
+   also sent a display title. These limits are those of handle_request. *)
+let selected_video (place : Track.place) text =
+  let id = Track.to_string place.id in
+  if String.equal text "" || List.compare_length_with (Text.scalars text) longest_words > 0 then Ok id
+  else
+    let* caption = one_line "query" ~most:longest_words text in
+    if Json.contains caption ~sub:id then Ok id
+    else
+      let title = Json.stripped (Text.beginning ~most:longest_caption caption) in
+      one_line "query" ~most:longest_words (title ^ " (" ^ id ^ ")")
+
 let wanted t sent =
   let* known = picked t sent in
   let* video = theirs (video_of sent) in
-  let* typed = theirs (text_of sent "query") in
-  let typed = Json.stripped (Option.value typed ~default:"") in
-  let links = Option.to_list (Track.of_link typed) @ Option.to_list video in
+  let* typed = theirs (optional_text sent "query") in
+  let typed = Json.stripped typed in
+  let pasted = Track.of_link typed in
+  let footage = Option.fold pasted ~none:false ~some:(fun (place : Track.place) -> is_a_video place.id) in
+  let links = Laws.link_order footage (Option.map (fun place -> Pasted place) pasted)
+                (Option.map (fun place -> Selected place) video) in
+  let asked = Laws.wished known links (if String.equal typed "" then None else Some typed) in
   theirs
-    (match Laws.wished known links (if String.equal typed "" then None else Some typed) with
+    (match asked with
      | None -> Error "Name a song or paste its link"
      | Some (Laws.Our_song (kept : Tracks.kept)) ->
        let label = kept.about.de_artist ^ " - " ^ kept.about.de_title in
-       Ok { song = Some (Track.to_string kept.id); query = Json.stripped (Text.beginning ~most:longest_words label) }
-     | Some (Laws.Linked place) -> Ok { song = None; query = written_as place }
+       let+ query = one_line "query" ~most:longest_words (Text.beginning ~most:longest_words label) in
+       { song = Some (Track.to_string kept.id); query }
+     | Some (Laws.Linked _ | Laws.Typed _) when List.compare_length_with (Text.scalars typed) longest_link_text > 0 ->
+       Error "query is too long"
+     | Some (Laws.Linked (Pasted place)) ->
+       let+ query = one_line "query" ~most:longest_note (written_as place) in
+       { song = None; query }
+     | Some (Laws.Linked (Selected place)) ->
+       let+ query = selected_video place typed in
+       { song = None; query }
      | Some (Laws.Typed text) ->
        let+ query = one_line "query" ~most:longest_words text in
        { song = None; query })
 
 (* -- Telling the presenter. -- *)
 
-(* A presenter who has a line hears it there. The others share one. *)
-let requests_line = "requests"
-
-let line t presenter =
-  let wired = t.station.outputs () in
-  let there line = List.is_empty wired || List.exists (String.equal line) wired in
-  let+ own = match presenter with
-    | None -> Ok []
-    | Some presenter -> Result.map (fun line -> [ line ]) (Text.port "mic" presenter) in
-  Option.value (List.find_opt there (own @ [ requests_line ])) ~default:Signal.cue
-
 let tell t db config (channel : Config.channel) request ~at =
   let* now = Presenters.now (Database.reading db) config channel ~at in
-  let* binding = line t now.presenter in
+  let* binding = Signal.presenter_line ~outputs:(t.station.outputs ()) From_listener now.presenter in
   Signals.post db ~binding Radio_signals_laws.Listener_request
     [ "channel", `String channel.id; "request_id", `String request;
       "host", Option.fold now.presenter ~none:`Null ~some:(fun presenter -> `String presenter) ]

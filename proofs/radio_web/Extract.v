@@ -10,6 +10,7 @@ Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
 Extract Inlined Constant Init.Nat.add => "(+)".
 Extract Inlined Constant Init.Nat.sub =>
   "(fun a b -> if a <= b then 0 else a - b)".
+Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
@@ -17,4 +18,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_web_laws.ml" at_the_door to_change trusts_address asks_again subscribe waits
-  part piece_end wished is_for_now.
+  part piece_end link_order wished is_for_now.

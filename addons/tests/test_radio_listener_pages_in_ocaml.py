@@ -213,14 +213,12 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                             [("Host", both.host), ("CF-Connecting-IP", f"10.4.0.{client}")])
         theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
         self.assertEqual(ours.status, theirs.status, (query, ours.body, theirs.body))
-        both.seen["look", ours.status] += 1
         if ours.status == 200:
             items = json.loads(ours.body)["items"]
             for item, other in zip(items, json.loads(theirs.body)["items"], strict=True):
                 expected = offered(other)
                 self.assertEqual({name: item.get(name) for name in expected}, expected, query)
                 self.assertLessEqual(item.keys() - expected.keys(), MORE, query)
-                both.seen[item["provider"], item["source"]] += 1
         return ours
 
     async def sends(self, both: pages.Stations, page: str, body: object, client: int = 1) -> tuple[int, object]:
@@ -230,13 +228,25 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                                            ("Content-Length", str(len(text)))], text)
         theirs, ours = [await pages.ask(port, raw) for port in (both.python, both.ocaml)]
         answers = [None if not answer.body else json.loads(answer.body) for answer in (ours, theirs)]
-        for answer in answers:
-            if answer is not None:
-                # A random id, and each says in its own words what is wrong.
-                self.assertTrue(answer.pop("request_id", "none") if ours.status == 201 else True)
-                self.assertTrue(answer.pop("error", None) if ours.status >= 400 else True)
-        self.assertEqual((ours.status, answers[0]), (theirs.status, answers[1]), (page, body))
-        both.seen[page, ours.status] += 1
+        self.assertEqual(ours.status, theirs.status, (page, body, answers))
+        if ours.status == 201:
+            # An accepted request identifies the new row and its actual notification.
+            with closing(sqlite3.connect(f"file:{both.records}?mode=ro", uri=True)) as db:
+                for answer, store in zip(answers, (db, both.store.db), strict=True):
+                    self.assertIs(answer["accepted"], True)
+                    request_id = answer.pop("request_id")
+                    self.assertTrue(request_id)
+                    last = store.execute("SELECT id, channel, query_text FROM listener_requests "
+                                         "ORDER BY rowid DESC LIMIT 1").fetchone()
+                    self.assertEqual(tuple(last), (request_id, answer["channel"], answer["query"]))
+                    payload, = store.execute("SELECT payload_json FROM signals WHERE kind = 'radio_listener_request' "
+                                             "ORDER BY rowid DESC LIMIT 1").fetchone()
+                    signal = json.loads(payload)
+                    self.assertEqual((signal["request_id"], signal["channel"]), (request_id, answer["channel"]))
+        elif ours.status >= 400:
+            for answer in answers:
+                self.assertTrue(answer.pop("error"))
+        self.assertEqual(answers[0], answers[1], (page, body))
         return ours.status, answers[0]
 
     async def test_a_listener_looks_for_a_song(self) -> None:
@@ -254,14 +264,18 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 {"q": NEW_SPOTIFY}, {"q": f"https://music.apple.com/kr/song/{NEW_APPLE}"}, {"q": NEW_SOUNDCLOUD},
                 {"q": f"https://soundcloud.com/user-a/{'x' * 1100}"}, {"q": "https://soundcloud.com/user-a/unknown"},
             ]
+            kinds = set()
+            statuses = set()
             for number, query in enumerate(asked):
-                await self.look(both, number // 15, **query)
-            kinds = {(service, source) for service, source in both.seen if isinstance(source, str)}
+                reply = await self.look(both, number // 15, **query)
+                statuses.add(reply.status)
+                if reply.status == 200:
+                    kinds.update((item["provider"], item["source"]) for item in json.loads(reply.body)["items"])
             self.assertEqual(kinds, {
                 ("catalog", "youtube"), ("catalog", "spotify"), ("catalog", "apple_music"), ("catalog", "soundcloud"),
                 ("catalog", "local"), ("itunes", "apple_music"), ("youtube", "youtube"), ("spotify", "spotify"),
-                ("soundcloud", "soundcloud")}, both.seen)
-            self.assertGreater(min(both.seen["look", status] for status in (200, 400, 503)), 1, both.seen)
+                ("soundcloud", "soundcloud")})
+            self.assertEqual(statuses, {200, 400, 503})
             # Python reads bytes that are no text as question marks and searches for them.
             raw = pages.written("GET", "/discover?q=%ff%fe", [("Host", both.host), ("CF-Connecting-IP", "10.4.9.9")])
             self.assertEqual((await pages.ask(both.ocaml, raw)).status, 400)
@@ -277,6 +291,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             {"query": "gone", "track_id": "no id"}, {"query": "", "track_id": ""}, {"query": "", "track_id": None},
             {"query": NEW_VIDEO, "video": NEW_VIDEO}, {"query": video}, {"query": f"  {video}  "}, {"video": NEW_VIDEO},
             {"video": f"https://www.youtube.com/watch?v={NEW_VIDEO}", "query": ""}, {"video": "no video"},
+            {"query": "첫차", "video": NEW_VIDEO}, {"query": VIDEO, "video": NEW_VIDEO},
+            {"query": "가" * 160, "video": NEW_VIDEO}, {"query": "가" * 161, "video": NEW_VIDEO},
+            {"query": "a" * 1025, "video": NEW_VIDEO}, {"query": "audio", "note": "a\u3000\u3000b"},
             {"query": "words", "video": "no video"}, {"query": "words", "video": NEW_SPOTIFY}, {"video": NEW_SPOTIFY},
             {"query": NEW_SPOTIFY}, {"query": NEW_SPOTIFY, "video": NEW_VIDEO},
             {"query": f"https://open.spotify.com/track/{'6' * 22}?si=1"},
@@ -296,19 +313,52 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
         mics = ("mic-ann", "mic-ben")
         for outputs in ((), ("cue", *mics, "return-ann", "return-ben"), ("requests", "mic-ben"), ("cue", "mic-ann")):
             async with self.stations(outputs=outputs) as both:
+                statuses = set()
                 for client, body in enumerate(asked if not outputs else asked[:2] + asked[-6:-4]):
-                    await self.sends(both, "/request", body, client)
+                    status, _ = await self.sends(both, "/request", body, client)
+                    statuses.add(status)
                 requests, signals, *_ = self.same_rows(both)
                 self.assertEqual(await self.woken(both), len(requests))
                 self.assertEqual(len(signals), len(requests))
                 if not outputs:
                     self.assertEqual({row[2] for row in signals}, {*mics, "requests"})
-                    self.assertGreater(min(both.seen["/request", status] for status in (201, 400, 409)), 1, both.seen)
+                    self.assertEqual(statuses, {201, 400, 409})
 
     async def woken(self, both: pages.Stations) -> object:
         """How often the OCaml station was told that a signal waits."""
         raw = pages.written("GET", "/test/woken", [("Host", both.host)])
         return json.loads((await pages.ask(both.ocaml, raw)).body)
+
+    async def test_missing_text_and_explicit_null_are_different(self) -> None:
+        async with self.stations() as both:
+            for body in ({"query": None, "track_id": VIDEO}, {"query": "music", "note": None}):
+                status, _ = await self.sends(both, "/request", body)
+                self.assertEqual(status, 400)
+            self.assertEqual(self.same_rows(both)[:2], [[], []])
+            self.assertEqual(await self.woken(both), 0)
+            status, answer = await self.sends(both, "/request", {"track_id": VIDEO})
+            self.assertEqual(status, 201)
+            self.assertTrue(answer["query"])
+            self.assertEqual(await self.woken(both), 1)
+
+    async def test_a_failed_notification_rolls_back_the_request(self) -> None:
+        async with self.stations(expected_warnings=1) as both:
+            with closing(sqlite3.connect(both.records)) as db:
+                db.execute("CREATE TRIGGER refuse_alert BEFORE INSERT ON signals "
+                           "WHEN NEW.kind = 'radio_listener_request' BEGIN SELECT RAISE(ABORT, 'offline'); END")
+                data = json.dumps({"query": "night"}).encode()
+                request = pages.written("POST", "/request",
+                                        [("Host", both.host), pages.JSON, ("Origin", f"https://{both.host}"),
+                                         ("Content-Length", str(len(data)))], data)
+                page = await pages.ask(both.ocaml, request)
+                self.assertEqual(page.status, 500)
+                self.assertNotIn("offline", json.loads(page.body)["error"])
+                self.assertEqual(self.same_rows(both)[:2], [[], []])
+                self.assertEqual(await self.woken(both), 0)
+                db.execute("DROP TRIGGER refuse_alert")
+            status, _ = await self.sends(both, "/request", {"query": "night"})
+            self.assertEqual(status, 201)
+            self.assertEqual(await self.woken(both), 1)
 
     async def test_so_many_requests_and_no_more(self) -> None:
         def almost_full(store: RadioStore) -> None:
@@ -335,8 +385,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
                 {"kind": "enjoy", "start": True}, {"kind": "enjoy", "start": float(now)},
                 {"kind": "enjoy", "channel": "shut"}, {"kind": "enjoy", "channel": 1}, [],
             ]
-            for client, body in enumerate(bodies):
-                await self.sends(both, "/react", body, client)
+            statuses = [(await self.sends(both, "/react", body, client))[0]
+                        for client, body in enumerate(bodies)]
+            self.assertEqual(statuses, [200] * 8 + [400] * (len(bodies) - 8))
             # Only what was counted is news, and only on its channel.
             news = [(await heard.next())[1] for _ in range(4)]
             self.assertEqual(news[-1]["reactions"], {"enjoy": 2, "music": 1, "talk": 1})
@@ -344,7 +395,6 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await heard.next())[1]["reason"], "track_started")
             heard.leaves()
             self.assertEqual(len(self.same_rows(both)[2]), 5)
-            self.assertGreater(min(both.seen["/react", status] for status in (200, 400)), 5, both.seen)
 
     async def test_a_page_says_that_it_plays(self) -> None:
         def says(receiver: int, **more: object) -> dict[str, object]:
@@ -359,9 +409,9 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({*statuses[9:]}, {400})
         nobody_counts = SETTINGS.replace("listener_report_seconds = 60\nlistener_tab_limit = 3\n", "")
         async with self.stations(template=nobody_counts) as both:
-            await both.both("POST", "/listening", [pages.JSON, ("Origin", f"https://{both.host}")],
-                            json.dumps(says(1)).encode())
-            self.assertEqual(both.seen, {404: 1})
+            reply = await both.both("POST", "/listening", [pages.JSON, ("Origin", f"https://{both.host}")],
+                                    json.dumps(says(1)).encode())
+            self.assertEqual(reply.status, 404)
 
     async def test_nobody_asks_too_often(self) -> None:
         async with self.stations() as both:

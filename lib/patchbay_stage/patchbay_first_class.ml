@@ -1982,11 +1982,15 @@ let is_connector_target = function
   | In_tool_run ->
       false
 
+let requires_channel_filter port = equal_out_port port Out_owner_mention
+
+let followed_by_host port = Option.is_some (path_source_of_port port) || requires_channel_filter port
+
 (* A colleague's post wakes the Keeper, and an observed post wakes an
    operator's Keeper only (RFC a-cable-brings-the-posts-that-call-the-owner
    D3). A tool call is read by a judge, and judges are an operator's. *)
 let requires_operator_authority_out_port port =
-  equal_out_port port Out_owner_mention || is_tool_source port
+  requires_channel_filter port || is_tool_source port
 
 let with_connector_review (source : out_jack) (review : slug) =
   match path_source_of_port source.port with
@@ -2019,7 +2023,7 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
     Error (Incompatible_module_port
       { module_addr = module_addr_to_string from_jack.owner;
         detail = "connect a schedule output directly to its Keeper's inbox" })
-  else if equal_out_port from_jack.port Out_owner_mention then
+  else if requires_channel_filter from_jack.port then
     (* The answer leaves through the app that received the post. *)
     if is_keeper_inbox to_jack && equal_module_addr from_jack.owner to_jack.target
     then Ok ()

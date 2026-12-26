@@ -36,8 +36,7 @@ let feedback_questions ~default_wake =
 let operator_auth_question ~required ~detail =
   {
     Patchbay_drop_intake.field_id = "confirm_operator_authority";
-    prompt_ko =
-      "이 연결은 운영자 보호(operator_authority = true)로 패치를 승격해야 합니다. 승격 후 연결하시겠습니까?";
+    prompt_ko = "이 연결에 필요한 운영자 보호를 패치에 적용할까요?";
     required;
     kind = Patchbay_drop_intake.Q_confirm_operator_authority { detail };
   }
@@ -183,8 +182,50 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
         };
       ]
 
-let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Patchbay_drop_board.drag_subject)
+let questions_for_drop ~answers ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Patchbay_drop_board.drag_subject)
     (target : Patchbay_drop_board.snap_target) : Patchbay_drop_intake.intake_question list =
+  let output_questions ~prompt_ko options =
+    let open Patchbay_drop_intake in
+    match options with
+    | [] | [ _ ] -> []
+    | first :: _ :: _ ->
+        let selected =
+          match List.assoc_opt "out_port" answers with
+          | Some (Ans_string key) when List.exists (fun o -> String.equal o.key key) options -> key
+          | Some (Ans_string _ | Ans_int _ | Ans_bool _ | Ans_string_list _) | None -> first.key
+        in
+        [ { field_id = "out_port"; prompt_ko; required = true
+          ; kind = Q_select_one { options; default_key = Some selected } } ]
+  in
+  (* A host cable cannot feed an event back into a card. It has no
+     timing to choose, even though its two ends are on the same card. *)
+  let direct (output : (FC.out_jack, _) result) out_qs other =
+    match output with
+    | Ok jack when FC.followed_by_host jack.port
+                   && Patchbay_drop_board.can_use_operator_ports ctx ->
+        let promotion =
+          if ctx.operator_authority then []
+          else [ operator_auth_question ~required:true ~detail:(FC.out_jack_to_string jack) ]
+        in
+        let channels =
+          if FC.requires_channel_filter jack.port then [ Patchbay_drop_intake.channel_question ]
+          else []
+        in
+        out_qs @ channels @ promotion
+    | Ok _ | Error _ -> out_qs @ other
+  in
+  let from_card src opts out_qs other =
+    let is_host (o : Patchbay_drop_intake.intake_option) =
+      match Patchbay_port_candidate.resolve_out_port_choice src ~port_key:o.key with
+      | Ok jack -> FC.followed_by_host jack.port
+      | Error _ -> false
+    in
+    let chosen = Patchbay_port_candidate.choose_output src opts answers in
+    (* Only the choice of output tells us whether this is a loop. *)
+    match chosen with
+    | Error _ when List.exists is_host opts -> out_qs
+    | Ok _ | Error _ -> direct chosen out_qs other
+  in
   match (subject, target) with
   | Patchbay_drop_board.Drag_module_bound _, (Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _) -> []
   | Patchbay_drop_board.Drag_module_bound addr, Patchbay_drop_board.Snap_cable_splice { cable_id } ->
@@ -422,7 +463,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
         else
           []
       in
-      auth_q @ fb_qs
+      direct (Ok out_j) [] (auth_q @ fb_qs)
   | Patchbay_drop_board.Drag_cable_from_jack out_j, Patchbay_drop_board.Snap_in_card dst_addr ->
       let in_qs =
         match
@@ -483,28 +524,13 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
         else
           []
       in
-      in_qs @ fb_qs
+      direct (Ok out_j) [] (in_qs @ fb_qs)
   | Patchbay_drop_board.Drag_cable_from_card src_addr, Patchbay_drop_board.Snap_in_jack in_j ->
       let opts =
         Patchbay_port_candidate.candidate_out_options ~place:(Patchbay_port_candidate.At_an_end_facing in_j.FC.target) ctx src_addr
         |> Patchbay_port_candidate.filter_out_options_for_in ~cables:ctx.Patchbay_drop_board.cables src_addr in_j
       in
-      let out_qs =
-        if List.length opts >= 2 then
-          let default_key =
-            match opts with first :: _ -> Some first.Patchbay_drop_intake.key | [] -> None
-          in
-          [
-            {
-              Patchbay_drop_intake.field_id = "out_port";
-              prompt_ko = "내보냄 잭 선택";
-              required = true;
-              kind = Patchbay_drop_intake.Q_select_one { options = opts; default_key };
-            };
-          ]
-        else
-          []
-      in
+      let out_qs = output_questions ~prompt_ko:"내보냄 잭 선택" opts in
       let auth_q =
         if
           Patchbay_drop_board.is_operator_port in_j.FC.port
@@ -527,7 +553,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
         else
           []
       in
-      out_qs @ auth_q @ fb_qs
+      from_card src_addr opts out_qs (auth_q @ fb_qs)
   | Patchbay_drop_board.Drag_cable_from_card src_addr, Patchbay_drop_board.Snap_in_card dst_addr ->
       let paired = Patchbay_port_candidate.paired_outputs ~ctx ~src:src_addr ~dst:dst_addr in
       let opts =
@@ -537,22 +563,8 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
             Patchbay_port_candidate.candidate_out_options
               ~place:(Patchbay_port_candidate.At_an_end_facing dst_addr) ctx src_addr
       in
-      let out_qs =
-        if List.length opts >= 2 then
-          let default_key =
-            match opts with first :: _ -> Some first.Patchbay_drop_intake.key | [] -> None
-          in
-          [
-            {
-              Patchbay_drop_intake.field_id = "out_port";
-              prompt_ko = (if Option.is_some paired then "연결할 잭 선택" else "내보냄 잭 선택");
-              required = true;
-              kind = Patchbay_drop_intake.Q_select_one { options = opts; default_key };
-            };
-          ]
-        else
-          []
-      in
+      let prompt_ko = if Option.is_some paired then "연결할 잭 선택" else "내보냄 잭 선택" in
+      let out_qs = output_questions ~prompt_ko opts in
       let in_qs =
         match
           Patchbay_port_candidate.candidate_in_options ~place:(Patchbay_port_candidate.At_an_end_facing src_addr) ctx dst_addr
@@ -585,7 +597,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
                 []
             in
             let auth_q =
-              if has_operator_option && not ctx.Patchbay_drop_board.operator_authority then
+              if Option.is_none paired && has_operator_option && not ctx.Patchbay_drop_board.operator_authority then
                 [
                   operator_auth_question
                     ~required:(Int.equal (List.length options) 1)
@@ -604,7 +616,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
         else
           []
       in
-      out_qs @ in_qs @ fb_qs
+      from_card src_addr opts out_qs (in_qs @ fb_qs)
   | (Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _), (Patchbay_drop_board.Snap_in_jack _ | Patchbay_drop_board.Snap_in_card _)
   | ( (Patchbay_drop_board.Drag_cable_from_jack _ | Patchbay_drop_board.Drag_cable_from_card _),
       (Patchbay_drop_board.Snap_bay_gap _ | Patchbay_drop_board.Snap_bay_slot _ | Patchbay_drop_board.Snap_cable_splice _) ) ->

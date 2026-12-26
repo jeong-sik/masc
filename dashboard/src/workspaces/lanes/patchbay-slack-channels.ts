@@ -28,9 +28,19 @@ export function ownerMentionKeeper(cable: Pick<PatchbayCable, 'fromJack'>): stri
 }
 
 export function useSlackAppChannels(cables: readonly Pick<PatchbayCable, 'fromJack'>[]): SlackChannelsByKeeper {
+  return useChannelLists(cables.map(ownerMentionKeeper))
+}
+
+/** A drop asks for channels before there is a cable to read. */
+export function useSlackChannelsForDrop(keeper: string | null): SlackAppChannels | undefined {
+  const lists = useChannelLists([keeper])
+  return keeper === null ? undefined : lists.get(keeper)
+}
+
+function useChannelLists(names: readonly (string | null)[]): SlackChannelsByKeeper {
   const epoch = sessionEpoch.value
   const keepers = canAccessAdmin(authSession.value)
-    ? [...new Set(cables.map(ownerMentionKeeper))].filter((name) => name !== null).sort().join(BETWEEN_NAMES)
+    ? [...new Set(names)].filter((name) => name !== null).sort().join(BETWEEN_NAMES)
     : ''
   const [read, setRead] = useState({ epoch, keepers: '', byKeeper: NOT_READ })
   useEffect(() => {

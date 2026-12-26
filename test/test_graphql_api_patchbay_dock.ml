@@ -21,7 +21,7 @@ let test_patchbay_dock () =
             focusModule
             patch {
               id mounted
-              cables { fromJack toJack }
+              cables { fromJack toJack whenFilter }
               layout { bays { modules { address } } }
             }
           }
@@ -79,6 +79,29 @@ let test_patchbay_dock () =
          ( gql_string (gql_member "fromJack" cable)
          , gql_string (gql_member "toJack" cable) ))
        (gql_list (gql_member "cables" (gql_member "patch" wired))));
+  (* A card asks which output first, then the app's channels. Carry the
+     returned field through the GraphQL adapter into the unsaved cable. *)
+  let operator = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let mentions answers =
+    dock ~caller:operator ~answers
+      [ "cableFromCard", `String "keeper:scout" ] [ "inCard", `String "keeper:scout" ]
+  in
+  let text field value = `Assoc [ "fieldId", `String field; "text", `String value ] in
+  let port = text "out_port" "owner_mention" in
+  let waiting = mentions [ port ] in
+  let fields = gql_list (gql_member "questions" waiting) in
+  Alcotest.(check bool) "the channel selector is available before storing the patch" true
+    (List.exists (fun q -> gql_string (gql_member "fieldId" q) = "channel_filter"
+                           && typename q = "PatchbayDockTextQuestion") fields);
+  let answer =
+    mentions
+      [ port; text "channel_filter" "channel:C12"
+      ; `Assoc [ "fieldId", `String "confirm_operator_authority"; "flag", `Bool true ] ]
+  in
+  Alcotest.(check (list string)) "the draft reaches the editor with its selected channels"
+    [ "channel:C12" ]
+    (List.map (fun c -> gql_member "whenFilter" c |> gql_string)
+       (gql_list (gql_member "cables" (gql_member "patch" answer))));
   let stored =
     exec_ok ~config ~caller:worker "{ patchbay { patches { id } } }"
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"

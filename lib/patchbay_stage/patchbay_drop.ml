@@ -39,9 +39,23 @@ let drop ~ctx ~subject ~target ~answers =
       ~asked_fields:(List.map (fun (q : Intake.intake_question) -> q.field_id) asked)
       ~subject ~target ~answers
   in
-  let with_answers questions =
+  let questions_for answers = Patchbay_drop_questions.questions_for_drop ~ctx ~subject ~answers target in
+  let asks field_id = List.exists (fun (q : Intake.intake_question) -> String.equal q.field_id field_id) in
+  let newly_asked questions =
+    let first = lazy (questions_for []) in
+    List.mem_assoc "out_port" answers && List.exists
+      (fun (q : Intake.intake_question) ->
+        not (List.mem_assoc q.field_id answers)
+        && not (asks q.field_id (Lazy.force first)))
+      questions
+  in
+  let with_answers (questions : Intake.intake_question list) =
     match answers with
     | [] -> Ok (Needs_answers { questions; rejected = None })
+    | _ :: _ when newly_asked questions ->
+        (* First show the questions the choice of output revealed.
+           A missing answer to an unseen question is not a refusal. *)
+        Ok (Needs_answers { questions; rejected = None })
     | _ :: _ -> (
         match commit ~asked:questions answers with
         | Commit.Committed change -> Ok (Committed change)
@@ -60,7 +74,12 @@ let drop ~ctx ~subject ~target ~answers =
   match Patchbay_drop_target.evaluate_target_compatibility ~ctx ~subject target with
   | Error reason -> Ok (Refused reason)
   | Ok () -> (
-      match Patchbay_drop_questions.questions_for_drop ~ctx ~subject target with
+      match questions_for answers with
+      | questions when List.mem_assoc Intake.channel_question.field_id answers
+                       && not (asks Intake.channel_question.field_id questions) ->
+          let why = Board.Refuse_no_compatible_ports "the selected output takes no channel filter" in
+          if List.is_empty questions then Ok (Refused why)
+          else Ok (Needs_answers { questions; rejected = Some (Answers_refused why) })
       | _ :: _ as questions -> with_answers questions
       | [] -> (
           match commit ~asked:[] [] with

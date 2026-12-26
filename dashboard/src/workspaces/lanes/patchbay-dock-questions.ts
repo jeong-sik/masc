@@ -10,11 +10,15 @@
 
 import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { NO_CHANNEL_YET, parseChannelFilter } from './patchbay-channel-filter'
 import type { DockAnswer, DockQuestion, DockRejected } from './patchbay-dock'
+import { OwnerMentionChannels } from './patchbay-owner-mention'
+import { useSlackChannelsForDrop } from './patchbay-slack-channels'
 
 export interface PatchbayDockQuestionsProps {
   /** What the questions are about, in one line. */
   readonly title: string
+  readonly sourceKeeper?: string | null
   readonly questions: readonly DockQuestion[]
   /** Why the answers sent last were not enough. */
   readonly rejected: DockRejected | null
@@ -83,8 +87,12 @@ function needsOptions(question: DockQuestion): boolean {
   return question.kind === 'select' && question.required && question.options.length === 0
 }
 
+/** The text field defined by Patchbay_drop_intake.channel_question. */
+function asksChannels(question: DockQuestion): boolean {
+  return question.kind === 'text' && question.fieldId === 'channel_filter'
+}
+
 export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
-  const cannotSubmit = props.busy || props.questions.some(needsOptions)
   // Kept by question id, so an answer stays when the server comes back with
   // more questions than it first asked.
   const [keptById, setKeptById] = useState<ReadonlyMap<string, Kept>>(new Map())
@@ -95,13 +103,35 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
     return kept !== undefined && kept.asked === question.kind ? kept.typed : untouched(question)
   }
   const type = (question: DockQuestion, typed: Typed) =>
-    setKeptById((prev) => new Map(prev).set(question.fieldId, { asked: question.kind, typed }))
+    setKeptById((prev) => {
+      const next = new Map(prev)
+      if (question.fieldId === 'out_port') {
+        for (const field of props.questions) {
+          if (asksChannels(field) || field.kind === 'authority') next.delete(field.fieldId)
+        }
+      }
+      return next.set(question.fieldId, { asked: question.kind, typed })
+    })
+
+  // The server returns the output it asked these channels for as the
+  // selection. Never take that list along when changing the connection.
+  const output = props.questions.find((q) => q.fieldId === 'out_port')
+  const selected = output && typedFor(output)
+  const changed = output?.kind === 'select' && selected?.kind === 'text' && selected.text !== output.defaultKey
+  const questions = output && changed && props.questions.some(asksChannels) ? [output] : props.questions
+  const channel = questions.find(asksChannels)
+  const channelAnswer = channel && typedFor(channel)
+  const value = channelAnswer?.kind === 'text' && channelAnswer.text !== '' ? channelAnswer.text : NO_CHANNEL_YET
+  const channels = useSlackChannelsForDrop(channel ? props.sourceKeeper ?? null : null)
+  const choice = parseChannelFilter(value)
+  const needsChannels = channel !== undefined && choice.kind !== 'every' && choice.kind !== 'these'
+  const cannotSubmit = props.busy || needsChannels || questions.some(needsOptions)
 
   const handleSubmit = (event: SyntheticEvent) => {
     event.preventDefault()
     if (cannotSubmit) return
     props.onSubmit(
-      props.questions.flatMap((question) => {
+      questions.flatMap((question) => {
         const answer = dockAnswerFor(question, typedFor(question))
         return answer === null ? [] : [answer]
       }),
@@ -201,8 +231,22 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
       onSubmit=${handleSubmit}
     >
       <p className="pb-dockq-title">${props.title}</p>
-      ${props.questions.map((question) => {
+      ${questions.map((question) => {
         const wrong = props.rejected !== null && props.rejected.fieldId === question.fieldId
+        if (asksChannels(question)) {
+          return html`
+            <div key=${question.fieldId} className="pb-dockq-row">
+              <${OwnerMentionChannels} value=${value} disabled=${props.busy} channels=${channels}
+                onChange=${(text: string) => type(question, { kind: 'text', text })} />
+              ${needsChannels && html`<p className="pb-dockq-note" role="status">
+                ${choice.kind === 'unreadable' ? '채널 ID와 중복 여부를 확인하세요.' : '글을 받을 채널을 선택하세요.'}
+              </p>`}
+              ${wrong && props.rejected !== null && html`
+                <p className="pb-dockq-wrong" role="alert">${props.rejected.detail}</p>
+              `}
+            </div>
+          `
+        }
         return html`
           <div
             key=${question.fieldId}

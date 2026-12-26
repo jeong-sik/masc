@@ -46,6 +46,15 @@ val group_out_options : Patchbay_drop_intake.intake_option list
 
 val legacy_output : Patchbay_first_class.out_jack -> bool
 
+val resolve_out_port_choice :
+  Patchbay_first_class.module_addr -> port_key:string ->
+  (Patchbay_first_class.out_jack, Patchbay_drop_intake.intake_error) result
+
+val choose_output :
+  Patchbay_first_class.module_addr -> Patchbay_drop_intake.intake_option list ->
+  (string * Patchbay_drop_intake.intake_answer) list ->
+  (Patchbay_first_class.out_jack, Patchbay_drop_intake.intake_error) result
+
 val candidate_out_options :
   place:cable_place -> Patchbay_drop_board.patch_context -> Patchbay_first_class.module_addr ->
   Patchbay_drop_intake.intake_option list

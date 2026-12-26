@@ -222,6 +222,10 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
           Error
             (Patchbay_drop_board.Refuse_invalid_subject_target_pair
                "module template drag must target a bay gap, bay slot, or cable splice"))
+  | Patchbay_drop_board.Drag_cable_from_jack out_j
+    when FC.requires_operator_authority_out_port out_j.port
+         && not (Patchbay_drop_board.can_use_operator_ports ctx) ->
+      Error (Patchbay_drop_board.Refuse_operator_authority_required (FC.out_jack_to_string out_j))
   | Patchbay_drop_board.Drag_cable_from_jack out_j when Patchbay_port_candidate.legacy_output out_j ->
       Error (Patchbay_drop_board.Refuse_no_compatible_ports (FC.out_jack_to_string out_j))
   | Patchbay_drop_board.Drag_cable_from_jack out_j -> (

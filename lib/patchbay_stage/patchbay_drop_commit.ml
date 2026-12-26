@@ -131,49 +131,23 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | Error detail ->
           Error (Patchbay_drop_intake.Invalid_answer { field_id = "in_port"; detail }))
 
-let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
-  let normalized_key =
-    match owner with
-    | FC.Mod_utility _
-      when (not (String.equal port_key "fire"))
-           && not (String.starts_with ~prefix:"branch:" port_key) ->
-        "branch:" ^ port_key
-    | FC.Mod_keeper _
-    | FC.Mod_group _
-    | FC.Mod_goal _
-    | FC.Mod_tasks
-    | FC.Mod_verifier
-    | FC.Mod_fusion _
-    | FC.Mod_board _
-    | FC.Mod_schedule _
-    | FC.Mod_addon _
-    | FC.Mod_tool _
-    | FC.Mod_utility _
-    | FC.Mod_walk _ ->
-        port_key
-  in
-  let raw =
-    Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) normalized_key
-  in
-  match FC.parse_out_jack raw with
-  | Ok j when Patchbay_port_candidate.legacy_output j ->
-      Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail = "No event source for " ^ raw })
-  | Ok j -> Ok j
-  | Error detail -> Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail })
-
-let check_operator_promotion ~(ctx : Patchbay_drop_board.patch_context) ~(in_j : FC.in_jack)
+let check_operator_promotion ~(ctx : Patchbay_drop_board.patch_context)
+    ~(out_j : FC.out_jack) ~(in_j : FC.in_jack)
     ~answers =
   if ctx.Patchbay_drop_board.operator_authority && not ctx.Patchbay_drop_board.is_admin then
     Error
       (Patchbay_drop_intake.Commit_refused
          (Patchbay_drop_board.Refuse_operator_authority_required
             "modifying an operator_authority = true patch requires admin (CanAdmin)"))
-  else if not (Patchbay_drop_board.is_operator_port in_j.FC.port) then
+  else if not (FC.requires_operator_authority_out_port out_j.port
+               || Patchbay_drop_board.is_operator_port in_j.port) then
     Ok ctx.Patchbay_drop_board.operator_authority
   else if not ctx.Patchbay_drop_board.is_admin then
     Error
       (Patchbay_drop_intake.Commit_refused
-         (Patchbay_drop_board.Refuse_operator_authority_required (FC.in_jack_to_string in_j)))
+         (Patchbay_drop_board.Refuse_operator_authority_required
+            (if FC.requires_operator_authority_out_port out_j.port then FC.out_jack_to_string out_j
+             else FC.in_jack_to_string in_j)))
   else if ctx.Patchbay_drop_board.operator_authority then
     Ok true
   else
@@ -338,8 +312,20 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
   let port = cable.BL.to_jack.FC.port in
   let default_wake = Patchbay_port_candidate.default_wake_of_in_port port in
   let default_exclude = Patchbay_port_candidate.default_exclude_of_in_port ~is_feedback port in
-  if not use_feedback_answers then
-    Ok { cable; Patchbay_drop_intake.wake = default_wake; Patchbay_drop_intake.exclude_actor = default_exclude }
+  if FC.requires_channel_filter cable.from_jack.port then
+    let open Patchbay_drop_intake in
+    let field_id = channel_question.field_id in
+    Result.bind (get_string_answer ~required:true field_id answers) (fun raw ->
+      match Patchbay_channel_filter.of_string raw with
+      | Error detail -> Error (Invalid_answer { field_id; detail })
+      | Ok channels ->
+          (* The host delivers the post directly. The card's general
+             feedback questions do not apply to this output. *)
+          Ok { cable; channels = Some channels; wake = FC.Wake_now; exclude_actor = false })
+  else if FC.followed_by_host cable.from_jack.port then
+    Ok { cable; channels = None; wake = FC.Wake_now; exclude_actor = false }
+  else if not use_feedback_answers then
+    Ok { cable; channels = None; Patchbay_drop_intake.wake = default_wake; exclude_actor = default_exclude }
   else
     let wake_res =
       Result.bind
@@ -361,7 +347,7 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
     in
     Result.bind wake_res (fun wake ->
         Result.map
-          (fun exclude_actor -> { Patchbay_drop_intake.cable; wake; exclude_actor })
+          (fun exclude_actor -> { Patchbay_drop_intake.cable; channels = None; wake; exclude_actor })
           (Patchbay_drop_intake.get_bool_answer ~default:default_exclude "exclude_actor" answers))
 
 let validate_splice_cables ~utilities ~walks (c_in : BL.cable_edge)
@@ -458,30 +444,18 @@ let commit_splice ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : st
                   if require_explicit_out_port then
                     Result.bind
                       (Patchbay_drop_intake.get_string_answer ~required:true "out_port" answers)
-                      (fun port_key -> resolve_out_port_choice addr ~port_key)
+                      (fun port_key -> Patchbay_port_candidate.resolve_out_port_choice addr ~port_key)
                   else
                     let out_opts =
                       Patchbay_port_candidate.candidate_out_options ~place:Patchbay_port_candidate.In_a_splice ctx' addr
                       |> Patchbay_port_candidate.filter_out_options_for_in ~cables:kept addr
                            orig.BL.to_jack
                     in
-                    match (out_opts, List.assoc_opt "out_port" answers) with
-                    | [ single ], None ->
-                        resolve_out_port_choice addr ~port_key:single.Patchbay_drop_intake.key
-                    | _ :: _, (Some _ | None) ->
-                        Result.bind
-                          (Patchbay_drop_intake.get_string_answer ~required:true "out_port" answers)
-                          (fun port_key ->
-                            resolve_out_port_choice addr ~port_key)
-                    | [], (Some _ | None) ->
-                        Error
-                          (Patchbay_drop_intake.Commit_refused
-                             (Patchbay_drop_board.Refuse_no_compatible_ports
-                                (FC.module_addr_to_string addr)))
+                    Patchbay_port_candidate.choose_output addr out_opts answers
                 in
                 Result.bind out_res (fun mid_out ->
                     Result.bind
-                      (check_operator_promotion ~ctx:ctx' ~in_j:mid_in ~answers)
+                      (check_operator_promotion ~ctx:ctx' ~out_j:mid_out ~in_j:mid_in ~answers)
                       (fun next_auth ->
                         let util_pairs = Patchbay_drop_board.utility_pairs_of next_utils in
                         let used_ids =
@@ -601,7 +575,7 @@ let commit_direct_cable ~(ctx : Patchbay_drop_board.patch_context) ~(from_j : FC
     with
     | Error reason -> Error (Patchbay_drop_intake.Commit_refused reason)
     | Ok () ->
-        Result.bind (check_operator_promotion ~ctx ~in_j:to_j ~answers)
+        Result.bind (check_operator_promotion ~ctx ~out_j:from_j ~in_j:to_j ~answers)
           (fun next_auth ->
             let is_feedback =
               Patchbay_port_candidate.has_directed_path ~cables:ctx.Patchbay_drop_board.cables ~start:to_j.FC.target
@@ -847,18 +821,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                   | Patchbay_drop_board.Snap_cable_splice _ ->
                       raw_opts ()
                 in
-                match (opts, List.assoc_opt "out_port" answers) with
-                | [ single ], None ->
-                    resolve_out_port_choice a ~port_key:single.Patchbay_drop_intake.key
-                | _ :: _, (Some _ | None) ->
-                    Result.bind
-                      (Patchbay_drop_intake.get_string_answer ~required:true "out_port" answers)
-                      (fun port_key -> resolve_out_port_choice a ~port_key)
-                | [], (Some _ | None) ->
-                    Error
-                      (Patchbay_drop_intake.Commit_refused
-                         (Patchbay_drop_board.Refuse_no_compatible_ports
-                            (FC.module_addr_to_string a))))
+                Patchbay_port_candidate.choose_output a opts answers)
             | Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _ ->
                 Error
                   (Patchbay_drop_intake.Commit_refused

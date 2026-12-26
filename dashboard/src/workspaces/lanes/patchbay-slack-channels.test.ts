@@ -10,6 +10,8 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { CablePassageLog } from './patchbay-cable-passages'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
+import type { DockAnswer, DockQuestion } from './patchbay-dock'
+import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { slackChannelNames, useSlackAppChannels, type SlackAppChannels } from './patchbay-slack-channels'
 
 const CALLS = 'keeper:desk.out.owner_mention'
@@ -94,6 +96,49 @@ describe('useSlackAppChannels', () => {
     const view = render(h(Names, { jacks: [CALLS, CALLS, 'keeper:other.out.turn_closed'] }))
     await waitFor(() => expect(view.getByRole('status').textContent).toBe('general'))
     expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
+  })
+
+  it('chooses a channel for the current output before docking and discards the choice for other outputs', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const output: DockQuestion = {
+      kind: 'select', fieldId: 'out_port', prompt: '연결할 잭 선택', required: true,
+      options: [{ key: 'task_created', label: '작업 생성' }, { key: 'owner_mention', label: '주인을 부른 글' }],
+      defaultKey: 'task_created',
+    }
+    const channels: DockQuestion = {
+      kind: 'text', fieldId: 'channel_filter', prompt: '받을 채널', required: true,
+      placeholder: '', suggestions: [], slug: false,
+    }
+    const onSubmit = vi.fn<(answers: readonly DockAnswer[]) => void>()
+    const form = (questions: readonly DockQuestion[]) => h(PatchbayDockQuestions, {
+      sourceKeeper: 'desk', title: '연결', questions, rejected: null, busy: false, onSubmit, onCancel: () => {},
+    })
+    const view = render(form([output]))
+    const choose = (value: string) => fireEvent.change(view.getByRole('combobox'), { target: { value } })
+    const submit = () => fireEvent.click(view.getByRole('button', { name: '놓기' }))
+    choose('owner_mention')
+    submit()
+    const selected = { kind: 'text', fieldId: 'out_port', text: 'owner_mention' }
+    expect(onSubmit).toHaveBeenLastCalledWith([selected])
+    expect(asked).toEqual([])
+
+    view.rerender(form([{ ...output, defaultKey: 'owner_mention' }, channels]))
+    const general = await view.findByRole('button', { name: '#general' })
+    expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
+    submit()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    fireEvent.click(general)
+    submit()
+    expect(onSubmit).toHaveBeenLastCalledWith([selected, { kind: 'text', fieldId: 'channel_filter', text: 'channel:C0123456789' }])
+    fireEvent.change(view.getByLabelText('채널 ID'), { target: { value: 'D0123' } })
+    submit()
+    expect(onSubmit).toHaveBeenCalledTimes(2)
+    fireEvent.click(view.getByRole('button', { name: '모든 채널' }))
+    submit()
+    expect(onSubmit).toHaveBeenLastCalledWith([selected, { kind: 'text', fieldId: 'channel_filter', text: 'channel:any' }])
+    choose('task_created')
+    submit()
+    expect(onSubmit).toHaveBeenLastCalledWith([{ ...selected, text: 'task_created' }])
   })
 
   it('sends nothing for a member, whom the server refuses the names', async () => {

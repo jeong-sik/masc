@@ -690,13 +690,15 @@ let test_help_overlay_live_filter_and_esc () =
     (Option.equal Nav.equal_overlay m_closed.nav.overlay
        (Some (Nav.Settings Nav.Settings_general_ui)))
 
-let name_keeper (m : Model.t) suffix =
-  let press model event = fst (Update.step ~now:t0 model (Msg.Key_event event)) in
-  let typing = press m (char_key "n") in
-  let typed =
-    String.fold_left (fun model c -> press model (char_key (String.make 1 c))) typing suffix
-  in
-  press typed (key Keymap.Input.Enter)
+let press_config model event = fst (Update.step ~now:t0 model (Msg.Key_event event))
+
+let type_keeper_name (m : Model.t) suffix =
+  let typing = press_config m (char_key "n") in
+  String.fold_left
+    (fun model c -> press_config model (char_key (String.make 1 c))) typing suffix
+
+let name_keeper m suffix =
+  press_config (type_keeper_name m suffix) (key Keymap.Input.Enter)
 
 let keeper_draft () =
   let m = Model.initial ~auth_session:Rbac.admin_session () in
@@ -720,16 +722,17 @@ let send_config ~dry_run m =
   match List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_config_patch req; _ } -> Some req
       | _ -> None) (Cmd.flatten cmds) with
-  | [ request ] when Bool.equal request.dry_run dry_run -> next, request
+  | [ submission ] when Bool.equal submission.patch.dry_run dry_run -> next, submission
   | _ -> Alcotest.fail "expected one config request in the chosen mode"
 
-let config_reply (m : Model.t) request result =
-  let reply = Msg.Reply_config_patch { request; result } in
+let config_reply (m : Model.t) submission result =
+  let reply = Msg.Reply_config_patch { submission; result } in
   Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
 
-let keeper_save ops : Wire_config.patch_request =
-  { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
-    expected_sha256 = Some "a"; dry_run = false; ops }
+let keeper_save ops : Cmd.config_submission =
+  { preview_generation = 0;
+    patch = { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
+              expected_sha256 = Some "a"; dry_run = false; ops } }
 
 let config_result ~dry_run name : Wire_config.patch_response =
   { applied = not dry_run; dry_run; target = "keepers/" ^ name ^ ".toml";
@@ -742,14 +745,15 @@ let test_renamed_keeper_reply ~dry_run () =
   let renamed = name_keeper sent "b" in
   let waiting, beta = send_config ~dry_run renamed in
   let check_name = Alcotest.check (Alcotest.option Alcotest.string) in
-  check_name "first request" (Some "alpha") alpha.keeper_name;
-  check_name "renamed request" (Some "alphab") beta.keeper_name;
-  Alcotest.(check int) "all creation settings carried forward" 3 (List.length beta.ops);
+  check_name "first request" (Some "alpha") alpha.patch.keeper_name;
+  check_name "renamed request" (Some "alphab") beta.patch.keeper_name;
+  Alcotest.(check int) "all creation settings carried forward" 3 (List.length beta.patch.ops);
   let late outcome =
     let next, commands = config_reply waiting alpha outcome in
     let _, retry = send_config ~dry_run:false next in
-    check_name "still saving the renamed Keeper" beta.keeper_name retry.keeper_name;
-    Alcotest.(check bool) "the next save keeps all submitted fields" true (retry.ops = beta.ops);
+    check_name "still saving the renamed Keeper" beta.patch.keeper_name retry.patch.keeper_name;
+    Alcotest.(check bool) "the next save keeps all submitted fields" true
+      (retry.patch.ops = beta.patch.ops);
     Alcotest.(check bool) "no refetch for the new name" false
       (List.exists (function
           | Cmd.Http_get { req = Cmd.Get_config_schema _; _ } -> true
@@ -769,7 +773,8 @@ let test_renamed_keeper_reply ~dry_run () =
        match refused.config.dry_run_preview with Config_store.Dry_run_failed _ -> true | _ -> false
      else match refused.config.save_state with Config_store.Save_failed _ -> true | _ -> false);
   let _, retry = send_config ~dry_run:false refused in
-  Alcotest.(check bool) "own refusal preserves the changes to retry" true (retry.ops = beta.ops);
+  Alcotest.(check bool) "own refusal preserves the changes to retry" true
+    (retry.patch.ops = beta.patch.ops);
   let own = config_result ~dry_run "alphab" in
   let current, _ = config_reply after_old beta (Ok own) in
   if dry_run then (
@@ -785,7 +790,56 @@ let test_renamed_keeper_reply ~dry_run () =
     let inactive, _ = config_reply { renamed with config = elsewhere } alpha (Ok response) in
     let restored = Config_store.set_target Wire_config.Target_keeper_create inactive.config in
     let _, save = send_config ~dry_run:false { renamed with config = restored } in
-    Alcotest.(check bool) "switching targets keeps the renamed draft" true (save = beta))
+    Alcotest.(check bool) "switching targets keeps the renamed draft" true
+      (save.patch = beta.patch))
+
+let test_save_while_naming () =
+  let sent, alpha = send_config ~dry_run:false (keeper_draft ()) in
+  let saved = config_result ~dry_run:false "alpha" in
+  let finish suffix event =
+    let editing = type_keeper_name sent suffix in
+    let acknowledged, _ = config_reply editing alpha (Ok saved) in
+    press_config acknowledged (key event)
+  in
+  let renamed = finish "b" Keymap.Input.Enter in
+  let _, next = send_config ~dry_run:false renamed in
+  Alcotest.(check (option string)) "the next submission uses the edited name"
+    (Some "alphab") next.patch.keeper_name;
+  Alcotest.(check bool) "the new Keeper inherits the fields present when typing began"
+    true (next.patch.ops = alpha.patch.ops);
+  let keep_original (m : Model.t) =
+    Alcotest.(check bool) "the name editor closed" false (Config_store.is_editing_field m.config);
+    Alcotest.(check string) "the original name stays" "alpha" m.config.new_keeper_name;
+    Alcotest.(check int) "the successful save remains acknowledged" 0
+      (Config_store.dirty_count m.config);
+    Alcotest.(check bool) "no second draft after cancelling or keeping the name" true
+      (m.config.save_state = Config_store.Save_succeeded saved)
+  in
+  keep_original (finish "b" Keymap.Input.Escape);
+  keep_original (finish "" Keymap.Input.Enter)
+
+let test_repeated_preview () =
+  let pending, first = send_config ~dry_run:true (keeper_draft ()) in
+  let waiting, second = send_config ~dry_run:true pending in
+  let body s = Cmd.post_request_body (Cmd.Post_config_patch s) in
+  Alcotest.(check bool) "both requests send the same patch to the server" true
+    (body first = body second && body first = Wire_config.encode_patch_request first.patch);
+  let latest = config_result ~dry_run:true "alpha" in
+  let earlier = { latest with new_sha256 = "earlier" } in
+  let ready, _ = config_reply waiting second (Ok latest) in
+  let config = Config_store.move_dry_run_scroll ~max_scroll:6 ~delta:2 ready.config in
+  let reading = { ready with config } in
+  let check outcome =
+    let pending, _ = config_reply waiting first outcome in
+    Alcotest.(check bool) "an earlier reply cannot finish the pending preview" true
+      (pending.config.dry_run_preview = Config_store.Dry_run_loading);
+    let kept, _ = config_reply reading first outcome in
+    Alcotest.(check bool) "the latest preview stays on screen" true
+      (kept.config.dry_run_preview = Config_store.Dry_run_ready latest);
+    Alcotest.(check int) "the reader keeps their place" 2 kept.config.dry_run_scroll_offset
+  in
+  check (Ok earlier);
+  check (Error (Msg.Http_error { status = 409; body = ""; api_error = None }))
 
 let settings_file (m : Model.t) (target : Wire_config.config_target) file_sha256 =
   let keeper =
@@ -827,7 +881,7 @@ let test_keeper_preview_after_role_change ~creating () =
   Alcotest.(check bool) "the revised role gets its own preview" true
     (ready.config.dry_run_preview = Config_store.Dry_run_ready response);
   let _, save = send_config ~dry_run:false ready in
-  Alcotest.(check bool) "the save uses the revised role" true (List.mem role save.ops)
+  Alcotest.(check bool) "the save uses the revised role" true (List.mem role save.patch.ops)
 
 let test_preview_file_revision () =
   let check target table key file =
@@ -853,7 +907,7 @@ let test_preview_file_revision () =
       (ready.config.dry_run_preview = Config_store.Dry_run_ready current);
     let _, save = send_config ~dry_run:false ready in
     Alcotest.(check bool) "the edit stays staged for the displayed file" true
-      (save.expected_sha256 = Some "new-version" && save.ops = [edit])
+      (save.patch.expected_sha256 = Some "new-version" && save.patch.ops = [edit])
   in
   check (Wire_config.Target_keeper "alpha") "keeper" "instructions" "keepers/alpha.toml";
   check Wire_config.Target_runtime "runtime" "default_route" "runtime.toml"
@@ -874,6 +928,10 @@ let suites =
             (test_renamed_keeper_reply ~dry_run:false)
       ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
             (test_renamed_keeper_reply ~dry_run:true)
+      ; Alcotest.test_case "a save can finish while typing the next Keeper name" `Quick
+            test_save_while_naming
+      ; Alcotest.test_case "only the most recent identical preview can settle" `Quick
+            test_repeated_preview
       ; Alcotest.test_case "new Keeper preview follows the edited role" `Quick
             (test_keeper_preview_after_role_change ~creating:true)
       ; Alcotest.test_case "existing Keeper preview follows the edited role" `Quick

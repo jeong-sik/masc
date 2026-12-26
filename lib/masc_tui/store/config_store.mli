@@ -78,6 +78,7 @@ type t = {
     (Wire_config.config_target * Wire_config.patch_op String_map.t) list;
   discard_confirm_armed : bool;
   dry_run_preview : dry_run_state;
+  preview_generation : int;
   dry_run_scroll_offset : int;
   save_state : save_state;
   last_snapshot_id : string option;
@@ -89,6 +90,7 @@ type t = {
   collapsed_categories : String_set.t;
   selected_field_index : int;
   editing_field_key : string option;
+  fields_at_rename : Wire_config.patch_op String_map.t;
   editing_buffer : string;
   editing_cursor : int;
   live_theme_fallback : string option;
@@ -164,6 +166,7 @@ val sync_live_tui_values :
     live state even if [runtime.toml] held an older value. *)
 
 val mark_dry_run_loading : t -> t
+val awaits_preview : generation:int -> Wire_config.patch_request -> t -> bool
 val mark_save_in_flight : t -> t
 val clear_in_flight : t -> t
 (** Reset in-flight [Save_in_flight] and [Dry_run_loading] states back to idle

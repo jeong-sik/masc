@@ -70,6 +70,7 @@ type t = {
     (Wire_config.config_target * Wire_config.patch_op String_map.t) list;
   discard_confirm_armed : bool;
   dry_run_preview : dry_run_state;
+  preview_generation : int;
   dry_run_scroll_offset : int;
   save_state : save_state;
   last_snapshot_id : string option;
@@ -81,6 +82,7 @@ type t = {
   collapsed_categories : String_set.t;
   selected_field_index : int;
   editing_field_key : string option;
+  fields_at_rename : Wire_config.patch_op String_map.t;
   editing_buffer : string;
   editing_cursor : int;
   live_theme_fallback : string option;
@@ -119,6 +121,7 @@ let empty =
     dirty_by_target = [];
     discard_confirm_armed = false;
     dry_run_preview = Dry_run_idle;
+    preview_generation = 0;
     dry_run_scroll_offset = 0;
     save_state = Save_idle;
     last_snapshot_id = None;
@@ -130,6 +133,7 @@ let empty =
     collapsed_categories = default_collapsed_for_tab Nav.Settings_general_ui;
     selected_field_index = 0;
     editing_field_key = None;
+    fields_at_rename = String_map.empty;
     editing_buffer = "";
     editing_cursor = 0;
     live_theme_fallback = None;
@@ -730,6 +734,15 @@ let selected_section t =
 let selected_section_fields t =
   match selected_section t with Some s -> s.fields | None -> []
 
+let cancel_edit_field t =
+  {
+    t with
+    editing_field_key = None;
+    fields_at_rename = String_map.empty;
+    editing_buffer = "";
+    editing_cursor = 0;
+  }
+
 let set_tab active_tab t =
   let active_cid =
     Wire_config.config_category_to_string
@@ -740,12 +753,10 @@ let set_tab active_tab t =
   in
   let next =
     {
-      t with
+      (cancel_edit_field t) with
       active_tab;
       collapsed_categories;
       selected_field_index = 0;
-      editing_field_key = None;
-      editing_buffer = "";
     }
   in
   let selected_section_idx = first_section_index_for_tab active_tab next in
@@ -759,19 +770,20 @@ let cycle_tab dir t =
   in
   set_tab next_tab t
 
+let drafts_with dirty_fields t =
+  let others =
+    List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
+      t.dirty_by_target
+  in
+  if String_map.is_empty dirty_fields then others
+  else (t.target, dirty_fields) :: others
+
 let set_target target t =
   if equal_config_target target t.target then t
   else
     (* Preserve staged edits per target so switching away and back never
        silently discards unsaved patches. *)
-    let without_old =
-      List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
-        t.dirty_by_target
-    in
-    let dirty_by_target =
-      if String_map.is_empty t.dirty_fields then without_old
-      else (t.target, t.dirty_fields) :: without_old
-    in
+    let dirty_by_target = drafts_with t.dirty_fields t in
     let restored_dirty =
       match
         List.find_opt
@@ -782,7 +794,7 @@ let set_target target t =
       | None -> String_map.empty
     in
     {
-      t with
+      (cancel_edit_field t) with
       target;
       schema = Observed.unreported;
       field_meta = String_map.empty;
@@ -795,20 +807,6 @@ let set_target target t =
       selected_section_idx = 0;
       tree_scroll_offset = 0;
       selected_field_index = 0;
-      editing_field_key = None;
-      editing_buffer = "";
-      editing_cursor = 0;
-    }
-
-let set_new_keeper_name new_keeper_name t =
-  if String.equal new_keeper_name t.new_keeper_name then t
-  else
-    {
-      t with
-      new_keeper_name;
-      dry_run_preview = Dry_run_idle;
-      dry_run_scroll_offset = 0;
-      save_state = Save_idle;
     }
 
 let set_search_query search_query t =
@@ -1058,7 +1056,11 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
   else t
 
 let mark_dry_run_loading t =
-  { t with dry_run_preview = Dry_run_loading; dry_run_scroll_offset = 0 }
+  { t with
+    dry_run_preview = Dry_run_loading;
+    preview_generation = t.preview_generation + 1;
+    dry_run_scroll_offset = 0 }
+
 let mark_save_in_flight t =
   { t with save_state = Save_in_flight t.dirty_fields }
 
@@ -1439,40 +1441,21 @@ let apply_tui_pref_op ~observed_at ~full_key op t =
   | Some (fk, v) -> update_schema_field_value ~full_key:fk ~value:v next
   | None -> next
 
-let stage_patch ~full_key op t =
-  let dirty_fields = String_map.add full_key op t.dirty_fields in
-  let dirty_by_target =
-    (t.target, dirty_fields)
-    :: List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
-         t.dirty_by_target
-  in
+let with_dirty_fields dirty_fields t =
   {
     t with
     dirty_fields;
-    dirty_by_target;
+    dirty_by_target = drafts_with dirty_fields t;
     discard_confirm_armed = false;
     dry_run_preview = Dry_run_idle;
     dry_run_scroll_offset = 0;
   }
 
+let stage_patch ~full_key op t =
+  with_dirty_fields (String_map.add full_key op t.dirty_fields) t
+
 let unstage_patch ~full_key t =
-  let dirty_fields = String_map.remove full_key t.dirty_fields in
-  let without =
-    List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
-      t.dirty_by_target
-  in
-  let dirty_by_target =
-    if String_map.is_empty dirty_fields then without
-    else (t.target, dirty_fields) :: without
-  in
-  {
-    t with
-    dirty_fields;
-    dirty_by_target;
-    discard_confirm_armed = false;
-    dry_run_preview = Dry_run_idle;
-    dry_run_scroll_offset = 0;
-  }
+  with_dirty_fields (String_map.remove full_key t.dirty_fields) t
 
 let op_restoring (f : Wire_config.schema_field) =
   let { Wire_config.table; key; _ } = f in
@@ -1509,21 +1492,7 @@ let revert_field (f : Wire_config.schema_field) t =
   | None -> unstage_patch ~full_key:f.full_key t
 
 let clear_dirty t =
-  let dirty_by_target =
-    List.filter (fun (tg, _) -> not (equal_config_target tg t.target))
-      t.dirty_by_target
-  in
-  {
-    t with
-    dirty_fields = String_map.empty;
-    dirty_by_target;
-    discard_confirm_armed = false;
-    dry_run_preview = Dry_run_idle;
-    dry_run_scroll_offset = 0;
-    editing_field_key = None;
-    editing_buffer = "";
-    editing_cursor = 0;
-  }
+  cancel_edit_field (with_dirty_fields String_map.empty t)
 
 let dirty_count t = String_map.cardinal t.dirty_fields
 let arm_discard_confirm t = { t with discard_confirm_armed = true }
@@ -1836,6 +1805,13 @@ let build_patch_request ~dry_run t =
                   ops;
                 }))
 
+let awaits_preview ~generation request t =
+  (* Repeating a preview can send identical patches. Only the latest send
+     can finish the pending preview, and only while the draft still matches. *)
+  Int.equal generation t.preview_generation
+  && t.dry_run_preview = Dry_run_loading
+  && build_patch_request ~dry_run:true t = Ok request
+
 let string_of_field_value = function
   | Wire_config.Val_bool b -> if b then "true" else "false"
   | Wire_config.Val_int n -> Int.to_string n
@@ -1880,6 +1856,9 @@ let begin_edit_new_keeper_name t =
   {
     t with
     editing_field_key = Some new_keeper_name_field_key;
+    (* A save for the old name can settle before Enter. Only an actual
+       rename carries these fields over to a second Keeper. *)
+    fields_at_rename = t.dirty_fields;
     editing_buffer = t.new_keeper_name;
     editing_cursor = String.length t.new_keeper_name;
     discard_confirm_armed = false;
@@ -1961,6 +1940,7 @@ let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
           {
             t with
             editing_field_key = Some f.full_key;
+            fields_at_rename = String_map.empty;
             editing_buffer = initial_buf;
             editing_cursor = String.length initial_buf;
             discard_confirm_armed = false;
@@ -1996,9 +1976,6 @@ let edit_field edit t =
       editing_cursor;
       discard_confirm_armed = false;
     }
-
-let cancel_edit_field t =
-  { t with editing_field_key = None; editing_buffer = ""; editing_cursor = 0 }
 
 let parse_strict_bool s =
   match String.lowercase_ascii (String.trim s) with
@@ -2043,16 +2020,15 @@ let commit_edit_field t =
       match Keeper_id.Keeper_name.of_string (String.trim t.editing_buffer) with
       | Error _ as error -> error
       | Ok name ->
-        let updated =
-          set_new_keeper_name (Keeper_id.Keeper_name.to_string name) t
-        in
-        Ok
-          {
-            updated with
-            editing_field_key = None;
-            editing_buffer = "";
-            editing_cursor = 0;
-          })
+          let new_keeper_name = Keeper_id.Keeper_name.to_string name in
+          let edited = cancel_edit_field t in
+          if String.equal new_keeper_name t.new_keeper_name then Ok edited
+          else
+            let fields =
+              String_map.union (fun _ current _ -> Some current)
+                t.dirty_fields t.fields_at_rename
+            in
+            Ok (with_dirty_fields fields { edited with new_keeper_name; save_state = Save_idle }))
   | Some key -> (
       let all_fields =
         (match Observed.to_option t.schema with
@@ -2165,13 +2141,7 @@ let commit_edit_field t =
                 preserve_selected_field_in ~fields:staged_fields
                   ~full_key:f.full_key staged
               in
-              Ok
-                {
-                  staged with
-                  editing_field_key = None;
-                  editing_buffer = "";
-                  editing_cursor = 0;
-                }))
+              Ok (cancel_edit_field staged)))
 
 let move_selection ~tree_rows ~delta t =
   match t.settings_pane with

@@ -259,8 +259,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.tui_preferences ~now result m
   | Msg.Reply_config_schema { target; meta; result } ->
       Update_http_settings.config_schema ~now ~target ~meta result m
-  | Msg.Reply_config_patch { request; result } ->
-      Update_http_settings.config_patch ~now ~request result m
+  | Msg.Reply_config_patch { submission; result } ->
+      Update_http_settings.config_patch ~now ~submission result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->

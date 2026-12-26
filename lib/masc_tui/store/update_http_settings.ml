@@ -84,14 +84,15 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
           ~en:"Config schema fetch" err m
       else (m, [])
 
-let config_patch ~now ~(request : Wire_config.patch_request)
+let config_patch ~now ~(submission : Cmd.config_submission)
     (result : (Wire_config.patch_response, Msg.http_error) result) (m : Model.t) =
-  let { Wire_config.target; keeper_name; dry_run; ops; _ } = request in
+  let { Wire_config.target; keeper_name; dry_run; ops; _ } = submission.patch in
   (* A preview describes every edit against one file revision. A save can
      still acknowledge a subset while more edits arrive. For creation the
      Keeper name travels outside those edits. *)
   let same_draft =
-    if dry_run then Config_store.build_patch_request ~dry_run m.config = Ok request
+    if dry_run then
+      Config_store.awaits_preview ~generation:submission.preview_generation submission.patch m.config
     else
       match target with
       | Target_keeper_create -> Option.equal String.equal keeper_name (Some m.config.new_keeper_name)

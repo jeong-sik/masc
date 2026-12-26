@@ -125,7 +125,10 @@ let test_pillar1_keeper_config_and_settings_lr () =
       { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
         expected_sha256 = Some rich_schema.file_sha256; dry_run; ops = [op] }
     in
-    Alcotest.(check bool) label true (posted = [Cmd.Post_config_patch expected])
+    Alcotest.(check bool) label true
+      (match posted with
+       | [ Cmd.Post_config_patch { patch; _ } ] -> patch = expected
+       | _ -> false)
   in
   let verify_keeper_config_context ~label m0 =
     Alcotest.(check bool) (label ^ ": is_keeper_config_active = true") true

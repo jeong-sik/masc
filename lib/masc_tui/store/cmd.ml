@@ -225,6 +225,11 @@ type get_request =
 type keeper_turn_interrupt_target =
   [ `Turn_token of string | `Operation_id of string ]
 
+type config_submission = {
+  patch : Wire_config.patch_request;
+  preview_generation : int;
+}
+
 type post_request =
   | Post_ask_answer of {
       keeper : string;
@@ -310,7 +315,7 @@ type post_request =
       expected_conversation_id : string option option;
     }
   | Post_sandbox_probe of [ `All | `Keeper of string | `Ssh_pool of string ]
-  | Post_config_patch of Wire_config.patch_request
+  | Post_config_patch of config_submission
   | Post_tui_preference of Wire_config.tui_preference_change
   | Post_keeper_turn_interrupt of {
       keeper : string;
@@ -1221,7 +1226,7 @@ let post_request_body = function
   | Post_auth_keeper_turn { keeper_id; message; expected_conversation_id } ->
       Wire_personal_keepers.encode_turn ~keeper_id ~message ~expected_conversation_id
   | Post_sandbox_probe target -> Wire_infra.encode_sandbox_probe_request target
-  | Post_config_patch req -> Wire_config.encode_patch_request req
+  | Post_config_patch { patch; _ } -> Wire_config.encode_patch_request patch
   | Post_tui_preference change ->
       Wire_config.encode_tui_preference_change change
   | Post_keeper_turn_interrupt { keeper; target } ->

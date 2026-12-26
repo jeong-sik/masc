@@ -1887,7 +1887,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
 
     async def test_guest_interjection_is_only_downloadable_during_the_consented_host_question(self):
-        from test_radio_addon import FakeVoice as DialogueVoice
+        from radio_fixture import FakeVoice as DialogueVoice
         self.air.prepare_panel = True
         self.air.wired_outputs.add("panel-guest-c")
         self.air.dialogue_voice = DialogueVoice(self.store.audio_dir)

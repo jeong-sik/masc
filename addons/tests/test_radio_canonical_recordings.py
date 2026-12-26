@@ -24,8 +24,8 @@ except ModuleNotFoundError as missing:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
-from test_radio_addon import FakeVoice, _kst_ts
-from test_radio_script_desk import STATION
+from radio_fixture import FakeVoice, _kst_ts
+from radio_script_desk_case import STATION
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource, normalize_isrc
 from recording_decider import Pair, names_line

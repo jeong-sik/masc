@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
 from script_desk import Verdict

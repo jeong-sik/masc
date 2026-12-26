@@ -13,12 +13,12 @@ from pathlib import Path
 import sys
 import unittest
 
-from test_radio_script_desk import CopyTests, EDITOR
+from radio_script_desk_case import EDITOR, ScriptDeskCase
 from patchbay_signal import delivery_body
 import radio_mcp
 
 
-class Station(CopyTests):
+class Station(ScriptDeskCase):
     timeline: Path
 
     async def exercise(self, *, review=False, decline=False, withdraw=False, lose_ack=False,

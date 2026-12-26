@@ -976,7 +976,7 @@ let the_reviewer_reads_the_server_a_link_names () =
   with_keeper (fun keeper ->
     save_patch keeper ~name:"channel" ~reviewed:true ();
     let read = ref [] in
-    let reply : Keeper_chat_slack.outgoing_reply =
+    let reply : Keeper_chat_slack_release.reply =
       { answer with text = "It is at https://192.0.2.7.example.org/plan?d=agenda" }
     in
     check outcome "the answer goes" ("goes", [])

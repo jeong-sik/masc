@@ -70,11 +70,14 @@ function isMeasured(text: string): boolean {
 /** No longer than this a text is a sign, such as the first letter of a day or of a person, and stays one. */
 const SIGN = 2
 const bare = (text: string): string => text.toLowerCase().replace(/\.$/, '')
-/** The days of the week and the months, in the language of a page and in English, in which many a design has them. */
-function calendar(lang: string): ReadonlySet<string> {
+/** The days of the week and the months, each in their order, in the language of a page and in English, in which many a design has them. */
+export function calendar(lang: string): string[][] {
   const say = (language: string, what: Intl.DateTimeFormatOptions, date: number) => bare(new Intl.DateTimeFormat(language, { ...what, timeZone: 'UTC' }).format(date))
-  return new Set([lang.split('-')[0] ?? lang, 'en'].flatMap(language => (['long', 'short'] as const).flatMap(width =>
-    Array.from({ length: 12 }, (_, i) => [say(language, { weekday: width }, Date.UTC(2026, 0, i + 1)), say(language, { month: width }, Date.UTC(2026, i))]).flat())))
+  return [lang.split('-')[0] ?? lang, 'en'].flatMap(language => (['long', 'short', 'narrow'] as const).flatMap(width => [
+    Array.from({ length: 7 }, (_, i) => say(language, { weekday: width }, Date.UTC(2026, 0, i + 1))),
+    Array.from({ length: 12 }, (_, i) => say(language, { month: width }, Date.UTC(2026, i))),
+  // In some languages the short name of a month is its number alone, and rows are numbered too.
+  ])).filter(turn => turn.every(name => /\p{L}/u.test(name)))
 }
 
 /** Of several texts the one that is most, and the first of those that are as much. */
@@ -86,7 +89,7 @@ function most(all: Iterable<number>, of: (i: number) => number): number | undefi
 
 function rewritten(said: readonly Said[], lang: string, amount: (is: Amount) => string, word: (one: Said, isName: boolean) => string | null): Rewritten {
   const amounts = said.map(({ text }) => amountIn(text)), all = said.keys().filter(i => !amounts[i] && !isMeasured(said[i]!.text)).toArray()
-  const days = calendar(lang), isSign = (i: number) => lengthOf(said[i]!.text) <= SIGN
+  const days = new Set(calendar(lang).flat()), isSign = (i: number) => lengthOf(said[i]!.text) <= SIGN
   // Of the texts in one line the longest speaks. A thing is named by the largest of its letters, and a day has the name that it has.
   const lines = [...Map.groupBy(all, i => said[i]!.block).values()].flatMap(here => most(here, i => lengthOf(said[i]!.text)) ?? []).toSorted((a, b) => a - b)
   const things = Map.groupBy(lines.filter(i => said[i]!.thing !== null && !said[i]!.pressed).toSorted((a, b) => Number(isSign(a)) - Number(isSign(b))), i => said[i]!.thing)

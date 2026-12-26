@@ -9,7 +9,7 @@ import { PHOTOGRAPH } from './eyes/photographs.ts'
 import { MARK, OF } from './expand.ts'
 import { anywhere, fresh } from './fresh.ts'
 import type { Stress } from './protocol.ts'
-import { longer, type Rewritten, shorter } from './rewrite.ts'
+import { calendar, longer, type Rewritten, shorter } from './rewrite.ts'
 import { clipped, type Stage } from './states.ts'
 
 export interface Other {
@@ -52,11 +52,11 @@ async function change(run: Drawing['run'], stress: Stress, at: string | null, la
       return { stress, now }
     }
     case 'many': {
-      const lists = await run(grow, MARK, OF, at)
+      const lists = await run(grow, MARK, OF, at, calendar(lang))
       return lists.length ? { stress, lists } : undefined
     }
     case 'empty': {
-      const { lists, pictures } = await run(empty, MARK, OF, at, PHOTOGRAPH.source)
+      const { lists, pictures } = await run(empty, MARK, OF, at, calendar(lang), PHOTOGRAPH.source)
       return lists.length || pictures ? { stress, lists, pictures } : undefined
     }
     case 'large': await run(enlarge, MARK, at); return { stress }

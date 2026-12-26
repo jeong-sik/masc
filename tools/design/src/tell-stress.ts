@@ -64,5 +64,5 @@ export function tellStress(frame: string, at: string | undefined, { done, flaws,
 export function tellUnchanged(stress: Stress, frame: string, at: string | undefined, { missing }: Unchanged): string {
   if (missing) return `there is no ${at} in the drawing at ${frame}`
   const where = at === undefined ? 'on the page' : `in ${at}`
-  return stress === 'many' || stress === 'empty' ? `there is no list ${where}: no li, no row, and no boxes of one class beside each other that hold the same` : `there are no words ${where} that could be ${stress === 'long' ? 'longer' : 'shorter'}`
+  return stress === 'many' || stress === 'empty' ? `there is no list ${where}, other than of a menu, a form or a calendar: no li, no row, and no boxes of one class beside each other that hold the same` : `there are no words ${where} that could be ${stress === 'long' ? 'longer' : 'shorter'}`
 }

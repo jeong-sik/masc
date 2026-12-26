@@ -53,6 +53,39 @@ function filled({ kids, style, shown, isDrawn }: Inside, of: string): Element[][
   return groups
 }
 
+/**
+ * Tells days and months that go on from one to the next: the columns of a week,
+ * the rows of its hours, the squares of a month. Its author has counted these
+ * too: a week never has more days, and none is ever gone. What stands in a day
+ * still comes from somewhere, and so do things on some days alone. `calendar`
+ * has the names in their order.
+ */
+function tellDays(calendar: readonly (readonly string[])[]): (all: readonly Element[]) => boolean {
+  const SHORTEST = 28, FEWEST = 3    // Days of a month, and of a week that is not shown whole.
+  const textsIn = (e: Element): Text[] => {
+    const texts: Text[] = [], walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node instanceof Text) texts.push(node)
+    return texts
+  }
+  // In a month each number is one more than the one before. Rows are numbered too, but seldom so far.
+  const months: Text[][] = []
+  let month: Text[] = []
+  for (const text of textsIn(document.body)) {
+    const day = Number(text.data)
+    if (day === 1 && month.length >= SHORTEST) month = []
+    if (day === month.length + 1 && month.push(text) === SHORTEST) months.push(month)
+  }
+  const numbers = months.flat()
+  return all => {
+    if (all.filter(e => numbers.some(n => e.contains(n))).length * 2 > all.length) return true
+    const words = all.map(e => textsIn(e).flatMap(text => text.data.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []))
+    return all.length >= FEWEST && calendar.some(turn => {
+      const days = words.map(said => said.find(word => turn.includes(word)))
+      return turn.some((_, from) => days.every((day, i) => day === turn[(from + i) % turn.length]))
+    })
+  }
+}
+
 function nameIn(e: Element, of: string): string { return e.getAttribute(of)?.split(' ')[0] ?? `${e.localName}${e.classList[0] && !e.matches('li, tr') ? `.${e.classList[0]}` : ''}` }
 /** Its own, or that of what holds it where it has none, such as the body of a table that nobody wrote. */
 export function markIn(e: Element, mark: string): string { return e.closest(`[${mark}]`)?.getAttribute(mark) ?? 'the page' }
@@ -82,10 +115,10 @@ export function texts(mark: string, of: string, at: string | null, now: readonly
 texts.uses = [inside, filled, isIn]
 
 /** Puts more things after the last of each kind. In a list of lists only the first one grows, so that things of a kind come out unlike. */
-export async function grow(mark: string, of: string, at: string | null): Promise<Grown[]> {
+export async function grow(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[]): Promise<Grown[]> {
   const TIMES = 4, MOST_NEW = 1000   // Elements in all: a page takes the longer to be read the more it holds.
-  const groups = filled(inside(mark), of).filter(all => isIn(all[0]!.parentElement, mark, at))
-  const chosen = groups.filter(all => groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
+  const groups = filled(inside(mark), of).filter(all => isIn(all[0]!.parentElement, mark, at)), areDays = tellDays(calendar)
+  const chosen = groups.filter(all => !areDays(all) && groups.every(g => g === all || !g.some(e => e.contains(all[0]!)) || g[0]!.contains(all[0]!)))
   const grown: Grown[] = [], pictures: HTMLImageElement[] = []
   // The innermost come first, and what is put after the outer ones is made of those whose own lists stayed.
   for (const all of chosen.toReversed()) {
@@ -108,11 +141,11 @@ export async function grow(mark: string, of: string, at: string | null): Promise
   await Promise.all(pictures.map(p => p.decode().catch(() => undefined)))
   return grown.reverse()
 }
-grow.uses = [inside, filled, isIn, markIn, nameIn]
+grow.uses = [inside, filled, tellDays, isIn, markIn, nameIn]
 
 /** Takes all things out of every list, and the photographs from their places. `address` matches those of a photograph. */
-export async function empty(mark: string, of: string, at: string | null, address: string): Promise<{ readonly lists: readonly Emptied[]; readonly pictures: number }> {
-  const tools = inside(mark), groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at))
+export async function empty(mark: string, of: string, at: string | null, calendar: readonly (readonly string[])[], address: string): Promise<{ readonly lists: readonly Emptied[]; readonly pictures: number }> {
+  const tools = inside(mark), areDays = tellDays(calendar), groups = filled(tools, of).filter(all => isIn(all[0]!.parentElement, mark, at) && !areDays(all))
   const outer = groups.filter(all => !groups.some(g => g !== all && g.some(e => e.contains(all[0]!))))
   const lists = outer.map(all => ({ holder: all[0]!.parentElement!, what: nameIn(all[0]!, of), was: all.length }))
   for (const e of outer.flat()) e.remove()
@@ -145,7 +178,7 @@ export async function empty(mark: string, of: string, at: string | null, address
   await Promise.all(gone.map(p => p.decode().catch(() => undefined)))
   return { lists: lists.map(({ holder, what, was }) => ({ at: markIn(holder, mark), what, was, near: near(holder) })), pictures: grounds + gone.length }
 }
-empty.uses = [inside, filled, isIn, markIn, nameIn]
+empty.uses = [inside, filled, tellDays, isIn, markIn, nameIn]
 
 /** Text alone at twice its size, with what is measured in it, as Firefox and Safari enlarge it. The words of a drawing stay. */
 export function enlarge(mark: string, at: string | null): void {

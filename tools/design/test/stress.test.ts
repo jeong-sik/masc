@@ -13,6 +13,9 @@ const PATIENT = { ...drawing, timeout: 300_000 }, FRAME = { width: 600, height: 
 /** One dark point. */
 const LOAF = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQUlICAADQAGd9VjPaAAAAAElFTkSuQmCC'
 
+/** Five weeks: the last two days of a month, the next one, and three days more. */
+const MONTH = Array.from({ length: 5 }, (_, week) => `<tr>${Array.from({ length: 7 }, (_, day) => `<td>${((week * 7 + day + 28) % 30) + 1}</td>`).join('')}</tr>`).join('')
+
 /** Elements go by their ids here. */
 interface Case {
   readonly stress: Stress
@@ -35,20 +38,25 @@ const CASES: readonly Case[] = [
     body: '<button id="yes">Order a loaf</button> <button id="no">Cancel it</button> <p>What you order until six in the evening is baked in the night and waits at the gate.</p>',
   },
   {
-    // Nobody takes the links out of a menu. White letters need their photograph.
-    stress: 'empty', done: ['told: told says Nothing baked today', 'said: none says Nobody has ordered', 'mute: nothing says so', 'photographs 1'], flaws: ['contrast over'],
+    // Nobody takes the links out of a menu, or the days out of a week or a month. White letters need their photograph.
+    stress: 'empty', done: ['told: told says Nothing baked today', 'said: none says Nobody has ordered', 'mute: nothing says so', 'monday: nothing says so', 'photographs 1'], flaws: ['contrast over'],
     styles: `#told:empty::after { content: "Nothing baked today" } #none { display: none } #box:not(:has(li)) #none { display: block }
       #photo { background: #fff url(${LOAF}) 0 0 / cover } #over { margin: 0; padding: 20px; color: #eee }`,
     body: `<nav><ul id="menu"><li><a href="#">Home</a></li><li><a href="#">Orders</a></li></ul></nav><ul id="told"><li>Rye</li><li>Spelt</li></ul>
       <section id="box"><ul id="said"><li>Oats</li></ul><p id="none">Nobody has ordered</p></section>
-      <table><tbody id="mute"><tr><td>Flour</td><td>Water</td></tr></tbody></table><div id="photo"><p id="over">From the oven</p></div>`,
+      <table><tbody id="mute"><tr><td>Flour</td><td>Water</td></tr></tbody></table><ul id="week"><li>Mon <ul id="monday"><li>Rye</li></ul></li><li>Tue</li><li>Wed</li></ul>
+      <table><tbody id="month">${MONTH}</tbody></table>
+      <div id="photo"><p id="over">From the oven</p></div>`,
   },
   {
-    // The fields of a form and its buttons are as many as they are. Of the days the first has more loaves than the others.
-    stress: 'many', done: ['row: 3 to 12', 'wraps: 2 to 8', 'days: 2 to 8', 'monday: 1 to 4'], flaws: ['spill last'],
+    // The fields of a form, its buttons and the days of a week are as many as they are, and there can be more things on some of the days. Of the ovens the first has more loaves than the others.
+    stress: 'many', done: ['row: 3 to 12', 'wraps: 2 to 8', 'ovens: 2 to 8', 'first: 1 to 4', 'friday: 1 to 4', 'some: 3 to 12', 'queue: 3 to 12'], flaws: ['spill last'],
     styles: '.row { display: flex; gap: 10px } .row > li { flex: none; width: 150px } #wraps { flex-wrap: wrap }',
     body: `<ul class="row" id="row"><li>Rye</li><li>Spelt</li><li id="last">Oats</li></ul><ul class="row" id="wraps"><li>Rye</li><li>Spelt</li></ul>
-      <ul id="days"><li>Monday <ul id="monday"><li>Rye</li></ul></li><li>Tuesday <ul id="tuesday"><li>Oats</li></ul></li></ul>
+      <ul id="ovens"><li>By the door <ul id="first"><li>Rye</li></ul></li><li>By the wall <ul><li>Oats</li></ul></li></ul>
+      <ul id="week"><li>December 25, Fri <ul id="friday"><li>Rye</li></ul></li><li>December 26, Sat <ul><li>Oats</li></ul></li><li>December 27, Sun</li></ul>
+      <ul id="some"><li>Monday, for the school</li><li>Thursday, for the market</li><li>Friday, for the gate</li></ul>
+      <table><tbody id="queue"><tr><td>1</td><td>Ada</td></tr><tr><td>2</td><td>Ben</td></tr><tr><td>3</td><td>Cho</td></tr></tbody></table>
       <form><div class="field"><label>Name <input></label></div><div class="field"><label>Phone <input></label></div><div class="bar"><button>Order</button> <button>Cancel</button></div></form>`,
   },
   {

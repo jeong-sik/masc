@@ -127,7 +127,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     expect(view.queryByText('s3')).toBeNull()
   })
 
-  it('requests scrolling on keyboard moves and leaves the reader in place on live updates', () => {
+  it('reveals the selected row on navigation or layout changes and never on live updates alone', () => {
     const channel = { kind: 'conversation', id: 'room' } as const
     const selected = [message('slack', 's2', 120, channel), message('slack', 's1', 110, channel)]
     const expanded = [message('slack', 's3', 130, channel), ...selected]
@@ -147,8 +147,27 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
       update(expanded)
       update([message('discord', 'd1', 150), ...expanded])
       expect(scrolls).toEqual([])
+      // The cursor still points to the group containing s2. Show that
+      // row when the group splits into columns, even though s3 is newer.
+      fireEvent.change(view.getByLabelText('열 나누기'), { target: { value: 'service' } })
+      expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
+      fireEvent.change(view.getByLabelText('시간축 단위'), { target: { value: 'second' } })
+      expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
+      fireEvent.change(view.getByLabelText('열 나누기'), { target: { value: 'stream' } })
+      expect(scrolls.pop()?.contains(view.getByText('s3'))).toBe(true)
+      // A repeated boundary key can bring a manually scrolled view back
+      // to the same selection without picking the new leading row.
+      press('End')
+      expect(scrolls.pop()?.contains(view.getByText('s3'))).toBe(true)
+      fireEvent.change(view.getByLabelText('열 나누기'), { target: { value: 'service' } })
+      expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
+      press('Home')
+      expect(scrolls.pop()?.contains(view.getByText('d1'))).toBe(true)
       press('ArrowUp')
       expect(scrolls.pop()?.contains(view.getByText('d1'))).toBe(true)
+      update([message('slack', 's5', 160, channel), ...expanded])
+      fireEvent.change(view.getByLabelText('시간축 단위'), { target: { value: 'minute' } })
+      expect(scrolls).toEqual([])
     } finally {
       if (original) Object.defineProperty(prototype, 'scrollIntoView', original)
       else Reflect.deleteProperty(prototype, 'scrollIntoView')

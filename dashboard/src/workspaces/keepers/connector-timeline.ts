@@ -107,6 +107,11 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
 const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 40
 
+function revealCursor(container: HTMLElement | null) {
+  container?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
+    ?.scrollIntoView?.({ block: 'nearest' })
+}
+
 const groupOpen = (open: ReadonlySet<string>, group: StreamGroup) =>
   open.size > 0 && expansionKeys(group).some(key => open.has(key))
 
@@ -399,13 +404,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useLayoutEffect(() => {
     if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
   }, [cursorRow, cursorIndex])
-  // Only a keyboard move chooses a new row. A live refresh can move that
-  // row while the reader has scrolled elsewhere.
+  // Changing the layout or the time unit is an explicit action. A new
+  // page may move the selected row while the reader is looking elsewhere.
   useLayoutEffect(() => {
-    if (cursorRow === null) return
-    const node = start.current?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
-    node?.scrollIntoView?.({ block: 'nearest' })
-  }, [cursorRow])
+    if (cursorRow !== null) revealCursor(start.current)
+  }, [cursorRow, mode, scale])
   useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
@@ -440,7 +443,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
 
       const moveTo = (index: number) => {
         const item = items[index]
-        if (item && index !== cursorIndex) setCursorRow(leadingRow(item).id)
+        if (!item) return
+        if (index === cursorIndex) revealCursor(start.current)
+        else setCursorRow(leadingRow(item).id)
       }
       if (event.code === 'KeyJ' || event.code === 'ArrowDown') {
         event.preventDefault()

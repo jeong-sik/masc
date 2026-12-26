@@ -1,3 +1,4 @@
+From Stdlib Require Import Bool.
 From MascConnector Require Import ConnectorLaws.
 From MascOutsideText Require OutsideTextLaws.
 From MascSlackTurnAdmission Require SlackTurnAdmissionLaws Composition.
@@ -121,3 +122,83 @@ Module StoredMessage.
     Qed.
   End Run.
 End StoredMessage.
+
+(** A live tool question in an invited Slack turn. This is the path through
+    [Keeper_tool_approval_registry.settle_reviewed] and the two checks around
+    publishing the settlement in [Keeper_tool_approval_gate]. It does not
+    cover an answer recovered from the late journal or the Gate queue. *)
+Module LiveChat.
+  Definition answered (checked : option W.reviewer_status) (same won yes : bool) :=
+    let plan := W.plan_review checked in
+    match plan with
+    | W.Try_claim W.Answer_waiter => W.may_take_waiter plan same && won && yes
+    | W.Try_claim W.Retire_waiter | W.Decline_reviewer | W.Defer_review | W.Consult_timeout =>
+        false
+    end.
+
+  (** [same] is physical identity under the registry lock. [won] is the
+      host's atomic claim. Retiring an obsolete wait also claims it. *)
+  Lemma answered_exact : forall checked same won yes,
+    answered checked same won yes = true <->
+    checked = Some W.Authorized /\ same = true /\ won = true /\ yes = true.
+  Proof. intros [[| |why|]|] [] [] []; cbn; intuition congruence. Qed.
+
+  Section Invitation.
+    Context {P S L G : Type}.
+    Variable equal : StoredMessage.registration L G -> StoredMessage.registration L G -> bool.
+    Hypothesis exact : forall a b, equal a b = true <-> a = b.
+    Variables (p_eqb : P -> P -> bool) (s_eqb : S -> S -> bool).
+    Variables (original : L) (invitation : G) (held : W.grant P S).
+    Variable reviewer : W.identity P S.
+
+    (** The host supplies a trusted snapshot per check. [owner] is present
+        only for a live registration with management rights. [current] also
+        requires an available app, the same linked sender and the same
+        destination. The reviewer is the one who answered this wait. *)
+    Record reading := Read
+      { writer : A.writer P; link : L; grant : G; owner : option P
+      ; accounts : S -> S -> W.account_fact P; managers : W.managers P
+      ; writers : W.record_state P S; current : bool }.
+
+    Definition same_question (r : reading) :=
+      current r && W.grant_applies p_eqb s_eqb (managers r) (accounts r) held (writers r) W.Nobody.
+
+    Definition accepts (r : reading) :=
+      match StoredMessage.run_writer equal (StoredMessage.Invitation original invitation)
+              (writer r) (link r) (grant r), owner r with
+      | A.Guest, Some p => same_question r && W.same_as p_eqb (accounts r) (W.Person p) reviewer
+      | _, _ => false
+      end.
+
+    Definition still_their_call (r : reading) : Prop :=
+      writer r = A.Guest /\ link r = original /\ grant r = invitation /\
+      same_question r = true /\
+      exists p, owner r = Some p /\ W.same_as p_eqb (accounts r) (W.Person p) reviewer = true.
+
+    Lemma accepts_exact r : accepts r = true <-> still_their_call r.
+    Proof.
+      unfold still_their_call, accepts.
+      pose proof (proj1 (StoredMessage.guest_recheck_exact equal exact original invitation
+                           (writer r) (link r) (grant r))) as Guest.
+      set (now := StoredMessage.run_writer equal (StoredMessage.Invitation original invitation)
+                    (writer r) (link r) (grant r)) in *.
+      rewrite (proj1 (A.a_guest_turn_is_only_for_a_guest P now)) in Guest.
+      split.
+      - clearbody now. destruct now; try discriminate.
+        destruct (owner r) as [p|]; [|discriminate].
+        intros H. apply andb_prop in H as [Current Person].
+        destruct (proj1 Guest eq_refl) as [Writer [Link Grant]].
+        split; [exact Writer|]. split; [exact Link|]. split; [exact Grant|].
+        split; [exact Current|]. exists p. split; [reflexivity | exact Person].
+      - intros [Writer [Link [Grant [Current [p [Owner Person]]]]]].
+        rewrite (proj2 Guest (conj Writer (conj Link Grant))), Owner, Current, Person.
+        reflexivity.
+    Qed.
+
+    Theorem approval_across_settlement checked same won yes before after :
+      answered checked same won yes && (accepts before && accepts after) = true <->
+      (checked = Some W.Authorized /\ same = true /\ won = true /\ yes = true) /\
+      (still_their_call before /\ still_their_call after).
+    Proof. rewrite !andb_true_iff, answered_exact, !accepts_exact. reflexivity. Qed.
+  End Invitation.
+End LiveChat.

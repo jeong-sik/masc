@@ -313,7 +313,8 @@ let test_unread_account_asks () =
 
 let check_chat_question ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
-    ?(accepted = true) ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
+    ?(on_approval = Fun.id) ?(accepted = true) ?(released = accepted)
+    ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
   let base_path = installation.base_path and registry = Registry.create () in
   let modes = Mode.shared () in
   let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
@@ -330,6 +331,8 @@ let check_chat_question ?(before_request = fun call -> call ())
       let settled = before_answer ~registry ~approval_id ~tool_call_id
           (fun () -> answer installation.admin_user_id) in
       check bool "only the original current scope can be answered" accepted settled
+    | Keeper_chat_events.Tool_approval_settled { outcome = Answered_approve; _ } ->
+      on_approval ()
     | _ -> ()
   in
   let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
@@ -338,7 +341,7 @@ let check_chat_question ?(before_request = fun call -> call ())
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
   match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
   | ElicitToolApproval prompt ->
-    let expected = if accepted then Agent_core.Hooks.Approved else Agent_core.Hooks.Denied in
+    let expected = if released then Agent_core.Hooks.Approved else Agent_core.Hooks.Denied in
     check bool "the decision stays with the original question" true
       (gate.tool_approval { prompt; invocation; tool_name; input } = expected)
   | _ -> fail "Yolo cannot replace the selected human"
@@ -700,9 +703,9 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
-let test_slack_sender () =
+let with_invitation run =
   with_slack @@ fun () ->
-  let team = "T0TEAM1" and user = "U0GUEST1" and owner = "U0OWNER" in
+  let user = "U0GUEST1" in
   let grant (installation : F.t) id =
     let subject = Authz_slack_guest_event.By_code
       { owner_link = F.slack_owner_link installation ~keeper:keeper_name
@@ -737,11 +740,43 @@ let test_slack_sender () =
   with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
+  let revoke () =
+    Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id first
+    |> Result.map_error Authz_write.error_to_string |> ok
+  in
+  let reinvite () = route installation (grant installation "slack-grant-next") in
+  ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  run ~clock ~installation ~turn ~restart ~write ~user ~original ~channel ~revoke ~reinvite
+;;
+
+(* The owner's answer has already won the live wait. Change only the
+   invitation at the publication boundary, before control returns to the
+   tool. The very same Slack account can ask again on the new invitation. *)
+let test_reinvited_during_settlement () =
+  with_invitation @@ fun ~clock ~installation ~turn ~restart ~write:_ ~user:_ ~original:_
+      ~channel ~revoke ~reinvite ->
+  let origin = Gate.origin_of_channel ~keeper_name channel in
+  let replacement = ref None in
+  let on_approval () =
+    revoke ();
+    replacement := Some (reinvite ())
+  in
+  check_chat_question ~on_approval ~released:false ~origin ~clock ~installation ~turn ();
+  match !replacement with
+  | None -> fail "the owner's approval must reach publication"
+  | Some channel ->
+    let fresh = restart ~continuation:(Some channel) () in
+    check_chat_question ~origin:(Gate.origin_of_channel ~keeper_name channel)
+      ~clock ~installation ~turn:fresh ()
+;;
+
+let test_slack_sender () =
+  with_invitation @@ fun ~clock ~(installation : F.t) ~turn ~restart ~write
+      ~user ~original ~channel ~revoke ~reinvite ->
   let environment = Runtime_account_access.Multi_account_zone installation.zone in
   check bool "the guest never receives the approval buttons" false
     (Slack_sender_access.may_post_approval environment ~keeper:keeper_name
        ~app_workspace:(Some team) channel);
-  ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
   check_unselected ~write turn ~live:true;
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   let review = match call () with
@@ -888,11 +923,9 @@ let test_slack_sender () =
     | Block _ -> ()
     | _ -> fail "the gate must refuse this sender"
   in
-  Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
-    first
-  |> Result.map_error Authz_write.error_to_string |> ok;
+  revoke ();
   obsolete ();
-  let next_route = route installation (grant installation "slack-grant-next") in
+  let next_route = reinvite () in
   obsolete ();
   (match Outside.check delayed ~identity_tool_index ~tool_name ~input with
    | Reject _ -> ()
@@ -1478,6 +1511,8 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "an invitation changes while publishing the owner's approval"
+                    `Quick test_reinvited_during_settlement
                 ; test_case "an owner schedule needs its original registration"
                     `Quick test_missing_schedule_registration
                 ; test_case "an owner schedule keeps working with a stale reply address"

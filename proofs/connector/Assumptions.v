@@ -31,6 +31,7 @@ Print Assumptions Composition.guest_writer.
 Print Assumptions Composition.StoredMessage.guest_recheck_exact.
 Print Assumptions Composition.StoredMessage.a_guests_message_names_no_person.
 Print Assumptions Composition.StoredMessage.a_guests_message_acts_for_nobody.
+Print Assumptions Composition.LiveChat.approval_across_settlement.
 Print Assumptions no_partial_multi.
 Print Assumptions buttons_exact.
 Print Assumptions record_exact.

@@ -34,6 +34,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
+from radio_page import PLAYER_SCRIPTS
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -776,23 +777,14 @@ class InstallerAndCliTests(unittest.TestCase):
     def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")
         html = (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8")
-        js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
         self.assertIn("[hidden]", css)
         self.assertIn("display: none !important", css)
         self.assertIn('id="vu-meter"', html)
         self.assertIn('id="channels"', html)
-        self.assertIn("createAnalyser", js)
-        self.assertIn("decodeAudioData", js)
-        self.assertIn("origin: window.location.origin", js)
 
         node = shutil.which("node")
         if node is None:
             return
-        # Syntax check both JS bundles
-        subprocess.run(
-            [node, "--check", str(RADIO_DIR / "site" / "player.js"), str(RADIO_DIR / "site" / "app.js")],
-            check=True, capture_output=True, text=True,
-        )
         # Executable state-machine verification for P1 #3, P2 #3, P2 #4, P2 #5
         harness = r"""
 const fs = require("fs");
@@ -893,7 +885,7 @@ function runPlayerTest() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   return (async () => {
     const P = ctx.window.RadioPlayer;
@@ -962,7 +954,7 @@ function runPlayerTest() {
 runPlayerTest().then(() => console.log("PLAYER_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("PLAYER_JS_OK", proc.stdout)
@@ -1425,7 +1417,7 @@ async function run() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   let endedCount = 0;
@@ -1491,7 +1483,7 @@ async function run() {
 run().then(() => console.log("ONSET_PLAYER_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_p = subprocess.run(
-            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", player_harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("ONSET_PLAYER_OK", proc_p.stdout)

@@ -36,10 +36,6 @@ TESTS_DIR = Path(__file__).resolve().parent
 ADDONS_DIR = TESTS_DIR.parent
 REPO_ROOT = ADDONS_DIR.parent
 RADIO_DIR = ADDONS_DIR / "radio"
-# player.js and the scripts it needs, in the order of the page.
-PLAYER_SCRIPTS = [
-    RADIO_DIR / "site" / name for name in ("provider_apis.js", "apple_music.js", "mini.js", "player.js")
-]
 for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
@@ -62,6 +58,7 @@ from models import (
 from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
+from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from worker import TOOL_SPECS, RadioWorker
 

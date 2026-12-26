@@ -525,9 +525,12 @@ let test_cli_workspace ?(linked_worktree = false) () =
             (Eio.Stdenv.process_mgr env) Eio.Buf_read.take_all
             ([ executable ] @ identity @ [ "--keep-recent"; "0" ] @ args)
         in
-        Alcotest.(check bool) "CLI reports the producer checkpoint" reports_checkpoint
-          (List.mem ("checkpoint: " ^ checkpoint_path)
-             (String.split_on_char '\n' output));
+        let lines = String.split_on_char '\n' output in
+        Alcotest.(check bool)
+          "CLI reports the workspace and the producer checkpoint"
+          reports_checkpoint
+          (List.mem ("workspace: " ^ base_path) lines
+           && List.mem ("checkpoint: " ^ checkpoint_path) lines);
         print_string output;
         output
       in

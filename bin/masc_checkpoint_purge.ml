@@ -143,10 +143,11 @@ let with_apply_lease ~apply ~base_path f =
     in
     Fun.protect ~finally:(fun () -> Server_startup_takeover.release_base_path_lease lease) f)
 
-let print_report ~keeper_name ~trace ~checkpoint_path computed =
+let print_report ~base_path ~keeper_name ~trace ~checkpoint_path computed =
   let report = computed.report in
   let before_len = String.length (Agent_core.Checkpoint.to_string computed.checkpoint) in
   let after_len = String.length (Agent_core.Checkpoint.to_string computed.purged) in
+  Printf.printf "workspace: %s\n" base_path;
   Printf.printf "keeper: %s\n" keeper_name;
   Printf.printf "trace: %s\n" trace;
   Printf.printf "checkpoint: %s\n" checkpoint_path;
@@ -373,7 +374,7 @@ let () =
          ; named
          })
   in
-  let print_report = print_report ~keeper_name ~trace ~checkpoint_path in
+  let print_report = print_report ~base_path ~keeper_name ~trace ~checkpoint_path in
   if not !apply
   then (
     print_report (compute ());

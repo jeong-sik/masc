@@ -2,10 +2,10 @@
 
     Appends one [Candle_event.Granted] row to [<base path>/.masc/candle-ledger.jsonl]
     through {!Candle_grant.grant} (cursor-checked, CAS-retried) and prints the
-    receipt. The reason names the occasion and is the duplicate key with the
-    keeper: granting the same keeper under the same reason twice is refused,
-    so a retried grant run cannot pay twice. Grants emit no keeper wake; a
-    keeper learns its balance on its own next turn. *)
+    receipt and the workspace it is in. The reason names the occasion and is the
+    duplicate key with the keeper: granting the same keeper under the same reason
+    twice is refused, so a retried grant run cannot pay twice. Grants emit no
+    keeper wake; a keeper learns its balance on its own next turn. *)
 
 let usage =
   {|Usage: masc_candle_grant --keeper NAME --amount-milli N --reason TEXT [OPTIONS]
@@ -104,11 +104,12 @@ let () =
   with
   | Ok receipt ->
     Printf.printf
-      "granted %d milli-Candle to %s (%s); balance %d\n"
+      "granted %d milli-Candle to %s (%s); balance %d\nworkspace: %s\n"
       receipt.Candle_grant.amount_milli
       receipt.Candle_grant.keeper
       receipt.Candle_grant.reason
       receipt.Candle_grant.balance_milli
+      base_path
   | Error grant_error ->
     error ("grant refused: " ^ Candle_grant.error_to_string grant_error)
 ;;

@@ -67,6 +67,8 @@ def main(exe):
             raise AssertionError(f"grant failed: {first.stderr!r}")
         if "granted 10 milli-Candle to alpha (welcome gift); balance 10" not in first.stdout:
             raise AssertionError(f"receipt missing: {first.stdout!r}")
+        if f"workspace: {os.path.realpath(base)}" not in first.stdout.splitlines():
+            raise AssertionError(f"the workspace of the gift is not named: {first.stdout!r}")
         rows = ledger_rows(base)
         if len(rows) != 2 or '"kind":"granted"' not in rows[1]:
             raise AssertionError(f"expected policy + granted rows: {rows!r}")

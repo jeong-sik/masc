@@ -641,21 +641,26 @@ describe('files', () => {
   const sha256 = 'a'.repeat(64)
   const attachmentId = `att_${sha256}`
   const image = new File([new Uint8Array(8)], 'shot.png', { type: 'image/png' })
+  type UploadAnswer = (request: RequestInit) => Response | Promise<Response>
   /** Answers uploads beside the Board. */
-  const uploads = (answer: () => Response) => vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  const uploads = (answer: UploadAnswer) => vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!String(input).includes('/api/v1/attachments')) return board.fetch(input, init)
-    return init?.method === 'POST' ? answer() : new Response(null, { status: 404 })
+    return init?.method === 'POST' ? answer(init) : new Response(null, { status: 404 })
   })
   const attach = () => fireEvent.change(post().getByTestId('attachment-file-input'), { target: { files: [image] } })
   const chip = (status: string) => waitFor(() =>
     expect(post().getByTestId('attachment-chip').getAttribute('data-status')).toBe(status))
 
-  const uploaded = () => Response.json({ ok: true, data: {
-    id: attachmentId, attachment_id: attachmentId, sha256, url: `/api/v1/attachments/${attachmentId}`,
-    mime_type: 'image/png', kind: 'image', bytes: 8, filename: 'shot.png', origin: 'user_upload',
-  } }, { status: 201 })
+  function uploadedFile(filename: string, hash: string) {
+    const id = `att_${hash}`
+    return Response.json({ ok: true, data: {
+      id, attachment_id: id, sha256: hash, url: `/api/v1/attachments/${id}`,
+      mime_type: 'image/png', kind: 'image', bytes: 8, filename, origin: 'user_upload',
+    } }, { status: 201 })
+  }
+  const uploaded = () => uploadedFile('shot.png', sha256)
 
-  async function composeWithImage(answer: () => Response) {
+  async function composeWithImage(answer: UploadAnswer) {
     openBoard([fakePost('p-1')])
     await screen.findByText('Body of p-1')
     uploads(answer)
@@ -684,6 +689,63 @@ describe('files', () => {
     expect(board.variablesOf(creation)).toMatchObject([
       { input: { title: 'Sketch', body: 'Same words', attachmentIds: [] } },
     ])
+  })
+
+  it.each([
+    { scenario: 'without earlier files', keepReady: false },
+    { scenario: 'with a finished file', keepReady: true },
+  ])('aborts the pending upload on header close and keeps the draft $scenario', async ({ keepReady }) => {
+    const slow = keepReady ? new File([new Uint8Array(8)], 'slow.png', { type: 'image/png' }) : image
+    const requests: AbortSignal[] = []
+    let release = () => {}
+    const held = new Promise<Response>((resolve) => {
+      release = () => resolve(uploadedFile(slow.name, 'b'.repeat(64)))
+    })
+    const holdUpload: UploadAnswer = ({ signal }) => {
+      if (!signal) throw new Error('missing upload signal')
+      requests.push(signal)
+      return held
+    }
+    if (keepReady) {
+      await composeWithImage(uploaded)
+      await waitFor(() => expect(send().hasAttribute('disabled')).toBe(false))
+      uploads(holdUpload)
+      fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [slow] } })
+    } else {
+      await composeWithImage(holdUpload)
+    }
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(send().hasAttribute('disabled')).toBe(true)
+    fireEvent.submit(send().closest('form')!)
+    expect(board.variablesOf(creation)).toEqual([])
+
+    press(list().getByRole('button', { name: /닫기$/ }))
+    await waitFor(() => expect(requests[0]?.aborted).toBe(true))
+    press(list().getByRole('button', { name: /새 글/ }))
+
+    const expectDraft = () => {
+      expect(list().getByPlaceholderText<HTMLInputElement>('제목').value).toBe('Sketch')
+      expect(list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/).value).toBe('Same words')
+      if (keepReady) {
+        expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready')
+        expect(list().getByRole('button', { name: 'shot.png 첨부 제거' })).toBeTruthy()
+      } else {
+        expect(list().queryByTestId('attachment-chip')).toBeNull()
+      }
+      expect(list().queryByRole('alert')).toBeNull()
+      expect(send().hasAttribute('disabled')).toBe(false)
+    }
+    expectDraft()
+    await act(async () => {
+      release()
+      await held
+    })
+    expectDraft()
+    expect(requests).toHaveLength(1)
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([
+      { input: { title: 'Sketch', body: 'Same words', attachmentIds: keepReady ? [attachmentId] : [] } },
+    ]))
   })
 
   it('keeps an attachment-only edit on the list when the previous post succeeds', async () => {

@@ -16,7 +16,7 @@ export function useBoardDraft<T>(initial: T, {
   replyTo = null,
 }: { readonly open?: boolean; readonly replyTo?: object | null }) {
   const [draft, setDraft] = useState(initial)
-  const files = useDraftAttachments()
+  const files = useDraftAttachments(open)
   const revision = useRef<symbol | null>(null)
   useLayoutEffect(() => {
     if (open) revision.current = Symbol()
@@ -24,11 +24,23 @@ export function useBoardDraft<T>(initial: T, {
   return { draft, setDraft, files, revision }
 }
 
-function useDraftAttachments() {
+function useDraftAttachments(open: boolean) {
   const [items, setItems] = useState<readonly ComposerAttachmentItem[]>([])
   const latest = useRef(items)
   latest.current = items
   useEffect(() => () => revokeComposerPreviews(latest.current), [])
+
+  // Hiding a post leaves the draft mounted. The composer aborts its uploads
+  // on unmount and reports them as errors. Capture their ids before that
+  // cleanup so only those files leave the draft, even if an answer is late.
+  useLayoutEffect(() => {
+    if (open) return
+    const cancelled = items.filter((item) => item.status === 'uploading')
+    if (cancelled.length === 0) return
+    const ids = new Set(cancelled.map((item) => item.localId))
+    revokeComposerPreviews(cancelled)
+    setItems((current) => current.filter((item) => !ids.has(item.localId)))
+  }, [open, items])
 
   return {
     items,

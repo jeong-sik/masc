@@ -1073,9 +1073,9 @@ let test_study_observation () =
     | Latest_answer (Some target) -> target
     | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
   in
-  let observe ?(grading = `Null) ?(written = false) id kind =
+  let observe ?(grading = `Null) ?(written = false) ?(stopping = false) id kind =
     let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
-                           "runtime_presence", `String "live"] in
+                           "runtime_presence", `String "live"; "stopping", `Bool stopping] in
     let row lane fields =
       `Assoc ["lane_id", `String (id ^ "/" ^ lane); "fields", `Assoc fields]
     in
@@ -1114,6 +1114,8 @@ let test_study_observation () =
    | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
     (Result.is_error (observe "replaced" "incorrect"));
+  Alcotest.(check bool) "a retiring instance cannot supply this grade" true
+    (Result.is_error (observe ~stopping:true "active" "incorrect"));
   (match expect_ok "written feedback" (observe ~written:true "active" "incorrect") with
    | Results { round = [{ expected = Rubric ["Mention the session."];
                           rationale = Some "This answer used time.";

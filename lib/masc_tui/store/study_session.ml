@@ -31,7 +31,14 @@ let refresh t =
   match t.read with
   | Reading | Changed -> { t with read = Changed }, None
   | Idle ->
-      let next, request = start t.request.query t in
+      let query = match t.request.query, t.page with
+        | Snapshot target, Failed _ ->
+            Wire_study.Resolve { declaration_id = target.declaration_id; ask_id = target.ask_id }
+        | Snapshot _, (Dormant | Loading | No_answers | Grades _)
+        | (Latest | Resolve _), (Dormant | Loading | No_answers | Grades _ | Failed _) ->
+            t.request.query
+      in
+      let next, request = start query t in
       next, Some request
 
 type position = { index : int; count : int; card : Wire_study.card }
@@ -91,14 +98,20 @@ let receive ~generation result t =
     | Idle -> t, None
     | (Reading | Changed) as read ->
         let t = { t with read = Idle } in
+        let finish next =
+          match read with
+          | Changed -> refresh next
+          | Reading | Idle -> next, None
+        in
         (match result with
          | Error reason -> { t with page = Failed reason }, None
          | Ok (Wire_study.Latest_answer (Some target)) ->
-             let t, request = open_sheet (Wire_study.Snapshot target) t in
-             t, Some request
-         | Ok (Wire_study.Latest_answer None) -> { t with page = No_answers }, None
-         | Ok (Wire_study.Results report) ->
-             let next = show report t in
-             match read with
-             | Changed -> refresh next
-             | Reading | Idle -> next, None)
+             let t, request = start (Wire_study.Snapshot target) { t with page = Loading } in
+             { t with read }, Some request
+         | Ok (Wire_study.Latest_answer None) ->
+             let page = match t.request.query with
+               | Resolve _ -> Loading
+               | Latest | Snapshot _ -> No_answers
+             in
+             finish { t with page }
+         | Ok (Wire_study.Results report) -> finish (show report t))

@@ -132,13 +132,27 @@ let test_notice () =
 let test_answers_and_review () =
   let model = submitted () in
   let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
-  let waiting, reads = receipt refreshed in
+  let resolving, reads = receipt refreshed in
+  let lookup = request reads in
+  Alcotest.(check bool) "find the answered question even after it leaves the open queue" true
+    (Study_window.active resolving && lookup.query = Resolve { declaration_id = "learning"; ask_id = "round" });
+  let between_workers, commands = answer resolving lookup (Latest_answer None) in
+  Alcotest.(check bool) "a recorded answer waits for the same installation without polling" true
+    (between_workers.runtime.study_session.page = Loading && Option.is_none (study_read commands));
+  let active, reads = grade_changed between_workers in
+  let retry = request reads in
+  Alcotest.(check bool) "the next change looks up that exact answer" true (retry.query = lookup.query);
+  let replacement : Wire_study.target =
+    { declaration_id = "learning"; ask_id = "round"; title = "Course";
+      study = { presentation with instance_id = "worker-9" } }
+  in
+  let waiting, reads = answer active retry (Latest_answer (Some replacement)) in
   let first = request reads in
-  Alcotest.(check bool) "the recorded answer opens its own worker even after it leaves the queue"
+  Alcotest.(check bool) "read the replacement worker after it takes over"
     true (Study_window.active waiting
           && match first.query with
              | Snapshot { declaration_id = "learning"; ask_id = "round";
-                          study = { instance_id = "worker-7"; _ }; _ } -> true
+                          study = { instance_id = "worker-9"; _ }; _ } -> true
              | _ -> false);
   let changed, more = grade_changed waiting in
   Alcotest.(check bool) "updates during a read do not fork more reads" true
@@ -194,9 +208,19 @@ let test_history_and_failures () =
   Alcotest.(check bool) "a failure has no invented score" true
     (match failed.runtime.study_session.page with Failed _ -> true | _ -> false);
   let retrying, reads = key failed (Keymap.Input.Char "r") in
+  Alcotest.(check bool) "retry looks up the worker and cannot switch to a more recent answer"
+    true ((request reads).query = Resolve { declaration_id = "learning"; ask_id = "round" });
   let stale, _ = answer retrying pending (Results (report [])) in
   Alcotest.(check bool) "a stale reply cannot replace a new read" true
     (Option.is_none (shown stale) && (request reads).generation <> pending.generation);
+  let shown_again, reads = answer retrying (request reads) (Latest_answer (Some target)) in
+  let published, _ = answer shown_again (request reads) (Results (report [])) in
+  let changing, reads = grade_changed published in
+  let _, retry = receive changing (Msg.Reply_study
+    { generation = (request reads).generation; result = Error (Msg.Decode_error "retired") }) in
+  Alcotest.(check bool) "a retired worker during review triggers a fresh lookup without another POST"
+    true (not (posted retry)
+          && (request retry).query = Resolve { declaration_id = "learning"; ask_id = "round" });
   let worker = session ~auth_session:Rbac.worker_session Nav.Work in
   let denied, cmds = key worker (Keymap.Input.Function 9) in
   Alcotest.(check bool) "only an operator can open study" true

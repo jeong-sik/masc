@@ -1046,6 +1046,36 @@ let test_awaiting_view_without_a_readable_backlog_carries_the_reason () =
        | `String s -> s
        | _ -> Alcotest.fail "backlog_error is not a string"))
 
+let titled_output title =
+  `Assoc
+    [ ("required_artifacts", `List [])
+    ; ("submitted_evidence", `List [])
+    ; ("task_title", `String title)
+    ]
+
+let create_titled ~base_path ~request_id title =
+  match
+    V.create_request ~base_path ~task_id:"task-listed" ~output:(titled_output title)
+      ~criteria:[ "listed" ] ~worker:"keeper-alpha" ~request_id ()
+  with
+  | Ok req -> req
+  | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
+
+let listed_titles ~base_path =
+  match member "requests" (page_json ~base_path ()) with
+  | `List rows -> List.map (string_field "task_title") rows
+  | _ -> Alcotest.fail "requests is not a list"
+
+let replace_once text ~from ~into =
+  let text_length = String.length text and from_length = String.length from in
+  let rec find at =
+    if at + from_length > text_length then Alcotest.fail (Printf.sprintf "%S not found" from)
+    else if String.equal (String.sub text at from_length) from then at
+    else find (at + 1)
+  in
+  let at = find 0 in
+  String.sub text 0 at ^ into ^ String.sub text (at + from_length) (text_length - at - from_length)
+
 (* A listing projects a request file once for each version of it: a new
    request costs one projection, not one for every request beside it. *)
 let test_an_unchanged_request_file_is_not_read_again () =
@@ -1080,6 +1110,28 @@ let test_an_unchanged_request_file_is_not_read_again () =
       [ "task-a"; "task-b"; "task-c" ] (listed ());
     Alcotest.(check (list string)) "and only it is projected" [ "task-c" ] !projected)
 
+(* The file changes and its directory does not: the listing sees both what is
+   written over it and that it can no longer be read. *)
+let test_a_request_changed_in_place_is_listed_as_it_is () =
+  with_temp_base_path (fun base_path ->
+    let req = create_titled ~base_path ~request_id:"vrf-in-place" "first" in
+    let path = Workspace_verification_store.request_path base_path req.V.id in
+    Unix.sleepf 0.1;
+    Alcotest.(check (list string)) "the first listing" [ "first" ]
+      (listed_titles ~base_path);
+    let text = In_channel.with_open_bin path In_channel.input_all in
+    Out_channel.with_open_bin path (fun oc ->
+      output_string oc (replace_once text ~from:"\"first\"" ~into:"\"other\""));
+    Alcotest.(check (list string)) "the new words" [ "other" ]
+      (listed_titles ~base_path);
+    if Unix.geteuid () <> 0 then (
+      Unix.sleepf 0.1;
+      ignore (listed_titles ~base_path : string list);
+      Unix.chmod path 0o000;
+      Fun.protect ~finally:(fun () -> Unix.chmod path 0o600) (fun () ->
+        Alcotest.(check int) "a file that cannot be read" 1
+          (int_field "unreadable_total" (page_json ~base_path ())))))
+
 (* A row is built for every readable request, not only those on a page, so a
    request whose row cannot be built -- a creation time [Unix.gmtime] cannot
    represent -- is reported unreadable with the reason, and the listing and
@@ -1105,36 +1157,6 @@ let test_a_request_whose_row_cannot_be_built_is_reported_unreadable () =
       (read_summary ~base_path).S.total;
     Alcotest.(check int) "and agrees that one is unreadable" 1
       (List.length (read_summary ~base_path).S.unreadable))
-
-let titled_output title =
-  `Assoc
-    [ ("required_artifacts", `List [])
-    ; ("submitted_evidence", `List [])
-    ; ("task_title", `String title)
-    ]
-
-let create_titled ~base_path ~request_id title =
-  match
-    V.create_request ~base_path ~task_id:"task-listed" ~output:(titled_output title)
-      ~criteria:[ "listed" ] ~worker:"keeper-alpha" ~request_id ()
-  with
-  | Ok req -> req
-  | Error e -> Alcotest.fail (Printf.sprintf "create_request failed: %s" e)
-
-let listed_titles ~base_path =
-  match member "requests" (page_json ~base_path ()) with
-  | `List rows -> List.map (string_field "task_title") rows
-  | _ -> Alcotest.fail "requests is not a list"
-
-let replace_once text ~from ~into =
-  let text_length = String.length text and from_length = String.length from in
-  let rec find at =
-    if at + from_length > text_length then Alcotest.fail (Printf.sprintf "%S not found" from)
-    else if String.equal (String.sub text at from_length) from then at
-    else find (at + 1)
-  in
-  let at = find 0 in
-  String.sub text 0 at ^ into ^ String.sub text (at + from_length) (text_length - at - from_length)
 
 (* Another process or an operator replaces a request file. *)
 let test_a_replaced_request_file_is_read_again () =
@@ -1355,9 +1377,9 @@ let test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes () =
                  | Ok s -> s
                  | Error detail -> Alcotest.fail detail
                in
-               Alcotest.(check bool)
-                 "two trailing readers share one walk instead of scanning separately"
-                 true (Atomic.get scans <= 2);
+               Alcotest.(check int)
+                 "two trailing readers share one trailing walk instead of scanning separately"
+                 2 (Atomic.get scans);
                Alcotest.(check int) "summary1 total" 2 summary1.S.total;
                Alcotest.(check int) "summary1 unreadable" 1 (List.length summary1.S.unreadable);
                Alcotest.(check int) "page total" 2 page.P.total;
@@ -1416,84 +1438,46 @@ let test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes () =
                    1 (Atomic.get queued_scans);
                  Alcotest.(check int) "queued summary count" 1 s.S.total;
                  Alcotest.(check int) "queued page count" 1 p.P.total)))));
-    (* Part 3: an unchanged directory is walked once, while review verdicts,
-       create_request, and delete_request reflect immediately. *)
-    with_temp_base_path (fun settled_base ->
-      let req1 =
-        create_pending_request ~base_path:settled_base ~task_id:"task-settled-1"
-          ~worker:"w" ~criteria:[ "c1" ] ~evidence:[]
+    (* Part 3: review verdicts, create_request, and delete_request reflect
+       immediately. *)
+    with_temp_base_path (fun written_base ->
+      let request task_id =
+        create_pending_request ~base_path:written_base ~task_id ~worker:"w"
+          ~criteria:[ "c" ] ~evidence:[]
       in
-      ignore
-        (create_pending_request ~base_path:settled_base ~task_id:"task-settled-2"
-           ~worker:"w" ~criteria:[ "c2" ] ~evidence:[]);
-      let settled_dir = Filename.concat settled_base ".masc/verifications" in
-      Fs_compat.save_file
-        (Filename.concat settled_dir "vrf-superseded.json")
-        superseded_criteria_record;
-      let settled_scans = Atomic.make 0 in
-      (* A directory that has just changed is walked again until its times are old enough. *)
-      Unix.sleepf 0.1;
-      V.For_testing.with_scan_hook
-        (fun ~base_path:path ->
-           if String.equal path settled_base then Atomic.incr settled_scans)
-        (fun () ->
-           ignore (read_summary ~base_path:settled_base);
-           let after_warm = Atomic.get settled_scans in
-           Alcotest.(check int) "initial refresh ran one walk" 1 after_warm;
-           for _ = 1 to 5 do
-             let s = read_summary ~base_path:settled_base in
-             Alcotest.(check int) "cached summary total" 2 s.S.total;
-             Alcotest.(check int) "cached summary unreadable" 1 (List.length s.S.unreadable);
-             match P.read_page ~base_path:settled_base ~view:P.All_requests () with
-             | Ok p ->
-               Alcotest.(check int) "cached page total" 2 p.P.total;
-               Alcotest.(check int) "cached page unreadable" 1 (List.length p.P.unreadable)
-             | Error detail -> Alcotest.fail detail
-           done;
-           Alcotest.(check int)
-             "settled directory snapshot performs zero redundant walks"
-             after_warm (Atomic.get settled_scans);
-           let registry = Masc.Verification_run_registry.global () in
-           Masc.Verification_run_registry.register_running registry
-             ~verification_id:req1.V.id ~task_id:req1.V.task_id
-             ~producer:req1.V.worker
-             ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-             ~authority_actor:"verifier_exact" ~started_at:1.0;
-           Masc.Verification_run_registry.mark_completed registry
-             ~verification_id:req1.V.id
-             ~outcome:(Masc.Verification_run_registry.Approved { reason = "fresh verdict" })
-             ~tools:[] ~elapsed_s:0.5 ();
-           let page_with_verdict =
-             match P.read_page ~base_path:settled_base ~view:P.All_requests () with
-             | Ok p -> p
-             | Error detail -> Alcotest.fail detail
-           in
-           let req1_obs =
-             List.find
-               (fun (o : P.observed) -> String.equal o.P.request.P.request_id req1.V.id)
-               page_with_verdict.P.requests
-           in
-           Alcotest.(check string) "fresh verdict reflects without stale cache"
-             "approved" (P.review_state_to_string req1_obs.P.review.P.state);
-           Alcotest.(check int) "verdict join needed zero extra directory walks"
-             after_warm (Atomic.get settled_scans);
-           let req3 =
-             create_pending_request ~base_path:settled_base ~task_id:"task-settled-3"
-               ~worker:"w" ~criteria:[ "c3" ] ~evidence:[]
-           in
-           Alcotest.(check int) "create_request invalidates snapshot immediately"
-             3 (read_summary ~base_path:settled_base).S.total;
-           (match P.read_page ~base_path:settled_base ~view:P.All_requests () with
-            | Ok p -> Alcotest.(check int) "All_requests sees created request immediately" 3 p.P.total
-            | Error detail -> Alcotest.fail detail);
-           (match V.delete_request settled_base req3.V.id with
-            | Ok () -> ()
-            | Error detail -> Alcotest.fail detail);
-           Alcotest.(check int) "delete_request invalidates snapshot immediately"
-             2 (read_summary ~base_path:settled_base).S.total;
-           match P.read_page ~base_path:settled_base ~view:P.All_requests () with
-           | Ok p -> Alcotest.(check int) "All_requests sees deleted request immediately" 2 p.P.total
-           | Error detail -> Alcotest.fail detail)))
+      let req1 = request "task-written-1" in
+      let page () =
+        match P.read_page ~base_path:written_base ~view:P.All_requests () with
+        | Ok page -> page
+        | Error detail -> Alcotest.fail detail
+      in
+      let check_total label expected =
+        Alcotest.(check int) (label ^ ": summary") expected
+          (read_summary ~base_path:written_base).S.total;
+        Alcotest.(check int) (label ^ ": page") expected (page ()).P.total
+      in
+      check_total "one request" 1;
+      let registry = Masc.Verification_run_registry.global () in
+      Masc.Verification_run_registry.register_running registry
+        ~verification_id:req1.V.id ~task_id:req1.V.task_id
+        ~producer:req1.V.worker
+        ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
+        ~authority_actor:"verifier_exact" ~started_at:1.0;
+      Masc.Verification_run_registry.mark_completed registry
+        ~verification_id:req1.V.id
+        ~outcome:(Masc.Verification_run_registry.Approved { reason = "fresh verdict" })
+        ~tools:[] ~elapsed_s:0.5 ();
+      (match (page ()).P.requests with
+       | [ only ] ->
+         Alcotest.(check string) "a fresh verdict" "approved"
+           (P.review_state_to_string only.P.review.P.state)
+       | _ -> Alcotest.fail "one request was made");
+      let req2 = request "task-written-2" in
+      check_total "a created request" 2;
+      (match V.delete_request written_base req2.V.id with
+       | Ok () -> ()
+       | Error detail -> Alcotest.fail detail);
+      check_total "a deleted request" 1))
 
 let test_task_id_index_and_empty_id_lookup () =
   with_temp_base_path (fun base_path ->
@@ -1570,6 +1554,8 @@ let () =
         test_offset_pages_the_history_without_overlap;
       Alcotest.test_case "an unchanged request file is not read again" `Quick
         test_an_unchanged_request_file_is_not_read_again;
+      Alcotest.test_case "a request changed in place is listed as it is" `Quick
+        test_a_request_changed_in_place_is_listed_as_it_is;
       Alcotest.test_case "a replaced request file is read again" `Quick
         test_a_replaced_request_file_is_read_again;
       Alcotest.test_case "requests list newest first" `Quick

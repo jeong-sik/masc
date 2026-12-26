@@ -96,8 +96,7 @@ val list_projected : 'a listing -> string -> ('a scan, string) result
     neither list is known. Each unreadable entry increments the
     [persistence_read_drops] counter when it is read.
 
-    A file that has not changed is stat'ed, not read or parsed, and a
-    directory in which no file came, went or was replaced is not walked again.
+    A file that has not changed is stat'ed, not read or parsed.
     Deterministic content, schema, id-mismatch or projection errors are kept
     the same way; a file that could not be opened or read is tried again on
     every pass. Concurrent walks for the same listing and workspace are

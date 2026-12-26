@@ -177,11 +177,9 @@ type 'a projected_entry =
 
 (* A listing keeps the projections one reader made, per file, together with the
    projection that made them, so every value it holds came from that
-   projection. It keeps the whole walk per directory: a write replaces its
-   file, which changes the directory. *)
+   projection. *)
 type 'a listing =
   { projections : 'a projected_entry File_version_cache.Strict.t
-  ; walks : 'a scan File_version_cache.Strict.t
   ; project : verification_request -> ('a, string) result
   ; flights : (string, ('a scan, string) result) Single_flight.t
   }
@@ -190,7 +188,6 @@ let scan_hook : (base_path:string -> unit) option Atomic.t = Atomic.make None
 
 let listing ~project () =
   { projections = File_version_cache.Strict.create ~max_entries:max_int ()
-  ; walks = File_version_cache.Strict.create ~max_entries:64 ()
   ; project
   ; flights = Single_flight.create ()
   }
@@ -348,22 +345,21 @@ let scan_directory base_path ~load =
     Error (Printf.sprintf "verification request directory unreadable: %s" detail)
   | Ok files ->
     let files = List.filter (fun f -> Filename.check_suffix f ".json") files in
-    let rec scan index readable unreadable has_io_error = function
+    let rec scan index readable unreadable = function
       | [] ->
-        Ok ({ readable = List.rev readable; unreadable = List.rev unreadable }, has_io_error)
+        Ok { readable = List.rev readable; unreadable = List.rev unreadable }
       | file :: rest ->
         if index land 63 = 0 then check_eio_cancelled ();
         let id = Filename.chop_suffix file ".json" in
         (match load id with
          | Listed_ok kept ->
-           scan (index + 1) (kept :: readable) unreadable has_io_error rest
+           scan (index + 1) (kept :: readable) unreadable rest
          | Listed_content_error detail ->
            let path = Filename.concat dir file in
            scan
              (index + 1)
              readable
              ({ unreadable_path = path; unreadable_detail = detail } :: unreadable)
-             has_io_error
              rest
          | Listed_io_error detail ->
            let path = Filename.concat dir file in
@@ -375,16 +371,15 @@ let scan_directory base_path ~load =
              (index + 1)
              readable
              ({ unreadable_path = path; unreadable_detail = detail } :: unreadable)
-             true
              rest)
     in
-    scan 0 [] [] false files
+    scan 0 [] [] files
 
 let scan_present_directory base_path ~load =
   let dir = verifications_dir base_path in
   match verification_directory dir with
   | Error detail -> Error detail
-  | Ok Missing_directory -> Ok ({ readable = []; unreadable = [] }, false)
+  | Ok Missing_directory -> Ok { readable = []; unreadable = [] }
   | Ok Present_directory -> scan_directory base_path ~load
 
 (* A listing reads the request a file id names through the per-version cache.
@@ -419,35 +414,14 @@ let load_listed listing base_path id =
   | Ok (Projected_content_error detail) -> Listed_content_error detail
   | Error detail -> Listed_io_error detail
 
-type 'a unkept_walk =
-  | Walk_failed of string
-  | Partly_read of 'a scan
-      (** A file could not be opened or read, so the next walk tries it again. *)
-
 (* A request whose projection fails is reported unreadable with the reason, as
    one the schema cannot read is. Concurrent walks coalesce via
    {!Single_flight} before entering the domain pool, so cold restarts never
    saturate both read-pool workers scanning the same directory. *)
 let list_projected listing base_path =
-  let dir = verifications_dir base_path in
-  let kept decode = File_version_cache.Strict.load_directory listing.walks dir ~decode in
-  match kept (fun () -> Error ()) with
-  | Ok scan -> Ok scan
-  | Error () ->
-    Single_flight.run listing.flights ~key:dir
-      ~submit:(Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__)
-      (fun () ->
-        match
-          kept (fun () ->
-            match
-              scan_present_directory base_path ~load:(load_listed listing base_path)
-            with
-            | Error detail -> Error (Walk_failed detail)
-            | Ok (scan, true) -> Error (Partly_read scan)
-            | Ok (scan, false) -> Ok scan)
-        with
-        | Ok scan | Error (Partly_read scan) -> Ok scan
-        | Error (Walk_failed detail) -> Error detail)
+  Single_flight.run listing.flights ~key:(verifications_dir base_path)
+    ~submit:(Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__)
+    (fun () -> scan_present_directory base_path ~load:(load_listed listing base_path))
 
 type 'a named = {
   named : 'a scan;

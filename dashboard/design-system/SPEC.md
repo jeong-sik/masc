@@ -194,7 +194,9 @@
 - [팔레트 파일](../docs/themes.md#내-팔레트)은 이름, ID, 바탕과 다섯 색만 담는다.
   기존 그림 다섯 개나 `dark`, `light` 중에서 바탕을 고른다.
   플러그인, 경로, CSS, 스크립트, 외부 이미지를 등록할 수 없다.
-- `userPrefs.palettes`에 파일 내용을 저장한다. 선택한 값은 `palette:<id>`다.
+- 브라우저에 파일마다 `masc:palette:v1:<id>`로 저장한다.
+  화면 설정에는 선택한 값 `palette:<id>`만 기록한다.
+  다른 탭의 변경은 목록과 선택에 반영한다. 읽지 못한 파일은 남겨 둔다.
   `data-theme-preset`에 바탕을, `data-local-palette`에 팔레트 ID를 적는다.
   `--palette-background`, `--palette-panel`, `--palette-text`, `--palette-accent`, `--palette-action`은
   기존 색상 토큰에만 연결한다. 화면과 플러그인은 기존 토큰을 계속 읽는다.
@@ -204,7 +206,8 @@
 - 설정 초기화는 팔레트를 보존한다. 선택한 팔레트를 지우면 바탕으로 돌아간다.
   같은 ID가 있는 파일과 알 수 없는 항목을 넣은 파일은 기존 설정을 바꾸지 않는다.
 - 브라우저 상단의 색은 `--bg-0`을 따른다. 앱이 시작하기 전에는 기본 배경색을 쓴다.
-  HTML 문서는 `data-masc-foundation="theme"`으로 버튼과 카드의 색과 질감을 함께 쓸 수 있다.
+  HTML 문서는 `data-masc-foundation="on"` 또는 `"theme"`과 함께 `data-masc-surfaces`를
+  선언할 때만 버튼과 카드에 대시보드 색과 질감을 입힌다.
   미리보기에는 배경 그림이나 외부 주소를 넘기지 않는다.
 
 ---

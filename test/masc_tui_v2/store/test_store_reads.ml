@@ -234,6 +234,32 @@ let test_answers_land_on_their_own_target () =
      | Observed.Failed _ ->
          false)
 
+let test_wrong_keeper_reply_settles_the_requested_slot () =
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let read = Observed.read ~epoch:m.epoch ~since_ns:t0 ~deadline_ns:t1 in
+  let knowledge =
+    Knowledge_memory_store.set_keeper_memory_activity ~keeper:"alpha"
+      (Observed.reserve read Observed.unreported) m.knowledge
+  in
+  let activity : Wire_keeper_memory.keeper_memory_activity =
+    { keeper = "beta"; limit = 1; journal_lines = 0; undecodable_lines = 0;
+      events = []; notes = [] }
+  in
+  let next, _ =
+    Update.step ~now:t1 { m with knowledge }
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply = Msg.Reply_keeper_memory_activity
+             { keeper = "alpha"; result = Ok activity } })
+  in
+  let slot keeper =
+    Knowledge_memory_store.keeper_memory_activity_for ~keeper next.knowledge
+  in
+  Alcotest.(check bool) "alpha's read settles as failed" true
+    (match slot "alpha" with Observed.Failed _ -> true | _ -> false);
+  Alcotest.(check bool) "beta's data is discarded" true
+    (slot "beta" = Observed.unreported)
+
 (* A slot nobody has answered waits on the GET the step sent: that GET's
    epoch, send time and deadline. So does a slot holding a failure. *)
 let test_first_reads_wait_on_the_get_that_went_out () =
@@ -1355,6 +1381,8 @@ let suites =
             `Quick test_failure_is_asked_again_for_a_new_question
       ; Alcotest.test_case "An answer lands on its own target's slot"
             `Quick test_answers_land_on_their_own_target
+      ; Alcotest.test_case "A reply for another keeper settles the requested slot"
+            `Quick test_wrong_keeper_reply_settles_the_requested_slot
       ; Alcotest.test_case
             "Single-slot dive Error replies honor active target ID guard except Workspace_mismatch"
             `Quick test_single_slot_dive_error_target_guards

@@ -138,9 +138,9 @@ let test_candle_ledger_live_roundtrip () =
   Alcotest.(check bool) "ledger_state is Ledger_missing" true
     (missing_ledger.ledger_state = Wire_candle.Ledger_missing);
   Alcotest.(check int) "total_events is 0" 0 missing_ledger.total_events;
-  Alcotest.(check string) "policy off" "off" missing_ledger.policy_configuration;
-  Alcotest.(check (option (float 0.001))) "half_life_sec none" None
-    missing_ledger.half_life_sec;
+  Alcotest.(check bool) "no candle.toml: candles off, no decay" true
+    (missing_ledger.policy_configuration = Wire_candle.Configuration_off
+     && missing_ledger.half_life = Wire_candle.Half_life_off);
   (* 2. Populated ledger with 64-bit decimal milli values, purchase, gift, snapshot, unattributed *)
   enable_candle ~base_path;
   let item =
@@ -236,7 +236,9 @@ let test_candle_ledger_live_roundtrip () =
   Alcotest.(check bool) "ledger_state is Ledger_present" true
     (ledger.ledger_state = Wire_candle.Ledger_present);
   Alcotest.(check int) "total_events" 8 ledger.total_events;
-  Alcotest.(check string) "policy enabled" "enabled" ledger.policy_configuration;
+  Alcotest.(check bool) "candle.toml with half_life off: candles on, no decay" true
+    (ledger.policy_configuration = Wire_candle.Configuration_enabled
+     && ledger.half_life = Wire_candle.Half_life_off);
   Alcotest.(check string) "issued_milli preserves 64-bit"
     (string_of_int big_grant) ledger.issued_milli;
   Alcotest.(check int) "diagnostics unattributed_count" 1
@@ -264,7 +266,21 @@ let test_candle_ledger_live_roundtrip () =
   in
   Alcotest.(check int) "limit=2 caps recent_events" 2
     (List.length limited_ledger.recent_events);
-  (* 4. Corrupt ledger file -> Candle_ledger_unavailable union *)
+  (* 4. A candle.toml that does not read -> disabled, with the server's reason *)
+  write_file (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
+    "half_life = 1.5\n";
+  let disabled_ledger =
+    exec_get_path ~config ~caller:(worker_caller ())
+      (Wire_candle.candle_ledger_path ~limit:50 ())
+    |> Wire_candle.decode_candle_ledger
+    |> ok_or_fail "decode candle ledger with a broken candle.toml"
+  in
+  Alcotest.(check bool) "disabled carries the server's reason" true
+    (match disabled_ledger.policy_configuration, Candle_config.load ~base_path with
+     | Wire_candle.Configuration_disabled { reason }, Candle_config.Disabled { reason = told } ->
+         String.equal reason told
+     | _ -> false);
+  (* 5. Corrupt ledger file -> Candle_ledger_unavailable union *)
   write_file (Candle_ledger.path ~base_path) "{not-valid-json\n";
   let corrupt_json =
     exec_get_path ~config ~caller:(worker_caller ())
@@ -282,7 +298,7 @@ let test_candle_ledger_live_roundtrip () =
   ignore
     (expect_err "decode_candle_ledger fails closed on unavailable"
        (Wire_candle.decode_candle_ledger corrupt_json));
-  (* 5. Player denied CanReadState -> GraphQL error *)
+  (* 6. Player denied CanReadState -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())
       (Wire_candle.candle_ledger_path ~limit:50 ())

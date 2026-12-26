@@ -9,7 +9,7 @@ val memory_diff_for :
   Knowledge_state.t ->
   Wire_memory_diff.memory_diff Observed.t
 (** The diff of [keeper]'s memory ([None]: world memory) over [window].
-    [Unreported] until the diff route answers for that pair. *)
+    Each pair keeps its own pending read, even while another window is open. *)
 
 val set_memory_diff :
   keeper:string option ->
@@ -23,24 +23,21 @@ val current_memory_diff : Knowledge_state.t -> Wire_memory_diff.memory_diff Obse
 
 val memory_os_internals_for :
   keeper:string -> Knowledge_state.t -> Wire_keeper_memory_journal.memory_os_internals Observed.t
-(** [keeper]'s slot. [Unreported] until the internals route answers for
-    [keeper]. *)
+(** The internals read and its answer for [keeper]. *)
 
 val set_memory_os_internals :
   keeper:string -> Wire_keeper_memory_journal.memory_os_internals Observed.t -> Knowledge_state.t -> Knowledge_state.t
 
 val keeper_memory_facts_for :
   keeper:string -> Knowledge_state.t -> Wire_keeper_memory.keeper_memory_facts Observed.t
-(** [keeper]'s slot. [Unreported] until the facts route answers for
-    [keeper]. *)
+(** The facts read and its answer for [keeper]. *)
 
 val set_keeper_memory_facts :
   keeper:string -> Wire_keeper_memory.keeper_memory_facts Observed.t -> Knowledge_state.t -> Knowledge_state.t
 
 val keeper_memory_activity_for :
   keeper:string -> Knowledge_state.t -> Wire_keeper_memory.keeper_memory_activity Observed.t
-(** [keeper]'s slot. [Unreported] until the activity route answers for
-    [keeper]. *)
+(** The activity read and its answer for [keeper]. *)
 
 val set_keeper_memory_activity :
   keeper:string -> Wire_keeper_memory.keeper_memory_activity Observed.t -> Knowledge_state.t -> Knowledge_state.t

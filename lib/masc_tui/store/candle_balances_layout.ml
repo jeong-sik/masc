@@ -1,17 +1,20 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let half_life_sec hours = Float.of_int hours *. 3600.0
+
 let decay (ledger : Wire_candle.candle_ledger) =
   match
     ( ledger.balance_error
     , float_of_string_opt ledger.circulating_milli
-    , ledger.half_life_sec )
+    , ledger.half_life )
   with
-  | None, Some milli, Some half_life_sec
-    when Float.is_finite milli && milli >= 0.0
-         && Float.is_finite half_life_sec && half_life_sec > 0.0 ->
-      Some (milli /. 1000.0, half_life_sec)
-  | _ -> None
+  | None, Some milli, Wire_candle.Half_life_hours hours
+    when Float.is_finite milli && milli >= 0.0 ->
+      Some (milli /. 1000.0, half_life_sec hours)
+  | (Some _ | None), (Some _ | None),
+    (Wire_candle.Half_life_off | Wire_candle.Half_life_hours _) ->
+      None
 
 type t = {
   chart : Rect.t;

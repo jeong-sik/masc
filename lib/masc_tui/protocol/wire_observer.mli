@@ -147,7 +147,6 @@ type event =
       keeper : string;
       update : Wire_keeper_turns.turn_preview_update;
     }
-  | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }
   | Approval_changed of approval_event
   | Gate_connector_changed of { connector : string }

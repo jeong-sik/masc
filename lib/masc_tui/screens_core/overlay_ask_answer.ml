@@ -149,6 +149,12 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           if Ask_modal_draft.escape_discards_draft modal && (not is_sending || recovery = Checking)
           then Some (Say.resolve lang (Say.make ~ko:"[Esc] 닫으면 초안 삭제"
                                         ~en:"[Esc] Discard draft and close"))
+          else if from_addon && not modal.editing_free_text && not is_sending
+                  && List.exists (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
+                       Some row.declaration_id <> modal.lane_addon_declaration_id)
+                       (Runtime_addons_store.open_lane_addon_asks model.runtime)
+          then Some (Say.resolve lang (Say.make ~ko:"Runtime → Add-ons에서 다른 설치 선택 후 [c]"
+                                        ~en:"Select another installation in Runtime → Add-ons, then [c]"))
           else None
         in
         let inner =

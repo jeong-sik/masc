@@ -1054,6 +1054,19 @@ let test_models_metrics_are_read_before_the_pool_job () =
     (Yojson.Safe.to_string (chosen |> data |> Yojson.Safe.Util.member "modelsMetrics"));
   read_by_caller "a skipped window is not read" [ 60 ] read_on;
   Alcotest.(check int) "both roots are one pool job" 1 jobs;
+  (* A draft is drawn for its reader, so its root asks whether they may save
+     it. The job still renders what the caller read. *)
+  let drafted, read_on, jobs =
+    run
+      ~variables_json:(`Assoc [ ("toml", `String "[patch]\nname = \"Draft\"\n") ])
+      ("query Drafted($toml: String!) {"
+       ^ " patchbayDraft(patchId: \"draft\", toml: $toml) { __typename }"
+       ^ " modelsMetrics(windowMinutes: 60) " ^ selection ^ " }")
+  in
+  Alcotest.(check (list string)) "a draft before the metrics, no error" []
+    (error_messages drafted);
+  read_by_caller "a draft before the metrics" [ 60 ] read_on;
+  Alcotest.(check int) "the draft and the metrics are one pool job" 1 jobs;
   let refused, read_on, jobs =
     run ("{ modelsMetrics(windowMinutes: 90) " ^ selection ^ " }")
   in

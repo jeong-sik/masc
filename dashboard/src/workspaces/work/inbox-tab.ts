@@ -7,9 +7,9 @@
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
  * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
  *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
- * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
  * - What is put down for a Keeper's question outlasts this screen (`shell/ask-progress.ts`).
- * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
+ * - EVERY Approve / Deny / Answer mutation strictly wrapped in `TargetLockedAction`. A Goal is confirmed by
+ *   `GoalConfirm`, whose mutation names the proof that was read.
  * - The next request takes the place of an answered one, so what is left of a press decides nothing (`decide`).
  * - No request takes the place of one that somebody else answered while it was open: the viewer picks the next.
  * - A decision holds only its own request. One that gets no answer leaves the others open, and is given up in time.
@@ -18,7 +18,6 @@
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { useSettled } from '../../lib/settled-press'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   useCallback,
@@ -33,29 +32,31 @@ import {
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { ReadState, type ListRead } from '../../components/common/read-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { graphql } from 'relay-runtime'
-import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.graphql'
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
-import type { InboxGoalConfirmationsQuery } from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
-import { mapRelayGoalToItem, readGoalsTabCoreGoal, relayGoalStoreUnavailableError } from './planning-relay'
+import { GoalConfirm } from './goal-confirm'
+import { useSettledDecision } from './settled-decision'
+import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import {
   activeWorkspaceId,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   isEpochCurrent,
+  isSharedWorkspaceReadOnly,
   sessionEpoch,
   type AuthSession,
 } from '../../core/auth'
 import { markViewSynced, subscribeObserverFrames } from '../../core/observer'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
+import { DEFAULT_POST_TIMEOUT_MS, INBOX_READ_TTL_MS } from '../../config/constants'
 import { useLateRead } from '../../core/late-read'
+import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
-import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import { apiGet, apiMutate } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
@@ -93,6 +94,7 @@ import {
   gateDecisionLabel,
   judgeModelText,
   KEEPER_ANSWER_LOCKED,
+  READ_ONLY_DECISION_LOCKED,
 } from '../../lib/gate-approval-labels'
 import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead, waitingSinceProven } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
@@ -121,12 +123,8 @@ import type { LaneAddonAsksResponse } from '../runtime/types'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
-  decodeGoalConfirmation,
-  readWorkspacePrecondition,
   type GatePendingItem,
   type GateResolvedAuditRow,
-  type GoalConfirmationEvidence,
-  type GoalItem,
   type InboxEntry,
   type KeeperAskItem,
   toolApprovalTimeout,
@@ -139,22 +137,13 @@ import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
 type InboxSource = InboxEntry['kind']
+type DirectInboxSource = Exclude<InboxSource, 'goal_confirmation' | 'addon_ask'>
 type InboxFilter = 'all' | InboxSource | 'audit'
 const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'addon_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
 // One array for every render: the load and the effects below are keyed on which sources a
 // session may read, and a new empty array each render would start them again without end.
 const noInboxSources: readonly InboxSource[] = []
 const emptyRows: readonly never[] = []
-
-type GoalEvidenceRead = {
-  readonly epoch: number
-  readonly goalId: string
-  readonly evidence: GoalConfirmationEvidence | null
-} & (
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'value'; readonly evidence: GoalConfirmationEvidence }
-  | { readonly kind: 'failed'; readonly reason: string }
-)
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
 async function readToolApprovalWaits(signal: AbortSignal, reason: FetchReason): Promise<Result<ToolApprovalWait[], ApiError>> {
@@ -511,118 +500,20 @@ export async function readInboxDashboardGate(
   }
 }
 
-const inboxGoalConfirmationsQuery = graphql`
-  query InboxGoalConfirmationsQuery {
-    planning {
-      __typename
-      ... on PlanningSnapshot {
-        goals {
-          ...GoalsTabCoreGoal_goal
-        }
-      }
-      ... on GoalStoreUnavailable {
-        reason
-        field
-        file
-        mirror {
-          status
-          goalCount
-        }
-        resetStep
-      }
-    }
-  }
-`
-
-async function readAwaitingGoalsRelay(signal: AbortSignal): Promise<Result<GoalItem[], ApiError>> {
-  const res = await fetchRelayQuery<InboxGoalConfirmationsQuery>(inboxGoalConfirmationsQuery, {}, { signal })
-  if (!res.ok) return res
-  const planning = res.value.planning
-  try {
-    if (planning.__typename === 'GoalStoreUnavailable') {
-      const cause = relayGoalStoreUnavailableError(planning)
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'goal_store_unavailable',
-        message: cause.message,
-        retryable: false,
-        cause,
-      })
-    }
-    if (planning.__typename !== 'PlanningSnapshot') {
-      return err(decodeFailed('계획 응답에서 Goal 목록을 확인할 수 없습니다.', 'invalid_planning_union'))
-    }
-    const goals: GoalItem[] = []
-    for (const ref of planning.goals) {
-      const item = mapRelayGoalToItem(readGoalsTabCoreGoal(ref))
-      if (item.phase === 'Awaiting_confirmation') goals.push(item)
-    }
-    return ok(goals)
-  } catch (cause) {
-    const message = cause instanceof Error ? cause.message : '계획 응답에서 Goal 목록을 확인할 수 없습니다.'
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message,
-      retryable: false,
-      cause,
-    })
-  }
-}
-
 /**
  * `writeTopics` are the names this dashboard's own writes invalidate. The tool approvals and the asks have none:
  * the alias table in `observer.ts` also makes `tool_approval` and `ask` of raw Keeper events that read neither list
  * again, so a list filed under them would stay stale. Their own writes here read the list at once, and the
  * server's `tool_approval_waits` or `keeper_asks` notice follows every change, the Shell's decisions included.
  */
-const inboxReads = {
-  tool_approval: {
-    key: 'work:inbox:tool-approvals',
-    label: '도구 승인',
-    path: '/graphql',
-    writeTopics: [],
-    decode: (): ToolApprovalWait[] => {
-      throw new Error('tool_approval reads via readToolApprovalWaits')
-    },
-  },
-  keeper_ask: {
-    key: 'work:inbox:keeper-asks',
-    label: 'Keeper 질문',
-    path: '/graphql',
-    writeTopics: [],
-    decode: (): KeeperAskItem[] => {
-      throw new Error('keeper_ask reads via readOpenKeeperAsksRelay')
-    },
-  },
+const inboxReads: Readonly<Record<InboxSource, { readonly key: string; readonly label: string }>
+  & Record<DirectInboxSource, { readonly writeTopics: readonly string[] }>> = {
+  tool_approval: { key: 'work:inbox:tool-approvals', label: '도구 승인', writeTopics: [] },
+  keeper_ask: { key: 'work:inbox:keeper-asks', label: 'Keeper 질문', writeTopics: [] },
   addon_ask: { key: LANE_ADDON_ASKS_KEY, label: 'Add-on 질문' },
-  channel_gate: {
-    key: 'work:inbox:channel-gate',
-    label: '채널 Gate 대기열',
-    path: '/graphql',
-    writeTopics: [],
-    decode: (): InboxGatePayload => {
-      throw new Error('channel_gate reads via readInboxDashboardGate')
-    },
-  },
-  goal_confirmation: {
-    key: 'work:inbox:goal-confirmations',
-    label: 'Goal 완료 확인',
-    path: '/graphql',
-    writeTopics: ['goals'],
-    decode: (): GoalItem[] => {
-      throw new Error('goal_confirmation reads via readAwaitingGoalsRelay')
-    },
-  },
-  schedule_failure: {
-    key: 'work:inbox:schedule-failures',
-    label: '예약 전달 실패',
-    path: scheduleFailuresPath,
-    writeTopics: ['schedules'],
-    decode: decodeScheduleFailures,
-  },
+  channel_gate: { key: 'work:inbox:channel-gate', label: '채널 Gate 대기열', writeTopics: [] },
+  goal_confirmation: { key: inboxGoalsRead.key, label: 'Goal 완료 확인' },
+  schedule_failure: { key: 'work:inbox:schedule-failures', label: '예약 전달 실패', writeTopics: ['schedules'] },
 }
 
 export function gatePhaseLabel(phase: ApprovalQueuePhase | null): string {
@@ -704,20 +595,30 @@ function inboxEntryId(entry: InboxEntry): string {
   }
 }
 
-function refreshInboxSource(source: InboxSource, reason: FetchReason) {
+function readInboxSource(
+  source: DirectInboxSource,
+  signal: AbortSignal,
+  reason: FetchReason,
+): Promise<Result<unknown, ApiError>> {
+  switch (source) {
+    case 'tool_approval': return readToolApprovalWaits(signal, reason)
+    case 'keeper_ask': return readOpenKeeperAsksRelay(signal)
+    case 'channel_gate': return readInboxDashboardGate(signal, undefined, reason === 'manual')
+    case 'schedule_failure': return apiGet(scheduleFailuresPath, { signal, decode: decodeScheduleFailures })
+  }
+}
+
+function refreshInboxSource(source: InboxSource, reason: FetchReason): Promise<Observed<unknown>> {
+  if (source === 'goal_confirmation') return inboxGoalsRead.refresh(reason)
   // The Add-ons tab and the screens of the Add-ons show the same questions from the same entry.
   if (source === 'addon_ask') return readLaneAddonAsks(reason)
   const read = inboxReads[source]
   // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
   // list read again when the Inbox opens.
   const topics = [...read.writeTopics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
-  return resourceCache.fetch<unknown>(read.key, (signal) => {
-    if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
-    if (source === 'tool_approval') return readToolApprovalWaits(signal, reason)
-    if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
-    if (source === 'channel_gate') return readInboxDashboardGate(signal, undefined, reason === 'manual')
-    return apiGet<unknown>(read.path, { signal, decode: read.decode })
-  }, { ttlMs: 8_000, topics, reason })
+  return resourceCache.fetch<unknown>(read.key, (signal) => readInboxSource(source, signal, reason), {
+    ttlMs: INBOX_READ_TTL_MS, topics, reason,
+  })
 }
 
 function isCurrent(observation: Observed<unknown>, problem?: string | null): boolean {
@@ -741,12 +642,19 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'tool_approval':
     case 'keeper_ask':
       return entry.item.viewerCanAnswer
+    case 'goal_confirmation':
+      return canManageWorkspaceContent(session)
     case 'addon_ask':
     case 'channel_gate':
-    case 'goal_confirmation':
     case 'schedule_failure':
       return canAccessAdmin(session)
   }
+}
+
+/** Why `canDecideInboxEntry` said no. */
+function decisionLockedReason(entry: InboxEntry, session: AuthSession): string {
+  if (entry.kind === 'tool_approval' || entry.kind === 'keeper_ask') return KEEPER_ANSWER_LOCKED
+  return isSharedWorkspaceReadOnly(session) ? READ_ONLY_DECISION_LOCKED : ADMIN_DECISION_LOCKED
 }
 
 function matchesSearchText(fields: readonly (string | null | undefined)[], normalizedSearch: string): boolean {
@@ -896,7 +804,8 @@ export function InboxTab(props: WorkspaceViewProps) {
   const asksObs = resourceCache.observeKeepingLastValue<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
   const addonAsksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(inboxReads.addon_ask.key).value
   const gateObs = resourceCache.observeKeepingLastValue<InboxGatePayload>(inboxReads.channel_gate.key).value
-  const goalsObs = resourceCache.observeKeepingLastValue<GoalItem[]>(inboxReads.goal_confirmation.key).value
+  const goalsObs = resourceCache.observeKeepingLastValue<StoreReadReceipt>(inboxReads.goal_confirmation.key).value
+  const { goals, problem: goalsProblem } = useAwaitingGoals()
   const scheduleFailuresObs = resourceCache.observeKeepingLastValue<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
   const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, addon_ask: addonAsksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
   const lateReads = {
@@ -914,14 +823,16 @@ export function InboxTab(props: WorkspaceViewProps) {
   const placeOfAddonAsk = useAddonAskPlaces(addonAsks)
   const gates = gate?.pending ?? emptyRows
   const audit = gate?.resolved ?? emptyRows
-  const goals = canReadMember && goalsObs.kind === 'value' ? goalsObs.data : emptyRows
   const scheduleFailures = canReadMember && scheduleFailuresObs.kind === 'value' ? scheduleFailuresObs.data : emptyRows
+  /** Why an answer that came holds no list. */
+  const problemOf = (source: InboxSource): string | null => source === 'channel_gate' ? gate?.queueError ?? null
+    : source === 'goal_confirmation' ? goalsProblem : null
   const current: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isCurrent(approvalsObs),
     keeper_ask: canReadMember && isCurrent(asksObs),
     addon_ask: canReadMember && isCurrent(addonAsksObs),
     channel_gate: canReadMember && isCurrent(gateObs, gate?.queueError),
-    goal_confirmation: canReadMember && isCurrent(goalsObs),
+    goal_confirmation: canReadMember && isCurrent(goalsObs, goalsProblem),
     schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
     audit: canReadMember && isCurrent(gateObs, gate?.auditError),
   }
@@ -958,7 +869,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     keeper_ask: canReadMember && isShown(asksObs, doubted('keeper_ask', asksObs)),
     addon_ask: canReadMember && isShown(addonAsksObs, doubted('addon_ask', addonAsksObs)),
     channel_gate: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.queueError),
-    goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs)),
+    goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs), goalsProblem),
     schedule_failure: canReadMember && isShown(scheduleFailuresObs, doubted('schedule_failure', scheduleFailuresObs)),
     audit: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.auditError),
   }
@@ -977,7 +888,6 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [rejectReasons, setRejectReasons] = useState<Readonly<Record<string, string>>>({})
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const [goalRead, setGoalRead] = useState<GoalEvidenceRead | null>(null)
   /** The decisions on their way to the server: the entry keys of their items, and null for the approval mode and the rules. */
   const [sending, setSending] = useState<ReadonlySet<string | null>>(new Set())
   /** Why a decision did not come through, by the same keys. It stays with its item until the next try. */
@@ -994,7 +904,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     clearNews(about)
   }
   const end = (about: string | null) => setSending((before) => new Set([...before].filter((key) => key !== about)))
-  const goalConfAbortRef = useRef<AbortController | null>(null)
   const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
   const loadInbox = useCallback(async (reason: FetchReason, sources = availableSources) => {
@@ -1131,8 +1040,8 @@ export function InboxTab(props: WorkspaceViewProps) {
   })
   const isDeciding = sending.has(selectedKey) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
-  const isOver = selectedEntry !== null && !isWaiting && !isDeciding && observations[selectedEntry.kind].kind === 'value'
-    && (selectedEntry.kind !== 'channel_gate' || gate?.queueError == null)
+  const isOver = selectedEntry !== null && !isWaiting && !isDeciding
+    && observations[selectedEntry.kind].kind === 'value' && problemOf(selectedEntry.kind) === null
   const shownEntry = detailVisible && filter !== 'audit' ? selectedEntry : null
   const askOnScreen = shownEntry?.kind === 'keeper_ask' ? shownEntry.item.askId : null
   useEffect(() => {
@@ -1155,75 +1064,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const timer = setInterval(() => setCountdownNowMs(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [isToolApprovalSelected])
-  const selectedGoal = selectedEntry?.kind === 'goal_confirmation' ? selectedEntry.goal : null
-  const selectedGoalRead = goalRead?.epoch === epoch && goalRead.goalId === selectedGoal?.id
-    ? goalRead : null
-  const goalConfEvidence = selectedGoalRead?.evidence ?? null
-  // Evidence on screen can be confirmed while it is read again: the confirmation names its request and run.
-  const canConfirmGoal = goalConfEvidence !== null && selectedGoalRead?.kind !== 'failed'
-
-  const loadGoalConf = useCallback(async (goalId: string) => {
-    if (!canAccessAdmin(authSession.peek()) || !isEpochCurrent(epoch)) return
-    goalConfAbortRef.current?.abort()
-    const controller = new AbortController()
-    goalConfAbortRef.current = controller
-    const signal = controller.signal
-    const owner = { epoch, goalId }
-    const retainEvidence = (previous: GoalEvidenceRead | null): GoalConfirmationEvidence | null =>
-      previous?.epoch === epoch && previous.goalId === goalId ? previous.evidence : null
-    const isTransientFailure = (kind: string): boolean =>
-      kind === 'network' || kind === 'timeout' || kind === 'server'
-
-    setGoalRead((previous) => ({ ...owner, kind: 'loading', evidence: retainEvidence(previous) }))
-    const wsRes = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
-    if (signal.aborted || !isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      const keep = isTransientFailure(wsRes.error.kind)
-      setGoalRead((previous) => ({
-        ...owner,
-        kind: 'failed',
-        reason: wsRes.error.message,
-        evidence: keep ? retainEvidence(previous) : null,
-      }))
-      return
-    }
-    const params = new URLSearchParams({
-      goal_id: goalId,
-      expected_base_path: wsRes.value.base_path,
-      expected_masc_root: wsRes.value.masc_root,
-    })
-    const res = await apiGet<unknown>(`/api/v1/goals/confirmation?${params.toString()}`, { signal })
-    if (signal.aborted || !isEpochCurrent(epoch)) return
-    if (!res.ok) {
-      const keep = isTransientFailure(res.error.kind)
-      setGoalRead((previous) => ({
-        ...owner,
-        kind: 'failed',
-        reason: res.error.message,
-        evidence: keep ? retainEvidence(previous) : null,
-      }))
-      return
-    }
-    const decoded = decodeGoalConfirmation(res.value, goalId, wsRes.value)
-    if (!decoded.ok) {
-      setGoalRead({
-        ...owner,
-        kind: 'failed',
-        reason: decoded.error,
-        evidence: null,
-      })
-      return
-    }
-    setGoalRead({ ...owner, kind: 'value', evidence: decoded.value })
-  }, [epoch, canDecideAdmin])
-
   useEffect(() => { setGateRememberRule(false) }, [selectedKey])
-
-  useEffect(() => {
-    if (!selectedGoal?.id || isOver || filter === 'audit' || !canDecideAdmin || !isCurrent(goalsObs)) return undefined
-    void loadGoalConf(selectedGoal.id)
-    return () => goalConfAbortRef.current?.abort()
-  }, [selectedGoal?.id, isOver, goalsObs, filter === 'audit', loadGoalConf, canDecideAdmin])
 
   const isAdminNow = () => canAccessAdmin(authSession.peek())
   const canSend = (about: string | null) => !sending.has(about) && isEpochCurrent(epoch)
@@ -1243,12 +1084,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (went !== null) focusNext(went.next?.key ?? null)
   }
 
-  // A Goal's button comes with its evidence, and a phone's buttons come with the detail.
-  const settled = useSettled(`${detailVisible} ${selectedEntry?.key ?? ''} ${goalConfEvidence?.requestId ?? ''}`)
-  const decide = (send: () => Promise<void>) => {
-    if (settled()) void send()
-    else pushShellToast('요청이 방금 바뀌어 누른 것을 받지 않았습니다. 확인하고 다시 누르세요.', 'warning')
-  }
+  // A phone's buttons come with the detail.
+  const decide = useSettledDecision(`${detailVisible} ${selectedEntry?.key ?? ''}`)
 
   const handleToolApproval = async (item: ToolApprovalWait, decision: 'approve' | 'deny') => {
     const key = `tool:${item.approvalId}`
@@ -1421,33 +1258,16 @@ export function InboxTab(props: WorkspaceViewProps) {
     await loadInbox('manual', ['keeper_ask'])
   }
 
-  const handleConfirmGoal = async (ev: GoalConfirmationEvidence) => {
-    const key = `goal:${ev.goalId}`
-    if (!isAdminNow() || !canSend(key) || !canConfirmGoal) return
-    begin(key)
-    const res = await apiMutate<unknown>('POST', '/api/v1/goals/confirmation', {
-      goal_id: ev.goalId,
-      criterion_revision: ev.criterionRevision,
-      request_id: ev.requestId,
-      verification_run_id: ev.verificationRunId,
-      expected_workspace: ev.workspace,
-      expected_operator_id: ev.inspectionOperatorId,
-      expected_runtime_instance_id: ev.runtimeInstanceId,
-    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-    if (!isEpochCurrent(epoch)) return
+  const goalAnswered = (key: string, title: string, refusal: string | null) => {
     end(key)
-    if (!res.ok) {
-      report(key, 'err', decisionFailureText('목표 완료 확정', res.error))
-      await loadInbox('manual', ['goal_confirmation'])
+    if (refusal !== null) {
+      report(key, 'err', `목표 "${title}" · ${refusal}`)
+      void loadInbox('manual', ['goal_confirmation'])
       return
     }
-    report(key, 'ok', `목표 ${ev.goalId} 완료 확정됨`)
-    markDecided(key)
+    report(key, 'ok', `목표 "${title}" 완료 확정됨`)
+    // The answer has moved the Goal in the Relay store, which its list follows, so nothing marks it as decided here.
     goOnFrom(key)
-    rereadHitlAfterDecision(['planning'])
-    resourceCache.invalidateTopic('goals')
-    await loadInbox('manual', ['goal_confirmation'])
-    void refreshPendingHitl()
   }
 
   const auditColumns = useMemo<readonly DataTableColumn<GateResolvedAuditRow>[]>(() => [
@@ -1545,7 +1365,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const accessNotice = !canReadMember
     ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">작업 공간 구성원만 승인과 질문을 볼 수 있습니다.</div>`
     : selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)
-      ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${selectedEntry.kind === 'tool_approval' || selectedEntry.kind === 'keeper_ask' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</div>`
+      ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${decisionLockedReason(selectedEntry, session)}</div>`
       : null
 
   useEffect(() => {
@@ -1622,7 +1442,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         label: inboxReads[source].label,
         observation: observations[source],
         late: lateReads[source],
-        problem: source === 'channel_gate' ? gate?.queueError : null,
+        problem: problemOf(source),
       }))
     : []
   const readState = html`<${ReadState} reads=${reads} onReread=${() => loadInbox('manual', shownSources)} />`
@@ -1939,19 +1759,6 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className="wk-badge wk-badge--warn">Goal 완료 확인</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${selectedEntry.goal.title}</h2>
               </div>
-              <div className="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">
-                ${goalConfEvidence && !isOver && selectedGoalRead?.kind === 'loading' && html`
-                  <span className="wk-status-pill wk-status-pill--info" role="status" title="확인 근거 확인 중…">
-                    <${InlineSpinner} size="xs" />
-                    <span className="wk-status-pill-text">증거 확인 중…</span>
-                  </span>
-                `}
-                ${goalConfEvidence && selectedGoalRead?.kind === 'failed' && html`
-                  <span className="wk-status-pill wk-status-pill--warn" role="status" title="확인 근거 · 마지막 조회">
-                    <span className="wk-status-pill-text">증거 · 마지막 조회</span>
-                  </span>
-                `}
-              </div>
               <div className="wk-actions">
                 <button
                   type="button"
@@ -1962,33 +1769,17 @@ export function InboxTab(props: WorkspaceViewProps) {
                 </button>
               </div>
             </div>
-            ${!goalConfEvidence && !isOver && selectedGoalRead?.kind === 'loading' && html`
-              <div className="wk-notice wk-notice--info" role="status"><${InlineSpinner} /> 확인 근거 불러오는 중…</div>
-            `}
-            ${selectedGoalRead?.kind === 'failed' && html`
-              <div className="wk-notice wk-notice--err" role="alert">${selectedGoalRead.reason}</div>
-            `}
-            ${goalConfEvidence && html`
-              <${MarkdownContent} class="wk-prose" text=${goalConfEvidence.evidence} />
+            <${GoalConfirm}
+              key=${selectedEntry.key}
+              goal=${selectedEntry.goal.confirm}
+              canConfirm=${canDecideInboxEntry(selectedEntry, session) && !isOver}
+              visible=${detailVisible}
+              disabled=${actionDisabled}
+              onSend=${() => begin(selectedEntry.key)}
+              onAnswer=${(refusal: string | null) => goalAnswered(selectedEntry.key, selectedEntry.goal.title, refusal)}
+            >
               ${failureOf(selectedEntry.key)}
-              ${!isOver && html`<${TargetLockedAction}
-                target=${{
-                  workspaceId: wsId,
-                  keeper: goalConfEvidence.actor,
-                  requestId: goalConfEvidence.requestId,
-                  revision: goalConfEvidence.criterionRevision,
-                }}
-                lockedEpoch=${epoch}
-                onRefresh=${() => {
-                  if (isCurrent(goalsObs)) void loadGoalConf(selectedEntry.goal.id)
-                  else void loadInbox('manual', ['goal_confirmation'])
-                }}
-              >
-                <button type="button" className="wk-btn-ok" disabled=${actionDisabled || !canConfirmGoal} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleConfirmGoal(goalConfEvidence))}>
-                  Goal 완료 확정
-                </button>
-              <//>`}
-            `}
+            <//>
           `}
         </div>
       `

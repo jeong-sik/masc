@@ -83,6 +83,7 @@ let test_ux_sweep_12_fixes () =
   let goal2 : Wire_goals.goal =
     {
       id = "goal-2";
+      node_id = "node-goal-2";
       title = "Ship feature";
       measure = "Tests pass";
       procedure = "Run dune";

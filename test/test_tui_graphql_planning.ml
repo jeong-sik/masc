@@ -377,7 +377,8 @@ let test_normalizer_and_errors () =
 let test_atdgen_denormalize_roundtrip () =
   let make_goal ~id ~title ~measure ~phase : Planning_t.goal =
     {
-      Planning_t.goal_id = id;
+      Planning_t.id = "node-" ^ id;
+      goal_id = id;
       criterion_revision = "rev-1";
       title;
       measure;

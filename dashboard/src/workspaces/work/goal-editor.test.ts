@@ -51,7 +51,7 @@ describe('Goal editor', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    vi.mocked(readWorkspacePrecondition).mockResolvedValue(ok({ ...paths, runtime_instance_id: null }))
+    vi.mocked(readWorkspacePrecondition).mockResolvedValue(ok(paths))
     vi.mocked(callMcpToolViaCore).mockResolvedValue(receipt('updated', goal.id))
   })
 
@@ -181,7 +181,7 @@ describe('Goal editor', () => {
   it('does not send the previous account’s edits after the workspace read', async () => {
     vi.mocked(readWorkspacePrecondition).mockImplementationOnce(async () => {
       bumpSessionEpoch()
-      return ok({ ...paths, runtime_instance_id: null })
+      return ok(paths)
     })
     const editor = openEditor({ kind: 'edit', goal })
     editor.input('제목', 'Changed title')

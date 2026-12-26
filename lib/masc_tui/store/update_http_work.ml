@@ -1,6 +1,17 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+(* The server can refuse a decision inside a 200 answer, and that arrives as a
+   [Decode_error] that carries the server's reason. The dialog it was sent from
+   may be closed by then, so the toast says the reason. *)
+let failure_notice err =
+  match err with
+  | Msg.Decode_error reason ->
+      Say.literal
+        (Text_util.sanitize_single_line (Chat_secrets.scrub_secrets_in_text reason))
+  | Msg.Transport _ | Msg.Http_error _ | Msg.Workspace_mismatch _ ->
+      Msg.http_error_summary err
+
 (* A decision POST that failed leaves its attention item actionable again,
    records an incident, and toasts the failure. *)
 let fail_decision_post ~now ~attention_id ~context err (m : Model.t) =
@@ -13,9 +24,7 @@ let fail_decision_post ~now ~attention_id ~context err (m : Model.t) =
     Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err
       { m with attention }
   in
-  ( Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err)
-      next,
-    cmds )
+  (Model.with_toast ~now ~level:Model.Toast_error (failure_notice err) next, cmds)
 
 let verification_evidence_matches_active (m : Model.t) verification_id =
   match Model.active_inspector m with

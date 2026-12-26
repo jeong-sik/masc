@@ -19,7 +19,7 @@ let matches_form form ~post_id = function
   | Nav.Repo_add_form
   | Nav.Board_new_post
   | Nav.Board_goal_proposal
-  | Nav.Goal_confirmation_proof
+  | Nav.Goal_confirm _
   | Nav.Memory_act_form
   | Nav.Wiki_edit_form
   | Nav.Ma_provider_login_form

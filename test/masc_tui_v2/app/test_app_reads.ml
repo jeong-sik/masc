@@ -317,7 +317,8 @@ let test_planning_retains_completed_tasks_across_refresh () =
                 Pg_t.goals =
                   [
                     {
-                      Pg_t.goal_id = id;
+                      Pg_t.id = "node-" ^ id;
+                      goal_id = id;
                       criterion_revision = "rev-1";
                       title = "Goal";
                       measure =

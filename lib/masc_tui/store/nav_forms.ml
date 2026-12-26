@@ -101,7 +101,7 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Repo_add_form
     | Nav.Board_new_post
     | Nav.Board_goal_proposal
-    | Nav.Goal_confirmation_proof
+    | Nav.Goal_confirm _
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
     | Nav.Board_comment _
@@ -145,7 +145,7 @@ let open_inline_modal (m : Model.t) kind =
       filter_focused = false;
       sidebar_focused = false;
       sidebar_open = Nav_sidebar.close_drawer_if_floating m;
-      btw_scroll_offset = 0;
+      dialog_scroll_offset = 0;
       modal_edit_cursor;
     }
   in

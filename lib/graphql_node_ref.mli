@@ -117,6 +117,10 @@ val decode : string -> node_ref option
     refused, such as one with unused Base64 padding bits set, or one that
     escapes a character a column holds as it is. *)
 
+val decode_goal : string -> string option
+(** The Goal's domain id. {!decode} for an input that names a Goal and nothing
+    else. *)
+
 val decode_board : string -> board option
 (** {!decode} for an input that names a Board object and nothing else. *)
 

@@ -202,9 +202,9 @@ describe('Goals tab: the latest measurement and its evidence', () => {
       },
     })], 'g-wait')
     expect(text(view.getByTestId('goal-confirm-admin-locked'))).toBe('최종 완료 확정은 관리자만 할 수 있습니다.')
-    const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
-    expect(text(disclosure)).toContain('Rows counted by the verifier')
-    expect(text(within(disclosure).getByTestId('goal-verification-run-id'))).toBe('vrun-g-wait')
-    expect(view.queryByRole('button', { name: /최종 완료 확정/ })).toBeNull()
+    const section = view.getByRole('region', { name: '목표 최종 완료 확인' })
+    expect(text(section)).toContain('Rows counted by the verifier')
+    expect(text(within(section).getByTestId('goal-verification-run-id'))).toBe('vrun-g-wait')
+    expect(within(section).queryByRole('button', { name: /최종 완료 확정/ })).toBeNull()
   })
 })

@@ -214,19 +214,15 @@ let test_confirmation_keeps_its_audit_event () = with_workspace @@ fun config _ 
     match Goals.confirm_completion config ~goal_id:goal.id ~operator_id:"operator"
             ~request_id:verdict.request_id ~verification_run_id:verdict.verification_run_id
             ~criterion_revision:goal.criterion_revision with
-    | Ok json -> json
+    | Ok (goal : Goal_store.goal) -> goal
     | Error error -> fail (Goal_store.write_error_to_string error) in
   obstruct_audit config;
-  let first = confirm () in
   check string "confirmation answers the completed Goal" "completed"
-    (member "goal" first |> text "phase");
-  check string "commit reported separately from delivery" "deferred"
-    (member "effect_delivery" first |> text "status");
+    (Goal_phase.to_string (confirm ()).phase);
   let event_id = committed_phase_pending config goal "completed" in
   restore_audit config;
   (* The same confirmation again finds the Goal completed and drains the outbox. *)
-  check string "the repeat reports the delivery" "delivered"
-    (member "effect_delivery" (confirm ()) |> text "status");
+  ignore (confirm ());
   check_phase_delivered_once config goal ~phase:"completed" event_id;
   check string "event names the confirmed proof request" verdict.request_id
     (member "payload" (List.hd (events config)) |> text "request_id");

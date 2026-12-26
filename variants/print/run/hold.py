@@ -1,0 +1,107 @@
+# Draws the PDFs back with programs that did not make them, and holds each against the picture of the same page.
+#   python hold.py OUT
+import json, os, re, subprocess, sys
+from concurrent.futures import ProcessPoolExecutor
+import numpy as np
+from PIL import Image
+import pypdfium2 as pdfium
+Image.MAX_IMAGE_PIXELS = None
+out, FINE = sys.argv[1], 2
+CG = '/tmp/cgpdf' if os.path.exists('/tmp/cgpdf') else None
+HOWS = ['poppler', 'pdfium'] + (['quartz'] if CG else [])
+
+def sh(*args):
+    r = subprocess.run(args, capture_output=True, timeout=240)
+    return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else f'(ended with {r.returncode}: {r.stderr.decode("utf-8", "replace")[:300]})'
+def load(path): return np.asarray(Image.open(path).convert('RGB'), dtype=np.int16)
+def fit(a, w, h):
+    # What is not there comes out in magenta, so that it is not taken for the ground.
+    a = a[:h, :w]
+    full = np.empty((h, w, 3), dtype=np.int16); full[:] = (255, 0, 255); full[:a.shape[0], :a.shape[1]] = a
+    return full
+def small(a): h, w = a.shape[0] // FINE, a.shape[1] // FINE; return a[:h * FINE, :w * FINE].reshape(h, FINE, w, FINE, 3).mean(axis=(1, 3))
+def draw(pdf, how):
+    to = f'{pdf[:-4]}.{how}.png'
+    if how == 'poppler': subprocess.run(['pdftoppm', '-png', '-singlefile', '-r', str(96 * FINE), pdf, to[:-4]], check=True, capture_output=True, timeout=240)
+    elif how == 'pdfium': pdfium.PdfDocument(pdf)[0].render(scale=96 * FINE / 72).to_pil().save(to)
+    else: subprocess.run([CG, pdf, to, str(96 * FINE / 72)], check=True, capture_output=True, timeout=240)
+    a = load(to); os.remove(to)
+    return a
+def picture(a, name, across=None):
+    p = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    if across and p.width > across: p = p.resize((across, round(p.height * across / p.width)), Image.LANCZOS)
+    p.save(name, quality=86)
+
+def hold(name):
+    lines, table, folder = [f'\n== {name}'], {}, os.path.join(out, name)
+    say = lines.append
+    about, cells = json.load(open(f'{folder}/about.json')), json.load(open(f'{folder}/cells.json')) if os.path.exists(f'{folder}/cells.json') else None
+    w, h, around = about['width'], about['height'], about['around']
+    truth = load(f'{folder}/at2.png'); goal, once = small(truth), load(f'{folder}/at1.png').astype(float)
+    say(f'the picture x2 against the one that is handed over, x1: mean {np.abs(goal - once).mean():.2f}')
+    if os.path.exists(f'{folder}/large.png'):
+        p = Image.open(f'{folder}/large.png').convert('RGB'); far = np.abs(np.asarray(p.resize((w, h), Image.BOX), dtype=float) - once)
+        say(f'the large one, {p.width}x{p.height}, against x1: mean {far.mean():.2f}, beyond 48: {(far.max(axis=2) > 48).mean() * 100:.2f}%')
+        os.remove(f'{folder}/large.png')
+    drawn, near = {}, {}
+    for pdf in ('before', 'made'):
+        path, by = f'{folder}/{pdf}.pdf', around if pdf == 'made' else 0
+        for how in HOWS:
+            try:
+                full = draw(path, how); size = full.shape; full = fit(full, (w + 2 * by) * FINE, (h + 2 * by) * FINE)
+                if by:
+                    ring = np.concatenate([full[:by * FINE].reshape(-1, 3), full[-by * FINE:].reshape(-1, 3), full[:, :by * FINE].reshape(-1, 3), full[:, -by * FINE:].reshape(-1, 3)])
+                    say(f'{pdf} {how}: the colours around the sheet {np.unique(ring, axis=0)[:6].tolist()}, the ground of the sheet {truth[0, 0].tolist()}')
+                    picture(full, f'{folder}/around.{how}.webp', 1200)
+                    full = full[by * FINE:(by + h) * FINE, by * FINE:(by + w) * FINE]
+                got = small(full); each = np.abs(got - goal); far = each.max(axis=2)
+                blocks = far[:h // 30 * 30, :w // 30 * 30].reshape(h // 30, 30, w // 30, 30).mean(axis=(1, 3)); order = np.dstack(np.unravel_index(np.argsort(-blocks, axis=None)[:3], blocks.shape))[0]
+                row = dict(mean=round(float(each.mean()), 2), beyond16=round(float((far > 16).mean() * 100), 2), beyond48=round(float((far > 48).mean() * 100), 2), worst=[[int(x * 30), int(y * 30), round(float(blocks[y, x]), 1)] for y, x in order], size=[size[1], size[0]])
+                table.setdefault(pdf, {})[how] = row; drawn[pdf, how] = full; near[pdf, how] = got
+                say(f'{pdf:6} {how:8} mean {row["mean"]:6.2f}, beyond 16: {row["beyond16"]:6.2f}%, beyond 48: {row["beyond48"]:6.2f}%, {size[1]}x{size[0]}, worst at {row["worst"]}')
+                if cells:
+                    parts = [(round(float(each[i // 6 * 150:i // 6 * 150 + 150, i % 6 * 200:i % 6 * 200 + 200].mean()), 1), f'{i + 1} {c}') for i, c in enumerate(cells)]
+                    say('   cells that differ: ' + ', '.join(f'{c} {d}' for d, c in sorted(parts, reverse=True) if d >= 1.5))
+            except Exception as problem: say(f'{pdf} {how} FAILED {problem!r:.300}')
+    # The picture, what comes out of the PDF by two programs, and where the first of them differs, four times as strong.
+    shown = [('made', 'pdfium'), ('made', 'quartz') if CG else ('before', 'pdfium')]
+    if all(s in near for s in shown):
+        gap = np.full((h, 12, 3), 128.0)
+        picture(np.concatenate([goal, gap, near[shown[0]], gap, near[shown[1]], gap, np.abs(near['made', 'quartz' if CG else 'pdfium'] - goal) * 4], axis=1), f'{folder}/sheet.webp', 3600)
+        strips, R = [], 75
+        for how in ('pdfium', 'quartz' if CG else 'poppler'):
+            for x, y, _ in table['made'][how]['worst'][:2]:
+                cy, cx = min(max(0, y + 15 - R), h - 2 * R) * FINE, min(max(0, x + 15 - R), w - 2 * R) * FINE
+                cut = lambda a: np.kron(a[cy:cy + 2 * R * FINE, cx:cx + 2 * R * FINE], np.ones((2, 2, 1)))
+                strips.append(np.concatenate([cut(a) for a in [truth, *[drawn['made', by] for by in HOWS if ('made', by) in drawn]]], axis=1))
+        picture(np.concatenate(strips, axis=0), f'{folder}/close.webp')
+    flat, said = (lambda s: re.sub(r'\s+', '', s).lower()), json.load(open(f'{folder}/words.json'))
+    want = [flat(x) for x in said]
+    for pdf in ('before', 'made'):
+        path = f'{folder}/{pdf}.pdf'
+        for how, text in [('pdftotext', sh('pdftotext', '-raw', path, '-')), ('pdfium', pdfium.PdfDocument(path)[0].get_textpage().get_text_range())] + ([('pdfkit', sh(CG, path, 'words'))] if CG else []):
+            got = flat(text); lost = [said[i] for i, x in enumerate(want) if x not in got]
+            table[pdf].setdefault('words', {})[how] = [len(want) - len(lost), len(want)]
+            say(f'{pdf:6} {how:9} {len(want) - len(lost)} of {len(want)} runs of words, {len(got)} letters for {sum(map(len, want))}{"; lost " + " | ".join(lost[:10]) if lost else ""}')
+    info = sh('pdfinfo', '-box', f'{folder}/made.pdf'); fonts = sh('pdffonts', f'{folder}/made.pdf').splitlines()[2:]
+    say('  ' + '; '.join(re.sub(r'\s+', ' ', l) for l in info.splitlines() if re.match(r'(Title|Creator|Producer|CreationDate|Tagged|Pages|Page size|MediaBox|TrimBox)', l)))
+    say(f'  {len(fonts)} fonts, {sum(1 for f in fonts if not re.search(r" yes (yes|no) +(yes|no) +[0-9]+ ", f))} of them not inside')
+    if os.path.getsize(f'{folder}/made.pdf') > 6e6: os.remove(f'{folder}/made.pdf')
+    os.remove(f'{folder}/before.pdf'); os.remove(f'{folder}/at2.png')
+    return name, table, lines
+
+def guarded(name):
+    try: return hold(name)
+    except Exception as problem: return name, {}, [f'\n== {name}', f'FAILED {problem!r:.400}']
+
+if __name__ == '__main__':
+    names, all = [n for n in sorted(os.listdir(out)) if os.path.exists(f'{out}/{n}/about.json')], {}
+    with ProcessPoolExecutor(3) as pool:
+        for name, table, lines in pool.map(guarded, names):
+            all[name] = table; print('\n'.join(lines), flush=True)
+            json.dump(all, open(f'{out}/held.json', 'w'), indent=1)
+    print('\n== mean, beyond 16, beyond 48: as it came, and as it is made')
+    for how in HOWS:
+        for name, table in all.items():
+            row = [table.get(pdf, {}).get(how) for pdf in ('before', 'made')]
+            print(f'{how:8} {name:24} ' + '  ->  '.join(f'{r["mean"]:6.2f} {r["beyond16"]:6.2f}% {r["beyond48"]:6.2f}%' if r else 'none' for r in row))

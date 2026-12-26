@@ -15,10 +15,16 @@ function isUnanswered(row: ChatTranscriptEntry): boolean {
   return row.role === 'request_failure' || row.stoppedTurn === true || row.hasLastWords === true
 }
 
-/** The requests whose answer is among the rows. One that was answered but not delivered has a row of each kind. */
-function answeredOperations(rows: Entries): Set<string> {
-  return new Set(rows.flatMap((row) =>
-    row.role === 'assistant' && !isUnanswered(row) ? endedOperationId(row) ?? [] : []))
+/**
+ * The requests whose words are among the rows, in a stored answer or in the reply that this screen draws in its place.
+ * One that was answered but not delivered has a row of each kind.
+ */
+function toldOperations(rows: Entries): Set<string> {
+  return new Set(rows.flatMap((row) => {
+    if (row.role !== 'assistant') return []
+    if (row.deliveryProvenance === undefined) return row.replyOperationId ?? row.operationId ?? []
+    return isUnanswered(row) ? [] : endedOperationId(row) ?? []
+  }))
 }
 
 /** The row with what the turn had said, and why it ended under it. The turn's calls have rows of their own. */
@@ -47,7 +53,7 @@ function isHeardWhole(reply: ChatTranscriptEntry): boolean {
 /** The rows just read, with the words this screen has for them. A row keeps them each time the page is read again. */
 export function keepWordsSoFar(read: Entries, shown: Entries): Entries {
   if (!read.some(isUnanswered)) return read
-  const told = answeredOperations(read)
+  const told = toldOperations(read)
   return read.map((row) => {
     if (!isUnanswered(row)) return row
     const operationId = endedOperationId(row)
@@ -66,7 +72,7 @@ export function keepWordsSoFar(read: Entries, shown: Entries): Entries {
  * words stay with the one that has some, or go with the first.
  */
 export function lostReplies(rows: Entries): readonly { readonly rowId: string; readonly operationId: string }[] {
-  const told = answeredOperations(rows)
+  const told = toldOperations(rows)
   const unanswered = rows.filter(isUnanswered)
   return [...unanswered.filter((row) => row.hasLastWords), ...unanswered].flatMap((row) => {
     const operationId = endedOperationId(row)

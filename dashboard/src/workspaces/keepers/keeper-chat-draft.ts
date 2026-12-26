@@ -27,6 +27,8 @@ export interface KeeperChatDraft {
   focusOnOpen: boolean
   /** The question being written beside the conversation. It stays when its box closes. */
   readonly sideQuestion: Signal<string>
+  /** The question that came back to its box, as it was sent, while its request can still be answered. */
+  returnedQuestion: { readonly operationId: string; readonly message: string } | null
   readonly isSideOpen: Signal<boolean>
   /** The person opened the side box, so what is typed next goes there. */
   focusSideOnOpen: boolean
@@ -63,6 +65,7 @@ export function keeperChatDraft(scope: string | null): KeeperChatDraft {
     returned: null,
     focusOnOpen: false,
     sideQuestion: signal(''),
+    returnedQuestion: null,
     isSideOpen: signal(false),
     focusSideOnOpen: false,
   }

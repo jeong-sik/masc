@@ -30,6 +30,17 @@ export function waitingWordsTurn(entry: ChatTranscriptEntry): string | undefined
     : undefined
 }
 
+/** The request that the conversation has no end for: a question is stored when its turn starts, its end after it. */
+export function unendedOperationId(entries: readonly ChatTranscriptEntry[]): string | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!
+    if (endedOperationId(entry) !== undefined) return undefined
+    const asked = operationReceiptId(entry, 'accepted_user')
+    if (asked !== undefined) return asked
+  }
+  return undefined
+}
+
 /**
  * Returns true when the transcript already contains a persisted server receipt
  * (`terminal_result` or `settled_failure`) for `operationId`.

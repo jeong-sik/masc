@@ -152,7 +152,7 @@ export async function confirmSubmission(
   const { keeperName } = candidate
   const superseded = () => !isCurrent() || submissions.get(operationId) !== candidate
   const recovered = await recoverCutReplyFromJournal(keeperName, operationId, {
-    signal, statusFirst: true, ownership,
+    signal, wordsWhen: 'ended', ownership,
   })
   if (superseded()) return null
   if (!recovered.ok && (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted')) {

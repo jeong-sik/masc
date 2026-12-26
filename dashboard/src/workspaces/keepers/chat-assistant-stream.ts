@@ -43,8 +43,10 @@ export interface AssistantStreamHost {
   readonly toolResults: Pick<ToolResults, 'current' | 'request'>
 }
 
-interface AssistantStream {
+export interface AssistantStream {
   readonly callbacks: StreamKeeperChatCallbacks
+  /** Puts `text` in the place of the words drawn so far. */
+  readonly showWords: (text: string) => void
   /** Writes the text still held for the next frame, then ignores what follows. */
   readonly flushAndCancel: () => void
   /** Drops the text still held for the next frame and ignores what follows. */
@@ -72,6 +74,8 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
   readonly updateExistingAssistant: (update: EntryUpdate) => void
   readonly onBatchBound?: (memberId: string, executionId: string) => void
   readonly onServerAccepted?: () => void
+  /** The run stopped for an approval. The server has stored what it said and which tools it ran. */
+  readonly onWaiting: () => void
 }): AssistantStream {
   const { assistantId, userId, updateAssistant, updateExistingAssistant } = opts
   const { expansion, toolResults } = host
@@ -384,6 +388,7 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         content: discardsProse ? m.content : (reply || m.content),
         turnRef,
       }), 'Streaming')
+      if (turnOutcome === 'external_effect_pending') opts.onWaiting()
     },
     onError: (msg) => {
       const toolCallsOf = settle(settleToolAtRunError)
@@ -440,6 +445,20 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
 
   return {
     callbacks,
+    showWords: (text) => {
+      pendingTextDelta = ''
+      if (text === '') {
+        updateExistingAssistant((m) => (m.content === '' ? m : { ...m, content: '' }))
+        return
+      }
+      markUserDelivered()
+      updateAssistant((m) => ({
+        ...m,
+        content: text,
+        providerRetry: undefined,
+        deliveryState: promoteStreaming(m.deliveryState),
+      }), 'Streaming')
+    },
     flushAndCancel: () => {
       flushPendingDeltas()
       disposed = true

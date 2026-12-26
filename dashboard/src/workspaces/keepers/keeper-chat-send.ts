@@ -34,6 +34,9 @@ import type { ChatDeliveryState, ChatTranscriptEntry, KeeperRosterItem } from '.
 
 const STEERED_STREAM = Symbol('steered chat stream')
 
+/** A hidden tab opens no stream, so a message that waits for the control read to end cannot go out. */
+const HIDDEN_BEFORE_SENT = '보내기 전에 채팅 화면이 비활성화되었습니다.'
+
 /** `queue` waits for the running turn to end. `steer` interrupts it. */
 export type SendIntent = 'queue' | 'steer'
 
@@ -362,6 +365,8 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         takeOverExecution(executionId)
         updateEntry(assistant.id, (entry) => ({ ...entry, replyOperationId: executionId }))
       },
+      // The history can have been read before this row knew its turn, and the row stands beside the stored one then.
+      onWaiting: () => refresh('history'),
     })
     try {
       outcome = await streamKeeperChat({
@@ -422,7 +427,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         updateEntry(assistant.id, (m) => ({ ...m, cutStream: true, deliveryState: 'Confirming_delivery' }))
         refresh('delivery')
       } else {
-        takeBack(message, '보내기 전에 채팅 화면이 비활성화되었습니다.')
+        takeBack(message, HIDDEN_BEFORE_SENT)
       }
     }
     if (!stillShown()) return
@@ -487,6 +492,11 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (intent === 'steer') {
       steer = await readSteerControl(submittedText, submittedItems, stillShown)
       if (steer === null || !stillShown()) return
+      if (document.hidden) {
+        // The running answer keeps its stream and goes on once the tab is shown.
+        draft.problem.value = HIDDEN_BEFORE_SENT
+        return
+      }
     }
     if (intent === 'queue' && operations.isStreaming()) {
       await queueBehindTurn(message, stillShown, clearDraft)

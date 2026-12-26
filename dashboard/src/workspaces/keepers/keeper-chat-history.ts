@@ -14,6 +14,7 @@ import type { ChatTranscriptEntry } from './types'
 
 type Entries = readonly ChatTranscriptEntry[]
 
+const NOT_READ: Entries = []
 const PAGE_ROWS = 40
 const INITIAL_RENDER_WINDOW = 120
 const MAX_RENDER_WINDOW = 1000
@@ -37,7 +38,8 @@ export interface ChatHistory {
   /** It stays until that same page is read. */
   readonly problem: ChatReadProblem | null
   readonly forgetProblems: () => void
-  readonly loadLatest: (run: ChatReadRun) => Promise<void>
+  /** Answers the rows of the conversation, or none when the page was not read. */
+  readonly loadLatest: (run: ChatReadRun) => Promise<Entries>
   readonly loadEarlier: () => Promise<void>
   /** Ignores the answer of an older page still being read. */
   readonly dropEarlierRead: () => void
@@ -146,18 +148,19 @@ export function useChatHistory(keeperName: string, host: {
         })
       })
     }
+    return rows
   }, [keeperName, ownership, write, updateEntry])
 
   const loadLatest = useCallback(async (run: ChatReadRun) => {
     const readSeq = operations.historyReadStarted()
     const { broadcast } = currentPrefs()
     const result = await fetchKeeperChatHistoryPageApi(keeperName, undefined, PAGE_ROWS, run.signal, broadcast)
-    if (!run.isCurrent()) return
+    if (!run.isCurrent()) return NOT_READ
     // A broadcast toggle during this read queued a read in the new mode.
-    if (broadcast !== currentPrefs().broadcast) return
+    if (broadcast !== currentPrefs().broadcast) return NOT_READ
     setIsLoading(false)
     report('latest', result.ok ? null : result.error.message)
-    if (!result.ok) return
+    if (!result.ok) return NOT_READ
     const page = result.value
     // With broadcasts hidden, an empty page that has more rows only
     // means its rows were all broadcasts; the transcript is not empty.
@@ -170,10 +173,11 @@ export function useChatHistory(keeperName: string, host: {
     if (isEmptyConversation) forgetEarlier()
     dropRecordedSubmissions(keeperName, page.messages)
     const ended = operations.endedBeforeRead(readSeq)
+    let rows = NOT_READ
     // An empty page of a conversation that is not empty holds no rows to
     // merge; merging it would drop the rows already loaded.
     if (page.messages.length > 0 || isEmptyConversation) {
-      writeRead((entries) => mergeLatestHistoryPage(
+      rows = writeRead((entries) => mergeLatestHistoryPage(
         entries,
         page.messages,
         operations.streaming(),
@@ -187,6 +191,7 @@ export function useChatHistory(keeperName: string, host: {
       setHasMore(page.hasMore)
       setCursor(page.nextCursor)
     }
+    return rows
   }, [keeperName, operations, currentPrefs, report, forgetEarlier, writeRead, clearCursor])
 
   const loadEarlier = async () => {

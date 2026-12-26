@@ -3,8 +3,10 @@
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession } from '../../core/auth'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { type ApiError, apiGet } from '../../core/transport'
 import type {
+  ChatJournalAttempt,
   ChatJournalCursor,
   ChatJournalEvent,
   ChatJournalPage,
@@ -51,6 +53,7 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
     throw new Error('Invalid chat journal page')
   }
   const events: ChatJournalEvent[] = []
+  let attempt: ChatJournalAttempt | null = null
   for (const item of raw.events) {
     if (!isRecord(item)) continue
     const ev = isRecord(item.event) ? item.event : item
@@ -67,6 +70,10 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
       || (type === 'CUSTOM' && asNonEmptyString(ev.name) === 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED')
     ) {
       events.push({ kind: 'runtime_attempt_started' })
+      const seq = asFiniteNumber(item.seq)
+      if (seq !== null) {
+        attempt = { seq, runtimeId: asNonEmptyString(ev.runtime_id), attemptIndex: asFiniteNumber(ev.attempt_index) }
+      }
     } else if (type === 'TEXT_MESSAGE_CONTENT' || type === 'text_delta') {
       const text = typeof ev.delta === 'string' ? ev.delta : typeof ev.text === 'string' ? ev.text : ''
       events.push({ kind: 'text_delta', text, owner: decodeJournalTextOwner(ev) })
@@ -87,7 +94,7 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
   if (hasMore && next === null) {
     throw new Error('Keeper chat journal page has no continuation cursor')
   }
-  return { operationId, events, next }
+  return { operationId, events, lastSeq: nextSeq, attempt, next }
 }
 
 /**
@@ -158,6 +165,15 @@ type RecoveredChatOperation = {
   readonly turnRef: string | null
 }
 
+export type RecoveredReply = ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation & {
+  /** Why the reply may be missing words: the state of the operation was read, and its journal was not to the end. */
+  readonly journalProblem: ApiError | null
+  /** The position of the last event that the words were read from. */
+  readonly lastSeq: number | null
+  /** The attempt that said the words. */
+  readonly attempt: ChatJournalAttempt | null
+}
+
 function decodeRecoveredChatOperation(
   raw: unknown,
   operationId: string,
@@ -186,11 +202,13 @@ function decodeRecoveredChatOperation(
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
-  options?: { readonly signal?: AbortSignal; readonly statusFirst?: boolean; readonly ownership?: KeeperOwnership },
-): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation & {
-  /** Why the reply may be missing words: the state of the operation was read, and its journal was not to the end. */
-  readonly journalProblem: ApiError | null
-}, ApiError>> {
+  options?: {
+    readonly signal?: AbortSignal
+    readonly ownership?: KeeperOwnership
+    /** Reads the words of a request only once it has ended, or only while its turn runs. Its state is read either way. */
+    readonly wordsWhen?: 'ended' | 'running'
+  },
+): Promise<Result<RecoveredReply, ApiError>> {
   const curSession = authSession.peek()
   if (!canAccessKeeperPrivateContent(options?.ownership, curSession)) {
     const person = options?.ownership?.kind === 'person'
@@ -210,15 +228,24 @@ export async function recoverCutReplyFromJournal(
   // Observe settlement before reading the journal. If the record was still
   // open, even the final turn on the page cannot prove operation success.
   const keeperPath = `/api/v1/keepers/${encodeURIComponent(keeper)}/chat`
+  const read = { signal: options?.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }
   const operation = await apiGet(
     `${keeperPath}/operations/${encodeURIComponent(operationId)}`,
-    { signal: options?.signal, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
+    { ...read, decode: (raw) => decodeRecoveredChatOperation(raw, operationId) },
   )
   if (!operation.ok) return operation
-  if (options?.statusFirst && (operation.value.state === 'Queued' || operation.value.state === 'Running')) {
-    return ok({ ...reconstructJournalReply([]), ...operation.value, journalProblem: null })
+  const { state } = operation.value
+  const isAskedFor = options?.wordsWhen === undefined
+    || (options.wordsWhen === 'running' ? state === 'Running' : state !== 'Queued' && state !== 'Running')
+  if (!isAskedFor) {
+    return ok({
+      ...reconstructJournalReply([]), ...operation.value, journalProblem: null, lastSeq: null, attempt: null,
+    })
   }
+  const isStateEnough = options?.wordsWhen === 'ended'
   const allEvents: ChatJournalEvent[] = []
+  let lastSeq: number | null = null
+  let attempt: ChatJournalAttempt | null = null
   let cursor: ChatJournalCursor | null = null
   let journalProblem: ApiError | null = null
 
@@ -233,17 +260,19 @@ export async function recoverCutReplyFromJournal(
     }
     const res = await apiGet<ChatJournalPage>(
       `${keeperPath}/events?${params.toString()}`,
-      { signal: options?.signal, decode: (raw) => decodeChatJournalPage(raw, operationId) },
+      { ...read, decode: (raw) => decodeChatJournalPage(raw, operationId) },
     )
     if (!res.ok) {
       if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res
-      if (options?.statusFirst || operation.value.state === 'Failed' || operation.value.state === 'Cancelled') {
+      if (isStateEnough || state === 'Failed' || state === 'Cancelled') {
         journalProblem = res.error
         break
       }
       return res
     }
     allEvents.push(...res.value.events)
+    lastSeq = res.value.lastSeq
+    attempt = res.value.attempt ?? attempt
     const next = res.value.next
     if (!next) break
     if (cursor && (next.lastSeq <= cursor.lastSeq || next.nextOffset <= cursor.nextOffset)) {
@@ -251,7 +280,7 @@ export async function recoverCutReplyFromJournal(
         kind: 'decode', status: null, code: 'chat_journal_cursor_stalled',
         message: 'Keeper chat journal did not advance', retryable: false,
       }
-      if (options?.statusFirst) {
+      if (isStateEnough) {
         journalProblem = stalled
         break
       }
@@ -265,6 +294,8 @@ export async function recoverCutReplyFromJournal(
     ...reply,
     finished: journalProblem === null && reply.finished,
     journalProblem,
+    lastSeq,
+    attempt,
     ...operation.value,
     executionId: operation.value.executionId ?? reply.executionId,
   })

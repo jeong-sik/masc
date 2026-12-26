@@ -70,55 +70,69 @@ export function useBtwQuery(keeper: KeeperRosterItem, chat: {
     const stillShown = scope.hold(keeper.name)
     abort()
     const controller = new AbortController()
-    const operationId = `btw-${randomUuid()}`
+    const returned = draft.returnedQuestion
+    draft.returnedQuestion = null
+    // Asked again unchanged it is the same request. The server runs a request once, and tells its answer again.
+    const { operationId, message } = returned !== null && inOneLine(returned.message) === prompt
+      ? returned
+      : { operationId: `btw-${randomUuid()}`, message: prompt }
     asked.current = { operationId, controller }
     const isCurrent = () => stillShown() && !controller.signal.aborted
     const update = (change: (cur: BtwQueryState) => Partial<BtwQueryState>) => {
       if (isCurrent()) setState((cur) => ({ ...cur, ...change(cur) }))
     }
-    /** The question goes back to its box, to be asked again, unless the next one is being written there. */
-    const fail = (error: string | null) => {
+    /**
+     * The question goes back to its box, to be asked again, unless the next one is being written there. The server does
+     * not run a request again that has ended, so after that the question goes out as another one.
+     */
+    const fail = (error: string | null, hasEnded: boolean) => {
       if (!isCurrent()) return
       setState((cur) => ({ ...cur, status: 'error', error }))
-      if (!draft.sideQuestion.peek()) draft.sideQuestion.value = inOneLine(prompt)
+      if (!draft.sideQuestion.peek()) {
+        draft.sideQuestion.value = inOneLine(message)
+        draft.returnedQuestion = hasEnded ? null : { operationId, message }
+      }
       show(false)
     }
     show(false)
-    setState({ status: 'streaming', prompt, reply: '', error: null })
+    setState({ status: 'streaming', prompt: message, reply: '', error: null })
     operations.claim(operationId)
+    let isAccepted = false
     const outcome = await streamKeeperChat({
       keeper: keeper.name,
-      message: prompt,
+      message,
       operationId,
       mode: { kind: 'btw' },
       signal: controller.signal,
       callbacks: {
+        onAccepted: () => { isAccepted = true },
         onTurnStarted: () => update(() => ({ reply: '' })),
         onTextDelta: (delta) => update((cur) => ({ reply: cur.reply + delta })),
         onReplyDetails: (reply) => update((cur) => ({ reply: reply || cur.reply })),
-        onError: fail,
+        onError: (error) => fail(error, isAccepted),
         onFinished: () => update((cur) => ({ status: cur.status === 'error' ? 'error' : 'done' })),
-        onCancelled: () => fail(acceptedReplyState('Cancelled').detail),
+        onCancelled: () => fail(acceptedReplyState('Cancelled').detail, true),
       },
     })
     if (outcome.terminal || !isCurrent()) return
     if (outcome.error) {
       const { error } = outcome
-      if (error !== 'aborted' && error !== 'session_epoch_changed') fail(error)
+      if (error !== 'aborted' && error !== 'session_epoch_changed') fail(error, false)
       return
     }
     if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
-      fail(CUT_OFF)
+      fail(CUT_OFF, false)
       return
     }
     const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, { ownership: keeper.ownership })
     if (recovered.ok) {
       const { state: ended, text, failureDetail } = recovered.value
       update((cur) => ({ reply: text || cur.reply }))
+      const { detail } = acceptedReplyState(ended)
       if (ended === 'Succeeded') update(() => ({ status: 'done' }))
-      else fail(failureDetail ?? acceptedReplyState(ended).detail ?? CUT_OFF)
+      else fail(failureDetail ?? detail ?? CUT_OFF, detail !== null)
     } else if (recovered.error.kind !== 'aborted' && recovered.error.kind !== 'epoch_stale') {
-      fail(recovered.error.message)
+      fail(recovered.error.message, false)
     }
   }
 

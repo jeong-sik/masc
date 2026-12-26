@@ -326,7 +326,7 @@ related: []
 - journal 이벤트 하나가 frame 여럿이 된다. `REASONING_START`·`REASONING_MESSAGE_START`, 턴 끝·재시도 앞의 `_END` 가 그렇다. 응답의 첫 글 조각도 그렇다. 그 응답의 `TEXT_MESSAGE_START` 와 `TEXT_MESSAGE_CONTENT` 를 같이 낸다. projection(`Server_keeper_chat_agui_projection.project`)은 이벤트 하나에 frame 목록을 낸다.
   - route 는 operation 마다 같은 id `keeper-operation-message-<operation>` 로 journal 에 `Text_message_start` 를 쓴다(`server_routes_http_keeper_stream.ml:3350`). 이 이벤트는 frame 을 내지 않아서 continuation 턴들이 한 messageId 를 다시 쓰지 않는다.
 - frame 위치는 (journal seq, 순번)이다. 순번은 그 이벤트가 낸 frame 안에서 0 부터 센다. projection 은 journal 만의 함수라 live, 재생, observer 가 같은 위치를 낸다.
-- SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`chat-stream.ts`)은 `id:` 를 읽지 않고 `since_seq` 로 다시 붙지 않는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
+- SSE `id:` 는 `<seq>:<순번>` 이다. TUI `cmd_executor.ml` 은 두 부분을 음이 아닌 십진 정수로 엄격하게 디코드한다. Dashboard 의 대화 stream(`chat-stream.ts`)도 `id:` 를 읽는다. 탭이 가려지면 stream 을 놓고, 다시 보이면 마지막으로 읽은 위치의 seq 를 `since_seq` 로 주어 다시 붙는다. 1.0 클라이언트는 이 필드를 무시한다. observer 는 정수 `seq` 와 `frame_index` 를 함께 보내고, 위치 없는 frame 은 둘 다 생략한다.
 - 이어 받기: `since_seq` 는 그대로 정수 seq 다. 재생은 그 seq 의 이벤트부터(포함) 보내고, 소비자가 위치로 거른다. 묶음 중간에서 끊긴 클라이언트도 나머지 frame 을 받는다. 포함 규칙은 chat SSE 재생에만 해당한다. journal 조회와 Dashboard·TUI 의 journal 커서, `seq_is_after` 는 기존 배타 규칙을 유지한다.
   - 재생은 열린 item 을 알아야 하므로 journal 을 처음부터 projection 하고, 앞의 frame 은 보내지 않는다.
 - 소비자 중복 제거는 이미 (seq, 순번)으로 거른다. Dashboard observer 의 `recordObserverPosition`(`keeper-chat-tab.ts:405`, 키는 `lib/keeper-chat-frame-position.ts:42`)과 TUI `fleet_store.ml` 의 `seen_positions`(`:97`)다.

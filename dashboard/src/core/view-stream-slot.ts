@@ -21,6 +21,8 @@ export interface ViewStreamHandle {
   readonly key: string
   readonly generation: number
   readonly paused: ReadonlySignal<boolean>
+  /** Aborts once the view no longer holds the slot. A view whose tab is hidden still holds it. */
+  readonly ended: AbortSignal
   release(): void
 }
 
@@ -28,6 +30,7 @@ interface ActiveSlot {
   readonly key: string
   readonly connect: ViewStreamConnector
   readonly epoch: number
+  readonly ended: AbortController
   generation: number
   controller: AbortController | null
   cleanup: (() => void) | null
@@ -56,6 +59,11 @@ function stopSlotConnection(slot: ActiveSlot): void {
   }
 }
 
+function endSlot(slot: ActiveSlot): void {
+  stopSlotConnection(slot)
+  slot.ended.abort('view_stream_ended')
+}
+
 function startSlotConnection(slot: ActiveSlot): void {
   if (activeSlot !== slot) return
   if (typeof document !== 'undefined' && document.hidden) {
@@ -80,6 +88,7 @@ function startSlotConnection(slot: ActiveSlot): void {
       if (!controller.signal.aborted) {
         controller.abort('view_stream_connect_failed')
       }
+      slot.ended.abort('view_stream_connect_failed')
       if (activeSlot === slot) {
         activeSlot = null
         activeKeySignal.value = null
@@ -129,13 +138,14 @@ export function acquireViewStream(
     key,
     connect,
     epoch: currentSessionEpoch(),
+    ended: new AbortController(),
     generation: generationSignal.peek(),
     controller: null,
     cleanup: null,
   }
   batch(() => {
     if (activeSlot) {
-      stopSlotConnection(activeSlot)
+      endSlot(activeSlot)
       activeSlot = null
     }
     activeSlot = slot
@@ -149,10 +159,11 @@ export function acquireViewStream(
       return slot.generation
     },
     paused: pausedSignal,
+    ended: slot.ended.signal,
     release() {
       if (activeSlot !== slot) return
       batch(() => {
-        stopSlotConnection(slot)
+        endSlot(slot)
         activeSlot = null
         activeKeySignal.value = null
         pausedSignal.value = false
@@ -164,7 +175,7 @@ export function acquireViewStream(
 export function releaseAllViewStreams(): void {
   batch(() => {
     if (activeSlot) {
-      stopSlotConnection(activeSlot)
+      endSlot(activeSlot)
       activeSlot = null
     }
     activeKeySignal.value = null

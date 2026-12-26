@@ -1448,6 +1448,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       initialAcceptedByServer: true,
       updateAssistant: update,
       updateExistingAssistant: update,
+      onWaiting: () => {},
     })
     const drawn = () => entries.map((m) => [m.id, m.content])
     const imagesDrawn = () => entries.flatMap((m) => (m.retainedImages ?? []).map((shown) => [m.id, shown.path]))

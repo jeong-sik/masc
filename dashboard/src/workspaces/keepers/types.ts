@@ -464,9 +464,18 @@ export type ChatJournalEvent =
   | { readonly kind: 'error'; readonly detail: string }
   | { readonly kind: 'other' }
 
+/** An attempt of a model that the journal has. Each one starts the reply over. */
+export interface ChatJournalAttempt extends ChatRuntimeAttempt {
+  readonly seq: number
+}
+
 export interface ChatJournalPage {
   readonly operationId: string
   readonly events: readonly ChatJournalEvent[]
+  /** The position of the last event read, on this page or an earlier one. Null for a journal without events. */
+  readonly lastSeq: number | null
+  /** The last attempt that began on this page. */
+  readonly attempt: ChatJournalAttempt | null
   readonly next: ChatJournalCursor | null
 }
 

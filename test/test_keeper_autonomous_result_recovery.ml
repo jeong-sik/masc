@@ -3,26 +3,23 @@
    process reads only the workspace and asks another HTTP peer. *)
 open Masc
 open Alcotest
+open Autonomous_result_fixture
 module Checkpoints = Keeper_turn_checkpoint
 module Journal = Keeper_request_execution
 module Recovery = Keeper_transcript_tail_recovery
 
 let get = function Ok value -> value | Error detail -> fail detail
 let keeper_name = "autonomous-proof"
-let session_id = "autonomous-proof-trace"
 let model_id = "autonomous-proof-model"
 let tool_name = "record_effect"
 let first = "first"
-let target = "target"
 let fresh = "fresh"
-let exit_code = 86
-let child_flag = "--crash-after-result"
 let prompt = "Record the work."
 type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch
 type fault = Available | Missing | Broken
 
 let cuts =
-  [ "deferred", Deferred; "unlinked", Unlinked; "reuse", Reused_id
+  [ deferred, Deferred; "unlinked", Unlinked; "reuse", Reused_id
   ; "failed", Failed; "batch", In_batch ]
 
 let () = ignore (Server_startup_state.mark_state_ready ())
@@ -65,19 +62,6 @@ let call id =
     ; "function", `Assoc [ "name", `String tool_name; "arguments", `String "{}" ] ]
 ;;
 
-let results body id =
-  let open Yojson.Safe.Util in
-  Yojson.Safe.from_string body |> member "messages" |> to_list
-  |> List.filter_map (fun message ->
-    if member "tool_call_id" message = `String id
-    then Some (member "content" message |> to_string)
-    else None)
-;;
-
-let effect_path root = Filename.concat root "effects"
-let effect_count root = (Unix.stat (effect_path root)).st_size
-;;
-
 let runtime ?(boundary=Completed) root base_url =
   let provider_cfg = Llm_provider.Provider_config.make
       ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"fixture"
@@ -107,11 +91,6 @@ let ask ~sw ~net ?agent_core_checkpoint config =
   |> Result.map (fun (_ : Runtime_agent.run_result) -> ())
 ;;
 
-let load session_dir =
-  Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id
-  |> Result.map_error Keeper_checkpoint_store.checkpoint_load_error_to_string |> get
-;;
-
 let begin_run boundary root =
   with_runtime @@ fun env sw ->
   let config = Workspace.default_config root in
@@ -134,7 +113,8 @@ let begin_run boundary root =
            let seen = results body target in
            check int "the original model read the result"
              (if boundary = Reused_id then 2 else 1) (List.length seen);
-           Out_channel.with_open_bin (Filename.concat root "original") (fun ch ->
+           if boundary = Deferred then check_before_exit session_dir;
+           Out_channel.with_open_bin (original_path root) (fun ch ->
              output_string ch body);
            if boundary <> Completed then Unix._exit exit_code;
            `OK, reply []
@@ -173,15 +153,9 @@ let begin_run boundary root =
 ;;
 
 let interrupted root boundary =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
   let cut = List.find_map (fun (cut, phase) -> if phase = boundary then Some cut else None) cuts
     |> Option.to_result ~none:"not a crash boundary" |> get in
-  let child = Eio.Process.spawn ~sw env#process_mgr [Sys.executable_name; child_flag; cut; root] in
-  match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
-      (fun () -> Eio.Process.await child) with
-  | `Exited status -> check int "died at the requested boundary" exit_code status
-  | `Signaled signal -> failf "signal %d" signal
+  interrupt ~writer:Sys.executable_name ~timeout:Exact_output_fixture.fixture_wait_seconds ~cut root
 ;;
 
 let test_restart ?(fault=Available) boundary () =
@@ -260,7 +234,7 @@ let test_restart ?(fault=Available) boundary () =
       check (list string) "the first result is unchanged" ["effect-1"] (results before first);
     if unknown then check int "one answer to the uncertain call" 1 (List.length (results before target))
     else (
-      let original = In_channel.with_open_bin (Filename.concat root "original") In_channel.input_all in
+      let original = In_channel.with_open_bin (original_path root) In_channel.input_all in
       check (list string) "the model reads exactly the results it received before"
         (results original target) (results before target));
     check (list string) "a new ID runs the same arguments" ["effect-3"] (results after fresh);

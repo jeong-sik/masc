@@ -250,6 +250,13 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   @@ fun installation ->
   let multi_account = judged installation in
   let base = installation.base in
+  (* Leave an open checkpoint in a different process. The real engine must
+     start the journal codec before closing that checkpoint. The writer
+     leaves no Keeper definition, so the engine starts no Keeper here. *)
+  let check_recovered =
+    Autonomous_result_fixture.leave_open_for_server
+      ~timeout:(Server_startup_state.stall_timeout_sec ()) base
+  in
   (* Bearers of the shape an operator may still hold from before the
      accounts: a bare token and the internal token header. The account server
      gate refuses both (401 Legacy_credential_forbidden). *)
@@ -311,6 +318,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   let state = within_the_stall_limit ~clock "the state of the engine" engine in
   let startup = Server_startup_state.snapshot () in
   Alcotest.(check bool) "the engine is ready" true startup.Server_startup_state.state_ready;
+  check_recovered (Mcp_server.workspace_config state);
   Alcotest.(check (list bool))
     "the start deleted the evidence that no record names, and no other"
     [ true; false ]

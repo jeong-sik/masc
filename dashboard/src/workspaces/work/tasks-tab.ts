@@ -425,6 +425,8 @@ export function TasksTab(props: TasksTabProps) {
   const [newTaskDesc, setNewTaskDesc] = useState('')
   const [newTaskPriority, setNewTaskPriority] = useState(2)
   const [newTaskGoalId, setNewTaskGoalId] = useState('')
+  const [createError, setCreateError] = useState<string | null>(null)
+  const createForm = useRef<HTMLFormElement>(null)
 
   // Mutations & Detail controls
   const [linkGoalId, setLinkGoalId] = useState('')
@@ -705,16 +707,16 @@ export function TasksTab(props: TasksTabProps) {
     e.preventDefault()
     if (!canWriteWorkspaceContent(authSession.peek())) return
     if (taskDescMedia.uploading) {
-      setFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.' })
+      setCreateError('이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.')
       return
     }
     const trimmed = newTaskTitle.trim()
     if (!trimmed) {
-      setFeedback({ kind: 'err', message: 'Task 제목을 입력하세요.' })
+      setCreateError('Task 제목을 입력하세요.')
       return
     }
     setBusyAction('create-task')
-    setFeedback(null)
+    setCreateError(null)
     const args: Record<string, unknown> = {
       title: trimmed,
       description: newTaskDesc.trim(),
@@ -725,7 +727,10 @@ export function TasksTab(props: TasksTabProps) {
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `Task 생성 실패: ${res.error.message}` })
+      const message = `Task 생성 실패: ${res.error.message}`
+      // The form can be closed, or its screen left, before the server answers.
+      if (createForm.current) setCreateError(message)
+      else pushShellToast(message, 'error')
       return
     }
     taskDescMedia.reset()
@@ -733,7 +738,6 @@ export function TasksTab(props: TasksTabProps) {
     setNewTaskDesc('')
     setNewTaskGoalId('')
     setShowCreateTask(false)
-    setFeedback(null)
     pushShellToast(`Task "${trimmed}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
@@ -922,7 +926,7 @@ export function TasksTab(props: TasksTabProps) {
       </div>
 
       ${canWriteTasks && showCreateTask && html`
-        <form className="wk-form wk-inset" onSubmit=${handleCreateTask}>
+        <form ref=${createForm} className="wk-form wk-inset" onSubmit=${handleCreateTask}>
           <div className="wk-section-title">새 Task 추가</div>
           <div className="wk-field">
             <label htmlFor="new-task-title">제목</label>
@@ -987,6 +991,7 @@ export function TasksTab(props: TasksTabProps) {
               </select>
             </div>
           </div>
+          ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
           <div className="wk-actions">
             <input
               ref=${taskDescMedia.fileInputRef}
@@ -1007,7 +1012,7 @@ export function TasksTab(props: TasksTabProps) {
             >
               ${taskDescMedia.uploading ? '업로드 중…' : '이미지 첨부'}
             </button>
-            <button type="submit" className="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>생성</button>
+            <button type="submit" className="btn-primary" disabled=${busyAction !== null || taskDescMedia.uploading}>${busyAction === 'create-task' ? '생성 중…' : '생성'}</button>
             <button type="button" className="btn-ghost" onClick=${() => { taskDescMedia.reset(); setShowCreateTask(false) }}>취소</button>
           </div>
         </form>

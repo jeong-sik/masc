@@ -96,7 +96,6 @@ type report =
   }
 
 type purge_error =
-  | Repetition_boundary_invalid of string
   | Invalid_config of string
   | Invalid_input_structure of Keeper_transcript_unit.structural_error
   | Invalid_output_structure of Keeper_transcript_unit.structural_error
@@ -127,8 +126,8 @@ val purge
   -> named:Keeper_turn_log_writer.named
   -> Agent_core.Checkpoint.t
   -> (Agent_core.Checkpoint.t * report, purge_error) result
-(** Apply {!purge_messages} to [ckpt.messages], resetting the repetition history generation in a copied context when
-    recovery drops messages. Other fields and the input checkpoint are unchanged. *)
+(** Apply {!purge_messages} to [ckpt.messages]. Other fields and the input
+    checkpoint are unchanged. *)
 
 val turn_log_line : report -> Keeper_turn_log_reset.line
 (** The turn log line the install of a purge needs, from the report {!purge}

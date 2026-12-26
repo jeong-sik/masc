@@ -81,11 +81,9 @@ let kept_messages ~preserve_system messages =
 
 let json checkpoint = Agent_core.Checkpoint.to_json_result checkpoint
   |> Result.map_error (fun error -> Invalid_clear (Agent_core.Error.to_string error))
-let boundary context = Keeper_repetition_judged.read_opt context
-  |> Result.map_error (fun error -> Invalid_clear (Keeper_repetition_judged.error_to_string error))
 (* A same-turn canonical may predate input consumption, or follow a partial
    clear. Ordinals alone establish neither relationship. Accept an exact
-   nonhistory body or the existing, precisely validated repetition reset. *)
+   nonhistory body. *)
 let without_derived_count checkpoint =
   let context = Agent_core.Context.copy checkpoint.Agent_core.Checkpoint.context in
   let* () = match Agent_core.Context.get_session context "message_count" with
@@ -101,17 +99,8 @@ let same_turn_body ~input ~current =
      its value agrees with that checkpoint's own messages. *)
   let* input = without_derived_count input in
   let* current = without_derived_count current in
-  let* input_boundary = boundary input.Agent_core.Checkpoint.context in
-  let* current_boundary = boundary current.Agent_core.Checkpoint.context in
-  let context = Agent_core.Context.copy current.context in
-  let* () = match input_boundary,current_boundary with
-    | Some previous,Some {Keeper_repetition_judged.history_generation=Rewritten _;history_pairs=0;ledger_frontier}
-        when Keeper_tool_call_index.equal_frontiers previous.ledger_frontier ledger_frontier ->
-      Keeper_repetition_judged.record context previous; Ok ()
-    | Some _,Some {Keeper_repetition_judged.history_generation=(Initial | Rewritten _);_}
-    | (Some _ | None),None | None,Some _ -> Ok () in
-  let* expected = json {input with messages=[]} in
-  let* actual = json {current with messages=[];created_at=input.created_at;context} in
+  let* expected = json {input with Agent_core.Checkpoint.messages=[]} in
+  let* actual = json {current with messages=[];created_at=input.Agent_core.Checkpoint.created_at} in
   if Yojson.Safe.equal expected actual then Ok () else
     Error (Invalid_clear "same-turn canonical and owned input disagree outside history; reconcile their exact state before clearing")
 let baseline ~input ~current =
@@ -165,8 +154,7 @@ let prepare ~(authority:authority) ~session_dir ~preserve_system =
   | None -> Ok {authority;session_dir;action=No_payload canonical}
   | Some original ->
     let messages = kept_messages ~preserve_system original.Agent_core.Checkpoint.messages in
-    let* context = Keeper_repetition_judged.reset_history original.context
-      |> Result.map_error (fun error -> Invalid_clear (Keeper_repetition_judged.error_to_string error)) in
+    let context = Agent_core.Context.copy original.context in
     Agent_core.Context.set_session context "message_count" (`Int (List.length messages));
     let candidate = {original with messages;context} in
     let* _snapshot = Store.exact_snapshot_of_value ~expected_session_id:authority.trace_id candidate

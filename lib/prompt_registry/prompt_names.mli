@@ -201,8 +201,6 @@ val patchbay_lane_cover_motif_pipeline : string
 val patchbay_lane_cover_motif_watch : string
 val patchbay_lane_cover_motif_solo : string
 val patchbay_lane_cover_motif_other : string
-val keeper_paste_delivery_correction_inlined : string
-val keeper_paste_delivery_correction_unreadable : string
 val runtime_verification_challenge : string
 val keeper_context_direct_input_source : string
 val keeper_context_input_entry_tag : string

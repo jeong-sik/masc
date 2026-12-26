@@ -30,7 +30,18 @@ type recurrence =
 val recurrence_kind : recurrence -> Schedule_contract_values.recurrence_kind
 val recurrence_kind_to_string : recurrence -> string
 
-val validate_recurrence : recurrence -> (recurrence, string) result
+type recurrence_error =
+  | Nonpositive_interval
+  | Hour_out_of_range
+  | Minute_out_of_range
+  | Second_out_of_range
+  | Unsupported_timezone
+  | Invalid_cron of string
+  | Impossible_date
+
+val check_recurrence : recurrence -> (recurrence, recurrence_error) result
+(** Check the given values. The server supplies the text it will store, and
+    the TUI supplies the text it is about to send. *)
 
 val timezone_offset_seconds : string -> int option
 (** The fixed offset east of UTC a daily recurrence's timezone names, or

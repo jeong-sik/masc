@@ -104,7 +104,11 @@ type wake_record =
 open Result.Syntax
 
 
+(* Judged and returned as the ledger keeps it. The encoder turns control
+   characters into spaces, so a text of nothing else is blank to the reader,
+   and one such row stops the load of every schedule. *)
 let nonempty field value =
+  let value = Safe_ops.sanitize_text_utf8 value in
   if String.trim value = "" then Error (field ^ " must be non-empty") else Ok value
 ;;
 
@@ -339,6 +343,34 @@ let expiry_reaches_first_due ~runner_tick_sec ~due_at ~expires_at =
     if Float.compare expires_at minimum_expires_at > 0
     then Ok ()
     else Error { due_at; expires_at; runner_tick_sec = tick; minimum_expires_at }
+;;
+
+let recurrence_error_message = function
+  | Nonpositive_interval -> "recurrence.interval_sec must be positive"
+  | Hour_out_of_range -> "recurrence.hour must be in 0..23"
+  | Minute_out_of_range -> "recurrence.minute must be in 0..59"
+  | Second_out_of_range -> "recurrence.second must be in 0..59"
+  | Unsupported_timezone ->
+    "recurrence.timezone must be UTC, Asia/Seoul, KST, or a fixed offset like +09:00; DST-aware IANA zones are not supported"
+  | Invalid_cron detail -> detail
+  | Impossible_date -> "recurrence.cron has no possible calendar date"
+;;
+
+(* Use the same [nonempty] as other ledger fields before checking the calendar.
+   The accepted text is what [recurrence_to_yojson] will write. *)
+let validate_recurrence recurrence =
+  let* recurrence =
+    match recurrence with
+    | One_shot | Interval _ -> Ok recurrence
+    | Daily daily ->
+      let* timezone = nonempty "recurrence.timezone" daily.timezone in
+      Ok (Daily { daily with timezone })
+    | Cron cron ->
+      let* expression = nonempty "recurrence.cron.expression" cron.expression in
+      let* timezone = nonempty "recurrence.timezone" cron.timezone in
+      Ok (Cron { expression; timezone })
+  in
+  check_recurrence recurrence |> Result.map_error recurrence_error_message
 ;;
 
 let recurrence_to_yojson recurrence =

@@ -33,6 +33,9 @@ type schedule_source = Schedule_contract_values.schedule_source =
 
 include module type of struct include Schedule_recurrence end
 
+val validate_recurrence : recurrence -> (recurrence, string) result
+(** Apply the ledger's text rules before the shared calendar checks. *)
+
 (** Opaque consumer payload.
 
     The schedule domain does not interpret payload kind or body fields, but it
@@ -256,7 +259,7 @@ val actor_to_yojson : actor -> Yojson.Safe.t
 val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 val recurrence_of_yojson : Yojson.Safe.t -> (recurrence, string) result
 (** Reads the shape {!recurrence_to_yojson} writes and checks it with
-    {!validate_recurrence}, also used by the TUI before it sends a request. *)
+    {!validate_recurrence}. *)
 
 val wake_record_to_yojson : wake_record -> Yojson.Safe.t
 val wake_record_of_yojson :

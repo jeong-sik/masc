@@ -27,9 +27,14 @@ let recurrence_kind_to_string recurrence =
   |> Schedule_contract_values.recurrence_kind_to_string
 ;;
 
-let nonempty field value =
-  if String.trim value = "" then Error (field ^ " must be non-empty") else Ok value
-;;
+type recurrence_error =
+  | Nonpositive_interval
+  | Hour_out_of_range
+  | Minute_out_of_range
+  | Second_out_of_range
+  | Unsupported_timezone
+  | Invalid_cron of string
+  | Impossible_date
 
 (* Structural validity only. The decoder ([recurrence_of_yojson] ->
    [schedule_request_of_yojson] -> [Schedule_store]) and [create_request]
@@ -38,7 +43,7 @@ let nonempty field value =
    asked on create and modify by [interval_fires_as_declared]. *)
 let validate_interval interval_sec =
   if interval_sec <= 0
-  then Error "recurrence.interval_sec must be positive"
+  then Error Nonpositive_interval
   else Ok interval_sec
 ;;
 
@@ -80,18 +85,13 @@ let timezone_offset_seconds timezone =
 ;;
 
 let validate_daily ~hour ~minute ~second ~timezone =
-  let* timezone = nonempty "recurrence.timezone" timezone in
-  if hour < 0 || hour > 23 then Error "recurrence.hour must be in 0..23"
-  else if minute < 0 || minute > 59 then
-    Error "recurrence.minute must be in 0..59"
-  else if second < 0 || second > 59 then
-    Error "recurrence.second must be in 0..59"
+  if hour < 0 || hour > 23 then Error Hour_out_of_range
+  else if minute < 0 || minute > 59 then Error Minute_out_of_range
+  else if second < 0 || second > 59 then Error Second_out_of_range
   else (
     match timezone_offset_seconds timezone with
     | Some _ -> Ok (Daily { hour; minute; second; timezone })
-    | None ->
-      Error
-        "recurrence.timezone must be UTC, Asia/Seoul, KST, or a fixed offset like +09:00; DST-aware IANA zones are not supported")
+    | None -> Error Unsupported_timezone)
 ;;
 
 type cron_field =
@@ -265,20 +265,18 @@ let cron_has_possible_date spec =
 ;;
 
 let validate_cron ~expression ~timezone =
-  let* expression = nonempty "recurrence.cron.expression" expression in
-  let* timezone = nonempty "recurrence.timezone" timezone in
   match timezone_offset_seconds timezone with
-  | None ->
-    Error
-      "recurrence.timezone must be UTC, Asia/Seoul, KST, or a fixed offset like +09:00; DST-aware IANA zones are not supported"
+  | None -> Error Unsupported_timezone
   | Some _ ->
-    let* spec = parse_cron_expression expression in
+    let* spec =
+      parse_cron_expression expression |> Result.map_error (fun detail -> Invalid_cron detail)
+    in
     if cron_has_possible_date spec
     then Ok (Cron { expression; timezone })
-    else Error "recurrence.cron has no possible calendar date"
+    else Error Impossible_date
 ;;
 
-let validate_recurrence = function
+let check_recurrence = function
   | One_shot -> Ok One_shot
   | Interval { interval_sec } ->
     let* interval_sec = validate_interval interval_sec in

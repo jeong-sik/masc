@@ -277,7 +277,7 @@ let realpath (path : string) : string =
     (fun _fs -> Fs_compat_internal.Systhread_host.run ~label:(labelled "fs-compat-realpath" path) (fun () -> Unix.realpath path))
 ;;
 
-let realpath_lenient (path : string) : string =
+let realpath_lenient_unix (path : string) : string =
   (* [p] has already failed to resolve. Try its parent before stopping at
      a fixed point of [dirname]. In particular, [.] anchors a missing
      relative leaf even when there is no other existing path component. *)
@@ -286,7 +286,7 @@ let realpath_lenient (path : string) : string =
     if parent = p then p, acc
     else
       let suffix = Filename.basename p :: acc in
-      match realpath parent with
+      match Unix.realpath parent with
       | resolved -> resolved, suffix
       | exception Unix.Unix_error _ -> collect_suffix parent suffix
   in
@@ -328,7 +328,7 @@ let realpath_lenient (path : string) : string =
     in
     collapsed, !popped_into_base
   in
-  try realpath path with
+  try Unix.realpath path with
   | Unix.Unix_error _ ->
     (* Walk up the directory tree until we find an ancestor that exists and
        can be resolved via realpath, then collapse "."/".." segments so
@@ -340,10 +340,22 @@ let realpath_lenient (path : string) : string =
     if not popped_into_base
     then collapsed
     else (
-      try realpath collapsed with
+      try Unix.realpath collapsed with
       | Unix.Unix_error _ ->
         let resolved_base2, suffix_parts2 = collect_suffix collapsed [] in
         List.fold_left Filename.concat resolved_base2 suffix_parts2)
+;;
+
+(* One job for the whole walk. A path whose end does not exist asks about
+   each ancestor in turn, and each question used to be a job of its own. *)
+let realpath_lenient (path : string) : string =
+  with_fs_or_fallback
+    ~path
+    ~fallback:(fun () -> realpath_lenient_unix path)
+    (fun _fs ->
+       Fs_compat_internal.Systhread_host.run
+         ~label:(labelled "fs-compat-realpath" path)
+         (fun () -> realpath_lenient_unix path))
 ;;
 
 let same_path left right =

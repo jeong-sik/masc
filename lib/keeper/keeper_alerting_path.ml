@@ -663,7 +663,7 @@ let normalize_confined_endpoint endpoint candidate =
    sandbox boundary rule lets the keeper correct on the next call without
    re-trying the same broken interpretation. *)
 
-let resolve_keeper_confined_path
+let resolve_keeper_confined_path_blocking
       ~(config : Workspace.config)
       ~(sandbox_roots : string list)
       ~(endpoint : confined_path_endpoint)
@@ -814,6 +814,15 @@ let resolve_keeper_confined_path
                       ; host_path = candidate
                       ; containment_path = target_norm
                       })))))
+;;
+
+(* One look at the disk for one path: it resolves the target, the project
+   root and each allowed root, and takes the identity of the root that holds
+   the target. Asked one at a time from a fiber, these were five or more jobs
+   with the comparisons between them on the caller's domain. *)
+let resolve_keeper_confined_path ~config ~sandbox_roots ~endpoint ~raw_path =
+  Eio_guard.run_in_systhread ~label:"keeper-confine-path" (fun () ->
+    resolve_keeper_confined_path_blocking ~config ~sandbox_roots ~endpoint ~raw_path)
 ;;
 
 let resolve_keeper_path_within_sandbox_roots ~config ~sandbox_roots ~raw_path =

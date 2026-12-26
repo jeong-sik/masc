@@ -125,142 +125,6 @@ let cleanup_notice ~lang keepers =
     (List.length keepers)
     (String.concat ", " keepers)
 
-type sandbox_col_kind =
-  | Sbox_core
-  | Sbox_rtt
-  | Sbox_host_pool
-  | Sbox_network
-  | Sbox_shim_acct
-  | Sbox_fail24
-
-let tagged_sandbox_columns : (sandbox_col_kind * Table.column) list =
-  [
-    ( Sbox_core
-    , {
-        id = "keeper";
-        header = Say.make ~ko:"Keeper" ~en:"Keeper";
-        priority = 0;
-        min_width = 12;
-        max_width = None;
-        weight = 3;
-        align = Table.Left;
-      } );
-    ( Sbox_core
-    , {
-        id = "backend";
-        header = Say.make ~ko:"백엔드" ~en:"Backend";
-        priority = 1;
-        min_width = 6;
-        max_width = Some 16;
-        weight = 1;
-        align = Table.Left;
-      } );
-    ( Sbox_core
-    , {
-        id = "status";
-        header = Say.make ~ko:"상태" ~en:"State";
-        priority = 0;
-        min_width = 7;
-        max_width = Some 20;
-        weight = 1;
-        align = Table.Left;
-      } );
-    ( Sbox_rtt
-    , {
-        id = "rtt";
-        header = Say.make ~ko:"RTT" ~en:"RTT";
-        priority = 2;
-        min_width = 6;
-        max_width = Some 7;
-        weight = 1;
-        align = Table.Right;
-      } );
-    ( Sbox_host_pool
-    , {
-        id = "host_pool";
-        header = Say.make ~ko:"호스트/풀" ~en:"Host/Pool";
-        priority = 1;
-        min_width = 10;
-        max_width = Some 20;
-        weight = 2;
-        align = Table.Left;
-      } );
-    ( Sbox_network
-    , {
-        id = "network";
-        header = Say.make ~ko:"네트워크" ~en:"Net";
-        priority = 3;
-        min_width = 8;
-        max_width = Some 9;
-        weight = 1;
-        align = Table.Left;
-      } );
-    ( Sbox_shim_acct
-    , {
-        id = "shim_acct";
-        header = Say.make ~ko:"심/계정" ~en:"Shim/Acct";
-        priority = 2;
-        min_width = 9;
-        max_width = Some 13;
-        weight = 2;
-        align = Table.Left;
-      } );
-    ( Sbox_fail24
-    , {
-        id = "fail24";
-        header = Say.make ~ko:"24h 실패" ~en:"24h Fail";
-        priority = 1;
-        min_width = 8;
-        max_width = Some 9;
-        weight = 1;
-        align = Table.Right;
-      } );
-  ]
-
-let sandbox_table_columns_for ~(entries : Infra_store.sandbox_row list) :
-    Table.column list =
-  let has_rtt, has_host_pool, has_network, has_shim_acct, has_fail24 =
-    List.fold_left
-      (fun (rtt, hp, net, shim, fail24) row ->
-        match row with
-        | Infra_store.Declared _ -> (rtt, hp, net, shim, fail24)
-        | Infra_store.Reported entry | Infra_store.Retained entry ->
-            let m = Inspection.metrics entry in
-            let fail24 =
-              fail24 || Wire_infra.tool_metrics_need_notice m
-              || (match m with
-                 | Tools_measured measurement -> measurement.calls > 0
-                 | Tools_unobserved _ -> false)
-            in
-            (match entry with
-            | Wire_infra.Sandbox_microvm _ ->
-                (rtt, true, true, true, fail24)
-            | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
-                let has_reach_rtt =
-                  match pool.reachability with
-                  | Wire_infra.Ssh_reachable _ -> true
-                  | Wire_infra.Ssh_probe_pending
-                  | Wire_infra.Ssh_unreachable _ ->
-                      false
-                in
-                (rtt || has_reach_rtt, true, net, true, fail24)
-            | Wire_infra.Sandbox_ssh_unbound u ->
-                (rtt, hp || Option.is_some u.remote_endpoint, net, shim, fail24)
-            | Wire_infra.Sandbox_docker _ -> (rtt, hp, true, shim, fail24)))
-      (false, false, false, false, false)
-      entries
-  in
-  List.filter_map
-    (fun (kind, col) ->
-      match kind with
-      | Sbox_core -> Some col
-      | Sbox_rtt -> if has_rtt then Some col else None
-      | Sbox_host_pool -> if has_host_pool then Some col else None
-      | Sbox_network -> if has_network then Some col else None
-      | Sbox_shim_acct -> if has_shim_acct then Some col else None
-      | Sbox_fail24 -> if has_fail24 then Some col else None)
-    tagged_sandbox_columns
-
 let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~bg ~prefix groups =
   if Rect.is_empty rect || groups = [] then ()
@@ -936,7 +800,6 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_inner)
              ~theme ~lang inf.sandboxes)
     else
-      let columns = sandbox_table_columns_for ~entries in
       let fail_cell = function
         | Wire_infra.Tools_unobserved _ ->
             Table.text_cell ~fg:(Color.of_rgb theme.status_attention)
@@ -997,11 +860,12 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   :: ("status", badge) :: details }
       in
       let rows = List.map row_of_entry entries in
-      let col_gap = if tbl_inner.w >= 90 then 2 else 1 in
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang
-           ~col_gap ~scroll:inf.scroll_offset ?selected:(Option.map fst view.selected)
-           ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
+           ~col_gap:(Infra_table_columns.sandboxes_col_gap tbl_inner)
+           ~scroll:inf.scroll_offset ?selected:(Option.map fst view.selected)
+           ~focused:(Pane_focus.pane_focused model 0)
+           ~columns:(Infra_table_columns.sandboxes entries) rows)
   end;
   if not (Rect.is_empty panes.detail) then
     Infra_sandbox_inspector_view.draw_sandbox_inspector ~scroll:inf.detail_scroll_offset ~grid ~cache

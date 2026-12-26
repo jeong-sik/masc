@@ -48,7 +48,7 @@ let make_request
   =
   (* NDT-OK: API boundary default; callers may provide requested_at explicitly. *)
   let requested_at = Option.value requested_at ~default:(now ()) in
-  Schedule_domain.create_request ~schedule_id ~requested_by ~scheduled_by
+  Schedule_domain.prepare_request ~schedule_id ~requested_by ~scheduled_by
     ~requested_at ~due_at ?expires_at ?written_in ~payload ~source ?recurrence ()
   |> function
   | Ok request -> Ok request

@@ -1,5 +1,5 @@
 /** Sets when a schedule runs: a day on a strip, week days on a row, an interval on a slider, a time on a ruler. */
-import { useId, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { SegmentedControl, type SegmentedOption } from '../../components/primitives/segmented-control'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { daysAhead, MS_PER_DAY, SECONDS_PER_DAY, SECONDS_PER_HOUR } from '../../lib/format-time'
@@ -9,12 +9,12 @@ import { IntervalSlider } from './interval-slider'
 import { dayName, sameDays, WEEK_DAYS, WORK_DAYS, type WeekDay } from './schedule-calendar'
 import {
   addTime, atClock, chosenWhen, cronOf, editRuns, firstBeat, MAX_TIMES_A_DAY, minuteOfDay, moveFirst, moveTime, nextRuns,
-  onDays, removeTime, turnWhen, type CalendarPlace, type CronWhen, type EveryWhen, type OnceWhen, type WeeklyWhen,
+  needsStartDate, onDays, removeTime, turnWhen, type CalendarPlace, type CronWhen, type EveryWhen, type OnceWhen, type WeeklyWhen,
   type When, type WhenDraft, type WhenEdit,
 } from './schedule-when'
 import { ClockInput, DateInput, marking, textOf, WeekDayPicker, type Marked } from './schedule-when-inputs'
 import { clockWords, INTERVAL_UNITS, intervalAmount, runWords } from './schedule-words'
-import { hereDay, hereOffset, MINUTE_MS, zoneChoices, zoneDay, zoneOffset } from './schedule-zone'
+import { calendarZone, hereDay, hereZone, MINUTE_MS, sameClock, zoneChoices, zoneDay } from './schedule-zone'
 import { soonestStep, TimeRuler } from './time-ruler'
 import './schedule-when.css'
 
@@ -208,44 +208,81 @@ function EveryPicker({ when, now, disabled, problemId, onChange }: Marked & {
 }
 
 /** The zone a rule on the calendar keeps, and the day it starts on when that is not its next one. */
-function PlacePicker({ when, now, disabled, onChange }: {
+function PlacePicker({ when, now, disabled, needsDate, onChange }: {
   readonly when: WeeklyWhen | CronWhen
   readonly now: number
   readonly disabled: boolean
+  readonly needsDate: boolean
   readonly onChange: (place: Partial<CalendarPlace>) => void
 }) {
   const [stored] = useState(when.zone)
-  const offset = zoneOffset(when.zone)
+  const [typing, setTyping] = useState(when.zone === '')
+  const zone = calendarZone(when.zone)
+  const selected = typing ? '' : when.zone
+  const options = useMemo(() => zoneChoices(stored, selected).filter(name => name !== '').map((name) =>
+    html`<option key=${name} value=${name}>${name}</option>`), [stored, selected])
+  const directDate = zone === null || needsDate
   return html`
     <span className="wk-when-place">
-      ${offset !== null && html`
+      ${directDate ? html`<span>시작 날짜${needsDate && ' (필수)'}</span>` : html`
         <button type="button" className="btn-ghost" disabled=${disabled} aria-pressed=${when.from !== null}
-          onClick=${() => onChange({ from: when.from === null ? zoneDay((nextRuns(when, now, 1) ?? [])[0] ?? now, offset) : null })}
+          onClick=${() => onChange({ from: when.from === null ? zoneDay((nextRuns(when, now, 1) ?? [])[0] ?? now, zone) : null })}
         >시작 날짜</button>
-        ${when.from !== null && html`
-          <${DateInput} label="시작 날짜" day=${when.from} today=${zoneDay(now, offset)} disabled=${disabled}
-            onPick=${(from: string) => onChange({ from })} />
-        `}
       `}
-      <select className="wk-select tnum" aria-label="시간대" disabled=${disabled} value=${when.zone}
-        onChange=${(event: SyntheticEvent) => onChange({ zone: textOf(event) })}>
-        ${zoneChoices(stored, when.zone).map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+      ${(directDate || when.from !== null) && html`
+        <${DateInput} key=${when.zone} label="시작 날짜" day=${when.from ?? ''}
+          today=${zone === null ? null : zoneDay(now, zone)} disabled=${disabled}
+          onClear=${directDate ? () => onChange({ from: null }) : undefined}
+          onPick=${(from: string) => onChange({ from })} />
+      `}
+      <select className="wk-select tnum" aria-label="시간대" disabled=${disabled} value=${selected}
+        onChange=${(event: SyntheticEvent) => {
+          const name = textOf(event)
+          setTyping(name === '')
+          onChange({ zone: name })
+        }}>
+        ${options}
+        <option value="">지역 이름 직접 입력</option>
       </select>
+      ${typing && html`
+        <input type="text" className="wk-input tnum" aria-label="지역 이름" placeholder="America/New_York"
+          disabled=${disabled} value=${when.zone} spellCheck=${false}
+          onInput=${(event: SyntheticEvent) => onChange({ zone: textOf(event) })} />
+      `}
     </span>
   `
 }
 
-function NextRuns({ edit, now }: { readonly edit: WhenEdit; readonly now: number }) {
+function NextRuns({ edit, now, needsDate }: { readonly edit: WhenEdit; readonly now: number; readonly needsDate: boolean }) {
   const when = chosenWhen(edit.draft)
-  const runs = editRuns(edit, now, RUNS_SHOWN)
-  if (runs === null || runs.length === 0) return null
-  // The ruler shows the rule's own zone, and the runs are read on this computer's clock.
-  const elsewhere = 'zone' in when && zoneOffset(when.zone) !== hereOffset()
+  // A cron minute and the stored first run are the only instants when a cron preview can change.
+  const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS
+  const cronAfter = edit.due !== null && edit.due > minute && edit.due <= now ? edit.due : minute
+  const after = when.kind === 'cron' ? cronAfter : now
+  const missingDate = needsDate && 'zone' in when && when.from === null
+  const runs = useMemo(() => missingDate ? null : editRuns(edit, after, RUNS_SHOWN), [edit, after, missingDate])
+  if (runs === null) return html`<p className="wk-when-next" role="status">시작 날짜를 직접 고르세요. 저장된 시각으로는 날짜를 정할 수 없습니다.</p>`
+  const { storedDue, preview } = runs
+  if (storedDue === null && preview?.length === 0 && when.kind !== 'cron') return null
+  const elsewhere = 'zone' in when && !sameClock(when.zone, hereZone())
+  const time = (at: number) => html`<time key=${at} className="tnum" dateTime=${new Date(at).toISOString()}>${runWords(at, now)}</time>`
   return html`
-    <p className="wk-when-next">
-      <span>다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>
-      ${runs.map((at) => html`<time key=${at} className="tnum" dateTime=${new Date(at).toISOString()}>${runWords(at, now)}</time>`)}
-    </p>
+    <div>
+      ${storedDue !== null && html`
+        <p className="wk-when-next" data-source="server">
+          <span>서버에 저장된 다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>
+          ${time(storedDue)}
+        </p>
+      `}
+      ${preview === null
+        ? html`<p className="wk-when-next" role="status">이 브라우저에서 반복 규칙이나 시간대를 읽을 수 없어 미리보기를 표시할 수 없습니다.</p>`
+        : preview.length > 0
+          ? html`<p className="wk-when-next" data-source="browser">
+              <span>브라우저 미리보기${elsewhere && ' (이 컴퓨터 시각)'}</span>
+              ${preview.map(time)}
+            </p>`
+          : when.kind === 'cron' && html`<p className="wk-when-next">이 시간대에서 미리 볼 다음 실행이 없습니다.</p>`}
+    </div>
   `
 }
 
@@ -263,6 +300,7 @@ export function ScheduleWhenEditor({ edit, onceOnly = false, disabled = false, p
   const problemId = problem === null ? undefined : id
   const { draft } = edit
   const when = chosenWhen(draft)
+  const needsDate = 'zone' in when && needsStartDate(edit, now)
   const set = (next: WhenDraft) => onChange({ ...edit, draft: next })
   // The week days take a change with them to the cron way, which then says the same again.
   const setWeekly = (weekly: WeeklyWhen) => set({ ...draft, weekly, cron: null })
@@ -297,9 +335,9 @@ export function ScheduleWhenEditor({ edit, onceOnly = false, disabled = false, p
       `}
       ${problem !== null && html`<small id=${id} className="wk-schedule-field-error" role="alert">${problem}</small>`}
       <div className="wk-when-foot">
-        <${NextRuns} edit=${edit} now=${now} />
+        <${NextRuns} edit=${edit} now=${now} needsDate=${needsDate} />
         ${(when.kind === 'weekly' || when.kind === 'cron') && html`
-          <${PlacePicker} when=${when} now=${now} disabled=${disabled} onChange=${(place: Partial<CalendarPlace>) => {
+          <${PlacePicker} when=${when} now=${now} disabled=${disabled} needsDate=${needsDate} onChange=${(place: Partial<CalendarPlace>) => {
             if (when.kind === 'weekly') setWeekly({ ...when, ...place })
             else setCron({ ...when, ...place })
           }} />

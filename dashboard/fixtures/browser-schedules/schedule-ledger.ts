@@ -1,7 +1,9 @@
-// Only the responses used by the schedule screen. This ledger records edits
-// in memory. It has no clock that runs jobs or predicts future occurrences.
+// This in-memory ledger uses the preview to return the first run after an
+// edit. It never executes jobs.
 import { readInstantMs } from '../../src/lib/format-time'
 import { randomUuid } from '../../src/lib/uuid'
+import { WEEK_DAYS } from '../../src/workspaces/work/schedule-calendar'
+import { nextRuns, type WeeklyWhen, type CronWhen } from '../../src/workspaces/work/schedule-when'
 import {
   gqlScheduledAutomationDetailData,
   gqlScheduledAutomationNotFoundData,
@@ -71,30 +73,43 @@ function dailySummary(hour: number, minute: number, second: number, zone: string
   return '매일 ' + clock(hour, minute) + ':' + String(second).padStart(2, '0') + ' ' + zone
 }
 
-function timing(args: Record<string, unknown>) {
+function firstRun(when: WeeklyWhen | CronWhen, now: number) {
+  const [first] = nextRuns(when, now, 1) ?? []
+  return first === undefined ? null : new Date(first).toISOString()
+}
+
+function timing(args: Record<string, unknown>, now: number) {
   const kind = args.recurrence_kind
   const timezone = asNonEmptyString(args.recurrence_timezone)
-  const next_due_at_iso = asNonEmptyString(args.due_at_iso)
+  const from = asNonEmptyString(args.recurrence_start_date)
+  const due = asNonEmptyString(args.due_at_iso)
+  if (from && due) return null
   switch (kind) {
     case 'daily': {
       if (!timezone) return null
       const hour = Number(args.recurrence_hour)
       const minute = Number(args.recurrence_minute)
       const second = Number(args.recurrence_second)
+      const next_due_at_iso = due ?? firstRun({
+        kind: 'weekly', days: WEEK_DAYS, hours: [hour], minute, second, zone: timezone, from,
+      }, now)
+      if (!next_due_at_iso) return null
       return { next_due_at_iso, recurrence_summary: dailySummary(hour, minute, second, timezone),
         recurrence: { kind, timezone, hour, minute, second } }
     }
     case 'cron': {
       const expression = asNonEmptyString(args.recurrence_cron)
       if (!timezone || !expression) return null
+      const next_due_at_iso = due ?? firstRun({ kind, expression, zone: timezone, from }, now)
+      if (!next_due_at_iso) return null
       return { next_due_at_iso, recurrence_summary: 'Cron ' + expression + ' ' + timezone,
         recurrence: { kind, timezone, expression } }
     }
     case 'interval':
-      return { next_due_at_iso, recurrence_summary: String(args.recurrence_interval_sec) + '초마다',
+      return { next_due_at_iso: due, recurrence_summary: String(args.recurrence_interval_sec) + '초마다',
         recurrence: { kind, interval_sec: args.recurrence_interval_sec } }
     case 'one_shot':
-      return { next_due_at_iso, recurrence_summary: '한 번', recurrence: { kind } }
+      return { next_due_at_iso: due, recurrence_summary: '한 번', recurrence: { kind } }
     default: return null
   }
 }
@@ -143,7 +158,7 @@ export function scheduleLedger() {
     const keeper = asNonEmptyString(args.keeper_name)
     const message = asNonEmptyString(args.message)
     const title = asNonEmptyString(args.title)
-    const rule = row && args.recurrence_kind === undefined ? row : timing(args)
+    const rule = row && args.recurrence_kind === undefined ? row : timing(args, Date.now())
     if (!keeper || !message || !rule) return invalid()
     // An older history entry must not reach a new edit after a reset.
     const schedule_instance_id = randomUuid()

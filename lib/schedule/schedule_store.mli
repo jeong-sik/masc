@@ -67,6 +67,8 @@ type store_error =
       ; wake_target : string option
       }
   | Invalid_initial_status of string
+  | Invalid_timing of string
+      (** A new due time or rule cannot run with the recurrence that would be saved. *)
   | Transition_refused of
       { schedule_id : string
       ; current : Schedule_domain.schedule_status
@@ -285,7 +287,8 @@ type timing_update = Replace_timing | Keep_timing | Keep_recurrence
     An expiry on the replacement request replaces the stored one; an absent
     expiry keeps it. [Keep_recurrence] replaces the due time and expiry while
     retaining the latest recurrence under the mutation lock: the caller
-    supplied a due input but omitted the recurrence kind. Both
+    supplied a due input but omitted the recurrence kind. Echoing the
+    stored second does not require a fresh lookup of its region. Both
     [Replace_timing] and [Keep_recurrence] can remove an expiry. *)
 
 val update_request :
@@ -387,8 +390,9 @@ val reschedule_due_recurring :
   schedule_ids:string list ->
   (state * int, store_error) result
 (** Advances matching recurring [Due] requests back to [Scheduled] after their
-    generic due signal has been durably recorded. One-shot requests are left
-    [Due] for a future consumer/terminal transition. *)
+    generic due signal has been durably recorded. The count includes only
+    requests with a new due time. A stopped recurrence is persisted as
+    [Failed]. One-shot requests remain [Due] for a future consumer. *)
 
 type running_attempt
 (** Opaque authority for one persisted identified wake in its originating

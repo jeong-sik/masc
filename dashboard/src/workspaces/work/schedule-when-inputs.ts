@@ -1,7 +1,7 @@
 /** The fields a time is set in: a clock, a date and the seven days of a week. */
 import { useRef, useState, type MouseEvent, type PointerEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { dayName, WEEK_DAYS, type WeekDay } from './schedule-calendar'
+import { dayName, LAST_DAY, WEEK_DAYS, type WeekDay } from './schedule-calendar'
 import { clockWords } from './schedule-words'
 
 export const textOf = (event: SyntheticEvent) => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value
@@ -38,29 +38,29 @@ export function ClockInput({ label, dayMinute, second = 0, disabled, onChange, .
   `
 }
 
-// A browser takes years up to 275760 unless told otherwise. `Date` reads no year of five digits.
-const LAST_DAY = '9999-12-31'
-
 /**
  * A date in figures, as `2027-01-04`. A day before `today` is only shown, for 2027 is typed by way of the year 202, and
  * the browser sends no form with it.
  */
-export function DateInput({ label, day, today, disabled, onPick }: {
+export function DateInput({ label, day, today, disabled, onPick, onClear }: {
   readonly label: string
   readonly day: string
-  readonly today: string
+  /** Null when only the server can read the region's calendar. */
+  readonly today: string | null
   readonly disabled: boolean
   readonly onPick: (day: string) => void
+  readonly onClear?: () => void
 }) {
   const [typed, setTyped] = useState<string | null>(null)
   return html`
     <input type="date" className="wk-input tnum wk-when-date" aria-label=${label} disabled=${disabled}
-      min=${day < today ? undefined : today} max=${LAST_DAY}
+      min=${today === null || (day !== '' && day < today) ? undefined : today} max=${LAST_DAY}
       value=${typed ?? day} onBlur=${() => setTyped(null)}
       onChange=${(event: SyntheticEvent) => {
         const text = textOf(event)
         setTyped(text)
-        if (text >= today && text.length === LAST_DAY.length) onPick(text)
+        if (text === '') onClear?.()
+        else if ((today === null || text >= today) && text.length === LAST_DAY.length) onPick(text)
       }} />
   `
 }

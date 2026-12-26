@@ -47,6 +47,7 @@ type store_error =
       ; wake_target : string option
       }
   | Invalid_initial_status of string
+  | Invalid_timing of string
   | Transition_refused of
       { schedule_id : string
       ; current : Schedule_domain.schedule_status
@@ -220,6 +221,7 @@ let store_error_to_string = function
        changes only the schedules it made or the ones that wake it"
       schedule_id scheduled_by_id caller
   | Invalid_initial_status reason -> "invalid initial schedule status: " ^ reason
+  | Invalid_timing reason -> "invalid schedule timing: " ^ reason
   | Transition_refused { schedule_id; current; attempted; last_wake = _ } ->
     let current = Schedule_domain.schedule_status_to_string current in
     (match attempted with
@@ -1689,6 +1691,10 @@ let validate_initial_request (request : Schedule_domain.schedule_request) =
            "new requests must start scheduled")
 ;;
 
+let check_new_timing request =
+  Schedule_domain.validate_new_timing request |> Result.map_error (fun reason -> Invalid_timing reason)
+;;
+
 let interval_fires_as_declared ~runner_tick_sec ?passes_per_run (request : schedule_request) =
   Schedule_domain.interval_fires_as_declared ~runner_tick_sec ?passes_per_run request.recurrence
   |> Result.map_error (fun below ->
@@ -1714,6 +1720,7 @@ let insert_request config ~runner_tick_sec ?passes_per_run
     | Some _ -> Error Schedule_already_exists
     | None ->
       let* () = validate_initial_request request in
+      let* () = check_new_timing request in
       let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
       (* Notes outlive pruning. Only an edit can inherit them. A new
@@ -1745,12 +1752,13 @@ let insert_request config ~runner_tick_sec ?passes_per_run
    fire at once for a time nobody chose. Judged under the ledger lock, against
    the row as stored, so a concurrent edit cannot make a stale "unchanged"
    true. *)
+let same_due_second ~(current : schedule_request) (request : schedule_request) =
+  Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
+;;
+
 let changed_due_not_past ~now ~(current : schedule_request) (request : schedule_request) =
   let current_second = Float.floor now in
-  let unchanged =
-    Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
-  in
-  if unchanged || Float.compare request.due_at current_second >= 0
+  if same_due_second ~current request || Float.compare request.due_at current_second >= 0
   then Ok ()
   else
     Error
@@ -1839,6 +1847,12 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
         in
         let* () = validate_initial_request request in
         let* () = changed_due_not_past ~now ~current request in
+        let* () =
+          match timing_update with
+          | Keep_timing -> Ok ()
+          | Keep_recurrence when same_due_second ~current request -> Ok ()
+          | Keep_recurrence | Replace_timing -> check_new_timing request
+        in
         let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
         let known_instances = current.schedule_instance_id :: current.prior_instance_ids in
@@ -2050,32 +2064,50 @@ let refresh_due ?(may_have_begun = fun (_ : schedule_request) -> false) config ~
       Ok (next_state, changed)))
 ;;
 
+(* Report only committed stops, outside the ledger lock. The wake describes
+   the occurrence just delivered and must keep that result on replay. *)
+let with_rescheduling config update =
+  let+ result, stopped = with_observed_mutation config update in
+  List.iter
+    (fun (schedule_id, failure) ->
+       match failure with
+       | Schedule_calendar.Unavailable_zone { timezone; reason } ->
+         Log.Misc.warn "schedule_store: stopped repeating %S, cannot use zone %S: %s"
+           schedule_id timezone reason
+       | Schedule_calendar.No_future_occurrence ->
+         Log.Misc.warn "schedule_store: stopped repeating %S, no future occurrence"
+           schedule_id)
+    stopped;
+  result
+;;
+
 let reschedule_due_recurring config ~now ~schedule_ids =
   let target_ids = Schedule_id_set.of_list schedule_ids in
-  with_observed_mutation config (fun write_state ->
+  with_rescheduling config (fun write_state ->
     let* state = load_for_mutation config in
-    let schedules_rev, changed =
+    let schedules_rev, advanced, stopped =
       List.fold_left
-        (fun (schedules, changed) (request : schedule_request) ->
+        (fun (schedules, advanced, stopped) (request : schedule_request) ->
           if not (Schedule_id_set.mem request.schedule_id target_ids)
           then
-            request :: schedules, changed
+            request :: schedules, advanced, stopped
           else
             match Schedule_domain.reschedule_after_due_signal ~now request with
-            | None -> request :: schedules, changed
-            | Some updated -> updated :: schedules, changed + 1)
-        ([], 0)
+            | Unchanged -> request :: schedules, advanced, stopped
+            | Rescheduled updated -> updated :: schedules, advanced + 1, stopped
+            | Repetition_stopped (updated, reason) ->
+              updated :: schedules, advanced, (updated.schedule_id, reason) :: stopped)
+        ([], 0, [])
         state.schedules
     in
-    let schedules = List.rev schedules_rev in
-    if changed = 0 then
-      Ok (state, 0)
+    if advanced = 0 && List.is_empty stopped then
+      Ok ((state, 0), [])
     else (
       let next_state =
-        bump_state state ~schedules ~wakes:state.wakes
+        bump_state state ~schedules:(List.rev schedules_rev) ~wakes:state.wakes
       in
       let* () = write_state config next_state in
-      Ok (next_state, changed)))
+      Ok ((next_state, advanced), stopped)))
 ;;
 
 let same_occurrence (left : schedule_request) (right : schedule_request) =
@@ -2148,17 +2180,18 @@ let start_due_candidate ?started_at config ~now ~(candidate : schedule_request) 
 type settlement = Accept of Yojson.Safe.t option | Fail of failure_scope * string
   | Retry of running_recovery_reason
 
-let settled_request ~now (request : schedule_request) = function
-  | Retry _ -> { request with status = Due }
-  | Fail (Schedule_failure, _) -> { request with status = Failed }
-  | Accept _ ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Succeeded })
-  | Fail (Occurrence_failure, _) ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Failed })
+let settled_request ~now (request : schedule_request) verdict =
+  let finish one_shot =
+    match Schedule_domain.reschedule_recurring ~now request with
+    | Rescheduled updated -> updated, []
+    | Unchanged -> { request with status = one_shot }, []
+    | Repetition_stopped (updated, reason) -> updated, [ updated.schedule_id, reason ]
+  in
+  match verdict with
+  | Retry _ -> { request with status = Due }, []
+  | Fail (Schedule_failure, _) -> { request with status = Failed }, []
+  | Accept _ -> finish Succeeded
+  | Fail (Occurrence_failure, _) -> finish Failed
 ;;
 
 let settle_wake ~finished_at verdict wake =
@@ -2175,7 +2208,7 @@ let same_verdict ~now attempt (request : schedule_request) (wake : wake_record) 
   match wake.finished_at with
   | None -> false
   | Some finished_at ->
-    let expected = settled_request ~now attempt.original verdict in
+    let expected, _ = settled_request ~now attempt.original verdict in
     let expected_wake = settle_wake ~finished_at verdict wake in
     request.status = expected.status && Float.equal request.due_at expected.due_at
     && wake.status = expected_wake.status
@@ -2200,7 +2233,7 @@ let terminal_evidence_valid (wake : wake_record) =
 
 let settle_running config ~now ~finished_at ~(attempt : running_attempt) verdict =
   let schedule_id = attempt.original.schedule_id in
-  with_observed_mutation config (fun write_state ->
+  with_rescheduling config (fun write_state ->
     let* scope = attempt_scope config ~schedule_id in
     let* () = if same_scope scope attempt.scope then Ok ()
       else attempt_unavailable schedule_id "workspace or backend changed" in
@@ -2242,18 +2275,18 @@ let settle_running config ~now ~finished_at ~(attempt : running_attempt) verdict
       | Some ({ status = (Wake_succeeded | Wake_failed); _ } as wake) ->
         if not (terminal_evidence_valid wake)
         then attempt_unavailable schedule_id "terminal wake lacks consistent typed settlement evidence"
-        else if same_verdict ~now attempt request wake verdict then Ok request else superseded ()
+        else if same_verdict ~now attempt request wake verdict then Ok (request, []) else superseded ()
       | Some ({ status = Wake_running; _ } as wake) ->
         if request.status <> Running || not (same_occurrence request attempt.original)
         then attempt_unavailable schedule_id "the exact running wake contradicts its request"
         else
-        let updated = settled_request ~now request verdict in
+        let updated, stopped = settled_request ~now request verdict in
         let schedules = replace_schedule state.schedules updated in
         let wakes = List.map (fun current -> if is_attempt current
           then settle_wake ~finished_at verdict wake else current) state.wakes in
         let next_state = bump_state state ~schedules ~wakes in
         let* () = write_state config next_state in
-        Ok updated)
+        Ok (updated, stopped))
 ;;
 
 let accept_running ?finished_at config ~now ~attempt ?detail () =

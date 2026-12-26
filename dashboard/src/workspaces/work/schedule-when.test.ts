@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { calendarRuns, readCron } from './schedule-calendar'
 import { INTERVAL_STOPS, intervalPosition } from './interval-slider'
 import type { ScheduleRepeat } from './schedule-observation'
 import {
@@ -7,7 +6,7 @@ import {
   turnWhen, weeklyOfCron, whenEditArguments, type EveryWhen, type WeeklyWhen, type WhenDraft, type WhenEdit,
 } from './schedule-when'
 import { repeatWords, runWords } from './schedule-words'
-import { zoneChoices, zoneOffset } from './schedule-zone'
+import { zoneChoices } from './schedule-zone'
 
 // A Thursday evening on this computer's calendar, wherever the test runs.
 const NOW = new Date(2026, 11, 24, 21, 17, 40).getTime()
@@ -94,12 +93,15 @@ describe('what is sent for a time', () => {
     expect(daily.draft.weekly.from).toBe('2027-01-04')
     expect(saved(daily)).toEqual({ ok: true, value: {} })
     expect(saved(daily, (draft) => ({ ...draft, weekly: moveTime(draft.weekly, 0, 8 * 60) }))).toMatchObject({
-      ok: true, value: { recurrence_kind: 'daily', recurrence_hour: 8, due_at_iso: '2027-01-04T08:00:00.000Z' },
+      ok: true, value: { recurrence_kind: 'daily', recurrence_hour: 8, recurrence_start_date: '2027-01-04' },
     })
     const cron = stored({ kind: 'cron', expression: '30 10 1 * *', zone: 'UTC' }, '2027-03-01T10:30:00.000Z')
     expect(cron.draft.cron?.from).toBe('2027-03-01')
     const moved = (expression: string) => saved(cron, (draft) => ({ ...draft, cron: { ...draft.cron!, expression } }))
-    expect(moved('0 7 1 * *')).toMatchObject({ ok: true, value: { due_at_iso: '2027-03-01T07:00:00.000Z' } })
+    expect(moved('0 7 1 * *')).toEqual({
+      ok: true,
+      value: { recurrence_kind: 'cron', recurrence_cron: '0 7 1 * *', recurrence_timezone: 'UTC', recurrence_start_date: '2027-03-01' },
+    })
     // A start day is never dropped without a word.
     expect(moved('0 7 30 2 *').ok).toBe(false)
     const dueTomorrow = stored({ kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, '2026-12-25T09:00:00.000Z')
@@ -107,13 +109,20 @@ describe('what is sent for a time', () => {
   })
 
   it('runs first when the server has it, whatever the rule names, until the time is changed', () => {
-    const runs = (edit: WhenEdit) => editRuns(edit, NOW, 3)?.map((at) => new Date(at).toISOString())
+    const runs = (edit: WhenEdit) => editRuns(edit, NOW, 3)
     const twiceADay = stored({ kind: 'cron', expression: '0 9,18 * * *', zone: 'UTC' }, '2026-12-27T18:00:00.000Z')
-    expect(runs(twiceADay)).toEqual(['2026-12-27T18:00:00.000Z', '2026-12-28T09:00:00.000Z', '2026-12-28T18:00:00.000Z'])
+    expect(runs(twiceADay)).toEqual({
+      storedDue: Date.parse('2026-12-27T18:00:00.000Z'),
+      preview: ['2026-12-28T09:00:00.000Z', '2026-12-28T18:00:00.000Z'].map(Date.parse),
+    })
     const inTenMinutes = stored({ kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, new Date(NOW + 600_000).toISOString())
-    expect(runs(inTenMinutes)?.[0]).toBe(new Date(NOW + 600_000).toISOString())
+    expect(runs(inTenMinutes).storedDue).toBe(NOW + 600_000)
     const changed = { ...inTenMinutes, draft: toKst(inTenMinutes.draft) }
-    expect(runs(changed)).toEqual(nextRuns(chosenWhen(changed.draft), NOW, 3)?.map((at) => new Date(at).toISOString()))
+    expect(runs(changed)).toEqual({ storedDue: null, preview: nextRuns(chosenWhen(changed.draft), NOW, 3) })
+    const unsupported = stored({ kind: 'cron', expression: '0 9,18 * * *', zone: 'Unsupported/Zone' }, '2026-12-27T18:00:00Z')
+    expect(runs(unsupported)).toEqual({
+      storedDue: Date.parse('2026-12-27T18:00:00.000Z'), preview: null,
+    })
   })
 
   it('carries the expiry with a new time, which the server would otherwise drop', () => {
@@ -192,7 +201,8 @@ describe('the runs of a rule', () => {
     expect(runs(weekly({ from: '2027-01-02' })))
       .toEqual(['2027-01-04T00:00:00.000Z', '2027-01-05T00:00:00.000Z', '2027-01-06T00:00:00.000Z'])
     expect(runs(weekly({ days: [] }))).toEqual([])
-    expect(runs(weekly({ zone: 'Europe/Paris' }))).toBeUndefined()
+    expect(runs(weekly({ zone: 'Europe/Paris' }))?.[0]).toBe('2026-12-25T08:00:00.000Z')
+    expect(runs(weekly({ zone: 'Europe/Unknown' }))).toBeUndefined()
   })
 
   it('follow a cron rule the way the server reads it', () => {
@@ -204,7 +214,7 @@ describe('the runs of a rule', () => {
     expect(cron('0 0 29 2 *')).toEqual(['2028-02-29T00:00:00.000Z', '2032-02-29T00:00:00.000Z', '2036-02-29T00:00:00.000Z'])
     expect(cron('0 0 30 2 *')).toEqual([])
     expect(cron('0 9 * * MON')).toBeUndefined()
-    expect(calendarRuns(readCron('59 23 * * *')!, 0, from, 1)).toEqual([Date.parse('2026-12-24T23:59:00Z')])
+    expect(cron('59 23 * * *')?.[0]).toBe('2026-12-24T23:59:00.000Z')
   })
 })
 
@@ -227,11 +237,16 @@ describe('the times of a week', () => {
   })
 })
 
-it('reads zone names as the server does, and always offers the ones a rule has had', () => {
-  expect(['UTC', 'Z', 'Asia/Seoul', 'KST', '+09:00', 'UTC-03:30', ' +05:45 '].map(zoneOffset)).toEqual([0, 0, 540, 540, 540, -210, 345])
-  expect(['Asia/Tokyo', '+9:00', '+24:00', '09:00', 'utc', ''].map(zoneOffset)).toEqual([null, null, null, null, null, null])
-  const choices = zoneChoices('Etc/UTC', '+05:45')
-  expect(choices.slice(0, 2)).toEqual(['Etc/UTC', '+05:45'])
+it('keeps fixed offsets independent of the browser clock and offers the names a rule has had', () => {
+  const midnight = Date.parse('2024-03-10T00:00:00Z')
+  const first = (zone: string) => nextRuns(weekly({ days: [0, 1], zone }), midnight, 1)?.[0]
+  expect(first('UTC-03:30')).toBe(Date.parse('2024-03-10T12:30:00Z'))
+  expect(first(' +05:45 ')).toBe(Date.parse('2024-03-10T03:15:00Z'))
+  for (const zone of ['KST', 'Asia/Seoul', '+09:00']) expect(first(zone)).toBe(Date.parse('2024-03-11T00:00:00Z'))
+  for (const zone of ['+9:00', '+24:00', '09:00', 'utc', '']) expect(first(zone)).toBeUndefined()
+  const choices = zoneChoices('US/Eastern', '+05:45')
+  expect(choices).toContain('US/Eastern')
+  expect(choices).toContain('+05:45')
   expect(new Set(choices).size).toBe(choices.length)
 })
 
@@ -244,11 +259,11 @@ it('names the day of a run, with its year once the same date comes sooner', () =
 })
 
 it('names the days and times of a rule, and its zone only where the clock differs', () => {
-  const cron = (expression: string, here = 540) => repeatWords({ kind: 'cron', expression, zone: 'Asia/Seoul' }, here)
+  const cron = (expression: string, here = 'Asia/Seoul') => repeatWords({ kind: 'cron', expression, zone: 'Asia/Seoul' }, here)
   expect(cron('15 9 * * 1-5')).toBe('평일 09:15')
   expect(cron('0 8,18 * * *')).toBe('매일 08:00·18:00')
   expect(cron('0 10 * * 0,6')).toBe('주말 10:00')
   expect(cron('0 20 * * 2,4')).toBe('화·목 20:00')
   expect(cron('30 10 1 * *')).toBe('cron 30 10 1 * *')
-  expect(cron('15 9 * * 1-5', 0)).toBe('평일 09:15 Asia/Seoul')
+  expect(cron('15 9 * * 1-5', 'UTC')).toBe('평일 09:15 Asia/Seoul')
 })

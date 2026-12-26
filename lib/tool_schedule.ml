@@ -358,13 +358,14 @@ let parse_due_at_iso8601 value =
   | Ok timestamp -> Some timestamp
 ;;
 
-(* A due time a call gave: an absolute instant, or a delay counted from the
-   moment the tool is dispatched. A Keeper reads the clock once, on its turn's
+(* A first occurrence may be explicit, delayed from dispatch, or chosen
+   from a local date and a calendar rule. A Keeper reads the clock once, on its turn's
    first request; after a tool round it has no current time to add to, so
    "in 90 seconds" is the input it can give exactly. *)
 type due_input =
   | Due_at of float
   | Due_in_sec of int
+  | From_date of Schedule_domain.start_date
 
 (* A wake is always later than the call that asks for it, so the smallest
    delay is one second. Zero or a negative delay is a past or present due
@@ -372,9 +373,9 @@ type due_input =
 let min_due_in_sec = 1
 
 let due_input_names = [ "due_at_unix"; "due_at_iso"; "due_in_sec" ]
+let start_date_key = "recurrence_start_date"
 
-(* Every due input the call sent, in [due_input_names] order. The caller
-   decides what an empty or a longer list means. *)
+(* Read all supplied arguments once so conflicts can name both inputs. *)
 let due_inputs_of_args args =
   let* from_unix =
     let* value = strict_number args "due_at_unix" in
@@ -408,22 +409,43 @@ let due_inputs_of_args args =
            ~maximum:None
            ~given:delay)
   in
-  Ok (from_unix @ from_iso @ from_delay)
+  let* from_date =
+    match Json_util.assoc_member_opt start_date_key args with
+    | None | Some `Null -> Ok []
+    | Some (`String text) ->
+      (match Schedule_domain.start_date text with
+       | Some date -> Ok [ start_date_key, From_date date ]
+       | None -> Error (Refusal (start_date_key ^ " must be a calendar date in YYYY-MM-DD")))
+    | Some (`Int _ | `Intlit _ | `Float _ | `Bool _ | `Assoc _ | `List _) ->
+      Error (Refusal (start_date_key ^ " must be a string"))
+  in
+  Ok (from_unix @ from_iso @ from_delay @ from_date)
 ;;
 
 (* [dispatched_at] is the clock of this tool call, never [requested_at_unix]:
    a caller can set that one, and an old value would make a delay land in the
    past and a calendar recurrence compute a first due that was never asked
    for. *)
-let resolve_due_at ~dispatched_at recurrence args =
-  let* inputs = due_inputs_of_args args in
+let resolve_due_at ~dispatched_at ~supplied_kind recurrence inputs =
+  let calendar from_date =
+    match Schedule_domain.first_due_after ?from_date ~now:dispatched_at recurrence with
+    | Some due_at -> Ok due_at
+    | None -> Error (Refusal "the calendar rule has no future occurrence in this time zone")
+  in
   match inputs with
   | [ (_, Due_at due_at) ] -> Ok due_at
   | [ (_, Due_in_sec delay) ] -> Ok (dispatched_at +. Float.of_int delay)
+  | [ (_, From_date date) ] ->
+    (* Without a new rule an edit retains the rule under the store lock.
+       Never compute the first run from a rule that could change there. *)
+    (match supplied_kind, recurrence with
+     | Some _, (Schedule_domain.Daily _ | Cron _) -> calendar (Some date)
+     | None, (Daily _ | Cron _ | One_shot | Interval _) | Some _, (One_shot | Interval _) ->
+       Error (Refusal (start_date_key ^ " requires an explicit daily or cron rule")))
   | [] ->
-    (match Schedule_domain.first_due_after ~now:dispatched_at recurrence with
-     | Some due_at -> Ok due_at
-     | None ->
+    (match recurrence with
+     | Schedule_domain.Daily _ | Cron _ -> calendar None
+     | One_shot | Interval _ ->
        Error
          (Typed_refusal
             { kind = Schedule_contract_values.Refusal_due_input_missing
@@ -441,7 +463,7 @@ let resolve_due_at ~dispatched_at recurrence args =
          ; message =
              Printf.sprintf
                "give exactly one of %s; this call gave %s"
-               (String.concat ", " due_input_names)
+               (String.concat ", " (due_input_names @ [ start_date_key ]))
                (String.concat " and " names)
          ; facts = [ "given", `List (List.map (fun name -> `String name) names) ]
          })
@@ -1151,6 +1173,7 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
       ( Schedule_store.Schedule_already_exists
       | Schedule_store.Schedule_not_found
       | Schedule_store.Invalid_initial_status _
+      | Schedule_store.Invalid_timing _
       | Schedule_store.Running_wake_absent _
       | Schedule_store.Running_wake_settled _
       | Schedule_store.Schedule_not_due_candidate
@@ -1416,6 +1439,7 @@ let handle_write
       | Some requested_at -> Ok requested_at
     in
     let* due_inputs = due_inputs_of_args args in
+    let resolve () = resolve_due_at ~dispatched_at ~supplied_kind recurrence due_inputs in
     let* due_at, timing_update =
       match target, supplied_kind, due_inputs with
       | Stored_row { stored; _ }, None, [] ->
@@ -1426,10 +1450,10 @@ let handle_write
         (* An explicit instant/delay does not use the observed recurrence or
            its timezone to compute due_at. Multiple inputs are refused by
            the resolver; only the recurrence is re-read at commit. *)
-        let* due_at = resolve_due_at ~dispatched_at recurrence args in
+        let* due_at = resolve () in
         Ok (due_at, Schedule_store.Keep_recurrence)
       | New_row _, _, _ | Stored_row _, Some _, _ ->
-        let* due_at = resolve_due_at ~dispatched_at recurrence args in
+        let* due_at = resolve () in
         Ok (due_at, Schedule_store.Replace_timing)
     in
     let* caller =
@@ -2055,6 +2079,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
                    | Schedule_store.Invalid_initial_status _
+                   | Schedule_store.Invalid_timing _
                    | Schedule_store.Transition_refused _
                    | Schedule_store.Occurrence_may_have_begun _
                    | Schedule_store.Changed_due_already_past _

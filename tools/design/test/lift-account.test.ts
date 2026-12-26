@@ -31,7 +31,7 @@ test('a foundation that fits is said as it is written, and one of a whole system
   const words = many(700, i => `--층-${i}-${'깊이'.repeat(i % 40)}`), told = [...tellAll(words, 'dropped', 'They have no place here.', 'custom properties'), ...many(200, i => tellAll([`.card-${i}`], 'approximated', `It wears ${i} of them.`)).flat()]
   const all: readonly (readonly [source: string, more: readonly Told[]])[] = [[SMALL, []], [SMALL, told], [HOUSE, []], [HOUSE, told]]
   for (const [source, more] of all) {
-    const { read } = decided(source), { foundation, say, lost } = answerOf({ from: 'css', read, sheet: undefined, told: more }), text = say.join('\n')
+    const { read } = decided(source), { foundation = '', say, lost } = answerOf({ from: 'css', read, sheet: undefined, told: more }), text = say.join('\n')
     assert.ok(Buffer.byteLength(text) <= ROOM, `${Buffer.byteLength(text)} bytes`)
     assert.deepEqual(decided(foundation).read.definitions.map(d => d.because), read.definitions.map(d => d.because))
     assert.deepEqual(lost.map(l => l.what), more.map(({ kind, what }) => `${kind ? `${kind}: ` : ''}${what.join(', ')}`))

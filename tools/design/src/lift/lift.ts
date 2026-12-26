@@ -7,6 +7,7 @@ import { answerOf, type Lifted } from './account.ts'
 import { fromCss } from './css.ts'
 import { fromDesignMd } from './design-md.ts'
 import { fromPage } from './page.ts'
+import { coloursOf } from './picture.ts'
 import { fromTailwind, holdsTheme } from './tailwind.ts'
 import { fromTokens } from './tokens.ts'
 
@@ -29,6 +30,7 @@ function readAs(from: Exclude<From, 'picture'>, text: string, name: string, lang
 }
 
 export async function lift(from: From, bytes: Uint8Array, name: string, lang: string, browser: Browser): Promise<Answers['lift']> {
-  if (from === 'picture') return refuse(`this program does not read a ${from} yet; it reads a page, css, tokens, tailwind or design.md`)
+  // A picture shows no names, and does not say what its colours are for. Nothing of it is a foundation yet.
+  if (from === 'picture') return { say: await coloursOf(bytes, browser), lost: [] }
   return answerOf(await readAs(from, textOf(bytes), name, lang, browser))
 }

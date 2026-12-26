@@ -2,6 +2,7 @@
 // reader who sees only so many pixels sees more of the letters.
 import type { Browser } from './eyes/browser.ts'
 import type { Region } from './eyes/look.ts'
+import { putUp } from './eyes/put-up.ts'
 
 export interface Sized { readonly picture: Buffer; readonly width: number; readonly height: number }
 export interface Cell extends Sized { readonly label: string }
@@ -23,19 +24,11 @@ export function folded(width: number, height: number): { readonly columns: numbe
 const url = (picture: Buffer) => `data:image/webp;base64,${picture.toString('base64')}`
 const escaped = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 
-async function shoot(browser: Browser, html: string, width: number, height: number, scale: number): Promise<Sized> {
-  const page = await browser.open()
-  try {
-    await page.call('Page.enable')
-    await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
-    const loaded = page.once('Page.loadEventFired')
-    await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
-    await loaded
-    const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } })
-    return { picture: Buffer.from(String(data), 'base64'), width: Math.round(width * scale), height: Math.round(height * scale) }
-  } finally { await page.close() }
-}
+const shoot = (browser: Browser, html: string, width: number, height: number, scale: number): Promise<Sized> => putUp(browser, html, async page => {
+  await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  const { data } = await page.call('Page.captureScreenshot', { format: 'webp', quality: 86, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } })
+  return { picture: Buffer.from(String(data), 'base64'), width: Math.round(width * scale), height: Math.round(height * scale) }
+})
 
 /** One page, cut into the columns that show it largest. */
 export async function fold(browser: Browser, { picture, width, height }: Sized): Promise<Sized & { readonly columns: number; readonly scale: number }> {

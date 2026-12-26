@@ -18,6 +18,60 @@ let with_server_switch f =
   | Stopped -> ()
 ;;
 
+(* subscriptions/listen exists only in 2026-07-28, so the request names that
+   revision in its headers and in params._meta. *)
+let listen_revision = Mcp_transport_protocol.protocol_version_2026_07_28
+
+let listen_routing =
+  [ "MCP-Protocol-Version", listen_revision; "Mcp-Method", "subscriptions/listen" ]
+;;
+
+let listen ~id notifications =
+  rpc
+    ~id
+    "subscriptions/listen"
+    ~params:
+      (`Assoc
+          (notifications
+           @ [ ( "_meta"
+               , `Assoc
+                   [ Mcp_transport_protocol.protocol_version_meta_key, `String listen_revision
+                   ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc []
+                   ] )
+             ]))
+;;
+
+(* Opens a stream that hears when the list of tools changes. [wrote] is whether
+   the stream wrote this text by now, and [until] waits for [met]. *)
+let listen_for_tools (t : installation) router ~bearer =
+  let output, drain =
+    open_exchange
+      ~authority
+      router
+      ~meth:"POST"
+      ~path:Server_person_mcp.path
+      ~headers:(mcp_headers @ bearer @ listen_routing)
+      ~body:(listen ~id:8 [ "notifications", `Assoc [ "toolsListChanged", `Bool true ] ])
+  in
+  let wrote sub =
+    ignore (drain () : bool);
+    contains ~sub (Buffer.contents output)
+  in
+  let until what met =
+    match
+      Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 5.0 (fun () ->
+        while not (met ()) do
+          Eio.Fiber.yield ()
+        done;
+        Ok ())
+    with
+    | Ok () -> ()
+    | Error `Timeout -> Alcotest.failf "no %s within 5s; the stream wrote %S" what (Buffer.contents output)
+  in
+  until "acknowledgement" (fun () -> wrote "notifications/subscriptions/acknowledged");
+  wrote, until
+;;
+
 (* #60566: while the engine starts, [POST /mcp] is answered by the person
    endpoint, whose tools are not the engine's. A client that connected then
    keeps a [subscriptions/listen] stream. When the engine is ready
@@ -27,6 +81,7 @@ let with_server_switch f =
    answered with the error. *)
 let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
   with_installation (fun t ->
+    with_zone_published t @@ fun () ->
     Fun.protect ~finally:Mcp_subscriptions.reset_for_test (fun () ->
       let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
         ~observer_cursor:no_observer_position t.router in
@@ -36,25 +91,7 @@ let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
         200
         (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
       let bearer = [ "Authorization", "Bearer " ^ pat_with router admin ~csrf:(csrf_of t admin) {|["read_state"]|} ] in
-      (* subscriptions/listen exists only in 2026-07-28, so the request names
-         that revision in its headers and in params._meta. *)
-      let revision = Mcp_transport_protocol.protocol_version_2026_07_28 in
-      let routing = [ "MCP-Protocol-Version", revision; "Mcp-Method", "subscriptions/listen" ] in
-      let listen ~id notifications =
-        rpc
-          ~id
-          "subscriptions/listen"
-          ~params:
-            (`Assoc
-                (notifications
-                 @ [ ( "_meta"
-                     , `Assoc
-                         [ Mcp_transport_protocol.protocol_version_meta_key, `String revision
-                         ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc []
-                         ] )
-                   ]))
-      in
-      let refused = mcp ~headers:(bearer @ routing) (fresh_browser ()) router (listen ~id:7 []) in
+      let refused = mcp ~headers:(bearer @ listen_routing) (fresh_browser ()) router (listen ~id:7 []) in
       Alcotest.(check (pair int string))
         ("a listen with no notifications object: " ^ refused.body)
         (wire Masc.Mcp_error_code.Invalid_params, "notifications must be a unique object")
@@ -63,38 +100,44 @@ let a_listen_opened_while_the_engine_starts_hears_the_tools_change () =
           | `String message -> message
           | _ -> Alcotest.failf "no error message in %S" refused.body );
       let before = Mcp_subscriptions.count () in
-      let output, drain =
-        open_exchange
-          ~authority
-          router
-          ~meth:"POST"
-          ~path:Server_person_mcp.path
-          ~headers:(mcp_headers @ bearer @ routing)
-          ~body:(listen ~id:8 [ "notifications", `Assoc [ "toolsListChanged", `Bool true ] ])
-      in
-      let until sub =
-        match
-          Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 5.0 (fun () ->
-            let rec loop () =
-              ignore (drain () : bool);
-              if contains ~sub (Buffer.contents output)
-              then Ok ()
-              else (
-                Eio.Fiber.yield ();
-                loop ())
-            in
-            loop ())
-        with
-        | Ok () -> ()
-        | Error `Timeout -> Alcotest.failf "no %s within 5s; the stream wrote %S" sub (Buffer.contents output)
-      in
-      until "notifications/subscriptions/acknowledged";
+      let wrote, until = listen_for_tools t router ~bearer in
       Alcotest.(check int) "the stream is subscribed" (before + 1) (Mcp_subscriptions.count ());
       Masc.Mcp_server_eio_protocol.broadcast_tools_list_changed ();
-      until "notifications/tools/list_changed";
+      until "change of the tools" (fun () -> wrote "notifications/tools/list_changed");
       let ended = Mcp_subscriptions.shut_down ~reason:"test end" in
       Alcotest.(check int) "the stream took its closing messages" 1 ended.Mcp_subscriptions.closed;
-      until {|"resultType":"complete"|}))
+      until "completion" (fun () -> wrote {|"resultType":"complete"|})))
+;;
+
+(* [POST /mcp] judges the token once, before the stream opens. A token revoked
+   while the stream is open gets no further event, and the stream ends. *)
+let a_listen_ends_once_its_token_is_revoked () =
+  with_installation (fun t ->
+    with_zone_published t @@ fun () ->
+    Fun.protect ~finally:Mcp_subscriptions.reset_for_test (fun () ->
+      let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+        ~observer_cursor:no_observer_position t.router in
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "the Admin joins"
+        200
+        (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+      let csrf = csrf_of t admin in
+      let pat_id, token = issue_pat router admin ~csrf {|["read_state"]|} in
+      let before = Mcp_subscriptions.count () in
+      let wrote, until =
+        listen_for_tools t router ~bearer:[ "Authorization", "Bearer " ^ token ]
+      in
+      let revoked =
+        send admin router ~meth:"DELETE" ~path:("/api/v1/auth/pats/" ^ pat_id) ~headers:(changing ~csrf ())
+      in
+      Alcotest.(check int) ("revoked: " ^ revoked.body) 204 revoked.status;
+      Masc.Mcp_server_eio_protocol.broadcast_tools_list_changed ();
+      until "end of the subscription" (fun () -> Mcp_subscriptions.count () = before);
+      Alcotest.(check bool)
+        "the revoked token is not told of the change"
+        false
+        (wrote "notifications/tools/list_changed")))
 ;;
 
 let account_observer_retires_with_workspace () =
@@ -1274,6 +1317,10 @@ let suites =
             "a listen opened while the engine starts hears the tools change"
             `Quick
             a_listen_opened_while_the_engine_starts_hears_the_tools_change
+      ; Alcotest.test_case
+            "a listen ends once its token is revoked"
+            `Quick
+            a_listen_ends_once_its_token_is_revoked
       ; Alcotest.test_case "browser operator broadcasts keep authenticated provenance"
             `Quick browser_operator_broadcast_provenance
       ; Alcotest.test_case "account observer closes on same-path replacement" `Quick

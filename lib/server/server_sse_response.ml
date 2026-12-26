@@ -27,6 +27,7 @@ type t =
   ; sends_marked : int Atomic.t
   ; last_marked_at : float Atomic.t
   ; sends_waiting : int Atomic.t
+  ; admission : Server_keeper_event_readers.admission option
   }
 
 type outcome =
@@ -70,10 +71,20 @@ let open_response ~clock ~stalled_after_s ?flush_headers_immediately reqd respon
   ; sends_marked = Atomic.make 0
   ; last_marked_at = Atomic.make (now ())
   ; sends_waiting = Atomic.make 0
+  ; admission = Server_keeper_event_readers.current ()
   }
 ;;
 
 let is_closed t = Http_reqd.Body_writer.is_closed t.writer
+
+(* The gate judged the request once, before the response opened. The response
+   judges it again for each write, here and not in the producers, so that no
+   producer can forget it. A response opened outside a zone gate has no
+   admission to lose. Nothing is logged when the answer is no: the server log
+   is itself a stream, and the line would wake it. *)
+let still_admitted t =
+  Option.for_all Server_keeper_event_readers.still_admitted t.admission
+;;
 
 (* The transport can end the stream under the response before anything here
    closes it: an h2 peer reset, a stalled flush or connection end. httpun
@@ -117,7 +128,7 @@ let mark_send t =
    body or the connection writer was drained shut ([`Closed]) (httpun body.ml
    [flush] and [transfer_to_writer]). *)
 let send t frame =
-  if Http_reqd.Body_writer.is_closed t.writer
+  if is_closed t || not (still_admitted t)
   then (
     close t;
     Closed)
@@ -226,7 +237,11 @@ let keepalive_interval_s = Server_mcp_transport_http_headers.sse_ping_interval_s
    The race in [respond] cancels this fiber at the close, but a fiber whose
    sleep already ended runs on to its next suspension: a close and a due
    keepalive in the same instant would still ask [idle]. So every wake reads
-   the close first. *)
+   the close first.
+
+   A quiet stream sends nothing that would judge its request again, so the
+   wake judges it before it asks [idle]: a stream whose request is no longer
+   admitted ends here even when [idle] would answer [Quiet]. *)
 let keep_alive t ~sleep ~idle =
   let rec wait ~marked ~from =
     let due_in = from +. keepalive_interval_s -. t.now () in
@@ -238,6 +253,8 @@ let keep_alive t ~sleep ~idle =
     then wait ~marked:now_marked ~from:(Atomic.get t.last_marked_at)
     else if Atomic.get t.sends_waiting > 0
     then wait ~marked ~from:(t.now ())
+    else if not (still_admitted t)
+    then close t
     else (
       match idle () with
       | Keepalive ->

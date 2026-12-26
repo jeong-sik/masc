@@ -617,11 +617,13 @@ let member trusted ~now_ms access ~service_refused request =
   Result.bind (human trusted ~now_ms access ~service_refused request) (with_namespace trusted)
 ;;
 
+let person_access = Route_access.Manage_own_provider
+
 let person trusted ~now_ms request =
   member
     trusted
     ~now_ms
-    Route_access.Manage_own_provider
+    person_access
     ~service_refused:(fun service_id -> Auth_gate.Service_owns_no_provider service_id)
     request
 ;;

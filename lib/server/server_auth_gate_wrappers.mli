@@ -39,7 +39,9 @@ val authorize_on_zone_admitted
 (** As {!authorize_on_zone}, and hands [f] the request it judged with the
     route access, from which a stream builds its reader function
     ({!Server_keeper_event_readers.may_read}). Both bind that admission to
-    the fiber that runs [f] ({!Server_keeper_event_readers.current}). *)
+    the fiber that runs [f] ({!Server_keeper_event_readers.current}), and a
+    stream [f] opens ends once {!Server_keeper_event_readers.still_admitted}
+    is false for it. *)
 
 (** Respond with 503 [{"error": sentence, "code": "server_booting", "step": step}]
     and [Retry-After: 1]. [step] is the current {!Startup_progress.step} word. *)
@@ -61,7 +63,9 @@ val with_human_member
 val caller_mutates_keeper : string -> bool
 
 (** Guard a Keeper-scoped handler using {!Keeper_access.judge}.
-    Runs [allowed ()] when authorized, and answers 403 otherwise. *)
+    Runs [allowed ()] when authorized, and answers 403 otherwise. The admission
+    bound for the handler then holds this judgement too, so a stream the handler
+    opens also ends when the caller loses [keeper]. *)
 val with_keeper_access
   :  Http_reqd.t
   -> scope:Server_auth_context.keeper_access_scope
@@ -95,6 +99,9 @@ val authorize_keeper_subpath
   -> Http_reqd.t
   -> (Auth_gate.authenticated -> Authz_state.t -> unit)
   -> unit
+(** Runs the handler with the caller {!decide_keeper_subpath} admits, or writes
+    the refusal. It binds the admission, which holds the judgement on [keeper],
+    as {!authorize_on_zone_admitted} and {!with_keeper_access} do. *)
 
 (** Multi-account Keeper subpath wrapper: authenticates via {!Auth_gate.decide}
     with {!Route_access.Read_auth} (or [CanAdmin] for [Operator_admin]), checks

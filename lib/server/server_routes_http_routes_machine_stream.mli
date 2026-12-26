@@ -16,8 +16,8 @@
     the stretch carries the refusal's text as [detail], and the server logs it
     once for that connection; later refusals in the same stretch send nothing.
     The text is the same one the live route answers with in its 503 body. The
-    [unavailable] that ends a retired stream has no detail. A retired
-    workspace or bearer ends the stream.
+    [unavailable] that ends the stream of a replaced workspace has no detail.
+    A viewer whose credential ended gets no last event.
     Reconnection starts with the latest sample. *)
 
 val add_routes :

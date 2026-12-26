@@ -650,8 +650,9 @@ let error_code reply =
 
 let wire = Masc.Mcp_error_code.to_wire_code
 
-(* A PAT of the person of [browser] on every Runtime, with these effects. *)
-let pat_with router browser ~csrf effects =
+(* The id and the token of a PAT of the person of [browser] on every Runtime,
+   with these effects. *)
+let issue_pat router browser ~csrf effects =
   let issued =
     send
       browser
@@ -664,9 +665,23 @@ let pat_with router browser ~csrf effects =
            {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":%s},"expires_at_ms":null}|}
            effects)
   in
-  match member "token" issued with
-  | Some (`String token) -> token
+  match member "pat_id" issued, member "token" issued with
+  | Some (`String pat_id), Some (`String token) -> pat_id, token
   | _ -> Alcotest.failf "no PAT in %S" issued.body
+;;
+
+let pat_with router browser ~csrf effects = snd (issue_pat router browser ~csrf effects)
+
+(* [f] with the zone of [t] published, as the server publishes it before it
+   serves. A streamed answer judges its request again on that zone. *)
+let with_zone_published (t : installation) f =
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Multi_account
+       { zone = t.routes.R.zone
+       ; base_path = t.base
+       ; now = (fun () -> Ptime.to_float_s (t.routes.R.now ()))
+       })
+    f
 ;;
 
 let with_unified_router ~t ~sw ?state f =

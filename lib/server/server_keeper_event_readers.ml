@@ -1,8 +1,16 @@
 (* See the interface. *)
 
-type admission = { request : Auth_gate.request }
+type admission =
+  { request : Auth_gate.request
+  ; route_access : Route_access.t
+  ; keepers : (Server_auth_context.keeper_access_scope * string) list
+  }
 
-let admission request = { request }
+let admission route_access request = { request; route_access; keepers = [] }
+
+let on_keeper admission ~scope ~keeper =
+  { admission with keepers = (scope, keeper) :: admission.keepers }
+;;
 
 let authenticated_on ~trusted ~now_ms route_access request =
   match Auth_gate.decide trusted ~now_ms route_access request with
@@ -33,7 +41,23 @@ let reads ~state caller = function
   | Sse.About.Operators -> Server_auth_context.is_admin_session caller
 ;;
 
-let may_read { request } = function
+let still_admitted { request; route_access; keepers } =
+  judged_now ~missing:false (fun trusted now_ms ->
+    match Auth_gate.decide trusted ~now_ms route_access request with
+    | Error (_ : Auth_gate.reason) -> false
+    (* A Keeper is judged for a caller, so without one only a request that was
+       judged on no Keeper stays. *)
+    | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) -> List.is_empty keepers
+    | Ok (Auth_gate.Authenticated caller) ->
+      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+      List.for_all
+        (fun (scope, keeper) ->
+           Result.is_ok
+             (Keeper_access.judge ~state ~caller:(Keeper_access.Caller caller) ~scope ~keeper))
+        keepers)
+;;
+
+let may_read { request; _ } = function
   | Sse.About.Workspace -> true
   | (Sse.About.Keeper _ | Sse.About.Operators) as about ->
     (* A REST private read passes [Read_auth] before the Keeper rule; a stream
@@ -45,7 +69,7 @@ let may_read { request } = function
         reads ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state caller about)
 ;;
 
-let private_mutation_subject { request } ~keeper =
+let private_mutation_subject { request; _ } ~keeper =
   judged_now ~missing:None (fun trusted now_ms ->
     match authenticated_on ~trusted ~now_ms Route_access.Read_auth request with
     | None -> None
@@ -58,13 +82,7 @@ let private_mutation_subject { request } ~keeper =
       | Session _ | Pat _ | Service_credential _ | Player_credential _ -> None)
 ;;
 
-let reads_keeper admission ~keeper =
-  match Authz_types.Engine_name.of_string keeper with
-  | Ok name -> may_read admission (Sse.About.Keeper name)
-  | Error (_ : Authz_id.error) -> false
-;;
-
-let gate_reviewer { request } ~keeper =
+let gate_reviewer { request; _ } ~keeper =
   judged_now ~missing:None (fun trusted now_ms ->
     match authenticated_on ~trusted ~now_ms (Route_access.Token_permission Masc_domain.CanAdmin) request with
     | None -> None
@@ -73,7 +91,7 @@ let gate_reviewer { request } ~keeper =
       Keeper_access.gate_decider ~state ~caller ~keeper)
 ;;
 
-let manages_operator { request } ~keeper =
+let manages_operator { request; _ } ~keeper =
   judged_now ~missing:false (fun trusted now_ms ->
     let access = Route_access.Private_token_permission Masc_domain.CanAdmin in
     match authenticated_on ~trusted ~now_ms access request with

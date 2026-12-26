@@ -515,18 +515,28 @@ let carry counted connection wire =
 ;;
 
 (* A response on an in-memory HTTP/1.1 connection whose client takes every
-   byte at once. Nothing but the response itself writes to it. *)
-let open_quiet_response ~sw ~counted ~clock ?idle () =
+   byte at once. Nothing but the response itself writes to it. The client
+   sends [request_headers], and the response opens where [gate] calls its
+   function. *)
+let open_quiet_response ~sw ~counted ~clock ?idle ?(request_headers = [])
+    ?(gate = fun (_ : Masc.Http_reqd.t) opens -> opens ()) () =
   let wire = { bytes = Buffer.create 256; sleeps_at_last_write = 0 } in
   let opened, resolve = Eio.Promise.create () in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
+      let reqd = Masc.Http_reqd.of_httpun reqd in
       let headers = Httpun.Headers.of_list [ "content-type", "text/event-stream" ] in
-      Eio.Promise.resolve resolve
-        (Sse.respond ~sw ~clock ~stalled_after_s:mock_stalled_after_s ?idle
-           (Masc.Http_reqd.of_httpun reqd) (Httpun.Response.create ~headers `OK)))
+      gate reqd (fun () ->
+        Eio.Promise.resolve resolve
+          (Sse.respond ~sw ~clock ~stalled_after_s:mock_stalled_after_s ?idle reqd
+             (Httpun.Response.create ~headers `OK))))
   in
-  let raw = "GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" in
+  let header_lines =
+    List.map (fun (name, value) -> Printf.sprintf "%s: %s\r\n" name value) request_headers
+  in
+  let raw =
+    "GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n" ^ String.concat "" header_lines ^ "\r\n"
+  in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
   ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(String.length raw) : int);
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -646,6 +656,150 @@ let test_the_keepalive_ends_with_the_response () =
     check int "no keepalive" 0 (keepalives wire))
 ;;
 
+module F = Masc_test_rbac_fixture
+module Gate = Server_auth_gate_wrappers
+
+let loopback_authority () =
+  match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "the loopback authority is malformed"
+;;
+
+(* Runs [run] with a response a client that sent [request_headers] opened
+   inside [gate]. The authorization zone writes its log on a system thread,
+   so this runs on a real Eio loop; the response's time is still moved by
+   hand. *)
+let with_gated_response ~request_headers ~gate ?idle run =
+  Eio.Switch.run (fun sw ->
+    let counted, clock = counted_clock () in
+    let gate reqd opens =
+      Server_request_authority.with_current (loopback_authority ()) (fun () -> gate reqd opens)
+    in
+    let response, wire =
+      open_quiet_response ~sw ~counted ~clock ?idle ~request_headers ~gate ()
+    in
+    run ~counted response wire)
+;;
+
+(* The gate under every route wrapper, for a route that needs a reader. *)
+let read_gate (fx : F.t) reqd opens =
+  Gate.authorize_on_zone ~zone:fx.zone ~now_ms:(fx.now_ms ()) Masc.Route_access.Read_auth
+    (Masc.Http_reqd.request reqd) reqd
+    (fun (_ : Masc.Auth_gate.allowed) (_ : Authz_state.t) -> opens ())
+;;
+
+let with_member_response ?idle run =
+  F.with_fixture_eio (fun fx ->
+    with_gated_response ~request_headers:(F.worker_headers fx) ~gate:(read_gate fx) ?idle (run fx))
+;;
+
+let sign_out (fx : F.t) ~user_id session =
+  match
+    Authz_browser_session.sign_out fx.zone ~user_id
+      (Authz_browser_session.Cookie.session_id session)
+  with
+  | Ok () -> ()
+  | Error error -> fail (Authz_write.error_to_string error)
+;;
+
+(* The frame is refused, the response is closed, and [text] of that frame did
+   not reach the client. *)
+let check_refused what response wire ~text =
+  check outcome_t (what ^ " is refused") Sse.Closed
+    (Sse.send response (Printf.sprintf "data: %s\n\n" text));
+  check bool (what ^ " ends the response") true (Sse.is_closed response);
+  for _ = 1 to settle_turns do Eio.Fiber.yield () done;
+  check bool (what ^ " never reached the client") false
+    (contains ~needle:text (Buffer.contents wire.bytes))
+;;
+
+(* The gate judged the session when the response opened. *)
+let test_a_signed_out_session_gets_no_further_frame () =
+  with_member_response (fun fx ~counted:_ response wire ->
+    check outcome_t "the signed-in member's frame is written" Sse.Written
+      (Sse.send response "data: signed in\n\n");
+    sign_out fx ~user_id:fx.worker_user_id fx.worker_session;
+    check_refused "the frame after the sign-out" response wire ~text:"signed out")
+;;
+
+(* [Quiet] writes nothing, so no send would ever judge the request again. *)
+let test_a_quiet_response_ends_an_interval_after_the_sign_out () =
+  let asked = ref 0 in
+  let idle () =
+    incr asked;
+    Sse.Quiet
+  in
+  with_member_response ~idle (fun fx ~counted response _wire ->
+    move_to counted keepalive_interval_s;
+    check int "the signed-in member's response is asked" 1 !asked;
+    sign_out fx ~user_id:fx.worker_user_id fx.worker_session;
+    Eio_mock.Clock.set_time counted.Counted_clock.mock (2.0 *. keepalive_interval_s);
+    yield_until "the close" (fun () -> Sse.is_closed response);
+    check int "the signed-out member's response is not asked" 1 !asked)
+;;
+
+(* Every commit gives the zone a new snapshot, so every open stream is judged
+   on it when one person signs out. *)
+let test_another_persons_sign_out_ends_nothing () =
+  with_member_response (fun fx ~counted response wire ->
+    sign_out fx ~user_id:fx.player_user_id fx.player_session;
+    check outcome_t "the member's frame is written" Sse.Written
+      (Sse.send response "data: still signed in\n\n");
+    move_to counted keepalive_interval_s;
+    await_keepalives counted wire 1)
+;;
+
+let shared_keeper_id = "shared-stream"
+let shared_keeper = "kp-shared-stream"
+
+let set_readers (fx : F.t) readers =
+  match Authz_types.Keeper_id.of_string shared_keeper_id with
+  | Error error -> fail (Authz_id.error_to_string error)
+  | Ok keeper_id ->
+    (match Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id ~keeper_id readers with
+     | Ok () -> ()
+     | Error error -> fail (Authz_keeper.error_detail error))
+;;
+
+(* A route whose gate admits a reader and that then judges the Keeper the
+   request names. *)
+let keeper_access_gate (fx : F.t) reqd opens =
+  Gate.authorize_on_zone ~zone:fx.zone ~now_ms:(fx.now_ms ()) Masc.Route_access.Read_auth
+    (Masc.Http_reqd.request reqd) reqd
+    (fun allowed state ->
+       match allowed with
+       | Masc.Auth_gate.Authenticated caller ->
+         Server_auth_context.with_caller ~caller ~state (fun () ->
+           Gate.with_keeper_access reqd ~scope:Server_auth_context.Private_read
+             ~keeper:shared_keeper opens)
+       | Masc.Auth_gate.Anonymous | Masc.Auth_gate.Judged_by_route ->
+         fail "the gate named no caller")
+;;
+
+(* A Keeper subpath, whose gate judges the Keeper itself. *)
+let keeper_subpath_gate (_ : F.t) reqd opens =
+  Gate.authorize_keeper_subpath ~scope:Server_auth_context.Private_read ~keeper:shared_keeper
+    (Masc.Http_reqd.request reqd) reqd
+    (fun (_ : Masc.Auth_gate.authenticated) (_ : Authz_state.t) -> opens ())
+;;
+
+(* The Admin reads a member's Keeper while its owner shares it. Once the owner
+   takes it back the Admin is still signed in and still a reader of the
+   workspace, so only the judgement on the Keeper can end the response. *)
+let test_a_reader_who_loses_the_keeper_gets_no_further_frame gate () =
+  F.with_fixture_eio (fun fx ->
+    F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:shared_keeper_id
+      ~engine_name:shared_keeper;
+    set_readers fx Authz_keeper_event.Shared_pool;
+    with_gated_response ~request_headers:(F.admin_headers fx) ~gate:(gate fx)
+      (fun ~counted:_ response wire ->
+         check outcome_t "the shared Keeper's frame is written" Sse.Written
+           (Sse.send response "data: shared\n\n");
+         set_readers fx Authz_keeper_event.Owner_only;
+         check_refused "the frame after the owner took the Keeper back" response wire
+           ~text:"owner only"))
+;;
+
 let () =
   run "Server SSE response"
     [ ( "loopback"
@@ -674,6 +828,18 @@ let () =
             test_a_clock_set_back_holds_the_keepalive_one_interval_at_most
         ; test_case "the keepalive ends with the response" `Quick
             test_the_keepalive_ends_with_the_response
+        ] )
+    ; ( "admission"
+      , [ test_case "a signed-out session gets no further frame" `Quick
+            test_a_signed_out_session_gets_no_further_frame
+        ; test_case "a quiet response ends an interval after the sign-out" `Quick
+            test_a_quiet_response_ends_an_interval_after_the_sign_out
+        ; test_case "another person's sign-out ends nothing" `Quick
+            test_another_persons_sign_out_ends_nothing
+        ; test_case "a reader who loses the Keeper gets no further frame" `Quick
+            (test_a_reader_who_loses_the_keeper_gets_no_further_frame keeper_access_gate)
+        ; test_case "a Keeper subpath ends for a reader who loses the Keeper" `Quick
+            (test_a_reader_who_loses_the_keeper_gets_no_further_frame keeper_subpath_gate)
         ] )
     ; ( "producer scope"
       , [ test_case "a producer that returns ends the response" `Quick

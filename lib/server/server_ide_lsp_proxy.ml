@@ -207,6 +207,7 @@ type conn_state =
   ; send_queue : ws_send_msg Eio.Stream.t
   ; dispatch_queue : inbound_dispatch_msg Eio.Stream.t
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
+  ; admission : Server_keeper_event_readers.admission
   ; disconnected : bool Atomic.t
         (* Fragment reassembly + size caps live in the ws-direct
            Endpoint, which delivers complete messages to [on_message]. *)
@@ -348,6 +349,22 @@ let disconnect cs =
     stop_send_writer cs)
 ;;
 
+(* The socket outlives the request that opened it, so the request is judged
+   again for every message in and every frame out: [f] runs only on an open
+   connection whose request is still admitted. When it is not, the server is
+   the side that ends the connection, so it sends the Close frame, which the
+   endpoint sends by itself after a peer's close or a protocol error. A
+   refusal logs nothing, as in [Server_sse_response]. *)
+let when_admitted cs f =
+  if Atomic.get cs.disconnected
+  then ()
+  else if Server_keeper_event_readers.still_admitted cs.admission
+  then f ()
+  else (
+    Ws_wsd.send_close cs.wsd ();
+    disconnect cs)
+;;
+
 (** Queue outbound frames behind a single writer fiber.  Callers backpressure on
     the bounded stream instead of contending on the WebSocket write itself. *)
 let send cs msg =
@@ -360,7 +377,7 @@ let start_send_writer cs =
       match Eio.Stream.take cs.send_queue with
       | Stop_client_writer -> `Stop_daemon
       | Client_text msg ->
-        if not (Atomic.get cs.disconnected) then send_text cs.wsd msg;
+        when_admitted cs (fun () -> send_text cs.wsd msg);
         loop ()
     in
     try loop () with
@@ -1171,12 +1188,11 @@ let start_dispatch_workers cs =
           (* One frame that raises (a parser failure other than a JSON error,
              or an answer that cannot be sent) is dropped with a log line;
              the worker stays up for the frames behind it. *)
-          (if not (Atomic.get cs.disconnected)
-           then (
-             try dispatch_message cs msg with
-             | Eio.Cancel.Cancelled _ as exn -> raise exn
-             | exn ->
-               Log.Server.warn "LSP dispatch frame dropped: %s" (Printexc.to_string exn)));
+          when_admitted cs (fun () ->
+            try dispatch_message cs msg with
+            | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | exn ->
+              Log.Server.warn "LSP dispatch frame dropped: %s" (Printexc.to_string exn));
           loop ()
       in
       try loop () with
@@ -1205,6 +1221,9 @@ let add_routes ~transport_sw:sw ~clock router =
          Server_auth_gate_wrappers.with_token_permission_auth
            ~permission:upgrade_permission
            (fun state _identity _req reqd ->
+              match Server_keeper_event_readers.current () with
+              | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
+              | Some admission ->
               let origin =
                 match Http.Request.header request "origin" with
                 | Some o -> o
@@ -1275,6 +1294,7 @@ let add_routes ~transport_sw:sw ~clock router =
                               Eio.Stream.create
                                 Lsp_proxy_limits.inbound_dispatch_queue_capacity
                           ; clock
+                          ; admission
                           ; disconnected = Atomic.make false
                           }
                         in

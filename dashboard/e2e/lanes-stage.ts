@@ -59,6 +59,7 @@ const hand: LookHand = {
 const errors: string[] = []
 const frameTimes: number[] = []
 const requests: boolean[] = []
+let preparing = false
 let drawing: Drawing | null = null
 let end: AbortController | null = null
 const settle = async () => {
@@ -112,6 +113,7 @@ async function show(id: LookId, count: number, routes: number, group = false, vi
       const start = performance.now()
       const active = mounted.draw(frame)
       requests.push(active || requested)
+      preparing = requested
       frameTimes.push(performance.now() - start)
       if (!requested) done()
       return active
@@ -160,6 +162,7 @@ async function refreshAsk(partial: boolean) {
   await settle()
 }
 async function rename(title: string, delivered?: number | null) {
+  const before = requests.length
   const scene = facts.peek(), current = scene.flows?.[0]
   if (!current) throw new Error('expected at least one flow')
   const target = { kind: 'flow', id: current.id } as const
@@ -167,8 +170,15 @@ async function rename(title: string, delivered?: number | null) {
     ...flow, name: title, delivered: delivered === undefined ? flow.delivered : delivered,
   }) ?? null }
   lit.value = target
-  await settle()
-  return { target, box: drawing?.box(target) ?? null, errors }
+  // On reduced motion the renderer explicitly requests any remaining build frames.
+  // Follow those requests instead of assuming a given number of frames is enough.
+  await document.fonts.ready
+  const deadline = performance.now() + 15000
+  do {
+    await new Promise<void>(done => requestAnimationFrame(() => done()))
+    if (performance.now() > deadline) throw new Error('Update did not complete')
+  } while (!errors.length && (requests.length === before || preparing))
+  return { target, box: drawing?.box(target) ?? null, errors, frames: requests.slice(before) }
 }
 async function observation(active: boolean, unread: boolean) {
   const scene = facts.peek()

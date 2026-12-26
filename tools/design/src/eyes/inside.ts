@@ -50,13 +50,6 @@ export function inside(mark: string) {
     }
     return is
   }
-  const faint = new Map<Element, number>()
-  const opacity = (e: Element | null): number => {
-    if (!e) return 1
-    let is = faint.get(e)
-    if (is === undefined) { is = Number(style(e).opacity) * opacity(e.parentElement); faint.set(e, is) }
-    return is
-  }
 
   // The canvas takes the colour of html, or else of body.
   const canvas = [root, document.body].map(e => paint(style(e).backgroundColor)).find(c => c[3] > 0) ?? ([255, 255, 255, 1] as const)
@@ -128,5 +121,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, opacity, ground, under, viewIn, kids, meant, placeOf }
+  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, ground, under, viewIn, kids, meant, placeOf }
 }

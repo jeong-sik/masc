@@ -1,6 +1,6 @@
 // How the letters of an element are set: turned and stretched, in which font
 // and in which colour. Runs inside the page.
-import type { Inside } from './inside.ts'
+import type { Inside, Paint } from './inside.ts'
 
 /** How a line was set, so that it can be set again on a canvas: `place` takes a letter from the start of its baseline to the page. */
 export interface Setting { readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string; readonly place: readonly [number, number, number, number, number, number] }
@@ -8,8 +8,11 @@ export interface Setting { readonly words: string; readonly font: string; readon
 /** Where the letters of a line lie, and how to set them again. Nothing for the second where a canvas cannot. */
 export interface Laid { readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly setting: Setting | undefined }
 
-export function setting({ root, tenth, paint, style }: Inside) {
-  const NARROWER = 0.5, TURNED = 0.1
+/** What letters are drawn in, after everything half clear around them, and how much of it shows, from 0 to 1. */
+export interface Tint { readonly colour: string; readonly strength: number }
+
+export function setting({ root, tenth, paint, over, hex, style, under }: Inside) {
+  const NARROWER = 0.5, TURNED = 0.1, THINNEST = 0.5
   const cell = document.createElement('canvas').getContext('2d')!
 
   // -- How letters are turned and stretched on the way to the screen, by everything around them. --
@@ -61,17 +64,33 @@ export function setting({ root, tenth, paint, style }: Inside) {
       setting: { words, font, spacing, gap, place: [lead[0], lead[1], c, d, x, y] },
     }
   }
-  const inkOf = (e: Element, s: CSSStyleDeclaration) => {
-    if (!(e instanceof SVGElement)) return paint(s.webkitTextFillColor || s.color)
-    const [colour, share] = s.fill === 'none' ? [s.stroke, s.strokeOpacity] : [s.fill, s.fillOpacity]
+
+  // Something half clear mixes what it holds with what is behind it, its own ground too. Where that is no plain colour,
+  // only the picture knows it, and what is left of the letters stays a share.
+  const through = (e: Element, [r, g, b, own]: Paint): Tint => {
+    let is: Paint = [r, g, b, 1], strength = own
+    for (let p: Element | null = e; p; p = p.parentElement) {
+      const { opacity, position } = style(p), share = Number(opacity)
+      if (share === 1) continue
+      const on = position === 'absolute' || position === 'fixed' ? null : under(p.parentElement)
+      if (on) is = over([is[0], is[1], is[2], share], on)
+      else strength *= share
+    }
+    return { colour: hex(is), strength: Math.round(strength * 1000) / 1000 }
+  }
+  /** What the letters of an element are drawn in. The fill comes first; an outline can be all that shows of them. */
+  const inkOf = (e: Element): { readonly fill: Paint; readonly outline: Paint | null } => {
+    const s = style(e), none: Paint = [0, 0, 0, 0]
+    if (!(e instanceof SVGElement)) return { fill: paint(s.webkitTextFillColor || s.color), outline: parseFloat(s.webkitTextStrokeWidth) >= THINNEST ? paint(s.webkitTextStrokeColor) : null }
     // A gradient has no one colour to read.
-    const [r, g, b, a] = colour.startsWith('url(') || colour === 'none' ? [0, 0, 0, 0] as const : paint(colour)
-    return [r, g, b, a * Number(share)] as const
+    const plain = (css: string, share: string): Paint => { if (css === 'none' || css.startsWith('url(')) return none; const [r, g, b, a] = paint(css); return [r, g, b, a * Number(share)] }
+    const outline = plain(s.stroke, s.strokeOpacity)
+    return { fill: plain(s.fill, s.fillOpacity), outline: parseFloat(s.strokeWidth) >= THINNEST && outline[3] > 0 ? outline : null }
   }
   const isFilled = (e: Element): boolean => {
     if (e instanceof SVGElement) return style(e).fill.startsWith('url(')
     return style(e).webkitBackgroundClip.includes('text') || (!!e.parentElement && isFilled(e.parentElement))
   }
 
-  return { turnOf, zoomOf, layOf, inkOf, isFilled }
+  return { turnOf, zoomOf, layOf, inkOf, through, isFilled }
 }

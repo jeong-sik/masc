@@ -2,7 +2,7 @@
 // wrong with it has to know what that was not said of.
 import type { Lettered } from './ink.ts'
 import type { Inside } from './inside.ts'
-import { FAINTEST } from './reading.ts'
+import { isInked } from './reading.ts'
 
 const SAYS = [
   ['over', 'whether anything lies over words that run downwards, along a path, or unlike a canvas sets them'],
@@ -28,11 +28,12 @@ export function readUnread({ style, shown, hidden, placeOf }: Inside): Unread[] 
 }
 
 /** The lines that a reading had to leave out. */
-export const unreadLines = (lines: readonly Lettered[]): Unread[] => lines.filter(l => !l.drawn).flatMap(({ at, within, lost, shown, filled, strength, covered }): Unread[] => {
-  if (!within) return lost ? [] : [{ why: 'scrolled', at }]
-  if (!shown) return []
-  if (strength <= FAINTEST) return filled ? [{ why: 'filled', at }] : []
-  return covered === null ? [{ why: 'over', at }] : []
+export const unreadLines = (lines: readonly Lettered[]): Unread[] => lines.filter(l => !l.drawn).flatMap((l): Unread[] => {
+  const { at } = l
+  if (!l.within) return l.lost ? [] : [{ why: 'scrolled', at }]
+  if (!l.shown) return []
+  if (!isInked(l)) return l.filled ? [{ why: 'filled', at }] : []
+  return l.covered === null ? [{ why: 'over', at }] : []
 })
 
 const MOST = 3

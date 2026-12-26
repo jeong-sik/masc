@@ -8,6 +8,7 @@ import type { Line, Meeting, Point } from './page.ts'
 import type { Patch } from './palette.ts'
 import type { Pixels } from './png.ts'
 import { ratio } from './reading.ts'
+import type { Tint } from './setting.ts'
 
 /** One frame, drawn three times. */
 export interface Thrice {
@@ -70,6 +71,7 @@ const colourAt = ({ width, channels, data }: Pixels, [column, row]: Spot): Rgb =
   const i = (row * width + column) * channels
   return [data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255]
 }
+const mixed = (a: Rgb, b: Rgb, share: number): Rgb => [a[0] * share + b[0] * (1 - share), a[1] * share + b[1] * (1 - share), a[2] * share + b[2] * (1 - share)]
 const apart = (a: Rgb, b: Rgb) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
 const isLetter = ({ painted, bare }: Thrice, s: Spot) => apart(colourAt(painted, s), colourAt(bare, s)) > CHANGED
 
@@ -83,11 +85,12 @@ export function letters(line: Line, drawn: Thrice): Lettered {
   const box = pixelsIn(line.ink, drawn)
   if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, veiled: false }
   const { seen, covered } = coverOf(line, drawn), whole = spotsOf(line.points, drawn).length === line.points.length
-  const part = covered === null || !whole || EMOJI.test(line.text) ? 1 : comesOut(line, seen, covered, drawn), veiled = part < VEILED
+  // An outline changes the picture too, beside the letters that were counted.
+  const part = covered === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? 1 : comesOut(line, seen, covered, drawn), veiled = part < VEILED
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
   const inked = () => { const spots = box.filter(s => isLetter(drawn, s)); return spots.length >= FEWEST ? spots : box }
-  const along = line.ink.w >= line.ink.h ? 0 : 1, strength = line.strength * (veiled ? part : 1)
-  const read = hardest({ ...line, strength }, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, line.size * STRETCH * drawn.scale)
+  const along = line.ink.w >= line.ink.h ? 0 : 1, tints = veiled ? line.tints.map(({ colour, strength }) => ({ colour, strength: strength * part })) : line.tints
+  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, line.size * STRETCH * drawn.scale) ?? { under: line.colour, shows: line.colour }
   return { ...line, ...read, shown: true, covered, veiled }
 }
 
@@ -107,27 +110,28 @@ function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; r
 /** How much of the colour that a line is written in comes out. No style tells what a veil over it takes away. The
  *  picture does: by how much its letters change it, against how much they would in the colour that is written. */
 function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thrice): number {
-  const { shot, bare, scale } = drawn, ink = toRgb(fromHex(line.colour)!)
-  const written = (line.strength * seen.reduce((sum, s) => sum + apart(ink, colourAt(bare, s)), 0)) / seen.length
+  const { shot, bare, scale } = drawn, [{ colour, strength }] = line.tints, ink = toRgb(fromHex(colour)!)
+  const written = (strength * seen.reduce((sum, s) => sum + apart(ink, colourAt(bare, s)), 0)) / seen.length
   const came = pixelsIn(line.ink, drawn, BLUR).reduce((sum, s) => sum + apart(colourAt(shot, s), colourAt(bare, s)), 0)
   return came / (line.area * scale ** 2 * (1 - covered) * written)
 }
 
-/** What is behind the letters in the stretch of a line that is hardest to read. */
-function hardest({ colour, strength }: Line, spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): { readonly under: string; readonly shows: string } {
-  const ink = toRgb(fromHex(colour)!), known = new Map<string, { under: string; shows: string; reads: number }>()
+/** What is behind the letters in the stretch of a line that is hardest to read, and what they come out in there. Letters
+ *  in the colour of their ground are read by their outline. */
+function hardest(tints: readonly Tint[], spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): { readonly under: string; readonly shows: string } | undefined {
+  const inks = tints.map(({ colour, strength }) => ({ ink: toRgb(fromHex(colour)!), strength })), known = new Map<string, { under: string; shows: string; reads: number }>()
   const behind = (spot: Spot) => {
     const ground = colourAt(bare, spot), under = toHex(fromRgb(ground))
     let is = known.get(under)
     if (!is) {
-      const shows = toHex(fromRgb([0, 1, 2].map(i => ink[i]! * strength + ground[i]! * (1 - strength)) as unknown as Rgb))
-      is = { under, shows, reads: ratio(shows, under) }
+      const each = inks.map(({ ink, strength }) => { const shows = toHex(fromRgb(mixed(ink, ground, strength))); return { under, shows, reads: ratio(shows, under) } })
+      is = each.reduce((a, b) => (b.reads > a.reads ? b : a))
       known.set(under, is)
     }
     return is
   }
   const all = spots.map(s => ({ at: s[along], ...behind(s) })).sort((a, b) => a.at - b.at), first = all[0], last = all.at(-1)
-  if (!first || !last) return { under: colour, shows: colour }
+  if (!first || !last) return undefined
   const weak = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[Math.floor(some.length * LOST)]!
   const least = Math.max(FEWEST, (all.length * wide * SPARSE) / (last.at - first.at + 1))
   let worst = weak(all)

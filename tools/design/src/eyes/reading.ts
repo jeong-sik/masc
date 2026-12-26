@@ -25,8 +25,9 @@ export const ratio = (one: string, other: string): number => {
 const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
 const isLarge = ({ size, weight }: Pick<Line, 'size' | 'weight'>): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
 const TOUCHES_BOX = 2.5
-/** Letters that show less than this have no ink of their own to read. */
-export const FAINTEST = 0.05
+const FAINTEST = 0.05
+/** Whether its letters have an ink of their own to read. */
+export const isInked = ({ tints }: Pick<Line, 'tints'>): boolean => tints.some(t => t.strength > FAINTEST)
 const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
 const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
@@ -72,7 +73,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     if (well) note(check, [0, 1], '', undefined)
   }
   each('clipped', lines, l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
-  const seen = lines.filter(l => l.shown && !l.drawn && l.strength > FAINTEST)
+  const seen = lines.filter(l => l.shown && !l.drawn && isInked(l))
   each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 

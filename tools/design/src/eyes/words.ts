@@ -1,6 +1,6 @@
 // The words of a page, line by line as they were set. Runs inside the page.
 import type { Inside, Rect } from './inside.ts'
-import { setting, type Setting } from './setting.ts'
+import { setting, type Setting, type Tint } from './setting.ts'
 
 export interface Line {
   /** Page coordinates in CSS pixels. */
@@ -27,9 +27,10 @@ export interface Line {
   readonly blanks: readonly Point[]
   /** How much its letters cover, in square px, where they can be seen. */
   readonly area: number
-  /** The colour of its letters as it is written, and how much of it shows, from 0 to 1. */
+  /** The colour of its letters as it is written. */
   readonly colour: string
-  readonly strength: number
+  /** What they are drawn in: their fill, and their outline where they have one. */
+  readonly tints: readonly [Tint, ...Tint[]]
   /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
   readonly filled: boolean
   /** Part of a picture of something, such as a drawn card or screen. */
@@ -75,7 +76,7 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, opacity, under, viewIn, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, under, viewIn, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
 
@@ -133,10 +134,10 @@ export function readWords(tools: Inside): Words {
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const ink = inkOf(e, s), { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = ink[3] < 1 && isFilled(e)
+    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e)
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
       const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
@@ -152,7 +153,7 @@ export function readWords(tools: Inside): Words {
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, at,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
-        upper: s.textTransform === 'uppercase', colour: hex(ink), strength: Math.round(ink[3] * opacity(e) * 1000) / 1000, ink: letters,
+        upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         filled, drawn,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),

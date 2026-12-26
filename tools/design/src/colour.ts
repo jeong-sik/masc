@@ -42,12 +42,6 @@ export function fromRgb(rgb: Rgb, a = 1): Colour {
 const GAMUT_SLACK = 1e-4
 const inGamut = (rgb: readonly number[]) => rgb.every(v => v >= -GAMUT_SLACK && v <= 1 + GAMUT_SLACK)
 
-/** Whether an sRGB screen shows this colour as it is written. */
-export function fitsScreen({ l, c, h }: Colour): boolean {
-  const angle = (h * Math.PI) / 180
-  return inGamut(toLinearRgb(l, c * Math.cos(angle), c * Math.sin(angle)))
-}
-
 /** The colour as sRGB. Chroma gives way until the colour fits; lightness and hue stay. */
 export function toRgb(colour: Colour): Rgb {
   const angle = (colour.h * Math.PI) / 180

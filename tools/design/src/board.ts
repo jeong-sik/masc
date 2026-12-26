@@ -57,7 +57,11 @@ export async function side(browser: Browser, cells: readonly Cell[]): Promise<Si
   const high = Math.min(room, Math.max(...cells.map(c => c.height)))
   const figures = cells.map(({ picture, width, height, label }) => {
     const shown = Math.min(high, height), cut = shown < height ? ` (its first ${shown} of ${height}px)` : ''
-    return `<figure style="margin:0;width:${width}px"><figcaption style="height:${labels}px;font:600 ${Math.round(20 / scale)}px/${labels}px system-ui;color:#111;white-space:nowrap;overflow:hidden">${escaped(label + cut)}</figcaption><div style="width:${width}px;height:${shown}px;background:url(${url(picture)}) 0 0/${width}px ${height}px no-repeat"></div></figure>`
+    return `<figure style="width:${width}px"><figcaption>${escaped(label + cut)}</figcaption>` +
+      `<div style="width:${width}px;height:${shown}px;background:url(${url(picture)}) 0 0/${width}px ${height}px no-repeat"></div></figure>`
   })
-  return shoot(browser, `<!doctype html><body style="margin:0;padding:${GAP}px;box-sizing:border-box;display:flex;gap:${GAP}px;background:#c8c8c8">${figures.join('')}</body>`, wide, high + labels + GAP * 2, scale)
+  const style = `body { margin: 0; padding: ${GAP}px; box-sizing: border-box; display: flex; gap: ${GAP}px; background: #c8c8c8; }
+    figure { margin: 0; }
+    figcaption { height: ${labels}px; font: 600 ${Math.round(20 / scale)}px/${labels}px system-ui; color: #111; white-space: nowrap; overflow: hidden; }`
+  return shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, wide, high + labels + GAP * 2, scale)
 }

@@ -71,11 +71,13 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       if (at !== undefined && !MARKED.test(at)) return refuse('no_place', `"${at}" is not the mark of an element; write one such as e12`)
       const seen = await hand.look(await jobOf(draft, [], bytes), frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)
       if (!seen) return refuse('no_place', `there is no ${at} in the drawing at ${frame}`)
-      const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen), size = `${Math.round(seen.width / scale)}x${Math.round(seen.height / scale)}px`
-      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${columns > 1 ? `, cut into ${columns} columns` : ''}, shown at ${Math.round(shrunk * scale * 100)}% of its size`] }
+      const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen)
+      const size = `${Math.round(seen.width / scale)}x${Math.round(seen.height / scale)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
+      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * scale * 100)}% of its size`] }
     }),
     beside: ({ cells }) => inTurn(async () => {
-      const { picture, width, height } = await side(eyes, await Promise.all(cells.map(async c => ({ label: c.label, width: c.width, height: c.height, picture: await bytes.find(c.picture, `the picture "${c.label}"`) }))))
+      const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))
+      const { picture, width, height } = await side(eyes, pictures)
       return { picture: await bytes.put(picture), width, height }
     }),
     carry: async () => refuse('bad_question', 'this program does not make releases yet'),

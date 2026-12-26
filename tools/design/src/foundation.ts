@@ -41,11 +41,11 @@ export interface Definition {
   readonly text: string
 }
 
-export const COMPARISONS = ['<=', '>=', '='] as const
-export type Comparison = (typeof COMPARISONS)[number]
+const COMPARISONS = ['<=', '>=', '='] as const
+type Comparison = (typeof COMPARISONS)[number]
 
 /** What a promise counts or measures, in the drawing or among the values. */
-export const MEASURES = {
+const MEASURES = {
   contrast: 2, area: 1, sizes: 0, weights: 0, faces: 0, hues: 0, radius: 0, shadows: 0,
   smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, motion: 0, screens: 0,
 } as const satisfies Record<string, number>
@@ -172,7 +172,7 @@ export function readRow(text: string, line: number, facet: Facet | undefined): R
 }
 
 /** The rows of a text, each with the line that it stands on. Headings and comments are not rows. */
-export function* rowsIn(source: string, headed?: (text: string, line: number) => boolean): Generator<Row> {
+function* rowsIn(source: string, headed?: (text: string, line: number) => boolean): Generator<Row> {
   let facet: Facet | undefined
   for (const [index, raw] of source.split(/\r?\n/).entries()) {
     const text = raw.trim().replace(/\s+/g, ' ')

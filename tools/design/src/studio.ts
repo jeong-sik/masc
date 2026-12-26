@@ -14,7 +14,6 @@ import { lettersOf } from './letters.ts'
 import { unnamed } from './names.ts'
 import { hold } from './promises.ts'
 import type { Bound } from './protocol.ts'
-import { type Shape, shapeOf } from './shape.ts'
 import { type Stray, strays } from './stray.ts'
 import type { Values } from './values.ts'
 
@@ -51,7 +50,6 @@ export interface Made {
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
   readonly refused: readonly string[]
-  readonly shape: Shape
 }
 
 const FONT_SERVICE = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//
@@ -121,7 +119,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale < 1 ? await drawing.picture(undefined, scale) : picture }
       },
       async (drawing, parts, shown, { cuts, unfetched, lacking }): Promise<Made> => {
-        const values: Values = job.foundation?.values ?? new Map(), last = shown.at(-1)!.seen, carried = new Set(cuts.map(c => c.family.toLowerCase()))
+        const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase()))
         return {
           fonts: (await drawing.fonts()).map(({ asked, drew }) => ({ asked, drew: drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && drew.some(d => same(asked, d)) })),
           stray: strays(await drawing.styles(), values),
@@ -131,7 +129,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
           unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
           refused: drawing.refused.filter(a => !FONT_SERVICE.test(a)),
-          shape: shapeOf(last.facts, last.counts, last.palette, last.frame.height),
         }
       }),
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },

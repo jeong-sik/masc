@@ -1,6 +1,7 @@
 // Values a sheet writes out although its foundation has a name for them, or
 // has none yet. The nearest name is told, so that the author can use it.
 import { distance, fromHex, toRgb, type Colour } from './colour.ts'
+import type { Span } from './expression.ts'
 import type { Written } from './eyes/styles.ts'
 import type { Values } from './values.ts'
 
@@ -35,6 +36,7 @@ export function strays(written: readonly Written[], values: Values): Stray[] {
     }
     const [unit, size] = w.sort === 'size' ? ['px', inPixels(w.value)] as const : w.sort === 'time' ? ['ms', inMs(w.value)] as const : ['', undefined] as const
     if (size === undefined) return { ...w, nearest: undefined }
-    return { ...w, nearest: near(named.flatMap(n => (n.light.kind === 'number' && n.light.unit === unit ? [{ name: n.name, off: Math.min(Math.abs(n.light.narrow - size), Math.abs(n.light.wide - size)) }] : []))) }
+    const off = ({ narrow, wide }: Span) => Math.min(Math.abs(narrow - size), Math.abs(wide - size))
+    return { ...w, nearest: near(named.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: off(light) }] : []))) }
   })
 }

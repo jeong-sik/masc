@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contrast, fitsScreen, fromHex, toHex } from '../src/colour.ts'
+import { contrast, fromHex, toHex } from '../src/colour.ts'
 import { toCss } from '../src/css.ts'
 import { needs, type Order, readFoundation } from '../src/foundation.ts'
 import { settle } from '../src/values.ts'
@@ -84,7 +84,6 @@ test('every wrong line is told with its number', () => {
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {
   for (const hex of ['#1d3d70', '#f4f0e8', '#000000', '#ffffff', '#b5532c']) assert.equal(toHex(fromHex(hex)!), hex)
   const loud = { l: 0.7, c: 0.4, h: 150, a: 1 }
-  assert.equal(fitsScreen(loud), false)
   const shown = fromHex(toHex(loud))!
   assert.ok(Math.abs(shown.l - loud.l) < 0.01 && Math.abs(shown.h - loud.h) < 1.5 && shown.c < loud.c)
   assert.equal(Math.round(contrast(fromHex('#000')!, fromHex('#fff')!)), 21)

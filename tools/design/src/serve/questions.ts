@@ -2,7 +2,10 @@
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
 import { FACETS, type Sort } from '../foundation.ts'
-import type { Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit } from '../protocol.ts'
+import type {
+  Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit,
+} from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
 
@@ -47,7 +50,10 @@ const lang = written(/^[a-z]{2,3}(-[a-z\d]{2,8})*$/i, 'is not a language; write 
 const line = record<Line>({ key: text, sort, needs: list(text), text, wrong: maybe(text) })
 const foundation = record<Foundation>({ name: text, about: maybe(text), lines: list(line) })
 const piece = record<Piece>({ name: written(/^[a-z][a-z\d]*(-[a-z\d]+)+$/, 'is not the name of a part; write small letters with a hyphen in between, such as bread-day'), text: sha })
-const picture = record<Picture>({ name: written(/^[\w-][\w./-]*$/, 'is not the name of a picture; write letters from a to z, digits, dots and hyphens, such as loaf.webp'), type: such(t => /^image\/[\w.+-]+$/.test(t), 'the type of a picture, such as image/webp'), bytes: sha })
+const picture = record<Picture>({
+  name: written(/^[\w-][\w./-]*$/, 'is not the name of a picture; write letters from a to z, digits, dots and hyphens, such as loaf.webp'),
+  type: such(t => /^image\/[\w.+-]+$/.test(t), 'the type of a picture, such as image/webp'), bytes: sha,
+})
 const draft = record<Draft>({ lang, foundation: maybe(foundation), order: list(text), sheet: sha, parts: distinct(list(piece)), pictures: distinct(list(picture)) })
 
 const where = one('before', 'after', 'first', 'last')
@@ -59,7 +65,10 @@ const edit: Read<SheetEdit> = (value, at) => {
   const has = (name: string) => typeof value === 'object' && value !== null && name in value
   return has('put') ? put(value, at) : has('move') ? move(value, at) : has('remove') ? remove(value, at) : swap(value, at)
 }
-const pair: Read<readonly [string, string]> = (value, at) => { const [before, after, ...more] = list(text)(value, at); return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after') }
+const pair: Read<readonly [string, string]> = (value, at) => {
+  const [before, after, ...more] = list(text)(value, at)
+  return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
+}
 
 const VERSION = /^\d+\.\d+\.\d+$/, NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/
 const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A }>> } = {
@@ -88,7 +97,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
 const isAsk = (word: unknown): word is Ask => typeof word === 'string' && Object.hasOwn(questions, word)
 
 /** What a line is answered under when it has no id that can be read. */
-export const NOBODY = 0
+const NOBODY = 0
 
 /** One line of the input. A line without a number of its own is answered under 0. */
 export function readLine(line: string): { readonly id: number; readonly question: () => Question } {

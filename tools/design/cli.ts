@@ -21,7 +21,7 @@ import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
-import type { Asset } from './src/compose.ts'
+import type { Asset, Part } from './src/compose.ts'
 import type { SheetEdit } from './src/protocol.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
@@ -53,12 +53,24 @@ function valued(foundation: Foundation): Values {
   return settled.ok ? settled.value : stop(settled.problems.map(p => `line ${p.line}: ${p.why}`).join('\n'))
 }
 
+async function partsIn(folder: string): Promise<Part[]> {
+  const files = (await readdir(folder)).filter(f => f.endsWith('.html'))
+  return Promise.all(files.map(async f => ({ name: basename(f, '.html'), html: await readFile(join(folder, f), 'utf8') })))
+}
+
+async function picturesIn(folder: string): Promise<Map<string, Asset>> {
+  const found = new Map<string, Asset>()
+  for (const f of await readdir(folder)) {
+    const type = TYPES[extname(f).toLowerCase()]
+    if (type) found.set(f, { name: f, type, data: await readFile(join(folder, f)) })
+  }
+  return found
+}
+
 async function draw(sheet: string): Promise<void> {
   const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
-  const parts = values.parts ? await Promise.all((await readdir(values.parts)).filter(f => f.endsWith('.html')).map(async f => ({ name: basename(f, '.html'), html: await readFile(join(values.parts!, f), 'utf8') }))) : []
-  const assets = new Map<string, Asset>()
-  if (values.assets) for (const f of await readdir(values.assets)) { const type = TYPES[extname(f).toLowerCase()]; if (type) assets.set(f, { name: f, type, data: await readFile(join(values.assets, f)) }) }
+  const parts = values.parts ? await partsIn(values.parts) : [], assets = values.assets ? await picturesIn(values.assets) : new Map<string, Asset>()
   const base = values.foundation ? await foundationAt(values.foundation) : undefined
   const foundation = base && { read: base, values: valued(base) }
   const started = performance.now(), html = await readFile(sheet, 'utf8'), fonts = openFonts(values.fonts)

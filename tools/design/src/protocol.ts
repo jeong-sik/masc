@@ -99,7 +99,7 @@ export interface DrawDraft {
   readonly draft: Draft
   /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
   readonly frames: readonly string[]
-  /** What the page says and this does not is told. */
+  /** What was asked for. It is there for telling what the page says and nobody asked for, which this program does not do yet. */
   readonly brief: string
 }
 
@@ -240,7 +240,13 @@ export interface Answers {
   readonly frames: { readonly frames: readonly string[] }
   /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
   readonly element: { readonly text: string; readonly in?: string }
-  readonly edit: { readonly sheet: string; readonly parts: readonly { readonly name: string; readonly text: string }[]; readonly marks: readonly (readonly [string, string])[]; readonly edited: readonly string[] }
+  /** `marks` are those of every element that is in both texts, as [before, after]; `edited` are the keys that `differ` will call what was written. */
+  readonly edit: {
+    readonly sheet: string
+    readonly parts: readonly { readonly name: string; readonly text: string }[]
+    readonly marks: readonly (readonly [string, string])[]
+    readonly edited: readonly string[]
+  }
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }

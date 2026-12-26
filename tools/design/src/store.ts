@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 const NAME = /^[0-9a-f]{64}$/
 export const isSha = (name: string): boolean => NAME.test(name)
-export const shaOf = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex')
+const shaOf = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex')
 
 export interface Store {
   put(data: Buffer | string): Promise<string>

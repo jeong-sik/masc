@@ -55,7 +55,8 @@ const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
 export function openFonts(folder: string): FontFolder {
   // Read anew each time: another program can have filled the folder since.
-  const read = (): Promise<Index> => readFile(join(folder, 'fonts.json'), 'utf8').then(t => JSON.parse(t) as Index, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
+  const read = (): Promise<Index> => readFile(join(folder, 'fonts.json'), 'utf8')
+    .then(t => JSON.parse(t) as Index, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
   const write = async (name: string, data: Buffer | string) => {
     const stage = join(folder, `.${name}.${process.pid}`)
     await writeFile(stage, data)

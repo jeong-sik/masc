@@ -37,9 +37,9 @@ const heaviest = <K>(pairs: Iterable<readonly [K, number]>): [K, number][] => {
 const RUNNING_ROWS = 3, RUNNING_CHARS = 60
 const COLOURED = 0.04, NOTICED = 0.002, ONE_HUE = 25
 const SAME_EDGE = 1.5, MOST_LINES = 0.9
-export const FRAME_W = 120, FRAME_H = 48
+const FRAME_W = 120, FRAME_H = 48
 
-export const isFrame = (b: Facts['boxes'][number]): boolean =>
+const isFrame = (b: Facts['boxes'][number]): boolean =>
   b.w > FRAME_W && b.h > FRAME_H && (b.shadow || b.border.filter(Boolean).length >= 3 || (b.fill !== null && b.radius > 0))
 
 export function countsOf(facts: Facts, palette: readonly Patch[], screens: number): Counts {

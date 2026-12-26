@@ -13,10 +13,10 @@ export function at({ narrow, wide }: Span, screen: Span, width: number): number 
   return narrow + (wide - narrow) * along
 }
 
-export interface Names { size(px: number): string | undefined; colour(hex: string): string | undefined; face(family: string): string | undefined }
+interface Names { size(px: number): string | undefined; colour(hex: string): string | undefined; face(family: string): string | undefined }
 
 /** The names of the foundation, by the values they have in this frame. */
-export function namesAt(values: Values, width: number, dark: boolean): Names {
+function namesAt(values: Values, width: number, dark: boolean): Names {
   const screen = screenOf(values)
   const sizes: [string, number][] = [], colours: [string, string][] = [], faces: [string, string][] = []
   for (const [name, settled] of values) {

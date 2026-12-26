@@ -10,13 +10,14 @@ export interface Eyes extends Browser {
 }
 
 const INSTALL = 'install one with "npx playwright install chromium-headless-shell", or name one'
+const reason = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem))
 
 /** `changed` is told when another version has taken the place of the one that ran first. */
 export function openEyes(named: string | undefined, ending: AbortSignal, changed: () => void): Eyes {
   let running: Promise<Browser> | undefined, first: string | undefined
   const begin = async (): Promise<Browser> => {
     const program = await findBrowser(named) ?? refuse('no_browser', named ? `there is no program ${named} to draw with` : `there is no Chromium to draw with; ${INSTALL}`)
-    const browser = await startBrowser(program, ending).catch((problem: unknown) => refuse('no_browser', `${program} does not start: ${problem instanceof Error ? problem.message : String(problem)}; ${INSTALL}`))
+    const browser = await startBrowser(program, ending).catch(problem => refuse('no_browser', `${program} does not start: ${reason(problem)}; ${INSTALL}`))
     first ??= browser.product
     if (browser.product === first) return browser
     await browser.close()

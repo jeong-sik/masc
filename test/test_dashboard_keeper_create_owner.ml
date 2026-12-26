@@ -578,6 +578,190 @@ let test_an_order_nobody_can_read_is_said () =
       ])
 ;;
 
+(* The answer to one change of a file that exists. It writes nothing. *)
+let preview ~config ~caller ~target change =
+  Patch.config_patch_json
+    ~config
+    ~actor:"dashboard-test"
+    ~caller
+    ~body_str:
+      (Yojson.Safe.to_string
+         (`Assoc
+             [ "target", `String target; "dry_run", `Bool true; "changes", `List [ change ] ]))
+    ()
+;;
+
+let changed_lines label = function
+  | Ok answer ->
+    Yojson.Safe.Util.(answer |> member "data" |> member "unified_diff" |> to_string)
+    |> String.split_on_char '\n'
+  | Error (_, refusal) -> Alcotest.failf "%s: %s" label (Yojson.Safe.to_string refusal)
+;;
+
+let with_a_keeper f =
+  with_fixture (fun ~config fx ->
+    let caller = Some (admin_caller fx) in
+    let name = "alice" in
+    Alcotest.(check int) "a Keeper is created" 200
+      (status_of (create ~config ~caller ~dry_run:false name));
+    f ~config ~name (preview ~config ~caller))
+;;
+
+(* TOML spells one name in several ways, and the change of an order is known by
+   the name of its table. A quoted one went to the Keeper's file, which holds no
+   order. *)
+let test_an_order_changes_however_its_table_is_spelled () =
+  with_a_keeper (fun ~config ~name preview ->
+    write_runtime_toml ~config one_order;
+    let put_on_main table =
+      changed_lines table (preview ~target:("keeper:" ^ name) (set table "runtime" "main"))
+    in
+    let plain = put_on_main "keeper" in
+    Alcotest.(check bool) "the Keeper is put on the order" true
+      (List.mem ("+" ^ name ^ " = \"main\"") plain);
+    List.iter
+      (fun table -> Alcotest.(check (list string)) table plain (put_on_main table))
+      [ {|"keeper"|}; "'keeper'"; {|"k\u0065eper"|}; {|runtime."assignments"|} ])
+;;
+
+(* A name with an escape in it got a setting past the check of its connector,
+   which then did not start. *)
+let test_a_connector_setting_is_checked_however_its_table_is_spelled () =
+  with_fixture (fun ~config fx ->
+    write_runtime_toml ~config one_order;
+    let reply_mode table mode =
+      status_of
+        (preview
+           ~config
+           ~caller:(Some (admin_caller fx))
+           ~target:"runtime"
+           (set table "reply_mode" mode))
+    in
+    List.iter
+      (fun table ->
+         Alcotest.(check int) (table ^ " takes a mode there is") 200 (reply_mode table "self-chat");
+         Alcotest.(check int) (table ^ " takes no other") 422 (reply_mode table "everyone"))
+      [ "imessage"; {|"imessage"|}; {|"imessag\u0065"|} ])
+;;
+
+(* A Keeper's name may hold a dot, so its key in a table stands in quotes. The
+   settings screens send the key of a row back as they got it. *)
+let test_a_setting_whose_name_needs_quotes_is_saved () =
+  with_fixture (fun ~config fx ->
+    write_runtime_toml
+      ~config
+      (one_order ^ "\n[voice.tts.agent_voices]\n\"night.desk\" = \"Yuna\"\n");
+    let row =
+      keeper_field
+        ~config
+        Config_schema_projection.Target_runtime
+        {|voice.tts.agent_voices."night.desk"|}
+    in
+    Alcotest.(check bool) "the row can be changed" true row.writable;
+    let lines =
+      preview
+        ~config
+        ~caller:(Some (admin_caller fx))
+        ~target:"runtime"
+        (set row.table row.key "Sora")
+      |> changed_lines "the voice"
+    in
+    Alcotest.(check bool) "the new voice is on its line" true
+      (List.mem {|+"night.desk" = "Sora"|} lines))
+;;
+
+(* A name that is no text was read as one that is not there, so the change went
+   on with the other names. *)
+let test_a_name_that_is_no_text_is_refused () =
+  with_a_keeper (fun ~config:_ ~name preview ->
+    List.iter
+      (fun (wrong, others) ->
+         let change =
+           `Assoc
+             ((wrong, `Int 5)
+              :: ("value", `String "Check the release.")
+              :: List.map (fun (field, text) -> field, `String text) others)
+         in
+         match preview ~target:("keeper:" ^ name) change with
+         | Ok _ -> Alcotest.failf "a change with the %s 5 is taken" wrong
+         | Error (_, refusal) ->
+           Alcotest.(check string) "the refusal names it" ("changes[0]." ^ wrong)
+             Yojson.Safe.Util.(refusal |> member "error" |> member "field" |> to_string))
+      [ "op", [ "table", "keeper"; "key", "instructions" ]
+      ; "table", [ "key", "keeper.instructions" ]
+      ; "key", [ "full_key", "keeper.instructions" ]
+      ; "full_key", [ "table", "keeper"; "key", "instructions" ]
+      ])
+;;
+
+(* [null] takes a setting out for a change that says so or names no op. Any
+   other op names something else to do, and it took the setting out as well. *)
+let test_null_removes_only_when_the_op_says_so () =
+  with_a_keeper (fun ~config ~name preview ->
+    write_runtime_toml
+      ~config
+      (one_order ^ Printf.sprintf "\n[runtime.assignments]\n%s = \"main\"\n" name);
+    let taken_off op =
+      preview
+        ~target:("keeper:" ^ name)
+        (`Assoc (op @ [ "table", `String "keeper"; "key", `String "runtime"; "value", `Null ]))
+    in
+    let named op = [ "op", `String op ] in
+    List.iter
+      (fun (label, op) ->
+         Alcotest.(check bool) (label ^ " takes the Keeper off its order") true
+           (List.mem ("-" ^ name ^ " = \"main\"") (changed_lines label (taken_off op))))
+      [ "no op", []; "remove", named "remove" ];
+    List.iter
+      (fun op ->
+         Alcotest.(check int) (op ^ " does not") 422 (status_of (taken_off (named op))))
+      [ "set_string"; "rename" ])
+;;
+
+(* No settings file holds a setting above its tables. A switch written there
+   under the name of a table was saved, and that table could not be written any
+   more. One a person wrote by hand is shown, and no screen offers to change
+   what the server refuses. *)
+let test_a_setting_outside_every_table_is_refused () =
+  with_fixture (fun ~config fx ->
+    write_runtime_toml ~config ("debug = true\n" ^ one_order);
+    let row = keeper_field ~config Config_schema_projection.Target_runtime "debug" in
+    Alcotest.(check bool) "the row is not one to change" false row.writable;
+    let switch =
+      `Assoc
+        [ "op", `String "set_bool"
+        ; "table", `String row.table
+        ; "key", `String row.key
+        ; "value", `Bool false
+        ]
+    in
+    match preview ~config ~caller:(Some (admin_caller fx)) ~target:"runtime" switch with
+    | Ok _ -> Alcotest.fail "a setting above every table is taken"
+    | Error (_, refusal) ->
+      Alcotest.(check string) "the refusal asks for the table" "changes[0].table"
+        Yojson.Safe.Util.(refusal |> member "error" |> member "field" |> to_string))
+;;
+
+(* The settings list what an inline table holds too. The editor writes the new
+   value under a header, and a file that holds one table twice is no TOML. The
+   person got a server error without a reason. *)
+let test_a_change_that_repeats_a_table_is_refused () =
+  with_fixture (fun ~config fx ->
+    write_runtime_toml
+      ~config
+      (one_order ^ "\n[voice]\ntts = { default_voice = \"Yuna\" }\n");
+    let row =
+      keeper_field ~config Config_schema_projection.Target_runtime "voice.tts.default_voice"
+    in
+    Alcotest.(check int) "the person gets the reason" 422
+      (status_of
+         (preview
+            ~config
+            ~caller:(Some (admin_caller fx))
+            ~target:"runtime"
+            (set row.table row.key "Sora"))))
+;;
+
 let path_exists path =
   try
     ignore (Unix.lstat path : Unix.stats);
@@ -709,6 +893,36 @@ let () =
             "an order nobody can read is said"
             `Quick
             test_an_order_nobody_can_read_is_said
+        ] )
+    ; ( "change"
+      , [ Alcotest.test_case
+            "an order changes however its table is spelled"
+            `Quick
+            test_an_order_changes_however_its_table_is_spelled
+        ; Alcotest.test_case
+            "a connector's setting is checked however its table is spelled"
+            `Quick
+            test_a_connector_setting_is_checked_however_its_table_is_spelled
+        ; Alcotest.test_case
+            "a setting whose name needs quotes is saved"
+            `Quick
+            test_a_setting_whose_name_needs_quotes_is_saved
+        ; Alcotest.test_case
+            "a name that is no text is refused"
+            `Quick
+            test_a_name_that_is_no_text_is_refused
+        ; Alcotest.test_case
+            "null removes only when the op says so"
+            `Quick
+            test_null_removes_only_when_the_op_says_so
+        ; Alcotest.test_case
+            "a setting outside every table is refused"
+            `Quick
+            test_a_setting_outside_every_table_is_refused
+        ; Alcotest.test_case
+            "a change that repeats a table is refused"
+            `Quick
+            test_a_change_that_repeats_a_table_is_refused
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

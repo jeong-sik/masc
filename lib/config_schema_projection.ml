@@ -1268,7 +1268,9 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    ~table ~key ~full_key ~kind
                    ~current_value:(toml_value_to_field_value ~secret:sec toml_v)
                    ~default_value:Val_null ~provenance:Prov_project ~reload_scope ~secret:sec
-                   ~writable:(kind_is_writable kind)
+                   (* A change names the table it goes into, so a value above
+                      every table is changed in the file. *)
+                   ~writable:(kind_is_writable kind && not (String.equal table ""))
                    ~description:("Declared runtime.toml key " ^ full_key) ())))
          doc;
        (* 4. Optional descriptors for declared providers *)

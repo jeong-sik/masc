@@ -42,9 +42,6 @@ module Editor = struct
   let edit_table_multiline_array content ~path ~key ~values =
     edited (Toml_line_editor.edit_table_multiline_array content ~path ~key ~values)
 
-  let edit_root_bool content ~key ~value =
-    edited (Toml_line_editor.edit_root_bool content ~key ~value)
-
   let remove_table_array_entry content ~path ~id_key ~id =
     edited (Toml_line_editor.remove_table_array_entry content ~path ~id_key ~id)
 end
@@ -1295,12 +1292,7 @@ let test_bool_edits_preserve_inline_comments () =
       let out = Editor.edit_table_bool source ~path:"machines.msx" ~key ~value:false in
       Alcotest.(check string) "table bool keeps its exact comment suffix"
         ("[machines.msx]\n" ^ expected ^ "\n[machines.dos]\nenabled = true\n") out;
-      check_loads "comment-preserving table bool" out;
-      let root = line ^ "\n[nested]\nenabled = true\n" in
-      let out = Editor.edit_root_bool root ~key ~value:false in
-      Alcotest.(check string) "root bool keeps the same suffix contract"
-        (expected ^ "\n[nested]\nenabled = true\n") out;
-      check_loads "comment-preserving root bool" out)
+      check_loads "comment-preserving table bool" out)
       [" # operator note"; "\t # # chained marker"; "#adjacent"; " # CRLF note\r"; "\r"])
     ["enabled", "enabled"; "enabled#note", "\"enabled#note\"";
      "enabled#note", "'enabled#note'"]
@@ -1511,7 +1503,6 @@ let every_editor_refuses source ~check ~check_nested =
   refused "a float" (Toml_line_editor.edit_table_float source ~path:"t" ~key:"k" ~value:1.5);
   refused "a multi-line array"
     (Toml_line_editor.edit_table_multiline_array source ~path:"t" ~key:"k" ~values:[ "a" ]);
-  refused "a root bool" (Toml_line_editor.edit_root_bool source ~key:"enabled" ~value:true);
   refused "removing an entry"
     (Toml_line_editor.remove_table_array_entry source ~path:"t" ~id_key:"id" ~id:"a");
   (match
@@ -1645,14 +1636,6 @@ let test_a_header_under_the_key_holds_it_as_a_table () =
       (* No [voice.stt] header: a new one would carry the second definition. *)
     ; "[voice.stt.foo]\nbar = 1\n"
     ]
-
-let test_a_root_key_held_as_a_table_is_refused () =
-  List.iter
-    (fun source ->
-       check_loads "the source" source;
-       check_held "a root bool" ~expected:"foo"
-         (Toml_line_editor.edit_root_bool source ~key:"foo" ~value:true))
-    [ "foo.bar = true\n\n[t]\nx = 1\n"; "enabled = true\n\n[foo]\nx = 1\n" ]
 
 let test_an_entry_field_held_as_a_table_is_refused () =
   List.iter
@@ -1801,11 +1784,11 @@ id = "caf\u00e9abcd"
        String.equal id cafe_abcd
      | Some _ | None -> false)
 
-(* The same escape in a value or a root key. The editor finds where the value
-   ends, so the comment after it stays; it finds the root key, so setting it
-   replaces that line instead of adding a second one the loader refuses; and
-   it reads the file whole, as the redefinition check and the nested bool
-   edit do, where the loader reads it. *)
+(* The same escape in a value or a key. The editor finds where the value ends,
+   so the comment after it stays; it finds the key, so setting it replaces that
+   line instead of adding a second one the loader refuses; and it reads the file
+   whole, as the redefinition check and the nested bool edit do, where the
+   loader reads it. *)
 let test_a_unicode_escape_in_a_value_or_a_key_reads_as_the_loader_reads_it () =
   let commented = {|[t]
 k = "caf\u00e9abcd" # note
@@ -1813,11 +1796,12 @@ k = "caf\u00e9abcd" # note
   Alcotest.(check (list string)) "the comment after the value stays"
     [ "[t]"; {|k = "new" # note|} ]
     (lines_of (Editor.edit_table_scalar commented ~path:"t" ~key:"k" ~value:(Some "new")));
-  let root = {|"caf\u00e9abcd" = true
+  let keyed = {|[t]
+"caf\u00e9abcd" = true
 |} in
-  Alcotest.(check (list string)) "the root key is replaced, not repeated"
-    [ "\"" ^ cafe_abcd ^ "\" = false" ]
-    (lines_of (Editor.edit_root_bool root ~key:cafe_abcd ~value:false));
+  Alcotest.(check (list string)) "the key is replaced, not repeated"
+    [ "[t]"; "\"" ^ cafe_abcd ^ "\" = false" ]
+    (lines_of (Editor.edit_table_bool keyed ~path:"t" ~key:cafe_abcd ~value:false));
   let value = {|[t]
 k = "caf\u00e9abcd"
 |} in
@@ -2030,8 +2014,6 @@ let () =
             test_a_dotted_key_holds_its_first_segment_as_a_table
         ; Alcotest.test_case "a header under the key holds it as a table" `Quick
             test_a_header_under_the_key_holds_it_as_a_table
-        ; Alcotest.test_case "a root key held as a table is refused" `Quick
-            test_a_root_key_held_as_a_table_is_refused
         ; Alcotest.test_case "an entry field held as a table is refused" `Quick
             test_an_entry_field_held_as_a_table_is_refused
         ; Alcotest.test_case "keys beside a table are still set" `Quick

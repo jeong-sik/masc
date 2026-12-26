@@ -39,9 +39,6 @@ type reload_scope = Shared_types.Config_reload_scope.t =
   | Restart_required
 
 let reload_scope_to_string = Config_schema_projection.reload_scope_to_string
-let strip_toml_quotes = Config_schema_projection.strip_toml_quotes
-let split_dotted_key_segments = Config_schema_projection.split_dotted_key_segments
-let split_table_key = Config_schema_projection.split_table_key
 let is_secret_key = Config_schema_projection.is_secret_key
 let redact_value_secrets = Config_schema_projection.redact_value_secrets
 let group_file_has_header = Config_schema_projection.group_file_has_header
@@ -344,14 +341,17 @@ type patch_value =
   | Val_bool of bool
   | Val_string_list of string list
 
+(* [path] is the key path of the table, read once from the request, so two
+   spellings of one name are the same change to every question asked below. It
+   is never empty: no settings file holds a setting outside its tables. *)
 type patch_op =
   | Op_set of
-      { table : string
+      { path : string list
       ; key : string
       ; value : patch_value
       }
   | Op_remove of
-      { table : string
+      { path : string list
       ; key : string
       }
 
@@ -391,112 +391,68 @@ let parse_patch_value ~op_kind json =
   | other, _ -> Error (Printf.sprintf "unknown op %S" other)
 ;;
 
-let is_valid_toml_bare_segment (s : string) : bool =
-  let len = String.length s in
-  if len = 0
-  then false
-  else (
-    let ok = ref true in
-    for i = 0 to len - 1 do
-      match s.[i] with
-      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> ()
-      | _ -> ok := false
-    done;
-    !ok)
-;;
-
-let is_valid_toml_quoted_segment (s : string) : bool =
-  let len = String.length s in
-  if len < 3
-  then false
-  else (
-    let q = s.[0] in
-    if (q <> '"' && q <> '\'') || s.[len - 1] <> q
-    then false
-    else (
-      let inner = String.sub s 1 (len - 2) in
-      let ok = ref (String.length inner > 0) in
-      let escaped = ref false in
-      for i = 0 to String.length inner - 1 do
-        let c = inner.[i] in
-        if !escaped
-        then escaped := false
-        else if q = '"' && c = '\\'
-        then escaped := true
-        else if c = q || Char.code c < 0x20 || Char.code c = 0x7f
-        then ok := false
-      done;
-      !ok && not !escaped))
-;;
-
-let is_valid_toml_table_segment (s : string) : bool =
-  is_valid_toml_bare_segment s || is_valid_toml_quoted_segment s
-;;
-
-let is_valid_table_path (table : string) : bool =
-  if String.equal table ""
-  then true
-  else (
-    let segs = split_dotted_key_segments table in
-    segs <> []
-    && List.for_all is_valid_toml_table_segment segs
-    &&
-    match Otoml.Parser.from_string_result ("[" ^ table ^ "]") with
-    | Ok _ -> true
-    | Error _ -> false)
-;;
-
 let parse_patch_op idx = function
   | `Assoc fields ->
-    let field_s name =
+    let open Result.Syntax in
+    let refuse name message = Error (Printf.sprintf "changes[%d].%s" idx name, message) in
+    let text name =
       match List.assoc_opt name fields with
-      | Some (`String s) -> Some (String.trim s)
-      | _ -> None
+      | None -> Ok None
+      | Some (`String s) -> Ok (Some (String.trim s))
+      | Some _ -> refuse name (name ^ " must be a string")
     in
-    let op_kind =
-      match field_s "op" with
-      | Some s -> s
-      | None -> "set"
+    let* op = text "op" in
+    let* table = text "table" in
+    let* key = text "key" in
+    let* full_key = text "full_key" in
+    let key_path name = function
+      | "" -> refuse name (name ^ " is required")
+      | spelled ->
+        (match Toml_line_editor.key_path_of_string spelled with
+         | Some names -> Ok names
+         | None ->
+           refuse
+             name
+             (Printf.sprintf
+                "%s %S does not read as TOML names; put a dot between two names, and quotes \
+                 around one that holds more than A-Z, a-z, 0-9, _ and -"
+                name
+                spelled))
     in
-    let table_opt = field_s "table" in
-    let key_opt = field_s "key" in
-    let full_key_opt = field_s "full_key" in
-    let table, key =
-      match table_opt, key_opt, full_key_opt with
-      | Some t, Some k, _ when not (String.equal k "") -> t, k
-      | None, None, Some fk when not (String.equal fk "") -> split_table_key fk
-      | None, Some k, _ when String.contains k '.' -> split_table_key k
-      | Some t, Some k, _ -> t, k
-      | None, Some k, _ -> "", k
-      | _ -> "", ""
+    let table_and_key name spelled =
+      let* names = key_path name spelled in
+      match List.rev names with
+      | key :: (_ :: _ as tables) -> Ok (List.rev tables, key)
+      | [] | [ _ ] -> refuse "table" "table is required"
     in
-    if String.equal key ""
-    then Error (Printf.sprintf "changes[%d]" idx, "key is required")
-    else if not (is_valid_table_path table)
-    then
-      Error
-        ( Printf.sprintf "changes[%d].table" idx
-        , Printf.sprintf
-            "invalid TOML table path %S; expected dot-separated bare [A-Za-z0-9_-] or quoted TOML segments"
-            table )
-    else if not (is_valid_toml_bare_segment key)
-    then
-      Error
-        ( Printf.sprintf "changes[%d].key" idx
-        , Printf.sprintf
-            "invalid TOML key %S; only [A-Za-z0-9_-] characters are allowed"
-            key )
-    else (
-      match op_kind with
-      | "remove" | "remove_key" -> Ok (Op_remove { table; key })
-      | _ ->
-        (match List.assoc_opt "value" fields with
-         | None -> Error (Printf.sprintf "changes[%d].value" idx, "value is required")
-         | Some `Null -> Ok (Op_remove { table; key })
-         | Some vjson ->
-           (match parse_patch_value ~op_kind vjson with
-            | Ok value -> Ok (Op_set { table; key; value })
-            | Error msg -> Error (Printf.sprintf "changes[%d].value" idx, msg))))
+    let* path, key =
+      match table, key, full_key with
+      | Some table, Some key, _ ->
+        let* path = key_path "table" table in
+        let* names = key_path "key" key in
+        (match names with
+         | [ name ] -> Ok (path, name)
+         | [] | _ :: _ :: _ ->
+           (* A name with a dot in it whose quotes were left out would open a
+              table of its own below [path]. *)
+           refuse
+             "key"
+             (Printf.sprintf
+                "key %S is more than one name; put quotes around a name that holds a dot"
+                key))
+      | None, Some key, _ -> table_and_key "key" key
+      | None, None, Some full_key -> table_and_key "full_key" full_key
+      | Some _, None, _ | None, None, None -> refuse "key" "key is required"
+    in
+    (match op, List.assoc_opt "value" fields with
+     | Some ("remove" | "remove_key"), _ | None, Some `Null -> Ok (Op_remove { path; key })
+     | _, None -> refuse "value" "value is required"
+     | Some _, Some `Null ->
+       refuse "value" {|null removes a setting only with the op "remove" or with no op|}
+     | _, Some json ->
+       (match parse_patch_value ~op_kind:(Option.value op ~default:"set") json with
+        | Ok value -> Ok (Op_set { path; key; value })
+        | Error message -> refuse "value" message))
   | _ -> Error (Printf.sprintf "changes[%d]" idx, "each change must be a JSON object")
 ;;
 
@@ -537,17 +493,19 @@ let parse_target_json fields =
 
 let apply_patch_op ~target text op =
   let closed = Result.map_error Toml_line_editor.refusal_message in
-  let edit_string ~table ~key ~value =
+  let edit_string ~path ~key ~value =
     match target with
     | Target_runtime | Target_group _ ->
-      closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value)
+      closed
+        (Toml_line_editor.edit_table_scalar
+           text
+           ~path:(Toml_line_editor.render_path path)
+           ~key
+           ~value)
     | Target_keeper _ | Target_keeper_create ->
-      (match Toml_line_editor.key_path_of_line (table ^ " = true") with
-       | None -> Error (Printf.sprintf "invalid TOML table path %S" table)
-       | Some path ->
-         Toml_line_editor.edit_nested_scalar text ~path ~key
-           ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
-         |> Result.map_error Toml_line_editor.nested_edit_error_message)
+      Toml_line_editor.edit_nested_scalar text ~path ~key
+        ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
+      |> Result.map_error Toml_line_editor.nested_edit_error_message
   in
   (* A group file without its [[group]] header cannot be edited by the editors
      below. It is refused before any op is applied, so no op of the request
@@ -558,36 +516,26 @@ let apply_patch_op ~target text op =
       "the group file is written without a [group] header, so it cannot be edited here; rewrite it with a [group] header"
   | Target_runtime | Target_keeper _ | Target_keeper_create | Target_group _ ->
   match op with
-  | Op_remove { table; key } ->
-    if String.equal table ""
-    then Error "removing a root-level key is not supported; specify table"
-    else edit_string ~table ~key ~value:None
-  | Op_set { table; key; value } ->
-    if String.equal table ""
-    then (
-      match value with
-      | Val_bool b -> closed (Toml_line_editor.edit_root_bool text ~key ~value:b)
-      | Val_string _ | Val_int _ | Val_float _ | Val_string_list _ ->
-        Error "table is required for non-boolean root keys")
-    else (
-      match value with
-      | Val_string s ->
-        edit_string ~table ~key ~value:(Some s)
-      | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
-      | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
-      | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
-      | Val_string_list xs ->
-        closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
+  | Op_remove { path; key } -> edit_string ~path ~key ~value:None
+  | Op_set { path; key; value } ->
+    let table = Toml_line_editor.render_path path in
+    (match value with
+     | Val_string s -> edit_string ~path ~key ~value:(Some s)
+     | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
+     | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
+     | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
+     | Val_string_list xs ->
+       closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
 ;;
 
 let reload_scope_for_ops ~target ops =
   List.fold_left
     (fun acc op ->
-       let table, key =
+       let path, key =
          match op with
-         | Op_set { table; key; _ } | Op_remove { table; key } -> table, key
+         | Op_set { path; key; _ } | Op_remove { path; key } -> path, key
        in
-       let full_key = if String.equal table "" then key else table ^ "." ^ key in
+       let full_key = Toml_line_editor.render_path (path @ [ key ]) in
        let step =
          match target with
          | Target_runtime ->
@@ -612,10 +560,7 @@ let reload_scope_for_ops ~target ops =
 (* Whether a patch writes [keeper.group]. A create writes the whole file. A
    patch on an existing Keeper writes it only when it carries a [keeper.group]
    op; a group the patch leaves in place was not stored by this call, and the
-   Patchbay view reports it when it names no group file. The writer resolves
-   [table] with [Toml_line_editor.key_path_of_line], which reads a quoted
-   segment ("keeper", 'keeper') as the table the bare spelling names, so the
-   predicate resolves it the same way. *)
+   Patchbay view reports it when it names no group file. *)
 let patch_stores_group ~target file_ops =
   match target with
   | Target_runtime | Target_group _ -> false
@@ -623,27 +568,23 @@ let patch_stores_group ~target file_ops =
   | Target_keeper _ ->
       List.exists
         (function
-          | Op_set { table; key = "group"; _ } ->
-              Toml_line_editor.key_path_of_line (table ^ " = true") = Some [ "keeper" ]
+          | Op_set { path = [ "keeper" ]; key = "group"; _ } -> true
           | Op_set _ | Op_remove _ -> false)
         file_ops
 ;;
 
+let ops_touch_runtime_key ~ops target_segs =
+  List.exists
+    (function
+      | Op_set { path; key; _ } | Op_remove { path; key } -> path @ [ key ] = target_segs)
+    ops
+;;
+
 (* RFC keeper-group D6: the patched text has to be a group file the one reader
    accepts, and its goals have to exist, exactly as a group saved through
-   GraphQL is checked. A refusal here leaves the file as it was. *)
-let exact_op_segments = function
-  | Op_set { table; key; _ } | Op_remove { table; key } ->
-    let full_key = if String.equal table "" then key else table ^ "." ^ key in
-    split_dotted_key_segments full_key
-    |> List.map strip_toml_quotes
-;;
+   GraphQL is checked. A refusal here leaves the file as it was.
 
-let ops_touch_runtime_key ~ops target_segs =
-  List.exists (fun op -> exact_op_segments op = target_segs) ops
-;;
-
-(* RFC a-production-template-brings-qualified-desks-and-typed-checks D2: the
+   RFC a-production-template-brings-qualified-desks-and-typed-checks D2: the
    services are checked only when this patch writes [[requires].identity], so a
    service a later release stops shipping does not block an edit of the name.
    Goals are checked on every write, as before. *)
@@ -891,10 +832,9 @@ let validate_patched_toml ~target ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
   let reject message = Error (None, message) in
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
-  match Otoml.Parser.from_string after_text with
-  | exception Otoml.Parse_error (_, msg) ->
-    reject ("patched TOML failed to parse: " ^ msg)
-  | toml ->
+  match Otoml.Parser.from_string_result after_text with
+  | Error msg -> reject ("patched TOML failed to parse: " ^ msg)
+  | Ok toml ->
     (match target with
      | Target_group id ->
        validate_patched_group ~config ~id ~ops ~after_text
@@ -1059,19 +999,9 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
       in
       let* () =
         match target with
-        | Target_keeper _ ->
-          let mutates_name =
-            List.exists
-              (function
-                | Op_set { table = "keeper"; key = "name"; _ }
-                | Op_remove { table = "keeper"; key = "name" } -> true
-                | Op_set _ | Op_remove _ -> false)
-              ops
-          in
-          if mutates_name
-          then Error ("changes", "keeper.name is immutable for existing keepers")
-          else Ok ()
-        | Target_runtime | Target_keeper_create | Target_group _ -> Ok ()
+        | Target_keeper _ when ops_touch_runtime_key ~ops [ "keeper"; "name" ] ->
+          Error ("changes", "keeper.name is immutable for existing keepers")
+        | Target_keeper _ | Target_runtime | Target_keeper_create | Target_group _ -> Ok ()
       in
       Ok (target, create_name_opt, expected_sha256, dry_run, ops)
     in
@@ -1197,11 +1127,11 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
              | Error _ as err -> err
              | Ok () ->
                let is_keeper_assignment_op ~keeper_name = function
-                 | Op_set { table = "runtime.assignments"; key; _ }
-                 | Op_remove { table = "runtime.assignments"; key } ->
+                 | Op_set { path = [ "runtime"; "assignments" ]; key; _ }
+                 | Op_remove { path = [ "runtime"; "assignments" ]; key } ->
                    String.equal key "runtime" || String.equal key keeper_name
-                 | Op_set { table = "keeper"; key = "runtime"; _ }
-                 | Op_remove { table = "keeper"; key = "runtime" } -> true
+                 | Op_set { path = [ "keeper" ]; key = "runtime"; _ }
+                 | Op_remove { path = [ "keeper" ]; key = "runtime" } -> true
                  | Op_set _ | Op_remove _ -> false
                in
                let assignment_ops, file_ops =

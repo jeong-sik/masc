@@ -281,10 +281,10 @@ val to_release : string option -> int -> shift -> verdict
 
 val listed : int -> int -> microphone -> string option
 
-type position = { at_name : string; at_mic : microphone; at_enabled : bool;
-                  at_scheduled : bool; at_open : bool; at_regular : bool;
-                  at_standby : bool; at_guest : bool; at_elsewhere : bool;
-                  at_cover : bool }
+type position = { at_name : string; at_mic : microphone; at_enabled : 
+                  bool; at_scheduled : bool; at_open : bool;
+                  at_regular : bool; at_standby : bool; at_guest : bool;
+                  at_elsewhere : bool; at_cover : bool }
 
 type permission =
 | Can_present

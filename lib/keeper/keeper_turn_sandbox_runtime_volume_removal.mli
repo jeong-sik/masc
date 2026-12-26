@@ -12,9 +12,9 @@ val remove_apple_keeper_volumes_for_workspace_with :
   unit ->
   (unit, string) result
 (** Deletes this workspace's own volumes and releases its claim on a legacy
-    one, which stays. {!Keeper_microvm_volume_record} is marked before the
-    first volume is touched, when it can be written, and settled when all of it is done, so a removal
-    that failed or was refused is left marked. *)
+    one, which stays. Neither action starts unless the removal can be marked
+    and the marked record is still readable after listing. The record is
+    settled only when both actions finish. *)
 
 val finish_apple_volume_removal_with :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
@@ -31,7 +31,7 @@ val finish_apple_volume_removal_with :
     No work volume is deleted here: a version that does not read the record may
     have started a later Keeper on it, and that Keeper's files look the same.
     After an unfinished removal the volumes still there go on the record's list
-    of leftovers, and the new Keeper starts empty on another one. [Error] when
-    the record names a Keeper created at another time and the workspace-scoped
-    volume is there: that Keeper's removal was never recorded, so the operator
-    says whose files they are. *)
+    of leftovers, and the new Keeper starts empty on another one. A record that
+    names a Keeper created at another time, with no mark of its removal, is left
+    as it is: {!Keeper_microvm_volume_asking} asks the operator whose files they
+    are. *)

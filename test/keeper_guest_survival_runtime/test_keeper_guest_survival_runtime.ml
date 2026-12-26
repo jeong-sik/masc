@@ -82,6 +82,16 @@ let meta () =
   {meta with sandbox_profile=Profile.Micro_vm; microvm_backend=Some backend; network_mode;
              sandbox_image=Some "base"}
 
+(* The operator was asked about the legacy volume of [with_] and answered that
+   the Keeper of [base_path] uses it too. *)
+let agree_to_share ~base_path ~with_ (meta : Keeper_meta_contract.keeper_meta) =
+  let module Record = Keeper_microvm_volume_record in
+  let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  value (Record.update ~base_path ~keeper_name:keeper (fun record ->
+    Some (Record.staying ~base_path ~created_at:meta.created_at ~volume:legacy_work
+      ~shared_with:[Record.workspace_of ~base_path:with_] ~legacy_work
+      ~at:"2026-12-01T00:00:00Z" record)))
+
 (* Generate an actual shortened-name collision under this test-owned root. *)
 let colliding_fixture_bases root =
   let seen = Hashtbl.create 131_071 in
@@ -515,6 +525,8 @@ let process_step root operation =
             ~config:next_config ~keeper_name:keeper ~network_mode:next_network in
         check bool "the new guest uses a different state key" true (old_name <> next_name);
         let next_meta = {(meta ()) with network_mode=next_network} in
+        if next_config.base_path <> config.base_path then
+          agree_to_share ~base_path:next_config.base_path ~with_:config.base_path next_meta;
         let next = Turn.create ~config:next_config ~meta:next_meta ~image:(Ok "fixture:image")
             ~network_mode:next_network () in
         Fun.protect ~finally:(fun () -> Turn.cleanup next) (fun () ->
@@ -898,6 +910,7 @@ let process_step root operation =
         value (Turn.teardown_keeper_sandbox_by_name ~timeout_sec:10. ~config ~keeper_name:keeper
             ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend ());
         check bool "normal A teardown removed its snapshot" false (Sys.file_exists snapshot);
+        agree_to_share ~base_path:other ~with_:base apple_meta;
         let runtime_b = Turn.create ~config:config_b ~meta:apple_meta ~image:(Ok "fixture:image") ~network_mode () in
         let result_b = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime_b in
         Result.bind result_b (fun _ ->
@@ -1416,7 +1429,7 @@ let test_absent_discard_boots_only_the_guest_and_the_claims_helper () = with_fix
   let runs = List.filter (function "run" :: _ -> true | _ -> false) operations in
   check int "one persistent guest starts" 1 (count_guest_runs root);
   let claim_name = Microvm.volume_claim_helper_name ~keeper_name:keeper in
-  check int "one claims helper starts" 1
+  check int "the claims helper reads who uses the volume, then adds this workspace" 2
     (List.length (List.filter (function
       | "run" :: "--rm" :: "--name" :: name :: _ -> String.equal name claim_name
       | [] | _ :: _ -> false) runs));
@@ -2636,12 +2649,52 @@ let test_legacy_work_boots_with_the_workspace_build_volume () =
   check string "the legacy build volume keeps its bytes" before
     (Agent_core_sha256.hex (read legacy_build_image))
 
+(* Another workspace is on the legacy volume's marker. No guest starts until the
+   operator answers, and the answer holds in a later process. *)
+let test_a_shared_legacy_volume_waits_for_the_operator () =
+  with_fixture @@ fun root ->
+  seed_legacy_volumes ~discard_absent:false root;
+  let legacy = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  let work = value (Microvm.scoped_work_volume_name ~base_path:root ~keeper_name:keeper) in
+  let claims = Filename.concat root "work-volume-claims.json" in
+  write claims {|["/ws/other"]|};
+  let status, stderr = step_captured root "turn" in
+  check bool "the boot says that it waits for a choice" true
+    (status = Unix.WEXITED 2
+     && Astring.String.is_infix ~affix:"microvm_volume_choice_waiting" stderr);
+  check int "no guest starts" 0 (count_guest_runs root);
+  let ask_id = match Keeper_ask_store.open_asks ~base_path:root ~keeper_name:keeper with
+    | [ask] -> ask.Keeper_ask.ask_id
+    | asks -> failf "%d questions are open, not one" (List.length asks) in
+  (match Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path:root ~keeper_name:keeper ~ask_id
+       ~submissions:["volume", Keeper_ask.Chose {choice_ids=["start_empty"]}]
+       ~responder:{surface=Surface_ref.Dashboard {session_id=None}; actor_id=None; display_name=None}
+       ~now:1000. with
+   | Ok _ -> ()
+   | Error failure -> fail (Keeper_ask_store.answer_failure_to_string failure));
+  boot root;
+  check (option string) "the guest has its own volume" (Some work)
+    (guest_volume_at root Microvm.work_volume_guest_root);
+  check bool "the older volume is still there" true
+    (Sys.file_exists (Filename.concat root (legacy ^ ".img")));
+  check (list string) "this workspace was never added to its marker" ["/ws/other"]
+    (fixture_claimants root);
+  check bool "the older volume says that this workspace left" true
+    (match json (Filename.concat root "work-volume-left.json") with
+     | `List [entry] -> text (field "reason" entry) = "start_empty"
+     | _ -> false);
+  check bool "and the record has nothing more to tell it" true
+    (match value (Keeper_microvm_volume_record.load ~base_path:root ~keeper_name:keeper) with
+     | Some { leaving = None; used = Some { volume; state = In_use; _ }; _ } -> volume = work
+     | Some _ | None -> false)
+
 let () =
   match Array.to_list Sys.argv with
   | [_; "--step"; root; operation] -> process_step root operation
   | _ -> run "guest survival runtime against provider process fixture"
       ["process boundaries", [
         test_case "absent discard boots only the guest and the claims helper" `Quick test_absent_discard_boots_only_the_guest_and_the_claims_helper;
+        test_case "a shared legacy volume waits for the operator" `Quick test_a_shared_legacy_volume_waits_for_the_operator;
         test_case "unconfirmed claim blocks guest and retains evidence" `Quick test_unconfirmed_claim_blocks_guest_and_retains_evidence;
         test_case "postboot helper refusal preserves the new guest" `Quick test_postboot_helper_refusal_preserves_the_new_guest;
         test_case "uncertain postboot recovers without replay" `Quick test_uncertain_postboot_retains_guest_and_recovers_without_replay;

@@ -13,18 +13,20 @@ import { Ago } from './repos-sections'
 import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
 import type { SandboxFleet } from './sandboxes-model'
 import { WordText } from './sandboxes-tables'
-import { volumeGcWord } from './sandboxes-words'
+import { leftVolumesWord, volumeGcWord } from './sandboxes-words'
 import type { WorkspaceInspectPayload, WorkspaceViewProps } from './types'
 import './sandboxes.css'
 
 const VOLUMES_TITLE = 'MicroVM 볼륨'
 
-/** The last count in a line with how long ago it ran. The server only counts: `masc_sandbox_volume_gc` is what deletes. */
+/** The last count in a line with how long ago it ran. The server only counts. `masc_sandbox_volume_gc` deletes what it calls
+ *  removable, and `masc_sandbox_old_volumes` the volumes that Keepers left, so each tool stands after its own count. */
 function MicroVmVolumes({ fleet, onInspect }: {
   readonly fleet: SandboxFleet
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
 }) {
   const { volumeGc: report, volumeGcRaw: raw } = fleet
+  const left = leftVolumesWord(report)
   const canDelete = (report?.counts?.reclaimCandidates ?? 0) > 0
   return html`
     <section className="wka-card sbx-gc-row" data-testid="sandbox-volume-gc">
@@ -35,6 +37,12 @@ function MicroVmVolumes({ fleet, onInspect }: {
           ${report !== null && report.observedAt !== null && html`<${Ago} atSec=${report.observedAt} />`}
         </span>
         ${canDelete && html`<span className="sbx-gc-how">지우는 도구 <code>masc_sandbox_volume_gc</code></span>`}
+        ${left !== null && html`
+          <span className="sbx-gc-summary" data-testid="sandbox-left-volumes">
+            <${WordText} word=${left} />
+            <span className="sbx-gc-how">목록과 지우는 도구 <code>masc_sandbox_old_volumes</code></span>
+          </span>
+        `}
       </div>
       ${raw !== null && html`
         <button

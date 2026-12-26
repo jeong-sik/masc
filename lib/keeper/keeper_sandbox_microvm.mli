@@ -384,6 +384,23 @@ val numbered_work_volume_name :
 
 val is_numbered_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
 
+val copy_work_volume_name :
+  base_path:string -> keeper_name:string -> number:int -> (string, string) result
+(** [masc-keeper-ws-<base_path_volume_hash>-copy-<number>-<keeper_name>]: a work
+    volume made by copying another one. That the volume exists does not say the
+    copy finished; only the Keeper's record does. *)
+
+val is_copy_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
+
+val is_recorded_only_work_volume_name :
+  base_path:string -> keeper_name:string -> string -> bool
+(** {!is_numbered_work_volume_name} or {!is_copy_work_volume_name}: only the
+    record says that the Keeper uses it. *)
+
+val volume_workspace_hash : string -> string option
+(** The {!base_path_volume_hash} in a volume's name; [None] for the older
+    names, which carry no workspace. *)
+
 val apple_volume_create_argv : volume_name:string -> size:string -> string list
 (** Apple's sized-volume spelling. Named after the runtime rather than left
     as the lane's default: [msb] rejects [-s] and wants [--kind disk --size],
@@ -670,25 +687,25 @@ type apple_volume_names =
     volume carries no workspace in its name. *)
 
 val resolve_apple_volume_names_with :
-  probe:(volume_name:string -> volume_probe_outcome) ->
+  list:(unit -> (string list, string) result) ->
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   (apple_volume_names, string) result
-(** Which volumes this workspace's Keeper mounts on Apple: the
-    workspace-scoped work volume when it exists, else the legacy work volume
-    when that exists, else the scoped one a fresh boot creates. The build
-    volume is the workspace-scoped one in every case. The legacy volume is
-    passed over when {!Keeper_microvm_volume_record} says a removed Keeper of
-    this name left it. A failed probe or an unreadable record is an [Error],
-    never absence. This names volumes; it does not establish who else
-    uses a legacy one. *)
+(** Which volumes this workspace's Keeper mounts on Apple, for a reader that
+    does not boot. [list] names every Apple volume of this machine. The build
+    volume is the workspace-scoped one in every case. An [Error] while the
+    operator has to choose, or while the record or the listing cannot be read,
+    is never absence. This names volumes; it does not establish who else uses a
+    legacy one. *)
 
 val resolve_apple_volume_names :
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   timeout_sec:float ->
   (apple_volume_names, string) result
-(** {!resolve_apple_volume_names_with} over {!apple_volume_probe}. *)
+(** {!resolve_apple_volume_names_with} over {!list_apple_volumes}. *)
 
 val build_volume_mount_args : volume_name:string -> string list
 
@@ -798,11 +815,17 @@ val apple_volume_claims_read_argv :
 val apple_volume_claim_add_argv :
   keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
 val apple_volume_claim_release_argv :
-  keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
+  keeper_name:string ->
+  volume_name:string ->
+  image:string ->
+  claimant:string ->
+  at:string ->
+  string list
 (** [container run --rm] of [image] as root, every capability dropped, no
     network, a read-only root, the work volume mounted at
     {!claims_guest_root}, and one of the three payloads above. The add and
-    release argv carry the claimant in {!volume_claimant_env_var}. *)
+    release argv carry the claimant in {!volume_claimant_env_var}, and the
+    release also what it writes about the workspace that left at [at]. *)
 
 type volume_claims_read =
   | Marker_absent
@@ -855,19 +878,26 @@ val apple_keeper_owner_containers :
     uses this before touching a volume, and so does a claim release. *)
 
 val apple_keeper_workspace_owner_containers :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  ?helpers:string list
+  -> run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
   -> workspace_hash:string
   -> keeper_name:string
+  -> unit
   -> (string list, string) result
 (** Every observed container that references [(workspace_hash, keeper_name)]
-    plus any volume helper container for [keeper_name]. *)
+    plus any volume helper container for [keeper_name] and any container named
+    in [helpers]. *)
 
 type apple_volume_claim_release =
   | Kept_for_claimants of string list
   | Kept_for_containers of string list
         (** The claim was released and the volumes kept: a live or stopped
             guest, or a volume helper, still references the keeper. *)
+  | Kept_unclaimed
+        (** The claim was released, no other is recorded and no container
+            references the keeper. The volumes are kept all the same: an owner
+            may be unrecorded. *)
   | Skipped_unverified of string
 
 val release_apple_work_volume_claim :
@@ -877,8 +907,10 @@ val release_apple_work_volume_claim :
   -> volume_name:string
   -> image:string
   -> claimant:string
+  -> at:string
   -> apple_volume_claim_release
-(** Release [claimant]'s claim; the volumes are always kept. The last
+(** Release [claimant]'s claim and write on the volume that it left at [at],
+    unless the marker did not name it; the volumes are always kept. The last
     recorded claim plus an empty owner listing cannot prove exclusive
     ownership -- a legacy, adopted, or paused-unrecorded owner in another
     workspace is absent from both observations -- so this call never
@@ -888,8 +920,8 @@ val release_apple_work_volume_claim :
     present and even when the owner listing itself fails. A failed or
     interrupted helper does not prove whether the claim was released. When
     ours was the last recorded claim the helper removes the marker and
-    this call returns [Skipped_unverified] naming the unprovable
-    ownership. If owner containers are present, this call keeps the
+    this call returns [Kept_unclaimed]. A claim that was
+    released before gets the same answer as one released now. If owner containers are present, this call keeps the
     volumes with [Kept_for_containers]. [Kept_for_claimants] carries the
     claimants that remain. *)
 

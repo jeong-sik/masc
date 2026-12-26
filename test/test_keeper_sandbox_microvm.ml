@@ -1938,7 +1938,7 @@ let test_volume_claim_helper_report_decode_is_strict () =
    plain file standing in for the marker. What these cases pin is the
    on-disk format: claims are never dropped, [add] only inserts, [release]
    regenerates without ours and removes the file when ours was the last. *)
-let run_claim_script ~dir ?(claimant = "/ws/fixture") ?path script =
+let run_claim_script ~dir ?(claimant = "/ws/fixture") ?(left = "left.json") ?path script =
   let script_path = Filename.concat dir "script.sh" in
   let stdout_path = Filename.concat dir "stdout" in
   Out_channel.with_open_bin script_path (fun out -> output_string out script);
@@ -1946,9 +1946,13 @@ let run_claim_script ~dir ?(claimant = "/ws/fixture") ?path script =
     Printf.sprintf "PATH=%s " (Filename.quote path)) path in
   let code =
     Sys.command
-      (Printf.sprintf "%sMASC_VOLUME_CLAIMANT=%s /bin/sh %s > %s 2> %s"
+      (Printf.sprintf
+         "%sMASC_VOLUME_CLAIMANT=%s MASC_VOLUME_LEFT_NAME=%s MASC_VOLUME_LEFT_ENTRY=%s \
+          /bin/sh %s > %s 2> %s"
          path_env
          (Filename.quote claimant)
+         (Filename.quote left)
+         (Filename.quote ("left " ^ claimant))
          (Filename.quote script_path)
          (Filename.quote stdout_path)
          (Filename.quote (Filename.concat dir "stderr")))
@@ -2003,7 +2007,19 @@ let test_claim_scripts_add_is_idempotent_and_only_inserts () =
        Alcotest.(check string) "other claims survive Unicode release"
          "kept\n[\n\"/ws/fixture\"\n,\"/ws/other\"\n]\n" stdout;
        Alcotest.(check bool) "no temporary file is left behind" true
-         (not (Sys.file_exists (marker ^ ".tmp"))))
+         (not (Sys.file_exists (marker ^ ".tmp")));
+       (* A folder in its place cannot be taken away, so the helper stops there. *)
+       let left = Filename.concat dir ".masc-volume-left/left.json" in
+       Sys.remove left;
+       Unix.mkdir left 0o700;
+       let code, stdout =
+         run_claim_script ~dir ~claimant:"/ws/back" (M.volume_claim_add_script_with ~marker)
+       in
+       Alcotest.(check bool) "one that cannot forget that it left fails" true (code <> 0);
+       Alcotest.(check string) "and reports no success" "" stdout;
+       Alcotest.(check string) "it is named on the volume all the same"
+         "[\n\"/ws/fixture\"\n,\"/ws/other\"\n,\"/ws/back\"\n]\n"
+         (Option.value (read_file marker) ~default:""))
 ;;
 
 let test_claim_scripts_refuse_a_marker_they_do_not_understand () =
@@ -2076,6 +2092,7 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
     ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        let marker = Filename.concat dir ".masc-volume-claims.json" in
+       let left = Filename.concat dir ".masc-volume-left/left.json" in
        let run = run_claim_script ~dir in
        ignore (run (M.volume_claim_add_script_with ~marker));
        ignore (run_claim_script ~dir ~claimant:"/ws/other" (M.volume_claim_add_script_with ~marker));
@@ -2084,6 +2101,8 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
        Alcotest.(check string) "the other claim survives with the kept report"
          "kept\n[\n\"/ws/other\"\n]\n"
          stdout;
+       Alcotest.(check (option string)) "and the volume says that we left"
+         (Some "left /ws/fixture\n") (read_file left);
        Alcotest.(check string) "the marker no longer names us"
          "[\n\"/ws/other\"\n]\n"
          (Option.value (read_file marker) ~default:"");
@@ -2094,16 +2113,21 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
        Alcotest.(check string) "released-last names the empty marker" "released-last\n" stdout;
        Alcotest.(check bool) "the marker file is gone" true (not (Sys.file_exists marker));
        let code, stdout =
-         run_claim_script ~dir ~claimant:"/ws/never-claimed" (M.volume_claim_release_script_with ~marker)
+         run_claim_script ~dir ~claimant:"/ws/never-claimed" ~left:"never.json"
+           (M.volume_claim_release_script_with ~marker)
        in
        Alcotest.(check int) "an absent marker is not an error" 0 code;
        Alcotest.(check string) "absent is reported" "absent\n" stdout;
+       Alcotest.(check (option string)) "one that was not there did not leave"
+         (Some "left /ws/other\n") (read_file left);
        ignore (run (M.volume_claim_add_script_with ~marker));
        let code, stdout =
-         run_claim_script ~dir ~claimant:"/ws/never-claimed" (M.volume_claim_release_script_with ~marker)
+         run_claim_script ~dir ~claimant:"/ws/never-claimed" ~left:"never.json"
+           (M.volume_claim_release_script_with ~marker)
        in
        Alcotest.(check int) "a foreign release is not an error" 0 code;
        Alcotest.(check string) "not-claimed is reported" "not-claimed\n" stdout;
+       Alcotest.(check bool) "nor did one that is not named" false (Sys.file_exists left);
        Alcotest.(check string) "the marker still stands"
          "[\n\"/ws/fixture\"\n]\n"
          (Option.value (read_file marker) ~default:"");
@@ -2112,6 +2136,49 @@ let test_claim_scripts_release_the_last_claim_and_keep_others () =
        Alcotest.(check string) "read returns the exact content"
          "[\n\"/ws/fixture\"\n]\n"
          stdout)
+;;
+
+let test_a_release_that_is_asked_again () =
+  let dir = temp_dir "volume-claims-again-" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       let marker = Filename.concat dir ".masc-volume-claims.json" in
+       let left claimant = Filename.basename claimant ^ ".json" in
+       let run claimant script =
+         let code, stdout = run_claim_script ~dir ~claimant ~left:(left claimant) script in
+         Alcotest.(check int) (claimant ^ " succeeds") 0 code;
+         stdout
+       in
+       let release claimant = run claimant (M.volume_claim_release_script_with ~marker) in
+       let twice label claimant expected =
+         Alcotest.(check string) label expected (release claimant);
+         Alcotest.(check string) (label ^ ", asked again") expected (release claimant)
+       in
+       List.iter
+         (fun claimant ->
+            ignore (run claimant (M.volume_claim_add_script_with ~marker) : string))
+         [ "/ws/first"; "/ws/second" ];
+       twice "another workspace remains" "/ws/first" "kept\n[\n\"/ws/second\"\n]\n";
+       twice "nobody remains" "/ws/second" "released-last\n";
+       Alcotest.(check string) "one that never claimed it did not leave" "absent\n"
+         (release "/ws/never-claimed"))
+;;
+
+let test_a_release_says_first_that_it_leaves () =
+  let dir = temp_dir "volume-claims-order-" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       let marker = Filename.concat dir ".masc-volume-claims.json" in
+       ignore (run_claim_script ~dir (M.volume_claim_add_script_with ~marker) : int * string);
+       (* A file where the folder belongs, so that nothing can be written in it. *)
+       Out_channel.with_open_bin (Filename.concat dir ".masc-volume-left") ignore;
+       let code, stdout = run_claim_script ~dir (M.volume_claim_release_script_with ~marker) in
+       Alcotest.(check bool) "the helper stops there" true (code <> 0);
+       Alcotest.(check string) "and reports no success" "" stdout;
+       Alcotest.(check (option string)) "the claim is still there"
+         (Some "[\n\"/ws/fixture\"\n]\n") (read_file marker))
 ;;
 
 let test_claims_read_argv_and_claimant_validation () =
@@ -2172,6 +2239,7 @@ let run_claim_release ~keeper_name ~containers ~helper ?(deletes = []) ~volumes 
       ~volume_name:("masc-keeper-work-" ^ keeper_name)
       ~image:"masc-test-minimal:image"
       ~claimant:"/ws/retiring"
+      ~at:"2026-12-26T00:00:00Z"
   in
   outcome, List.rev !sent
 ;;
@@ -2196,7 +2264,7 @@ let test_malformed_marker_cannot_authorize_volume_deletion () =
        in
        (match outcome with
         | M.Skipped_unverified _ -> ()
-        | M.Kept_for_claimants _ | M.Kept_for_containers _ ->
+        | M.Kept_for_claimants _ | M.Kept_for_containers _ | M.Kept_unclaimed ->
           Alcotest.fail "malformed marker was accepted as a claim release");
        Alcotest.(check (list string)) "no volume deletion is requested" []
          (deleted_volume_names sent);
@@ -2214,15 +2282,11 @@ let test_release_keeps_both_volumes_when_the_claim_was_sole () =
       ()
   in
   (match outcome with
+   | M.Kept_unclaimed -> ()
    | M.Skipped_unverified detail ->
-     Alcotest.(check bool) "the skip names the unprovable ownership" true
-       (Astring.String.is_infix ~affix:"microvm_volume_ownership_unprovable" detail)
-   | M.Kept_for_claimants claimants ->
-     Alcotest.failf "a sole claim keeps the volumes unverified, got kept for %s"
-       (String.concat ", " claimants)
-   | M.Kept_for_containers owners ->
-     Alcotest.failf "an empty owner listing keeps the volumes unverified, got kept for %s"
-       (String.concat ", " owners));
+     Alcotest.failf "the release of a sole claim is a result, not a skip: %s" detail
+   | M.Kept_for_claimants others | M.Kept_for_containers others ->
+     Alcotest.failf "nobody else is there, got kept for %s" (String.concat ", " others));
   Alcotest.(check (list string))
     "no volume delete is sent for a sole released claim"
     []
@@ -2244,7 +2308,7 @@ let test_release_does_not_delete_on_extra_helper_output () =
         | M.Skipped_unverified detail ->
           Alcotest.(check bool) "the unrecognized report is named" true
             (Astring.String.is_infix ~affix:"microvm_volume_claims_unrecognized" detail)
-        | M.Kept_for_claimants _ | M.Kept_for_containers _ ->
+        | M.Kept_for_claimants _ | M.Kept_for_containers _ | M.Kept_unclaimed ->
           Alcotest.fail "extra helper output must not authorize volume deletion");
        Alcotest.(check (list string)) "no volume delete is sent" []
          (deleted_volume_names sent))
@@ -2265,6 +2329,7 @@ let test_release_keeps_volumes_for_the_remaining_claimants () =
    | M.Kept_for_claimants claimants ->
      Alcotest.failf "the remaining claimant is named, got %s" (String.concat ", " claimants)
    | M.Kept_for_containers _ -> Alcotest.fail "no container references this keeper"
+   | M.Kept_unclaimed -> Alcotest.fail "another claimant remains"
    | M.Skipped_unverified detail -> Alcotest.failf "a shared claim is a keep, not a skip: %s" detail);
   (* The keep came through the release helper, which is also what removed
      our claim from the marker: the argv names our workspace. *)
@@ -2290,6 +2355,7 @@ let test_release_skips_on_legacy_absent_and_unreadable_and_foreign_markers () =
     | M.Kept_for_containers owners ->
       Alcotest.failf "expected a skip (%s), got kept for containers %s" affix
          (String.concat ", " owners)
+    | M.Kept_unclaimed -> Alcotest.failf "expected a skip (%s), got a release" affix
   in
   let outcome, sent =
     run_claim_release
@@ -2372,6 +2438,7 @@ let test_release_releases_our_claim_but_keeps_volumes_for_containers () =
      Alcotest.(check bool) "the live guest is named" true
        (List.exists (Astring.String.is_infix ~affix:"masc-keeper-vm-live") owners)
    | M.Kept_for_claimants _ -> Alcotest.fail "no claimant remains; the guest is the reason"
+   | M.Kept_unclaimed -> Alcotest.fail "the live guest is the reason"
    | M.Skipped_unverified detail ->
      Alcotest.failf "a live guest keeps the volumes after releasing the claim: %s" detail);
   Alcotest.(check bool) "the release helper ran and released the claim" true
@@ -2395,6 +2462,7 @@ let test_release_releases_our_claim_but_keeps_volumes_for_containers () =
    | M.Kept_for_claimants [ "/ws/other" ] -> ()
    | M.Kept_for_containers _ ->
      Alcotest.fail "the helper's report wins; containers do not override remaining claimants"
+   | M.Kept_unclaimed -> Alcotest.fail "another claimant remains"
    | M.Kept_for_claimants claimants ->
      Alcotest.failf "the remaining claimant is named, got %s" (String.concat ", " claimants)
    | M.Skipped_unverified detail ->
@@ -2425,7 +2493,8 @@ let test_release_releases_the_claim_when_the_owner_listing_fails () =
        (String.concat ", " claimants)
    | M.Kept_for_containers owners ->
      Alcotest.failf "expected a skip naming the listing failure, got kept for %s"
-       (String.concat ", " owners));
+       (String.concat ", " owners)
+   | M.Kept_unclaimed -> Alcotest.fail "without a listing nobody is known to be gone");
   Alcotest.(check bool) "the release helper ran and released the claim" true
     (List.exists
        (fun argv ->
@@ -3700,6 +3769,7 @@ log=%s
 printf '%%s\n' "$*" >> "$log"
 case "$1:$2" in
   list:--all) /bin/cat "$listing" ;;
+  volume:list) printf '[]\n' ;;
   volume:inspect) exit 2 ;;
   *) exit 91 ;;
 esac
@@ -4325,7 +4395,11 @@ case "$1" in
   list) printf '[]\n'; exit 0 ;;
   run)
     if [ "${2-}" = "--rm" ] && [ "${3-}" = "--name" ] && [ "${4-}" = "$claims" ]; then
-      printf 'added\n'; exit 0
+      case "$*" in
+        *'{"claims":'*) printf '{"claims":null,"left":[]}\n' ;;
+        *) printf 'added\n' ;;
+      esac
+      exit 0
     fi
     exit 99 ;;
   network)
@@ -4375,7 +4449,8 @@ esac
       (List.mem "network list --format json" calls);
     let runs = List.filter (String.starts_with ~prefix:"run ") calls in
     let claim_prefix = "run --rm --name " ^ M.volume_claim_helper_name ~keeper_name ^ " " in
-    Alcotest.(check int) "only the claims helper starts before the policy refusal" 1 (List.length runs);
+    Alcotest.(check int) "the claims helper reads and adds before the policy refusal" 2
+      (List.length runs);
     Alcotest.(check bool) "the started helper is the claims helper" true
       (List.for_all (String.starts_with ~prefix:claim_prefix) runs);
     Alcotest.(check bool) "current volume source was actually requested" true
@@ -4406,9 +4481,9 @@ esac
     let retry_runs = List.filter (String.starts_with ~prefix:"run ") retry_calls in
     (* The retry observes the guest absent, which forgets the earlier
        verification, so the Boot arm reads the rewritten shim before it
-       claims a volume (#52968): only the first attempt's helper ran. *)
-    Alcotest.(check int) "the rejected shim is refused before the claims helper" 1
-      (List.length retry_runs);
+       claims a volume (#52968): the log has only the first attempt's helpers. *)
+    Alcotest.(check int) "the rejected shim is refused before the claims helper"
+      (List.length runs) (List.length retry_runs);
     Alcotest.(check bool) "the rejected shim starts no guest or other helper" true
       (List.for_all (String.starts_with ~prefix:claim_prefix) retry_runs))
     [ true; false ]
@@ -6108,18 +6183,17 @@ let test_admitted_borrow_is_cancellation_protected () =
 ;;
 
 let test_workspace_scoped_volume_removal_and_protection () =
-  let base_path = temp_dir "ws-alpha-" in
   let keeper_name = "retired-agent" in
-  let scoped_work =
-    match M.scoped_work_volume_name ~base_path ~keeper_name with
-    | Ok v -> v
-    | Error detail -> Alcotest.fail detail
+  let fresh_workspace prefix =
+    let base_path = temp_dir prefix in
+    let name make =
+      match make ~base_path ~keeper_name with
+      | Ok v -> v
+      | Error detail -> Alcotest.fail detail
+    in
+    base_path, name M.scoped_work_volume_name, name M.scoped_build_volume_name
   in
-  let scoped_build =
-    match M.scoped_build_volume_name ~base_path ~keeper_name with
-    | Ok v -> v
-    | Error detail -> Alcotest.fail detail
-  in
+  let base_path, scoped_work, scoped_build = fresh_workspace "ws-alpha-" in
   let other_work =
     match M.scoped_work_volume_name ~base_path:"/tmp/ws-beta" ~keeper_name with
     | Ok v -> v
@@ -6243,7 +6317,7 @@ let test_workspace_scoped_volume_removal_and_protection () =
      beside it. Removal deletes that one and still releases the claim, or the
      removed Keeper's workspace would stay on the marker. No Keeper of this
      name was removed here before this one. *)
-  Sys.remove (Masc.Keeper_microvm_volume_record.path ~base_path ~keeper_name);
+  let base_path, scoped_work, scoped_build = fresh_workspace "ws-first-removal-" in
   let shared_remaining = ref [ scoped_build; foreign_legacy ] in
   let shared_deleted = ref [] in
   let releases = ref 0 in
@@ -6282,10 +6356,10 @@ let test_workspace_scoped_volume_removal_and_protection () =
     [ scoped_build ] !shared_deleted;
   match
     M.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        if String.equal volume_name foreign_legacy then M.Volume_present else M.Volume_absent)
+      ~list:(fun () -> Ok [ foreign_legacy ])
       ~base_path
       ~keeper_name
+      ~created_at:"2026-12-26T00:00:00Z"
   with
   | Ok (`Workspace_scoped (work, _)) ->
     Alcotest.(check string) "a new Keeper of the name starts on its own volume" scoped_work work
@@ -6341,10 +6415,10 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
     (Volume_record.previous_keeper ~base_path ~created_at:second
        (volume_record ~base_path ~keeper_name)
      = Volume_record.Removal_unfinished);
-  let starts_on () =
+  let starts_on created_at =
     match
-      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
-        if List.mem volume_name !listed then M.Volume_present else M.Volume_absent)
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at
+        ~list:(fun () -> Ok !listed)
     with
     | Ok (`Workspace_scoped (volume, _) | `Legacy (volume, _)) -> volume
     | Error detail -> Alcotest.fail detail
@@ -6354,7 +6428,7 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
   in
   let boots created_at =
     written (finish ~created_at ());
-    let volume = starts_on () in
+    let volume = starts_on created_at in
     written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at ~volume);
     listed := List.sort_uniq String.compare (volume :: !listed);
     volume
@@ -6425,20 +6499,23 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
       ~run:(run ~listing:(volumes present)) ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at
       ~sandbox_image:"base"
   in
-  let starts_on ~base_path =
+  let starts_on ~base_path ~created_at ~present =
     match
-      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
-        if String.equal volume_name legacy then M.Volume_present else M.Volume_absent)
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at
+        ~list:(fun () -> Ok present)
     with
     | Ok (`Legacy _) -> "the older volume"
     | Ok (`Workspace_scoped _) -> "its own volume"
+    | Error detail when String.starts_with ~prefix:"microvm_volume_choice_waiting" detail ->
+      "the operator chooses"
     | Error detail -> Alcotest.fail detail
   in
   let check label expected ~created_at prepare =
     let base_path = temp_dir "ws-unrecorded-" in
     prepare ~base_path;
     written (finish ~base_path ~created_at ~present:[ legacy ]);
-    Alcotest.(check string) label expected (starts_on ~base_path)
+    Alcotest.(check string) label expected
+      (starts_on ~base_path ~created_at ~present:[ legacy ])
   in
   let booted ~base_path =
     written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:legacy)
@@ -6455,31 +6532,41 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
          ~remove:(remove ~base_path ~listing:(Unix.WEXITED 1, "", "no daemon")));
   check "removed after it moved to another sandbox" "its own volume" ~created_at:second
     (fun ~base_path -> finalize ~base_path ~teardown:(Ok ()) ~remove:(fun () -> Ok ()));
-  check "removed without a mark on its record" "its own volume" ~created_at:second booted;
+  check "removed without a mark on its record" "the operator chooses" ~created_at:second booted;
   (* A volume of the newer name that no record gives to the removed Keeper is
      neither used nor deleted: [run] fails the test on a delete. *)
   let base_path = temp_dir "ws-unrecorded-" in
   let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
-  let refused label =
-    match finish ~base_path ~created_at:second ~present:[ work ] with
-    | Ok () -> Alcotest.fail (label ^ ": a new Keeper may start on the volume")
-    | Error detail ->
-      List.iter
-        (fun affix ->
-           Alcotest.(check bool) (label ^ ": the refusal names " ^ affix) true
-             (Astring.String.is_infix ~affix detail))
-        [ work; Volume_record.path ~base_path ~keeper_name ]
-  in
   finalize ~base_path ~teardown:(Error "guest state unknown")
     ~remove:(remove ~base_path ~listing:(volumes [ work ]));
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   Alcotest.(check bool) "an unrecorded volume of the removed Keeper is set aside" true
     (Volume_record.withheld (volume_record ~base_path ~keeper_name) ~volume:work);
-  Sys.remove (Volume_record.path ~base_path ~keeper_name);
+  (* Losing a committed record is different from starting in a fresh folder.
+     A remaining preservation file permits neither removal nor adoption. *)
+  let primary = Volume_record.path ~base_path ~keeper_name in
+  Sys.remove primary;
+  let no_command ~timeout_sec:_ _ =
+    Alcotest.fail "a missing primary must stop recovery before any container command"
+  in
+  Alcotest.(check bool) "removal cannot finish from the preservation file" true
+    (Result.is_error
+       (Runtime.finish_apple_volume_removal_with ~run:no_command ~timeout_sec:5.0
+          ~base_path ~keeper_name ~created_at:second ~sandbox_image:"base"));
+  Alcotest.(check bool) "no work volume is offered to another Keeper" true
+    (Result.is_error
+       (M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at:second
+          ~list:(fun () -> Ok [ work ])));
+  Alcotest.(check bool) "no replacement record was invented" false (Sys.file_exists primary);
+  Alcotest.(check bool) "the recovery evidence still prevents treating this as a new folder" true
+    (Result.is_error (Volume_record.load ~base_path ~keeper_name));
+  let base_path = temp_dir "ws-other-keeper-" in
+  let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
-  refused "another Keeper's record";
-  written (finish ~base_path ~created_at:second ~present:[])
+  written (finish ~base_path ~created_at:second ~present:[ work ]);
+  Alcotest.(check string) "another Keeper's record" "the operator chooses"
+    (starts_on ~base_path ~created_at:second ~present:[ work ])
 ;;
 
 let test_a_moved_folder_keeps_its_volume_record_and_a_copy_does_not () =
@@ -6523,7 +6610,7 @@ let test_an_unreadable_volume_record_names_no_volume () =
   Fs_compat.save_file path {|{"workspace":"/ws","used":null,"removal":"later","leftovers":[]}|};
   match
     M.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name:_ -> M.Volume_present) ~base_path ~keeper_name
+      ~list:(fun () -> Ok []) ~base_path ~keeper_name ~created_at:"2026-12-26T00:00:00Z"
   with
   | Ok _ -> Alcotest.fail "a volume was chosen without its record"
   | Error detail ->
@@ -6588,69 +6675,24 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
     | Ok v -> v
     | Error detail -> Alcotest.fail detail
   in
-  (* Case 1: both scoped and legacy exist -> scoped wins immediately without probing legacy. *)
-  let probed = ref [] in
-  let res_both =
+  let resolve list =
     Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        probed := volume_name :: !probed;
-        if String.equal volume_name scoped_work || String.equal volume_name legacy_work
-        then M.Volume_present
-        else M.Volume_absent)
-      ~base_path
-      ~keeper_name
+      ~list ~base_path ~keeper_name ~created_at:"2026-12-26T00:00:00Z"
   in
-  Alcotest.(check (list string)) "probed only scoped_work when present" [ scoped_work ] (List.rev !probed);
-  (match res_both with
-   | Ok (`Workspace_scoped (w, b)) ->
-     Alcotest.(check string) "scoped work selected" scoped_work w;
-     Alcotest.(check string) "scoped build selected" scoped_build b
-   | Ok (`Legacy _) -> Alcotest.fail "legacy volume hijacked existing workspace-scoped volume"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 2: scoped absent, legacy present -> the legacy work volume stays in
-     use, and the build volume boot deletes is still this workspace's own. *)
-  let res_legacy =
-    Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name ->
-        if String.equal volume_name legacy_work then M.Volume_present else M.Volume_absent)
-      ~base_path
-      ~keeper_name
+  let check label expected listed =
+    match resolve (fun () -> Ok listed) with
+    | Ok names -> Alcotest.(check bool) label true (names = expected)
+    | Error detail -> Alcotest.fail detail
   in
-  (match res_legacy with
-   | Ok (`Legacy (w, b)) ->
-     Alcotest.(check string) "legacy work preserved" legacy_work w;
-     Alcotest.(check string) "the build volume carries the workspace" scoped_build b
-   | Ok (`Workspace_scoped _) -> Alcotest.fail "expected legacy fallback when scoped absent"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 3: both absent -> new keeper gets workspace-scoped volumes. *)
-  let res_fresh =
-    Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-      ~probe:(fun ~volume_name:_ -> M.Volume_absent)
-      ~base_path
-      ~keeper_name
-  in
-  (match res_fresh with
-   | Ok (`Workspace_scoped (w, b)) ->
-     Alcotest.(check string) "fresh keeper gets scoped work" scoped_work w;
-     Alcotest.(check string) "fresh keeper gets scoped build" scoped_build b
-   | Ok (`Legacy _) -> Alcotest.fail "fresh keeper must not get legacy volumes"
-   | Error detail -> Alcotest.fail detail);
-  (* Case 4: probe failure fails closed on either probe. *)
-  Alcotest.(check bool) "scoped probe failure fails closed" true
-    (Result.is_error
-       (Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-          ~probe:(fun ~volume_name:_ -> M.Volume_probe_failed "daemon down")
-          ~base_path
-          ~keeper_name));
-  Alcotest.(check bool) "legacy probe failure fails closed" true
-    (Result.is_error
-       (Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
-          ~probe:(fun ~volume_name ->
-            if String.equal volume_name scoped_work
-            then M.Volume_absent
-            else M.Volume_probe_failed "daemon down")
-          ~base_path
-          ~keeper_name))
+  check "the scoped volume comes before a legacy one"
+    (`Workspace_scoped (scoped_work, scoped_build))
+    [ legacy_work; scoped_work ];
+  (* The legacy work volume stays in use, and the build volume boot deletes is
+     still this workspace's own. *)
+  check "a legacy volume alone" (`Legacy (legacy_work, scoped_build)) [ legacy_work ];
+  check "a new Keeper" (`Workspace_scoped (scoped_work, scoped_build)) [];
+  Alcotest.(check bool) "a listing that fails names no volume" true
+    (Result.is_error (resolve (fun () -> Error "daemon down")))
 ;;
 
 let test_policy_network_rollback_on_inspect_failure () =
@@ -7109,6 +7151,10 @@ let () =
             test_malformed_marker_cannot_authorize_volume_deletion
         ; Alcotest.test_case "release script drops only our claim" `Quick
             test_claim_scripts_release_the_last_claim_and_keep_others
+        ; Alcotest.test_case "a release that is asked again answers the same" `Quick
+            test_a_release_that_is_asked_again
+        ; Alcotest.test_case "a release says first that it leaves" `Quick
+            test_a_release_says_first_that_it_leaves
         ; Alcotest.test_case "claims argv carries the claimant and validates it" `Quick
             test_claims_read_argv_and_claimant_validation
         ; Alcotest.test_case "release keeps both volumes when the claim was sole" `Quick

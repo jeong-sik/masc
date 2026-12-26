@@ -1,0 +1,4 @@
+(test
+ (name test_keeper_microvm_volume_guest)
+ (modules test_keeper_microvm_volume_guest trial_volumes)
+ (libraries masc masc.masc_process masc.fs_compat masc_core alcotest eio eio_main uuidm unix))

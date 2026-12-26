@@ -3,17 +3,7 @@ open Masc_tui_core
 let estimated_viewport_rows (m : Model.t) =
   let rows = m.viewport.rows in
   match m.nav.overlay with
-  | Some (Nav.Settings _) -> max 4 (rows - 10)
-  | Some Nav.Incidents -> max 4 ((rows - 8) * 45 / 100)
-  | Some
-      ( Nav.Palette
-      | Nav.Queue_context _
-      | Nav.Inline_action _
-      | Nav.Ask_answer
-      | Nav.Account
-      | Nav.Help
-      | Nav.System_gate _ ) ->
-      max 4 (rows - 10)
+  | Some _ -> max 4 (rows - 10)
   | None -> (
       match m.nav.workspace with
       | Nav.Pulse -> max 4 (rows / 3)

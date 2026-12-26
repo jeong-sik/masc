@@ -21,10 +21,10 @@ type words = {
 
 let words ~tz_offset_sec idx = function
   | Infra_store.Entry_log e ->
-      let level, tone = H.log_level_badge e.level in
+      let level, tone = Timeline_text.level_badge e.level in
       {
         id = "log:" ^ Int.to_string e.seq;
-        at = H.format_local_hhmmss ~tz_offset_sec e.ts;
+        at = Timeline_text.time_of_day ~tz_offset_sec e.ts;
         source = badge "LOG" Theme.Status_historical;
         kind = badge level tone;
         component =
@@ -35,7 +35,7 @@ let words ~tz_offset_sec idx = function
   | Infra_store.Entry_event ev ->
       {
         id = "evt:" ^ Int.to_string idx;
-        at = H.format_unix_at (H.format_local_hhmmss ~tz_offset_sec) ev.at_unix;
+        at = H.format_unix_at (Timeline_text.time_of_day ~tz_offset_sec) ev.at_unix;
         source = badge "EVT" Theme.Status_ai;
         kind =
           badge

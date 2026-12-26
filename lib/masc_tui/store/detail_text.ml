@@ -33,45 +33,39 @@ let approval_lines ~key ~width raw =
       Atomic.set last_approval_lines (Some (key, width, raw, lines));
       lines
 
-let strip_trailing_colon_store s =
+let strip_trailing_colon s =
   let t = String.trim s in
   let len = String.length t in
   if len > 0 && Char.equal t.[len - 1] ':' then
     String.trim (String.sub t 0 (len - 1))
   else t
 
-let max_embedded_json_bytes_store = 262_144
-let max_embedded_json_attempts_store = 8
+let max_embedded_json_bytes = 262_144
+let max_embedded_json_attempts = 8
 
-let extract_embedded_json_store s =
+let extract_embedded_json s =
   let trimmed = String.trim s in
   let len = String.length trimmed in
-  if len < 2 || len > max_embedded_json_bytes_store then None
+  if len < 2 || len > max_embedded_json_bytes then None
   else
     let rec try_from attempts i =
-      if i >= len || attempts >= max_embedded_json_attempts_store then None
+      if i >= len || attempts >= max_embedded_json_attempts then None
       else if Char.equal trimmed.[i] '{' || Char.equal trimmed.[i] '[' then
         let candidate = String.sub trimmed i (len - i) in
         match Yojson.Safe.from_string candidate with
         | (`Assoc _ | `List _) as json ->
-            let prefix =
-              if i = 0 then ""
-              else strip_trailing_colon_store (String.sub trimmed 0 i)
+            let lead =
+              match strip_trailing_colon (String.sub trimmed 0 i) with
+              | "" -> None
+              | lead -> Some lead
             in
-            Some (prefix, json)
+            Some (lead, json)
         | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
             try_from (attempts + 1) (i + 1)
         | exception Yojson.Json_error _ -> try_from (attempts + 1) (i + 1)
       else try_from attempts (i + 1)
     in
     try_from 0 0
-
-let extract_embedded_json s =
-  match extract_embedded_json_store s with
-  | Some (prefix, json) ->
-      let prefix_opt = if String.equal prefix "" then None else Some prefix in
-      Some (prefix_opt, json)
-  | None -> None
 
 let ops_pad_content ~bp (r : Rect.t) =
   Masc_tui_ui.Card.pad_inner

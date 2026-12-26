@@ -21,13 +21,13 @@ function picture(ground: string, ...inks: readonly (readonly [colour: string, at
 }
 
 /** What is read of words in this colour, when the picture shows them so. */
-function read(colour: string, ground: string, shot: Pixels, painted = picture(ground, [LOUD, STROKES])): Lettered {
+function read(colour: string, ground: string, shot: Pixels, painted = picture(ground, [LOUD, STROKES]), shade?: Pixels): Lettered {
   const box = { x: 0, y: 0, w: WIDE, h: HIGH }
   const line: Line = {
     ...box, ink: box, view: box, block: 0, row: 0, at: 'e1', by: 'e1', chars: 15, text: 'fifteen letters', size: 8, weight: 400, family: 'Any', track: 0, upper: false,
-    points: STROKES, mixed: [], blanks: [], area: STROKES.length, colour, tints: [{ colour, strength: 1 }], filled: false, cast: false, drawn: false, idle: false, behind: false, rolls: false, cut: false, kept: false, lost: 0, within: 1, out: null,
+    points: STROKES, mixed: [], blanks: [], area: STROKES.length, colour, tints: [{ colour, strength: 1 }], filled: false, cast: !!shade, drawn: false, idle: false, behind: false, rolls: false, cut: false, kept: false, lost: 0, within: 1, out: null,
   }
-  return letters(line, { shot, bare: picture(ground), painted, loud: LOUD, scale: 1 })
+  return letters(line, { shot, bare: picture(ground), shade, painted, loud: LOUD, scale: 1 })
 }
 
 test('letters of another colour that lie over a third of a line cover that third', () => {
@@ -49,6 +49,11 @@ test('a line that comes out in another colour from end to end is not said to be 
 test('letters that a filter turns into another colour are read in that one', () => {
   const { shows, under } = read('#111111', '#000000', picture('#000000', ['#eeeeee', STROKES]))
   assert.deepEqual({ shows, under }, { shows: '#eeeeee', under: '#000000' })
+})
+
+test('white letters on white are read against the dark shadow that they cast', () => {
+  const { shows, under } = read('#ffffff', '#ffffff', picture('#404040', ['#ffffff', STROKES]), undefined, picture('#404040'))
+  assert.deepEqual({ shows, under }, { shows: '#ffffff', under: '#404040' })
 })
 
 test('a veil weakens letters and covers none', () => {

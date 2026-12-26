@@ -2,7 +2,8 @@
 // is, without its letters, and with all of them in one loud colour. Where the
 // last two differ stands a letter, be it ever so pale, and the second shows
 // what is behind it. This holds over pictures, gradients and anything that
-// lies across, where styles tell nothing.
+// lies across, where styles tell nothing. Letters that cast a shadow are read
+// against that too, from a fourth picture of the shadows alone.
 import { distance, fromHex, fromRgb, type Rgb, toHex, toRgb } from '../colour.ts'
 import type { Line, Meeting, Point } from './page.ts'
 import type { Patch } from './palette.ts'
@@ -14,6 +15,8 @@ import type { Tint } from './setting.ts'
 export interface Thrice {
   readonly shot: Pixels
   readonly bare: Pixels
+  /** Without its letters, and with the shadows that they cast. None where no letter casts one. */
+  readonly shade: Pixels | undefined
   readonly painted: Pixels
   /** The colour of the letters in the last one. */
   readonly loud: string
@@ -38,10 +41,10 @@ export interface Lettered extends Line {
   readonly veiled: boolean
 }
 
-/** Draws every letter of the page in this colour. Runs inside it. */
-export function paintLetters(colour: string): void {
+/** Draws every letter of the page in this colour, and its shadow or none. Runs inside it. */
+export function paintLetters(colour: string, shadows: boolean): void {
   const ID = 'painted-letters', s = document.getElementById(ID) ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: ID }))
-  s.textContent = `*, ::before, ::after, ::first-letter, ::marker, ::placeholder { transition: none !important; text-shadow: none !important;
+  s.textContent = `*, ::before, ::after, ::first-letter, ::marker, ::placeholder { transition: none !important; ${shadows ? '' : 'text-shadow: none !important;'}
   -webkit-text-fill-color: ${colour} !important; -webkit-text-stroke-color: transparent !important;
   text-decoration-color: transparent !important; text-emphasis-color: transparent !important }
 svg text, svg tspan, svg textPath { fill: ${colour} !important; stroke: transparent !important }`
@@ -130,8 +133,11 @@ export function letters(line: Line, drawn: Thrice): Lettered {
   const turned = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? undefined : comesOut(line, seen, gone, covered === null, drawn)
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
   const inked = () => { const spots = box.filter(letterIn(drawn)); return spots.length >= FEWEST ? spots : box }
-  const read = hardest(turned ? [turned] : line.tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour, plain: true }
-  return { ...line, ...read, shown: true, covered, hidden, veiled: !!turned }
+  const spots = seen.length >= FEWEST ? seen : inked(), on = (ground: Pixels) => hardest(turned ? [turned] : line.tints, spots, ground, along, wide)
+  const read = on(drawn.bare) ?? { under: line.colour, shows: line.colour, plain: true }, shaded = line.cast && drawn.shade ? on(drawn.shade) : undefined
+  // A dark shadow lifts white letters off a bright picture. One that does not help is only beside them.
+  const best = shaded && ratio(shaded.shows, shaded.under) > ratio(read.shows, read.under) ? shaded : read
+  return { ...line, ...best, shown: true, covered, hidden, veiled: !!turned }
 }
 
 /** The stretches of a line that are so wide and hold enough of its letters to tell something, from its first letter to its last. */

@@ -189,10 +189,10 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, GIVEN)
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
       const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
+      const painted = async (colour: string, shadows = false) => { await page.run(paintLetters, colour, shadows); return pixels() }
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
       const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
-      await page.run(paintLetters, 'transparent')
-      const bare = await pixels(), figures: Figured[] = []
+      const bare = await painted('transparent'), figures: Figured[] = []
       for (const f of facts.figures.filter(f => !f.behind)) {
         const far = figured(f, bare, HALF)
         if (!far) continue
@@ -203,16 +203,16 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       }
       // Over a picture or a gradient no style tells what is around a field.
       const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
-      const loud = loudOn(palette)
-      await page.run(paintLetters, loud)
-      const drawn = { shot, bare, painted: await pixels(), loud, scale: HALF }
+      const loud = loudOn(palette), shade = facts.lines.some(l => l.cast && l.within) ? await painted('transparent', true) : undefined
+      const drawn = { shot, bare, shade, painted: await painted(loud), loud, scale: HALF }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
+      const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, meetings, figures, frame, blank: counted.bins.length === 1 && !lines.some(l => l.shown) }), unread: [...facts.unread, ...unreadOf(facts, lines)],
+        measured: measure({ facts: { ...facts, controls }, lines, meetings, figures, frame, blank }), unread: [...facts.unread, ...unreadOf(facts, lines)],
       }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

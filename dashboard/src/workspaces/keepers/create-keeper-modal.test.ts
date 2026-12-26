@@ -129,6 +129,27 @@ describe('Keeper creation asks for a name and a role', () => {
     expect(postConfigPatchApi).not.toHaveBeenCalled()
   })
 
+  it('ties the server refusal to the instructions and lets the operator correct them', async () => {
+    schema()
+    vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
+      kind: 'validation', status: 422, code: 'validation_failed', retryable: false,
+      field: instructions.full_key, message: 'The server refusal can be translated.',
+    }))
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    const input = view.getByLabelText('개별 지시문')
+    fireEvent.input(input, { target: { value: 'OPERATOR_TODO' } })
+    create()
+    const alert = await view.findByRole('alert')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id)
+    expect(onCreated).not.toHaveBeenCalled()
+    enterRole()
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('keeper-alpha'))
+  })
+
   it('does not open a Keeper from a previous session when its write finishes late', async () => {
     schema()
     const { view, chooseDocker, enterRole, create, onCreated } = form()

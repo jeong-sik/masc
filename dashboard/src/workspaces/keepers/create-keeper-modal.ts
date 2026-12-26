@@ -12,6 +12,7 @@ import { useFocusScope } from '../../lib/use-focus-scope'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import {
   fetchConfigSchemaApi,
+  isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
   type ConfigFieldSpec,
@@ -77,6 +78,11 @@ interface CreateFields {
   readonly image: ConfigFieldSpec | null
   readonly endpoint: ConfigFieldSpec | null
   readonly backend: ConfigFieldSpec | null
+}
+
+interface CreationError {
+  readonly field: 'name' | 'instructions' | 'form'
+  readonly message: string
 }
 
 function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
@@ -174,7 +180,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [fields, setFields] = useState<CreateFields | null>(null)
   const { run: readSchema, loading } = useLatestRead()
   const write = useOneWrite<'create'>()
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<CreationError | null>(null)
   const [keeperName, setKeeperName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [order, setOrder] = useState<OrderChoice>({ kind: 'default' })
@@ -183,12 +189,12 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [endpointValue, setEndpointValue] = useState('')
   const [backendValue, setBackendValue] = useState('')
   const busy = write.running !== null
-  const invalidName = Boolean(fields && error && !keeperName.trim())
-  const invalidInstructions = Boolean(fields && error && !invalidName && !instructions.trim())
+  const invalidName = error?.field === 'name'
+  const invalidInstructions = error?.field === 'instructions'
   const modalRef = useRef<HTMLDivElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const instructionsRef = useRef<HTMLTextAreaElement>(null)
-  const focus = useKeeperCreateFocus(fields && !invalidName && !invalidInstructions ? error : null)
+  const focus = useKeeperCreateFocus(error?.message ?? null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
 
@@ -224,7 +230,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
       if (!wanted()) return
       const parsed = res.ok ? createFields(res.value) : err(res.error.message)
       if (parsed.ok) setFields(parsed.value)
-      else setError(parsed.error)
+      else setError({ field: 'form', message: parsed.error })
     })
   }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
@@ -287,17 +293,17 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     const trimmed = keeperName.trim()
     if (!trimmed) {
       nameInputRef.current?.focus()
-      setError('이름을 적어 주세요.')
+      setError({ field: 'name', message: '이름을 적어 주세요.' })
       return
     }
     if (!instructions.trim()) {
       instructionsRef.current?.focus()
-      setError(say('이 Keeper가 맡을 일을 적어 주세요.', 'Describe what this Keeper should do.'))
+      setError({ field: 'instructions', message: say('이 Keeper가 맡을 일을 적어 주세요.', 'Describe what this Keeper should do.') })
       return
     }
     const changes = buildChanges(fields)
     if (!changes.ok) {
-      setError(changes.error)
+      setError({ field: 'form', message: changes.error })
       return
     }
     focus.pending()
@@ -312,10 +318,18 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         })
         if (!wanted()) return
         // The receipt decoder accepts only applied writes.
-        if (res.ok) props.onCreated(trimmed)
-        else setError(res.error.message)
+        if (res.ok) {
+          props.onCreated(trimmed)
+        } else if (isConfigDraftRejection(res.error) && res.error.field === INSTRUCTIONS_FIELD) {
+          setError({
+            field: 'instructions',
+            message: say('개별 지시문에 남은 예시 문구를 지우고 맡길 일을 적어 주세요.', 'Replace the placeholder in the instructions with this Keeper’s role.'),
+          })
+        } else {
+          setError({ field: 'form', message: res.error.message })
+        }
       } catch (err) {
-        if (wanted()) setError(err instanceof Error ? err.message : String(err))
+        if (wanted()) setError({ field: 'form', message: err instanceof Error ? err.message : String(err) })
       }
     })
   }
@@ -345,7 +359,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         </div>
 
         <div className="kp-create-fields kp-operator-fields">
-          ${!fields && error && html`<div className="ap-error" role="alert">${error}</div>`}
+          ${!fields && error && html`<div className="ap-error" role="alert">${error.message}</div>`}
 
           <div className="kp-kv-box">
             <label htmlFor=${`${id}-name`} className="kp-kv-k">이름</label>
@@ -418,7 +432,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
               `}
         </div>
         ${fields && error && html`
-          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error}</div>
+          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error.message}</div>
         `}
         <div className="kp-lifecycle-bar" ...${focus.actions}>
           <button type="submit" className="btn-primary" disabled=${busy || !fields}>

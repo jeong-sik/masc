@@ -865,30 +865,39 @@ let sync_runtime_connector_hot_reload ~base_path ~ops ~commit_order committed_te
    incomplete profile can still be repaired on its own. *)
 let validate_boot_fields ~target ~ops ~keeper_name
     (defaults : Keeper_types_profile.keeper_profile_defaults) =
+  let key = Keeper_toml_key.Instructions in
+  let instructions () =
+    Keeper_types_profile.validate_keeper_instructions defaults.instructions
+    |> Result.map_error (fun message -> Some (Keeper_toml_key.full_name key), message)
+  in
   match target with
   | Target_runtime | Target_group _ -> Ok ()
   | Target_keeper _ ->
-    if ops_touch_runtime_key ~ops [ "keeper"; "instructions" ]
-    then Keeper_types_profile.validate_keeper_instructions defaults.instructions
-    else Ok ()
+    let table, field = Keeper_toml_key.table_and_key key in
+    if ops_touch_runtime_key ~ops [ table; field ] then instructions () else Ok ()
   | Target_keeper_create ->
     let open Result.Syntax in
-    let* () = Keeper_types_profile.validate_keeper_instructions defaults.instructions in
-    Result.map ignore (Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults)
+    let* () = instructions () in
+    Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults
+    |> Result.map ignore
+    |> Result.map_error (fun message -> None, message)
 ;;
 
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
+  let reject message = Error (None, message) in
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
   match Otoml.Parser.from_string after_text with
   | exception Otoml.Parse_error (_, msg) ->
-    Error ("patched TOML failed to parse: " ^ msg)
+    reject ("patched TOML failed to parse: " ^ msg)
   | toml ->
     (match target with
-     | Target_group id -> validate_patched_group ~config ~id ~ops ~after_text
+     | Target_group id ->
+       validate_patched_group ~config ~id ~ops ~after_text
+       |> Result.map_error (fun message -> None, message)
      | Target_runtime ->
        (match Keeper_runtime_config.validate_source_text after_text with
-        | Error msg -> Error ("runtime config validation failed: " ^ msg)
+        | Error msg -> reject ("runtime config validation failed: " ^ msg)
         | Ok report ->
           if not (Keeper_runtime_config.validation_report_is_valid report)
           then (
@@ -902,24 +911,24 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
               | Some i -> Printf.sprintf "%s: %s" i.key i.detail
               | None -> "runtime setting validation failed"
             in
-            Error first_err)
+            reject first_err)
           else (
             match validate_connector_runtime_ops ~ops toml with
-            | Error msg -> Error msg
+            | Error msg -> reject msg
             | Ok () ->
               (match
                  Runtime_config_commit.validate_config_text ~runtime_config_path:target_path after_text
                with
                | Ok () -> Ok []
-               | Error msg -> Error ("runtime validation failed: " ^ msg))))
+               | Error msg -> reject ("runtime validation failed: " ^ msg))))
      | Target_keeper _ | Target_keeper_create ->
        (match Keeper_toml_loader.parse_toml after_text with
-        | Error msg -> Error ("keeper TOML parse failed: " ^ msg)
+        | Error msg -> reject ("keeper TOML parse failed: " ^ msg)
         | Ok doc ->
           let unknown = Keeper_types_profile.detect_unknown_keeper_toml_keys doc in
           if unknown <> []
           then
-            Error
+            reject
               ("unknown keeper TOML keys: " ^ String.concat ", " unknown)
           else (
             (* Verify keeper.name matches target filename and passes validate_name *)
@@ -964,10 +973,10 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
               | None, None -> Error "keeper.name is required"
             in
             match name_check with
-            | Error msg -> Error msg
+            | Error msg -> reject msg
             | Ok keeper_name ->
               (match Keeper_types_profile.profile_defaults_of_toml doc with
-               | Error msg -> Error ("keeper profile validation failed: " ^ msg)
+               | Error msg -> reject ("keeper profile validation failed: " ^ msg)
                | Ok defaults ->
                  let open Result.Syntax in
                  let* () = validate_boot_fields ~target ~ops ~keeper_name defaults in
@@ -992,14 +1001,14 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                                    error ))
                  in
                  (match group_check with
-                  | Error _ as error -> error
+                  | Error msg -> reject msg
                   | Ok () ->
                     let unknown_deny =
                       Keeper_types_profile.unknown_deny_tools defaults.tool_deny
                     in
                     if unknown_deny <> []
                     then
-                      Error
+                      reject
                         ("unknown keeper.tools.deny tools: "
                          ^ String.concat ", " unknown_deny)
                     else Ok [])))))
@@ -1297,7 +1306,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                      (Ok None)
                      assignment_ops
                in
-               let prepared_res =
+               let edited =
                  let open Result.Syntax in
                  let* desired_assignment_opt = assignment_target_res in
                  let* after_text =
@@ -1356,6 +1365,13 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                               , rt_diff
                               , rt_hunks )))
                  in
+                 Ok (after_text, runtime_assign_preview)
+               in
+               let prepared_res =
+                 let open Result.Syntax in
+                 let* after_text, runtime_assign_preview =
+                   Result.map_error (fun message -> None, message) edited
+                 in
                  let* warnings =
                    if file_ops = []
                       && target <> Target_keeper_create
@@ -1377,7 +1393,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                  Ok (after_text, warnings, runtime_assign_preview)
                in
                (match prepared_res with
-                | Error msg -> error_result Env.Validation_failed msg
+                | Error (field, msg) -> error_result ?field Env.Validation_failed msg
                 | Ok (after_text, warnings, runtime_assign_preview) ->
                   (let after_sha256 = Env.sha256_hex after_text in
                    let file_changed =

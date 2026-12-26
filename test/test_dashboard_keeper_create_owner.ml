@@ -243,18 +243,27 @@ let test_a_refused_create_records_no_owner () =
 let test_a_create_boot_would_refuse_is_refused () =
   with_fixture (fun ~config fx ->
     let caller = Some (admin_caller fx) in
-    let refused name changes =
+    let refused ?field name changes =
       List.iter
         (fun dry_run ->
+          let response = create ~changes ~config ~caller ~dry_run name in
           Alcotest.(check int) (name ^ ": refused as invalid") 422
-            (status_of (create ~changes ~config ~caller ~dry_run name)))
+            (status_of response);
+          match field, response with
+          | Some expected, Error (_, body) ->
+            let open Yojson.Safe.Util in
+            Alcotest.(check string) "the editor can identify the rejected field" expected
+              (body |> member "error" |> member "field" |> to_string)
+          | Some _, Ok _ -> Alcotest.fail "an invalid declaration was accepted"
+          | None, _ -> ())
         [ true; false ];
       Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
       Alcotest.(check bool) (name ^ ": no file") false (definition_exists ~config name)
     in
-    refused "no-role" docker;
-    refused "blank-role" (set_keeper "instructions" " \n\t " :: docker);
-    refused "placeholder-role" (set_keeper "instructions" "OPERATOR_TODO" :: docker);
+    let invalid_role = refused ~field:"keeper.instructions" in
+    invalid_role "no-role" docker;
+    invalid_role "blank-role" (set_keeper "instructions" " \n\t " :: docker);
+    invalid_role "placeholder-role" (set_keeper "instructions" "OPERATOR_TODO" :: docker);
     refused "no-profile" [ instructions ];
     refused "docker-no-image" [ instructions; set_keeper "sandbox_profile" "docker" ];
     refused "microvm-no-image" [ instructions; set_keeper "sandbox_profile" "microvm" ];

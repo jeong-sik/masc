@@ -111,7 +111,7 @@ type part =
   { part_index : int
   ; part_kind : part_kind
   ; part_bytes : int
-  ; part_sha256 : string
+  ; part_sha256 : Agent_core_sha256.t
   }
 
 (** A row and its parts, read without opening any blob. *)
@@ -238,14 +238,14 @@ val part_content_to_json
 
 (** {1 Payloads} *)
 
-(** The bytes of one artifact and their SHA-256 hex digest: what the domain
+(** The bytes of one artifact and their SHA-256 digest: what the domain
     pool computes for every message and tool schema of a snapshot before the
     writer looks up reuse and stores what is new. The blob owner computes
     the digest once; this alias adds no wrapper or filesystem authority. *)
 type payload = Tool_blob_store.prepared_payload
 
 val payload_bytes : payload -> string
-val payload_sha256 : payload -> string
+val payload_sha256 : payload -> Agent_core_sha256.t
 
 (** The canonical message encoding as the snapshot stores it, with its
     digest. Pure; safe on any domain. *)

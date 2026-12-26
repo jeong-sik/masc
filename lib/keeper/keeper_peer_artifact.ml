@@ -12,7 +12,9 @@ type fetched = { blob : Tool_output.artifact_ref; content : string }
 type fetch_error = Absent of Keeper_peer_artifact_ref.t | Unreadable of string
 
 let fetch_error_to_string = function
-  | Absent artifact -> Printf.sprintf "Exported artifact %s is absent" (artifact :> string)
+  | Absent artifact ->
+    Printf.sprintf "Exported artifact %s is absent"
+      (Agent_core_sha256.to_hex (artifact :> Agent_core_sha256.t))
   | Unreadable detail -> detail
 
 let fetch_error_class = function
@@ -22,7 +24,7 @@ let fetch_error_class = function
     Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable
 
 let fetch ~config (artifact : Keeper_peer_artifact_ref.t) =
-  let sha256 = (artifact :> string) in
+  let sha256 = (artifact :> Agent_core_sha256.t) in
   let* content = Tool_blob_store.fetch (Tool_blob_store.create ~base_path:config.Workspace.base_path)
       ~sha256 |> Result.map_error (fun error -> Unreadable (Tool_blob_store.fetch_error_to_string error)) in
   match content with
@@ -306,8 +308,10 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
       in
       with_host ~on_error folder Read (fun room ->
       let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in
-      let observed = Agent_core_sha256.hex content in
-      if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then (
+      let actual = Agent_core_sha256.digest_string content in
+      let observed = Agent_core_sha256.to_hex actual in
+      if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) ->
+          Agent_core_sha256.equal actual (digest :> Agent_core_sha256.t)) digest then (
         let exec = write (`Assoc ["mode", `String "overwrite"; "path", `String path; "content", `String content]) in
         let write_status, outcome =
           match exec.Keeper_tool_execution.disposition with

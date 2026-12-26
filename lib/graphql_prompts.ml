@@ -236,7 +236,7 @@ let prompt_capture_index_block_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (b : Keeper_prompt_capture.index_block) ->
-            b.ib_sha256)
+            Agent_core_sha256.to_hex b.ib_sha256)
       ; Schema.field "destination"
           ~typ:(Schema.non_null prompt_block_destination_typ)
           ~args:Arg.[]

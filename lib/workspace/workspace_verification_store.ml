@@ -8,7 +8,7 @@ type artifact_payload =
   | Binary_payload of
       { data : string  (** the raw bytes as read; the store persists them as the evidence body *)
       ; bytes : int  (** the byte count, measured on the original *)
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; format : binary_format  (** derived from the reference's extension *)
       }
 
@@ -148,7 +148,7 @@ let payload_of_complete_bytes ~path content =
            { data = content
            ; bytes = String.length content
            ; format
-           ; sha256 = Agent_core_sha256.hex content
+           ; sha256 = Agent_core_sha256.digest_string content
            })
   | None ->
       (match scan_utf8 content with
@@ -354,8 +354,8 @@ let delete_filed_bodies ~base_path ~request_id =
 type binary_body_identity_mismatch =
   { expected_bytes : int
   ; actual_bytes : int
-  ; expected_sha256 : string
-  ; actual_sha256 : string
+  ; expected_sha256 : Agent_core_sha256.t
+  ; actual_sha256 : Agent_core_sha256.t
   }
 
 type read_binary_error =
@@ -401,8 +401,9 @@ let read_binary_body_at_limit ~max_bytes ~base_path (item : submitted_evidence_i
          { bytes = body.file_size; ceiling = max_bytes })
      | Ok (Some body) ->
        let actual_bytes = String.length body.content in
-       let actual_sha256 = Agent_core_sha256.hex body.content in
-       if actual_bytes <> expected_bytes || not (String.equal actual_sha256 expected_sha256)
+       let actual_sha256 = Agent_core_sha256.digest_string body.content in
+       if actual_bytes <> expected_bytes
+          || not (Agent_core_sha256.equal actual_sha256 expected_sha256)
        then Error (Body_identity_mismatch
          { expected_bytes; actual_bytes; expected_sha256; actual_sha256 })
        else Ok body.content)

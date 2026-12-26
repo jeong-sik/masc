@@ -115,7 +115,8 @@ type checked_files =
   | Not_compared of { reference : string; reason : string }
 
 type submitted_evidence_item =
-  | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_collaboration of
+      { reference : string; content : string; sha256 : Agent_core_sha256.t }
   | Evidence_check of
       { reference : string
       ; run : (string * Yojson.Safe.t) list
@@ -145,7 +146,7 @@ type submitted_evidence_item =
   | Evidence_artifact_binary of
       { reference : string
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; format : binary_format
       ; body : string option
       (* base_path-relative path of the persisted bytes; [None] when the
@@ -309,7 +310,7 @@ let checked_files_of_yojson = function
 let submitted_evidence_item_fields = function
   | Evidence_collaboration {reference; content; sha256} ->
     ["kind", `String "collaboration"; "reference", `String reference;
-      "content", `String content; "sha256", `String sha256]
+      "content", `String content; "sha256", `String (Agent_core_sha256.to_hex sha256)]
   | Evidence_check { reference; run; files } ->
     [ "kind", `String "check"
     ; "reference", `String reference
@@ -343,7 +344,7 @@ let submitted_evidence_item_fields = function
     [ "kind", `String "artifact_binary"
     ; "reference", `String reference
     ; "bytes", `Int bytes
-    ; "sha256", `String sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex sha256)
     ; "format", `String (binary_format_to_string format)
     ]
     @ (match body with
@@ -460,7 +461,7 @@ let submitted_evidence_item_transport_to_yojson = function
       [ "kind", `String "artifact_body"
       ; "reference", `String reference
       ; "bytes", `Int blob.Tool_output.bytes
-      ; "sha256", `String blob.Tool_output.sha256
+      ; "sha256", `String (Agent_core_sha256.to_hex blob.Tool_output.sha256)
       ; "content_omitted", `Bool true
       ; ( "content_note"
         , `String
@@ -487,7 +488,7 @@ let submitted_evidence_item_transport_to_yojson = function
       ([ "kind", `String "artifact_binary"
        ; "reference", `String reference
        ; "bytes", `Int bytes
-       ; "sha256", `String sha256
+       ; "sha256", `String (Agent_core_sha256.to_hex sha256)
        ; "format", `String (binary_format_to_string format)
        ]
       @ (match body with
@@ -653,7 +654,7 @@ let submitted_evidence_item_metadata_to_yojson = function
       [ "kind", `String "artifact_body"
       ; "reference", `String reference
       ; "bytes", `Int blob.Tool_output.bytes
-      ; "sha256", `String blob.Tool_output.sha256
+      ; "sha256", `String (Agent_core_sha256.to_hex blob.Tool_output.sha256)
       ]
   | Evidence_invalid_reference ->
     `Assoc
@@ -671,7 +672,7 @@ let submitted_evidence_item_metadata_to_yojson = function
       ([ "kind", `String "artifact_binary"
        ; "reference", `String reference
        ; "bytes", `Int bytes
-       ; "sha256", `String sha256
+       ; "sha256", `String (Agent_core_sha256.to_hex sha256)
        ; "format", `String (binary_format_to_string format)
        ]
       @ (match body with
@@ -724,9 +725,13 @@ let submitted_evidence_item_of_yojson = function
        let* sha256 = string_field "sha256" in
        let* () = match collaboration_reference reference with
          | Some _ -> Ok () | None -> Error "invalid collaboration reference" in
-       if not (String.equal sha256 (Agent_core_sha256.hex content)) then
-         Error "submitted collaboration digest mismatch"
-       else (match Yojson.Safe.from_string content with
+       let* sha256 = match Agent_core_sha256.of_hex sha256 with
+         | Ok sha256
+           when Agent_core_sha256.equal sha256 (Agent_core_sha256.digest_string content) ->
+           Ok sha256
+         | Ok _ | Error (_ : Agent_core_sha256.hex_error) ->
+           Error "submitted collaboration digest mismatch" in
+       (match Yojson.Safe.from_string content with
          | `Assoc _ -> Ok (Evidence_collaboration {reference; content; sha256})
          | _ -> Error "submitted collaboration content must be an object"
          | exception Yojson.Json_error detail -> Error detail)
@@ -860,6 +865,12 @@ let submitted_evidence_item_of_yojson = function
          | None -> Error "submitted evidence binary artifact is missing bytes"
        in
        let* sha256 = string_field "sha256" in
+       let* sha256 =
+         Agent_core_sha256.of_hex sha256
+         |> Result.map_error (fun error ->
+           "submitted evidence binary artifact sha256: "
+           ^ Agent_core_sha256.hex_error_to_string error)
+       in
        let* format_word = string_field "format" in
        let format = binary_format_of_word format_word in
        let* body =
@@ -1022,7 +1033,7 @@ let submitted_evidence_identity_line (item : Yojson.Safe.t) =
       (Printf.sprintf
          "%s (stored whole: %s)"
          reference
-         (String.sub blob.Tool_output.sha256 0 (min 12 (String.length blob.Tool_output.sha256))))
+         (String.sub (Agent_core_sha256.to_hex blob.Tool_output.sha256) 0 12))
   | Ok Evidence_invalid_reference ->
     Ok (Printf.sprintf "(unreadable: %s)" invalid_reference_code)
   | Ok (Evidence_artifact_unreadable { reference; reason }) ->
@@ -1046,7 +1057,7 @@ let submitted_evidence_identity_line (item : Yojson.Safe.t) =
       (Printf.sprintf
          "%s (binary: %s)"
          reference
-         (String.sub sha256 0 (min 12 (String.length sha256))))
+         (String.sub (Agent_core_sha256.to_hex sha256) 0 12))
 ;;
 
 let submitted_evidence_identity_lines (json : Yojson.Safe.t) =

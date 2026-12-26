@@ -1022,7 +1022,9 @@ let rec extract_blob_refs_from_json ~history_media ~seen ~acc_rev (json : Yojson
   match json with
   | `String text ->
     let keep_text (ref_ : Tool_output.artifact_ref) =
-      let key = "s:" ^ ref_.sha256 ^ ":" ^ ref_.mime ^ ":" ^ text in
+      let key =
+        "s:" ^ Agent_core_sha256.to_hex ref_.sha256 ^ ":" ^ ref_.mime ^ ":" ^ text
+      in
       if not (Hashtbl.mem seen key)
       then (
         Hashtbl.add seen key ();
@@ -1037,7 +1039,7 @@ let rec extract_blob_refs_from_json ~history_media ~seen ~acc_rev (json : Yojson
      | Tool_output.Result_envelope_manifest ref_ ->
        (* A result that went to a model inline is archived as its envelope
           text. The sweep needs the manifest it names, not the text. *)
-       let key = "a:" ^ ref_.sha256 ^ ":" ^ ref_.mime in
+       let key = "a:" ^ Agent_core_sha256.to_hex ref_.sha256 ^ ":" ^ ref_.mime in
        if not (Hashtbl.mem seen key)
        then (
          Hashtbl.add seen key ();
@@ -1050,7 +1052,7 @@ let rec extract_blob_refs_from_json ~history_media ~seen ~acc_rev (json : Yojson
   | `Assoc fields ->
     (match Tool_output.normalized_artifact_ref_of_json json with
      | Tool_output.Decoded_normalized_artifact_ref ref_ ->
-       let key = "a:" ^ ref_.sha256 ^ ":" ^ ref_.mime in
+       let key = "a:" ^ Agent_core_sha256.to_hex ref_.sha256 ^ ":" ^ ref_.mime in
        if not (Hashtbl.mem seen key)
        then (
          Hashtbl.add seen key ();

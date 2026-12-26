@@ -1,7 +1,7 @@
 (** Explicit workspace-wide human confirmation of one immutable report revision.
     Fetching, listing and rendering never construct confirmation records. *)
 type state = Checked | Unchecked
-type target = private { id : string; revision : int; body_sha256 : string }
+type target = private { id : string; revision : int; body_sha256 : Agent_core_sha256.t }
 type request = private
   { target : target; state : state; expected_change_id : string option }
 type t = private

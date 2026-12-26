@@ -565,7 +565,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
             let target = { Draft.artifact_id; generation = Random_id.uuid_v7 () } in
             let* entry, history =
               Draft.open_entry ~target ~base_publication:base.revision
-                ~base_sha256:base.body.sha256 ~blocks ~actor ~at
+                ~base_sha256:(Agent_core_sha256.to_hex base.body.sha256) ~blocks ~actor ~at
               |> Result.map_error (fun m -> Open_invalid m)
             in
             let* view =
@@ -952,9 +952,7 @@ let publish_impl
                match Draft.render_at_rev initial_history draft_revision with
                | Error msg -> Publish_invalid msg
                | Ok rendered_content ->
-                 let rendered_sha256 =
-                   Agent_core_sha256.hex rendered_content
-                 in
+                 let rendered_sha256 = Agent_core_sha256.digest_string rendered_content in
                  let rec record_published_line
                      (snapshot : Fs_compat.private_jsonl_snapshot)
                      history
@@ -972,7 +970,7 @@ let publish_impl
                      match
                        Draft.apply_published history
                          ~publication:pub_rev.revision
-                         ~base_sha256:pub_rev.body.sha256
+                         ~base_sha256:(Agent_core_sha256.to_hex pub_rev.body.sha256)
                          ~draft_revision
                          ~actor
                          ~at:(Types_core.now_iso ())
@@ -1014,7 +1012,7 @@ let publish_impl
                       && link_unchanged goal_id latest.goal_id
                     in
                     if latest.revision = initial_draft.base_publication + 1
-                       && String.equal latest.body.sha256 rendered_sha256
+                       && Agent_core_sha256.equal latest.body.sha256 rendered_sha256
                        && metadata_unchanged
                     then
                       (* Idempotent recovery after Base_uncertain: publication
@@ -1025,8 +1023,10 @@ let publish_impl
                          given here would be dropped. *)
                       record_published_line initial_snapshot initial_history latest
                     else if latest.revision = initial_draft.base_publication
-                            && String.equal latest.body.sha256 initial_draft.base_sha256
-                            && String.equal latest.body.sha256 rendered_sha256
+                            && String.equal
+                                 (Agent_core_sha256.to_hex latest.body.sha256)
+                                 initial_draft.base_sha256
+                            && Agent_core_sha256.equal latest.body.sha256 rendered_sha256
                             && metadata_unchanged
                     then
                       Published
@@ -1035,7 +1035,10 @@ let publish_impl
                         ; already_current = true
                         }
                     else if latest.revision <> initial_draft.base_publication
-                            || not (String.equal latest.body.sha256 initial_draft.base_sha256)
+                            || not
+                                 (String.equal
+                                    (Agent_core_sha256.to_hex latest.body.sha256)
+                                    initial_draft.base_sha256)
                     then Publication_moved { latest = latest.revision }
                     else
                       let effective_title =

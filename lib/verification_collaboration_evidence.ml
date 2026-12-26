@@ -197,7 +197,7 @@ let capture ~config ~authority ~references =
        left after that. A digest of the other bytes would fit no stored copy,
        and the record that holds the item could not be read. *)
     let content = Safe_ops.sanitize_text_utf8 (Yojson.Safe.to_string source) in
-    let sha256 = Agent_core_sha256.hex content in
+    let sha256 = Agent_core_sha256.digest_string content in
     Ok (Store.Evidence_collaboration {reference; content; sha256}) in
   let rec collect items = function
     | [] -> Ok (List.rev items)

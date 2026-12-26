@@ -20,8 +20,8 @@ let withheld_fields = function
     [ "reason", `String "body_identity_mismatch"
     ; "expected_bytes", `Int expected_bytes
     ; "actual_bytes", `Int actual_bytes
-    ; "expected_sha256", `String expected_sha256
-    ; "actual_sha256", `String actual_sha256
+    ; "expected_sha256", `String (Agent_core_sha256.to_hex expected_sha256)
+    ; "actual_sha256", `String (Agent_core_sha256.to_hex actual_sha256)
     ]
   | Over_delivery_ceiling { bytes; ceiling } ->
     [ "reason", `String "over_delivery_ceiling"
@@ -130,7 +130,7 @@ let file_to_yojson ~base_path ~index = function
     let open Result.Syntax in
     let text ~name content =
       Ok (name, Base64.encode_string content, String.length content,
-        Agent_core_sha256.hex content) in
+        Agent_core_sha256.digest_string content) in
     let artifact_name reference =
       match Store.classify_evidence_reference reference with
       | Store.Artifact_reference relative when Store.valid_producer_relative_path relative ->
@@ -144,7 +144,7 @@ let file_to_yojson ~base_path ~index = function
       | None -> Error "The selected evidence item does not exist"
       | Some (Store.Evidence_note content) -> text ~name:"note.txt" content
       | Some (Store.Evidence_collaboration { content; sha256; _ }) ->
-        if not (String.equal sha256 (Agent_core_sha256.hex content))
+        if not (Agent_core_sha256.equal sha256 (Agent_core_sha256.digest_string content))
         then Error "The collaboration snapshot does not match its submitted SHA-256"
         else text ~name:"source.json" content
       | Some (Store.Evidence_check _ as item) ->
@@ -162,8 +162,8 @@ let file_to_yojson ~base_path ~index = function
         (match stored with
          | Ok (Some body)
            when String.length body = blob.Tool_output.bytes
-                && String.equal
-                     (Agent_core_sha256.hex body)
+                && Agent_core_sha256.equal
+                     (Agent_core_sha256.digest_string body)
                      blob.Tool_output.sha256 ->
            text ~name body
          | Ok (Some _) | Error (Tool_blob_store.Integrity_mismatch _) ->
@@ -173,8 +173,7 @@ let file_to_yojson ~base_path ~index = function
            Error
              ("The stored text cannot be read from the blob store: "
               ^ Fs_compat.owned_regular_file_read_error_to_string error)
-         | Error (Tool_blob_store.Invalid_sha256 _ | Tool_blob_store.Too_large _
-                | Tool_blob_store.Invalid_max_bytes _) ->
+         | Error (Tool_blob_store.Too_large _ | Tool_blob_store.Invalid_max_bytes _) ->
            Error "The stored text cannot be read from the blob store")
       | Some (Store.Evidence_artifact { reference; content; bytes }) ->
         if String.length content <> bytes then Error "The text snapshot does not contain the complete recorded file"
@@ -195,7 +194,7 @@ let file_to_yojson ~base_path ~index = function
     Ok (`Assoc [ "task_id", `String request.task_id;
       "verification_id", `String request.id; "item_index", `Int index;
       "name", `String name; "body_base64", `String body_base64;
-      "bytes", `Int bytes; "sha256", `String sha256 ])
+      "bytes", `Int bytes; "sha256", `String (Agent_core_sha256.to_hex sha256) ])
 
 type inspection =
   { task_id : string

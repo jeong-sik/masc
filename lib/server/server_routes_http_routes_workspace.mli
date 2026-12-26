@@ -112,14 +112,13 @@ type workspace_file_read_error =
 
 type workspace_file_save_error =
   | Save_invalid_path
-  | Save_invalid_revision
   | Save_conflict
   | Save_too_large
   | Save_read_failed of workspace_file_read_error
   | Save_write_failed of Fs_compat.capability_write_error
   | Save_recovery_unavailable of Keeper_publication_recovery_availability.unavailable
   | Save_recovery_release_failed of {
-      save_result : (string, workspace_file_save_error) result;
+      save_result : (Agent_core_sha256.t, workspace_file_save_error) result;
       release_failure : Fs_compat.Publication_recovery.lane_release_failure;
     }
   | Save_io_failed of { publication_may_have_started : bool; detail : string }
@@ -298,21 +297,22 @@ module For_testing : sig
     safe_workspace_file ->
     (string, workspace_file_read_error) result
 
-  val workspace_file_revision : base:string -> safe_workspace_file -> string -> string
+  val workspace_file_revision :
+    base:string -> safe_workspace_file -> string -> Agent_core_sha256.t
   (** Bind original bytes to the canonical workspace root and resolved target. *)
 
   val save_workspace_file :
     publication_recovery:Keeper_publication_recovery_availability.provider ->
-    base:string -> path:string -> expected_revision:string -> content:string ->
-    (string, workspace_file_save_error) result
+    base:string -> path:string -> expected_revision:Agent_core_sha256.t -> content:string ->
+    (Agent_core_sha256.t, workspace_file_save_error) result
   (** Replace an existing permitted file, preserving ordinary permission bits.
       Success returns the revision of the committed bytes. *)
 
   val save_workspace_file_before_publication :
     before_publication:(unit -> unit) ->
     publication_recovery:Keeper_publication_recovery_availability.provider ->
-    base:string -> path:string -> expected_revision:string -> content:string ->
-    (string, workspace_file_save_error) result
+    base:string -> path:string -> expected_revision:Agent_core_sha256.t -> content:string ->
+    (Agent_core_sha256.t, workspace_file_save_error) result
   (** Exercise a directory/root change after revision comparison, before staging,
       while the production root and parent capabilities are held. *)
 end

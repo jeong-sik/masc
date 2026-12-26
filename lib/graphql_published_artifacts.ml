@@ -257,7 +257,8 @@ let make_bundle ~authorize =
         [ Schema.field "sha256"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (b : Tool_output.artifact_ref) -> b.sha256)
+            ~resolve:(fun _ (b : Tool_output.artifact_ref) ->
+              Agent_core_sha256.to_hex b.sha256)
         ; Schema.field "bytes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]

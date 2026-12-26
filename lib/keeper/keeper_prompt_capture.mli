@@ -64,7 +64,7 @@ val block_destination_to_string : block_destination -> string
 type index_block =
   { ib_id : Prompt_block_id.t
   ; ib_bytes : int
-  ; ib_sha256 : string
+  ; ib_sha256 : Agent_core_sha256.t
   ; ib_destination : block_destination
   }
 
@@ -98,7 +98,7 @@ type block_diff =
   | Block_added of
       { id : Prompt_block_id.t
       ; to_bytes : int
-      ; to_sha256 : string
+      ; to_sha256 : Agent_core_sha256.t
       ; to_destination : block_destination
       ; added_lines : int
       ; hunks : Line_diff.hunk list
@@ -106,7 +106,7 @@ type block_diff =
   | Block_removed of
       { id : Prompt_block_id.t
       ; from_bytes : int
-      ; from_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
       ; from_destination : block_destination
       ; removed_lines : int
       ; hunks : Line_diff.hunk list
@@ -116,8 +116,8 @@ type block_diff =
       ; from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
-      ; from_sha256 : string
-      ; to_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
+      ; to_sha256 : Agent_core_sha256.t
       ; from_destination : block_destination
       ; to_destination : block_destination
       ; added_lines : int
@@ -127,7 +127,7 @@ type block_diff =
   | Block_unchanged of
       { id : Prompt_block_id.t
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; destination : block_destination
       }
 
@@ -136,17 +136,17 @@ type carrier_diff =
   | Carrier_both_absent
   | Carrier_same of
       { bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       }
   | Carrier_added of
       { to_bytes : int
-      ; to_sha256 : string
+      ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int
       ; hunks : Line_diff.hunk list
       }
   | Carrier_removed of
       { from_bytes : int
-      ; from_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
       ; removed_lines : int
       ; hunks : Line_diff.hunk list
       }
@@ -154,8 +154,8 @@ type carrier_diff =
       { from_bytes : int
       ; to_bytes : int
       ; delta_bytes : int
-      ; from_sha256 : string
-      ; to_sha256 : string
+      ; from_sha256 : Agent_core_sha256.t
+      ; to_sha256 : Agent_core_sha256.t
       ; added_lines : int
       ; removed_lines : int
       ; hunks : Line_diff.hunk list

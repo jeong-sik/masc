@@ -124,7 +124,8 @@ let set_with_rewrite ~rewrite ~base_path ~actor (request : Check.request) = prot
   let* (_, revision, _) =
     Artifacts.read ~base_path ~id:request.target.id ~revision:(Some request.target.revision)
     |> Result.map_error (fun error -> Artifact_error error) in
-  let* () = if String.equal revision.body.sha256 request.target.body_sha256 then Ok ()
+  let* () =
+    if Agent_core_sha256.equal revision.body.sha256 request.target.body_sha256 then Ok ()
     else Error (Invalid "artifact revision digest mismatch") in
   let dir = root ~base_path in
   let* _ = directory_entries ~base_path in

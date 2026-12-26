@@ -113,28 +113,28 @@ let outcome_to_string = function
       operation
       (replay_journal_to_string journal)
       output_ref.Tool_output.bytes
-      output_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex output_ref.Tool_output.sha256)
   | Applied_with_warning { operation; detail_ref; journal } ->
     Printf.sprintf
       "applied_with_warning operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Failed { operation; detail_ref; journal } ->
     Printf.sprintf
       "failed operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Indeterminate { operation; detail_ref; journal } ->
     Printf.sprintf
       "indeterminate operation=%s journal=%s detail_bytes=%d detail_sha256=%s"
       operation
       (replay_journal_to_string journal)
       detail_ref.Tool_output.bytes
-      detail_ref.Tool_output.sha256
+      (Agent_core_sha256.to_hex detail_ref.Tool_output.sha256)
   | Repair_required { operation; stage; detail } ->
     Printf.sprintf
       "repair_required operation=%s stage=%s detail_sha256=%s"

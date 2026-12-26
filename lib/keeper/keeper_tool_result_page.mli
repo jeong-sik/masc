@@ -1,8 +1,8 @@
 (** Operator-only original tool-result protocol; no caller-selected raw paths
     or blob addresses. Each page repeats the exact execution and source. *)
 type identity = {
-  source_id : string;
-  sha256 : string;
+  source_id : Agent_core_sha256.t;
+  sha256 : Agent_core_sha256.t;
   recorded_bytes : int;
   is_error : bool;
 }

@@ -18,7 +18,7 @@ val equal_prompt_block_destination :
 type prompt_index_block = {
   pib_id : Prompt_block_id.t;
   pib_bytes : int;
-  pib_sha256 : string;
+  pib_sha256 : Agent_core_sha256.t;
   pib_destination : prompt_block_destination;
 }
 
@@ -45,7 +45,7 @@ type prompt_capture_index = {
 type prompt_captured_block = {
   pcb_id : Prompt_block_id.t;
   pcb_bytes : int;
-  pcb_sha256 : string;
+  pcb_sha256 : Agent_core_sha256.t;
   pcb_destination : prompt_block_destination;
   pcb_text : string;
 }
@@ -80,7 +80,7 @@ type prompt_block_diff =
   | Block_diff_added of {
       id : Prompt_block_id.t;
       to_bytes : int;
-      to_sha256 : string;
+      to_sha256 : Agent_core_sha256.t;
       to_destination : prompt_block_destination;
       added_lines : int;
       hunks : prompt_diff_hunk list;
@@ -88,7 +88,7 @@ type prompt_block_diff =
   | Block_diff_removed of {
       id : Prompt_block_id.t;
       from_bytes : int;
-      from_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
       from_destination : prompt_block_destination;
       removed_lines : int;
       hunks : prompt_diff_hunk list;
@@ -98,8 +98,8 @@ type prompt_block_diff =
       from_bytes : int;
       to_bytes : int;
       delta_bytes : int;
-      from_sha256 : string;
-      to_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
+      to_sha256 : Agent_core_sha256.t;
       from_destination : prompt_block_destination;
       to_destination : prompt_block_destination;
       added_lines : int;
@@ -109,22 +109,22 @@ type prompt_block_diff =
   | Block_diff_unchanged of {
       id : Prompt_block_id.t;
       bytes : int;
-      sha256 : string;
+      sha256 : Agent_core_sha256.t;
       destination : prompt_block_destination;
     }
 
 type prompt_carrier_diff =
   | Carrier_both_absent
-  | Carrier_same of { bytes : int; sha256 : string }
+  | Carrier_same of { bytes : int; sha256 : Agent_core_sha256.t }
   | Carrier_added of {
       to_bytes : int;
-      to_sha256 : string;
+      to_sha256 : Agent_core_sha256.t;
       added_lines : int;
       hunks : prompt_diff_hunk list;
     }
   | Carrier_removed of {
       from_bytes : int;
-      from_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
       removed_lines : int;
       hunks : prompt_diff_hunk list;
     }
@@ -132,8 +132,8 @@ type prompt_carrier_diff =
       from_bytes : int;
       to_bytes : int;
       delta_bytes : int;
-      from_sha256 : string;
-      to_sha256 : string;
+      from_sha256 : Agent_core_sha256.t;
+      to_sha256 : Agent_core_sha256.t;
       added_lines : int;
       removed_lines : int;
       hunks : prompt_diff_hunk list;

@@ -1,4 +1,4 @@
-module String_set = Set_util.StringSet
+module Digest_set = Set.Make (Agent_core_sha256)
 
 (* A live blob is named either by a tool artifact reference, which carries
    the media type a manifest is recognised by, or by a history [Stored] media
@@ -9,7 +9,7 @@ type live_reference =
 
 let live_reference_sha256 = function
   | Artifact reference -> reference.Tool_output.sha256
-  | History_media stored -> Agent_core_sha256.to_hex stored.Agent_core_base.History.sha256
+  | History_media stored -> stored.Agent_core_base.History.sha256
 ;;
 
 module Live_reference_set = Set.Make (struct
@@ -18,7 +18,7 @@ module Live_reference_set = Set.Make (struct
   let compare left right =
     match left, right with
     | Artifact left, Artifact right ->
-      (match String.compare left.Tool_output.sha256 right.Tool_output.sha256 with
+      (match Agent_core_sha256.compare left.Tool_output.sha256 right.Tool_output.sha256 with
        | 0 -> String.compare left.mime right.mime
        | order -> order)
     | History_media left, History_media right ->
@@ -64,11 +64,11 @@ type error =
       ; detail : string
       }
   | Artifact_manifest_read_failed of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; reason : string
       }
   | Artifact_manifest_invalid of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; detail : string
       }
   | Candidate_snapshot_invalid of
@@ -124,9 +124,15 @@ let error_to_string = function
       line
       detail
   | Artifact_manifest_read_failed { sha256; reason } ->
-    Printf.sprintf "artifact manifest read failed sha256=%s: %s" sha256 reason
+    Printf.sprintf
+      "artifact manifest read failed sha256=%s: %s"
+      (Agent_core_sha256.to_hex sha256)
+      reason
   | Artifact_manifest_invalid { sha256; detail } ->
-    Printf.sprintf "artifact manifest invalid sha256=%s: %s" sha256 detail
+    Printf.sprintf
+      "artifact manifest invalid sha256=%s: %s"
+      (Agent_core_sha256.to_hex sha256)
+      detail
   | Candidate_snapshot_invalid { path; detail } ->
     Printf.sprintf "blob maintenance candidate snapshot invalid path=%s: %s" path detail
   | Candidate_snapshot_read_failed { path; detail } ->
@@ -144,7 +150,7 @@ let error_to_string = function
   | Blob_delete_failed error ->
     Printf.sprintf
       "blob delete failed sha256=%s path=%s: %s"
-      error.Tool_blob_store.sha256
+      (Agent_core_sha256.to_hex error.Tool_blob_store.sha256)
       error.path
       error.reason
   | Scope_place_unreadable { path; reason } ->
@@ -166,7 +172,7 @@ type malformed_reference_warning =
       { path : string
       ; line : int
       ; detail : string
-      ; pinned_sha256 : string option
+      ; pinned_sha256 : Agent_core_sha256.t option
       }
   | Unpinnable_malformed_blob_ref of
       { path : string
@@ -180,7 +186,7 @@ let malformed_reference_warning_to_string = function
       "pinned legacy blob ref path=%s line=%d sha256=%s: %s"
       path
       line
-      (Option.value pinned_sha256 ~default:"none")
+      (Option.fold ~none:"none" ~some:Agent_core_sha256.to_hex pinned_sha256)
       detail
   | Unpinnable_malformed_blob_ref { path; line; detail } ->
     Printf.sprintf
@@ -193,7 +199,7 @@ let malformed_reference_warning_to_string = function
 (* A digest named without a usable media type, by an old [_blob] or by a file
    no store wrote. *)
 type untyped_blob =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; path : string
   ; line : int
   }
@@ -214,8 +220,9 @@ let sha256_entries fields =
        then
          Some
            (match value with
-            | `String sha256 when Result.is_ok (Tool_blob_store.validate_sha256 sha256) ->
-              Ok sha256
+            | `String sha256 ->
+              Agent_core_sha256.of_hex sha256
+              |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> ())
             | _ -> Error ())
        else None)
     fields
@@ -726,19 +733,13 @@ let rec references_in_json
                    (fun refs entry ->
                       match entry with
                       | Ok sha256 ->
-                        let stored =
-                          Option.bind
-                            (Result.to_option (Agent_core_sha256.of_hex sha256))
-                            (fun sha256 ->
-                               Result.to_option (Agent_core_base.History.stored ~sha256 ~bytes))
-                        in
-                        (match stored with
-                         | Some stored ->
+                        (match Agent_core_base.History.stored ~sha256 ~bytes with
+                         | Ok stored ->
                            warn
                              (Pinned_legacy_blob_ref
                                 { path; line; detail; pinned_sha256 = Some sha256 });
                            Live_reference_set.add (History_media stored) refs
-                         | None ->
+                         | Error (_ : Agent_core_base.History.stored_error) ->
                            warn (Unpinnable_malformed_blob_ref { path; line; detail });
                            refs)
                       | Error () ->
@@ -905,19 +906,22 @@ let stored_digests_in ~store text =
           if run < sha256_hex_length
           then digests
           else (
-            let sha256 =
-              String.sub text (index + 1 - sha256_hex_length) sha256_hex_length
-            in
-            match Tool_blob_store.blob_status store ~sha256 with
-            | Tool_blob_store.Absent -> digests
-            | Tool_blob_store.Present _
-            | Tool_blob_store.Not_regular _
-            | Tool_blob_store.Stat_failed _ -> String_set.add sha256 digests)
+            match
+              Agent_core_sha256.of_hex
+                (String.sub text (index + 1 - sha256_hex_length) sha256_hex_length)
+            with
+            | Error (_ : Agent_core_sha256.hex_error) -> digests
+            | Ok sha256 ->
+              (match Tool_blob_store.blob_status store ~sha256 with
+               | Tool_blob_store.Absent -> digests
+               | Tool_blob_store.Present _
+               | Tool_blob_store.Not_regular _
+               | Tool_blob_store.Stat_failed _ -> Digest_set.add sha256 digests))
         in
         read ~run digests (index + 1)
       | _ -> read ~run:0 digests (index + 1))
   in
-  read ~run:0 String_set.empty 0
+  read ~run:0 Digest_set.empty 0
 ;;
 
 (* [Error] is a file whose digests cannot be seen. A compressed copy of a day
@@ -1585,10 +1589,10 @@ let live_sha256s_in_tree ~base_path ~root =
   Result.map
     (fun refs ->
        Live_reference_set.fold
-         (fun reference acc -> String_set.add (live_reference_sha256 reference) acc)
+         (fun reference acc -> Digest_set.add (live_reference_sha256 reference) acc)
          refs
-         String_set.empty
-       |> String_set.elements)
+         Digest_set.empty
+       |> Digest_set.elements)
     (scan_tree_references ~mode:Strict_structured ~base_path ~root)
 ;;
 
@@ -1797,11 +1801,11 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
     | reference :: rest when not (Tool_output.is_artifact_manifest_ref reference) ->
       expand expanded references rest
     | reference :: rest
-      when String_set.mem reference.Tool_output.sha256 expanded ->
+      when Digest_set.mem reference.Tool_output.sha256 expanded ->
       expand expanded references rest
     | (reference : Tool_output.artifact_ref) :: rest ->
       let sha256 = reference.Tool_output.sha256 in
-      let expanded = String_set.add sha256 expanded in
+      let expanded = Digest_set.add sha256 expanded in
       (match Tool_blob_store.fetch store ~sha256 with
        | Error error ->
          Error
@@ -1849,14 +1853,14 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
       references
       []
   in
-  let* expanded, references = expand String_set.empty references (List.rev artifacts) in
+  let* expanded, references = expand Digest_set.empty references (List.rev artifacts) in
   let rec probe_untyped expanded references = function
     | [] -> Ok references
     | { sha256; path; line } :: rest ->
-      if String_set.mem sha256 expanded
+      if Digest_set.mem sha256 expanded
       then probe_untyped expanded references rest
       else (
-        let expanded = String_set.add sha256 expanded in
+        let expanded = Digest_set.add sha256 expanded in
         match
           Tool_blob_store.fetch_bounded
             store
@@ -1871,7 +1875,7 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
                ; detail =
                    Printf.sprintf
                      "blob %s, named without a media type, could not be read (%s); cannot verify whether it is an artifact manifest"
-                     sha256
+                     (Agent_core_sha256.to_hex sha256)
                      (Tool_blob_store.fetch_error_to_string error)
                });
           probe_untyped expanded references rest
@@ -1883,7 +1887,7 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
                ; detail =
                    Printf.sprintf
                      "blob %s, named without a media type, is absent; cannot verify whether it is an artifact manifest"
-                     sha256
+                     (Agent_core_sha256.to_hex sha256)
                });
           probe_untyped expanded references rest
         | Ok (Some payload) ->
@@ -1916,7 +1920,7 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
                      ; detail =
                          Printf.sprintf
                            "blob %s, named without a media type, looks like an invalid artifact manifest: %s"
-                           sha256
+                           (Agent_core_sha256.to_hex sha256)
                            detail
                      });
                 probe_untyped expanded references rest)))
@@ -1929,8 +1933,8 @@ let candidate_snapshot_to_json candidates =
     [ "schema_version", `Int 1
     ; ( "unreferenced_candidates"
       , `List
-          (String_set.elements candidates
-           |> List.map (fun sha256 -> `String sha256)) )
+          (Digest_set.elements candidates
+           |> List.map (fun sha256 -> `String (Agent_core_sha256.to_hex sha256))) )
     ]
 ;;
 
@@ -1942,21 +1946,21 @@ let candidate_snapshot_of_json ~path = function
     let rec decode acc = function
       | [] -> Ok acc
       | `String sha256 :: rest ->
-        (match Tool_blob_store.validate_sha256 sha256 with
-         | Ok () -> decode (String_set.add sha256 acc) rest
+        (match Agent_core_sha256.of_hex sha256 with
+         | Ok sha256 -> decode (Digest_set.add sha256 acc) rest
          | Error invalid ->
            Error
              (Candidate_snapshot_invalid
                 { path
                 ; detail =
-                    Tool_blob_store.invalid_sha256_to_string invalid
+                    Agent_core_sha256.hex_error_to_string invalid
                 }))
       | _ ->
         Error
           (Candidate_snapshot_invalid
              { path; detail = "candidate hashes must be strings" })
     in
-    decode String_set.empty candidates
+    decode Digest_set.empty candidates
   | _ ->
     Error
       (Candidate_snapshot_invalid
@@ -1969,7 +1973,7 @@ let candidate_snapshot_of_json ~path = function
 let load_candidate_snapshot ~base_path =
   let path = candidate_snapshot_path ~base_path in
   match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
-  | Ok None -> Ok String_set.empty
+  | Ok None -> Ok Digest_set.empty
   | Ok (Some payload) ->
     (try
        Yojson.Safe.from_string payload |> candidate_snapshot_of_json ~path
@@ -2051,7 +2055,7 @@ let save_candidate_snapshot ~base_path candidates =
 type live_references =
   { references : Live_reference_set.t
   ; foreign_paths : string list
-  ; foreign_digests : String_set.t
+  ; foreign_digests : Digest_set.t
     (* What the files at [foreign_paths] name. Nothing in such a file says
        whether a digest names an artifact or history media, so it holds
        both. *)
@@ -2081,14 +2085,14 @@ let collect_live_references ~mode_of ~base_path ~scope =
       (fun found path ->
          match digests_in_foreign_file ~store ~ownership_root:base_path path with
          | Ok digests ->
-           String_set.iter
+           Digest_set.iter
              (fun sha256 -> callbacks.record_untyped_blob { sha256; path; line = 1 })
              digests;
-           String_set.union found digests
+           Digest_set.union found digests
          | Error detail ->
            callbacks.warn (Unpinnable_malformed_blob_ref { path; line = 1; detail });
            found)
-      String_set.empty
+      Digest_set.empty
       foreign_paths
   in
   let* references =
@@ -2130,7 +2134,7 @@ let live_references ~base_path ~scope =
 let foreign_files live = live.foreign_paths
 
 let fold_live_sha256 live ~init ~f =
-  String_set.fold
+  Digest_set.fold
     (fun sha256 acc -> f acc sha256)
     live.foreign_digests
     (Live_reference_set.fold
@@ -2142,17 +2146,18 @@ let fold_live_sha256 live ~init ~f =
 (* History sources sort after every artifact and among themselves by digest,
    so the first element at or past [sha256] is the only one that can match. *)
 let holds_history_media live ~sha256 =
-  let held stored = Agent_core_sha256.to_hex stored.Agent_core_base.History.sha256 in
-  String_set.mem sha256 live.foreign_digests
+  Digest_set.mem sha256 live.foreign_digests
   ||
   match
     Live_reference_set.find_first_opt
       (function
         | Artifact _ -> false
-        | History_media stored -> String.compare (held stored) sha256 >= 0)
+        | History_media stored ->
+          Agent_core_sha256.compare stored.Agent_core_base.History.sha256 sha256 >= 0)
       live.references
   with
-  | Some (History_media stored) -> String.equal (held stored) sha256
+  | Some (History_media stored) ->
+    Agent_core_sha256.equal stored.Agent_core_base.History.sha256 sha256
   | Some (Artifact _) | None -> false
 ;;
 
@@ -2165,8 +2170,8 @@ let run ~base_path ~scope ~mode =
   in
   let* live_references = live_references ~base_path ~scope in
   let live =
-    fold_live_sha256 live_references ~init:String_set.empty ~f:(fun hashes sha256 ->
-      String_set.add sha256 hashes)
+    fold_live_sha256 live_references ~init:Digest_set.empty ~f:(fun hashes sha256 ->
+      Digest_set.add sha256 hashes)
   in
   let* previous_candidates = load_candidate_snapshot ~base_path in
   let* blob_list =
@@ -2177,21 +2182,21 @@ let run ~base_path ~scope ~mode =
   let blobs =
     blob_list
     |> List.fold_left
-         (fun acc sha256 -> String_set.add sha256 acc)
-         String_set.empty
+         (fun acc sha256 -> Digest_set.add sha256 acc)
+         Digest_set.empty
   in
-  let current_candidates = String_set.diff blobs live in
+  let current_candidates = Digest_set.diff blobs live in
   let* () = save_candidate_snapshot ~base_path current_candidates in
   let deletable =
     match mode with
-    | Observe_only -> String_set.empty
+    | Observe_only -> Digest_set.empty
     | Delete_previous_candidates ->
       if unclassified = []
-      then String_set.inter previous_candidates current_candidates
-      else String_set.empty
+      then Digest_set.inter previous_candidates current_candidates
+      else Digest_set.empty
   in
   let* deleted =
-    String_set.fold
+    Digest_set.fold
       (fun sha256 result ->
          let* count = result in
          match Tool_blob_store.delete store ~sha256 with
@@ -2202,9 +2207,9 @@ let run ~base_path ~scope ~mode =
       (Ok 0)
   in
   Ok
-    { live_references = String_set.cardinal live
-    ; blobs_observed = String_set.cardinal blobs
-    ; candidates_recorded = String_set.cardinal current_candidates
+    { live_references = Digest_set.cardinal live
+    ; blobs_observed = Digest_set.cardinal blobs
+    ; candidates_recorded = Digest_set.cardinal current_candidates
     ; deleted
     ; unclassified
     ; foreign_files = foreign_files live_references

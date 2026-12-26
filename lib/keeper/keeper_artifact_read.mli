@@ -25,7 +25,7 @@ val minimum_max_bytes : int
 val minimum_offset : int
 
 type request =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; max_bytes : int
   }
@@ -53,7 +53,7 @@ type invalid_request =
   | Not_an_object of { kind : string }
   | Sha256_missing
   | Sha256_not_a_string of { kind : string }
-  | Sha256_malformed of Tool_output.invalid_sha256
+  | Sha256_malformed of Agent_core_sha256.hex_error
   | Offset_invalid of invalid_integer_field
   | Max_bytes_invalid of invalid_integer_field
   | Contains_not_a_string of { kind : string }
@@ -84,7 +84,7 @@ type page_encoding =
   | Base64
 
 type page =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; next_offset : int
   ; total_bytes : int
@@ -102,7 +102,7 @@ val page_to_json : page -> Yojson.Safe.t
     [skipped_lines]. [next_offset] is where to continue and [eof] says whether
     the scan reached the end. *)
 type search =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; offset : int
   ; needle : string
   ; ignore_case : bool
@@ -111,7 +111,7 @@ type search =
   }
 
 type filter =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; program : string
   }
 
@@ -161,7 +161,7 @@ val handle_with_page :
     semantic understanding; callers must keep those observations separate. *)
 
 val handle_held :
-  held:(string -> string option) ->
+  held:(Agent_core_sha256.t -> string option) ->
   base_path:string ->
   args:Yojson.Safe.t ->
   Keeper_tool_execution.t

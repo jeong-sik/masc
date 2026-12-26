@@ -9,7 +9,6 @@ export async function inspect(page, mobile) {
       if (!el) throw new Error('Missing ' + selector)
       return el
     }
-    // Sample the colour after any header transition has finished.
     const header = find('.ap-topbar')
     await Promise.all(header.getAnimations()
       .filter(effect => effect instanceof CSSTransition && effect.transitionProperty === 'background-color')

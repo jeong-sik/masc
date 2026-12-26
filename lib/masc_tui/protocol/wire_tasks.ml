@@ -405,11 +405,23 @@ let task_transition_action_of_string raw =
   | _ -> None
 
 let encode_task_create ~title ~priority ?description ?goal_id
-    ?expected_workspace () =
+    ?(completion_contract = []) ?(required_evidence = []) ?expected_workspace () =
   let opt_str key = function
     | Some s when not (String.equal (String.trim s) "") ->
         [ (key, `String (String.trim s)) ]
     | Some _ | None -> []
+  in
+  let items key = function
+    | [] -> []
+    | values -> [ (key, `List (List.map (fun value -> `String value) values)) ]
+  in
+  let contract =
+    match
+      items "completion_contract" completion_contract
+      @ items "required_evidence" required_evidence
+    with
+    | [] -> []
+    | fields -> [ ("contract", `Assoc fields) ]
   in
   let ws_field =
     match expected_workspace with
@@ -420,6 +432,7 @@ let encode_task_create ~title ~priority ?description ?goal_id
     ([ ("title", `String (String.trim title)); ("priority", `Int priority) ]
     @ opt_str "description" description
     @ opt_str "goal_id" goal_id
+    @ contract
     @ ws_field)
 
 let encode_task_transition ~task_id ~action ?notes ?expected_workspace () =

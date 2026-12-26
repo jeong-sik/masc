@@ -97,10 +97,13 @@ val encode_task_create :
   priority:int ->
   ?description:string ->
   ?goal_id:string ->
+  ?completion_contract:string list ->
+  ?required_evidence:string list ->
   ?expected_workspace:Wire_common.expected_workspace ->
   unit ->
   Yojson.Safe.t
-(** Arguments object for MCP [masc_add_task]. *)
+(** Arguments for MCP [masc_add_task]. Omit empty lists and the entire
+    [contract] when neither criteria nor evidence were supplied. *)
 
 val encode_task_transition :
   task_id:string ->

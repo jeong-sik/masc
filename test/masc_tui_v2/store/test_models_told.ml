@@ -78,6 +78,16 @@ let missed ?(settings = settings) choice =
       Printf.sprintf "%s not called by: %s" (String.concat " " found)
         (String.concat " " (List.map place steps))
 
+let home_disabled =
+  let turned_off (account : account) =
+    if String.equal account.name home then { account with enabled = false } else account
+  in
+  let services =
+    List.map (fun (s : service) -> { s with accounts = List.map turned_off s.accounts })
+      settings.services
+  in
+  { settings with services }
+
 let test_where_a_model_was_found () =
   let choice = heard add [ (home, listed ()) ] in
   let tells says expected told = Alcotest.(check string) says expected told in
@@ -89,20 +99,8 @@ let test_where_a_model_was_found () =
   tells "a step for another account does not" ("not called: " ^ home ^ ", true")
     (missed for_the_team);
   Alcotest.(check (list string)) "and then no other is gone past" [] (others for_the_team);
-  let off =
-    let turned_off (account : account) =
-      if String.equal account.name home then { account with enabled = false } else account
-    in
-    {
-      settings with
-      services =
-        List.map
-          (fun (s : service) -> { s with accounts = List.map turned_off s.accounts })
-          settings.services;
-    }
-  in
   tells "an account that is off is told of as that" ("off: " ^ home)
-    (missed ~settings:off choice);
+    (missed ~settings:home_disabled choice);
   let everywhere =
     Models_choice.Everywhere
       { service = "openrouter"; model = "deepseek/deepseek-v4.1-flash" }
@@ -207,14 +205,8 @@ let test_an_account_warning_stays_in_the_decision () =
   let choice = heard purpose [ home, smaller ] in
   (* Only the disabled account reported the model. The other account still
      takes calls, and the previous service's options and account are lost. *)
-  let chosen =
-    match line choice with
-    | Listed { service; model } ->
-        let off (a : account) = if String.equal a.name home then { a with enabled = false } else a in
-        let service = { service with accounts = List.map off service.accounts } in
-        Models_items.Listed { service; model }
-    | Offered _ | Written _ -> Alcotest.fail "expected an account listing"
-  in
+  let settings = home_disabled in
+  let chosen = line ~settings choice in
   Alcotest.(check bool) "the order shrinks" true
     (Models_beyond.narrowed settings choice chosen <> []);
   Alcotest.(check bool) "the step loses settings" true (Models_reach.loses settings choice chosen <> []);

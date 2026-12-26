@@ -46,6 +46,8 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
     .mockResolvedValueOnce(json({ message: 'offline' }, 503))
     .mockResolvedValueOnce(snapshot('live-7'))
     .mockResolvedValueOnce(json({ message: 'forbidden' }, 403))
+    .mockResolvedValueOnce(json({ principal: { kind: 'human', id: 'acct-admin-1' },
+      role: 'admin', binding: { kind: 'browser_session' } }))
   vi.stubGlobal('fetch', fetcher)
   const view = render(html`<${StudyDialog} />`)
   fireEvent.click(await view.findByRole('button', { name: /오답 복습/ }))
@@ -64,7 +66,10 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
   await view.findByRole('alert')
   expect(view.queryByRole('progressbar')).toBeNull()
   expect(view.queryByText('2 / 5')).toBeNull()
-  expect(fetcher).toHaveBeenCalledTimes(4)
+  expect(fetcher.mock.calls.map(args => args[0])).toEqual([
+    ...Array<string>(4).fill('/api/v1/lane-addons?instance_id=live-7'),
+    '/api/v1/auth/whoami',
+  ])
 })
 
 it('reconciles the specific answer after a declaration change and releases its snapshot on close', async () => {
@@ -74,8 +79,8 @@ it('reconciles the specific answer after a declaration change and releases its s
   const fetcher = vi.fn()
     .mockResolvedValueOnce(snapshot('live-7'))
     .mockResolvedValueOnce(json({ instances: [], rows: [] }))
-    .mockResolvedValueOnce(json({ asks: [{ declaration_id: target.declarationId, ask_id: target.askId,
-      resolution: { state: 'answered' }, study: { ...address, instance_id: 'new' } }] }))
+    .mockResolvedValueOnce(json({ declaration_id: target.declarationId, ask_id: target.askId,
+      resolution: { state: 'answered' }, study: { ...address, instance_id: 'new' } }))
     .mockResolvedValueOnce(snapshot('new'))
   vi.stubGlobal('fetch', fetcher)
   try {
@@ -90,11 +95,67 @@ it('reconciles the specific answer after a declaration change and releases its s
     expect(fetcher.mock.calls.map(args => args[0])).toEqual([
       '/api/v1/lane-addons?instance_id=live-7',
       '/api/v1/lane-addons?instance_id=live-7',
-      '/api/v1/lane-addons/asks?include_resolved=true',
+      '/api/v1/lane-addons/asks?declaration_id=reading&ask_id=s01-ask',
       '/api/v1/lane-addons?instance_id=new',
     ])
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
     expect(resourceCache.observeKeepingLastValue(key).value.kind).toBe('loading')
+  } finally {
+    changes.close()
+    await observer
+  }
+})
+
+it.each([
+  { askId: target.askId, duringLookup: true },
+  { askId: null, duringLookup: false },
+])('finds a new worker after a gap with ask $askId, including a notice during lookup', async ({ askId, duringLookup }) => {
+  const current = { ...target, askId }
+  openFeedback(current)
+  let changes!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
+  const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(stream, { headers: observerHeaders }) })
+  const notice = (instance_id: string) => {
+    const data = JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'lane_addons', instance_id })
+    changes.enqueue(new TextEncoder().encode(`data: ${data}\n\n`))
+  }
+  const lookup = '/api/v1/lane-addons/asks?declaration_id=reading' + (askId === null ? '' : '&ask_id=s01-ask')
+  const result = { declaration_id: target.declarationId, ask_id: askId, resolution: askId === null ? null : { state: 'answered' } }
+  let finish!: () => void
+  const resolving = new Promise<Response>(resolve => {
+    finish = () => resolve(json({ ...result, study: null }))
+  })
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(snapshot('live-7'))
+    .mockResolvedValueOnce(json({ instances: [], rows: [] }))
+    .mockReturnValueOnce(resolving)
+    .mockResolvedValueOnce(json({ instances: [], rows: [] }))
+    .mockResolvedValueOnce(json({ ...result, study: { ...address, instance_id: 'new' } }))
+    .mockResolvedValueOnce(snapshot('new'))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const view = render(html`<${StudyDialog} />`)
+    await view.findByText('2 / 5')
+    notice('unrelated')
+    notice('live-7')
+    await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toBe(lookup))
+    if (duringLookup) notice('new')
+    finish()
+    if (!duringLookup) {
+      await view.findByRole('alert')
+      notice('new')
+    }
+    await waitFor(() => expect(resourceCache.peek(studyCacheKey(current))).toMatchObject({
+      kind: 'value', data: { address: { instance_id: 'new' } },
+    }))
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/lane-addons?instance_id=live-7',
+      '/api/v1/lane-addons?instance_id=live-7', lookup,
+      '/api/v1/lane-addons?instance_id=live-7', lookup,
+      '/api/v1/lane-addons?instance_id=new',
+    ])
+    expect(fetcher.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
   } finally {
     changes.close()
     await observer

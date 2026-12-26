@@ -6,6 +6,7 @@
 //
 //   node tools/design/scripts/bundle.ts [folder]
 import { build } from 'esbuild'
+import { versionString } from 'harfbuzzjs'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,9 +35,15 @@ const notices = await Promise.all([...packages].map(async folder => {
   if (!notice) throw new Error(`${name} has no notice file`)
   return `${name} ${version} (${license})\nhttps://www.npmjs.com/package/${name}/v/${version}\n\n${(await readFile(join(folder, notice), 'utf8')).trim()}\n`
 }))
+// harfbuzzjs holds a compiled HarfBuzz without its notice, which asks to be in
+// every copy. For another HarfBuzz this file is missing until its COPYING is added.
+const harfbuzz = versionString()
+notices.push(`HarfBuzz ${harfbuzz}, in ${basename(cutter)}\nhttps://github.com/harfbuzz/harfbuzz/tree/${harfbuzz}\n\n${(await readFile(join(here, 'notices', `harfbuzz-${harfbuzz}.txt`), 'utf8')).trim()}\n`)
 
 // The folder is replaced as a whole, so that it never holds files of two builds.
-await mkdir(dirname(target), { recursive: true })
+await mkdir(target, { recursive: true })
+const there = await readdir(target)
+if (there.length && !there.includes('engine.mjs')) throw new Error(`${target} holds other things than an engine, and all of it would be deleted`)
 const stage = await mkdtemp(join(dirname(target), '.engine-'))
 try {
   for (const { path, contents } of outputFiles) await writeFile(join(stage, basename(path)), contents)

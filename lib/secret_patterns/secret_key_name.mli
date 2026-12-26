@@ -27,13 +27,19 @@ val mask_json_text : string -> string
     itself. In a command it would hide what runs: the parser drops comments, and
     in [{"db_password":1} // ; ./run.sh] the shell runs what is behind one. *)
 
-val mask_read_text : string -> string
-(** For a text that is read and that nothing runs, as what a tool gave back.
-    {!mask_json_text}, also of the JSON that a string in it holds
-    ([{"output":"{\"db_password\":1}"}]) and of each line of a text that is not one JSON
-    value. What holds a mask then is printed again, on one line and without comments.
+val mask_read_text : redact:(string -> string) -> string -> string
+(** For a text that is read and that nothing runs, as what a tool gave back. [redact] is
+    {!Prose_text_mask.redact}, or one that also masks a Keeper's own values.
 
-    A name and a value in other text are not found: [DB_PASSWORD=x], a line of YAML,
-    JSON with words in front of it, a part of a JSON value that was cut before. JSON
-    nested too deep to read is masked whole, and so is JSON that holds a secret and a NaN
-    or an infinity, for that cannot be printed again. *)
+    JSON is masked as by {!mask_json_text}. A string in it can be JSON again
+    ([{"output":"{\"db_password\":1}"}]), and so can a line of a text that is no JSON. What
+    holds a mask then is printed again, on one line and without comments. All other text
+    goes through [redact] and then, for the names of {!is_secret}, through
+    {!Prose_text_mask.redact_named}.
+
+    Not found is a value that stands apart from its name: on the next line, as in a block of
+    YAML, in another field ([{"name":"DB_PASSWORD","value":"x"}]), or with no sign between
+    them ([password x], [<password>x</password>]). So is one whose name a cut took away.
+
+    JSON nested too deep to read is masked whole, and so is JSON that holds a secret and a
+    NaN or an infinity, for that cannot be printed again. *)

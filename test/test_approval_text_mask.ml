@@ -415,13 +415,15 @@ let test_a_key_name_says_its_value_is_a_secret () =
     ; "{\"db_password\":\n\"run1\"\n}", "{\"db_password\":\n\"run1\"\n}"
     ]
 
+let read_text = Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact
+
 (* Nothing runs what a tool gave back, so a name counts wherever its JSON stands. *)
 let test_a_read_text_is_masked_in_its_strings_and_lines () =
   let print output = Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "output", `String output ]) in
   let given = {|{"db_password":"fake one","run":"./next.sh"}|} in
   let shown = {|{"db_password":"[REDACTED]","run":"./next.sh"}|} in
   List.iter
-    (fun (given, shown) -> check string given shown (Secret_key_name.mask_read_text given))
+    (fun (given, shown) -> check string given shown (read_text given))
     [ given, shown
     ; print given, print shown
     ; print (print given), print (print shown)
@@ -432,13 +434,60 @@ let test_a_read_text_is_masked_in_its_strings_and_lines () =
     ; print {|{"db_password":"fake one","loss":-Infinity}|}, print "[REDACTED]"
     ];
   List.iter
-    (fun text -> check string "stays as written" text (Secret_key_name.mask_read_text text))
+    (fun text -> check string "stays as written" text (read_text text))
     [ {|{ "run": "./next.sh" } // a comment|}
     ; print "{ not json"
-    ; "DB_PASSWORD=fake1"
     ; ""
     ; {|{ "loss": NaN, "most": Infinity }|}
     ; print "{\"loss\": NaN}\n{\"loss\": 0.5}\n"
+    ]
+
+(* What programs print, files hold and a cut leaves over is seldom one whole JSON value. *)
+let test_a_read_text_is_masked_behind_a_name () =
+  List.iter
+    (fun (given, shown) -> check string given shown (read_text given))
+    [ "DB_PASSWORD=fake1", "DB_PASSWORD=[REDACTED]"
+    ; "A=1 DB_PASSWORD=fake1 ./next.sh", "A=1 DB_PASSWORD=[REDACTED] ./next.sh"
+    ; {|export DB_PASSWORD="fake one"; ./next.sh|}, {|export DB_PASSWORD="[REDACTED]"; ./next.sh|}
+    ; "tool --password fake1 --all", "tool --password [REDACTED] --all"
+    ; {|level=info token=fake1 msg="hello there"|}, {|level=info token=[REDACTED] msg="hello there"|}
+    ; ( "GET https://h.test/cb?token=fake1&page=2 200"
+      , "GET https://h.test/cb?token=[REDACTED]&page=2 200" )
+    ; "password: 1234 로 로그인해요", "password: [REDACTED] 로 로그인해요"
+    (* On a line of settings the value can hold blanks. *)
+    ; "SMTP_PASSWORD=fake one two\nHOME=/x", "SMTP_PASSWORD=[REDACTED]\nHOME=/x"
+    ; "db:\n  password: fake one\n  host: h", "db:\n  password: [REDACTED]\n  host: h"
+    ; {|client_secret = "fake one" # why|}, {|client_secret = "[REDACTED]" # why|}
+    ; "config.env:3:DB_PASSWORD=fake one", "config.env:3:DB_PASSWORD=[REDACTED]"
+    (* JSON behind words, in another notation, printed twice, and cut at either end. *)
+    ; ( {|rows: {"db_password":"fake one","run":"./next.sh"}|}
+      , {|rows: {"db_password":"[REDACTED]","run":"./next.sh"}|} )
+    ; ( "{'db_password': 'fake one', 'run': './next.sh'}"
+      , "{'db_password': '[REDACTED]', 'run': './next.sh'}" )
+    ; ( {|{"log":"{\"db_password\":\"fake one\",\"run\":\"./ne|}
+      , {|{"log":"{\"db_password\":\"[REDACTED]\",\"run\":\"./ne|} )
+    ; {|{"run":"./next.sh","db_password":"fake o|}, {|{"run":"./next.sh","db_password":"[REDACTED]|}
+    ; ( {|ne two", "db_password": "fake one", "run": "./next.sh"}|}
+      , {|ne two", "db_password": "[REDACTED]", "run": "./next.sh"}|} )
+    ; {|"credentials": {"user":"fake1","pin":7}, "run":"./ne|}, {|"credentials": {"[REDACTED]|}
+    ; {|{"Env":["DB_PASSWORD=fake one","HOME=/x"]}|}, {|{"Env":["DB_PASSWORD=[REDACTED]","HOME=/x"]}|}
+    (* The value can hold a name too. *)
+    ; {|password: "my token: fake one" # why|}, {|password: "[REDACTED]" # why|}
+    (* A key goes whole, and not only its first line. *)
+    ; ( "private_key: -----BEGIN PRIVATE KEY-----\n" ^ line
+        ^ "\nabc=\n-----END PRIVATE KEY-----\nrun: ./next.sh"
+      , "private_key: [REDACTED]\nrun: ./next.sh" )
+    ];
+  List.iter
+    (fun text -> check string "stays as written" text (read_text text))
+    [ "A=1 DB_PASSWORD=$DB_PASSWORD ./next.sh"
+    ; "password: ${{ secrets.DB }}"
+    ; "api_key: <your key>"
+    ; "password: 여덟 글자 이상이어야 해요"
+    ; "db_password_file: /run/db"
+    ; "max_tokens=5"
+    ; "credentials.json: not found"
+    ; "the password is asked for"
     ]
 
 (* The arguments as a reader of the chat gets them. *)
@@ -841,6 +890,15 @@ let test_the_work_grows_with_the_text () =
     (fun mask -> List.iter (grows mask) headers)
     [ redact_text; Prose_text_mask.redact; Mask.redact ~redact_text ];
   List.iter
+    (grows (Prose_text_mask.redact_named ~names_secret:Secret_key_name.is_secret))
+    [ ("names in one word", fun n -> times n "token=a,")
+    ; ("names in one line", fun n -> times n "token=a ")
+    ; ("names in an open quote", fun n -> "\"" ^ times n "b token=a ")
+    ; ("names in quotes", fun n -> times n {|"token":"a b",|})
+    ; ("names in a query", fun n -> "/?" ^ times n "token=a&")
+    ; ("a line for each name", fun n -> times n "token: a b\n")
+    ];
+  List.iter
     (grows Command_secret_mask.redact_command)
     [ ("texts in one word", fun n -> times n "'password: x y',")
     ; ("a long word in front of a text", fun n -> times n "abcdef" ^ "'" ^ times n "password: x " ^ "'")
@@ -892,6 +950,8 @@ let () =
             test_a_command_below_a_sensitive_key_is_shown
         ; test_case "a read text is masked in its strings and lines" `Quick
             test_a_read_text_is_masked_in_its_strings_and_lines
+        ; test_case "a read text is masked behind a name" `Quick
+            test_a_read_text_is_masked_behind_a_name
         ; test_case "a key name says its value is a secret" `Quick
             test_a_key_name_says_its_value_is_a_secret
         ; test_case "printed arguments hide more and never less" `Quick

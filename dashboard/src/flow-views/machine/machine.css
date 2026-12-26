@@ -222,7 +222,7 @@
 .middle span { font: 700 max(12px, 7.5em)/1 var(--korean); }
 .middle b { font: 600 17em/1 var(--figures); letter-spacing: -.02em; }
 
-.say { z-index: 8; padding: 7px 14px 8px; border-radius: 12px; white-space: nowrap; color: #FFF6E6; font: 700 15px/1.2 var(--korean); background: #B9130A; box-shadow: 0 3px 0 #6D0A05, 0 8px 14px rgb(var(--shade) / .5); }
+.say { z-index: 8; padding: 7px 14px 8px; border-radius: 12px; color: #FFF6E6; font: 700 15px/1.2 var(--korean); background: #B9130A; box-shadow: 0 3px 0 #6D0A05, 0 8px 14px rgb(var(--shade) / .5); }
 
 .dim { opacity: .28; }
 .stud.dim { opacity: 1; }

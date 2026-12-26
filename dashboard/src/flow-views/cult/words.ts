@@ -1,6 +1,6 @@
 /** Every word of the hall, as elements that keep their places. */
 
-import { el, keyed, put } from '../kit/elements'
+import { caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
 import type { Thing } from '../look'
@@ -36,7 +36,6 @@ const COUNTED_W = 218
 const PLUM = '#a3818b', NAME = '#e9cfb0', HEAD = '#bb979b', SLEEP = '#d8bca6'
 const always = () => true
 
-type Caption = { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean }
 export interface Words {
   readonly place: (scene: FlowScene, plan: Plan, unix: number) => void
   readonly shine: (light: Lighting) => void
@@ -45,10 +44,9 @@ export interface Words {
 }
 
 export function wordsIn(layer: HTMLElement, measure: Measure): Words {
-  const said = el('div', 'say'), letters = el('div', 'letters'), stage = el('div', 'words')
+  const said = caption('say'), letters = el('div', 'letters'), stage = el('div', 'words')
   const completeNames = new Set<string>()
-  layer.append(stage, letters, said)
-  said.hidden = true
+  layer.append(stage, letters, said.element)
   const words = keyed<Word>(stage, (w) => w.key, (w) => el('div', `w ${w.hold} ${w.look ?? ''}`), (w, element) => {
     element.className = `w ${w.hold} ${w.look ?? ''}${element.classList.contains('off') ? ' off' : ''}`
     element.style.left = `${Math.round(w.x * 2) / 2}px`
@@ -103,15 +101,8 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       if (shown !== null) shine(shown)
     },
     shine,
-    spokenName: (scene, plan, lit) => spokenName(scene, plan, lit, measure, completeNames),
-    say(next) {
-      said.hidden = next === null
-      if (next === null) return
-      put(said, next.text)
-      said.classList.toggle('no', next.refused)
-      said.style.left = `${next.x}px`
-      said.style.top = `${next.y}px`
-    },
+    spokenName: (scene, plan, lit) => spokenName(scene, plan, lit, completeNames),
+    say: said.show,
   }
 }
 
@@ -248,7 +239,7 @@ function hallWords(scene: FlowScene, plan: Plan, measure: Measure): Word[] {
 }
 
 /** The whole name of a lit thing that shows none, or only a part of it, where it stands. */
-function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Measure, completeNames: ReadonlySet<string>): Caption | null {
+function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, completeNames: ReadonlySet<string>): Caption | null {
   let text: string | null = null
   if (lit?.kind === 'flow') {
     const moon = plan.moons.find((m) => m.flow.id === lit.id)
@@ -258,6 +249,6 @@ function spokenName(scene: FlowScene, plan: Plan, lit: Thing | null, measure: Me
   } else if (lit?.kind === 'ask') text = scene.asks?.find((ask) => ask.id === lit.id && !plan.letters.some((l) => l.ask.id === ask.id && !l.folded))?.keeper ?? null
   const box = lit === null || text === null ? null : boxOf(plan, lit)
   if (box === null || text === null) return null
-  const w = measure(text, fontAt('name')(17)) + 34, low = box.y + box.height + 40 > plan.height
-  return { text, x: Math.max(8, Math.min(plan.width - w - 8, box.x + box.width / 2 - w / 2)), y: low ? box.y - 42 : box.y + box.height + 8, refused: false }
+  const low = box.y + box.height + 40 > plan.height
+  return { text, x: box.x + box.width / 2, centered: true, y: low ? box.y - 42 : box.y + box.height + 8, refused: false }
 }

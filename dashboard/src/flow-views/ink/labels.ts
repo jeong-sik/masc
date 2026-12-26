@@ -1,6 +1,6 @@
 /** Words stay words: set over the painting, so that they are sharp and can be read at any size. */
 
-import { at, el, keyed, put } from '../kit/elements'
+import { at, caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount } from '../kit/words'
 import { DAY_SLOTS, directKeeper, HALF_HOUR_SEC, type FlowScene, type SceneAsk } from '../scene'
@@ -24,7 +24,7 @@ export interface Labels {
   readonly place: (scene: FlowScene, plan: Plan) => void
   readonly tick: (unix: number) => void
   readonly shine: (l: Lighting) => void
-  readonly say: (words: { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null) => void
+  readonly say: (words: Caption | null) => void
   readonly askHeight: (ask: SceneAsk, width: number) => number
 }
 
@@ -73,8 +73,9 @@ export function labelsIn(layer: HTMLElement): Labels {
     if (element.textContent !== said) element.textContent = said
   })
   const stones = keyed<Stone>(layer, (s) => s.flow.id, () => el('div', 'stone'), (s, element) => { at(element, s.x + 24, s.y - 5); css(element, 'font', FONT.pen(13)); put(element, s.name ?? '') })
-  const works = el('div', 'works', '명이 일합니다'), day = el('div', 'day'), empty = el('div', 'empty'), words = el('div', 'words')
-  layer.append(works, day, empty, words)
+  const works = el('div', 'works', '명이 일합니다'), day = el('div', 'day'), empty = el('div', 'empty'), words = caption('words')
+  layer.append(works, day, empty, words.element)
+  css(words.element, 'font', FONT.pen(17))
 
   function tick(now: number): void {
     unix = now
@@ -135,14 +136,6 @@ export function labelsIn(layer: HTMLElement): Labels {
       asks.each((s, element) => dim(element, l.whole || l.ask(s.ask)))
       for (const one of [works, day]) dim(one, l.whole)
     },
-    say(said) {
-      words.hidden = said === null
-      if (said === null) return
-      put(words, said.text)
-      words.classList.toggle('refused', said.refused)
-      css(words, 'font', FONT.pen(17))
-      const w = words.offsetWidth, most = (plan?.room.w ?? w) - w - 6
-      at(words, Math.max(6, Math.min(most, said.x)), Math.max(4, said.y))
-    },
+    say: words.show,
   }
 }

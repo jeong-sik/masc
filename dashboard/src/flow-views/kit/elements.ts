@@ -36,6 +36,33 @@ export function put(element: Element | null, text: string): void {
   if (element !== null && element.textContent !== text) element.textContent = text
 }
 
+export interface Caption {
+  readonly text: string
+  readonly x: number
+  readonly y: number
+  readonly refused: boolean
+  readonly centered?: boolean
+}
+
+/** The stage clamps the translation against the rendered box, including wrapping and font changes. */
+export function captionAt(element: HTMLElement, x: number, y: number, centered = false): void {
+  element.style.setProperty('--caption-x', centered ? `calc(${x}px - 50%)` : `${x}px`)
+  element.style.setProperty('--caption-y', `${y}px`)
+}
+
+export function caption(className: string) {
+  const element = el('div', `flow-caption ${className}`)
+  element.hidden = true
+  function show(next: Caption | null): void {
+    element.hidden = next === null
+    if (next === null) return
+    put(element, next.text)
+    element.classList.toggle('refused', next.refused)
+    captionAt(element, next.x, next.y, next.centered)
+  }
+  return { element, show }
+}
+
 export function at(element: HTMLElement, x: number, y: number): void {
   element.style.transform = `translate(${Math.round(x * 2) / 2}px, ${Math.round(y * 2) / 2}px)`
 }

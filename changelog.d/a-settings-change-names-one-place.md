@@ -19,4 +19,9 @@
   was saved, and iMessage did not start with the next server.
 - A change without a table is refused. A switch with the name of a table, such as
   `debug = true` above all tables of `runtime.toml`, was saved, and then nothing
-  could be set in `[debug]`.
+  could be set in `[debug]`. The settings still show such a line, but it can only
+  be changed in the file.
+- A new value for a setting that stands in an inline table of `runtime.toml`,
+  such as `tts = { default_voice = "Yuna" }` under `[voice]`, is refused with the
+  reason: the change would write that table a second time. It ended in a server
+  error.

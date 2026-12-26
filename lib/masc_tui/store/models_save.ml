@@ -10,7 +10,8 @@ type joining = {
 
 type put = Began | At_the_end_of of string | Nowhere
 type joined = { account : string; places : places; put : put }
-type action = Change of Models_edit.t | Connect of joining | Take_back | Read_file
+type way = Back | Again
+type action = Change of Models_edit.t | Connect of joining | Go of way | Read_file
 
 type sent = {
   action : action;
@@ -44,19 +45,15 @@ type progress =
   | Stopped of { action : action; why : why }
   | Unanswered of { sent : sent; since : since }
 
-type undo = {
-  changes : Wire_models_write.undo;
-  again : bool;
-  left : string;
-  did : Say.t;
-}
+type kept = { changes : Wire_models_write.undo; did : Say.t }
+type history = { left : string; back : kept list; again : kept list }
 
 type said = { what : Say.t; warnings : Say.t list }
 
 type t = {
   progress : progress;
   waiting : action list;
-  undo : undo option;
+  history : history option;
   said : said option;
 }
 
@@ -66,30 +63,45 @@ type request =
 
 type failure = { reason : Say.t; may_be_saved : bool }
 
-let quiet = { progress = Quiet; waiting = []; undo = None; said = None }
+let quiet = { progress = Quiet; waiting = []; history = None; said = None }
+
+let ahead way t =
+  match t.history, way with
+  | None, (Back | Again) -> []
+  | Some { back; _ }, Back -> back
+  | Some { again; _ }, Again -> again
+
+let history_from way ~left ~ahead ~behind =
+  match way with
+  | Back -> { left; back = ahead; again = behind }
+  | Again -> { left; back = behind; again = ahead }
 
 (* What did not happen is not taken back. *)
-let without_take_back = function
-  | Take_back :: waiting -> waiting
+let without_go = function
+  | Go _ :: waiting -> waiting
   | ((Change _ | Connect _ | Read_file) :: _ | []) as waiting -> waiting
 
-let not_taken_back =
-  Say.make ~ko:"되돌리지 않았습니다. 파일을 불러온 뒤 다시 u를 누르세요."
-    ~en:"Not undone. After the file is loaded, press u again."
+let not_gone = function
+  | Back ->
+      Say.make ~ko:"되돌리지 않았습니다. 파일을 불러온 뒤 다시 u를 누르세요."
+        ~en:"Not undone. After the file is loaded, press u again."
+  | Again ->
+      Say.make ~ko:"다시 적용하지 않았습니다. 파일을 불러온 뒤 다시 y를 누르세요."
+        ~en:"Not redone. After the file is loaded, press y again."
 
 let stands action progress t =
   match action, t.waiting with
-  | Read_file, Take_back :: waiting ->
-      { t with progress; waiting; said = Some { what = not_taken_back; warnings = [] } }
-  | (Change _ | Connect _ | Take_back | Read_file), waiting ->
-      { t with progress; waiting = without_take_back waiting }
+  | Read_file, Go way :: waiting ->
+      { t with progress; waiting; said = Some { what = not_gone way; warnings = [] } }
+  | (Change _ | Connect _ | Go _ | Read_file), waiting ->
+      { t with progress; waiting = without_go waiting }
 
 (* A file that was read before an account is connected takes the account with it. *)
 let stop action why t =
   match action, t.waiting with
   | Read_file, (Connect _ as connects) :: waiting ->
       stands connects (Stopped { action = connects; why }) { t with waiting }
-  | (Change _ | Connect _ | Take_back | Read_file), _ ->
+  | (Change _ | Connect _ | Go _ | Read_file), _ ->
       stands action (Stopped { action; why }) t
 
 (* An account that waits for the file was not sent, so it is known not to be
@@ -97,12 +109,12 @@ let stop action why t =
 let unanswered reason (sent : sent) t =
   match sent.action, t.waiting with
   | Read_file, Connect _ :: _ -> stop sent.action (Not_saved (Some reason)) t
-  | (Change _ | Connect _ | Take_back | Read_file), _ ->
+  | (Change _ | Connect _ | Go _ | Read_file), _ ->
       stands sent.action (Unanswered { sent; since = Not_read }) t
 
 let afresh = function
   | Change edit -> Change (Models_edit.afresh edit)
-  | (Connect _ | Take_back | Read_file) as action -> action
+  | (Connect _ | Go _ | Read_file) as action -> action
 
 let unsaved t =
   match t.progress with
@@ -145,7 +157,7 @@ let rec start (settings : Wire_models.t) action t =
       send ~expected_revision
         { action; changes = Edit []; on; before = settings; says; did = says }
         t
-  | (Change _ | Take_back), Some _ -> (stop action File_changed t, [])
+  | (Change _ | Go _), Some _ -> (stop action File_changed t, [])
   (* It writes over nothing, so nobody has to say that the file may be read. *)
   | Connect _, Some _ -> start settings Read_file { t with waiting = action :: t.waiting }
   | Connect ({ connection; label; _ } as joining), None ->
@@ -155,19 +167,20 @@ let rec start (settings : Wire_models.t) action t =
       let says = Models_says.connected label in
       let did = Models_deed.connected label in
       send ~expected_revision:on { action; changes; on; before = settings; says; did } t
-  | Take_back, None -> (
-      match t.undo with
-      | None -> next settings t
-      | Some { changes; again; left; did } ->
+  | Go way, None -> (
+      match t.history, ahead way t with
+      | None, _ | Some _, [] -> next settings t
+      | Some { left; _ }, { changes; did } :: _ ->
           let says =
-            if again then
-              Say.make
-                ~ko:(Printf.sprintf "다시 적용했습니다: %s." did.ko)
-                ~en:(Printf.sprintf "Reapplied: %s." did.en)
-            else
-              Say.make
-                ~ko:(Printf.sprintf "되돌렸습니다: %s." did.ko)
-                ~en:(Printf.sprintf "Undone: %s." did.en)
+            match way with
+            | Again ->
+                Say.make
+                  ~ko:(Printf.sprintf "다시 적용했습니다: %s." did.ko)
+                  ~en:(Printf.sprintf "Reapplied: %s." did.en)
+            | Back ->
+                Say.make
+                  ~ko:(Printf.sprintf "되돌렸습니다: %s." did.ko)
+                  ~en:(Printf.sprintf "Undone: %s." did.en)
           in
           (* When anything was saved after that the server refuses it, and a
              person decides. *)
@@ -189,20 +202,19 @@ and next settings t =
   | [] -> ({ t with progress = Quiet }, [])
   | action :: waiting -> start settings action { t with waiting }
 
-(* A key that is held down asks several times over to take the last save back,
-   before the first answer is there. It goes back once. *)
+(* A key that is held down asks several times over to go the same way, before the
+   first answer is there. It goes one save far. *)
 let after ~out action t =
   let last = match List.rev t.waiting with last :: _ -> Some last | [] -> out in
   match action, last with
-  | Take_back, Some Take_back -> t
-  | Take_back, (Some (Change _ | Connect _ | Read_file) | None)
-  | (Change _ | Connect _ | Read_file), _ ->
+  | Go way, Some (Go before) when way = before -> t
+  | (Change _ | Connect _ | Go _ | Read_file), (Some _ | None) ->
       { t with waiting = t.waiting @ [ action ] }
 
 let put_down t =
   match t.progress with
   | Stopped _ | Unanswered _ ->
-      { t with progress = Quiet; waiting = without_take_back t.waiting }
+      { t with progress = Quiet; waiting = without_go t.waiting }
   | Quiet | Sending _ | Rereading _ | Settling _ -> t
 
 let resume settings t =
@@ -237,7 +249,7 @@ let have_it settings (sent : sent) =
 let with_what_it_took (settings : Wire_models.t) action ~before ~saved_as t =
   let took =
     match action with
-    | (Change _ | Connect _ | Take_back)
+    | (Change _ | Connect _ | Go _)
       when not (String.equal settings.revision saved_as) ->
         []
     | Change edit ->
@@ -246,7 +258,7 @@ let with_what_it_took (settings : Wire_models.t) action ~before ~saved_as t =
           |> Option.map (Models_movers.says Did)
           |> Option.to_list)
         @ Option.to_list (Models_movers.says_emptied (Models_movers.emptied ~before settings))
-    | Connect _ | Take_back -> Models_beyond.says_narrowed ~before settings
+    | Connect _ | Go _ -> Models_beyond.says_narrowed ~before settings
     | Read_file -> []
   in
   let add said = { said with what = Say.concat ~sep:" " (said.what :: took) } in
@@ -255,19 +267,19 @@ let with_what_it_took (settings : Wire_models.t) action ~before ~saved_as t =
 (* Nobody said what takes it back, nor which settings it left. A file that was read
    changed nothing, so the save before it is still the last. *)
 let found ({ action; says; _ } : sent) t =
-  let undo =
+  let history =
     match action with
-    | Read_file -> t.undo
-    | Change _ | Connect _ | Take_back -> None
+    | Read_file -> t.history
+    | Change _ | Connect _ | Go _ -> None
   in
-  { t with undo; said = Some { what = says; warnings = [] } }
+  { t with history; said = Some { what = says; warnings = [] } }
 
 (* Where nothing is out, a file waits for the read it was asked for with, and for no
    later one. *)
 let without_file t =
   let is_kept = function
     | Read_file -> false
-    | Change _ | Connect _ | Take_back -> true
+    | Change _ | Connect _ | Go _ -> true
   in
   { t with waiting = List.filter is_kept t.waiting }
 
@@ -296,7 +308,7 @@ let read (settings : Wire_models.t) t =
       else stays t
   | Unanswered { sent; since = _ } ->
       let looked since =
-        let waiting = without_take_back t.waiting in
+        let waiting = without_go t.waiting in
         stays { t with progress = Unanswered { sent; since }; waiting }
       in
       if String.equal settings.revision sent.on then looked As_before
@@ -305,15 +317,15 @@ let read (settings : Wire_models.t) t =
   | Rereading ({ action; changes; on; _ } as sent) -> (
       match action, Wire_models.unread settings with
       | Read_file, _ | Connect _, Some _ -> goes_on (start settings action t)
-      | (Change _ | Take_back), Some _ -> stays (stop action File_changed t)
-      | (Change _ | Connect _ | Take_back), None when String.equal settings.revision on ->
+      | (Change _ | Go _), Some _ -> stays (stop action File_changed t)
+      | (Change _ | Connect _ | Go _), None when String.equal settings.revision on ->
           (* Sending it again would only be answered the same way. *)
           stays (stop action (Not_saved None) t)
-      | (Change _ | Take_back), None when have_it settings sent ->
+      | (Change _ | Go _), None when have_it settings sent ->
           has_landed action (found sent t)
       (* It writes over nothing. *)
       | Connect _, None -> goes_on (start settings action t)
-      | Take_back, None ->
+      | Go _, None ->
           (* It writes over whatever is there now. *)
           stays (stop action Overtaken t)
       | Change edit, None when Models_edit.agreed_to_lose edit <> [] ->
@@ -340,7 +352,7 @@ let unable = function
       None
 
 let passing_over settings refusals = function
-  | Connect _ | Take_back | Read_file -> None
+  | Connect _ | Go _ | Read_file -> None
   | Change edit ->
       Models_edit.passing_over settings (List.filter_map unable refusals) edit
       |> Option.map (fun edit -> Change edit)
@@ -350,7 +362,40 @@ let as_shown (settings : Wire_models.t) { action; on; _ } refusals =
   match action with
   | Change edit when String.equal settings.revision on ->
       List.map (renumber (Models_edit.number_now settings edit)) refusals
-  | Change _ | Connect _ | Take_back | Read_file -> refusals
+  | Change _ | Connect _ | Go _ | Read_file -> refusals
+
+(* What can be done from the settings a save left. *)
+let after_it action ~left ~did undo t =
+  let turns_round =
+    match undo with
+    | Some changes when not (Wire_models_write.takes_nothing_back changes) ->
+        Some { changes; did }
+    | Some _ | None -> None
+  in
+  match action, undo, turns_round with
+  (* It changed nothing, so the save before it is still the last. *)
+  | Read_file, _, _ | (Change _ | Connect _), Some _, None -> t.history
+  | (Change _ | Connect _), None, _ -> None
+  | (Change _ | Connect _), Some _, Some kept ->
+      Some { left; back = kept :: ahead Back t; again = [] }
+  | Go way, _, _ ->
+      let ahead_of_it = match ahead way t with [] -> [] | _ :: rest -> rest in
+      let behind =
+        match way, turns_round with
+        | Back, Some kept -> kept :: ahead Again t
+        | Again, Some kept -> kept :: ahead Back t
+        (* Somebody else had done it already, or nothing turns it round. What lies
+           beyond it cannot be reached any more. *)
+        | (Back | Again), None -> []
+      in
+      Some (history_from way ~left ~ahead:ahead_of_it ~behind)
+
+(* The server would only say the same again. *)
+let no_further action t =
+  match action, t.history with
+  | Go Back, Some history -> { t with history = Some { history with back = [] } }
+  | Go Again, Some history -> { t with history = Some { history with again = [] } }
+  | Go _, None | (Change _ | Connect _ | Read_file), _ -> t
 
 let answered settings answer t =
   match t.progress with
@@ -358,11 +403,6 @@ let answered settings answer t =
   | Sending ({ action; changes; on; before; says; did } as sent) -> (
       match answer with
       | Ok (Saved { revision; undo; keys_left; warnings; connected }) ->
-          let took_back =
-            match action, t.undo with
-            | Take_back, Some { again; _ } -> not again
-            | Take_back, None | (Change _ | Connect _ | Read_file), _ -> false
-          in
           let t =
             {
               t with
@@ -375,20 +415,7 @@ let answered settings answer t =
                     saved_as = revision;
                     joined = Option.map (joined changes) connected;
                   };
-              undo =
-                (match action, undo with
-                 (* It changed nothing, so the save before it is still the last. *)
-                 | Read_file, _ -> t.undo
-                 | (Change _ | Connect _), Some undo
-                   when Wire_models_write.takes_nothing_back undo ->
-                     t.undo
-                 (* Somebody else had taken it back already. *)
-                 | Take_back, Some undo when Wire_models_write.takes_nothing_back undo ->
-                     None
-                 | (Change _ | Connect _ | Take_back), _ ->
-                     Option.map
-                       (fun changes -> { changes; again = took_back; left = revision; did })
-                       undo);
+              history = after_it action ~left:revision ~did undo t;
               said =
                 Some
                   {
@@ -404,7 +431,7 @@ let answered settings answer t =
           | Some action -> start settings action t
           | None ->
               let refusals = as_shown settings sent refusals in
-              (stop action (Refused { refusals; on }) t, []))
+              (no_further action (stop action (Refused { refusals; on }) t), []))
       | Ok Revision_conflict -> ({ t with progress = Rereading sent }, [ Read ])
       | Error { reason; may_be_saved } ->
           let t =
@@ -429,19 +456,20 @@ let lost ~reason t =
   | Sending sent -> unanswered reason sent t
   | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> read_failed t
 
-(* The person sees what is there now and still takes the last save back. *)
+(* The person sees what is there now and still goes on. *)
 let on_what_is_there (settings : Wire_models.t) t =
-  { t with undo = Option.map (fun undo -> { undo with left = settings.revision }) t.undo }
+  let on_it history = { history with left = settings.revision } in
+  { t with history = Option.map on_it t.history }
 
 let go_on settings t =
   match t.progress with
   | Quiet | Sending _ | Rereading _ | Settling _ -> (t, [])
   | Unanswered { since = Not_read; _ } -> (t, [ Read ])
-  | Unanswered { sent = { action = Take_back; _ }; since = Moved_on; _ } ->
-      start settings Take_back (on_what_is_there settings t)
+  | Unanswered { sent = { action = Go _ as action; _ }; since = Moved_on; _ } ->
+      start settings action (on_what_is_there settings t)
   | Unanswered
       {
-        sent = { action = (Change _ | Connect _ | Take_back | Read_file) as action; _ };
+        sent = { action = (Change _ | Connect _ | Go _ | Read_file) as action; _ };
         since = As_before | Moved_on;
         _;
       } ->
@@ -450,11 +478,11 @@ let go_on settings t =
       match action, why with
       (* The file can be corrected meanwhile, whatever was wrong with it. *)
       | Read_file, _ -> start settings action t
-      | (Change _ | Connect _ | Take_back), (Refused _ | Obstacle _) -> (t, [])
-      | Take_back, Overtaken -> start settings action (on_what_is_there settings t)
-      | (Change _ | Connect _), (Overtaken | Not_saved _) | Take_back, Not_saved _ ->
+      | (Change _ | Connect _ | Go _), (Refused _ | Obstacle _) -> (t, [])
+      | Go _, Overtaken -> start settings action (on_what_is_there settings t)
+      | (Change _ | Connect _), (Overtaken | Not_saved _) | Go _, Not_saved _ ->
           start settings (afresh action) t
-      | (Change _ | Connect _ | Take_back), File_changed ->
+      | (Change _ | Connect _ | Go _), File_changed ->
           start settings Read_file { t with waiting = afresh action :: t.waiting })
 
 let let_go settings t = resume settings (put_down t)

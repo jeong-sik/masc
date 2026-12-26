@@ -6,7 +6,8 @@ let on_its_way = function
   | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
   | Connect { label; _ } ->
       calm ~ko:(label ^ " 계정을 연결하는 중입니다.") ~en:(Printf.sprintf "Connecting %s." label)
-  | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Undoing."
+  | Go Back -> calm ~ko:"되돌리는 중입니다." ~en:"Undoing."
+  | Go Again -> calm ~ko:"다시 적용하는 중입니다." ~en:"Redoing."
   | Read_file -> calm ~ko:"변경된 설정 파일을 불러오는 중입니다." ~en:"Loading the changed settings file."
 
 let not_done = function
@@ -15,7 +16,8 @@ let not_done = function
       Say.make
         ~ko:(label ^ " 계정을 연결하지 못했습니다.")
         ~en:(Printf.sprintf "Could not connect %s." label)
-  | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not undo."
+  | Go Back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not undo."
+  | Go Again -> Say.make ~ko:"다시 적용하지 못했습니다." ~en:"Could not redo."
   | Read_file ->
       Say.make ~ko:"변경된 설정 파일을 적용할 수 없습니다. 파일을 수정한 뒤 다시 불러오세요."
         ~en:"The changed settings file cannot be applied. Fix the file and reload."
@@ -24,9 +26,12 @@ let overtaken = function
   | Change _ | Connect _ | Read_file ->
       urgent ~ko:"그 사이에 다른 곳에서 설정이 변경되었습니다. 그래도 변경하시겠습니까?"
         ~en:"Settings were modified elsewhere in the meantime. Apply your change anyway?"
-  | Take_back ->
+  | Go Back ->
       urgent ~ko:"그 사이에 설정이 변경되었습니다. 그래도 되돌리시겠습니까?"
         ~en:"Settings changed in the meantime. Undo anyway?"
+  | Go Again ->
+      urgent ~ko:"그 사이에 설정이 변경되었습니다. 그래도 다시 적용하시겠습니까?"
+        ~en:"Settings changed in the meantime. Redo anyway?"
 
 let not_yet = Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
 
@@ -70,7 +75,8 @@ let no_answer ~could_not_read action since =
   let was_done =
     match action with
     | Change _ | Connect _ -> Say.make ~ko:"저장되었는지" ~en:"whether this was saved"
-    | Take_back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was undone"
+    | Go Back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was undone"
+    | Go Again -> Say.make ~ko:"다시 적용했는지" ~en:"whether this was redone"
     | Read_file -> Say.make ~ko:"파일을 불러왔는지" ~en:"whether the file was loaded"
   in
   match since, action with
@@ -86,9 +92,12 @@ let no_answer ~could_not_read action since =
   | As_before, Change _ ->
       Say.make ~ko:"저장되지 않았습니다. 다시 저장하세요." ~en:"Not saved. Save again."
   | As_before, Connect _ -> Say.make ~ko:"저장되지 않았습니다." ~en:"Not saved."
-  | As_before, Take_back ->
+  | As_before, Go Back ->
       Say.make ~ko:"되돌리지 못했습니다. 다시 되돌리세요."
         ~en:"Could not undo. Try undoing again."
+  | As_before, Go Again ->
+      Say.make ~ko:"다시 적용하지 못했습니다. 한 번 더 시도하세요."
+        ~en:"Could not redo. Try once more."
   | As_before, Read_file ->
       Say.make ~ko:"파일을 아직 불러오지 않았습니다." ~en:"The file has not been loaded yet."
   | Moved_on, _ ->
@@ -101,16 +110,21 @@ let stopped settings action = function
         match action with
         | Change _ -> not_yet
         | Connect _ -> could_not_connect
-        | Take_back | Read_file -> not_done action
+        | Go _ | Read_file -> not_done action
       in
       refused settings ~is_plain:nothing_is_plain ~says refusals
   | Overtaken -> [ overtaken action ]
   | File_changed -> (
       match action with
-      | Take_back ->
+      | Go Back ->
           [
             urgent ~ko:"설정 파일이 외부에서 변경되어 아직 되돌리지 않았습니다."
               ~en:"Not undone: the settings file was modified outside MASC.";
+          ]
+      | Go Again ->
+          [
+            urgent ~ko:"설정 파일이 외부에서 변경되어 아직 다시 적용하지 않았습니다."
+              ~en:"Not redone: the settings file was modified outside MASC.";
           ]
       | Change _ | Connect _ | Read_file ->
           [
@@ -220,7 +234,7 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
   | Some settings -> (
       let and_the_save_before = function
         | Read_file -> List.concat_map saved (Option.to_list store.save.said)
-        | Change _ | Connect _ | Take_back -> []
+        | Change _ | Connect _ | Go _ -> []
       in
       match store.told, store.save.progress with
       | Some told, _ -> [ { urgent = true; says = told } ]

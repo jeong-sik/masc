@@ -57,12 +57,12 @@ let get_in settings check =
 (* What was saved or asked for since would go back instead of the connection. The
    window closes first, so that what is taken back is seen. *)
 let take_back (store : Models_store.t) (check : Models_check.t) =
-  match check.since, store.save.undo, Models_save.unsaved store.save with
-  | Connected { saved_as; _ }, Some { again = false; left; _ }, []
+  match check.since, store.save.history, Models_save.unsaved store.save with
+  | Connected { saved_as; _ }, Some { left; back = _ :: _; again = _ }, []
     when String.equal left saved_as ->
       [
         on "u" ~ko:"연결 되돌리기" ~en:"Undo connecting it" (fun t ->
-            Models_store.ask Take_back (Models_store.close t));
+            Models_store.ask (Go Back) (Models_store.close t));
       ]
   | (Connected _ | Asked_for | Got_into), (Some _ | None), ([] | _ :: _) -> []
 

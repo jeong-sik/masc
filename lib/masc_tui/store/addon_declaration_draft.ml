@@ -25,19 +25,31 @@ let filename id =
   else if Filename.check_suffix id ".toml" then id
   else id ^ ".toml"
 
-let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_preview) ~carried =
+let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_preview)
+    ~(carried : Wire_lane_addon_packages.carried_package option) =
   let id = suggested_id m.runtime (String.trim preview.id) in
   let file_name = filename id in
   let source = match carried with
-    | Some name -> "package", Otoml.TomlString name
     | None -> "manifest_path", Otoml.TomlString preview.manifest_path
+    | Some {name; _} -> "package", Otoml.TomlString name
+  in
+  let run_id, args = match carried with
+    | None | Some {registration = None; _} -> "default", []
+    | Some {name; registration = Some {run_id; arguments}} ->
+        (* A new address must not inherit another installation's project folder. *)
+        run_id, (if String.equal id name then arguments else [])
+  in
+  let arguments = match args with
+    | [] -> []
+    | values -> ["arguments", Otoml.TomlArray (List.map (fun arg -> Otoml.TomlString arg) values)]
   in
   let authority = match preview.execution with
     | Host_process -> ["operator_authority", Otoml.TomlBoolean true]
     | Container _ -> []
   in
   let value = Otoml.Printer.to_string (Otoml.TomlTable
-    (["id", Otoml.TomlString id; "run_id", Otoml.TomlString "default"; source]
+    (["id", Otoml.TomlString id; "run_id", Otoml.TomlString run_id; source]
+     @ arguments
      @ authority
      @ ["binding", Otoml.TomlTable ["sources", Otoml.TomlArray []]]))
   in

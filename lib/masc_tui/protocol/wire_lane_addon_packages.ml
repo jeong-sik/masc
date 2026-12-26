@@ -9,11 +9,14 @@ let lane_addon_package_preview_path ~manifest_path =
   "/api/v1/lane-addons/package-preview?manifest_path="
   ^ percent_encode manifest_path
 
+type registration = { run_id : string; arguments : string list }
+type carried_package = { name : string; registration : registration option }
+
 type addon_catalog_entry =
   | Catalog_issue of { path : string; message : string }
   | Catalog_package of {
       manifest_path : string;
-      carried : string option;
+      carried : carried_package option;
       id : string;
       title : string;
       revision : string;
@@ -42,6 +45,27 @@ type addon_package_preview = {
   directory : string option;
 }
 
+let decode_carried ~id json =
+  let* fields = match json with
+    | `Assoc fields -> Ok fields
+    | bad -> field_type_error "package" "an object" bad
+  in
+  match List.assoc_opt "carried" fields, List.assoc_opt "registration" fields with
+  | None, None -> Ok None
+  | None, Some _ -> Error "Only a server package can suggest registration settings"
+  | Some _, suggestion ->
+      let* name = required_nonblank_string json "carried" in
+      let* registration = match suggestion with
+        | None -> Ok None
+        | Some _ when not (String.equal name id) ->
+            Error "Registration settings do not belong to this package"
+        | Some value ->
+            let* run_id = required_nonblank_string value "run_id" in
+            let+ arguments = required_string_list value "arguments" in
+            Some { run_id; arguments }
+      in
+      Ok (Some { name; registration })
+
 let decode_addon_catalog_entry json =
   let* kind = required_nonblank_string json "kind" in
   match kind with
@@ -54,7 +78,7 @@ let decode_addon_catalog_entry json =
       let* id = required_nonblank_string json "id" in
       let* title = required_nonblank_string json "title" in
       let* revision = required_nonblank_string json "revision" in
-      let* carried = optional_nonblank_string json "carried" in
+      let* carried = decode_carried ~id json in
       let* description = optional_nonblank_string json "description" in
       let* ui_category = optional_nonblank_string json "ui_category" in
       Ok

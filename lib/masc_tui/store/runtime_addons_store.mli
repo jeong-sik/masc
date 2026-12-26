@@ -64,8 +64,9 @@ val filtered_addon_catalog_entries : Runtime_state.t -> Wire_lane_addon_packages
 val selected_addon_catalog_entry : Runtime_state.t -> Wire_lane_addon_packages.addon_catalog_entry option
 
 val selected_catalog_preview :
-  Runtime_state.t -> (Wire_lane_addon_packages.addon_package_preview * string option) option
-(** A fresh preview of exactly the selected package and its carried package name, if any. *)
+  Runtime_state.t ->
+  (Wire_lane_addon_packages.addon_package_preview * Wire_lane_addon_packages.carried_package option) option
+(** A fresh preview and its server registration settings, matched by path, ID and revision. *)
 
 val apply_addon_declaration_doc :
   observed_at:Clock.Mono.t ->

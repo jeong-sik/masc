@@ -5,11 +5,14 @@ val lane_addon_package_catalog_path : unit -> string
 val lane_addon_package_preview_path : manifest_path:string -> string
 
 (* Installed packages only: no folder rows, no parent to walk to (#56655). *)
+type registration = { run_id : string; arguments : string list }
+type carried_package = { name : string; registration : registration option }
+
 type addon_catalog_entry =
   | Catalog_issue of { path : string; message : string }
   | Catalog_package of {
       manifest_path : string;
-      carried : string option;
+      carried : carried_package option;
       id : string;
       title : string;
       revision : string;

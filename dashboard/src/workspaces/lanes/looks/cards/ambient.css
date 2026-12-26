@@ -1,0 +1,6 @@
+.lk-card,
+.lk-words {
+  border: 1px solid color-mix(in oklab, var(--lk-ink) 18%, transparent);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 38px color-mix(in oklab, var(--lk-ink) 10%, transparent);
+}

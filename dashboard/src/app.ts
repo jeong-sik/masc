@@ -760,7 +760,7 @@ export function App(): ReactElement {
     })
 
     const unsubSignIn = authSession.subscribe((session) => {
-      if (session.kind === 'signed_in') returnAfterSignIn()
+      if (session.kind === 'signed_in') returnAfterSignIn(session.accountId)
     })
 
     void bootstrapAuthSession().then((session) => {

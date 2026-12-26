@@ -21,7 +21,7 @@ let event_of : Keeper_turn_log.stimulus -> string option = function
       Some (Patchbay_producer.schedule_tick_event_id ~occurrence_id:occurrence)
   | Board _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Tool_result _
   | Connector _ | Hitl _ | Ask _ | Completion_rejected _ | Completion_approved _
-  | Task_cancelled _ | Workspace_message _ | Delegate _ | Composition _ | Fork _
+  | Task_cancelled _ | Workspace_message _ | Delegate _ | Fork _
   | Check_run _ -> None
 
 (* One reverse scan per authorized recipient. Take the newest exact match

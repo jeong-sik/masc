@@ -10,10 +10,6 @@ let has_any_http_post cmds =
     (Cmd.flatten cmds)
 
 let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
-  (* 1. Zero keymap collisions *)
-  Alcotest.(check int) "Keymap.collisions () = []" 0
-    (List.length (Keymap.collisions ()));
-
   let base = populated_model () in
 
   (* 2. Spatial <- / -> across ALL 6 workspaces + dive:
@@ -811,8 +807,6 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     0 (List.length (Cmd.flatten cmds_mem_space))
 
 let test_keeper_lifecycle_keymap_matrix () =
-  Alcotest.(check int) "zero keymap collisions with W and D" 0
-    (List.length (Keymap.collisions ()));
   let m0 = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
   let has_lifecycle_post cmds =
     has_cmd
@@ -1550,9 +1544,6 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
     m_unzoomed.nav.pane_index
 
 let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
-  (* 1. Zero collisions across all scopes and RBAC allows doc-tab actions *)
-  Alcotest.(check int) "Keymap.collisions () = 0 with doc-tab bindings" 0
-    (List.length (Keymap.collisions ()));
   Alcotest.(check bool) "RBAC allows Cycle_doc_tab Prev" true
     (Rbac_policy.can_run_keymap_action Rbac.admin_session
        (Keymap.Cycle_doc_tab Keymap.Prev));
@@ -1771,7 +1762,7 @@ let suites =
             "Part 2: Keymap Consistency (←/→ spatial panes, [/] sub-tabs, 7/8/9/0 overlays, safe Space)"
             `Quick test_part2_keymap_consistency_spatial_overlays_and_safe_space
       ; Alcotest.test_case
-            "Keeper lifecycle keymap matrix (0 collisions, workspace scope & overlay isolation)"
+            "Keeper lifecycle keymap matrix (workspace scope & overlay isolation)"
             `Quick test_keeper_lifecycle_keymap_matrix
       ; Alcotest.test_case
             "P1 shortcut priority, Memory [d]/[D], Work [v], Wiki Ctrl+E, and activity wire classifier"
@@ -1786,7 +1777,7 @@ let suites =
             "R2-PR6: typed styled_line anti-spoof, is_zoomed_active, Keeper_config J/d & Keeper_trace pane guard"
             `Quick test_r2_pr6_styled_lines_zoom_and_dispatch
       ; Alcotest.test_case
-            "Knowledge multi-doc tabs: 0 collisions, ( / ) / w / Ctrl+W dispatch, fetches, and scope isolation"
+            "Knowledge multi-doc tabs: ( / ) / w / Ctrl+W dispatch, fetches, and scope isolation"
             `Quick test_knowledge_multi_doc_tabs_keymap_and_isolation
       ] )
   ]

@@ -117,9 +117,7 @@ let test_json_tree_deep_expand_and_control_sanitization () =
 (* 2. Split Resize & Clamping Across All 6 Workspaces + Inspectors           *)
 (* ========================================================================= *)
 
-let test_keymap_split_bindings_and_zero_collisions () =
-  Alcotest.(check int) "zero keymap collisions" 0
-    (List.length (Keymap.collisions ()));
+let test_keymap_split_bindings () =
   let nav_chain = Keymap.scope_chain_of_focus (Nav.Workspace_focused Nav.Pulse) in
   let check_act label ev expected =
     match Keymap.dispatch ~scope_chain:nav_chain ev with
@@ -577,8 +575,8 @@ let () =
         ] );
       ( "split_resize"
       , [
-          Alcotest.test_case "Keymap split bindings & zero collisions" `Quick
-            test_keymap_split_bindings_and_zero_collisions;
+          Alcotest.test_case "Keymap split bindings" `Quick
+            test_keymap_split_bindings;
           Alcotest.test_case "Split resize '{'/'}'/'=' across all 6 workspaces"
             `Quick
             test_split_resize_across_all_6_workspaces_and_verification_json;

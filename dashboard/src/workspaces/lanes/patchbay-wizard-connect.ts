@@ -220,6 +220,7 @@ export function checkDraft(
       protocol,
       secretName: isSafeWebhookComponent(secretName) ? secretName : 'trigger_key',
       timestampToleranceSeconds: draft.tolerance,
+      eventKey: '',
     },
     installation?.bindings ?? [],
     null,

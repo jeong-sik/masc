@@ -33,6 +33,7 @@ import {
   type WebhookSpec,
 } from './addon-inputs'
 
+import { decodeEventKey, draftEventKey } from './webhook-event-key'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
@@ -132,6 +133,8 @@ export interface WebhookBindingInventory {
   readonly timestampToleranceSeconds: number | null
   /** Empty when the connection declares no condition. */
   readonly deliverWhen: WebhookCondition
+  /** JSON Pointers. Empty when each delivery without an ID is a new event. */
+  readonly eventKey: readonly string[]
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -1024,6 +1027,7 @@ function decodeBindingInventory(raw: unknown, context: string): WebhookBindingIn
     secretName: expectRequiredStringField(rec, 'secret_name', context),
     timestampToleranceSeconds: expectNullableIntField(rec, 'timestamp_tolerance_seconds', context),
     deliverWhen: decodeCondition(expectRequiredRecordField(rec, 'deliver_when', context), context),
+    eventKey: decodeEventKey(rec, context),
     credentialStatus: decodeCredentialStatus(expectRequiredStringField(rec, 'credential_status', context), context),
     canProvision: expectBooleanField(rec, 'can_provision', context),
   }
@@ -1535,6 +1539,8 @@ export interface WebhookDraft {
   readonly protocol: WebhookProtocol
   readonly secretName: string
   readonly timestampToleranceSeconds: string
+  /** One JSON Pointer on each line. Read only for an inbound protocol that takes a key. */
+  readonly eventKey: string
 }
 
 /**
@@ -1549,9 +1555,19 @@ export function validateWebhookDraft(
   editingId: string | null,
 ): Result<{ readonly webhookId: string; readonly spec: WebhookSpec }, string> {
   const checked = checkWebhookDraft(draft, existingBindings, editingId)
-  const held = existingBindings.find((b) => b.id === editingId)?.deliverWhen ?? {}
-  if (!checked.ok || checked.value.spec.direction !== 'inbound' || Object.keys(held).length === 0) return checked
-  return ok({ webhookId: checked.value.webhookId, spec: { ...checked.value.spec, deliverWhen: held } })
+  if (!checked.ok || checked.value.spec.direction !== 'inbound') return checked
+  const held = existingBindings.find((b) => b.id === editingId)
+  const deliverWhen = held?.deliverWhen ?? {}
+  const eventKey = draftEventKey(draft, held)
+  if (!eventKey.ok) return eventKey
+  return ok({
+    webhookId: checked.value.webhookId,
+    spec: {
+      ...checked.value.spec,
+      ...(Object.keys(deliverWhen).length > 0 ? { deliverWhen } : {}),
+      ...(eventKey.value.length > 0 ? { eventKey: eventKey.value } : {}),
+    },
+  })
 }
 
 function checkWebhookDraft(

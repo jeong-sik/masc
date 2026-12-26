@@ -512,8 +512,9 @@ let test_webhooks_are_added_replaced_and_removed () =
     [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
       "direction", Editor.String "inbound";
       "output_id", Editor.String "received";
-      "protocol", Editor.String "masc_v1";
-      "secret_name", Editor.String "maker_key" ]
+      "protocol", Editor.String "hmac_sha256_v1";
+      "secret_name", Editor.String "maker_key";
+      "event_key", Editor.String_list [ "/orderId"; "/status" ] ]
   in
   let replaced = edited "replace webhook drops stale tolerance" added
       (Edit.Replace_webhook { webhook_id = "incoming"; fields = replaced_fields }) in
@@ -522,8 +523,9 @@ let test_webhooks_are_added_replaced_and_removed () =
       [ "identity", `Assoc [ "keeper", `String "maker"; "kind", `String "keeper" ];
         "direction", `String "inbound";
         "output_id", `String "received";
-        "protocol", `String "masc_v1";
-        "secret_name", `String "maker_key" ]
+        "protocol", `String "hmac_sha256_v1";
+        "secret_name", `String "maker_key";
+        "event_key", `List [ `String "/orderId"; `String "/status" ] ]
   in
   check_json "replaced webhook entry" (`List [ expected_replaced ]) (`List (webhooks replaced));
   let removed = edited "remove last webhook" replaced (Edit.Remove_webhook { webhook_id = "incoming" }) in

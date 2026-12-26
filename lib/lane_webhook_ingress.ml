@@ -71,6 +71,17 @@ let arrival handoff (acceptance : S.acceptance) : External_activity.webhook =
 let handoff_of ~inbound ~payload =
   if Lane_webhook_condition.holds (B.deliver_when inbound) payload then S.Offer else S.Keep
 
+(* The operator wrote [event_key] for this connection, so it names a delivery
+   before an ID that the sender gave. A payload without one of its fields has
+   no such name and is received as if there were no key. *)
+let naming ~inbound ~(handoff : S.handoff) (received : Lane_webhook_wire.accepted) =
+  match Option.bind (B.event_key inbound) (fun key -> Lane_webhook_event_key.name key received.payload) with
+  | Some name ->
+      (* A receipt that rang no cable must not suppress a later offer. *)
+      let name = match handoff with Offer -> name | Keep -> name ^ " kept" in
+      S.Sender (Lane_webhook_wire.Named name), S.Same_name
+  | None -> S.Sender received.delivery, S.Same_bytes
+
 let report_kept ~(connection : B.connection) ~event_id = function
   | External_activity.Kept ->
       Log.Keeper.info "webhook %s/%s kept %s without delivery: deliver_when does not hold"
@@ -121,8 +132,9 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
           let handoff = handoff_of ~inbound:selected ~payload:authenticated.payload in
+          let source, repeat = naming ~inbound:selected ~handoff authenticated in
           let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~handoff
-              ~source:(S.Sender authenticated.delivery) ~context:authenticated.context ~body
+              ~source ~repeat ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in
           let arrived = arrival handoff acceptance in
           External_activity_capture.webhook ~base_path ~connection
@@ -213,7 +225,7 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
     } in
     let handoff = handoff_of ~inbound:selected ~payload:condition_payload in
     let* row, acceptance =
-      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~context ~handoff ~body
+      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~repeat:S.Same_bytes ~context ~handoff ~body
       |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
     let arrived = arrival handoff acceptance in

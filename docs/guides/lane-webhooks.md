@@ -229,6 +229,58 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
   you edit another field. Change the condition itself in the TOML.
 - Without `deliver_when`, every delivery is offered.
 
+### Tell repeats apart when the sender gives no ID
+
+Some senders repeat a delivery and give no ID with it. masc does not compare
+whole bodies, because a monitor that sends the same alarm twice reports two
+events. For such a sender, name the payload fields that tell its events apart
+in `event_key` on the inbound connection:
+
+```toml
+[[webhooks]]
+id = "payments"
+direction = "inbound"
+protocol = "hmac_sha256_v1"
+identity = { kind = "installation" }
+output_id = "payment"
+secret_name = "payments_key"
+event_key = ["/orderId", "/status"]
+```
+
+Two deliveries with the same order and the same status are now one event. The
+second one gets `already_retained` and the event ID of the first, adds a receipt
+time, and rings no cable. The same order with another status is a new event.
+
+- Name every field that changes when it is another event. With the order number
+  alone, the payment and the refund of one order are one event, and the refund
+  never reaches the Keeper. Read one receipt first: it shows the payload that
+  these fields are read from.
+- Each item is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into that
+  payload. The value there must be an integer, or a string that is not blank. A
+  delivery without such a value in every field is received as if there were no
+  `event_key`, so nothing is merged by a guess.
+- The rest of the body may differ, as when a retry carries a new time. The
+  receipt keeps the first body, and the server log names its event ID.
+- If the sender also gives an ID, the declared fields are used and not the ID.
+- Only `hmac_sha256_v1` and `bearer_v1` take an `event_key`. The other protocols
+  say where a sender names its delivery. If the connection has `deliver_when`,
+  `event_key` must name every field that it reads. Otherwise a delivery that did
+  not meet the condition could hide a later one that does. Kept receipts and
+  offered deliveries have separate names. If you edit or remove the condition,
+  a matching delivery can still be offered once.
+- A key like `["/host", "/status"]` treats the second `down` in
+  `down → up → down` as a repeat while the first receipt is kept. Include an
+  occurrence ID or timestamp when the sender supplies one.
+- A retained name can conflict (HTTP 409) after changing the connection's
+  identity or output, or the installation's run ID.
+- A repeat is known as long as its first receipt is kept. masc removes a settled
+  receipt when neither it nor a repeat has arrived for `jsonl_retention_days`
+  under `[maintenance]` in `runtime.toml`, 30 by default.
+- Other fields make other names: after you change `event_key`, a repeat of an
+  earlier delivery is a new event once. The owner of a personal connection has
+  to approve its signing key again after such a change.
+- The Dashboard shows these fields on the connection and lets you edit them.
+
 ### Act on a delivery as its recipient
 
 A host-context tool may use an installation webhook as a work assignment.
@@ -423,7 +475,10 @@ a nonempty printable ASCII string without spaces.
 
 A request without a delivery ID is a new event each time it arrives. Its
 receipt has no delivery ID: `delivery_id` is `null`, and masc does not make
-one up for it. Slack commands and actions with a trigger or action time retain
+one up for it. A connection that declares
+[`event_key`](#tell-repeats-apart-when-the-sender-gives-no-id) is the exception:
+its receipt shows `event_key` and a hash of the declared fields as
+`delivery_id`. Slack commands and actions with a trigger or action time retain
 their identity when the same form is retried.
 
 The Dashboard's test signal is stored as a test signal, not as a delivery. Its

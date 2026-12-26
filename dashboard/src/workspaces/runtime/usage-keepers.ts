@@ -352,8 +352,10 @@ export function UsageKeepers(props: {
     <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="usage-keepers">
       <div className="wka-h" style=${{ margin: 0, flexWrap: 'wrap' }}>
         <h2>Keeper별 · 최근 24시간</h2>
-        ${spendKnown && silent > 0 && html`
-          <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>구독 계정은 비용을 알려 주지 않아 ‘미보고’로 적습니다.</span>
+        ${silent > 0 && html`
+          <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${spendKnown
+            ? '비용을 확인할 수 없는 Keeper는 ‘미보고’로 표시합니다.'
+            : '비용을 확인할 수 있는 Keeper가 없어 비용 열을 표시하지 않습니다.'}</span>
         `}
       </div>
       ${costs.kind === 'failed' && html`

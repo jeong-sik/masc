@@ -380,7 +380,7 @@ export function UsageTab(props: WorkspaceViewProps) {
               title="비용"
               subtitle=${html`<${ChartTotal}
                 value=${formatUsd(cost.usd)}
-                note=${cost.shortBuckets > 0 ? '일부 모델은 비용 미보고' : null}
+                note=${cost.shortBuckets > 0 ? '비용을 확인할 수 없는 항목은 합계에서 제외했습니다' : null}
               />`}
               data=${charts.cost}
               series=${SPEND_SERIES}
@@ -419,7 +419,7 @@ export function UsageTab(props: WorkspaceViewProps) {
         </section>
       `}
       ${buckets.length > 0 && cost.usd === null && html`
-        <p className="us-unreported">비용을 알려 준 모델이 없습니다. 구독 계정은 비용을 알려 주지 않습니다.</p>
+        <p className="us-unreported">비용을 확인할 수 있는 집계 구간이 없어 합계를 표시할 수 없습니다.</p>
       `}
       ${buckets.length > 0 && !cacheReported && html`<p className="us-unreported">캐시 적중을 알려 준 모델이 없습니다.</p>`}
 

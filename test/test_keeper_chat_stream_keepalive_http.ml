@@ -205,9 +205,12 @@ let with_server ?(queue_runner = No_runner) ?(installed = true) f =
       let router =
         Server_routes_http_routes_dashboard.add_routes ~sw ~clock:stream_clock
           (Http.Router.create ())
-        |> Server_dashboard_http_candle_config.add_routes
+        |> Server_dashboard_http_candle_config.add_routes ~sw ~clock:stream_clock
       in
-      f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~headers)
+      let run () = f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~headers in
+      if installed then run ()
+      else Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+             ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw run)
 ;;
 
 (* Waits in wall time until [ready], woken by each write, close and sleep. *)
@@ -395,8 +398,20 @@ let test_a_queue_cancel_ends_the_open_stream_at_once () =
        | written -> failf "one frame after the cancel, got %d" (List.length written))
 ;;
 
-let with_supervisor ~base_path ~sw ~real_clock f =
-  let config = Workspace.default_config base_path in
+(* HTTP is ready but the periodic supervisor has not even started. Only the
+   create can prepare a Keeper in this workspace. *)
+let with_ready_runtime ~base_path f =
+  let startup = Server_startup_state.snapshot () in
+  let availability = Runtime_startup_state.get () in
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_runtime.stop_keepalive ~base_path keeper_name;
+      Keeper_runtime.reset_test_state base_path;
+      Server_startup_state.For_testing.restore startup;
+      Runtime_config_commit.For_testing.restore runtime;
+      Runtime_startup_state.set availability)
+  @@ fun () ->
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> output_string oc {|
@@ -414,33 +429,15 @@ tools-support = true
   require_ok Fun.id (Runtime.init_default ~config_path:path);
   Masc_test_deps.write_sandbox_image_catalog ~base_path
     [ "base", Masc_test_deps.live_sandbox_image_tag ];
-  let timer =
-    { Counted_clock.mock = Eio_mock.Clock.make (); sleeps = 0; changed = Eio.Condition.create () }
-  in
-  let ctx : _ Keeper_types_profile.context =
-    { config; agent_name = "keeper-autoboot"; sw
-    ; clock = Eio.Resource.T (timer, Eio.Time.Pi.clock (module Counted_clock))
-    ; proc_mgr = None; net = None
-    ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider }
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      Keeper_runtime.reset_test_state base_path;
-      Keeper_runtime.stop_keepalive ~base_path keeper_name)
-    (fun () ->
-      Keeper_runtime.start_supervisor_sweep ctx;
-      (* Its startup beat sees no declarations. Never advance this clock. *)
-      await_on ~real_clock timer "first empty sweep" (fun () -> timer.sleeps > 0);
-      f ();
-      check (float 0.) "no periodic sweep was due" 0. (Eio.Time.now timer.mock))
+  require_ok Server_startup_state.state_ready_error_to_string (Server_startup_state.mark_state_ready ());
+  Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
 ;;
 
 let test_first_chat_after_create () =
   with_server ~installed:false ~queue_runner:Unready_server_runner
     (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
        Masc_test_deps.with_workspace base_path @@ fun () ->
-       Masc_test_deps.with_server_root_switch ~sw @@ fun () ->
-       with_supervisor ~base_path ~sw ~real_clock @@ fun () ->
+       with_ready_runtime ~base_path @@ fun () ->
        let role = "Compare both receipts.\nKeep their sources." in
        let create ~name ~mode ~dry_run =
          let set key value = `Assoc
@@ -467,6 +464,10 @@ let test_first_chat_after_create () =
        let manual = "manual-only" in
        create ~name:manual ~mode:"manual" ~dry_run:false;
        no_owner manual;
+       let disabled = "startup-disabled" in
+       Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "false") (fun () ->
+         create ~name:disabled ~mode:"on_demand" ~dry_run:false);
+       no_owner disabled;
        create ~name:keeper_name ~mode:"on_demand" ~dry_run:false;
        let open_chat () = open_queued_stream ~real_clock ~sw ~clock ~router ~headers in
        let first = open_chat () in
@@ -479,7 +480,8 @@ let test_first_chat_after_create () =
         | None -> fail "accepted a message without a running Keeper");
        cancel_queued ~base_path;
        await_on ~real_clock clock "both responses to the cancellation" (fun () -> first.ended && replay.ended);
-       no_owner manual)
+       no_owner manual;
+       no_owner disabled)
 ;;
 
 let () =
@@ -489,7 +491,7 @@ let () =
             test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles
         ; test_case "a queue cancel ends the open stream at once" `Quick
             test_a_queue_cancel_ends_the_open_stream_at_once
-        ; test_case "dashboard create accepts the first chat before the next supervisor sweep" `Quick
+        ; test_case "dashboard create accepts the first chat before the first supervisor sweep" `Quick
             test_first_chat_after_create
         ] )
     ]

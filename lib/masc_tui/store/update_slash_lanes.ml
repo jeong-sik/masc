@@ -301,8 +301,8 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
             (Say.make
-               ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on · 브라우저)"
-               ~en:"Select a browser client and tab first (Runtime > Add-ons & Browser)")
+               ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on > [t])"
+               ~en:"Select a browser client and tab first (Runtime > Add-ons > [t])")
             m
         , [] )
   in

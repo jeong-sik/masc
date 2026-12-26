@@ -320,7 +320,7 @@ let runtime_tab_label = function
   | Runtime_job_runs -> Say.make ~ko:"내부 작업 기록" ~en:"Internal job runs"
   | Runtime_tools_usage -> Say.make ~ko:"도구 · 사용량" ~en:"Tools & Usage"
   | Runtime_connectors -> Say.make ~ko:"커넥터 · 클라이언트" ~en:"Connectors"
-  | Runtime_addons_browser -> Say.make ~ko:"Add-on · 브라우저" ~en:"Add-ons & Browser"
+  | Runtime_addons_browser -> Say.make ~ko:"Add-on" ~en:"Add-ons"
 
 let next_runtime_tab = function
   | Runtime_models -> Runtime_efficiency_spend

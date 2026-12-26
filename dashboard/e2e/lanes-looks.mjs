@@ -917,6 +917,10 @@ async function run(engine, url, tab) {
     try { await isolated(browser, url, page => liveQuestion(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' question: ' + error.message); console.error(error) }
     if (engine !== chromium) {
+      try {
+        await checkFlowFrames(browser, new URL('../', url))
+        record({label: engine.name() + '-first-frame', visibleAtMount: false, clickedAfterResize: true})
+      } catch (error) { report.failures.push(engine.name() + ' frames: ' + error.message); console.error(error) }
       if (report.failures.length === 0) {
         const names = await isolated(browser, url, page => page.evaluate(() => window.probe.entries))
         await saveGallery(browser, out, report, names)

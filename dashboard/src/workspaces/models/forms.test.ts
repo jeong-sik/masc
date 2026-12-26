@@ -56,6 +56,16 @@ it('makes no second order when one that was left without a name is saved after a
   expect(server.sent).toHaveLength(1)
 })
 
+it('goes to the order that was made', async () => {
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  await press(form.getByRole('option', { name: /^terra/ }))
+  server.saves(at('r2', { orders: [makeOrder('main', [sol]), makeOrder('terra', [terra])] }))
+  await press(form.getByRole('button', { name: /^만들기/ }))
+  const made = screen.getAllByTestId('models-order').find((card) => card.dataset.order === 'terra')
+  expect(made?.contains(document.activeElement)).toBe(true)
+})
+
 /** Two Keepers, and `writer` on an order that is given. */
 const withWriterOn = (revision: string, order: string, orders = ['main']) =>
   at(revision, { orders: orders.map((name) => makeOrder(name, [name === 'terra' ? terra : sol])), keepers: [makeKeeper('planner', 'main'), makeKeeper('writer', order)] })

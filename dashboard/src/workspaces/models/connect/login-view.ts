@@ -24,12 +24,6 @@ export interface LoginView {
 
 export const STARTING: LoginView = { id: null, page: null, code: null, written: '', drawsScreen: false, sent: { kind: 'none' } }
 
-/**
- * Whether the program can be sent a line. The server takes one from the start, and never says that the program waits
- * for one. A login that gave a code goes on at its page, and only one that draws a terminal can still ask for a key.
- */
-export const takesLine = ({ id, code, drawsScreen }: LoginView): boolean => id !== null && (code === null || drawsScreen)
-
 /** What fits under the row, of a program that writes line after line. */
 const LINES_SHOWN = 6
 
@@ -40,6 +34,16 @@ const LETTERS_KEPT = 8_000
 export function shownOf({ written, drawsScreen }: LoginView): string {
   const text = stripAnsi(written)
   return drawsScreen ? text : text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-LINES_SHOWN).join('\n')
+}
+
+/**
+ * Whether the program can be sent a line. The server takes one from the start, and never says that the program waits
+ * for one. A program that has shown nothing yet has asked for nothing. A login that gave a code goes on at its page,
+ * and only one that draws a terminal can still ask for a key.
+ */
+export function takesLine(login: LoginView): boolean {
+  const { id, page, code, drawsScreen } = login
+  return id !== null && (drawsScreen || (code === null && (page !== null || shownOf(login) !== '')))
 }
 
 export function afterEvent(login: LoginView, event: SignInEvent): LoginView {

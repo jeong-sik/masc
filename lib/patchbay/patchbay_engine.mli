@@ -231,13 +231,11 @@ type dispatched_effect =
       (** A cable woke [fusion:<preset>.in.deliberate]. The host derives the
           request id from these fields and the envelope's event id with
           [Patchbay_fusion_receipt]; the engine names none, so there is one
-          derivation. [graph] is the preset's seats as the patch wires them
-          ({!Patchbay_fusion_wiring.of_patch}); [None] when the patch declares
-          no seat of the preset, and the preset then runs as configured. *)
+          derivation. [wiring] holds the seats and cables of the patch
+          that heard this event. *)
       patch_id : string;
       authority : act_authority;
-      preset : Patchbay_first_class.slug;
-      graph : Fusion_seat_graph.t option;
+      wiring : Patchbay_fusion_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;

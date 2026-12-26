@@ -1,17 +1,21 @@
-(** Patch-local cables between the input, panel, judge and output of a
-    Fusion deliberation. The outer cable addresses [fusion:<preset>]. *)
+(** Named seats and their cables in one patch. *)
 type utilities = (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list
-
-val profile_address : string -> (Patchbay_first_class.slug, string) result
-val lookup_profile : policy:Fusion_policy.t -> Patchbay_first_class.slug ->
-  (Fusion_policy.Validated_preset.t option, string) result
-val resolve_profile : policy:Fusion_policy.t -> Patchbay_first_class.slug ->
-  (Fusion_policy.Validated_preset.t, string) result
 
 val presets : utilities:utilities -> Patchbay_first_class.slug list
 val check : utilities:utilities -> cables:Patchbay_signal.cable list -> (unit, string) result
+
+type t
+
 val of_patch :
   utilities:utilities -> cables:Patchbay_signal.cable list ->
-  preset:Patchbay_first_class.slug -> Fusion_seat_graph.t option
-(** A declared graph with all its cables removed is [Some []]. Only an
-    ordinary Fusion module without declared seats is [None]. *)
+  preset:Patchbay_first_class.slug -> t
+(** Capture the declaration at the same time as its cables. No later edit
+    can change the participants of an event that has already arrived. *)
+
+val preset : t -> Patchbay_first_class.slug
+
+val plan :
+  default_order:string option -> t ->
+  (Fusion_seat_graph.plan, Fusion_seat_graph.error) result
+(** Resolve the unnamed orders and select the seats connected to the output.
+    An explicit order always keeps its own name. *)

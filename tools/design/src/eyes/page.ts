@@ -5,6 +5,7 @@ import { type Boxes, readBoxes } from './boxes.ts'
 import { inside, type Meant } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
+import { setting } from './setting.ts'
 import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Words } from './words.ts'
 
@@ -43,4 +44,4 @@ export function readPage(mark: string): Facts {
     ...readBoxes(tools), unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])], meant: tools.meant,
   }
 }
-readPage.uses = [inside, readWords, readMeetings, readBoxes, readUnread, patternOf]
+readPage.uses = [inside, setting, readWords, readMeetings, readBoxes, readUnread, patternOf]

@@ -1,7 +1,8 @@
 // Where the letters of each line lie, and which run into those of another.
 // Boxes say little here: a line of small letters can stand inside the box of a
 // tall one. So the lines are set again on a canvas. Runs inside the page.
-import type { Again, Line, Point, Setting, Words } from './words.ts'
+import type { Setting } from './setting.ts'
+import type { Again, Line, Point, Words } from './words.ts'
 
 /** Letters of two lines that run into each other. */
 export interface Meeting {

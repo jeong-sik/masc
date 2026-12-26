@@ -1,8 +1,4 @@
-import { resourceCache, type FetchReason } from '../core/resource-cache'
-import { apiGet, apiMutate } from '../core/transport'
-import { followReads, noticeNamesFor } from '../core/observer-notice'
-import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { subscribeObserverResync } from '../core/observer'
+import { apiGet, apiMutate, type ApiRequestOptions } from '../core/transport'
 import { asNonEmptyString } from '../lib/json-coerce'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
 import type { AskChoiceItem, AskQuestionItem } from '../workspaces/work/types'
@@ -16,42 +12,13 @@ import {
   expectWireRecord,
 } from '../lib/wire-decode'
 
-export const ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 const ASK_PATH = '/api/v1/lane-addons/asks'
-export const addonAsks = resourceCache.observe<LaneAddonAsksResponse>(ADDON_ASKS_KEY)
+export type AddonAskId = Pick<LaneAddonAskRow, 'declaration_id' | 'ask_id'>
 
-export function loadAddonAsks(reason: FetchReason) {
-  return resourceCache.fetch<LaneAddonAsksResponse>(
-    ADDON_ASKS_KEY,
-    (signal) => apiGet(ASK_PATH, { signal, decode: decodeLaneAddonAsksResponse }),
-    { ttlMs: 15_000, topics: ['lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
-  )
-}
-
-/** The shell and the rack can be mounted together. Invalidate once per
- *  notice so a second observer cannot queue a redundant read. */
-let watchers = 0
-let stop: (() => void) | null = null
-
-export function watchAddonAsks() {
-  if (watchers === 0) {
-    const refresh = () => {
-      if (!canAccessMemberWorkspace(authSession.peek())) return
-      resourceCache.invalidateKey(ADDON_ASKS_KEY)
-      void loadAddonAsks('sse')
-    }
-    const unfollow = followReads(['lane_addon_asks'], refresh)
-    const unsync = subscribeObserverResync(refresh)
-    stop = () => { unfollow(); unsync() }
-  }
-  watchers++
-  return () => {
-    watchers--
-    if (watchers === 0) {
-      stop?.()
-      stop = null
-    }
-  }
+export function fetchLaneAddonAsks(
+  opts: Pick<ApiRequestOptions<unknown>, 'signal' | 'timeoutMs' | 'fetchImpl'>,
+) {
+  return apiGet<LaneAddonAsksResponse>(ASK_PATH, { ...opts, decode: decodeLaneAddonAsksResponse })
 }
 
 export function decodeStudyLanes(raw: unknown): StudyLanes {
@@ -112,14 +79,21 @@ function decodeKeeper(raw: unknown, context: string): LaneAddonAskRow['keeper'] 
   return { name: expectRequiredStringField(keeper, 'name', context), called }
 }
 
-/** The Keeper that a recorded answer was also meant for and did not reach, as `told_json` writes it. */
-function decodeUntoldKeeper(raw: unknown): { readonly keeper: string; readonly detail: string } | null {
-  const context = 'POST /api/v1/lane-addons/ask-answer told'
-  const { told } = expectWireRecord(raw, context)
+/** What became of a recorded answer for the Keeper that the question was asked for, as `told_json` writes it. */
+export type ToldKeeper =
+  | { readonly keeper: string; readonly delivered: true }
+  | { readonly keeper: string; readonly delivered: false; readonly detail: string }
+
+/** Null when the Add-on asked for nobody in particular. */
+function decodeToldKeeper(told: unknown): ToldKeeper | null {
+  const context = 'POST /api/v1/lane-addons/ask-answer'
   if (told === undefined || told === null) return null
-  const outcome = expectWireRecord(told, context)
-  if (outcome.delivered === true) return null
-  return { keeper: expectRequiredStringField(outcome, 'keeper', context), detail: expectRequiredStringField(outcome, 'detail', context) }
+  const outcome = expectWireRecord(told, `${context} told`)
+  const keeper = expectRequiredStringField(outcome, 'keeper', `${context} told`)
+  if (typeof outcome.delivered !== 'boolean') throw new Error(`${context}: Keeper 전달 여부가 없습니다.`)
+  return outcome.delivered
+    ? { keeper, delivered: true }
+    : { keeper, delivered: false, detail: expectRequiredStringField(outcome, 'detail', `${context} told`) }
 }
 
 export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
@@ -186,21 +160,23 @@ export function findStudyAddress(declarationId: string, askId: string | null, si
   })
 }
 
-/** Two installations of one package may ask under the same id. */
-export const addonAskKey = (ask: LaneAddonAskRow): string => JSON.stringify([ask.declaration_id, ask.ask_id])
-
 /** The receipt belongs to the exact target. A failed delivery to a Keeper
  *  still records the answer and must never trigger another submission. */
-export function submitAddonAnswers(ask: LaneAddonAskRow, answers: AskAnswers) {
+export function answerLaneAddonAsk(
+  ask: AddonAskId,
+  answers: AskAnswers,
+  opts: Pick<ApiRequestOptions<unknown>, 'timeoutMs'> = {},
+) {
   const { declaration_id, ask_id } = ask
   return apiMutate('POST', '/api/v1/lane-addons/ask-answer', { declaration_id, ask_id, answers }, {
+    ...opts,
     decode: (raw) => {
       const receipt = expectWireRecord(raw, 'ask-answer')
       if (receipt.recorded !== true || receipt.declaration_id !== declaration_id
         || receipt.ask_id !== ask_id || receipt.answer_count !== answers.length) {
         throw new Error('보낸 답이 이 질문에 기록됐는지 확인할 수 없습니다.')
       }
-      return decodeUntoldKeeper(receipt)
+      return decodeToldKeeper(receipt.told)
     },
   })
 }

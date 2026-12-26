@@ -1,0 +1,12 @@
+<style>
+main { padding: var(--edge); display: grid; gap: 12px }
+p { padding: 18px; background: var(--ink); color: var(--paper); width: 200px }
+@keyframes slide { from { transform: translateX(120px); opacity: .2 } to { transform: translateX(60px); background-color: var(--accent) } }
+.none { animation: slide 400ms linear 300ms none }
+.forwards { animation: slide 400ms linear 300ms forwards }
+.backwards { animation: slide 400ms linear 300ms backwards }
+.both { animation: slide 400ms linear 300ms both }
+.reverse { animation: slide 400ms linear 300ms both reverse }
+.twice { animation: slide 400ms linear 300ms 2 alternate both }
+</style>
+<main><p class="none">none</p><p class="forwards">forwards</p><p class="backwards">backwards</p><p class="both">both</p><p class="reverse">both reverse</p><p class="twice">twice, there and back</p></main>

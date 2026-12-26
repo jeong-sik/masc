@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { startBrowser } from '../src/eyes/browser.ts'
+import { draw } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
 import { findBrowser } from '../src/find-browser.ts'
 import { ground } from '../src/ground.ts'
@@ -16,6 +17,22 @@ test('words in a box that is turned about an axis or stretched in depth are read
   await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html>${Object.entries(boxes).map(([style, text]) => `<p style="${style}">${text}</p>`).join('')}` })
   const { lines } = await page.run(readPage)
   assert.deepEqual(lines.map(line => line.text), Object.values(boxes))
+})
+
+test('every font that a page writes with is asked for, also where no text stands', { skip: program ? false : 'there is no Chromium on this machine', timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(program!)
+  t.after(() => eyes.close())
+  const FONTS = ['First', 'Line', 'Point', 'Hint', 'Typed', 'Count', 'Choice']
+  const page = await draw(eyes, `<!doctype html><style data-from="fonts"></style><style>
+    p::first-letter{font-family:First} p::first-line{font-family:Line} li::marker{font-family:Point} input::placeholder{font-family:Hint}
+    input{font-family:Typed} b::before{content:"제" counter(n);font-family:Count} select{font-family:Choice}</style>
+    <p>느린빵</p><ol><li>목</li></ol><ol style="list-style:hangul"><li></li></ol>
+    <input placeholder="이름"><input value="윤"><b></b><select><option>금</option></select>`)
+  const used = await page.wants({ width: 390, height: 844, fixed: false, dark: false })
+  await page.close()
+  const asked = new Set(used.flatMap(u => u.stack))
+  assert.deepEqual(FONTS.filter(f => !asked.has(f)), [])
+  assert.ok(used.some(u => u.stack.includes('Point') && u.letters.includes('가')))
 })
 
 test('the ground cuts a word that would run out of its box, and none to make a box narrower', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {

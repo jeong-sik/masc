@@ -93,8 +93,8 @@ const FROM_A_SITE = 'https://site.invalid/'
 
 export function componentsOf(parts: readonly Part[]): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
-  const isPart = (node: Tree.Node): node is Tree.Element => isPlain(node) && trees.has(node.tagName)
-  const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isPart(n) ? [n.tagName] : [])))
+  const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
+  const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
   const uses = new Map([...trees].map(([name, tree]) => [name, partsIn(tree)]))
   /** Whether a part comes to stand inside another, however deep. */
   const holds = (outer: string, inner: string, seen = new Set<string>()): boolean =>

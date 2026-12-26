@@ -40,7 +40,7 @@ export interface Font {
 
 export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
 
-export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
+export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
@@ -54,6 +54,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
   readonly stray: readonly Stray[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
+  /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
   /** What it looks like in a few words that can be counted, read where it is widest. */
   readonly habits: readonly Habit[]

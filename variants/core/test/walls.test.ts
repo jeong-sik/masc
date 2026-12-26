@@ -55,6 +55,10 @@ function framed(script: string): string {
   return `<!doctype html><p>안녕</p>${[...frames, ...others].join('\n')}`
 }
 
+const HERE = 'http://page.invalid/'
+/** What a browser asks for by itself, when no page names an icon. */
+const UNASKED = `${HERE}favicon.ico`
+
 /** Opens a page as a person does, where scripts can run. Tells its title, and what it asks for. */
 async function opened(eyes: Browser, html: string) {
   const page = await eyes.open(), asked: string[] = []
@@ -62,13 +66,13 @@ async function opened(eyes: Browser, html: string) {
   page.on('Fetch.requestPaused', ({ requestId, request }) => {
     const [first, { url }] = [!given, request as { url: string }]
     given = true
-    if (!first) asked.push(url)
+    if (!first && url !== UNASKED) asked.push(url)
     void (first ? page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: Buffer.from(html).toString('base64') })
       : page.call('Fetch.failRequest', { requestId, errorReason: 'Aborted' })).catch(() => undefined)
   })
   await page.call('Emulation.setScriptExecutionDisabled', { value: false })
   await page.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
-  await page.call('Page.navigate', { url: 'http://page.invalid/' })
+  await page.call('Page.navigate', { url: HERE })
   await setTimeout(SOON)
   const title = await page.run(() => document.title)
   await page.close()

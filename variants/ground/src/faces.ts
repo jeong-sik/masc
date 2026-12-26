@@ -10,6 +10,7 @@ export interface Family {
   readonly category: Category
   readonly korean: boolean
   readonly italic: boolean
+  /** Those that stand upright. A family that only leans has none. */
   readonly weights: readonly number[]
   readonly axes: Partial<Record<Axis, readonly [number, number]>>
   readonly level: Level | undefined

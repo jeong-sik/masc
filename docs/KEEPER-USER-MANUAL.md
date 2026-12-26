@@ -1664,7 +1664,8 @@ operator pause and shutdown still prevent execution. The global
 The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
 saved value holds at once. While nothing comes, the next waits are twice and
 then four times as long. The shipped 1800 seconds make that 30 minutes, 1 hour,
-then every 2 hours. Wake hints do
+then every 2 hours. A new Task wakes no Keeper: an idle one sees it at its next
+wake, so send a Keeper a message to hand it over at once. Wake hints do
 not reset its pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after

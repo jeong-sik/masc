@@ -991,6 +991,7 @@ export function TasksTab(props: TasksTabProps) {
               </select>
             </div>
           </div>
+          <p className="wk-muted-sm">쉬는 Keeper는 다음에 깨어날 때 이 Task를 봅니다. 바로 맡기려면 Keeper에게 메시지를 보내세요.</p>
           ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
           <div className="wk-actions">
             <input

@@ -34,7 +34,8 @@ enabled = true
 # snapshot, board scan and turn. While nothing comes in between, the next waits
 # are twice and then four times as long: 30 minutes, 1 hour, then every 2 hours.
 # Queued work does not wait for it and wakes the lane within sleep_chunk_sec. A
-# positive integer.
+# new Task wakes nobody: an idle Keeper sees it at its next wake. A positive
+# integer.
 interval_sec = 1800
 # Seconds between keepalive snapshots, from 15 to 3600.
 snapshot_sec = 300

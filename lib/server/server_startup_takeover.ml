@@ -241,7 +241,11 @@ type retained_base_path_fd =
    ([retained_on]): a file found here is never opened a second time. The
    identity is read once, from the descriptor while it is known to be open,
    and kept beside it: a descriptor whose close failed can no longer be
-   asked. *)
+   asked.
+
+   Nothing outside this module opens a lease file. A later server takes the
+   lock for the end of the one before ([Backend_writer_tenure]), so a lock
+   dropped by a stray close would let it write beside a server that lives. *)
 let base_path_leases : (lease_file_identity, retained_base_path_fd) Hashtbl.t =
   Hashtbl.create 2
 ;;

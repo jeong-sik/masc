@@ -80,7 +80,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                 | Some "O"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser -> (
-                    if m.nav.pane_index = 1 then
+                    if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then
                       match Rbac.decide m.auth_session Rbac.Workspace_read with
                       | Rbac.Denied reason ->
                           ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -115,7 +115,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                                     };
                                 ] )
                           | Some _, None | None, (Some _ | None) -> (m, []))
-                    else if not m.runtime.addon_catalog_mode then
+                    else if m.runtime.addon_view = Installations then
                       match Rbac.decide m.auth_session Rbac.Workspace_write with
                       | Rbac.Denied reason ->
                           ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -149,35 +149,25 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                 | Some "D"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser
-                       && (not m.runtime.addon_catalog_mode)
+                       && (m.runtime.addon_view = Installations || m.runtime.addon_view = History)
                        && m.nav.pane_index = 0 -> (
                     match Rbac.decide m.auth_session Rbac.Workspace_read with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
-                    let instance_id =
-                      Option.map
-                        (fun (inst : Wire_lane_addons.addon_instance) ->
-                          inst.instance_id)
-                        (Runtime_addons_store.selected_addon_instance m.runtime)
-                    in
-                    ( Model.with_toast ~now ~level:Model.Toast_info
-                        (Say.make ~ko:"Add-on 슬라이스 조회 중…"
-                           ~en:"Fetching addon slice…")
-                        m
-                    , [
-                        Cmd.Http_get
-                          {
-                            epoch = m.epoch;
-                            req =
-                              Cmd.Get_lane_addon_slice
-                                { run_id = None; instance_id; lane_id = None };
-                          };
-                      ] ))
+                    match Runtime_addons_store.inspected_instance m.runtime with
+                    | None -> (m, [])
+                    | Some inst ->
+                        let req = Cmd.Get_lane_addon_slice
+                            { run_id = None; instance_id = Some inst.instance_id; lane_id = None } in
+                        ( Model.with_toast ~now ~level:Model.Toast_info
+                            (Say.make ~ko:"Add-on 관측 기록 조회 중"
+                               ~en:"Reading observations") m
+                        , [ Cmd.Http_get { epoch = m.epoch; req } ] ))
                 | Some "W"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser
-                       && m.nav.pane_index = 1 -> (
+                       && m.runtime.addon_view = Browser && m.nav.pane_index = 1 -> (
                     match Rbac.decide m.auth_session Rbac.Workspace_read with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])

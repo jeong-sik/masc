@@ -80,8 +80,8 @@ val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t opt
 (** The session's next read, or [None] when everything is read. A grant's
     first page starts after the cursor the last earlier session that posed
     questions left on it, skipping a cursor the host refused, or else at
-    the start of the first read window under that exact grant. A review
-    neither opens a read window nor changes any cursor. *)
+    the earliest requested start under that exact grant. A review neither
+    opens a read window nor changes any cursor. *)
 
 val material :
   t -> Session.t -> history:Operator_quiz_grading.item list -> (Addon_records.Material.t list, [> error ]) result

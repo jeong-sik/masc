@@ -191,8 +191,11 @@ let next_read store (session : Session.t) sessions =
     match after with
     | Some cursor -> Ok (Request.After (Some cursor))
     | None ->
-      let first = match matching with first :: _ -> first | [] -> session in
-      Ok (Request.Since (starts_at first)) in
+      (* Until a reader establishes a cursor the operator can widen an
+         empty window. Retrying later never drops unread earlier records. *)
+      let earliest = List.fold_left (fun start prior -> min start (starts_at prior))
+          (starts_at session) matching in
+      Ok (Request.Since earliest) in
   let* reads = reads store session in
   Read.next_read ~request_id:(next_read_id session)
     session.grants reads ~start

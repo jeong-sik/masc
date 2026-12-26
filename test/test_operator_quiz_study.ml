@@ -44,6 +44,18 @@ let only_single_after_restart state =
   check_json "the next read uses the last covered record" (`String (quiz.host.cursor 2)) (get "after" start);
   check_json "no rolling lookback" `Null (get "since" start)
 
+let an_empty_first_read_can_be_widened state =
+  let quiz = quiz state in
+  quiz.host.board <- [post 6400 "the ledger records facts"];
+  let first = compose ~opened_at:9000. quiz in
+  run quiz.host quiz.flow;
+  check_string "nothing since launch" "failed" (state_of quiz first);
+  let mode = Study.Read { format = Mixed; initial_window_hours = Some 1 } in
+  let second = compose ~action:"earlier" ~mode ~opened_at:10_000. quiz in
+  run quiz.host quiz.flow;
+  W.check_strings "the chosen window reaches the older post" [ "p-6400" ]
+    (pins_of (exact_payload (first_of quiz second)))
+
 let review_does_not_replace_an_active_reader state =
   let quiz = quiz state in
   let first = asked ~questions:3 quiz [
@@ -157,7 +169,11 @@ let pending_author_requires_the_original_scope state =
     (Result.is_error (W.State.host_result reopened (`Assoc [ "request_id", get "request_id" pending;
        "result", `Assoc [ "status", `String "invalid_output" ] ])));
   ignore (W.observe reopened);
-  check_json "restoring the grant restores the original request" pending (one "author" (W.requests reopened))
+  check_json "restoring the grant restores the original request" pending (one "author" (W.requests reopened));
+  let invalid = merge (`Assoc W.binding_json) [ "records", `List [] ] in
+  ignore (W.refused reopened "lane_observe"
+            (`Assoc [ "context", W.context; "binding", invalid; "sources", `List [] ]));
+  withheld ()
 
 let a_revoked_grant_withholds_the_grade_not_the_answer state =
   let worker = W.start state and host = W.host_with_posts () in
@@ -276,6 +292,7 @@ let () =
   Alcotest.run "operator_quiz_study" [
     "selection", [
       case "the first window and question form survive a restart" only_single_after_restart;
+      case "widening the first window after an empty read" an_empty_first_read_can_be_widened;
       case "opening a review leaves the current read intact" review_does_not_replace_an_active_reader;
       case "a written review waits for grading" written_review_waits_for_judgment;
       case "malformed modes or windows have no effect" invalid_modes_never_write;

@@ -118,9 +118,11 @@ let observe ?id worker args =
   let* args = Json_decode_fields.object_fields ~context:"observe arguments"
     ~required:[ "context"; "binding"; "sources" ] (as_loaded args) in
   let* () = bind worker (field args "context") in
+  (* Once this instance sends a new binding, an invalid replacement
+     cannot leave the old grants active for pending model requests. *)
+  worker.binding <- None;
   let* binding = object_value (field args "binding") "binding" in
   let binding_error result = Result.map_error Addon_records.Errors.message result in
-  let* _ = binding_error (Addon_records.Grant.of_binding binding) in
   let* scopes = binding_error (Addon_records.Grant.scopes_of_binding binding) in
   let* _ = binding_error (Flow.language_of_binding binding) in
   let* zone = timezone binding in

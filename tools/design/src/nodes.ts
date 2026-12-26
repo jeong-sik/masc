@@ -92,7 +92,11 @@ const within = (inner: Span, outer: Span) => inner.from >= outer.from && inner.t
 interface Change extends Span { readonly text: string; readonly moved?: Element }
 
 function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; readonly changes: readonly Change[] } {
-  const element = (name: string) => { const { text, e } = find(texts, name); return { text, e: e ?? refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } }
+  const element = (name: string) => {
+    const { text, e = refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } = find(texts, name)
+    // The parser closes a form in a table where it opens, so there is no telling what a change of it would touch.
+    return e.to > e.from ? { text, e } : refuse(`${name} is a ${e.tag} that the table around it closes where it opens; change its two tags with old and new`)
+  }
   const place = (where: 'before' | 'after' | 'first' | 'last', { e }: { readonly e: Element }): number => {
     const inside = () => e.inside ?? refuse(`nothing goes inside ${e.mark}, a ${e.tag} without an end tag`)
     switch (where) {

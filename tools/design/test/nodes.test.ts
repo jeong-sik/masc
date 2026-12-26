@@ -55,6 +55,8 @@ test('nothing is changed when one of the changes cannot be made', () => {
   assert.match(refused({ old: '<li', new: '<li class="x"' }).why, /more than once/)
   assert.match(refused({ move: markOf('main'), where: 'first', of: markOf('p') }).why, /inside itself/)
   assert.match(refused({ put: 'x', where: 'last', of: markOf('img') }).why, /nothing goes inside/)
+  // A form in a table ends where it begins, so its removal would take nothing out.
+  assert.ok(!edit('<table><form action="/a"><tr><td>x</td></tr></form></table>', [], [{ remove: 'e2' }]).ok)
 })
 
 test('an opening tag can be written anew around what it holds', () => {

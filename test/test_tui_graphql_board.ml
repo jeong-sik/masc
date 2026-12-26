@@ -1,14 +1,8 @@
-(** TUI GraphQL Board read contract tests ([Query.boardPosts] and
-    [Query.boardPost]).
+(** The TUI's Board reads against the server that answers them.
 
-    Runs the exact GET paths generated from
-    [lib/masc_tui/protocol/board_posts_graphql/board_posts_graphql.atd] and
-    [lib/masc_tui/protocol/board_post_graphql/board_post_graphql.atd]
-    against the live [Masc_test_graphql.handle_query] and decodes the server's
-    answers through [Wire_board.decode_board_feed],
-    [Wire_board.decode_board_feed_meta],
-    [Wire_board.decode_board_thread], and
-    [Wire_board.decode_board_thread_meta]. *)
+    Each path is the one the TUI asks for, run through
+    [Masc_test_graphql.handle_query], and each answer goes through
+    [Wire_board]. *)
 
 module Workspace = Masc.Workspace
 module Board = Masc.Board
@@ -18,8 +12,6 @@ module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
 module Wire_board = Masc_tui_protocol.Wire_board
 module Wire_attachment = Masc_tui_protocol.Wire_attachment
-module Posts_query = Masc_tui_protocol.Board_posts_graphql_query
-module Post_query = Masc_tui_protocol.Board_post_graphql_query
 
 let observed_at = Clock.Mono.of_ns 1_000_000_000L
 
@@ -54,6 +46,33 @@ let every_name_declared =
            (Board.Agent_id.parse
               (Masc.Recipient_lookup.Candidate.to_string candidate))))
 
+(* Drops the process's Board store and opens [base_path]'s files again. *)
+let open_board ~base_path =
+  Board.reset_global_for_test ();
+  Board_dispatch.reset_for_test ();
+  match
+    Board_dispatch.init_jsonl ~base_path ~recipient_lookup:every_name_declared
+      ()
+  with
+  | Ok () -> ()
+  | Error
+      ( Board_dispatch.Workspace_mismatch _
+      | Board_dispatch.Workspace_binding_refused _ ) ->
+      Alcotest.fail "Board_dispatch.init_jsonl refused isolated workspace"
+
+(* [check] runs while one of the Board's files ends in a row that does not
+   parse, so that the server has not read that file whole. *)
+let while_damaged ~base_path path_of check =
+  let path = path_of (Board_dispatch.backend ()) in
+  let whole = In_channel.with_open_bin path In_channel.input_all in
+  let reopen_with text =
+    Out_channel.with_open_bin path (fun out -> output_string out text);
+    open_board ~base_path
+  in
+  reopen_with (whole ^ "{malformed-row}\n");
+  check ();
+  reopen_with whole
+
 let with_board_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -67,17 +86,7 @@ let with_board_workspace f =
       Masc_test_deps.with_workspace base_path @@ fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None : string);
-      Board.reset_global_for_test ();
-      Board_dispatch.reset_for_test ();
-      (match
-         Board_dispatch.init_jsonl ~base_path
-           ~recipient_lookup:every_name_declared ()
-       with
-       | Ok () -> ()
-       | Error
-           ( Board_dispatch.Workspace_mismatch _
-           | Board_dispatch.Workspace_binding_refused _ ) ->
-           Alcotest.fail "Board_dispatch.init_jsonl refused isolated workspace");
+      open_board ~base_path;
       f ~base_path ~config)
 
 let ask_path ~config ?(board_reader = Board_access.Operator) path =
@@ -139,338 +148,303 @@ let expect_err label = function
   | Error msg -> msg
   | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
 
-let vars_of_path path =
-  let uri = Uri.of_string path in
-  match Uri.get_query_param uri "variables" with
-  | Some raw -> Yojson.Safe.from_string raw
-  | None -> Alcotest.failf "missing variables param in %s" path
+let feed ~config ?board_reader ?hearth ?(signal_only = false) ?(limit = 10) () =
+  Wire_board.board_list_path ~limit
+    { Wire_board.Feed_filter.sort_by = Wire_board.Sort_recent; hearth; signal_only }
+  |> ask_path ~config ?board_reader
+  |> Wire_board.decode_board_feed ~observed_at
+  |> expect_ok "board feed"
 
-let test_paths_and_get_budget () =
-  Alcotest.(check string) "posts operation_name" "TuiBoardPostsQuery"
-    Posts_query.operation_name;
-  Alcotest.(check string) "post operation_name" "TuiBoardPostQuery"
-    Post_query.operation_name;
-  let feed_full =
-    Wire_board.board_list_path ~sort_by:"discussed" ~hearth:"ops"
-      ~signal_only:true ~limit:50 ~offset:10 ()
-  in
-  let post_full =
-    Wire_board.board_post_path
-      ~post_id:"p-0123456789abcdef0123456789abcdef" ~comment_offset:0
-      ~comment_limit:100 ()
-  in
-  List.iter
-    (fun (label, path) ->
-      Alcotest.(check bool) (label ^ " uses GET /graphql?query=") true
-        (String.starts_with ~prefix:"/graphql?query=" path);
-      Alcotest.(check bool) (label ^ " stays well under 7500B GET limit") true
-        (String.length path <= 7500))
-    [ ("board_list_path", feed_full)
-    ; ("board_post_path", post_full)
-    ];
-  let open Yojson.Safe.Util in
-  let clamped_feed =
-    Wire_board.board_list_path ~sort_by:"unknown-sort" ~hearth:"   "
-      ~signal_only:false ~limit:0 ~offset:(-5) ()
-  in
-  let v = vars_of_path clamped_feed in
-  Alcotest.(check string) "unknown sort falls back to RECENT" "RECENT"
-    (v |> member "sortBy" |> to_string);
-  Alcotest.(check bool) "blank hearth omitted" true (v |> member "hearth" = `Null);
-  Alcotest.(check bool) "signalOnly false" false
-    (v |> member "signalOnly" |> to_bool);
-  Alcotest.(check bool) "excludeSystem mirrors signalOnly=false" false
-    (v |> member "excludeSystem" |> to_bool);
-  Alcotest.(check int) "limit clamped to >= 1" 1 (v |> member "limit" |> to_int);
-  Alcotest.(check int) "offset clamped to >= 0" 0
-    (v |> member "offset" |> to_int);
-  let clamped_post =
-    Wire_board.board_post_path ~post_id:"p-1" ~comment_offset:(-3)
-      ~comment_limit:0 ()
-  in
-  let pv = vars_of_path clamped_post in
-  Alcotest.(check int) "commentOffset clamped to >= 0" 0
-    (pv |> member "commentOffset" |> to_int);
-  Alcotest.(check int) "commentLimit clamped to >= 1" 1
-    (pv |> member "commentLimit" |> to_int)
+let thread ~config post_id =
+  Wire_board.board_post_path ~post_id
+  |> ask_path ~config
+  |> Wire_board.decode_board_thread ~observed_at
 
-let test_live_board_posts_roundtrip () =
-  with_board_workspace @@ fun ~base_path ~config ->
-  let operator = Board_access.Operator in
-  let att_id = put_gif_attachment ~base_path ~filename:"diagram.gif" in
-  let media_meta =
-    `Assoc
-      [
-        ( "attachments",
-          `List
-            [
-              `Assoc
-                [ ("kind", `String "audio")
-                ; ("url", `String "https://example.invalid/clip.ogg")
-                ; ("name", `String "standup.ogg")
-                ]
-            ] )
-      ]
+let close post_id ~successor =
+  match
+    Board_dispatch.set_closed ~post_id ~closed_by:"alice"
+      ~successor:(Board.Successor successor) ~summary:"continued" ()
+  with
+  | Ok () -> ()
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+let react post_id =
+  match
+    Board_dispatch.toggle_reaction ~reader:Board_access.Operator
+      ~target_type:Board.Reaction_post ~target_id:post_id ~user_id:"bob"
+      ~emoji:"👍"
+  with
+  | Ok (_ : Board_dispatch.reaction_write) -> ()
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+let ids (feed : Wire_board.board_feed) =
+  List.map (fun (post : Wire_board.board_post) -> post.id) feed.posts
+
+let place (post : Wire_board.board_post) =
+  Option.map
+    (fun (line : Wire_board.board_line) ->
+      (line.root_id, line.position, line.length))
+    post.line
+
+let places = Alcotest.(option (triple string int int))
+let labels = Alcotest.(option string)
+
+let extras (post : Wire_board.board_post) =
+  match post.extras with
+  | Some extras -> extras
+  | None -> Alcotest.failf "post %s has no extras" post.id
+
+let test_the_feed_is_the_readers_page () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let first = create_post ~hearth:"ops" ~title:"First" "one" in
+  let second = create_post ~hearth:"ops" ~title:"Second" "two" in
+  let system =
+    create_post ~author:"system" ~post_kind:Board.System_post ~hearth:"ops"
+      ~title:"System tick" "noise"
   in
-  let p_root =
-    create_post ~author:"alice" ~hearth:"ops" ~meta_json:media_meta
-      ~attachment_ids:[ att_id ] ~title:"Release v1"
-      "[flair:insight] Initial release note for @bob"
+  let direct =
+    create_post ~visibility:Board.Direct ~hearth:"ops" ~title:"Private"
+      "for @bob"
   in
-  let p_next =
-    create_post ~author:"alice" ~hearth:"ops" ~title:"Release v2"
-      "Follow-up note"
-  in
-  (match
-     Board_dispatch.set_closed ~post_id:p_root ~closed_by:"alice"
-       ~successor:(Board.Successor p_next) ~summary:"continued in v2" ()
-   with
-   | Ok () -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  (match
-     Board_dispatch.toggle_reaction ~reader:operator
-       ~target_type:Board.Reaction_post ~target_id:p_root ~user_id:"bob"
-       ~emoji:"👍"
-   with
-   | Ok (_ : Board_dispatch.reaction_write) -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  ignore
-    (create_post ~author:"system" ~post_kind:Board.System_post ~hearth:"ops"
-       ~title:"System tick" "noise"
-      : string);
-  let p_dm =
-    create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"ops"
-      ~title:"Private ops DM" "Secret note for @bob"
-  in
-  let charlie_reader =
+  let elsewhere = create_post ~hearth:"lab" ~title:"Elsewhere" "three" in
+  let charlie =
     Board_access.Workspace_member { actor_id = "charlie"; owned_keeper_ids = [] }
   in
-  let path =
-    Wire_board.board_list_path ~sort_by:"recent" ~hearth:"ops"
-      ~signal_only:true ~limit:10 ~offset:0 ()
+  let page ?hearth ?signal_only ?limit () =
+    feed ~config ~board_reader:charlie ?hearth ?signal_only ?limit ()
   in
-  let json = ask_path ~config ~board_reader:charlie_reader path in
-  let feed =
-    expect_ok "decode_board_feed"
-      (Wire_board.decode_board_feed ~observed_at json)
-  in
-  let meta =
-    expect_ok "decode_board_feed_meta"
-      (Wire_board.decode_board_feed_meta json)
-  in
-  Alcotest.(check string) "sort_by" "recent" feed.sort_by;
-  Alcotest.(check bool) "signal_only" true feed.signal_only;
-  Alcotest.(check int) "2 visible signal posts (system filtered, DM hidden)" 2
-    feed.count;
-  Alcotest.(check bool) "Direct post hidden from outsider" false
-    (List.exists
-       (fun (p : Wire_board.board_post) -> String.equal p.id p_dm)
-       feed.posts);
-  Alcotest.(check bool) "filtered_out_count >= 1" true
-    (meta.filtered_out_count >= 1);
-  let find_post id =
-    match
-      List.find_opt
-        (fun (p : Wire_board.board_post) -> String.equal p.id id)
-        feed.posts
-    with
-    | Some p -> p
-    | None -> Alcotest.failf "missing post %s in decoded feed" id
-  in
-  let root_post = find_post p_root in
-  let next_post = find_post p_next in
-  Alcotest.(check (option string)) "root chain root id" (Some p_root)
-    root_post.succession_chain_root_id;
-  Alcotest.(check (option int)) "root chain depth" (Some 0) root_post.chain_depth;
-  Alcotest.(check (option string)) "next chain root id" (Some p_root)
-    next_post.succession_chain_root_id;
-  Alcotest.(check (option int)) "next chain depth" (Some 1) next_post.chain_depth;
-  Alcotest.(check bool) "root post_kind is Human_post" true
-    (root_post.post_kind = Some Wire_board.Human_post);
-  Alcotest.(check bool) "root author_karma observed" true
-    (Option.is_some (Observed.to_option root_post.author_karma));
-  Alcotest.(check int) "root attachment decoded" 1
-    (List.length root_post.attachments);
-  let att = List.hd root_post.attachments in
-  Alcotest.(check string) "attachment id" att_id att.attachment_id;
-  Alcotest.(check bool) "attachment kind image" true
-    (Wire_attachment.equal_kind Wire_attachment.Kind_image att.kind);
-  Alcotest.(check (option string)) "attachment origin" (Some "user_upload")
-    att.origin;
-  Alcotest.(check (option string)) "attachment filename" (Some "diagram.gif")
-    att.filename;
-  Alcotest.(check int) "typed media decoded from metaJson" 1
-    (List.length root_post.typed_media);
-  Alcotest.(check string) "typed media label" "standup.ogg"
-    (List.hd root_post.typed_media).label;
-  let ex = List.assoc p_root meta.post_extras in
-  Alcotest.(check (option string)) "audience targets" (Some "@bob")
-    ex.audience_label;
-  Alcotest.(check (option string)) "closed_by" (Some "alice") ex.closed_by;
-  Alcotest.(check (option string)) "closed_successor_id" (Some p_next)
-    ex.closed_successor_id;
-  Alcotest.(check bool) "flair decoded" true (Option.is_some ex.flair_label);
-  Alcotest.(check (option string)) "reaction summary" (Some "+1:1")
-    ex.reaction_summary
+  Alcotest.(check (list string)) "every post the reader may read"
+    [ elsewhere; system; second; first ]
+    (ids (page ()));
+  Alcotest.(check bool) "nobody else's direct post" false
+    (List.mem direct (ids (page ())));
+  Alcotest.(check (list string)) "one Hearth, signal only" [ second; first ]
+    (ids (page ~hearth:"ops" ~signal_only:true ()));
+  let short = page ~limit:1 () in
+  Alcotest.(check (list string)) "as many as asked" [ elsewhere ] (ids short);
+  Alcotest.(check bool) "and there are more" true short.has_more;
+  Alcotest.(check bool) "nothing after the last" false (page ()).has_more
 
-let test_live_board_post_roundtrip_and_unions () =
+(* The rows that were read are listed, and the page names what was not. *)
+let test_a_feed_names_what_was_not_read () =
   with_board_workspace @@ fun ~base_path ~config ->
-  let operator = Board_access.Operator in
-  let att_id = put_gif_attachment ~base_path ~filename:"comment.gif" in
-  let post_id =
-    create_post ~author:"alice" ~hearth:"ops" ~title:"Thread root"
-      "[flair:insight] Check @bob"
+  let reader = Board_access.Operator in
+  let post_id = create_post ~title:"Note" "for everyone" in
+  ignore (add_comment ~reader ~post_id ~author:"bob" "noted" : string);
+  (match
+     Board_dispatch.vote ~reader ~voter:"bob" ~post_id ~direction:Board.Up
+   with
+   | Ok (_ : int) -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  react post_id;
+  let listed label unread =
+    let page = feed ~config () in
+    Alcotest.(check (list string)) (label ^ ": the rows") [ post_id ] (ids page);
+    Alcotest.(check bool) label true (page.unreadable_sources = unread)
   in
-  let c1 =
-    add_comment ~reader:operator ~post_id ~author:"bob" ~attachment_ids:[ att_id ]
+  listed "a whole Board" [];
+  List.iter
+    (fun (label, path_of, source) ->
+      while_damaged ~base_path path_of (fun () -> listed label [ source ]))
+    [ ("posts", Board.persist_path, Wire_board.Source_posts)
+    ; ("comments", Board.comments_path, Wire_board.Source_comments)
+    ; ("votes", Board.vote_log_path, Wire_board.Source_votes)
+    ; ("reactions", Board.reactions_path, Wire_board.Source_reactions)
+    ];
+  while_damaged ~base_path Board.reactions_path (fun () ->
+      let post, _ = expect_ok "thread" (thread ~config post_id) in
+      Alcotest.(check bool) "an open post says its reactions were not read" true
+        ((extras post).reactions = Some Wire_board.Reactions_unread))
+
+let test_a_post_brings_the_ones_it_continues () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let v1 = create_post ~title:"Release v1" "one" in
+  let v2 = create_post ~title:"Release v2" "two" in
+  let v3 = create_post ~title:"Release v3" "three" in
+  let alone = create_post ~title:"Alone" "four" in
+  close v1 ~successor:v2;
+  close v2 ~successor:v3;
+  let feed = feed ~config ~limit:2 () in
+  Alcotest.(check (list (pair string places)))
+    "each line latest first, on one row of the page"
+    [ (alone, None)
+    ; (v3, Some (v1, 3, 3))
+    ; (v2, Some (v1, 2, 3))
+    ; (v1, Some (v1, 1, 3))
+    ]
+    (List.map
+       (fun (post : Wire_board.board_post) -> (post.id, place post))
+       feed.posts);
+  let opened post_id = place (fst (expect_ok "thread" (thread ~config post_id))) in
+  Alcotest.check places "the last of a line knows its place"
+    (Some (v1, 3, 3)) (opened v3);
+  Alcotest.check places "one in the middle does not know the length" None
+    (opened v2)
+
+let test_a_post_carries_its_own_marks () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let attachment_id = put_gif_attachment ~base_path ~filename:"diagram.gif" in
+  let entry fields = `Assoc (List.map (fun (k, v) -> (k, `String v)) fields) in
+  let post_id =
+    create_post ~title:"Release v1" ~attachment_ids:[ attachment_id ]
+      ~meta_json:
+        (`Assoc
+           [ ( "attachments"
+             , `List
+                 [ entry
+                     [ ("kind", "audio")
+                     ; ("url", "https://example.invalid/clip.ogg")
+                     ; ("name", "standup.ogg")
+                     ]
+                 ; entry
+                     [ ("kind", "image")
+                     ; ("url", "https://example.invalid/shot.png")
+                     ]
+                 ] )
+           ])
+      "[flair:insight] First note for @bob"
+  in
+  let next = create_post ~title:"Release v2" "Second note" in
+  close post_id ~successor:next;
+  react post_id;
+  let post, _ = expect_ok "thread" (thread ~config post_id) in
+  let extras = extras post in
+  Alcotest.check labels "who it is for" (Some "@bob") extras.audience_label;
+  Alcotest.check labels "who closed it" (Some "alice") extras.closed_by;
+  Alcotest.check labels "for which post" (Some "Release v2")
+    extras.closed_successor;
+  Alcotest.(check bool) "its flair" true (Option.is_some extras.flair_label);
+  Alcotest.(check bool) "its reactions" true
+    (extras.reactions = Some (Wire_board.Reactions "+1:1"));
+  Alcotest.(check bool) "its author's karma is known" true
+    (Option.is_some (Observed.to_option post.author_karma));
+  (match post.attachments with
+   | [ Wire_board.Given attachment ] ->
+       Alcotest.(check string) "its attachment" attachment_id
+         attachment.attachment_id;
+       Alcotest.(check bool) "which is an image" true
+         (Wire_attachment.equal_kind Wire_attachment.Kind_image attachment.kind);
+       Alcotest.check labels "with its name" (Some "diagram.gif")
+         attachment.filename
+   | attachments ->
+       Alcotest.failf "expected one given attachment, got %d"
+         (List.length attachments));
+  Alcotest.(check (list string)) "only what the TUI can name as sound"
+    [ "standup.ogg" ]
+    (List.map
+       (fun (media : Wire_board.board_typed_media) -> media.label)
+       post.typed_media)
+
+(* A file that is gone keeps its place on the post, with the reason, and the
+   file beside it still comes. *)
+let test_a_file_that_cannot_be_given_is_told () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let given_id = put_gif_attachment ~base_path ~filename:"diagram.gif" in
+  let gone_id = "att_" ^ String.make 64 '0' in
+  let attachment_ids = [ gone_id; given_id ] in
+  let post_id = create_post ~title:"Files" ~attachment_ids "See both" in
+  ignore
+    (add_comment ~reader:Board_access.Operator ~post_id ~author:"bob"
+       ~attachment_ids "the same files"
+      : string);
+  let told label = function
+    | [ Wire_board.Not_given { attachment_id; detail }; Wire_board.Given given ]
+      ->
+        Alcotest.(check (pair string string)) label (gone_id, given_id)
+          (attachment_id, given.attachment_id);
+        Alcotest.(check bool) (label ^ ": the reason") true
+          (String.length detail > 0)
+    | attachments ->
+        Alcotest.failf "%s: expected one of each, got %d attachments" label
+          (List.length attachments)
+  in
+  let post, comments = expect_ok "thread" (thread ~config post_id) in
+  told "on a post" post.attachments;
+  List.iter
+    (fun (comment : Wire_board.board_comment) ->
+      told "on a comment" comment.attachments)
+    comments;
+  Alcotest.(check int) "the comment came" 1 (List.length comments)
+
+let test_a_thread_has_its_latest_comments () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let attachment_id = put_gif_attachment ~base_path ~filename:"comment.gif" in
+  let post_id = create_post ~title:"Thread" "Check this" in
+  let reader = Board_access.Operator in
+  let first =
+    add_comment ~reader ~post_id ~author:"bob" ~attachment_ids:[ attachment_id ]
       "@@all first reply"
   in
-  let c2 =
-    add_comment ~reader:operator ~post_id ~author:"alice" ~parent_id:c1
-      "second reply for @bob"
+  let reply =
+    add_comment ~reader ~post_id ~author:"alice" ~parent_id:first "second reply"
   in
   (match
-     Board_dispatch.vote_comment ~reader:operator ~voter:"alice" ~comment_id:c1
+     Board_dispatch.vote_comment ~reader ~voter:"alice" ~comment_id:first
        ~direction:Board.Up
    with
    | Ok (_ : int) -> ()
    | Error err -> Alcotest.fail (Board.show_board_error err));
-  let path_page0 =
-    Wire_board.board_post_path ~post_id ~comment_offset:0 ~comment_limit:1 ()
+  let row (comment : Wire_board.board_comment) =
+    ( (comment.id, comment.parent_id, comment.audience_label)
+    , ( comment.score
+      , List.map
+          (fun (attachment : Wire_attachment.t) -> attachment.attachment_id)
+          (Wire_board.given_attachments comment.attachments) ) )
   in
-  let json0 = ask_path ~config ~board_reader:operator path_page0 in
-  let post, comments =
-    expect_ok "decode_board_thread"
-      (Wire_board.decode_board_thread ~observed_at json0)
+  let _, comments = expect_ok "thread" (thread ~config post_id) in
+  Alcotest.(
+    check
+      (list
+         (pair
+            (triple string (option string) (option string))
+            (pair int (list string)))))
+    "oldest first, each with its own facts"
+    [ ((first, None, Some "@all"), (1, [ attachment_id ]))
+    ; ((reply, Some first, Some "@thread"), (0, []))
+    ]
+    (List.map row comments);
+  let later =
+    List.init 99 (fun i ->
+        add_comment ~reader ~post_id ~author:"bob" (Printf.sprintf "note %d" i))
   in
-  let meta =
-    expect_ok "decode_board_thread_meta"
-      (Wire_board.decode_board_thread_meta json0)
-  in
-  Alcotest.(check string) "post id" post_id post.id;
-  Alcotest.(check (option int)) "standalone boardPost chain_depth is None" None
-    post.chain_depth;
-  Alcotest.(check int) "page 0 returns 1 comment" 1 (List.length comments);
-  let first_comment = List.hd comments in
-  Alcotest.(check string) "first comment id" c1 first_comment.id;
-  Alcotest.(check int) "first comment score" 1 first_comment.score;
-  Alcotest.(check int) "first comment attachment" 1
-    (List.length first_comment.attachments);
-  Alcotest.(check string) "meta post_id" post_id meta.post_id;
-  (match meta.comment_page with
-   | Some cp ->
-       Alcotest.(check int) "comment_page offset" 0 cp.offset;
-       Alcotest.(check int) "comment_page returned" 1 cp.returned;
-       Alcotest.(check int) "comment_page total" 2 cp.total;
-       Alcotest.(check (option int)) "comment_page next_offset" (Some 1)
-         cp.next_offset
-   | None -> Alcotest.fail "expected comment_page");
-  Alcotest.(check (option string)) "first comment broadcast audience"
-    (Some "@all") (List.assoc_opt c1 meta.comment_audiences);
-  let path_page1 =
-    Wire_board.board_post_path ~post_id ~comment_offset:1 ~comment_limit:1 ()
-  in
-  let json1 = ask_path ~config ~board_reader:operator path_page1 in
-  let _, comments1 =
-    expect_ok "decode_board_thread page 1"
-      (Wire_board.decode_board_thread ~observed_at json1)
-  in
-  let second_comment = List.hd comments1 in
-  Alcotest.(check string) "second comment id" c2 second_comment.id;
-  Alcotest.(check (option string)) "second comment parent_id" (Some c1)
-    second_comment.parent_id;
+  let post, comments = expect_ok "long thread" (thread ~config post_id) in
+  Alcotest.(check (list string)) "a long thread keeps its latest comments"
+    (reply :: later)
+    (List.map (fun (comment : Wire_board.board_comment) -> comment.id) comments);
+  Alcotest.(check int) "and says how many there are" 101 post.comment_count
 
-  (* Live BoardPostNotFound *)
-  let missing_json =
-    ask_path ~config ~board_reader:operator
-      (Wire_board.board_post_path ~post_id:"p-does-not-exist" ())
+let test_a_thread_that_is_not_there_is_an_error () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  ignore
+    (expect_err "a post that does not exist" (thread ~config "p-missing")
+      : string);
+  let refused name json =
+    ignore
+      (expect_err name
+         (Wire_board.decode_board_thread ~observed_at
+            (Yojson.Safe.from_string json))
+        : string)
   in
-  ignore
-    (expect_err "missing post thread"
-       (Wire_board.decode_board_thread ~observed_at missing_json)
-      : string);
-  ignore
-    (expect_err "missing post thread meta"
-       (Wire_board.decode_board_thread_meta missing_json)
-      : string);
-
-  (* Live BoardPostInvalidPage *)
-  let invalid_page_json =
-    ask_path ~config ~board_reader:operator
-      (Wire_board.board_post_path ~post_id ~comment_offset:99
-         ~comment_limit:10 ())
-  in
-  ignore
-    (expect_err "out-of-range comment page thread"
-       (Wire_board.decode_board_thread ~observed_at invalid_page_json)
-      : string);
-  ignore
-    (expect_err "out-of-range comment page meta"
-       (Wire_board.decode_board_thread_meta invalid_page_json)
-      : string)
-
-let test_unreadable_and_error_envelopes_fail_closed () =
-  let graphql_err =
-    Yojson.Safe.from_string {|{"data":null,"errors":[{"message":"denied"}]}|}
-  in
-  ignore
-    (expect_err "errors envelope -> decode_board_feed"
-       (Wire_board.decode_board_feed ~observed_at graphql_err)
-      : string);
-  ignore
-    (expect_err "errors envelope -> decode_board_feed_meta"
-       (Wire_board.decode_board_feed_meta graphql_err)
-      : string);
-  ignore
-    (expect_err "errors envelope -> decode_board_thread"
-       (Wire_board.decode_board_thread ~observed_at graphql_err)
-      : string);
-  ignore
-    (expect_err "errors envelope -> decode_board_thread_meta"
-       (Wire_board.decode_board_thread_meta graphql_err)
-      : string);
-  let unavailable =
-    Yojson.Safe.from_string
-      {|{"data":{"boardPost":{"__typename":"BoardPostUnavailable","detail":"disk error"}}}|}
-  in
-  ignore
-    (expect_err "BoardPostUnavailable -> decode_board_thread"
-       (Wire_board.decode_board_thread ~observed_at unavailable)
-      : string);
-  ignore
-    (expect_err "BoardPostUnavailable -> decode_board_thread_meta"
-       (Wire_board.decode_board_thread_meta unavailable)
-      : string);
-  let blank_post_id_feed =
-    Yojson.Safe.from_string
-      {|{"data":{"boardPosts":{"posts":[{"postId":"   ","author":"a","authorKarma":0,"title":"T","body":"B","postKind":"HUMAN","visibility":"PUBLIC","audience":null,"isSignal":true,"hearth":null,"pinned":false,"votes":0,"replyCount":0,"createdAt":1.0,"updatedAt":1.0,"closed":null,"flair":null,"reactions":[],"attachments":[],"metaJson":null,"successionChainRootId":null,"chainDepth":0}],"count":1,"hasMore":false,"sortBy":"RECENT","signalOnly":true,"filteredOutCount":0,"signalScanTruncated":false}}}|}
-  in
-  ignore
-    (expect_err "blank postId -> decode_board_feed"
-       (Wire_board.decode_board_feed ~observed_at blank_post_id_feed)
-      : string);
-  let bad_kind_feed =
-    Yojson.Safe.from_string
-      {|{"data":{"boardPosts":{"posts":[{"postId":"p-1","author":"a","authorKarma":0,"title":"T","body":"B","postKind":"UNKNOWN_KIND","visibility":"PUBLIC","audience":null,"isSignal":true,"hearth":null,"pinned":false,"votes":0,"replyCount":0,"createdAt":1.0,"updatedAt":1.0,"closed":null,"flair":null,"reactions":[],"attachments":[],"metaJson":null,"successionChainRootId":null,"chainDepth":0}],"count":1,"hasMore":false,"sortBy":"RECENT","signalOnly":true,"filteredOutCount":0,"signalScanTruncated":false}}}|}
-  in
-  ignore
-    (expect_err "unknown postKind -> decode_board_feed"
-       (Wire_board.decode_board_feed ~observed_at bad_kind_feed)
-      : string)
+  refused "a post that cannot be read"
+    {|{"data":{"boardPost":{"__typename":"BoardPostUnavailable","detail":"disk error"}}}|};
+  refused "a refused request" {|{"data":null,"errors":[{"message":"denied"}]}|}
 
 let () =
-  Alcotest.run "TUI GraphQL board reads"
-    [
-      ( "contract",
-        [
-          Alcotest.test_case "paths use GET /graphql within 7500B budget" `Quick
-            test_paths_and_get_budget;
-          Alcotest.test_case "live Query.boardPosts decodes feed and meta"
-            `Quick test_live_board_posts_roundtrip;
-          Alcotest.test_case
-            "live Query.boardPost decodes thread, meta, and union errors" `Quick
-            test_live_board_post_roundtrip_and_unions;
-          Alcotest.test_case "errors, unavailable, and malformed answers fail closed"
-            `Quick test_unreadable_and_error_envelopes_fail_closed;
-        ] );
+  let quick name test = Alcotest.test_case name `Quick test in
+  Alcotest.run "TUI Board reads"
+    [ ( "feed"
+      , [ quick "the page a reader asked for" test_the_feed_is_the_readers_page
+        ; quick "a post brings the ones it continues"
+            test_a_post_brings_the_ones_it_continues
+        ; quick "a feed names what was not read"
+            test_a_feed_names_what_was_not_read
+        ] )
+    ; ( "thread"
+      , [ quick "a post carries its own marks" test_a_post_carries_its_own_marks
+        ; quick "a file that cannot be given is told"
+            test_a_file_that_cannot_be_given_is_told
+        ; quick "the latest comments" test_a_thread_has_its_latest_comments
+        ; quick "a thread that is not there"
+            test_a_thread_that_is_not_there_is_an_error
+        ] )
     ]

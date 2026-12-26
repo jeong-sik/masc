@@ -54,13 +54,11 @@ type get_request =
       (** The PNG a machine view draws after its stream announced a frame. *)
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
-  | Get_board_feed of {
-      filter : Wire_board.Feed_filter.t;
-      limit : int option;
-      offset : int option;
-    }
+  | Get_board_feed of { filter : Wire_board.Feed_filter.t }
+      (** The one read of the slot that Pulse and the Board tab both draw. Every
+          caller asks for the same number of posts. *)
   | Get_board_hearths
-  | Get_board_thread of { post_id : string; comment_limit : int option }
+  | Get_board_thread of { post_id : string }
   | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }

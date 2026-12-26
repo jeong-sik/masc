@@ -38,9 +38,12 @@ let board_feed ~now ~filter
                 | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
                     String.equal tp.id post_id
                 | Observed.Failed { retryable = false; _ }
-                | Observed.Loading _ ->
+                | Observed.Loading { invalidated = false; _ } ->
                     Option.equal String.equal
                       next0.knowledge.active_thread_target (Some post_id)
+                (* A notice came during the first read, so its answer may be
+                   the older one. *)
+                | Observed.Loading { invalidated = true; _ }
                 | Observed.Value { freshness = Observed.Stale; _ }
                 | Observed.Absent
                 | Observed.Unreported
@@ -49,7 +52,7 @@ let board_feed ~now ~filter
               in
               if already_settled then (next0, [])
               else
-                let req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } in
+                let req = Cmd.Get_board_thread { post_id } in
                 let knowledge =
                   Knowledge_board_store.mark_thread_loading ~post_id
                     ~read:(Cmd.read_of_get ~epoch:m.epoch ~now req) next0.knowledge
@@ -67,28 +70,23 @@ let board_feed ~now ~filter
         ~source:Health.Source_client_http ~ko:"Board 피드 조회"
         ~en:"Board feed fetch" err m
 
-let board_feed_meta ~filter (meta : Wire_board.board_feed_meta) (m : Model.t) =
-  if not (shows_filter filter m) then (m, [])
-  else
-    ( {
-        m with
-        knowledge = Knowledge_board_store.apply_board_feed_meta meta m.knowledge;
-      }
-    , [] )
-
 let board_thread ~now
     ~(post_id : string)
     (result : ( Wire_board.board_post * Wire_board.board_comment list , Msg.http_error ) result)
     (m : Model.t) =
+  (* The tabs share one list position, so on another tab it can point at
+     another post. The slot still waits on this read. *)
+  let awaited =
+    Option.equal String.equal m.knowledge.active_thread_target (Some post_id)
+  in
   match result with
   | Ok ((tp, _) as thread) ->
       let matches_active =
-        match Model.active_inspector m with
-        | Some _ -> false
-        | None -> (
-            match Knowledge_board_store.board_detail_post_id m.knowledge with
-            | Some id -> String.equal id post_id || String.equal id tp.id
-            | None -> true)
+        awaited
+        ||
+        match Knowledge_board_store.board_detail_post_id m.knowledge with
+        | Some id -> String.equal id post_id || String.equal id tp.id
+        | None -> true
       in
       if not matches_active then (m, [])
       else
@@ -102,12 +100,11 @@ let board_thread ~now
         , [] )
   | Error err ->
       let matches_active =
-        match Model.active_inspector m with
-        | Some _ -> false
-        | None -> (
-            match Knowledge_board_store.board_detail_post_id m.knowledge with
-            | Some id -> String.equal id post_id
-            | None -> true)
+        awaited
+        ||
+        match Knowledge_board_store.board_detail_post_id m.knowledge with
+        | Some id -> String.equal id post_id
+        | None -> true
       in
       if not matches_active then (m, [])
       else
@@ -124,23 +121,6 @@ let board_thread ~now
                    ~reason:(Msg.http_error_detail err) ~retryable x))
           ~source:Health.Source_client_http ~ko:"Board 스레드 조회"
           ~en:"Board thread fetch" err m
-
-let board_thread_meta (meta : Wire_board.board_thread_meta) (m : Model.t) =
-  let matches_active =
-    match Model.active_inspector m with
-    | Some _ -> false
-    | None -> (
-        match Knowledge_board_store.board_detail_post_id m.knowledge with
-        | Some id -> String.equal id meta.post_id
-        | None -> true)
-  in
-  if not matches_active then (m, [])
-  else
-    ( {
-        m with
-        knowledge = Knowledge_board_store.apply_board_thread_meta meta m.knowledge;
-      }
-    , [] )
 
 let board_hearths ~now
     (result : (Wire_board.board_hearth_entry list, Msg.http_error) result)

@@ -141,7 +141,7 @@ val decode : string -> node_ref option
 
 | | 지금 | 고친 뒤 | 출처 |
 |---|---|---|---|
-| ① BoardPost | 단건 `boardPost` 는 `chainRoot = None`, `chainDepth = 0` 이다. 목록은 계산한 값을 준다 | 둘 다 같은 계산을 쓴다. 비싸면 그 두 필드만 따로 resolver 로 둔다 | `lib/graphql_board.ml:1210-1211,1429-1430` |
+| ① BoardPost | 이어진 글에서 몇 번째인지를 목록만 계산해 주고, 단건 `boardPost` 는 늘 비워 준다 | 순번 대신 이어받은 글들을 `predecessors` 로 준다. 목록, 단건, `node` 가 같은 행을 만든다 | `lib/graphql_board.ml` |
 | ② PublishedArtifact | `PublishedArtifactSummary` 의 title·body 는 `revision:` 인자로 고른 판의 값이다. 같은 artifact id 가 인자마다 다른 값을 낸다 | `PublishedArtifact`(바뀌지 않는 것과 최신 판)와 `PublishedArtifactRevision`(판 하나)으로 나눈다 | `lib/graphql_published_artifacts.ml:228-234` |
 | ③ Patch | 저장 안 된 패치가 저장본과 같은 `PatchbayPatch` 타입, 같은 id 다. `patchbayDraft`·`patchbayDock`·`patchbayReseat` query 의 결과와 `PatchbayTemplate.patch`(`schema.graphql:5663`)가 그렇다 | 저장본만 `PatchbayPatch` 다. 저장 안 된 모양은 `Node` 가 아닌 `PatchbayPatchDraft` 로 나눈다 | `lib/graphql_patchbay.ml:2773-2787`, `dashboard/src/workspaces/lanes/patchbay-model.ts:1537` |
 | ④ Group | 같은 묶음이 `KeeperGroup`(Node)과 `PatchbayGroup` 으로 온다. `saveKeeperGroup` 은 `PatchbayGroup` 을 돌려준다 | 한 타입으로 합친다. 파일 없는 선언, `ungrouped`, 멤버 없는 파일을 모두 담는 id 규칙을 먼저 정한다 | `schema.graphql:2964,5397,7439-7441` |
@@ -178,7 +178,7 @@ val decode : string -> node_ref option
 | BoardPost | `postId` (작업공간) | `read_post_for_evidence ~reader` (`board_dispatch.ml:713`). `get_post` 는 글 파일을 다 읽지 못했을 때도 「없음」으로 답한다 | `boardPost`. Direct·Internal 규칙(`board_access.ml:52-79`)을 함께 따른다 | ① 뒤 |
 | BoardComment | `commentId` (작업공간) | `Board_dispatch.get_comment ~reader`. 댓글과 부모 글을 한 번에 읽고(`Board.read_comment_and_post`), reader 가 부모 글을 읽을 수 있을 때만 준다 | 부모 글의 `boardPost` 검사 | |
 | BoardSubBoard | `subBoardId` (작업공간) | `list_sub_boards` 에서 id 로 고른다. `get_sub_board` (`board_dispatch.ml:1480`)는 slug 도 받아서, 한 하위 게시판을 두 id 로 부르게 된다 | `boardSubBoards` | |
-| Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | `boardPost` 검사를 먼저 하고, REST 와 같은 `Server_auth_context.may_read_attachment` 로 첨부마다 다시 묻는다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다. 글·댓글의 `attachments` 는 읽지 못한 첨부를 뺀 목록이다. 첨부마다 파일이 따로라서, 하나를 못 읽었다고 필드를 실패시키면 Board 페이지 전체가 오류가 된다. 빠진 첨부는 `attachmentIds` 에 남고, 그 까닭은 `node(id:)` 가 답한다 |
+| Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | `boardPost` 검사를 먼저 하고, REST 와 같은 `Server_auth_context.may_read_attachment` 로 첨부마다 다시 묻는다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다. 글·댓글의 `attachments` 는 첨부마다 `Attachment` 나 `AttachmentUnavailable`(첨부 id 와 까닭)을 준다. 첨부마다 파일이 따로라서, 하나를 못 읽었다고 필드를 실패시키면 Board 페이지 전체가 오류가 된다 |
 | PublishedArtifact | `artifactId` (작업공간) | `read_latest` (`published_artifact_store.ml`). `read` 는 판의 본문까지 읽어서, 본문을 못 읽으면 목록에는 있는 산출물이 Node 로는 실패한다 | `publishedArtifact` 와 사람 회원 검사 | ② 뒤 |
 | Repository | `repositoryId` (작업공간) | `Repo_store.load_all` 이 읽은 목록에서 고른다. `find` 는 없는 id 와 읽지 못한 파일을 같은 오류로 답한다 | `repositories` | §3.6 |
 | KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |

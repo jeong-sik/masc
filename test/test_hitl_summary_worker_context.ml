@@ -459,6 +459,32 @@ let test_a_row_shows_more_only_where_the_operator_allows_it () =
     (Request.instructions_told told)
 ;;
 
+let test_result_notice_survives_redaction_of_the_turn () =
+  with_temp_dir "hitl-result-notice" @@ fun base_path ->
+  install_queue base_path;
+  let entry = pending_entry ~base_path () in
+  (* This fixture spans a JSON field boundary, so the last masking pass
+     changes the serialized turn even though its individual atoms did not. *)
+  save_in_masc ~base_path (Printf.sprintf "secrets/%s/env/TEST_TOKEN" entry.keeper_name)
+    ({|"returned":"fixture prefix|} ^ "\n");
+  let request_context =
+    `Assoc
+      [ "completed_tool_calls",
+        `List [ `Assoc [ "returned", `String "fixture prefix remaining result" ] ]
+      ]
+  in
+  let entry = { entry with request_context = Some request_context } in
+  let masked, tells_results = Request.capture_context_bundle ~reads_results:true ~entry in
+  (match Request.request_context_told masked with
+   | Some (`String text) ->
+     check bool "part of the result is still sent" true
+       (Astring.String.is_infix ~affix:"remaining result" text)
+   | Some _ | None -> fail "final masking should serialize the turn as text");
+  check bool "the prompt explains the result" true tells_results;
+  let _, tells_results = Request.capture_context_bundle ~reads_results:false ~entry in
+  check bool "the prompt omits the explanation when results are disabled" false tells_results
+;;
+
 let write_registered_masc_catalog base_path =
   let config_dir = Filename.concat base_path ".masc/config" in
   Fs_compat.mkdir_p config_dir;
@@ -1018,6 +1044,8 @@ let suites =
             test_the_judge_is_told_what_the_keeper_is_there_to_do
       ; test_case "a row shows more only where the operator allows it" `Quick
           test_a_row_shows_more_only_where_the_operator_allows_it
+      ; test_case "the result notice survives redaction of the turn" `Quick
+          test_result_notice_survives_redaction_of_the_turn
       ; test_case "host context identifies registered clone" `Quick
             test_host_context_identifies_registered_clone_and_destination_state
       ; test_case "host context reads repositories from remote syntax and gh --repo" `Quick

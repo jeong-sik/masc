@@ -1323,14 +1323,17 @@ let test_forced_preflights_share_only_a_new_probe () =
   (match Eio.Promise.await first_result with Error error ->
      check bool "first failure came from first probe" true (contains "first-offline" error)
    | Ok _ -> fail "the first probe should fail");
-  List.iter (fun (_, result) -> match Eio.Promise.await result with Error error ->
-      check bool "forced preflight observes the newer probe" true (contains "second-offline" error)
+  let text = Keeper_sandbox_remote.preflight_failure_text in
+  List.iter (fun (_, result) -> match Eio.Promise.await result with Error failure ->
+      check bool "forced preflight observes the newer probe" true
+        (contains "second-offline" (text failure))
     | Ok () -> fail "the forced probe should fail") forced;
   check bool "force starts a fresh probe" true (Sys.file_exists second_started);
   let count () = String.length (read_file (Filename.concat base_path "probe-invocations")) in
   check int "four forced waiters shared one new probe" 2 (count ());
-  (match Keeper_sandbox_remote.check_preflight ~force:true second with Error error ->
-     check bool "sequential force observes its own probe" true (contains "second-offline" error)
+  (match Keeper_sandbox_remote.check_preflight ~force:true second with Error failure ->
+     check bool "sequential force observes its own probe" true
+       (contains "second-offline" (text failure))
    | Ok () -> fail "the later forced probe should fail");
   check int "a later forced call starts another probe" 3 (count ())
 ;;
@@ -1560,7 +1563,8 @@ let test_preflight_unreachable_names_the_guest () =
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   match Keeper_sandbox_remote.check_preflight ~force:true state with
   | Ok () -> fail "a missing guest passed preflight"
-  | Error error ->
+  | Error failure ->
+    let error = Keeper_sandbox_remote.preflight_failure_text failure in
     check bool "unreachable is named for the guest lane" true
       (String.starts_with ~prefix:"microvm_remote_endpoint_unreachable:" error);
     check bool "the guest is named" true (contains guest_name error)

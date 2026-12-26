@@ -138,9 +138,25 @@ type probe_observations =
   ; last_boot_change_at : float option
   }
 
+(* Why an endpoint did not pass its preflight. What the endpoint answered
+   stands for a while; a check it did not answer says nothing about the next
+   one. *)
+type preflight_failure =
+  | Preflight_refused of string
+  | Preflight_unanswered of string
+
+let preflight_failure_text = function
+  | Preflight_refused text | Preflight_unanswered text -> text
+;;
+
+let preflight_failure_name = function
+  | Preflight_refused _ -> "refused"
+  | Preflight_unanswered _ -> "unanswered"
+;;
+
 type probe_completion =
   { requests_before_start : int
-  ; result : (Exec_ssh_protocol.major, string) result
+  ; result : (Exec_ssh_protocol.major, preflight_failure) result
   }
 
 (* Who sent a dispatch: one Keeper's lane, or a group check run. No Keeper
@@ -871,15 +887,24 @@ let run_agent_socket t ?on_stdout_chunk ?on_stderr_chunk ~budget_sec ~host_socke
          ~connect_budget_sec:(float_of_int t.connect_timeout_sec) ~budget_sec request)
 ;;
 
+(* A probe has no result trailer, so how its client ended says whether the
+   endpoint answered. *)
+let probe_unanswered t : Process_eio.completion -> bool = function
+  | Deadline_expired _ | Runner_failed
+  | Child_status (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> true
+  | Child_status (Unix.WEXITED _ as status) -> Option.is_some (transport_failure t status)
+;;
+
 let run_probe_locked t =
   let unreachable detail =
     Error
-      (Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail)
+      (Preflight_unanswered
+         (Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail))
   in
   let response =
     match carrier t with
     | Local_process { probe; _ } | Ssh_client { probe; _ } ->
-      (try Ok (Process_eio.run_argv_with_stdin_and_status_split
+      (try Ok (Process_eio.run_argv_with_completion
          ~timeout_sec:(preflight_timeout_sec t)
          ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
          ~stdin_content:""
@@ -893,24 +918,30 @@ let run_probe_locked t =
        with
        | Error detail -> unreachable detail
        | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
-         Ok (Unix.WEXITED code, stdout, stderr)
+         Ok (Process_eio.Child_status (Unix.WEXITED code), stdout, stderr)
        | Ok (Keeper_guest_socket.Not_sent not_sent) ->
          unreachable (agent_not_sent_to_string not_sent)
        | Ok (Keeper_guest_socket.Timed_out _) -> unreachable "the probe ran out of time"
        | Ok (Keeper_guest_socket.Broken { reason; _ }) -> unreachable reason)
   in
   match response with
-  | Error detail ->
-    record_probe_failure t.shared ~at:(Unix.gettimeofday ()) ~detail;
-    Error detail
-  | Ok (status, stdout, stderr) ->
+  | Error failure ->
+    record_probe_failure t.shared ~at:(Unix.gettimeofday ())
+      ~detail:(preflight_failure_text failure);
+    Error failure
+  | Ok (completion, stdout, stderr) ->
+  let failed text =
+    Error
+      (if probe_unanswered t completion then Preflight_unanswered text else Preflight_refused text)
+  in
   let outcome =
-    match status with
+    match Process_eio.status_of_completion completion with
   | Unix.WEXITED 0 ->
     (match Exec_ssh_protocol.parse_probe (String.trim stdout) with
      | Error error ->
        Error
-         (Printf.sprintf "%s: endpoint %s: %s" (code t "probe_invalid") t.name error)
+         (Preflight_refused
+            (Printf.sprintf "%s: endpoint %s: %s" (code t "probe_invalid") t.name error))
      | Ok probe ->
        (match Exec_ssh_protocol.major_of_probe probe with
         | Ok major ->
@@ -926,25 +957,27 @@ let run_probe_locked t =
           Ok major
         | Error detail ->
           Error
-            (Printf.sprintf
-               "remote_shim_version_skew: endpoint %s: %s (remote reports %s)"
-               t.name detail probe.version)))
+            (Preflight_refused
+               (Printf.sprintf
+                  "remote_shim_version_skew: endpoint %s: %s (remote reports %s)"
+                  t.name detail probe.version))))
   | Unix.WEXITED exit_code ->
-    Error
+    failed
       (Printf.sprintf
          "%s: endpoint %s host %s exited %d: %s"
          (code t "endpoint_unreachable") t.name (host_label t) exit_code
          (Exec_policy.truncate_for_log stderr))
   | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
-    Error
+    failed
       (Printf.sprintf
          "%s: endpoint %s host %s signal %d"
          (code t "endpoint_unreachable") t.name (host_label t) signal)
   in
   (match outcome with
    | Ok _ -> ()
-   | Error detail ->
-     record_probe_failure t.shared ~at:(Unix.gettimeofday ()) ~detail);
+   | Error failure ->
+     record_probe_failure t.shared ~at:(Unix.gettimeofday ())
+       ~detail:(preflight_failure_text failure));
   outcome
 ;;
 
@@ -1034,13 +1067,16 @@ let run_probe_recording ~force ~request_number t =
   set_lane_standing_for t
     (match completion.result with
      | Ok _major -> Lane_answering { at }
-     | Error detail -> Lane_failed { at; endpoint = t.name; detail });
+     | Error failure ->
+       Lane_failed { at; endpoint = t.name; detail = preflight_failure_text failure });
   completion
 ;;
 
-let run_probe t =
+let ask_probe t =
   (run_probe_recording ~force:false ~request_number:(request_probe t) t).result
 ;;
+
+let run_probe t = Result.map_error preflight_failure_text (ask_probe t)
 
 let rec record_dispatch (shared : shared_state) ~dispatcher record =
   let previous = Atomic.get shared.last_dispatches in
@@ -1159,28 +1195,29 @@ let effect_major t =
     List.mem Exec_ssh_protocol.effect_box_capability answer.capabilities
   in
   let unknown detail =
-    Error
-      (transport_error t
-         ("the command was not sent, because the shim did not answer its probe: " ^ detail))
+    transport_error t
+      ("the command was not sent, because the shim's probe failed: " ^ detail)
   in
   match Atomic.get t.shared.probe_answer with
   | Some answer when boxed answer -> Ok answer.major
   | Some _ | None ->
-    (match run_probe t with
-     | Error detail -> unknown detail
+    (match ask_probe t with
+     | Error (Preflight_refused detail) -> Error (Preflight_refused (unknown detail))
+     | Error (Preflight_unanswered detail) -> Error (Preflight_unanswered (unknown detail))
      | Ok (_ : Exec_ssh_protocol.major) ->
        (match Atomic.get t.shared.probe_answer with
-        | None -> unknown "the probe left no answer"
+        | None -> Error (Preflight_unanswered (unknown "the probe left no answer"))
         | Some answer when boxed answer -> Ok answer.major
         | Some answer ->
           Error
-            (Printf.sprintf
-               "%s: endpoint %s: the command was not sent, because the shim (release %s) \
-                does not offer %s and could run it outside the Keeper's own folder; %s. If \
-                the shim is already current, the host's kernel lacks Landlock ABI 3"
-               (code t "effect_box_missing") t.name
-               (Option.value answer.release ~default:"not named")
-               Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t))))
+            (Preflight_refused
+               (Printf.sprintf
+                  "%s: endpoint %s: the command was not sent, because the shim (release %s) \
+                   does not offer %s and could run it outside the Keeper's own folder; %s. If \
+                   the shim is already current, the host's kernel lacks Landlock ABI 3"
+                  (code t "effect_box_missing") t.name
+                  (Option.value answer.release ~default:"not named")
+                  Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))))
 ;;
 
 (* Whether the shim confirmed it accepted this request, read off the front of
@@ -1643,7 +1680,7 @@ module Stdio_request = struct
             | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok ()
           in
           match box with
-          | Error detail -> Error (Effect_box_unavailable detail)
+          | Error failure -> Error (Effect_box_unavailable (preflight_failure_text failure))
           | Ok () ->
           let acceptance_frame = acceptance_requested_of_probe ~v:answer.major (Some answer) in
           let request = { prepared.request with acceptance_frame } in
@@ -1918,7 +1955,8 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       let take_slot () =
         let admitted =
           match mode with
-          | Exec_ssh_protocol.Effect -> effect_major t
+          | Exec_ssh_protocol.Effect ->
+            Result.map_error preflight_failure_text (effect_major t)
           | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
         in
         Result.map
@@ -2282,8 +2320,8 @@ type access =
    leaves on the host, so it is the one step a reader does not need:
    [writable] is [readable] with that step added, in the order the steps run. *)
 type preflight_verdict =
-  { readable : (unit, string) result
-  ; writable : (unit, string) result
+  { readable : (unit, preflight_failure) result
+  ; writable : (unit, preflight_failure) result
   }
 
 type preflight_cache_entry =
@@ -2331,17 +2369,22 @@ let verdict_for access verdict =
    disk, and its own command reports a host that went away since. A refusal and
    every answer a writer relies on keep [ssh_ttl_sec], so a freed disk or a
    repaired workspace is noticed within that time. Each step costs an SSH
-   connection when the transport does not reuse connections. *)
+   connection when the transport does not reuse connections. A check the
+   endpoint did not answer is asked again: the endpoint may be back, and
+   nothing it said refuses the caller. *)
 let cached_preflight ~now ~access ~ttl = function
   | None -> None
   | Some entry ->
     let reusable_for =
       match access, verdict_for access entry.verdict with
       | Read_only, Ok () ->
-        Float.max ttl (float_of_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ()))
-      | Read_only, Error _ | Read_write, (Ok () | Error _) -> ttl
+        Some (Float.max ttl (float_of_int (Env_config_sandbox.Preflight.ssh_read_ttl_sec ())))
+      | Read_write, Ok () | (Read_only | Read_write), Error (Preflight_refused _) -> Some ttl
+      | (Read_only | Read_write), Error (Preflight_unanswered _) -> None
     in
-    if now -. entry.checked_at < reusable_for then Some entry.verdict else None
+    (match reusable_for with
+     | Some seconds when now -. entry.checked_at < seconds -> Some entry.verdict
+     | Some _ | None -> None)
 ;;
 
 let invalidate_preflight t =
@@ -2392,32 +2435,59 @@ let preflight_argv_for_log argv =
   Exec_policy.truncate_for_log (String.concat " " argv)
 ;;
 
+(* Whether a check that did not run its command was refused by the shim, as
+   its receipt says. Every other end gave no answer: the connection failed or
+   was cut, or the shim's or this server's time ran out. *)
+let refused_by_shim (failure : Masc_exec.Sandbox_target.transport_failure) receipt =
+  match failure, receipt with
+  | (Payload_timed_out | Runner_deadline _), _ -> false
+  | ( Lane_unavailable
+    , Some
+        (Execution_observed _ | Execution_unavailable Shim_refused_without_receipt) ) -> true
+  | ( Lane_unavailable
+    , ( None
+      | Some
+          (Execution_unavailable
+            ( Request_not_sent | Request_withheld_at_deadline | Connection_not_ready
+            | Transport_unavailable _ | Peer_receipt_missing | Invalid_receipt _ )) ) ) -> false
+;;
+
 let run_preflight_command_at t ~request_root ~cwd ~error_code argv =
+  let receipt = ref None in
   let run =
-    runner_for_root ~request_root ~timeout_sec:(preflight_timeout_sec t) t
+    runner_for_root ~request_root
+      ~on_receipt:(fun observation -> receipt := Some observation)
+      ~timeout_sec:(preflight_timeout_sec t) t
   in
   match
     run ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
       ~argv ~env:[||] ~cwd:(Some cwd)
   with
-  | Masc_exec.Sandbox_target.Transport_failed { reason; stderr; _ } ->
+  | Masc_exec.Sandbox_target.Transport_failed { failure; reason; stderr; _ } ->
+    let text =
+      Printf.sprintf "%s: endpoint %s reason=%s stderr=%s"
+        (code t "preflight_unavailable") t.name reason
+        (Exec_policy.truncate_for_log stderr)
+    in
     Error
-      (Printf.sprintf "%s: endpoint %s reason=%s stderr=%s"
-         (code t "preflight_unavailable") t.name reason
-         (Exec_policy.truncate_for_log stderr))
+      (if refused_by_shim failure !receipt
+       then Preflight_refused text
+       else Preflight_unanswered text)
   | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED 0; stdout; _ } ->
     Ok stdout
   | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED exit_code; stderr; _ } ->
     Error
-      (Printf.sprintf "%s: endpoint %s ran [%s] exit=%d stderr=%s"
-         error_code t.name (preflight_argv_for_log argv) exit_code
-         (Exec_policy.truncate_for_log stderr))
+      (Preflight_refused
+         (Printf.sprintf "%s: endpoint %s ran [%s] exit=%d stderr=%s"
+            error_code t.name (preflight_argv_for_log argv) exit_code
+            (Exec_policy.truncate_for_log stderr)))
   | Masc_exec.Sandbox_target.Ran
       { status = (Unix.WSIGNALED signal | Unix.WSTOPPED signal); stderr; _ } ->
     Error
-      (Printf.sprintf "%s: endpoint %s ran [%s] signal=%d stderr=%s"
-         error_code t.name (preflight_argv_for_log argv) signal
-         (Exec_policy.truncate_for_log stderr))
+      (Preflight_refused
+         (Printf.sprintf "%s: endpoint %s ran [%s] signal=%d stderr=%s"
+            error_code t.name (preflight_argv_for_log argv) signal
+            (Exec_policy.truncate_for_log stderr)))
 ;;
 
 let run_preflight_command t ~error_code argv =
@@ -2510,8 +2580,24 @@ let available_kib output =
     | _ -> None)
 ;;
 
+(* The box is asked for here, not left to the first command: a shim without
+   it is the endpoint's answer, and the command's own refusal does not say
+   that. The refusal is recorded as that command's would be. The probe alone
+   leaves the lane answering, and this lane takes no Effect command. *)
 let perform_endpoint_preflight ~probe t =
   let* (_ : Exec_ssh_protocol.major) = probe in
+  let* (_ : Exec_ssh_protocol.major) =
+    Result.map_error
+      (fun failure ->
+         record_dispatch_for t
+           (Dispatch_failed
+              { at = Unix.gettimeofday ()
+              ; failure = Not_sent
+              ; detail = preflight_failure_text failure
+              });
+         failure)
+      (effect_major t)
+  in
   let* _ =
     run_endpoint_preflight_command t ~error_code:(code t "root_missing")
       [ "test"; "-d"; t.remote_root ]
@@ -2552,14 +2638,16 @@ let perform_disk_preflight t =
   | Some available when available >= minimum -> Ok ()
   | Some available ->
     Error
-      (Printf.sprintf
-         "%s: endpoint %s available_kib=%d minimum_kib=%d"
-         (code t "disk_low") t.name available minimum)
+      (Preflight_refused
+         (Printf.sprintf
+            "%s: endpoint %s available_kib=%d minimum_kib=%d"
+            (code t "disk_low") t.name available minimum))
   | None ->
     Error
-      (Printf.sprintf
-         "%s: endpoint %s returned unparseable df output"
-         (code t "disk_probe_failed") t.name)
+      (Preflight_refused
+         (Printf.sprintf
+            "%s: endpoint %s returned unparseable df output"
+            (code t "disk_probe_failed") t.name))
 ;;
 
 let perform_identity_preflight t =
@@ -2577,7 +2665,8 @@ let perform_identity_preflight t =
         [ "env"; "GH_CONFIG_DIR=" ^ gh_config_dir t; "gh"; "auth"; "status" ]
     with
     | Ok _ -> Ok ()
-    | Error identity_error ->
+    | Error failure ->
+      let identity_error = preflight_failure_text failure in
       (match github_transport t with
        | Api_reachable | Probe_absent -> Error identity_error
        | Api_unreachable cause ->
@@ -2600,14 +2689,27 @@ let perform_preflight ~probe t =
   { readable; writable }
 ;;
 
-let check_endpoint_preflight t = perform_endpoint_preflight ~probe:(run_probe t) t
-let check_workspace_preflight t = perform_workspace_preflight t
+let check_endpoint_preflight t =
+  Result.map_error preflight_failure_text (perform_endpoint_preflight ~probe:(ask_probe t) t)
+;;
+
+let check_workspace_preflight t =
+  Result.map_error preflight_failure_text (perform_workspace_preflight t)
+;;
 
 let refresh_preflight ~force ~request_number t =
   (* NDT-OK: age the cache from the start of the check. *)
   let checked_at = Unix.gettimeofday () in
   let probe = run_probe_recording ~force ~request_number t in
   let verdict = perform_preflight ~probe:probe.result t in
+  (* A check command the shim stopped at its own time limit is a shim that
+     answered, and that dispatch leaves the lane answering. The check has no
+     answer all the same, and no call gets past it. *)
+  (match verdict.readable with
+   | Error (Preflight_unanswered detail) ->
+     set_lane_standing_for t
+       (Lane_failed { at = Unix.gettimeofday (); endpoint = t.name; detail })
+   | Ok () | Error (Preflight_refused _) -> ());
   { checked_at; requests_before_probe = probe.requests_before_start; verdict }
 ;;
 
@@ -2646,7 +2748,7 @@ let check_preflight ?(force = false) ?(access = Read_write) t =
 ;;
 
 let check_admission_preflight t =
-  let* () = check_preflight ~force:true t in
+  let* () = Result.map_error preflight_failure_text (check_preflight ~force:true t) in
   perform_identity_preflight t
 ;;
 

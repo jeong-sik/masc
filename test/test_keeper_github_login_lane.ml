@@ -428,9 +428,9 @@ let test_remote_login_runs_and_is_observed_on_the_endpoint () =
     save preflight_failure "fail";
     (match Keeper_sandbox_remote.check_preflight endpoint with
      | Ok () -> fail "the forced preflight failure unexpectedly passed"
-     | Error error ->
+     | Error failure ->
        check bool "the payload preflight reports the missing git" true
-         (contains "remote_git_unavailable:" error));
+         (contains "remote_git_unavailable:" (Keeper_sandbox_remote.preflight_failure_text failure)));
     check
       (list string)
       "the lane creates the endpoint's gh directory before logging in"
@@ -538,11 +538,12 @@ let test_remote_login_runs_and_is_observed_on_the_endpoint () =
     Sys.remove preflight_failure;
     (match Keeper_sandbox_remote.check_preflight endpoint with
      | Ok () -> fail "login discarded the cached workspace refusal"
-     | Error error ->
+     | Error failure ->
        check bool "login preserves the workspace readiness cache" true
-         (contains "remote_git_unavailable:" error));
+         (contains "remote_git_unavailable:" (Keeper_sandbox_remote.preflight_failure_text failure)));
     check (result unit string) "the repaired workspace passes a fresh check" (Ok ())
-      (Keeper_sandbox_remote.check_preflight ~force:true endpoint);
+      (Keeper_sandbox_remote.check_preflight ~force:true endpoint
+       |> Result.map_error Keeper_sandbox_remote.preflight_failure_text);
     let git_check = decoded_request (frame_path ~dir "preflight-git") in
     check string "payload preflight checks the Keeper workspace"
       expected_keeper_root

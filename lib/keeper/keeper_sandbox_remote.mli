@@ -200,12 +200,32 @@ type access =
       (** The call may write: Write, Edit, a checkout, an Execute that
           requests an effect, and an operator admitting a Keeper. *)
 
-val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) result
+(** Why an endpoint did not pass its preflight. *)
+type preflight_failure =
+  | Preflight_refused of string
+      (** The endpoint answered, and its answer is why. *)
+  | Preflight_unanswered of string
+      (** A step of the check got no answer: this server could not start
+          [ssh], [ssh] itself failed, the connection was cut, or the time ran
+          out. [ssh] ends with the same exit 255 whether nothing listened, the
+          host key did not match or the login was refused, so all three are
+          here. *)
+
+val preflight_failure_text : preflight_failure -> string
+
+val preflight_failure_name : preflight_failure -> string
+(** ["refused"] or ["unanswered"]. *)
+
+val check_preflight :
+  ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
     roots, and free disk. [force=true] refreshes the cached result. A
     [Read_only] call that the cached pass let through reuses it
-    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; a refusal and every
-    [Read_write] call reuse it for [Env_config_sandbox.Preflight.ssh_ttl_sec].
+    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; what the endpoint
+    refused, and what a [Read_write] call relies on, are reused for
+    [Env_config_sandbox.Preflight.ssh_ttl_sec]. A check the endpoint did not
+    answer is not reused: the callers already waiting for it share its result,
+    and the next caller asks again.
 
     [access] defaults to [Read_write], which checks all of that. [Read_only]
     leaves out the free-disk floor and nothing else: a host under the floor
@@ -225,7 +245,8 @@ val check_endpoint_preflight : t -> (unit, string) result
     this before its one fixed Keeper-workspace bootstrap. A transport or shim
     refusal during the framed check remains a preflight-unavailable error;
     a missing-root error means the remote check actually executed and returned
-    a nonzero status. Probe failures retain their probe diagnostics. *)
+    a nonzero status. Probe failures retain their probe diagnostics, and a shim
+    without the Effect box is refused as [remote_ssh_effect_box_missing]. *)
 
 val check_workspace_preflight : t -> (unit, string) result
 (** Uncached Keeper-workspace structure check. It verifies only that the
@@ -345,9 +366,10 @@ val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)
 
 (** What this server process last saw of one Keeper's lane. [Lane_failed]
-    is a probe that gave no usable answer, or a dispatch the endpoint did not
-    deliver ([Not_sent], [Transport_failed], or a [Local_timeout] before the
-    shim answered); an Execute is refused or fails while it holds.
+    is a probe that gave no usable answer, a readiness check that got none, or
+    a dispatch the endpoint did not deliver ([Not_sent], [Transport_failed], or
+    a [Local_timeout] before the shim answered); an Execute is refused or fails
+    while it holds.
     [Lane_answering] is a probe that answered or a dispatch the shim replied
     to, whether or not the command succeeded. A failure of the payload or the
     shim's refusal does not make the lane fail. *)
@@ -556,7 +578,7 @@ val runner :
     [Effect] and [Observe] retain their existing behavior.
 
     An [Effect] request is sent only to a shim whose probe offers
-    [effect_box]. A shim without it, or one that did not answer its probe, gets
+    [effect_box]. A shim without it, or one whose probe failed, gets
     nothing: the call ends [Transport_failed] with [Request_not_sent]. A shim
     that last answered without the box is probed again on each call, so a
     replaced shim is used without a restart. OpenSSH and guest requests use the Keeper workspace as

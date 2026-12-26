@@ -302,6 +302,20 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
     Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile
   with
   | Keeper_types_profile_sandbox.Endpoint_owned ->
+      (* One submission reads its files one after another. A check that an SSH
+         endpoint did not answer is not reused, so every file would wait for
+         the connection again: the first file's check answers for the rest. A
+         guest has no such check. *)
+      let ready =
+        lazy
+          (match meta.sandbox_profile with
+           | Keeper_types_profile_sandbox.Remote_ssh ->
+             Keeper_sandbox_remote_lane.attached_guest_endpoint
+               ~access:Keeper_sandbox_remote.Read_only ~config ~meta ()
+             |> Result.map ignore
+           | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker ->
+             Ok ())
+      in
       Some
         (fun ~worker ~relative ->
            let module Store = Workspace_verification_store in
@@ -323,7 +337,11 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
            in
            if not (String.equal worker meta.name) then
              Error Store.Evidence_outside_worker_playground
-           else if Store.is_binary_artifact_path relative
+           else
+           match Lazy.force ready with
+           | Error reason -> backend_error reason
+           | Ok () ->
+           if Store.is_binary_artifact_path relative
            then read_complete ()
            else
            match

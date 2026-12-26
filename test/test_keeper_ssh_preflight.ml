@@ -58,6 +58,22 @@ let stub_main () =
     | "unreachable" ->
       write_all Unix.stderr "connection refused";
       exit 255
+    | "login-refused" ->
+      write_all Unix.stderr "masc@fixture.invalid: Permission denied (publickey).";
+      exit 255
+    | "silent" ->
+      (* Longer than this server waits for a probe: it ends the client. *)
+      Unix.sleep 60;
+      exit 0
+    | "shim-missing" ->
+      write_all Unix.stderr "masc-exec-shim: command not found";
+      exit 127
+    | "no-box" ->
+      write_all Unix.stdout
+        (Printf.sprintf
+           {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":[]}|}
+           Exec_ssh_protocol.protocol_version);
+      exit 0
     | "current" ->
       (* This release's shim: its answer asks nothing of the operator, so
          what the lane status says about it is reachability alone. *)
@@ -100,16 +116,32 @@ let stub_main () =
       | Ok (request, _) -> request
       | Error error -> failwith error
     in
-    let trailer exit =
-      Exec_ssh_protocol.render_trailer
-        { v = Exec_ssh_protocol.newest
-        ; exit = Some exit
-        ; signal = None
-        ; timed_out = false
-        ; shim_error = None
-        ; observed_syscalls = []
-        }
+    let result : Exec_ssh_protocol.trailer =
+      { v = Exec_ssh_protocol.newest
+      ; exit = None
+      ; signal = None
+      ; timed_out = false
+      ; shim_error = None
+      ; observed_syscalls = []
+      }
     in
+    let trailer exit = Exec_ssh_protocol.render_trailer { result with exit = Some exit } in
+    let cut () =
+      write_all Unix.stderr "connection reset";
+      exit 255
+    in
+    (match mode with
+     | "cut" -> cut ()
+     | "command-timeout" ->
+       write_all Unix.stderr
+         (Exec_ssh_protocol.render_trailer { result with timed_out = true });
+       exit 0
+     | "shim-refused" ->
+       write_all Unix.stderr
+         (Exec_ssh_protocol.render_trailer
+            { result with shim_error = Some "remote_ssh_path_jail_violation: outside root" });
+       exit 1
+     | _ -> ());
     match request.argv with
     | "git" :: _ ->
       write_all Unix.stdout "git version 2.50.0\n";
@@ -126,11 +158,17 @@ let stub_main () =
         (trailer (if String.equal mode "gh-unconfigured" then 1 else 0))
     | "test" :: _ -> write_all Unix.stderr (trailer 0)
     | "df" :: _ ->
-      let paused = String.equal mode "paused-disk-low" in
-      if paused then (
+      let pause () =
         write_file (count_path ^ ".started") "";
-        while not (Sys.file_exists (count_path ^ ".release")) do Unix.sleepf 0.01 done);
-      let available = if paused || String.equal mode "disk-low" then 1 else 2_097_152 in
+        while not (Sys.file_exists (count_path ^ ".release")) do Unix.sleepf 0.01 done
+      in
+      let available =
+        match mode with
+        | "disk-low" -> 1
+        | "paused-disk-low" -> pause (); 1
+        | "paused-cut" -> pause (); cut ()
+        | _ -> 2_097_152
+      in
       write_all Unix.stdout
         (Printf.sprintf
            "Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 4000000 10 %d 1%% /srv\n"
@@ -247,6 +285,12 @@ let invocation_count path = String.length (read_file path)
 let make_state ~base_path ~ssh_bin = state_for_endpoint ~base_path ~ssh_bin endpoint
 ;;
 
+(* Most cases here ask which step refused, and the text names it. *)
+let check_preflight ?force ?access state =
+  Keeper_sandbox_remote.check_preflight ?force ?access state
+  |> Result.map_error Keeper_sandbox_remote.preflight_failure_text
+;;
+
 let contains_prefix prefix = function
   | Ok () -> false
   | Error error -> String.starts_with ~prefix error
@@ -260,19 +304,21 @@ let test_ready_ttl_and_force () =
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "first ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   check int "six workspace probes" 6 (invocation_count count_path);
   check (result unit string) "cached ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   check int "cache avoided respawn" 6 (invocation_count count_path);
   check (result unit string) "forced ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight ~force:true state);
+    (check_preflight ~force:true state);
   check int "force respawned" 12 (invocation_count count_path)
 ;;
 
-(* Hold the first pass at its last command. Later commands see a repaired disk,
-   so a duplicate pass, stale cache write or lost write refusal is observable. *)
-let with_pending_disk_check ?(ttl = "60") f =
+(* Hold the first pass at its last command, the disk check. Later commands see
+   an endpoint that is well, so a duplicate pass, stale cache write or lost
+   write failure is observable. *)
+let with_pending_disk_check
+      ?(ttl = "60") ?(mode = "paused-disk-low") ?(failure = "remote_ssh_disk_low:") f =
   with_eio_env @@ fun env ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" ttl @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB" "1024" @@ fun () ->
@@ -288,16 +334,16 @@ let with_pending_disk_check ?(ttl = "60") f =
     Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve finish (check (state ())));
     result
   in
-  write_file mode_path "paused-disk-low";
-  let first = start (fun t -> Keeper_sandbox_remote.check_preflight t) in
+  write_file mode_path mode;
+  let first = start (fun t -> check_preflight t) in
   Fun.protect ~finally:release @@ fun () ->
   Eio.Time.with_timeout_exn clock 5.0 (fun () ->
     while not (Sys.file_exists (count_path ^ ".started")) do Eio.Time.sleep clock 0.01 done);
   write_file mode_path "ok";
   let finish () =
     release ();
-    check bool "the first writer saw a full disk" true
-      (contains_prefix "remote_ssh_disk_low:" (Eio.Promise.await first))
+    check bool "the held pass failed" true
+      (contains_prefix failure (Eio.Promise.await first))
   in
   f ~state ~start ~finish ~count:(fun () -> invocation_count count_path)
 ;;
@@ -305,8 +351,8 @@ let with_pending_disk_check ?(ttl = "60") f =
 let test_parallel_cache_misses_share_a_pass () =
   with_pending_disk_check @@ fun ~state:_ ~start ~finish ~count ->
   let reader = start (fun t ->
-    Keeper_sandbox_remote.check_preflight ~access:Keeper_sandbox_remote.Read_only t) in
-  let writer = start (fun t -> Keeper_sandbox_remote.check_preflight t) in
+    check_preflight ~access:Keeper_sandbox_remote.Read_only t) in
+  let writer = start (fun t -> check_preflight t) in
   finish ();
   check (result unit string) "reader shares the readable verdict" (Ok ()) (Eio.Promise.await reader);
   check bool "writer shares the disk refusal" true
@@ -314,9 +360,29 @@ let test_parallel_cache_misses_share_a_pass () =
   check int "one probe and five commands" 6 (count ())
 ;;
 
+(* The endpoint went away under a pass that others were waiting for: they get
+   that pass's result, and the caller after them finds the endpoint back. *)
+let test_waiters_share_a_pass_without_an_answer () =
+  with_pending_disk_check ~mode:"paused-cut" ~failure:"remote_ssh_preflight_unavailable:"
+  @@ fun ~state ~start ~finish ~count ->
+  let reader = start (fun t -> check_preflight ~access:Keeper_sandbox_remote.Read_only t) in
+  let writer = start (fun t -> check_preflight t) in
+  finish ();
+  check (result unit string) "reader shares the readable verdict" (Ok ()) (Eio.Promise.await reader);
+  check bool "writer shares the failure" true
+    (contains_prefix "remote_ssh_preflight_unavailable:" (Eio.Promise.await writer));
+  check int "one probe and five commands" 6 (count ());
+  check (result unit string) "the next reader reuses what it can" (Ok ())
+    (check_preflight ~access:Keeper_sandbox_remote.Read_only (state ()));
+  check int "without asking" 6 (count ());
+  check (result unit string) "the next writer finds the endpoint back" (Ok ())
+    (check_preflight (state ()));
+  check int "because it asked" 12 (count ())
+;;
+
 let test_forced_waiters_need_a_new_pass () =
   with_pending_disk_check @@ fun ~state:_ ~start ~finish ~count ->
-  let force t = Keeper_sandbox_remote.check_preflight ~force:true t in
+  let force t = check_preflight ~force:true t in
   let a = start force in
   let b = start force in
   finish ();
@@ -329,7 +395,7 @@ let test_forced_waiters_need_a_new_pass () =
 let test_invalidation_detaches_a_pending_pass () =
   with_pending_disk_check @@ fun ~state ~start:_ ~finish ~count ->
   Keeper_sandbox_remote.invalidate_preflight (state ());
-  let write () = Keeper_sandbox_remote.check_preflight (state ()) in
+  let write () = check_preflight (state ()) in
   check (result unit string) "new pass sees the repair" (Ok ()) (write ());
   finish ();
   check (result unit string) "old refusal cannot overwrite the repair" (Ok ()) (write ());
@@ -339,7 +405,7 @@ let test_invalidation_detaches_a_pending_pass () =
 let test_disabled_cache_keeps_checks_independent () =
   with_pending_disk_check ~ttl:"0" @@ fun ~state ~start:_ ~finish ~count ->
   check (result unit string) "a separate check finishes before the paused pass" (Ok ())
-    (Keeper_sandbox_remote.check_preflight (state ()));
+    (check_preflight (state ()));
   finish ();
   check int "each check ran its commands" 12 (count ())
 ;;
@@ -350,14 +416,14 @@ let test_cancelled_waiter_leaves_the_pass_running () =
   let waiter = start (fun t ->
     try Eio.Cancel.sub (fun ctx ->
       Eio.Promise.resolve provide ctx;
-      ignore (Keeper_sandbox_remote.check_preflight ~force:true t);
+      ignore (check_preflight ~force:true t);
       false)
     with Eio.Cancel.Cancelled _ -> true) in
   Eio.Cancel.cancel (Eio.Promise.await context) Exit;
   check bool "queued force cancelled" true (Eio.Promise.await waiter);
   finish ();
   check bool "other writers still see the disk refusal" true
-    (contains_prefix "remote_ssh_disk_low:" (Keeper_sandbox_remote.check_preflight (state ())));
+    (contains_prefix "remote_ssh_disk_low:" (check_preflight (state ())));
   check int "cancelled force did not start a pass" 6 (count ())
 ;;
 
@@ -369,17 +435,17 @@ let test_reconfigured_endpoint_does_not_inherit_readiness () =
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "original ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   List.iter
     (fun (label, declaration) ->
        let state = state_for_endpoint ~base_path ~ssh_bin declaration in
        let before = invocation_count count_path in
        check (result unit string) (label ^ " checked its own endpoint") (Ok ())
-         (Keeper_sandbox_remote.check_preflight state);
+         (check_preflight state);
        let after = invocation_count count_path in
        check bool (label ^ " ran new probes") true (after > before);
        check (result unit string) (label ^ " caches only its new result") (Ok ())
-         (Keeper_sandbox_remote.check_preflight state);
+         (check_preflight state);
        check int (label ^ " second read uses its own cache") after (invocation_count count_path))
     [ "host", { endpoint with host = "changed.invalid" }
     ; "root", { endpoint with remote_root = "/changed/root" }
@@ -390,7 +456,7 @@ let test_reconfigured_endpoint_does_not_inherit_readiness () =
     ];
   let count = invocation_count count_path in
   check (result unit string) "original cache remains its own" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   check int "other declarations do not invalidate original evidence" count (invocation_count count_path)
 ;;
 
@@ -416,7 +482,7 @@ let test_tenants_keep_readiness_and_workspaces_separate () =
     check string "Keeper workspace" (Filename.concat endpoint.remote_root relative)
       (Keeper_sandbox_remote.workspace_root remote);
     check (result unit string) "tenant is ready" (Ok ())
-      (Keeper_sandbox_remote.check_preflight remote)
+      (check_preflight remote)
   in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check_tenant "north" north;
@@ -436,9 +502,9 @@ let test_zero_ttl_rechecks () =
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "first ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   check (result unit string) "second ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight state);
+    (check_preflight state);
   check int "zero TTL respawned every probe" 12 (invocation_count count_path)
 ;;
 
@@ -470,15 +536,15 @@ let test_read_only_passes_a_host_under_the_floor () =
   let ssh_bin, _ = make_stub ~dir:base_path ~mode:"disk-low" in
   let state = make_state ~base_path ~ssh_bin in
   check (result unit string) "a reader passes" (Ok ())
-    (Keeper_sandbox_remote.check_preflight ~force:true
+    (check_preflight ~force:true
        ~access:Keeper_sandbox_remote.Read_only state);
   check bool "a writer is refused" true
     (contains_prefix "remote_ssh_disk_low:"
-       (Keeper_sandbox_remote.check_preflight ~force:true
+       (check_preflight ~force:true
           ~access:Keeper_sandbox_remote.Read_write state));
   check bool "no access given is a writer" true
     (contains_prefix "remote_ssh_disk_low:"
-       (Keeper_sandbox_remote.check_preflight ~force:true state))
+       (check_preflight ~force:true state))
 ;;
 
 (* The floor is the only step a reader skips: each other failure still
@@ -493,7 +559,7 @@ let test_read_only_keeps_every_other_step () =
       let state = make_state ~base_path ~ssh_bin in
       check bool mode true
         (contains_prefix prefix
-           (Keeper_sandbox_remote.check_preflight ~force:true
+           (check_preflight ~force:true
               ~access:Keeper_sandbox_remote.Read_only state)))
     [ "unreachable", "remote_ssh_endpoint_unreachable:"
     ; "skew", "remote_shim_version_skew:"
@@ -510,13 +576,13 @@ let test_github_refusal_is_scoped_to_admission () =
       let ssh_bin, count_path = make_stub ~dir:base_path ~mode in
       let state = make_state ~base_path ~ssh_bin in
       let read () =
-        Keeper_sandbox_remote.check_preflight ~access:Keeper_sandbox_remote.Read_only state
+        check_preflight ~access:Keeper_sandbox_remote.Read_only state
       in
-      let write () = Keeper_sandbox_remote.check_preflight state in
+      let write () = check_preflight state in
       check (result unit string) (mode ^ " cold read") (Ok ()) (read ());
       check int (mode ^ " workspace probes only") 6 (invocation_count count_path);
       check (result unit string) (mode ^ " fresh write preflight") (Ok ())
-        (Keeper_sandbox_remote.check_preflight ~force:true state);
+        (check_preflight ~force:true state);
       check bool (mode ^ " admission refusal") true
         (contains_prefix prefix (Keeper_sandbox_remote.check_admission_preflight state));
       let probes = invocation_count count_path in
@@ -539,13 +605,13 @@ let test_one_pass_serves_both_accesses () =
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "reader" (Ok ())
-    (Keeper_sandbox_remote.check_preflight
+    (check_preflight
        ~access:Keeper_sandbox_remote.Read_only state);
   let probes = invocation_count count_path in
   check int "one pass probes every workspace step" 6 probes;
   check bool "writer reads the same entry" true
     (contains_prefix "remote_ssh_disk_low:"
-       (Keeper_sandbox_remote.check_preflight
+       (check_preflight
           ~access:Keeper_sandbox_remote.Read_write state));
   check int "no second pass" probes (invocation_count count_path)
 ;;
@@ -561,7 +627,7 @@ let test_reader_keeps_a_ready_pass_longer_than_a_writer () =
   let ssh_bin, count_path = make_stub ~dir:base_path ~mode:"ok" in
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
-  let check_as access = Keeper_sandbox_remote.check_preflight ~access state in
+  let check_as access = check_preflight ~access state in
   check (result unit string) "reader ready" (Ok ())
     (check_as Keeper_sandbox_remote.Read_only);
   let probes = invocation_count count_path in
@@ -586,7 +652,7 @@ let test_refused_reader_is_asked_again_after_the_refusal_ttl () =
   let state = make_state ~base_path ~ssh_bin in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   let reader () =
-    Keeper_sandbox_remote.check_preflight
+    check_preflight
       ~access:Keeper_sandbox_remote.Read_only state
   in
   check bool "refused" true
@@ -598,14 +664,148 @@ let test_refused_reader_is_asked_again_after_the_refusal_ttl () =
   check bool "asked the host again" true (invocation_count count_path > probes)
 ;;
 
+(* What a failed pass does to the next caller, for each way it can fail. An
+   endpoint's own answer stands for the refusal TTL, an hour here. A check it
+   did not answer is asked again at once, whatever the TTL. *)
+let test_only_an_answer_is_reused () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "3600" @@ fun () ->
+  let failure mode state =
+    match Keeper_sandbox_remote.check_preflight state with
+    | Error failure -> failure
+    | Ok () -> fail (mode ^ ": the preflight passed")
+  in
+  List.iter
+    (fun (mode, prefix, answered) ->
+      let base_path = temp_dir () in
+      let ssh_bin, count_path = make_stub ~dir:base_path ~mode in
+      let state = make_state ~base_path ~ssh_bin in
+      Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+      let first = failure mode state in
+      let asked = invocation_count count_path in
+      check bool (mode ^ ": the text names the step") true
+        (contains_prefix prefix
+           (Error (Keeper_sandbox_remote.preflight_failure_text first)));
+      check bool (mode ^ ": the endpoint answered") answered
+        (match first with
+         | Keeper_sandbox_remote.Preflight_refused _ -> true
+         | Keeper_sandbox_remote.Preflight_unanswered _ -> false);
+      check bool (mode ^ ": the lane does not count as answering without one") true
+        (answered
+         ||
+         match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
+         | Some (Keeper_sandbox_remote.Lane_failed _) -> true
+         | Some (Keeper_sandbox_remote.Lane_answering _) | None -> false);
+      ignore (failure mode state);
+      check bool (mode ^ ": the next caller is told without asking") answered
+        (invocation_count count_path = asked))
+    [ "unreachable", "remote_ssh_endpoint_unreachable:", false
+    ; "login-refused", "remote_ssh_endpoint_unreachable:", false
+    ; "cut", "remote_ssh_preflight_unavailable:", false
+    ; "command-timeout", "remote_ssh_preflight_unavailable:", false
+    ; "shim-missing", "remote_ssh_endpoint_unreachable:", true
+    ; "skew", "remote_shim_version_skew:", true
+    ; "no-box", "remote_ssh_effect_box_missing:", true
+    ; "shim-refused", "remote_ssh_preflight_unavailable:", true
+    ; "rg-missing", "remote_ripgrep_unavailable:", true
+    ; "disk-low", "remote_ssh_disk_low:", true
+    ]
+;;
+
+(* This server failing to start ssh is not the endpoint's answer either, though
+   both read as exit 127. *)
+let test_a_client_that_did_not_start_is_asked_again () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "3600" @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"ok" in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  Unix.rename ssh_bin (ssh_bin ^ ".away");
+  (match Keeper_sandbox_remote.check_preflight state with
+   | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
+   | Error (Keeper_sandbox_remote.Preflight_refused text) -> fail ("an answer: " ^ text)
+   | Ok () -> fail "there was no client to run");
+  Unix.rename (ssh_bin ^ ".away") ssh_bin;
+  check (result unit string) "the next caller asks" (Ok ()) (check_preflight state)
+;;
+
+(* Neither is this server ending a client that said nothing in time. *)
+let test_a_probe_that_ran_out_of_time_got_no_answer () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"silent" in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  match Keeper_sandbox_remote.check_preflight state with
+  | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
+  | Error (Keeper_sandbox_remote.Preflight_refused text) -> fail ("an answer: " ^ text)
+  | Ok () -> fail "the endpoint said nothing"
+;;
+
+(* A shim without the Effect box answers its probe, so the probe alone leaves
+   the lane answering. No command runs on it, and the lane says so in the
+   words the caller got. The status a Keeper reads next has to say that no
+   command left this server, or the Keeper looks for effects there are none of. *)
+let test_a_shim_without_the_box_fails_the_lane () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"no-box" in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  match check_preflight state with
+  | Ok () -> fail "the shim has no box"
+  | Error refusal ->
+    (match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
+     | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
+       check string "the lane's reason" refusal detail
+     | Some (Keeper_sandbox_remote.Lane_answering _) ->
+       fail "the lane reads as answering while it takes no command"
+     | None -> fail "the check left no standing");
+    check string "the status says nothing was sent" "not_sent"
+      (Keeper_tool_lane_status.json_of_report (Keeper_sandbox_remote.report state)
+       |> Yojson.Safe.Util.member "last_dispatch"
+       |> Yojson.Safe.Util.member "failure"
+       |> Yojson.Safe.Util.to_string)
+;;
+
+(* The Keeper's answer carries which of the two it was. *)
+let test_execute_target_says_whether_the_endpoint_answered () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
+    | Error error -> fail error
+    | Ok meta ->
+      { meta with
+        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      }
+  in
+  List.iter
+    (fun (mode, said) ->
+      let base_path = temp_dir () in
+      let ssh_bin, _ = make_stub ~dir:base_path ~mode in
+      match
+        Keeper_sandbox_shell_ir_target.ssh_target ~endpoint ~base_path ~meta ~timeout_sec:2.0
+          ~ssh_bin ()
+      with
+      | Ok _ -> fail (mode ^ ": the target was ready")
+      | Error { fields; _ } ->
+        check (option string) mode (Some said)
+          (match List.assoc_opt "preflight" fields with
+           | Some (`String said) -> Some said
+           | Some _ | None -> None))
+    [ "unreachable", "unanswered"; "disk-low", "refused" ]
+;;
+
 (* #52292: a probe that failed once is what the endpoint answered then. The
    next Execute does not read it. Once the endpoint is back, that Execute's
    preflight asks again, the call runs, and the lane status stops pointing at
-   the operator. The refusal TTL is one second, so the sleep stands for the
-   minutes between two autonomous turns. *)
+   the operator. *)
 let test_a_failed_probe_does_not_hold_the_next_execute () =
   with_eio @@ fun () ->
-  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "1" @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "60" @@ fun () ->
   let base_path = temp_dir () in
   let ssh_bin, mode_path = make_switchable_stub ~dir:base_path in
   let state = make_state ~base_path ~ssh_bin in
@@ -613,7 +813,7 @@ let test_a_failed_probe_does_not_hold_the_next_execute () =
   (* What an Execute on an OpenSSH endpoint runs: the preflight
      ([Keeper_sandbox_remote_lane.ready]), then the call. *)
   let execute () =
-    match Keeper_sandbox_remote.check_preflight state with
+    match check_preflight state with
     | Error _ as refused -> refused
     | Ok () ->
       (match
@@ -639,7 +839,6 @@ let test_a_failed_probe_does_not_hold_the_next_execute () =
   check bool "with guidance for it" true
     (match member "operator_action" down with `String _ -> true | _ -> false);
   write_file mode_path "current";
-  Unix.sleepf 1.2;
   check (result unit string) "the next Execute asks again and runs" (Ok ()) (execute ());
   let up = lane_status () in
   check bool "its probe replaced the failure" true (probe_state up = `String "answered");
@@ -667,6 +866,8 @@ let () =
         , [ test_case "ready TTL + force" `Quick test_ready_ttl_and_force
           ; test_case "parallel cache misses share a pass" `Quick
               test_parallel_cache_misses_share_a_pass
+          ; test_case "waiters share a pass without an answer" `Quick
+              test_waiters_share_a_pass_without_an_answer
           ; test_case "forced waiters need a new pass" `Quick
               test_forced_waiters_need_a_new_pass
           ; test_case "invalidation detaches a pending pass" `Quick
@@ -695,6 +896,15 @@ let () =
               test_reader_keeps_a_ready_pass_longer_than_a_writer
           ; test_case "refused reader is asked again after the refusal TTL" `Quick
               test_refused_reader_is_asked_again_after_the_refusal_ttl
+          ; test_case "only an answer is reused" `Quick test_only_an_answer_is_reused
+          ; test_case "a client that did not start is asked again" `Quick
+              test_a_client_that_did_not_start_is_asked_again
+          ; test_case "a probe that ran out of time got no answer" `Quick
+              test_a_probe_that_ran_out_of_time_got_no_answer
+          ; test_case "a shim without the box fails the lane" `Quick
+              test_a_shim_without_the_box_fails_the_lane
+          ; test_case "the Execute target says whether the endpoint answered" `Quick
+              test_execute_target_says_whether_the_endpoint_answered
           ; test_case "a failed probe does not hold the next Execute" `Quick
               test_a_failed_probe_does_not_hold_the_next_execute
           ] )

@@ -251,9 +251,33 @@ let resolve_on_endpoint_with ~ask ~catalog ~host_root ~file_path =
     answer
 ;;
 
+(* The question follows the tool call that named the file, over the lane that
+   call has just used. When that lane did not deliver, asking would wait for
+   its connection a second time, so the file stays unplaced. The Keeper's next
+   use of the lane replaces the standing read here. The question goes to the
+   Keeper's own endpoint, so a failure on another one a call named does not
+   count. Only a remote_ssh Keeper can name one. *)
+let lane_may_answer ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+  let is_asked endpoint =
+    match meta.sandbox_profile with
+    | Keeper_types_profile_sandbox.Remote_ssh ->
+      Keeper_sandbox_ssh.is_own_endpoint ~base_path:config.base_path ~keeper_name:meta.name
+        endpoint
+    | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker -> true
+  in
+  match
+    Keeper_sandbox_remote.lane_standing ~base_path:config.base_path ~keeper_name:meta.name
+  with
+  | Some (Keeper_sandbox_remote.Lane_failed { endpoint; _ }) when is_asked endpoint ->
+    Error Reason.Checkout_unavailable
+  | Some (Keeper_sandbox_remote.Lane_failed _ | Keeper_sandbox_remote.Lane_answering _) | None ->
+    Ok ()
+;;
+
 let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =
   let observed =
     try
+      let* () = lane_may_answer ~config ~meta in
       let* catalog =
         Result.map_error (fun _ -> Reason.Repository_catalog_unavailable)
           (Repo_store.load_all ~base_path:base_dir)

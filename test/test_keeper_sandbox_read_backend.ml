@@ -1746,6 +1746,85 @@ let with_logged_ssh ~base ~shim f =
   in
   with_fake_ssh wrapper (fun () -> f ~take_argv)
 
+(* An endpoint no connection opens to: [ssh] ends with its own exit. *)
+let fake_ssh_down_script = "#!/bin/sh\nexit 255\n"
+
+(* The files of one submission are read one after another. A check without an
+   answer is not kept for the next call, so each file would wait for the
+   connection again. *)
+let test_evidence_asks_a_down_endpoint_once () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  let module Store = Workspace_verification_store in
+  let submission_asks () =
+    match Masc.Keeper_tool_task_runtime.evidence_artifact_reader ~config ~meta () with
+    | None -> Alcotest.fail "expected endpoint reader"
+    | Some read ->
+      List.map
+        (fun relative ->
+           (match read ~worker:meta.name ~relative with
+            | Error (Store.Evidence_read_error _) -> ()
+            | Ok _ | Error _ -> Alcotest.fail (relative ^ ": read from an endpoint that is down"));
+           take_argv () <> "")
+        [ "first.txt"; "second.txt"; "third.png" ]
+  in
+  Alcotest.(check (list bool)) "the first file asks for all of them" [ true; false; false ]
+    (submission_asks ());
+  Alcotest.(check (list bool)) "and the next submission asks for itself" [ true; false; false ]
+    (submission_asks ())
+
+(* Where a file belongs is asked of the endpoint's Git after the tool call that
+   named the file. After a call that found the endpoint down, the question
+   would wait for the connection a second time. *)
+let test_a_file_is_not_placed_over_a_lane_that_just_failed () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  let base, config, meta = named_endpoint_reader () in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  let file_path =
+    Filename.concat (Keeper_sandbox.host_root_abs_of_meta ~config meta) "notes.txt"
+  in
+  let read () =
+    Keeper_sandbox_read_backend.read_file ~config ~meta ~host_path:file_path ~max_bytes:4096
+      ~timeout_sec:2.0 ()
+  in
+  (* Neither endpoint here has a checkout to name, so only the asking differs. *)
+  let placing_asks () =
+    ignore (take_argv () : string);
+    (match
+       Masc.Keeper_write_attribution.resolve_for_keeper ~config ~meta ~base_dir:base ~file_path
+     with
+     | Agent_observation.Unaddressed { reason; _ } ->
+       Alcotest.(check string) "no checkout to name" "checkout_unavailable"
+         (Agent_observation.Unattributed.reason_to_string reason)
+     | Agent_observation.Addressed _ -> Alcotest.fail "the endpoint named a checkout");
+    take_argv () <> ""
+  in
+  (match read () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "read from an endpoint that is down");
+  Alcotest.(check bool) "the lane that just failed is not asked" false (placing_asks ());
+  write_file (Filename.concat base "fake-shim") fake_ssh_success_script;
+  (match read () with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string error));
+  Alcotest.(check bool) "the lane that delivered is" true (placing_asks ());
+  write_file (Filename.concat base "fake-shim")
+    ("#!/bin/sh\ncase \"$*\" in *far.invalid*) exit 255 ;; esac\n" ^ fake_ssh_success_script);
+  (match
+     (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory:None ~config ~meta
+        ~args:(`Assoc [ "path", `String "notes.txt"; "endpoint", `String "far-root" ]))
+       .disposition
+   with
+   | Tool_result.Failed _ -> ()
+   | Tool_result.Completed () | Tool_result.Deferred _ ->
+     Alcotest.fail "read from a named endpoint that is down");
+  Alcotest.(check bool) "and so is one after a call failed on another endpoint" true
+    (placing_asks ())
+
 (* A Read or Grep call that names an endpoint reaches that endpoint: ssh is
    started for the named host, and the result names this Keeper's folder
    under that endpoint's root. A call that may not name the endpoint is
@@ -4896,6 +4975,10 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_unresolved_endpoint_leads_and_keeps_the_tree_refusal;
           Alcotest.test_case "failed preflight keeps its error and the tree refusal" `Quick
             test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal;
+          Alcotest.test_case "evidence asks a down endpoint once per submission" `Quick
+            test_evidence_asks_a_down_endpoint_once;
+          Alcotest.test_case "a file is not placed over a lane that just failed" `Quick
+            test_a_file_is_not_placed_over_a_lane_that_just_failed;
           Alcotest.test_case "own tree translates even under a declared root" `Quick
             test_own_tree_translates_even_under_a_declared_root;
           Alcotest.test_case "Read and Grep report the endpoint profile" `Quick

@@ -410,14 +410,33 @@ commands and file operations still work if the workspace checks pass.
 Commands that use GitHub depend on the endpoint's network and the Keeper's
 own login.
 
-A workspace preflight pass is reused between calls. Read, Grep, a read authority
-and Execute with `intent=auto` reuse a successful result for
-`ssh_preflight_read_ttl_sec` seconds under `[sandbox]` in runtime.toml,
-default 300. A refusal and every call that may write reuse it for
-`ssh_preflight_ttl_sec` seconds, default 60, so a freed disk or a repaired
-workspace is noticed within that time. A cold workspace check uses up to six
-SSH connections. Admission
-checks the login live after workspace readiness passes.
+The result of a workspace preflight is reused between calls. Both times are
+under `[sandbox]` in runtime.toml.
+
+- **It passed.** Read, Grep, a read authority and Execute with `intent=auto`
+  reuse it for `ssh_preflight_read_ttl_sec` seconds, default 300. A call that
+  may write reuses it for `ssh_preflight_ttl_sec` seconds, default 60.
+- **The endpoint refused.** The refusal is reused for `ssh_preflight_ttl_sec`
+  seconds, so a freed disk or a repaired workspace is noticed within that time.
+- **The endpoint did not answer.** Nothing is reused. The next call asks again,
+  so an endpoint that is back is used at once. While it is down, each call
+  waits for the connection again: for the connect timeout when nothing
+  answers, and longer when the endpoint takes the connection and then stalls.
+
+A failed `Execute` says which of the last two it was in `preflight`: `refused`
+or `unanswered`. `unanswered` is also what a refused login and a host key
+mismatch give, because `ssh` ends with exit 255 for them as for a connection
+that does not open. Each call then tries to log in again. Repair the key soon.
+From OpenSSH 9.8 on, an `sshd` keeps a penalty per client address
+(`PerSourcePenalties`, on by default): five seconds for each failed login, and
+once 15 seconds have built up, which about four failures in quick succession
+do, it refuses every connection from that address, for up to ten minutes.
+This server's other accounts on that host are then refused too.
+`PerSourcePenaltyExemptList` in that host's `sshd_config` can exempt this
+server's address.
+
+A cold workspace check uses up to six SSH connections. Admission checks the
+login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime
 endpoint registry and display the server's last shim/dispatch observations.
@@ -659,8 +678,9 @@ access as described above. The probe reports kernel capability only. Verify
 own-root access after the switch with an Effect command. A Docker Desktop
 bind mount has produced a box that refused the Keeper's own root. To a shim
 without `effect_box` the server sends no Effect command: each one ends with
-`remote_ssh_effect_box_missing`. The server probes such a shim again on every
-call, so a replaced shim is used without a server restart.
+`remote_ssh_effect_box_missing`. This is a refusal, reused for
+`ssh_preflight_ttl_sec` seconds. The first call after that probes the shim
+again, so a replaced one is used without a restart.
 
 ### Reading the evidence instead of the report
 
@@ -686,11 +706,11 @@ sentence saying so is not.
 | `remote_ssh_endpoint_missing` | The keeper has no endpoint name. | Set `remote_endpoint` in the same keeper update. |
 | `remote_ssh_endpoint_unknown` | The name is absent from the endpoint registry. | Declare the exact table or correct the keeper name. |
 | `remote_ssh_host_key_confirmation_mismatch` | Retyped fingerprint differs from the scan. | Stop and re-verify out of band; do not write the key. |
-| `remote_ssh_endpoint_unreachable` | Pinned SSH connect/probe failed or exited 255. | Check host/port, sshd, key authorization, host key, and connect timeout. |
+| `remote_ssh_endpoint_unreachable` | The shim's `--probe` did not succeed. In a failed `Execute`, `preflight` says how. `unanswered`: `ssh` itself failed (exit 255: the connection, the host key or the login), it could not be started, or the time ran out. `refused`: the endpoint ran the probe and it failed; exit 127 means no shim on the remote PATH. | `unanswered`: check host/port, sshd, key authorization, host key, and connect timeout. `refused`: verify the installed binary and remote PATH, or reinstall the shim. |
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
 | `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running, as long as the shim offers `effect_box`. | Reinstall the shim from this server's release with the same bootstrap command. |
-| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; the next call uses it. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; calls use it within `ssh_preflight_ttl_sec` seconds. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`, so the server normally stops first with `remote_ssh_effect_box_missing`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root`, `path entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry, or a `path` directory, into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...` or `... resolves inside remote_root`: the program a lookup in `path=` found for the name the request gave without a slash is there. `the program found through path= cannot be resolved`: that program was removed or re-pointed between its lookup and its check; run the request again, and look for a link that is being changed. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |

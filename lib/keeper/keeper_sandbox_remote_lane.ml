@@ -21,7 +21,9 @@ let docker_has_no_remote_lane (meta : keeper_meta) =
 let ready ~access endpoint =
   let* () =
     if Env_config_sandbox.Preflight.enabled ()
-    then Keeper_sandbox_remote.check_preflight ~access endpoint
+    then
+      Keeper_sandbox_remote.check_preflight ~access endpoint
+      |> Result.map_error Keeper_sandbox_remote.preflight_failure_text
     else Ok ()
   in
   Ok endpoint

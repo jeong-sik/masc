@@ -36,6 +36,7 @@ let test_only_an_http_origin_builds_a_link () =
     ; ("invalid octal IPv4", "http://09")
     ; ("overflowing IPv4", "http://4294967296")
     ; ("bad port", "https://masc.example.com:99999")
+    ; ("port 0", "https://masc.example.com:0")
     ; ("blank in base URL", "https://masc.example.com /play")
     ];
   let text_of written =

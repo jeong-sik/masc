@@ -10,7 +10,7 @@ import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
 import type { RackModule } from './addon-rack'
 import {
   blank, deliveryRule, destinations, installedSource, isDispatch, outputsFor, related, retarget, saveTargets, targetProblem,
-  type InstalledSource, type TargetTransport,
+  type InstalledSource, type SaveNotice, type TargetTransport,
 } from './addon-patch-target-model'
 import './addon-patch-targets.css'
 
@@ -34,10 +34,15 @@ interface PanelProps extends Props {
   readonly epoch: number
 }
 
+/** The first open may choose a default. A reread belongs to the reader's
+ * selection, even when several patches have the same display name. */
+type PatchSelection = 'initial' | 'new' | { readonly patchId: string }
+
 function ConnectionPanel(props: PanelProps) {
   const id = useId()
   const [open, setOpen] = useState<boolean | null>(null)
-  const [version, setVersion] = useState(0)
+  const [read, setRead] = useState<{ version: number; selection: PatchSelection }>({ version: 0, selection: 'initial' })
+  const reload = (selection: PatchSelection) => setRead(prev => ({ version: prev.version + 1, selection }))
   return html`
     <section className="apt-panel" aria-label="다음 담당자">
       <button type="button" className="apt-open" aria-expanded=${open === true} aria-controls=${id}
@@ -45,7 +50,7 @@ function ConnectionPanel(props: PanelProps) {
         <span>담당자 연결</span><small>개인 · 팀</small><span aria-hidden="true">${open ? '−' : '+'}</span>
       </button>
       <div id=${id} hidden=${!open}>
-        ${open !== null && html`<${RoutingEditor} ...${props} key=${version} reload=${() => setVersion(n => n + 1)} />`}
+        ${open !== null && html`<${RoutingEditor} ...${props} key=${read.version} selection=${read.selection} reload=${reload} />`}
       </div>
     </section>
   `
@@ -58,13 +63,13 @@ interface Editor {
 }
 
 function RoutingEditor({
-  module, source, transport = defaultPatchbayTransport, outputLabels, epoch, reload,
-}: PanelProps & { readonly reload: () => void }) {
+  module, source, transport = defaultPatchbayTransport, outputLabels, epoch, selection, reload,
+}: PanelProps & { readonly selection: PatchSelection; readonly reload: (selection: PatchSelection) => void }) {
   const readOnlyNote = useId()
   const [editor, setEditor] = useState<Editor | null>(null)
   const [addFrom, setAddFrom] = useState('')
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState<{ kind: 'saved' | 'refused' | 'reload'; message: string } | null>(null)
+  const [notice, setNotice] = useState<SaveNotice | { kind: 'saved' | 'missing'; message: string } | null>(null)
   const savingNow = useRef(false)
   const controller = useRef<AbortController | null>(null)
 
@@ -90,20 +95,38 @@ function RoutingEditor({
     void transport.loadSnapshot(signal).then(result => {
       if (signal.aborted || !isEpochCurrent(epoch)) return
       if (!result.ok) return refused()
+      if (selection === 'new') return select(result.value, null)
       const choices = related(result.value, source, outputsFor(source, result.value))
-      select(result.value, choices.find(p => p.enabled) ?? choices[0] ?? null)
+      if (selection === 'initial') return select(result.value, choices.find(p => p.enabled) ?? choices[0] ?? null)
+      const selected = choices.find(p => p.id === selection.patchId)
+      if (selected) return select(result.value, selected)
+      setNotice({ kind: 'missing', message: `이 설치의 연결 목록에 ‘${selection.patchId}’ 패치가 없습니다. 목록을 열어 다시 선택해 주세요.` })
     }, refused)
-  }, [transport, epoch])
+  }, [transport, epoch, selection])
 
   const feedback = notice && html`<p className=${notice.kind === 'saved' ? 'apt-ok' : 'apt-error'}
     role=${notice.kind === 'saved' ? 'status' : 'alert'}>${notice.message}</p>`
-  const retry = html`<button type="button" className="btn-ghost" onClick=${reload}>다시 읽기</button>`
+  const needsReload = notice?.kind === 'reload' || notice?.kind === 'read_back'
+  function readAgain() {
+    if (!editor) return reload(selection)
+    if (editor.base || notice?.kind === 'read_back') return reload({ patchId: editor.draft.id })
+    reload('new')
+  }
+  const retry = notice?.kind === 'missing'
+    ? html`<button type="button" className="btn-ghost" onClick=${() => reload('initial')}>목록 열기</button>`
+    : html`<button type="button" className="btn-ghost" onClick=${readAgain}>다시 읽기</button>`
   if (!editor) return html`<div className="apt-body">${notice ? html`${feedback} ${retry}`
     : html`<p role="status">연결을 읽고 있어요…</p>`}</div>`
 
   const { snapshot, base, draft } = editor
   const outputs = outputsFor(source, snapshot)
-  const patches = related(snapshot, source, outputs)
+  // Removing the last route can take the patch we just saved out of
+  // related(). The picker still names that receipt until we leave it.
+  const choices = related(snapshot, source, outputs)
+  const patches = base && !choices.some(p => p.id === base.id) ? [base, ...choices] : choices
+  const nameCounts = new Map<string, number>()
+  for (const p of patches) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
+  const patchLabel = (p: PatchbayPatch) => nameCounts.get(p.name) === 1 ? p.name || p.id : `${p.name} (${p.id})`
   const people = destinations(snapshot, draft)
   const limited = !draft.operatorAuthority
     && people.filter(p => p.kind === 'personal').length < (snapshot.configuredKeeperNames?.length ?? 0)
@@ -117,7 +140,7 @@ function RoutingEditor({
   const removed = base?.cables.filter(b => !draft.cables.some(c => c.id === b.id)).length ?? 0
   const dirty = changed.length > 0 || removed > 0
   const held = unsavedPatch()?.patch.id === draft.id
-  const locked = saving || notice?.kind === 'reload'
+  const locked = saving || needsReload
   // Keep the picker available so readers can inspect this route and switch
   // to a patch they can edit. Only new patches have no stored decision.
   const readOnly = base !== null && !base.access?.editable
@@ -201,7 +224,7 @@ function RoutingEditor({
             select(snapshot, patches.find(p => p.id === id) ?? null)
           }}>
           ${patches.map(p => html`
-            <option key=${p.id} value=${p.id}>${p.access?.editable ? '' : '읽기 전용 · '}${p.name} · ${p.enabled ? '켜짐' : '꺼짐'}</option>
+            <option key=${p.id} value=${p.id}>${p.access?.editable ? '' : '읽기 전용 · '}${patchLabel(p)} · ${p.enabled ? '켜짐' : '꺼짐'}</option>
           `)}
           <option value="">새 Patch 만들기</option>
         </select>` : html`<strong>새 Patch · ${draft.name}</strong>`}
@@ -253,7 +276,7 @@ function RoutingEditor({
         <small>워커 설정을 확인하세요. 제작과 검수를 다른 사람이 맡아야 하거나 알림 전담자가 정해져 있을 수 있어요.</small></p>`}
       ${feedback}
       <div className="apt-footer">
-        ${notice?.kind === 'reload' ? retry : html`
+        ${needsReload ? retry : html`
           ${dirty ? html`<button type="button" className="btn-ghost" disabled=${saving}
             onClick=${() => select(snapshot, base)}>되돌리기</button>` : retry}
           <button type="button" className="btn-primary" disabled=${!dirty || routesLocked} onClick=${save}>

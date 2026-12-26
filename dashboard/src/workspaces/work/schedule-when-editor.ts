@@ -250,15 +250,15 @@ function NextRuns({ edit, now }: { readonly edit: WhenEdit; readonly now: number
   return html`
     <div>
       ${storedDue !== null && html`
-        <p className="wk-when-next">
+        <p className="wk-when-next" data-source="server">
           <span>서버에 저장된 다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>
           ${time(storedDue)}
         </p>
       `}
       ${preview === null
-        ? html`<p className="wk-when-next">브라우저에서 반복 규칙이나 시간대를 읽을 수 없어 미리볼 수 없습니다.</p>`
+        ? html`<p className="wk-when-next" role="status">이 브라우저에서 반복 규칙이나 시간대를 읽을 수 없어 미리보기를 표시할 수 없습니다.</p>`
         : preview.length > 0
-          ? html`<p className="wk-when-next">
+          ? html`<p className="wk-when-next" data-source="browser">
               <span>브라우저 미리보기${elsewhere && ' (이 컴퓨터 시각)'}</span>
               ${preview.map(time)}
             </p>`

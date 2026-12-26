@@ -1,11 +1,11 @@
 // Questions as they arrive, read into types that cannot be wrong. What does
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
-import { NAME, VERSION } from '../carry/carry.ts'
+import { readSheetEdit } from '../edits.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Case, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
-  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
+  Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
@@ -21,15 +21,13 @@ const such = (is: (text: string) => boolean, what: string): Read<string> => (val
 const written = (pattern: RegExp, how: string): Read<string> => (value, at) => (pattern.test(text(value, at)) ? text(value, at) : refuse('unreadable', `"${text(value, at)}" ${how}`))
 const whole = (least: number): Read<number> => (value, at) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= least ? value : wrong(at, `has to be a whole number from ${least}`))
 const one = <T extends string | number>(...all: readonly T[]): Read<T> => (value, at) => all.find(a => a === value) ?? wrong(at, `has to be ${all.map(a => JSON.stringify(a)).join(' or ')}`)
-const yes: Read<boolean> = (value, at) => (typeof value === 'boolean' ? value : wrong(at, 'has to be true or false'))
-const list = <T>(each: Read<T>, least = 0, most = Infinity): Read<readonly T[]> => (value, at) =>
-  !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.length > most ? wrong(at, `has more than ${most}`) : value.map((v, i) => each(v, `${at}[${i}]`))
+const list = <T>(each: Read<T>, least = 0): Read<readonly T[]> => (value, at) =>
+  !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.map((v, i) => each(v, `${at}[${i}]`))
 const distinct = <T extends { readonly name: string }>(all: Read<readonly T[]>): Read<readonly T[]> => (value, at) => {
   const read = all(value, at), twice = read.find(({ name }, i) => read.findIndex(r => r.name === name) < i)
   return twice ? wrong(at, `has "${twice.name}" twice`) : read
 }
 const maybe = <T>(read: Read<T>): Maybe<T> => ({ maybe: read })
-const has = (value: unknown, name: string): boolean => typeof value === 'object' && value !== null && name in value
 
 type Fields<T> = { readonly [K in keyof T]-?: object extends Pick<T, K> ? Maybe<Exclude<T[K], undefined>> : Read<T[K]> }
 /** Has these fields and no others: a field that nobody reads would be passed over in silence. */
@@ -59,54 +57,29 @@ const picture = record<Picture>({
 })
 const draft = record<Draft>({ lang, foundation: maybe(foundation), order: list(text), sheet: sha, parts: distinct(list(piece)), pictures: distinct(list(picture)) })
 
-const where = one('before', 'after', 'first', 'last')
-const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old: text, new: text })
-const put = record<Extract<SheetEdit, { put: string }>>({ put: text, where, of: text })
-const move = record<Extract<SheetEdit, { move: string }>>({ move: text, where, of: text })
-const remove = record<Extract<SheetEdit, { remove: string }>>({ remove: text })
-const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : swap)(value, at)
-const edits = list(edit)
-export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
+const edit: Read<SheetEdit> = (value, at) => readSheetEdit(value, at, why => refuse('bad_question', why))
 const pair: Read<readonly [string, string]> = (value, at) => {
   const [before, after, ...more] = list(text)(value, at)
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
 }
 
-const state = one('hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong')
-export const readState = (value: unknown): State => state(value, 'state')
-const stress = one('long', 'short', 'empty', 'many', 'large')
-export const readStress = (value: unknown): Stress => stress(value, 'stress')
-/** Of more than these a picture shows too little. */
-const MOST_MOMENTS = 12
-const moments = list(whole(0), 1, MOST_MOMENTS)
-export const readMoments = (value: unknown): readonly number[] => moments(value, 'moments')
-const inState = record<Extract<Case, { readonly state: State }>>({ state, at: maybe(text) })
-const withOther = record<Extract<Case, { readonly stress: Stress }>>({ stress, at: maybe(text) })
-const oneCase: Read<Case> = (value, at) => {
-  const other = has(value, 'stress')
-  return has(value, 'state') === other ? wrong(at, 'has to have a "state" or a "stress", and not both') : (other ? withOther : inState)(value, at)
-}
-/** The page at rest stands beside them, and of more pages than these a picture shows too little. */
-const MOST_CASES = 6
-const cases = list(oneCase, 1, MOST_CASES)
-export const readCases = (value: unknown): readonly Case[] => cases(value, 'cases')
-
+const VERSION = /^\d+\.\d+\.\d+$/, NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/
 const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A }>> } = {
   hello: record<Hello>({ ask: one('hello'), protocol: whole(0), kept: path, drawn: path, fonts: path, browser: maybe(path) }),
   read: record<ReadFoundation>({ ask: one('read'), text }),
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits }),
+  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits: list(edit) }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),
   place: record<Place>({ ask: one('place'), facts: sha, x: whole(0), y: whole(0) }),
   look: record<Look>({
-    ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
-    state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),
+    ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2), moments: maybe(list(whole(0), 1)),
+    state: maybe(one('hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong')), stress: maybe(one('long', 'short', 'empty', 'many', 'large')),
   }),
-  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1), frame: maybe(text) }), 1), far: maybe(yes) }),
+  beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
   carry: record<Carry>({
     ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
     // They name files.

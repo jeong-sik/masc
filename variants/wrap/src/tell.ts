@@ -7,7 +7,6 @@ import type { Frame, Seen } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import { lengthOf, nameOf } from './frames.ts'
-import { sayUsual } from './habits.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
@@ -19,32 +18,15 @@ const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slic
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
-export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
+export function lackingIn({ shown, unnamed, missing, parts, refused }: Made): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
-  /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
-  const where = (mark: string) => mark.replace(/^(.*)\//, (_, place: string) => `${parts.built.places[place]?.part ?? place}/`), once = (lines: readonly string[]) => some([...new Set(lines)])
-  /** One line for all places with the same fault. */
-  const wherever = <T extends { readonly at: string }>(all: readonly T[], say: (places: string, one: T) => string) =>
-    some([...Map.groupBy(all, one => say('', one)).values()].map(same => say(few([...new Set(same.map(({ at }) => where(at)))]), same[0]!)))
   return [
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
     ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
     ...[...files].filter(([address]) => !told.has(address)).map(([, name]) => `there is no picture named ${name}: send its file in pictures`),
     ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),
     ...parts.circular.map(name => `the part ${name} contains itself`),
-    ...parts.inDrawing.map(name => `the part ${name} is not drawn inside an svg; repeat a shape there with symbol and use`),
-    ...wherever(parts.unplaced, (places, { part, slot }) => `what is written in ${places} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`),
-    ...wherever(parts.untaken, (places, { part, names, takes }) => `${few(names)} on ${places} ${names.length > 1 ? 'go' : 'goes'} nowhere: the part ${part} takes ${takes.length ? few(takes) : 'no attribute'}`),
-    ...wherever(parts.unclosed, (places, { tag, by }) => `${by ? `a ${by}` : 'the end of the text'} closes ${places} before any </${tag}> does`),
-    ...once(misplaced.map(({ at, tag, holder }) => {
-      // The outermost element of a part has the mark of its place, which is another one each time that the part is used.
-      const around = !holder ? 'the page itself' : at.startsWith(`${holder.at}/`) ? `the ${holder.tag} around it` : `${where(holder.at)}, a ${holder.tag}`
-      return `${where(at)}, a ${tag}, cannot stand in ${around}; a browser takes it out`
-    })),
-    ...some(vain.map(({ asks, name, of }) => (asks === 'element'
-      ? `the style${of ? ` of ${of}` : ''} speaks of ${name}, which is no element on the page: write the rule for what the part draws`
-      : `{${name}} in the style of ${of} is not filled, since that style stands once for all its places: put style="--${name}: {${name}}" on an element, and write var(--${name}) in the style`))),
     ...some(refused.filter(address => !told.has(address) && !files.has(address)).map(address => `nothing outside the page is loaded: ${quoted(address, MOST_OF_AN_ADDRESS)}`)),
   ]
 }
@@ -60,11 +42,11 @@ const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === fra
 const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
+export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, scripts }: Made): string[] => [
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
   ...shown.flatMap(({ seen: { frame, room } }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
-  ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
+  ...(scripts ? ['scripts and event handlers in the sheet do not run in the drawing or in page.html'] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
   ...group('fonts', [
@@ -105,6 +87,5 @@ export function tell(made: Made): string {
     ...group('to fix', [...lackingIn(made), ...house.flatMap(({ by }) => some(by.map(r => r.say)))]),
     ...group('meant by its author', all.flatMap(({ meant }) => some(meant.map(r => `${r.say} (${r.meant})`)))),
     ...notesOn(made),
-    ...(made.usual ? [sayUsual(made.usual)] : []),
   ].join('\n')
 }

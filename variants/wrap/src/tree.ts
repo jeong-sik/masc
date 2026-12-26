@@ -1,6 +1,6 @@
 // The tree of a source, as a browser reads it. Marks are counted in it, parts
 // are put into it, and the page that is drawn is written from it.
-import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter, html, InsertionMode, Parser, type ParserOptions, serialize, Token } from 'parse5'
+import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter, html, InsertionMode, Parser, type ParserOptions, serialize, type Token } from 'parse5'
 
 const { DOCUMENT_MODE, NS, TAG_ID: TAG } = html
 const OPENS = new Set([TAG.HTML, TAG.OPTION, TAG.OPTGROUP, TAG.HR, TAG.INPUT, TAG.KEYGEN, TAG.TEXTAREA, TAG.SELECT, TAG.SCRIPT, TAG.TEMPLATE])
@@ -15,36 +15,23 @@ const OPTIONS: ParserOptions<DefaultTreeAdapterMap> = {
   treeAdapter: { ...defaultTreeAdapter, getDocumentMode: () => DOCUMENT_MODE.NO_QUIRKS },
 }
 
-const CLOSED = new WeakMap<Tree.Element, string>()
-/** What closed a part, or a slot in one, that has no end tag: `<td>`, `</p>`, or nothing where the text ended. */
-export const closedBy = (element: Tree.Element): string | undefined => CLOSED.get(element)
-
 /**
- * Two things are read otherwise than a browser reads them, both of a part and of
- * a slot in one, which no browser sees: they can stand for the rows of a table,
- * and one that closes itself, as `<day-row/>`, holds nothing.
+ * Two things are read otherwise than a browser reads them, both in the names of
+ * parts, which no browser sees: a part can stand for the rows of a table, and
+ * one that closes itself, as `<day-row/>`, holds nothing.
  */
 class Reader extends Parser<DefaultTreeAdapterMap> {
-  /** Only a part is read as a fragment. In a page a slot is an element like any other. */
-  #goes(tagName: string): boolean { return tagName.includes('-') || (tagName === 'slot' && this.fragmentContext !== null) }
   override _startTagOutsideForeignContent(token: Token.TagToken): void {
-    const goes = this.#goes(token.tagName)
-    if (goes && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
+    const part = token.tagName.includes('-')
+    if (part && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
     else this.#anywhere(OPENS.has(token.tagID), () => super._startTagOutsideForeignContent(token))
     const { current } = this.openElements, at = token.location
-    if (!goes || !token.selfClosing || !at || current?.sourceCodeLocation?.startOffset !== at.startOffset) return
+    if (!part || !token.selfClosing || !at || current?.sourceCodeLocation?.startOffset !== at.startOffset) return
     this.openElements.pop()
     this.treeAdapter.setNodeSourceCodeLocation(current, { ...at, startTag: at })
   }
   override _endTagOutsideForeignContent(token: Token.TagToken): void {
     this.#anywhere(CLOSES.has(token.tagID), () => super._endTagOutsideForeignContent(token))
-  }
-  override _setEndLocation(element: Tree.Element, closing: Token.Token): void {
-    super._setEndLocation(element, closing)
-    const at = element.sourceCodeLocation
-    // One that closes itself is closed by the tag that opens it.
-    if (!this.#goes(element.tagName) || !at || at.endTag || closing.location?.startOffset === at.startOffset) return
-    CLOSED.set(element, 'tagName' in closing ? `<${closing.type === Token.TokenType.END_TAG ? '/' : ''}${closing.tagName}>` : '')
   }
   /**
    * A select holds any element since browsers let its options be drawn. parse5
@@ -74,11 +61,6 @@ export const isElement = (node: Tree.Node): node is Tree.Element => 'tagName' in
 /** An element of HTML, and not of a drawing or a formula in it. */
 export const isPlain = (node: Tree.Node): node is Tree.Element => isElement(node) && node.namespaceURI === NS.HTML
 export const isText = (node: Tree.Node): node is Tree.TextNode => node.nodeName === '#text'
-export const isComment = (node: Tree.Node): node is Tree.CommentNode => node.nodeName === '#comment'
-/** White space as a page has it. A space that does not break is none. */
-export const isBlank = (text: string): boolean => !/[^ \t\n\r\f]/.test(text)
-/** The text of a style sheet. It is no words, and a brace in it is no hole. */
-export const isStyles = (node: Tree.Node): node is Tree.TextNode => isText(node) && !!node.parentNode && isElement(node.parentNode) && node.parentNode.tagName === 'style'
 export const attributeOf = (element: Tree.Element, name: string): string | undefined => element.attrs.find(a => a.name === name)?.value
 
 /** Every node, each before the ones inside it. Some pages nest deeper than a function can call itself. */
@@ -108,21 +90,4 @@ export function written(root: Tree.ParentNode): string {
   const markup = serialize(root)
   for (const first of after) first.value = first.value.slice(1)
   return markup
-}
-
-const inXml = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
-/** The same by the rules of XML, for a drawing in a file of its own. Its comments are left out. */
-export function xmlOf(root: Tree.ParentNode): string {
-  let out = ''
-  const left: (Tree.ChildNode | string)[] = root.childNodes.toReversed()
-  for (let next = left.pop(); next !== undefined; next = left.pop()) {
-    if (typeof next === 'string') out += next
-    else if (isText(next)) out += inXml(next.value)
-    else if (isElement(next)) {
-      out += `<${next.tagName}${next.attrs.map(({ prefix, name, value }) => ` ${prefix ? `${prefix}:` : ''}${name}="${inXml(value)}"`).join('')}>`
-      left.push(`</${next.tagName}>`)
-      for (const child of next.childNodes.toReversed()) left.push(child)
-    }
-  }
-  return out
 }

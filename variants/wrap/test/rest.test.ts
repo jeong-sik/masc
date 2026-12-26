@@ -42,7 +42,7 @@ const stands = (sheet: Drawing) => sheet.run(() => {
 test('a page is drawn as it comes to rest, and the same each time', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!)
   t.after(() => eyes.close())
-  const open = () => draw(eyes, compose({ html: PAGE, lang: 'en', css: '', parts: [], assets: new Map([['film.gif', { name: 'film.gif', type: 'image/gif', data: FILM }]]) }).drawn)
+  const open = () => draw(eyes, compose({ html: PAGE, lang: 'en', css: '', parts: [], assets: new Map([['film.gif', { name: 'film.gif', type: 'image/gif', data: FILM }]]) }))
   const [sheet, again] = [await open(), await open()], points = async (one: Drawing) => Buffer.from((await one.pixels()).data)
   // The last thing on the page never comes further than its lower edge, and half of the way over the screen would show it in full.
   // What goes on for two rounds and a half ends in the middle of one, and what its author stopped stays there.

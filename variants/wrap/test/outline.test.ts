@@ -26,7 +26,7 @@ const PLAIN: Placed = {
   mark: 'e1', tag: 'p', within: undefined, x: 0, y: 0, w: 300, h: 20, words: WORDS, reads: WORDS, rows: 1, size: 16, weight: 400, family: 'Inter',
   ink: '#2a1a10', outlined: undefined, fill: undefined, behind: undefined, shows: undefined,
 }
-const PAPER = { page: '#f3ead7', behind: undefined } as const, SEEN = { frame: PHONE, whole: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {} }, carried: [] }
+const PAPER = { page: '#f3ead7', behind: undefined, height: PHONE.height } as const, SEEN = { frame: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {} }, carried: [] }
 /** How an element is told, up to its words. */
 const told = (text: string, starts: RegExp) => text.split('\n').find(line => starts.test(line))!.split('"')[0]!
 /** An element among others that are set in plain ink. */
@@ -99,9 +99,16 @@ test('what a thing lies on is told wherever it is not what is around it', () => 
   assert.match(photo('e1'), /\bpicture\b.*\bink\b/)
   assert.match(photo('e2'), /\bink\b/)
   // Nothing on a gradient has the colour of its page.
-  assert.match(on({ page: '#f3ead7', behind: 'gradient' }, { fill: '#f3ead7' })('e1'), /\bpaper\b/)
+  assert.match(on({ ...PAPER, behind: 'gradient' }, { fill: '#f3ead7' })('e1'), /\bpaper\b/)
   const veiled = on(PAPER, { fill: '#2a1a1014' }, { ...inside, fill: '#2a1a1014' })
   assert.match(veiled('e2'), /\bveil\b/)
+})
+
+test('a page is told as long as it is, also where a picture has no room for all of it', () => {
+  const first = (height: number) => outline({ ...SEEN, facts: { ...PAPER, height }, nodes: [PLAIN] }).split('\n')[0]!
+  assert.match(first(20_000), /\b20000px/)
+  // One that is shorter than its screen fills that.
+  assert.match(first(300), new RegExp(`\\b${PHONE.height}px`))
 })
 
 test('things are counted that stand beside each other', () => {

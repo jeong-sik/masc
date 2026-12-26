@@ -6,4 +6,6 @@ val path : base_path:string -> string option
     when the workspace holds none. *)
 
 val read : string -> (Runtime_schema.config, string) result
-(** The error lists every parse error of the file at this path. *)
+(** The error lists every parse error of the file at this path. On a fiber the
+    file is read and parsed on a worker, so two reads that overlap may end in
+    either order. *)

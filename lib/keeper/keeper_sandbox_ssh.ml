@@ -59,9 +59,10 @@ let resolve_endpoint_name ~base_path ~name:endpoint_name =
 
 let home_endpoint_name ~base_path ~keeper_name =
   let* defaults =
-    Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
-      ~base_path keeper_name
-    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+        ~base_path keeper_name
+      |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string)
   in
   match Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint with
   | Some name -> Ok name

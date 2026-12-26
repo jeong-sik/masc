@@ -399,7 +399,12 @@ let fork_egress_proxy
           save that briefly unlinks it is a read failure held as stale rather
           than a silent switch to whichever other runtime.toml exists. *)
        let last_good = Atomic.make initial_rules in
+       (* One read at a time: a worker parses the file, and of two reads that
+          overlap the one that began before an edit must not be the last to
+          say which rules parsed last. *)
+       let reading = Eio.Mutex.create () in
        let rules () =
+         Eio.Mutex.use_ro reading @@ fun () ->
          match Keeper_egress_lane.read_allowlist ~config_path ~keeper_name with
          | Ok rules ->
            Atomic.set last_good rules;

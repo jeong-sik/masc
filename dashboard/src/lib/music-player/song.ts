@@ -45,6 +45,8 @@ export interface Wish {
   /** In percent of what the file says. */
   readonly speed: number
   readonly practice?: Practice
+  /** Ignore tempo changes and play every quarter at this BPM. */
+  readonly fixedBpm?: number
   readonly metronome: boolean
   /** A bar of clicks before the song begins. */
   readonly countIn: boolean
@@ -58,6 +60,9 @@ export interface Instrument {
 export const MESSAGE = 4
 const HALF_A_MILLION = 500_000
 const MICROSECONDS = 1_000_000
+const MIN_BPM = 10
+const MAX_BPM = 300
+const MAX_PERCENT = 300
 const COMMON_TIME: Meter = { tick: 0, numerator: 4, denominator: 4 }
 
 /** A stretch of the song in which ticks are equally long. */
@@ -113,6 +118,34 @@ export class TempoMap {
   lengthOfTick(tick: number): number {
     return lastBy(this.stretches, tick, stretch => stretch.tick).framesInTick
   }
+}
+
+/** A change of basis requires converting the position back to a tick. */
+export interface FrameBasis {
+  readonly rate: number
+  readonly fixedBpm?: number
+}
+
+/**
+ * For faster playback, place the MIDI messages closer together on the frame
+ * line. The synthesizer still runs at the device rate and the proved timeline
+ * still advances by at most one frame. Fixed BPM replaces only this map.
+ */
+export function playbackTiming(smf: Smf, rate: number, wish: Wish) {
+  const { fixedBpm, speed, practice } = wish
+  if (fixedBpm !== undefined) {
+    if (smf.clock.kind !== 'quarter') throw new Error('초 단위 MIDI에서는 BPM을 고정할 수 없습니다.')
+    if (!Number.isInteger(fixedBpm) || fixedBpm < MIN_BPM || fixedBpm > MAX_BPM || speed !== FULL_SPEED || practice) {
+      throw new Error('고정 BPM은 10~300의 정수로 입력하고 다른 속도 설정과 따로 쓰세요.')
+    }
+    const tempos = [{ tick: 0, quarter: 60 * MICROSECONDS / fixedBpm }]
+    return { basis: { rate, fixedBpm }, map: new TempoMap(smf.clock, tempos, rate), speed: FULL_SPEED }
+  }
+  if (!Number.isInteger(speed) || speed < 1 || speed > MAX_PERCENT || (practice && speed > FULL_SPEED)) {
+    throw new Error('재생 빠르기는 1~300%, 단계별 연습은 1~100%의 정수로 입력하세요.')
+  }
+  const basis = { rate: speed > FULL_SPEED ? rate * FULL_SPEED / speed : rate }
+  return { basis, map: new TempoMap(smf.clock, smf.tempos, basis.rate), speed: Math.min(FULL_SPEED, speed) }
 }
 
 interface Event {

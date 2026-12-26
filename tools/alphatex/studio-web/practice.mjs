@@ -1,5 +1,7 @@
 // The score tempo stays in the song. These controls only change the way it plays.
 const fullSpeed = 100
+const maxSpeed = 300
+const minBpm = 10, maxBpm = 300
 const presets = { from: 60, target: fullSpeed, step: 5, times: 2 }
 
 export function practiceControls(ui, { adjust, start, fail }) {
@@ -10,11 +12,16 @@ export function practiceControls(ui, { adjust, start, fail }) {
     <summary title="정밀 속도와 단계별 연습">연습</summary>
     <div>
       <form class="ms-trainer-rate" novalidate>
-        <label>빠르기 (%)<input data-practice="rate" type="number" min="1" max="${fullSpeed}"></label>
+        <label>빠르기 (%)<input data-practice="rate" type="number" min="1" max="${maxSpeed}"></label>
         <button data-practice="apply" type="submit">적용</button>
       </form>
+      <form class="ms-trainer-rate ms-trainer-bpm" novalidate>
+        <label>고정 BPM<input data-practice="bpm" type="number" min="${minBpm}" max="${maxBpm}" placeholder="${minBpm}~${maxBpm}"></label>
+        <button data-practice="fix" type="submit">BPM 고정</button>
+        <p>BPM을 고정하면 곡의 템포 변화를 건너뜁니다. 100% 초과나 BPM 고정을 바꾸면 현재 위치부터 다시 재생합니다.</p>
+      </form>
       <form class="ms-trainer-steps" novalidate>
-        <h4>단계별 반복</h4>
+        <h4>단계별 반복 · 1~${fullSpeed}%</h4>
         <label>시작 (%)<input data-practice="from" type="number" min="1" max="${fullSpeed}" value="${presets.from}"></label>
         <label>목표 (%)<input data-practice="target" type="number" min="1" max="${fullSpeed}" value="${presets.target}"></label>
         <label>조절 폭 (%p)<input data-practice="step" type="number" min="1" max="${fullSpeed}" value="${presets.step}"></label>
@@ -33,17 +40,17 @@ export function practiceControls(ui, { adjust, start, fail }) {
   const speed = () => Math.round(Number(ui.speed.value) * fullSpeed)
   const options = new Map(Array.from(ui.speed.options, option => [Math.round(Number(option.value) * fullSpeed), option]))
   const custom = document.createElement('option')
-  let active = null
-  field('rate').value = speed()
+  let manual = { speed: speed() }, active = null
+  field('rate').value = manual.speed
 
-  function select(percent) {
-    const preset = options.get(percent)
+  function select({ speed: percent, fixedBpm }) {
+    const preset = fixedBpm === undefined && options.get(percent)
     if (preset) {
       custom.remove()
       ui.speed.value = preset.value
     } else {
-      custom.textContent = percent + '%'
-      custom.value = String(percent / fullSpeed)
+      custom.textContent = fixedBpm === undefined ? percent + '%' : fixedBpm + ' BPM'
+      custom.value = fixedBpm === undefined ? String(percent / fullSpeed) : 'fixed'
       if (!custom.parentElement) ui.speed.append(custom)
       ui.speed.value = custom.value
     }
@@ -51,30 +58,30 @@ export function practiceControls(ui, { adjust, start, fail }) {
 
   function stopped() {
     if (!active) return
-    select(active.from)
+    select({ speed: active.from })
     summary.textContent = '연습 대기'
     field('status').value = active.from + '% → ' + active.plan.target + '%'
   }
-  function reset(manual = active?.before ?? speed()) {
+  function reset() {
     active = null
     select(manual)
-    field('rate').value = manual
+    field('rate').value = manual.speed
     field('status').value = ''
     field('run').textContent = '연습 시작'
     field('cancel').disabled = true
     summary.textContent = '연습'
     error.textContent = ''
   }
-  function manual(percent) {
-    reset(percent)
+  function applyManual(value) {
+    manual = value
+    reset()
     adjust()
   }
   function number(name) {
     const input = field(name), value = Number(input.value)
-    const times = name === 'times'
-    if (!Number.isSafeInteger(value) || value < 1 || (!times && value > fullSpeed)) {
+    if (!Number.isSafeInteger(value) || value < Number(input.min) || (input.max && value > Number(input.max))) {
       input.focus()
-      throw new Error(times ? '반복 횟수는 1 이상의 정수로 입력하세요.' : '빠르기와 조절 폭은 1~100 사이의 정수로 입력하세요.')
+      throw new Error(input.max ? input.min + '~' + input.max + ' 사이의 정수로 입력하세요.' : '반복 횟수는 1 이상의 정수로 입력하세요.')
     }
     return value
   }
@@ -93,9 +100,11 @@ export function practiceControls(ui, { adjust, start, fail }) {
     }
   }
   ui.speed.onchange = () => {
-    try { manual(speed()) } catch (e) { fail(e) }
+    if (custom.parentElement && ui.speed.value === custom.value) return
+    try { applyManual({ speed: speed() }) } catch (e) { fail(e) }
   }
-  submit('.ms-trainer-rate', () => manual(number('rate')))
+  submit('.ms-trainer-rate', () => applyManual({ speed: number('rate') }))
+  submit('.ms-trainer-bpm', () => applyManual({ speed: fullSpeed, fixedBpm: number('bpm') }))
   submit('.ms-trainer-steps', () => {
     const from = number('from'), target = number('target')
     if (target === from) {
@@ -103,7 +112,7 @@ export function practiceControls(ui, { adjust, start, fail }) {
       throw new Error('목표는 시작 빠르기보다 높거나 낮게 정하세요.')
     }
     const plan = { target, step: number('step'), repetitions: number('times') }
-    active = { from, plan, before: active?.before ?? speed(), range: null }
+    active = { from, plan, range: null }
     field('cancel').disabled = false
     field('run').textContent = '처음부터'
     stopped()
@@ -115,7 +124,7 @@ export function practiceControls(ui, { adjust, start, fail }) {
     }
   })
   field('cancel').onclick = () => {
-    try { manual(active.before) } catch (e) { fail(e) }
+    try { applyManual(manual) } catch (e) { fail(e) }
   }
   panel.onkeydown = event => {
     if (event.key === 'Escape') {
@@ -136,11 +145,11 @@ export function practiceControls(ui, { adjust, start, fail }) {
     settings(range) {
       // Live changes such as mute or metronome carry the same practice request.
       // The player remembers the current pass. Only a new play restarts it.
-      return active && range ? { speed: active.from, practice: active.plan } : { speed: speed() }
+      return active && range ? { speed: active.from, practice: active.plan } : manual
     },
     report({ speed: percent, pass }) {
       if (!active || ui.play.dataset.mode !== 'playing') return
-      select(percent)
+      select({ speed: percent })
       const status = percent === active.plan.target ? '목표 도달'
         : pass === 0 ? '중간부터' : pass + '/' + active.plan.repetitions + '회'
       summary.textContent = '연습 · ' + status

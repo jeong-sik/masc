@@ -114,6 +114,30 @@ it('keeps the active A–B range and ends the trainer if that range changes or a
   })
 })
 
+it('switches between fast playback and fixed BPM without changing the stored tempo or losing the prior setting', async () => {
+  const { ui, practice, calls, submit } = await editor()
+  const original = ui('meter').textContent
+  submit('apply', { rate: 275 })
+  ui('play').click()
+  expect(calls.at(-1).wish.speed).toBe(275)
+  submit('fix', { bpm: 134 })
+  const fixed = { speed: 100, fixedBpm: 134, countIn: false, repeat: null, metronome: false }
+  expect(calls.at(-1)).toEqual({ kind: 'change', wish: fixed })
+  const before = calls.at(-1)
+  submit('apply', { rate: 301 })
+  submit('fix', { bpm: 9 })
+  expect(calls.at(-1)).toBe(before)
+  submit('run', { from: 55, target: 83 })
+  expect(calls.at(-1).wish.fixedBpm).toBeUndefined()
+  practice('cancel').click()
+  expect(calls.at(-1).wish).toEqual({ ...fixed, repeat: { startTick: 0, endTick: 1920 } })
+  ui('speed').value = '1'
+  ui('speed').dispatchEvent(new Event('change'))
+  expect(calls.at(-1).wish.fixedBpm).toBeUndefined()
+  expect(ui('meter').textContent).toBe(original)
+  expect(ui('save').disabled).toBe(true)
+})
+
 it('leaves playback intact after a rejected input and allows another start after a load failure', async () => {
   const { ui, practice, calls, submit, output } = await editor()
   ui('play').click()

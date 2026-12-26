@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FontFile, Listener } from './player'
 import type { Instrument, Wish } from './song'
 import type { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, type Said } from './test-support/files'
+import { midiFile, note, said, smallFont, tempo, type Said } from './test-support/files'
 import { Speakers } from './test-support/speakers'
 
 const thread = vi.hoisted(() => ({ ears: [] as Ear[], broken: false }))
@@ -85,6 +85,62 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it.each([
+    { setting: { speed: 250 }, beat: 9600, next: 19_200 },
+    { setting: { fixedBpm: 160 }, beat: 18_000, next: 18_000 },
+  ])('uses the practice clock for the count-in, meter clicks and notes at $setting', async ({ setting, beat, next }) => {
+    const { heard, player: one } = player()
+    const changed = song([tempo(0, 500_000), tempo(TICKS, 1_000_000)],
+      ...[0, 1, 2, 3].map(i => note(i * TICKS, 30, 60)))
+    const original = changed.slice()
+    one.play(as(changed), { ...plain, ...setting, countIn: true, metronome: true }, 0)
+    await begun(heard)
+    await speakers.pass(3 * SECOND)
+    const struck = thread.ears[0]!.struck
+    const onsets = (key: number) => struck.filter(hit => hit.key === key).map(hit => hit.at - struck[0]!.at)
+    const notes = [4 * beat, 5 * beat, 5 * beat + next, 5 * beat + 2 * next]
+    expect(onsets(60)).toEqual(notes)
+    expect(onsets(33)).toEqual([0, beat, 2 * beat, 3 * beat, ...notes])
+    expect(changed).toEqual(original)
+  })
+
+  it('repositions at the audible tick on a clock switch and does not count in again', async () => {
+    const { heard, player: one } = player()
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(12_000)
+    const first = heard.ticks.at(-1)!
+    one.change(as(scale), { ...plain, speed: 200, countIn: true })
+    await begun(heard, 2)
+    await speakers.pass(6000)
+    // At 200% one tick takes 25 frames. It continues from the heard tick
+    // even though the same frame in the new clock would be twice as far.
+    const fast = heard.ticks.at(-1)!
+    expect(fast - first).toBeGreaterThan(100)
+    expect(fast - first).toBeLessThanOrEqual(245)
+    one.change(as(scale), { ...plain, fixedBpm: 60 })
+    await begun(heard, 3)
+    await speakers.pass(6000)
+    const slow = heard.ticks.at(-1)!
+    expect(slow - fast).toBeGreaterThan(20)
+    expect(slow - fast).toBeLessThanOrEqual(62)
+    one.change(as(scale), plain)
+    await begun(heard, 4)
+    await speakers.pass(6000)
+    expect(heard.ticks.at(-1)!).toBeGreaterThan(slow)
+    expect(keys()).not.toContain(33)
+  })
+
+  it.each([
+    { speed: 301 }, { fixedBpm: 9 }, { fixedBpm: 301 }, { fixedBpm: 90, speed: 90 },
+    { speed: 110, practice: { target: 100, step: 5, repetitions: 2 } },
+  ])('rejects invalid or conflicting playback clocks $0', async setting => {
+    const { heard, player: one } = player()
+    one.play(as(scale), { ...plain, ...setting, repeat: { startTick: 0, endTick: TICKS } }, 0)
+    await failed(heard)
+    expect(heard.begins).toBe(0)
+  })
+
   it('advances practice with no page reports and starts over when the listener seeks', async () => {
     const { heard, player: one } = player()
     const make = as(song(note(0, 10, 60)))

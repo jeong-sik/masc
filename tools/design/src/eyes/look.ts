@@ -16,7 +16,7 @@ import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
 import { largestRoom, type Room } from './room.ts'
-import { FAR, holdLeft, letGo } from './side.ts'
+import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
@@ -69,7 +69,7 @@ export interface Drawing {
   see(frame: Frame): Promise<Seen>
   /** The picture of the frame that was seen last. */
   picture(region?: Region, scale?: number): Promise<Buffer>
-  /** Where an element of the last frame lies. */
+  /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
   styles(): Promise<Written[]>
@@ -108,9 +108,12 @@ function drawAll(): void {
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
   if (!e) return null
-  const r = e.getBoundingClientRect()
-  return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
+  // Nobody can scroll to what lies before the beginning of a page, and Chromium takes no picture from there.
+  const r = e.getBoundingClientRect(), left = r.left + scrollX, right = r.right + scrollX, back = goesLeft()
+  const x = back ? left : Math.max(0, left), y = Math.max(0, r.top + scrollY), end = back ? Math.min(innerWidth, right) : right
+  return { x, y, width: Math.max(0, end - x), height: Math.max(0, r.bottom + scrollY - y) }
 }
+placed.uses = [goesLeft]
 
 /**
  * Where a page seems to come from. Nobody has this name (RFC 6761, 6.4), so

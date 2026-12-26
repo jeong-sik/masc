@@ -61,3 +61,19 @@ test('a page that begins at its right side is pictured like one that begins at i
     assert.deepEqual([...usual].filter(([name, picture]) => other.get(name) !== picture).map(([name]) => name), [], begins)
   }
 })
+
+test('an element is pictured as far as somebody can scroll to it', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const look = async (begins: string, left: number, width: number) => {
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;top:300px;left:${left}px;width:${width}px;height:100px;background:${LOAF}}</style><b></b>`)
+    await page.see(PHONE)
+    const region = await page.find('b'), picture = region?.width && await page.picture(region)
+    await page.close()
+    return { width: region?.width, picture: picture && picture.toString('base64') }
+  }
+  assert.deepEqual(await look('', -40, 140), await look('', 0, 100))
+  assert.equal((await look('', -200, 140)).width, 0)
+  // A page that begins at its right side goes on to the left of the screen.
+  assert.deepEqual(await look('dir="rtl"', -40, 140), await look('', 0, 140))
+})

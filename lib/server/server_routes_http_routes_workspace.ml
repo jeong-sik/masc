@@ -374,6 +374,16 @@ let resolve_workspace_file base requested =
             resolved_path = resolved_full;
           }
 
+(* Whether [file] is one the server keeps for itself: a Keeper's folder or
+   definition, its records, its settings. The checkouts it manages lie in the
+   same folder and are repositories like any other. *)
+let is_server_file ~base_path (file : workspace_file) =
+  let under directory =
+    path_within ~base:(resolve_existing_prefix directory) file.resolved_path
+  in
+  under (Config_dir_resolver.masc_root ~base_path)
+  && not (under (Config_dir_resolver.repos_dir ~base_path))
+
 let run_blocking_file_io f = Eio_guard.run_in_systhread ~label:"workspace-file-read" f
 
 let same_file_identity a b =
@@ -2175,15 +2185,7 @@ let handle_workspace_file_post
             if not scope_valid then invalid ()
             else
               let base, source = resolve_workspace_base ~state ~uri in
-              match source with
-              | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
-                refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
-              | `Sandbox name ->
-                (* Writing the host playground would put the file where the
-                   Keeper never reads it. *)
-                refuse `Not_implemented Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
-                  (Printf.sprintf "Keeper %s keeps its tree in its sandbox; ask the Keeper to change the file" name)
-              | `Project | `Repository _ | `Playground _ ->
+              let save () =
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
                   ~base ~path ~expected_revision ~content with
@@ -2223,7 +2225,32 @@ let handle_workspace_file_post
                     | Fs_compat.Target_unchanged -> refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_failed) "Save failed before publication; retain the draft"
                     | Fs_compat.Target_created
                     | Fs_compat.Target_replaced | Fs_compat.Target_state_unknown ->
-                      refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save")))
+                      refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save"))
+              in
+              match source with
+              | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
+                refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
+              | `Sandbox name ->
+                (* Writing the host playground would put the file where the
+                   Keeper never reads it. *)
+                refuse `Not_implemented Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
+                  (Printf.sprintf "Keeper %s keeps its tree in its sandbox; ask the Keeper to change the file" name)
+              | `Project -> save ()
+              | `Repository _ ->
+                (* A repository may be registered anywhere below the base path,
+                   so also over files that have a check of their own. *)
+                (match resolve_workspace_file base path with
+                 | Ok file when is_server_file ~base_path:(base_path_of_state state) file ->
+                   refuse `Forbidden Server_refusal.Code.(Workspace Workspace_file_save_refused)
+                     "This file is the server's, not a repository's; name the Keeper to save into its folder"
+                 | Ok (_ : workspace_file) | Error (_ : path_rejection) -> save ())
+              | `Playground keeper ->
+                (* An Admin reads the folder of every Keeper. A save changes the
+                   Keeper, and only its owner changes a person's. *)
+                if Server_auth_gate_wrappers.caller_mutates_keeper keeper then save ()
+                else
+                  refuse `Forbidden Server_refusal.Code.(Workspace Workspace_file_save_refused)
+                    "Only its owner saves into a person's Keeper, and nobody into a Keeper that is not registered")
        | _ -> invalid ())
     | _ -> invalid ())
 

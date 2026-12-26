@@ -38,7 +38,7 @@ let row ~config keeper : (Yojson.Safe.t, error) result =
   | other -> Ok (`Assoc [ "keeper", `String keeper; "status", other ])
 ;;
 
-let json ~config =
+let json ~config ~reaches_sandbox =
   match Keeper_meta_store.persisted_keeper_names_read_only_result config with
   | Error detail -> Error (Keeper_names_unread detail)
   | Ok names ->
@@ -49,7 +49,9 @@ let json ~config =
          | Ok json -> rows (json :: acc) rest
          | Error _ as error -> error)
     in
-    (match rows [] (List.sort_uniq String.compare names) with
+    (match
+       rows [] (List.filter reaches_sandbox (List.sort_uniq String.compare names))
+     with
      | Error error -> Error error
      | Ok keepers ->
        Ok

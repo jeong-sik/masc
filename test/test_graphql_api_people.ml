@@ -695,7 +695,8 @@ let test_preset_detail_query_union_and_cache () =
   ok_or_fail "save preset v1"
     (Masc.Prompt_preset.save ~base_path (make_snapshot "v1 description"));
   let found_v1 =
-    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
+    exec_ok ~config ~reads_keeper:(Fun.const true)
+      ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
     |> member "data" |> member "preset"
   in
   Alcotest.(check string) "found preset typename" "PresetDetailFound"
@@ -718,11 +719,47 @@ let test_preset_detail_query_union_and_cache () =
   ok_or_fail "save preset v2"
     (Masc.Prompt_preset.save ~base_path (make_snapshot "v2 updated"));
   let found_v2 =
-    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
+    exec_ok ~config ~reads_keeper:(Fun.const true)
+      ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
     |> member "data" |> member "preset"
   in
   Alcotest.(check string) "v2 description after cache invalidation" "v2 updated"
     (found_v2 |> member "preset" |> member "description" |> to_string)
+
+(* The names stay for everybody, as in the list of presets. The words are the
+   Keeper's own. *)
+let test_preset_instructions_are_for_who_reads_the_keeper () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let snapshot : Masc.Prompt_preset.snapshot =
+    { name = "night-shift"
+    ; description = "two Keepers"
+    ; created_at = "2026-12-15T00:00:00Z"
+    ; default_revisions = None
+    ; prompt_overrides = []
+    ; instructions = [ ("alpha", "Focus on tests."); ("beta", "Keep the notes.") ]
+    ; assignments = []
+    ; lanes = []
+    }
+  in
+  ok_or_fail "save the preset" (Masc.Prompt_preset.save ~base_path snapshot);
+  let read_by reads_keeper =
+    exec_ok ~config ~reads_keeper
+      {|{ preset(name: "night-shift") {
+            ... on PresetDetailFound { preset { instructions { keeperFile text } } }
+          } }|}
+    |> member "data" |> member "preset" |> member "preset"
+    |> member "instructions" |> to_list
+    |> List.map (fun row ->
+         (row |> member "keeperFile" |> to_string, row |> member "text" |> to_string_option))
+  in
+  let rows = Alcotest.(list (pair string (option string))) in
+  Alcotest.check rows "a caller who reads both"
+    [ ("alpha", Some "Focus on tests."); ("beta", Some "Keep the notes.") ]
+    (read_by (Fun.const true));
+  Alcotest.check rows "a caller who reads one"
+    [ ("alpha", Some "Focus on tests."); ("beta", None) ]
+    (read_by (String.equal "alpha"))
 
 let test_lane_runs_filters_page_and_detail () =
   let open Yojson.Safe.Util in
@@ -973,6 +1010,8 @@ let suites =
             `Quick test_gate_connectors_parity_and_names_cursor_pagination
       ; test_case "Query.preset detail union (Found/NotFound/Unavailable) and cache invalidation"
             `Quick test_preset_detail_query_union_and_cache
+      ; test_case "a preset's instructions are for who reads the Keeper"
+            `Quick test_preset_instructions_are_for_who_reads_the_keeper
       ; test_case "Query.laneRuns filters, laneRunsPage cursor pagination, and laneRun detail"
             `Quick test_lane_runs_filters_page_and_detail
       ] )

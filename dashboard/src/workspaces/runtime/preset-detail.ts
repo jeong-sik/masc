@@ -7,7 +7,8 @@
  *   not hold is listed as one the restore clears. Until the catalog is read
  *   it says it cannot tell what the restore clears.
  * - Keeper instructions, runtime assignments and internal jobs are listed as
- *   the preset would write them.
+ *   the preset would write them. Whoever may not read a Keeper sees its row
+ *   without the instructions.
  * - Restore and delete ask once more inline before sending. Restore names the
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
  *   does not undo (`Prompt_preset.restore`): keeper instructions are written
@@ -235,7 +236,7 @@ export function mapPresetDetailResult(
           instructions: result.preset.instructions.map((ins) => ({
             keeper_file: ins.keeperFile,
             bytes: ins.bytes,
-            text: ins.text,
+            text: ins.text ?? null,
           })),
           assignments: result.preset.assignments.map((a) => ({
             keeper: a.keeper,
@@ -367,7 +368,9 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
       ${preset.instructions.map(i => html`
         <details key=${i.keeper_file}>
           <summary style=${{ cursor: 'pointer' }}><span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${i.keeper_file}</span> <span style=${noteStyle}>${i.bytes} bytes</span></summary>
-          <pre className="mono" style=${preStyle}>${i.text}</pre>
+          ${i.text === null
+            ? html`<div style=${noteStyle}>볼 권한이 없거나 이 서버에 등록되지 않은 Keeper라서 내용이 보이지 않습니다.</div>`
+            : html`<pre className="mono" style=${preStyle}>${i.text}</pre>`}
         </details>
       `)}
     </${Section}>

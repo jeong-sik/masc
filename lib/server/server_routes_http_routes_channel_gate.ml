@@ -392,14 +392,24 @@ let handle_gate_keeper_sandbox_logs state request reqd =
 
 (** GET /api/v1/gate/keeper-shims
 
-    Every keeper's execution lane as this process last saw it: the shim's
-    release and protocol, when that was read, and the last dispatch. The
-    operator's view of what [keeper_lane_status] gives one keeper about itself.
+    The execution lane of every keeper whose sandbox the caller reaches, as
+    this process last saw it: the shim's release and protocol, when that was
+    read, and the last dispatch. A person's view of what [keeper_lane_status]
+    gives one keeper about itself.
     Read-only; it starts no guest and asks no endpoint, so a lane nobody has
     used since the server started reads as not asked. *)
 let handle_gate_keeper_shims state request reqd =
   let config = Mcp_server.workspace_config state in
-  match Keeper_shim_fleet.json ~config with
+  (* What [handle_gate_keeper_sandbox_logs] asks of the one keeper it shows. *)
+  let reaches_sandbox keeper =
+    match Server_auth_context.current () with
+    | None -> false
+    | Some { Server_auth_context.caller; state = authz } ->
+      Result.is_ok
+        (Keeper_access.judge ~state:authz ~caller:(Keeper_access.Caller caller)
+           ~scope:Server_auth_context.Sandbox_or_stop ~keeper)
+  in
+  match Keeper_shim_fleet.json ~config ~reaches_sandbox with
   | Ok json -> Http_server_eio.Response.json_value ~request json reqd
   | Error error ->
     Http_server_eio.Response.json_value ~status:`Service_unavailable ~request

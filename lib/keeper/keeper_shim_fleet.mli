@@ -1,6 +1,6 @@
-(** The operator's account of every keeper's execution lane, one row per
-    keeper: what {!Keeper_tool_lane_status} tells a keeper about its own lane,
-    read for all of them at once.
+(** An account of keepers' execution lanes for a person, one row per keeper
+    whose sandbox they reach: what {!Keeper_tool_lane_status} tells a keeper
+    about its own lane, read for all of them at once.
 
     A projection of what this process learned from its own probes and
     dispatches. Reads keeper metas and endpoint declarations, dispatches nothing,
@@ -15,8 +15,14 @@ type error =
           whole answer refuses rather than leave that keeper out of a list
           that looks complete. *)
 
-val json : config:Workspace.config -> (Yojson.Safe.t, error) result
+val json :
+  config:Workspace.config
+  -> reaches_sandbox:(string -> bool)
+  -> (Yojson.Safe.t, error) result
 (** [server_release], and [keepers]: rows sorted by keeper name, each
-    [keeper] plus {!Keeper_tool_lane_status.own_lane}'s document for it. *)
+    [keeper] plus {!Keeper_tool_lane_status.own_lane}'s document for it. A row
+    names the machine a keeper runs on and what failed there, so a keeper the
+    reader does not reach ([reaches_sandbox]) has no row and its meta is not
+    read. *)
 
 val error_detail : error -> string

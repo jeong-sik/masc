@@ -26,6 +26,7 @@ module Code : sig
     | Workspace_file_save_unavailable
     | Workspace_file_save_uncertain
     | Workspace_file_save_failed
+    | Workspace_file_save_refused
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
     | Workspace_history_not_in_checkout

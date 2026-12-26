@@ -831,8 +831,11 @@ serve them. The terminal client uses HTTP/1.1 for these reads.
 
 ## Endpoint observations
 
-`keeper_lane_status` and the operator's `/api/v1/gate/keeper-shims` report the
+`keeper_lane_status` and the route `/api/v1/gate/keeper-shims` report the
 last probe and dispatch seen by this server process for the logical endpoint.
+The route has a row for each Keeper whose sandbox the caller reaches: an
+administrator who is signed in reads every registered Keeper, a member their
+own.
 An answered probe is evidence that its pinned transport and shim answered at
 that time; a failed probe does not distinguish a powered-off machine from a
 network, authentication, or protocol failure. The report does not initiate a

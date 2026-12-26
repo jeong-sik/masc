@@ -13,6 +13,21 @@ type trouble =
   | Broke_off of string
   | Another_build of string
 
+let seconds = Printf.sprintf "%.0f s"
+
+let words_of = function
+  | Not_here why -> why
+  | Refused no when no.why = Protocol.Fault -> "something in the engine is wrong. Its log says what"
+  | Refused no -> String.concat "; " no.say
+  | Not_yet limit -> "the engine did not answer in " ^ seconds limit
+  | Took_too_long limit -> "the engine was ended after " ^ seconds limit
+  | Broke_off why -> "the engine ended twice while it was at work, the last time because " ^ why
+  | Another_build (_ : string) -> "this masc was updated and needs a restart"
+
+let is_final = function
+  | Error (Refused no) -> no.why = Protocol.Too_heavy
+  | Error (Not_here _ | Not_yet _ | Took_too_long _ | Broke_off _ | Another_build _) | Ok _ -> false
+
 type maker = { engine : string; browser : string }
 
 (* What an open question hears: an answer or a refusal, or why the program has
@@ -53,6 +68,12 @@ let holding semaphore act =
   Fun.protect ~finally:(fun () -> Semaphore.release semaphore) act
 
 let complain why = prerr_endline ("Design Studio's engine: " ^ why)
+
+(* What {!words_of} keeps to itself. *)
+let note_down = function
+  | Refused no when no.why = Protocol.Fault -> complain (String.concat "\n" no.say)
+  | Another_build why -> complain ("it answers in a way that this worker does not know: " ^ why)
+  | Not_here _ | Refused _ | Not_yet _ | Took_too_long _ | Broke_off _ -> ()
 
 (* -- One run of the program. -- *)
 
@@ -214,6 +235,7 @@ let asked engine question =
         let found = match Protocol.kind question with
           | Protocol.Drawing -> holding engine.browser put
           | Greeting | Reading | Fetching -> put () in
+        Result.iter_error note_down found;
         Hashtbl.remove engine.open_ text;
         Promise.resolve tell found;
         `Stop_daemon);
@@ -237,8 +259,9 @@ let answered engine question =
   let* { by; json } = match patience (Protocol.kind question) with
     | Some seconds -> within engine seconds answer
     | None -> Promise.await answer in
-  let+ value = read question json in
-  value, by
+  let read = read question json in
+  Result.iter_error note_down read;
+  Result.map (fun value -> value, by) read
 
 let ask engine question = Result.map fst (answered engine question)
 

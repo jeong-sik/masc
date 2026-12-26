@@ -1,0 +1,142 @@
+module Bytes = Design_studio_bytes
+module Drafts = Design_studio_drafts
+module Engine = Design_studio_engine
+module Foundation = Design_studio_foundation
+module Jobs = Design_studio_jobs
+module Protocol = Design_studio_protocol
+module Store = Design_studio_store
+module Words = Design_studio_words
+
+open Result.Syntax
+
+type made = { drawn : Protocol.drawn; maker : Engine.maker }
+
+type t = {
+  store : Store.t;
+  kept : Bytes.t;
+  drawn : Bytes.t;
+  engine : Engine.t;
+  now : unit -> float;
+  jobs : (made, Engine.trouble) result Jobs.t;
+}
+
+let create ~sw store ~kept ~drawn engine ~now =
+  { store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final }
+
+type trouble =
+  | Records of string
+  | Flawed of Foundation.flaw
+  | Unanswered of Engine.trouble
+  | Goes_on
+
+type asked = { draft : Drafts.t; brief : string }
+
+let file studio name = Bytes.get studio.drawn name
+
+(* -- What is asked. -- *)
+
+let to_draw studio (draft : Drafts.t) =
+  let* words = Result.map_error (fun why -> Records why) (Words.get studio.kept draft.words) in
+  let+ order = Result.map_error (fun flaw -> Flawed flaw) (Foundation.order words.foundation) in
+  { Protocol.words; order }
+
+(* A drawing is found again by all that was said to the engine. *)
+type subject = { what : string; to_ask : Protocol.draft; question : (Protocol.drawn * Yojson.Safe.t) Protocol.question }
+
+let subject studio { draft; brief } =
+  let+ to_ask = to_draw studio draft in
+  let question = Protocol.draw to_ask ~frames:draft.frames ~brief in
+  { what = Bytes.name (Protocol.text question); to_ask; question }
+
+(* -- The ones that are kept. -- *)
+
+let maker_shape = Argument_shape.(checked (function
+    | [ engine; browser ] -> Ok { Engine.engine; browser }
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be an engine and a browser") (many text))
+
+let maker_text ({ engine; browser } : Engine.maker) = Store.texts [ engine; browser ]
+
+let of_row row =
+  let* maker = Store.json_at maker_shape row 0 in
+  let+ drawn = Store.json_at Protocol.drawn row 1 in
+  { drawn; maker }
+
+let is_there studio ({ drawn = { page; shown; _ }; _ } : made) =
+  let names = page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
+      [ picture; glance; outline; facts ]) shown in
+  List.for_all (fun name -> Result.is_ok (file studio name)) names
+
+let find studio what ~by =
+  let asked, values = match by with
+    | None -> "", []
+    | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
+  Store.read studio.store (fun db ->
+      Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
+        (Store.text what :: values) of_row)
+
+let keep studio what maker sent =
+  Store.write studio.store (fun db ->
+      Store.add db "INSERT INTO drawings(what, made_by, drawn, at) VALUES (?, ?, ?, ?) \
+                    ON CONFLICT (what, made_by) DO UPDATE SET drawn = excluded.drawn, at = excluded.at"
+        [ Store.text what; maker_text maker; Store.json sent; Store.real (studio.now ()) ])
+
+(* -- Drawing. -- *)
+
+let draw studio { what; to_ask; question } ~fetch () =
+  (* The page is drawn all the same, and says which fonts it lacks. *)
+  if fetch then Result.iter_error (fun trouble ->
+      prerr_endline ("Design Studio could not ask for fonts: " ^ Engine.words_of trouble))
+      (Engine.ask studio.engine (Protocol.fonts to_ask));
+  let+ (drawn, sent), maker = Engine.drawn_by studio.engine question in
+  (* A page that lacks a font is drawn again when somebody asks for it. *)
+  if drawn.whole then
+    (match keep studio what maker sent with
+     | Ok () -> Jobs.forget studio.jobs what
+     (* The store tells its own trouble. Whoever asked gets the drawing. *)
+     | Error (_ : string) -> ());
+  { drawn; maker }
+
+let made studio asked ~by ~fetch ~until =
+  let* subject = subject studio asked in
+  let* kept = Result.map_error (fun why -> Records why) (find studio subject.what ~by) in
+  match kept with
+  | Some made when is_there studio made -> Ok made
+  | Some _ | None ->
+    (match Jobs.ask studio.jobs subject.what ~until (draw studio subject ~fetch) with
+     | Some ending -> Result.map_error (fun trouble -> Unanswered trouble) ending
+     | None -> Error Goes_on)
+
+let make studio asked ~fetch ~until = made studio asked ~by:None ~fetch ~until
+
+let same_maker (one : made) (other : made) = one.maker = other.maker
+
+(* The second drawing can be one of an engine that is no longer here. Then the
+   first one is by the engine of now, and the second is made again. *)
+let pair studio ~before ~after there ~until =
+  let made asked (other : made) = made studio asked ~by:(Some other.maker) ~fetch:false ~until in
+  let* first = made before there in
+  if same_maker first there then Ok (first, there)
+  else
+    let* second = made after first in
+    if same_maker first second then Ok (first, second)
+    else Error (Unanswered (Engine.Broke_off "another browser took the place of the first one"))
+
+(* -- What is known without drawing. -- *)
+
+type state =
+  | Drawn of Protocol.drawn
+  | Being_drawn
+  | Not_drawn of trouble
+  | Never_drawn
+
+let state studio asked =
+  match subject studio asked with
+  | Error trouble -> Not_drawn trouble
+  | Ok { what; _ } ->
+    (match find studio what ~by:None, Jobs.state studio.jobs what with
+     | Error why, _ -> Not_drawn (Records why)
+     | Ok (Some made), _ -> Drawn made.drawn
+     | Ok None, Some Jobs.Goes_on -> Being_drawn
+     | Ok None, Some (Ended (Ok made)) -> Drawn made.drawn
+     | Ok None, Some (Ended (Error trouble)) -> Not_drawn (Unanswered trouble)
+     | Ok None, None -> Never_drawn)

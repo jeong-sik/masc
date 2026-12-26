@@ -8,7 +8,7 @@ import { studioCommand } from '../studio-command.mjs'
 import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
 import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
 import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
-import { checkedDraft, fingering, scoreBody, sourceEditsFor } from '../studio-web/score-draft.mjs'
+import { checkedDraft, fingering, scoreBody, sourceEditsFor, transformed } from '../studio-web/score-draft.mjs'
 import { phraseOf, placed } from '../studio-web/note-edits.mjs'
 import { stepTo, stepsAfterSave, takenIn } from '../studio-web/song-merge.mjs'
 
@@ -27,6 +27,21 @@ const pattern = bytes => midiSourcePattern(importMidiSource(bytes))
 const read = async (run, id) => pattern(Buffer.from((await run({ op: 'export', id, format: 'midi' })).data, 'base64'))
 const played = music => music.notes.map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[1] - b[1] || a[0] - b[0])
 const save = async (run, song, draft) => run({ op: 'save', ...scoreBody(song, checkedDraft(song, draft)) })
+
+test('a crescendo uses the time of each chord and keeps the exact velocities in the saved MIDI', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', instrument: 'guitar', title: 'Dynamics' })
+  const original = [note('last', 960, 64, 120), note('low', 240, 60, 120), note('first', 0, 64, 120), note('high', 240, 64, 120)]
+  const shape = (from, to) => transformed(original, 'dynamics', { from, to }).map(([, edited]) => edited)
+  const lead = { ...song.parts[0], notes: shape('ppp', 'fff') }
+  const saved = await save(run, song, { tracks: [], parts: [lead] })
+  const performance = await read(run, saved.id)
+  assert.deepEqual(performance.notes.map(n => [n.start, n.velocity]), [[0, 15], [240, 43], [240, 43], [960, 127]])
+  assert.deepEqual(shape('fff', 'ppp').map(n => n.velocity), [15, 99, 127, 99])
+  assert.throws(() => transformed([original[1], original[3]], 'dynamics', { from: 'p', to: 'f' }))
+  assert.throws(() => shape('unknown', 'mf'))
+  assert.deepEqual(original.map(n => n.velocity), [80, 80, 80, 80])
+})
 
 test('a copied chord keeps each string at a different destination resolution and after reopening', async t => {
   const run = await workspace(t)

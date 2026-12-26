@@ -3,10 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { model } from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { playScore } from '../score-midi.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
+import { transformed } from '../studio-web/score-draft.mjs'
 import { emptySheet, stringsFor, tunings } from '../studio-sheet.mjs'
 
 async function workspace(t) {
@@ -79,6 +81,18 @@ test('Studio GP carries chord fingering, a capo, triplets, held strings, meter c
   assert.equal((await run({ op: 'export', id: gpSource.id, format: 'original' })).data, file.data)
   const reread = await gp(run, edited)
   assert.ok(heard(reread.midi).some(n => n[1] === 0 && n[2] === 67))
+})
+
+test('a tied forte does not mask a softer new attack in the next GP beat', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', instrument: 'guitar', title: 'Dynamics' })
+  const at = (note, from) => transformed([note], 'dynamics', { from })[0][1]
+  const track = { ...song.parts[0], notes: [
+    at(strike('held', 0, 64, 1920), 'f'), at(strike('soft', 960, 60, 960), 'p'),
+  ] }
+  const { score } = await gp(run, song, { parts: [track] })
+  const beats = score.tracks[0].staves[0].bars[0].voices[0].beats
+  assert.deepEqual(beats.filter(b => b.notes.length).map(b => b.dynamics), [model.DynamicValue.F, model.DynamicValue.P])
 })
 
 test('export uses the unsaved MIDI track at its source PPQ and does not alter the project', async t => {

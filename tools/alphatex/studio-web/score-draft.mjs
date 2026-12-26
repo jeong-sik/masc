@@ -1,5 +1,6 @@
 import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { scoredPerformance } from '../studio-clock.mjs'
+import { dynamicChanges } from '../studio-dynamics.mjs'
 import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
@@ -83,6 +84,7 @@ export const notesIn = (track, range) =>
 
 export function transformed(notes, kind, amount) {
   if (!notes.length) throw new Error('이 구간에 시작하는 음표가 없습니다.')
+  if (kind === 'dynamics') return dynamicChanges(notes, amount)
   const first = notes.reduce((a, b) => a.tick <= b.tick ? a : b)
   const end = notes.reduce((value, n) => Math.max(value, n.tick + n.duration), 0)
   const transpose = (n, pitch) => {

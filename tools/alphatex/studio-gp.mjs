@@ -3,6 +3,7 @@
 import { Settings, exporter, model } from '@coderline/alphatab'
 import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
 import { playScore } from './score-midi.mjs'
+import { attackDynamic } from './studio-dynamics.mjs'
 import { beatStream, gpDurations, gpTimeline, voicesFor } from './studio-gp-rhythm.mjs'
 import { instrumentFor, staffFor, stringsFor } from './studio-sheet.mjs'
 import { drumChannel } from './studio-web/harmony.mjs'
@@ -16,14 +17,6 @@ const clefs = {
 const microseconds = bpm => Math.round(60_000_000 / bpm)
 const byTime = (a, b) => a.tick - b.tick || a.pitch - b.pitch || a.duration - b.duration
 const fail = where => { throw new Error('다시 읽은 GP에서 ' + where + ' 정보가 달라졌습니다. MIDI로 내보내세요.') }
-
-// GP has one dynamic marking for a chord. Choose the loudest attack,
-// rounded to the nearest alphaTab PPP–FFF marking (15, 31, …, 127).
-function dynamics(notes) {
-  const quietest = 15, step = 16
-  const velocity = notes.reduce((loudest, n) => Math.max(loudest, n.velocity), quietest)
-  return Math.min(model.DynamicValue.FFF, Math.round((velocity - quietest) / step))
-}
 
 function masterOf({ numerator, denominator, pickup, tempos, tick, end, section }) {
   const master = new model.MasterBar()
@@ -110,7 +103,7 @@ function playableStaff(score, sheet, source) {
 function writeTrack(score, sheet, source, bars, durations) {
   const part = playableStaff(score, sheet, source)
   const { staff, clef, noteOf } = part
-  const streams = voicesFor(source, staff.isPercussion).map(notes => beatStream(notes, durations))
+  const streams = voicesFor(source, staff.isPercussion).map(notes => ({ beats: beatStream(notes, durations), dynamic: null }))
   for (const [index, timing] of bars.entries()) {
     const bar = new model.Bar()
     bar.clef = clef
@@ -118,10 +111,11 @@ function writeTrack(score, sheet, source, bars, durations) {
     for (const stream of streams) {
       const voice = new model.Voice()
       bar.addVoice(voice)
-      for (const { tick, value, notes } of stream(timing, source.name + ' 트랙 ' + (index + 1) + '마디')) {
+      for (const { tick, value, notes } of stream.beats(timing, source.name + ' 트랙 ' + (index + 1) + '마디')) {
         const beat = Object.assign(new model.Beat(), value)
         voice.addBeat(beat)
-        if (notes.length) beat.dynamics = dynamics(notes)
+        stream.dynamic = attackDynamic(notes, tick) ?? stream.dynamic
+        if (stream.dynamic) beat.dynamics = stream.dynamic.index
         for (const note of notes) {
           const head = Object.assign(new model.Note(), noteOf(note))
           // Score.finish joins adjacent beats using string or pitch.

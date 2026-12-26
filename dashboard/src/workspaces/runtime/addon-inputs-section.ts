@@ -399,6 +399,7 @@ function readsRecord(row: RecordRow): string {
       return `게시된 Artifact · ${spec.visibilities.join(', ')}`
     case 'tasks':
     case 'goals':
+    case 'world_memory':
     case 'wiki':
       return spec.kind
     case 'github_pulls':
@@ -416,6 +417,7 @@ function buildRecordSpec(
       return { spec: { kind, visibilities: draft.artifactVisibilities } }
     case 'tasks':
     case 'goals':
+    case 'world_memory':
     case 'wiki':
       return { spec: { kind } }
     case 'board':
@@ -495,6 +497,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
         break
       case 'tasks':
       case 'goals':
+      case 'world_memory':
       case 'wiki':
         setDraft(EMPTY_RECORD_DRAFT)
         break
@@ -577,6 +580,10 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
               `)}
               <small>선택한 본문은 이 Add-on에 설정한 모델로 전송될 수 있습니다.</small>
             </fieldset>
+          `}
+          ${recordKind === 'world_memory' && html`
+            <span className="rack-inputs-note">World Memory의 변경 기록에서 현재 공유 중인 항목만 읽습니다.
+              Keeper 개인 메모는 읽지 않습니다.</span>
           `}
           ${(recordKind === 'tasks' || recordKind === 'goals') && html`
             <span className="rack-inputs-note">이 World의 ${recordKind === 'tasks' ? 'Task' : 'Goal'} 상태와 설명을 읽습니다.</span>

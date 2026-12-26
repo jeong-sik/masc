@@ -307,27 +307,6 @@ describe('AddonInputsSection (non-lane_output editing & removal)', () => {
     return { container, calls }
   }
 
-  it('requires explicit artifact scopes, preserves a private grant on edit and keeps world rows fieldless', async () => {
-    const artifacts = { source_id: 'notes', kind: 'artifacts', visibilities: ['private'] }
-    const { container, calls } = mountRecords([artifacts])
-    const submit = container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!
-    const kinds = container.querySelector<HTMLSelectElement>('[aria-label="기록 권한 종류"]')!
-    fireEvent.change(kinds, { target: { value: 'artifacts' } })
-    expect(submit.disabled).toBe(true)
-    fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="notes 편집"]')!)
-    await act(async () => submit.click())
-    expect(changeBody(calls[0]!)).toEqual({ kind: 'replace_record', source_id: 'notes',
-      fields: { kind: 'artifacts', visibilities: ['private'] } })
-    expect(submit.disabled).toBe(true)
-    for (const kind of ['tasks', 'goals']) {
-      fireEvent.change(kinds, { target: { value: kind } })
-      await act(async () => submit.click())
-      expect(changeBody(calls.at(-1)!)).toEqual({ kind: 'add_record', source_id: kind, fields: { kind } })
-      expect(recordSpecFromEntry(JSON.stringify({ kind, visibilities: ['private'] }))).toBeNull()
-    }
-    expect(recordSpecFromEntry(JSON.stringify({ kind: 'artifacts', visibilities: ['internal'] }))).toBeNull()
-  })
-
   it('offers remove with shown CAS on every file-backed row and never on worker_only rows', async () => {
     const snap = { source_id: 'snap', kind: 'snapshot_file', path: '/w/snap.json' }
     const gone = { source_id: 'old', kind: 'dos_capture' }
@@ -492,7 +471,13 @@ describe('binding.records helpers', () => {
     expect(specOf({ source_id: 'b', kind: 'board', visibilities: ['public', 'internal'] })).toEqual({ kind: 'board', visibilities: ['public', 'internal'] })
     expect(specOf({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['lib/', 'README.md'] }))
       .toEqual({ kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'README.md'] })
-    expect(specOf({ source_id: 'w', kind: 'wiki' })).toEqual({ kind: 'wiki' })
+    for (const kind of ['wiki', 'tasks', 'goals', 'world_memory']) {
+      expect(specOf({ source_id: kind, kind })).toEqual({ kind })
+      expect(specOf({ source_id: kind, kind, visibilities: ['private'] })).toBeNull()
+    }
+    expect(specOf({ source_id: 'notes', kind: 'artifacts', visibilities: ['shared', 'private'] }))
+      .toEqual({ kind: 'artifacts', visibilities: ['shared', 'private'] })
+    expect(specOf({ source_id: 'notes', kind: 'artifacts', visibilities: ['internal'] })).toBeNull()
     expect(specOf({ source_id: 'p', kind: 'github_pulls', repository_id: 'masc' })).toEqual({ kind: 'github_pulls', repositoryId: 'masc' })
 
     expect(specOf({ source_id: 'b', kind: 'board', visibilities: [] })).toBeNull()
@@ -556,13 +541,11 @@ describe('AddonRecordsSection (DOM)', () => {
     expect(changeBody(calls[0]!)).toEqual({ kind: 'replace_record', source_id: 'notes',
       fields: { kind: 'artifacts', visibilities: ['private'] } })
     expect(submit.disabled).toBe(true)
-    for (const kind of ['tasks', 'goals']) {
+    for (const kind of ['tasks', 'goals', 'world_memory']) {
       fireEvent.change(kinds, { target: { value: kind } })
       await act(async () => submit.click())
       expect(changeBody(calls.at(-1)!)).toEqual({ kind: 'add_record', source_id: kind, fields: { kind } })
-      expect(recordSpecFromEntry(JSON.stringify({ kind, visibilities: ['private'] }))).toBeNull()
     }
-    expect(recordSpecFromEntry(JSON.stringify({ kind: 'artifacts', visibilities: ['internal'] }))).toBeNull()
   })
 
   it('offers remove with shown CAS on file-backed grants and omits controls on worker_only rows', async () => {

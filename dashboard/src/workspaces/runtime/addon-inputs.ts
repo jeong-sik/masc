@@ -326,6 +326,7 @@ const RECORD_KIND_DEFAULT_BASE: Readonly<Record<RackRecordKind, string>> = {
   artifacts: 'artifacts',
   tasks: 'tasks',
   goals: 'goals',
+  world_memory: 'world_memory',
 }
 
 /** A source id for a new `[[binding.records]]` grant that no grant of the file has. */
@@ -357,7 +358,7 @@ export type RecordSpec =
   | { readonly kind: 'board'; readonly visibilities: readonly BoardVisibility[] }
   | { readonly kind: 'repository'; readonly repositoryId: string; readonly paths: readonly string[] }
   | { readonly kind: 'artifacts'; readonly visibilities: readonly ArtifactVisibility[] }
-  | { readonly kind: 'wiki' | 'tasks' | 'goals' }
+  | { readonly kind: 'wiki' | 'tasks' | 'goals' | 'world_memory' }
   | { readonly kind: 'github_pulls'; readonly repositoryId: string }
 
 function hasOnlyKeys(record: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
@@ -400,8 +401,9 @@ function recordSpecOf(kind: RackRecordKind, raw: BindingEntry): RecordSpec | nul
     }
     case 'tasks':
     case 'goals':
+    case 'world_memory':
     case 'wiki':
-      return hasOnlyKeys(raw, ['source_id', 'kind']) ? { kind: raw.kind } : null
+      return hasOnlyKeys(raw, ['source_id', 'kind']) ? { kind } : null
     case 'github_pulls':
       if (!hasOnlyKeys(raw, ['source_id', 'kind', 'repository_id'])) return null
       return isTrimmedNonBlank(raw.repository_id) ? { kind: 'github_pulls', repositoryId: raw.repository_id } : null
@@ -484,6 +486,7 @@ export function recordFields(spec: RecordSpec): Record<string, string | string[]
       return { kind: 'repository', repository_id: spec.repositoryId, paths: [...spec.paths] }
     case 'tasks':
     case 'goals':
+    case 'world_memory':
     case 'wiki':
       return { kind: spec.kind }
     case 'github_pulls':

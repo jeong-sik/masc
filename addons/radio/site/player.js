@@ -7,23 +7,21 @@
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const SPOTIFY_ID_RE = /^[A-Za-z0-9]{22}$/;
-  const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
   const INTERVAL_PATH_RE = /^\/interval\/[0-9a-f]{64}\.mp3$/;
   const listening = window.RadioListening;
   const providers = window.RadioProviders;
+  const voice = window.RadioVoice;
   let activeRoute = null;
   let intervalTimer = null;
   let refreshInterval = null;
-  let signalTones = [];
+  // The tones play on the station fader.
+  const stationSignal = window.RadioStationAudio.ident(() => inputFor("station"));
   let joinClock = null;
   let pausedInterval = null;
   let directStartup = null;
   let gestureSeq = null;
-  const LED_COUNT = 24;
-  const VOICE_FETCH_TIMEOUT_MS = 12000;
-  const VOICE_CACHE_MAX = 4;
   const UNSTARTED_VIDEO_MS = 3000;
   // The most of a song's opening that a late start may push past the station's
   // cut. It covers the protected end of a spoken line and one slow poll.
@@ -80,14 +78,13 @@
   let onHandoffCb = null;
   let voiceData = null;
   let voiceAbort = null;
-  let nextVoice = null;
+  const nextLine = voice.nextLine(() => outputSilent());
+  const decodedLines = voice.decodedLines();
   let voiceSpeechEndsAt = null;
   let voiceChannelId = null;
   let pendingAfterVoice = null;
   let voiceTailTimer = null;
   let voiceTailDue = 0;
-  const voiceBufferCache = Object.create(null);
-  const voiceCacheOrder = [];
   // The standalone player has no RadioListening selector. Give it the
   // same per-segment lifetime for failed alternatives.
   const standaloneFailures = new Set();
@@ -165,14 +162,7 @@
     awaitingWidgetPause = false;
   }
 
-  let meterRaf = null;
-  let lastMeterFrame = -Infinity;
-  let peakLevel = 0;
-  let smoothedLevel = 0;
-
-  const canvas = document.getElementById("vu-meter");
-  const vuModeEl = document.getElementById("vu-mode");
-  const vuDbEl = document.getElementById("vu-db");
+  const meter = window.RadioLevelMeter({ reading: meterReading, onFrame: () => mixer?.showCue() });
   const booth = document.getElementById("video-booth");
   const boothSlot = document.getElementById("video-booth-slot") || booth?.parentElement || null;
   const template = booth?.querySelector?.("template");
@@ -185,7 +175,7 @@
   const mini = window.RadioMini({
     booth, slot: boothSlot, dockBar, stage: ytStage, stageDoc,
     now: () => ({
-      tuned, muted, silent: outputSilent(), level: smoothedLevel, source: activeSource,
+      tuned, muted, silent: outputSilent(), level: meter.level(), source: activeSource,
       segmentId: activeSegId, channelId: activeChannelId, onAir: lastSyncOnAir,
     }),
     position: part => playbackClock(part).position(),
@@ -230,24 +220,6 @@
       return SPOTIFY_ID_RE.test(id) ? id : null;
     }
     return null;
-  }
-
-  function getCachedVoiceBuffer(url) {
-    return Object.prototype.hasOwnProperty.call(voiceBufferCache, url)
-      ? voiceBufferCache[url]
-      : null;
-  }
-
-  function setCachedVoiceBuffer(url, decoded) {
-    if (!url || !decoded) return;
-    if (!Object.prototype.hasOwnProperty.call(voiceBufferCache, url)) {
-      voiceCacheOrder.push(url);
-      while (voiceCacheOrder.length > VOICE_CACHE_MAX) {
-        const oldest = voiceCacheOrder.shift();
-        if (oldest) delete voiceBufferCache[oldest];
-      }
-    }
-    voiceBufferCache[url] = decoded;
   }
 
   function clearPendingAfterVoice() {
@@ -446,7 +418,7 @@
     activeFallbackMeta = null;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     if (expiredTrack(seg, drift)) {
-      retireAudio(awaitingHandoff(lastSyncOnAir, true));
+      retireAudio(nextLine.isDue(lastSyncOnAir, true));
       return;
     }
     changeAfterFailure(seg, fallback, drift);
@@ -481,39 +453,6 @@
     return true;
   }
 
-  const SPEECH_SCAN_SECONDS = 4.5;
-  function speechBounds(decoded, preserveQuiet) {
-    const sr = decoded.sampleRate;
-    const duration = decoded.duration;
-    let first = Infinity;
-    let last = -1;
-    if (Number.isFinite(sr) && sr > 0 && typeof decoded.getChannelData === "function") {
-      for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
-        const samples = decoded.getChannelData(channel);
-        if (!samples) continue;
-        const limit = Math.min(samples.length, Math.floor(sr * SPEECH_SCAN_SECONDS), first);
-        for (let i = 0; i < limit; i++) {
-          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
-            first = i;
-            break;
-          }
-        }
-        for (let i = samples.length - 1; i > last; i--) {
-          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
-            last = i;
-            break;
-          }
-        }
-      }
-    }
-    return {
-      onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
-      end: last < 0 ? duration : Math.min(duration, preserveQuiet ? (last + 1) / sr + 0.08 : last / sr + 0.15),
-      firstSample: first,
-      lastSample: last,
-    };
-  }
-
   // A listener who witnessed the handoff can finish a delayed introduction.
   // The server confirms natural completion, never infer it from the song title
   // or allow a skip, withdrawal, channel switch or stop to drain stale speech.
@@ -538,7 +477,7 @@
           pending.download.controller.abort();
           releaseTurn(turn);
           if (onTrackEndedCb) onTrackEndedCb();
-        }, VOICE_FETCH_TIMEOUT_MS);
+        }, voice.fetchTimeoutMs);
       }
       return true;
     }
@@ -569,7 +508,7 @@
   function armHandoff(turn) {
     if (turn.timer) window.clearTimeout(turn.timer);
     // Bound an outstanding decode. Once the source starts, use its actual end.
-    const remaining = turn.endsAt == null ? VOICE_FETCH_TIMEOUT_MS
+    const remaining = turn.endsAt == null ? voice.fetchTimeoutMs
       : Math.max(0, turn.endsAt - audioCtx.currentTime) * 1000;
     turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
   }
@@ -661,10 +600,10 @@
     if (previous?.download && !reuse) previous.download.controller.abort();
     // A voice is downloadable only while it is actually on air. Hold at most
     // one adjacent reply, never touch queued or withdrawn recordings.
-    if (seg && (seg.kind === "voice" || seg.kind === "spot") && VOICE_PATH_RE.test(seg.audio_url)) {
+    if (seg && (seg.kind === "voice" || seg.kind === "spot") && voice.isPath(seg.audio_url)) {
       snapshot.download = reuse ? previous.download
         : downloadVoice(seg.audio_url, playbackClock(seg, snapshot.received, snapshot.drift),
-            window.RadioWeather?.nationalFor(seg) ? null : updateVoiceBuffer(data, seg, snapshot.drift));
+            window.RadioWeather?.nationalFor(seg) ? null : nextLine.follow(data, seg, snapshot.drift));
     }
     turn.next = snapshot;
     if (previous?.held) return finishHandoff(turn);
@@ -681,7 +620,7 @@
         turn.confirm = null;
         resolve(ok);
       };
-      turn.timer = window.setTimeout(() => finishHandoff(turn), VOICE_FETCH_TIMEOUT_MS);
+      turn.timer = window.setTimeout(() => finishHandoff(turn), voice.fetchTimeoutMs);
       if (onTrackEndedCb) onTrackEndedCb();
     });
   }
@@ -808,19 +747,6 @@
     return at - media.currentTime <= 1 || seekLive(media, clock);
   }
 
-  function decodeAudioCompat(ctx, buf) {
-    return new Promise((resolve, reject) => {
-      try {
-        const res = ctx.decodeAudioData(buf, resolve, reject);
-        if (res && typeof res.then === "function") {
-          res.then(resolve, reject);
-        }
-      } catch (err) {
-        reject(err);
-      }
-    });
-  }
-
   function ensureAudioContext() {
     if (!audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -873,7 +799,7 @@
         voiceSource.disconnect();
       } catch (_) {}
       voiceSource = null;
-      refreshVisibleMeter();
+      meter.refresh();
     }
   }
 
@@ -893,11 +819,7 @@
 
   function stopSignal() {
     joinClock = null;
-    for (const { tone } of signalTones) {
-      tone.stop();
-      tone.disconnect();
-    }
-    signalTones = [];
+    stationSignal.stop();
   }
 
   function releaseDirectMedia() {
@@ -923,7 +845,7 @@
     if (directAnnounced?.once && directAudioPlaying && directAudio.ended) {
       listening?.completeFallback(directAnnounced.channel, directAnnounced.id, directAnnounced.promoKey);
     }
-    const wasActive = directAudioActive || signalTones.length > 0;
+    const wasActive = directAudioActive || stationSignal.isSounding();
     stopSignal();
     refreshInterval = null;
     directAudioActive = false;
@@ -934,7 +856,7 @@
     intervalTimer = null;
     directAudioPlaying = false;
     releaseDirectMedia();
-    if (wasActive) refreshVisibleMeter();
+    if (wasActive) meter.refresh();
   }
 
   function stopYouTube() {
@@ -1178,7 +1100,7 @@
       expiredSongCards.add(lastSyncOnAir);
     }
     lastSyncOnAir = null;
-    if (!keepBuffer) discardNextVoice();
+    if (!keepBuffer) nextLine.discard();
     songLag = null;
     ytRetry = pendingYouTubeRetry;
     stopVoice();
@@ -1190,7 +1112,7 @@
     // A user gesture can wake the tab before the interval's timer fires.
     const pendingCut = intervalTimer !== null;
     rememberIntervalCut();
-    retireAudio(awaitingHandoff(onAir, true));
+    retireAudio(nextLine.isDue(onAir, true));
     if (pendingCut) onTrackEndedCb?.();
   }
 
@@ -1203,7 +1125,7 @@
     retireAudio(keepBuffer);
     if (!tuned) appleTab.release();
     stopVaultVideo();
-    refreshVisibleMeter();
+    meter.refresh();
     mini.sync();
   }
 
@@ -1249,7 +1171,7 @@
 
   function finishYouTubeSlot() {
     if (flushPendingAfterVoice(seq)) return;
-    retireAudio(awaitingHandoff(lastSyncOnAir, true));
+    retireAudio(nextLine.isDue(lastSyncOnAir, true));
     onTrackEndedCb?.();
   }
 
@@ -2276,7 +2198,7 @@
         }
       } catch (_) {}
     }
-    if (outputSilent()) discardNextVoice();
+    if (outputSilent()) nextLine.discard();
     if (hearBtn && gestureSilent()) hearBtn.hidden = true;
     if (musicSilent()) {
       // Spotify desktop belongs to its app. A receiver fader must not
@@ -2353,111 +2275,8 @@
     }
   }
 
-  function discardNextVoice() {
-    if (!nextVoice) return;
-    nextVoice.controller.abort();
-    nextVoice = null;
-  }
-
-  async function preloadVoice(entry) {
-    const timer = window.setTimeout(() => entry.controller.abort(), VOICE_FETCH_TIMEOUT_MS);
-    try {
-      const resp = await fetch(`/voice-buffer/${entry.id}?ch=${encodeURIComponent(entry.channel)}`, {
-        credentials: "same-origin", cache: "no-store", signal: entry.controller.signal,
-      });
-      if (!resp.ok || nextVoice !== entry) return;
-      const data = await resp.arrayBuffer();
-      if (nextVoice === entry && !entry.controller.signal.aborted && data.byteLength > 28) {
-        entry.data = data;
-      }
-    } catch (_) {
-      // The live voice path remains available. A subsequent poll of the same
-      // candidate must not keep retrying this speculative download.
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }
-
-  // A poll from onended can reach the server between the last sample and
-  // the clock committing its successor. Retain only the sealed bytes of the
-  // same candidate, never the expired playing state or an old decryption key.
-  function awaitingHandoff(onAir, expired = false) {
-    if (!onAir || !nextVoice || !nextVoice.data || outputSilent() || !onAir.channel
-        || onAir.channel.id !== nextVoice.channel || performance.now() > nextVoice.until) return false;
-    if (onAir.state !== "waiting" && !(onAir.state === "live" && onAir.playing
-        && onAir.playing.id === nextVoice.after && (expired || onAir.playing.remaining === 0))) return false;
-    const first = onAir.up_next && onAir.up_next[0];
-    return first ? first.id === nextVoice.id : nextVoice.station;
-  }
-
-  function updateVoiceBuffer(onAir, seg, drift = lastSyncExtraDrift) {
-    const channel = onAir.channel && onAir.channel.id;
-    const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
-      && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData);
-    const active = eligible && nextVoice && nextVoice.data && nextVoice.channel === channel
-      && nextVoice.id === seg.id && VOICE_PATH_RE.test(seg.audio_url)
-      && typeof seg.buffer_key === "string" && /^[a-f0-9]{64}$/.test(seg.buffer_key)
-      ? { ...nextVoice, key: seg.buffer_key } : null;
-    const id = eligible && onAir.next_voice_id;
-    if (nextVoice && (id !== nextVoice.id || channel !== nextVoice.channel) && !awaitingHandoff(onAir)) {
-      discardNextVoice();
-    }
-    if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
-      const remaining = Math.max(0, (Number(seg.remaining) || 0) - drift);
-      nextVoice = {
-        id, channel, after: seg.id, station: Array.isArray(onAir.up_next) && !onAir.up_next.length,
-        until: performance.now() + (remaining + 2) * 1000,
-        controller: new AbortController(), data: null,
-      };
-      preloadVoice(nextVoice);
-    }
-    return active;
-  }
-
-  async function openVoice(entry) {
-    const keyBytes = Uint8Array.from(entry.key.match(/../g), hex => parseInt(hex, 16));
-    const key = await window.crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
-    const additionalData = new TextEncoder().encode(`${entry.channel}/${entry.id}`);
-    return window.crypto.subtle.decrypt({
-      name: "AES-GCM", iv: new Uint8Array(entry.data, 0, 12), additionalData,
-    }, key, new Uint8Array(entry.data, 12));
-  }
-
-  function downloadVoice(url, clock, buffered) {
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function read() {
-      const timer = window.setTimeout(() => controller.abort(), VOICE_FETCH_TIMEOUT_MS);
-      try {
-        const response = await fetch(url, { credentials: "same-origin", signal });
-        if (response.ok) return await response.arrayBuffer();
-        if (response.status >= 400 && response.status < 500) controller.abort(response.status);
-      } catch (_) {
-        // A short network interruption can recover before the next live event.
-      } finally {
-        window.clearTimeout(timer);
-      }
-      return null;
-    }
-    const active = () => !signal.aborted && tuned && clock.position() < clock.end;
-    const first = buffered
-      ? openVoice(buffered).catch(() => signal.aborted ? null : read())
-      : read();
-    const bytes = first.then(async result => {
-      if (result || !active()) return result;
-      // Include a prefetched reply in this one retry, using its own airtime.
-      await new Promise(resolve => {
-        const timer = window.setTimeout(done, 250);
-        function done() {
-          signal.removeEventListener("abort", done);
-          window.clearTimeout(timer);
-          resolve();
-        }
-        signal.addEventListener("abort", done, { once: true });
-      });
-      return active() ? read() : null;
-    });
-    return { controller, bytes };
+  function downloadVoice(url, clock, sealed) {
+    return voice.download(url, sealed, () => tuned && clock.position() < clock.end);
   }
 
   function syncCue(data) {
@@ -2485,14 +2304,14 @@
         const waitMs = Math.ceil((live.playing.started_at + part.at_ms / 1000 - live.now) * 1000);
         return waitMs > 0 ? { waitMs } : null;
       }
-      if (!VOICE_PATH_RE.test(part.audio_url)) return null;
+      if (!voice.isPath(part.audio_url)) return null;
       if (part.audio_base64) {
         const bytes = Uint8Array.from(atob(part.audio_base64), c => c.charCodeAt(0)).buffer;
         return { bytes, speaker: part.speaker, text: part.text };
       }
       const audio = await fetch(part.audio_url, options);
       return audio.ok ? { bytes: await audio.arrayBuffer(), speaker: part.speaker, text: part.text } : null;
-    }, bytes => decodeAudioCompat(audioCtx, bytes));
+    }, bytes => voice.decode(audioCtx, bytes));
   }
 
   // A theme is a live instrumental. Never scan it for words, stretch it
@@ -2554,7 +2373,7 @@
           voiceSource = null;
           programmeDeck = null;
           voiceClock = null;
-          refreshVisibleMeter();
+          meter.refresh();
           if (tuned && mySeq === seq) onTrackEndedCb?.();
         };
         voiceSource = src;
@@ -2575,14 +2394,14 @@
         };
         src.start(at, offset);
         schedule();
-        refreshVisibleMeter();
+        meter.refresh();
       },
     };
   }
 
   async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null,
     { panelHandoff = false, musicIntro = null, bus = "music", national = null, instrumental = false } = {}) {
-    if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
+    if (!voice.isPath(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
     const ctx = ensureAudioContext();
@@ -2595,7 +2414,7 @@
       && observation.channel === activeChannelId ? observation.joined : null;
     // Keep a confirmed successor while a possible silent lead is decoding.
     // A skip, withdrawal or change of channel still cancels this turn.
-    const checkLead = Number.isFinite(rejoin) && rejoin >= 0 && rejoin < SPEECH_SCAN_SECONDS;
+    const checkLead = Number.isFinite(rejoin) && rejoin >= 0 && rejoin < voice.scanSeconds;
     let turn = !instrumental && (fromStart || checkLead)
       ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
     continuousVoice = turn;
@@ -2605,7 +2424,7 @@
       && (!turn || (turn === continuousVoice && !turn.next?.held));
     async function decode(source, pending, sealed) {
       const cacheKey = `${activeSegId}:${source}`;
-      const cached = getCachedVoiceBuffer(cacheKey);
+      const cached = decodedLines.get(cacheKey);
       if (cached) return cached;
       const download = pending || downloadVoice(source, clock, sealed);
       voiceAbort = download.controller;
@@ -2617,10 +2436,10 @@
         err.status = download.controller.signal.reason;
         throw err;
       }
-      const voice = await decodeAudioCompat(ctx, buf);
+      const line = await voice.decode(ctx, buf);
       if (!currentTurn()) return null;
-      setCachedVoiceBuffer(cacheKey, voice);
-      return voice;
+      decodedLines.keep(cacheKey, line);
+      return line;
     }
     let decoded;
     try {
@@ -2675,7 +2494,7 @@
 
     // The relay can take over before the first download has decoded. Only
     // the returned recording can tell us whether the listener joined in silence.
-    const opening = checkLead ? speechBounds(decoded, true) : null;
+    const opening = checkLead ? voice.speechBounds(decoded, true) : null;
     if (checkLead && (restoring || !Number.isFinite(opening.firstSample)
         || rejoin * decoded.sampleRate > opening.firstSample)) {
       if (finishHandoff(turn)) return;
@@ -2690,7 +2509,7 @@
     let catchupRate = 1.0;
     let catchupSec = 0;
     const { onset, end: speechEnd, firstSample, lastSample } = musicIntro
-      ? { onset: null, end: decoded.duration } : turn && opening ? opening : speechBounds(decoded, Boolean(turn));
+      ? { onset: null, end: decoded.duration } : turn && opening ? opening : voice.speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
@@ -2700,7 +2519,7 @@
     } else if (!restoring && musicIntro && musicIntro.joined < musicIntro.after) {
       // A tap in the silent lead can precede the first poll naming the
       // original. Protect the spoken credit, never speed up the music.
-      const { onset: opening, firstSample } = speechBounds(decoded, true);
+      const { onset: opening, firstSample } = voice.speechBounds(decoded, true);
       if (opening !== null && musicIntro.joined * decoded.sampleRate <= firstSample && opening < liveOffset
           && musicIntro.after - opening <= clock.end - liveOffset) {
         startOffset = opening;
@@ -2765,7 +2584,7 @@
         mixer?.stopCue();
         completedVoiceSeq = mySeq;
         voiceSource = null;
-        refreshVisibleMeter();
+        meter.refresh();
         if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
         voiceChannelId = null;
@@ -2792,7 +2611,7 @@
     const first = Number.isFinite(firstSample) ? timeAt(firstSample / decoded.sampleRate) : at;
     voiceClock = hasCtxClock ? { at, first, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
     syncCue(lastSyncOnAir);
-    refreshVisibleMeter();
+    meter.refresh();
   }
 
   // A later poll may shorten or extend the cut while play() is pending.
@@ -2841,7 +2660,6 @@
     stopVoice();
     stopTrackDecks();
     const ctx = ensureAudioContext();
-    let until = 0;
     const current = () => tuned && mySeq === seq && refreshInterval !== null;
     function clearGesture() {
       if (gestureSeq !== mySeq) return;
@@ -2854,7 +2672,6 @@
       if (!ctx?.createOscillator || !(left > 0)) return;
       if (ctx.state !== "running") {
         stopSignal();
-        until = 0;
         if (gestureSeq !== mySeq) {
           requestGesture();
           ctx.resume().then(() => {
@@ -2864,35 +2681,8 @@
         return;
       }
       clearGesture();
-      const start = ctx.currentTime;
-      const end = start + left;
-      if (start >= until) stopSignal();
       if (once) joinClock = clock;
-      if (!signalTones.length) {
-        // A quiet G–C–E radio ident on the station fader.
-        const notes = [392, 523.25, 659.25];
-        for (const [index, frequency] of notes.entries()) {
-          const at = start + index * left / (notes.length * 2);
-          const tone = ctx.createOscillator();
-          const level = ctx.createGain();
-          tone.frequency.value = frequency;
-          level.gain.value = 0;
-          level.gain.setValueAtTime(0, at);
-          level.gain.linearRampToValueAtTime(0.045, at + Math.min(0.08, (end - at) / 2));
-          tone.connect(level);
-          level.connect(inputFor("station"));
-          tone.start(at);
-          signalTones.push({ tone, gain: level.gain });
-        }
-      } else if (until === end) return;
-      // The audio clock can reach an old cut before the JS timer fires.
-      // Only expired notes need a new start. Retarget live notes in place.
-      for (const { tone, gain } of signalTones) {
-        if (until > start) gain.cancelScheduledValues(Math.min(until, end));
-        gain.linearRampToValueAtTime(0, end);
-        tone.stop(end);
-      }
-      until = end;
+      stationSignal.play(ctx, left);
     }
     scheduleCut(clock, () => {
       if (!current()) return;
@@ -2902,87 +2692,6 @@
       activeDeckKey = null;
       onTrackEndedCb?.();
     }, sound);
-  }
-
-  // Chromium can defer the first media element load until the tab is
-  // visible again. The listener already started the station's Web Audio
-  // context. Use that context only for bounded, one-play station files.
-  class StationInterval {
-    constructor(ctx, bus) {
-      this.ctx = ctx;
-      this.bus = bus;
-      this.controller = new AbortController();
-      this.source = null;
-      this.offset = 0;
-      this.endNotified = false;
-      this.until = Infinity;
-      this.onState = () => {
-        if (directAudio === this && ctx.state === "running") syncIntervalCut();
-      };
-    }
-
-    async load(url) {
-      const { signal } = this.controller;
-      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
-      if (!response.ok) throw new Error("Station interval unavailable");
-      const size = Number(response.headers?.get("Content-Length"));
-      if (!(size > 0 && size <= 8 * 1024 * 1024)) {
-        this.controller.abort();
-        return false;
-      }
-      const bytes = await response.arrayBuffer();
-      if (signal.aborted) return false;
-      if (bytes.byteLength !== size) throw new Error("Incomplete station interval");
-      this.buffer = await decodeAudioCompat(this.ctx, bytes);
-      return !signal.aborted && this.buffer.duration <= 300;
-    }
-
-    get duration() { return this.buffer.duration; }
-    // The render clock and the ended callback can each arrive first.
-    // Compare absolute times so a cut exactly at EOF counts as completion.
-    get paused() {
-      return !this.source || this.endNotified || this.ctx.currentTime >= Math.min(this.until, this.started + this.duration);
-    }
-    get ended() { return Boolean(this.source && this.paused && this.until >= this.started + this.duration); }
-    get cutReached() { return this.source && this.paused && !this.ended; }
-    get currentTime() {
-      if (!this.source) return this.offset;
-      if (this.ended) return this.duration;
-      return (this.cutReached ? this.until : this.ctx.currentTime) - this.started;
-    }
-    set currentTime(offset) { this.offset = offset; }
-
-    play() {
-      const node = this.ctx.createBufferSource();
-      this.source = node;
-      node.buffer = this.buffer;
-      node.connect(inputFor(this.bus));
-      node.onended = () => {
-        if (node !== this.source) return;
-        this.endNotified = true;
-        this.onended?.();
-      };
-      this.started = this.ctx.currentTime - this.offset;
-      node.start(0, this.offset);
-      this.ctx.addEventListener?.("statechange", this.onState);
-    }
-
-    cutAfter(seconds) {
-      // The audio clock can retire the file even if tab timers are late.
-      if (this.paused) return;
-      this.until = this.ctx.currentTime + Math.max(0, seconds);
-      this.source.stop(this.until);
-    }
-
-    dispose() {
-      this.controller.abort();
-      if (!this.source) return;
-      this.ctx.removeEventListener?.("statechange", this.onState);
-      this.source.onended = null;
-      try { this.source.stop(); } catch (_) {}
-      this.source.disconnect();
-      this.source = null;
-    }
   }
 
   function playDirectAudio(url, clock, mySeq, route) {
@@ -3135,7 +2844,7 @@
         if (directAudioActive) failed(error);
         return;
       }
-      refreshVisibleMeter();
+      meter.refresh();
     };
     const onEnded = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
@@ -3168,7 +2877,12 @@
     const canBuffer = directAnnounced?.once && directInput
       && route.track.seconds > 0 && route.track.seconds <= 300;
     function bufferInterval() {
-      const interval = new StationInterval(ctx, bus);
+      const interval = new window.RadioStationAudio.Recording(ctx, {
+        output: () => inputFor(bus),
+        onRunning() {
+          if (directAudio === interval) syncIntervalCut();
+        },
+      });
       directAudio = interval;
       interval.onended = onEnded;
       interval.load(url).then(loaded => {
@@ -3402,7 +3116,7 @@
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return;
     if (!videoVisible()) return refreshVideoView();
     if (ytClock.position() >= ytClock.end) {
-      retireAudio(awaitingHandoff(lastSyncOnAir, true));
+      retireAudio(nextLine.isDue(lastSyncOnAir, true));
       return;
     }
     openSongAt(0);
@@ -3478,7 +3192,7 @@
         attempt.blocked = true;
         if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = musicSilent();
       }
-      refreshVisibleMeter();
+      meter.refresh();
     };
     if (vaultVideo.readyState >= 1) {
       startPlay();
@@ -3493,95 +3207,29 @@
     return playing && media && !media.paused && !media.ended && media.readyState >= media.HAVE_FUTURE_DATA;
   }
 
-  function drawMeter() {
-    if (!canvas) return;
-    const ctx2d = canvas.getContext("2d");
-    if (!ctx2d) return;
-
-    let rms = null;
+  // What the level meter shows. An embed owns its output, so the listener's
+  // volume slider says nothing about decoded audio, preview availability or
+  // provider playback.
+  function meterReading() {
     const direct = directAudio === directElement ? meterActive(directAudio, directAudioPlaying)
       : directAudioPlaying && !directAudio.paused;
     const measured = tuned && audioCtx && audioCtx.state === "running"
-      && (voiceSource || signalTones.length || (direct && directInput)) && analyser && voiceData;
-    if (measured) {
-      analyser.getFloatTimeDomainData(voiceData);
-      let sumSq = 0;
-      for (const sample of voiceData) sumSq += sample * sample;
-      rms = Math.sqrt(sumSq / voiceData.length);
-    }
-
-    // An embed owns its output. The listener's volume slider says nothing
-    // about decoded audio, preview availability or provider playback.
+      && (voiceSource || stationSignal.isSounding() || (direct && directInput)) && analyser && voiceData;
+    if (measured) analyser.getFloatTimeDomainData(voiceData);
     const source = ({
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directInput ? "Audio" : null)
       || (meterActive(vaultVideo, vaultPlaying) && !vaultVideo.muted && !outputSilent() ? "Video" : null);
-    const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
-      : source || (voiceSource || direct ? "Audio" : "VU IDLE");
-    const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
-    const dbText = rms === null ? (tuned && source ? "EXTERNAL" : "—")
-      : Number.isFinite(db) ? Math.round(db) + " dBFS" : "−∞ dBFS";
-    const level = Math.max(0, Math.min(1, (db + 48) / 48));
-    smoothedLevel = measured ? smoothedLevel * 0.65 + level * 0.35 : 0;
-    peakLevel = measured ? Math.max(smoothedLevel, peakLevel - 0.014) : 0;
-    if (peakLevel < 0.001) peakLevel = 0;
-    if (smoothedLevel < 0.001) smoothedLevel = 0;
-
-    if (vuModeEl && vuModeEl.textContent !== modeText) vuModeEl.textContent = modeText;
-    if (vuDbEl && vuDbEl.textContent !== dbText) vuDbEl.textContent = dbText;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx2d.clearRect(0, 0, w, h);
-    const gap = 2;
-    const ledW = (w - gap * (LED_COUNT + 1)) / LED_COUNT;
-    const lit = Math.round(smoothedLevel * LED_COUNT);
-    const peakIdx = Math.min(LED_COUNT - 1, Math.floor(peakLevel * LED_COUNT));
-
-    for (let i = 0; i < LED_COUNT; i += 1) {
-      const x = gap + i * (ledW + gap);
-      let onColor = "#4ec07a";
-      if (i >= 21) onColor = "#e04f4f";
-      else if (i >= 16) onColor = "#e2a84b";
-
-      const isLit = i < lit || (peakLevel > 0.02 && i === peakIdx);
-      ctx2d.fillStyle = isLit ? onColor : "#1c212c";
-      ctx2d.fillRect(x, 3, Math.max(2, ledW), h - 6);
-    }
-
-    return true;
-  }
-
-  // A restored window may get a single frame while the deck is still
-  // paused. Media events can repaint without starting another frame loop.
-  function refreshVisibleMeter() {
-    if (document.visibilityState === "visible") drawMeter();
+    return { on: tuned, samples: measured ? voiceData : null, source, playing: Boolean(voiceSource || direct) };
   }
 
   directAudio?.addEventListener?.("timeupdate", () => {
     expireOfflineInterval();
-    refreshVisibleMeter();
+    meter.refresh();
   });
 
-  function renderMeterFrame() {
-    mixer?.showCue();
-    if (!drawMeter()) return;
-    lastMeterFrame = performance.now();
-    if (tuned || peakLevel > 0.001 || smoothedLevel > 0.001) {
-      meterRaf = window.requestAnimationFrame(renderMeterFrame);
-    } else {
-      meterRaf = null;
-    }
-  }
-
-  function startMeterLoop() {
-    if (!meterRaf) {
-      meterRaf = window.requestAnimationFrame(renderMeterFrame);
-    }
-  }
-
-  renderMeterFrame();
+  meter.showOnce();
 
   // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
   if (!listening?.prefersStation && ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
@@ -3623,7 +3271,7 @@
     }
     tuned = listen;
     awaitingFirstSnapshot = tuned;
-    if (tuned) startMeterLoop();
+    if (tuned) meter.start();
     const tune = document.getElementById("tune");
     if (tune && tuned) {
       tune.textContent = listening?.tuneLabel(true) || "Stop";
@@ -3671,7 +3319,7 @@
     } else if (bus === directBus && directAudioActive && !directInput) {
       applyDirectVolume();
     }
-    refreshVisibleMeter();
+    meter.refresh();
   });
 
   window.RadioPlayer = {
@@ -3704,7 +3352,7 @@
     },
     refreshStalledMeter() {
       // Reuse the receiver's one-second progress tick for speech and embeds.
-      if (tuned && performance.now() - lastMeterFrame >= 1000) refreshVisibleMeter();
+      if (tuned) meter.refreshStalled();
     },
     isTuned() {
       return tuned;
@@ -3862,7 +3510,7 @@
       if ((voiceSource && (suspended || missedAudio)) || retrySignal || retryDirect || retryProvider) {
         if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
-        // key are rechecked by updateVoiceBuffer on the next poll.
+        // key are rechecked by nextLine on the next poll.
         // Cancel stale starts before onReady. The fresh poll may adopt
         // the pending player, but it still counts as this slot's retry.
         const channel = observation?.channel;
@@ -3891,7 +3539,7 @@
         awaitingTuneAt = performance.now();
         providers.retrySpotify();
         ensureAudioContext();
-        startMeterLoop();
+        meter.start();
         mini.prime();
       } else {
         flushPendingAfterVoice(seq);
@@ -3937,7 +3585,7 @@
       if (lastSyncOnAir) directAnnounced.appleTarget = listening?.appleRetryTarget(lastSyncOnAir);
       lastSyncOnAir = null;
       observation = null;
-      discardNextVoice();
+      nextLine.discard();
       stopVoice();
       stopVaultVideo();
       return playing;
@@ -3981,7 +3629,7 @@
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
-        if (signalTones.length && ctx?.state === "running") return;
+        if (stationSignal.isSounding() && ctx?.state === "running") return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
@@ -4124,7 +3772,7 @@
         stamp.beforeBreak = beforeBreak(prior, stamp.now);
       }
       if (!onAir || onAir.state !== "live") {
-        stopAll(awaitingHandoff(onAir));
+        stopAll(nextLine.isDue(onAir));
         if (stamp && !onAir.playing && ["waiting", "off_schedule"].includes(onAir.state)) {
           // stopAll clears the active deck. Keep the idle poll so a cached
           // card cannot stand in for the first fresh response on tab return.
@@ -4141,7 +3789,7 @@
       }
       const seg = listening?.slot(onAir) || onAir.playing || null;
       observeSoloistExit(onAir, seg);
-      const buffered = updateVoiceBuffer(onAir, seg);
+      const buffered = nextLine.follow(onAir, seg, lastSyncExtraDrift);
       const recovery = !onAir.continuity && seg?.kind === "voice" ? prior?.beforeBreak : null;
       const last = recovery && awaitingFirstSnapshot ? null : recovery || prior;
       const witnessed = Boolean(opts?.download || (last
@@ -4230,7 +3878,7 @@
       syncCue(onAir);
       const segHasVoice = Boolean(
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
-        && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
+        && (voice.isPath(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
       const position = pausedInterval || intervalPosition();
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
@@ -4243,12 +3891,12 @@
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       const relay = onAir.continuity === true && seg && !Object.hasOwn(seg, "station_fallback");
       const relayFallback = relay && announced?.once && announced.withinSlot();
-      const joining = sameSong && joinClock && signalTones.length
+      const joining = sameSong && joinClock && stationSignal.isSounding()
         ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, joinClock) : null;
       // A manual player change can reuse this snapshot after the cut has cleared the tones.
       if (joining) lastSyncExtraDrift = joining.drift;
       const keepStation = joining || ((seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
-        && (signalTones.length || continuing));
+        && (stationSignal.isSounding() || continuing));
       const effectiveSeg = appleSongs.withSong(seg);
       const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
@@ -4351,7 +3999,7 @@
           activeSegId = stKey;
           activeKind = "stage_audio";
           activeSource = "vault";
-          startMeterLoop();
+          meter.start();
           const isTransition = hadLiveSegment;
           hadLiveSegment = true;
           playVoice(stageAudioUrl, playbackClock(stage), mySeq, isTransition).catch(() => {
@@ -4374,7 +4022,7 @@
           activeSegId = spKey;
           activeKind = "track";
           activeSource = "spotify";
-          startMeterLoop();
+          meter.start();
           playSpotify(stageSpId, playbackClock(stage), seq, spKey);
           return;
         }
@@ -4385,7 +4033,7 @@
           activeSegId = apKey;
           activeKind = "track";
           activeSource = "apple_music";
-          startMeterLoop();
+          meter.start();
           playAppleMusic(stageApId, playbackClock(stage), seq);
           return;
         }
@@ -4400,7 +4048,7 @@
           activeSegId = ytKey;
           activeKind = "track";
           activeSource = "youtube";
-          startMeterLoop();
+          meter.start();
           playYouTube(stageStandaloneYt, playbackClock(stage), mySeq).catch(() => youtubeFailed(mySeq));
           return;
         }
@@ -4486,7 +4134,7 @@
       activeDeckKey = desiredDeckKey;
       activeFallbackMeta = null;
       const clock = onceClock || playbackClock(programmeSlot(seg));
-      startMeterLoop();
+      meter.start();
 
       const clearOnError = () => {
         if (mySeq === seq) {

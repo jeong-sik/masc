@@ -140,12 +140,12 @@ export function readWords(tools: Inside): Words {
     const single = range.getClientRects().length === 1
     if (single) {
       const q = range.getBoundingClientRect()
-      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: 0, low: 0 })
+      if (q.width > 0 && q.height > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: 0, low: 0 })
     } else for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text[i]!)) continue
       range.setStart(node, i); range.setEnd(node, i + 1)
       const q = range.getClientRects()[0]
-      if (!q || q.width === 0) continue
+      if (!q || q.width === 0 || q.height === 0) continue
       const last = runs.at(-1), at = down ? q.top : q.left, low = q.bottom
       if (last && goesOn(last, q, down, s.direction === 'rtl')) {
         last.left = Math.min(last.left, q.left); last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = at; last.low = low

@@ -62,6 +62,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a page whose first lines stand under a bar', ['covered'], TEXT.repeat(14) + bar('top:0')],
   ['a page that cannot be scrolled and goes on below the screen', ['below'], `<style>html, body { height: 100%; overflow: hidden }</style>${TEXT.repeat(14)}`],
   ['a page behind a dark layer and a question', [], `${TEXT}<div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"></div>${bar('top:30px')}`],
+  ['a menu that is folded until somebody opens it', [], `<nav style="transform:scaleY(0)">Bread and coffee</nav><p>${TEXT}</p>`],
   ['a band of words that never stops, from one edge of the screen to the other', [], `<style>@keyframes run { to { transform: translateX(-50%) } }</style>
     <div style="overflow:hidden;margin:0 -20px"><p style="display:inline-block;margin:0;white-space:nowrap;animation:run 20s linear infinite">${TEXT}</p></div>`],
   ['a count on the last letter of a word', [], `<b style="position:relative;display:inline-block;margin-top:20px">Shopping cart

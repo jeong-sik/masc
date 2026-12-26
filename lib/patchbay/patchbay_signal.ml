@@ -135,6 +135,10 @@ let check_port : Keeper_check_ending.Event.t -> FC.out_port = function
       FC.Out_check_stopped
   | No_verdict | Timed_out { limit_sec = _ } -> FC.Out_check_invalid
 
+let accepts_schedule_tick ~keeper_name (input : FC.in_jack) =
+  FC.equal_in_port input.port FC.In_keeper_inbox
+  && FC.equal_module_addr input.target (FC.Mod_keeper keeper_name)
+
 let schedule_tick_of_fact = function
   | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
   | Tool_called _

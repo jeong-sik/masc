@@ -1193,10 +1193,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     match Patchbay_signal.schedule_tick_of_fact envelope.fact with
     | None -> true
     | Some (keeper_name, (_ : string)) ->
-        Patchbay_first_class.equal_in_port cable.to_jack.port
-          Patchbay_first_class.In_keeper_inbox
-        && Patchbay_first_class.equal_module_addr cable.to_jack.target
-             (Patchbay_first_class.Mod_keeper keeper_name)
+        Patchbay_signal.accepts_schedule_tick ~keeper_name cable.to_jack
   in
   let origin (cable : Patchbay_signal.cable) =
     let matches = Patchbay_first_class.equal_module_addr cable.from_jack.owner in

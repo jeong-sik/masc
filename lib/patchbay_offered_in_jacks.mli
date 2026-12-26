@@ -74,6 +74,10 @@ type jacks = {
       (** The quorum of a module that takes one, as a form. *)
 }
 
+(** Resolve the in ports from the grammar for a single declared module.
+    The supplied view determines its outputs, including silent ones. *)
+val jacks_of_module : Patchbay_offered_jacks.module_port_view -> jacks
+
 (** Modules with the same ports: a jack of one is a jack of each other, with
     the other module in its place. *)
 type module_group = {

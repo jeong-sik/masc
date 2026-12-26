@@ -267,16 +267,10 @@ let client_mgr clock =
   Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:Process_eio.child_exit_grace_seconds
 ;;
 
-(* macOS TMPDIR sits under the /var -> /private/var symlink, and the client
-   gets the real path as its directory, as a verification does. The
-   directory is removed after the turn. *)
 let in_private_dir ~env turn =
-  match Filename.temp_dir "masc-keeper-turn-" "" |> Unix.realpath with
-  | exception (Unix.Unix_error _ | Sys_error _) ->
-    Error (E.Server_unavailable "The private turn directory could not be made.")
-  | private_dir ->
-    Eio.Switch.run (fun sw ->
-      Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_dir);
+  Server_private_turn.with_directory
+    ~unavailable:(E.Server_unavailable "The private turn directory could not be made.")
+    (fun private_dir ->
       let clock = Eio.Stdenv.clock env in
       turn ~mgr:(client_mgr clock) ~clock ~cwd:Eio.Path.(Eio.Stdenv.fs env / private_dir))
 ;;

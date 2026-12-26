@@ -1,5 +1,8 @@
 (** Builds the change of patch and bays that a drop and its answers make. *)
 
+val alloc_cable_id : string list -> string -> string
+(** [alloc_cable_id taken base] keeps [base] if free, or gives it a free suffix. *)
+
 type commit_outcome =
   | Committed of Patchbay_drop_intake.dock_commit
   | Commit_failed of Patchbay_drop_intake.intake_error

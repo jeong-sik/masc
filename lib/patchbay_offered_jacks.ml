@@ -490,7 +490,7 @@ let sub_board_slugs ~base_path =
         (Board.list_sub_boards store))
     (Board.reload_sub_boards store)
 
-let patchbay_schedules config ~reader =
+let schedule_targets config ~reader =
   Result.map
     (fun (state : Schedule_store.state) ->
       List.filter_map
@@ -501,14 +501,17 @@ let patchbay_schedules config ~reader =
                     (Schedule_domain.payload_to_yojson row.payload) with
             | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
                 if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
-                  Some row.schedule_id
+                  Some (row.schedule_id, Schedule_payload_projection.wake_keeper_name row)
                 else None
             | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
                  | Schedule_supported_kinds.Keeper_wake_to_receipt)
             | Error _ -> None)
         state.schedules
-      |> List.sort String.compare)
+      |> List.sort (fun (left, _) (right, _) -> String.compare left right))
     (Schedule_store.read_state_result config)
+
+let patchbay_schedules config ~reader =
+  Result.map (List.map fst) (schedule_targets config ~reader)
 
 (* ------------------------------------------------------------------------- *)
 (* One reading                                                               *)
@@ -534,6 +537,7 @@ type t = {
   installed : Patchbay_jack_rings.installed_addon list;
   keeper_profiles : Keeper_types_profile.keeper_profile_snapshot;
   configured_keepers : string list;
+  schedules : (string * string option) list;
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
   goals : Goal_store.goal list;
@@ -565,7 +569,7 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
   let goals, unread_goals = read_or_name Goals (Goal_store.list_goals_result config ()) in
   let sub_boards, unread_sub_boards = read_or_name Sub_boards (sub_board_slugs ~base_path) in
   let schedules, unread_schedules =
-    read_or_name Schedules (patchbay_schedules config ~reader:reader.keeper_caller)
+    read_or_name Schedules (schedule_targets config ~reader:reader.keeper_caller)
   in
   let fusion_policy = operator_fusion_policy ~base_path reader.access in
   let port_view ~finished module_addr =
@@ -606,7 +610,7 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
              | Ok slug -> Some (Patchbay_first_class.Mod_board (Patchbay_first_class.Sub_board slug))
              | Error _ -> None)
            sub_boards
-        @ List.map (fun id -> Patchbay_first_class.Mod_schedule id) schedules)
+        @ List.map (fun (id, _) -> Patchbay_first_class.Mod_schedule id) schedules)
   in
   let tools = load_available_tools ~rings ~addon_names:(visible_addon_tools visible) in
   let addons = addon_port_views ~rings visible in
@@ -620,6 +624,7 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
     installed;
     keeper_profiles;
     configured_keepers;
+    schedules;
     group_scan;
     groups;
     goals;

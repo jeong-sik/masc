@@ -1,0 +1,436 @@
+open Test_server_login_http_fixture
+
+module Http_plan = Server_patch_plan_http
+module Runtime = Server_patch_plan_runtime
+module Tool = Runtime_official_client_tool
+module P = Patchbay_toml
+module M = Test_server_login_http_mcp
+module U = Yojson.Safe.Util
+
+let claude_id = String.make 64 'c'
+let runtime = claude_id ^ ".claude-sonnet-5"
+
+let with_person ?toml f =
+  with_installation (fun t ->
+    M.make_keepers_folder t;
+    declare_providers ?toml t;
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let me = fresh_browser () in
+    Alcotest.(check int) "join" 200
+      (sign_in t me ~fields:["invite", admin_token] ~user_id:583231).status;
+    let user_id = user_of t me in
+    connect t ~user_id ~login_id:claude_id ~integration:"claude_code" ["claude-sonnet-5"];
+    f t router me (csrf_of t me))
+
+let patch_id = "planned"
+let draft = "[patch]\nname = \"Work\"\ndescription = \"not model input\"\nenabled = true\n"
+let instruction = "제출된 작업은 담당자에게 알려줘."
+let bearer token = ["Authorization", "Bearer " ^ token]
+
+(* Use the same ordering and labels as an issued PAT. Creating the test
+   Keeper and saving a competing edit need a separate, wider authority. *)
+let effects values =
+  Authz_types.Effect.Set.of_list values
+  |> Authz_scope_body.effect_set_to_body |> get_ok |> Authz_body.to_string
+
+let planning = effects [Read_state; Invoke_model]
+let editing = effects [Read_state; Manage_own_keeper; Use_tool]
+
+let request ?(runtime=runtime) ?(draft=draft) revision =
+  Yojson.Safe.to_string (`Assoc ["plan", `String instruction; "runtime_id", `String runtime;
+    "draft_toml", `String draft; "patch_id", `String patch_id; "expected_revision", revision])
+
+let rows reply =
+  Alcotest.(check int) "the selector can be read" 200 reply.status;
+  U.to_list (U.member "runtimes" (Yojson.Safe.from_string reply.body))
+  |> List.map (fun item -> U.to_string (U.member "runtime_id" item), U.to_string (U.member "availability" item))
+
+let isolated_clients () =
+  let toml = declared_toml ^ {|
+[providers.codex]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "codex"
+[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 400000
+|} in
+  with_person ~toml (fun t router me _ ->
+    let user_id = user_of t me in
+    let codex = String.make 64 'd' and acp = String.make 64 'e' in
+    connect t ~user_id ~login_id:codex ~integration:"codex" ["gpt-6.2-sol"];
+    connect t ~user_id ~login_id:acp ~integration:"agy" ["agy-only"];
+    let listed = rows (send me router ~meth:"GET" ~path:Http_plan.choices_path ~headers:[]) in
+    let check id expected =
+      Alcotest.(check (option string)) "declared isolation support" (Some expected) (List.assoc_opt id listed)
+    in
+    check runtime "available";
+    check (codex ^ ".gpt-6.2-sol") "available";
+    check (acp ^ ".agy-only") "unsupported")
+
+let permissions () =
+  with_person (fun t router me csrf ->
+    let choices browser headers = send browser router ~meth:"GET" ~path:Http_plan.choices_path ~headers in
+    let ask browser headers body = send browser router ~meth:"POST" ~path:Http_plan.path ~headers ~body in
+    let guest = fresh_browser () in
+    let check = Alcotest.(check (list (pair string string))) in
+    Alcotest.(check int) "login before parsing a plan" 401 (ask guest [] "invalid").status;
+    Alcotest.(check int) "browser must send CSRF" 403 (ask me [] (request `Null)).status;
+    check "owner can choose their account" [runtime, "available"] (rows (choices me []));
+    let token = pat_with router me ~csrf planning in
+    let reader = pat_with router me ~csrf (effects [Read_state]) in
+    check "invocation and read suffice without save" [runtime, "available"]
+      (rows (choices guest (bearer token)));
+    check "read alone offers no account" [] (rows (choices guest (bearer reader)));
+    Alcotest.(check int) "cannot spend a read-only PAT's account" 403
+      (ask guest (bearer reader) (request `Null)).status;
+    List.iter (fun revision ->
+      let reply = ask guest (bearer token) (request revision) in
+      Alcotest.(check int) "a malformed revision is a request error" 400 reply.status;
+      Alcotest.(check bool) "no draft with an invalid revision" true
+        (U.member "toml" (Yojson.Safe.from_string reply.body) = `Null))
+      [`Bool false; `String ""; `String "absent"; `String (String.make 64 'A');
+       `String (" " ^ String.make 64 'a')];
+    Alcotest.(check int) "a valid revision for an absent file conflicts before any turn" 409
+      (ask guest (bearer token) (request (`String (String.make 64 '0')))).status;
+    let (_ : string) = registration_of (register t me ~csrf {|{"provider":"github","user_id":7}|}) in
+    let other = fresh_browser () in
+    Alcotest.(check int) "another joins" 200 (sign_in t other ~user_id:7).status;
+    check "another person's runtime stays out of the list" [] (rows (choices other []));
+    Alcotest.(check int) "knowing a Runtime id grants no call" 403
+      (ask other (changing ~csrf:(csrf_of t other) ()) (request `Null)).status)
+
+let call tools key input =
+  match List.find_opt (fun (t : Tool.dynamic_tool) -> String.equal t.name key) tools with
+  | None -> Alcotest.failf "missing tool %s" key
+  | Some tool -> tool.call ~call_id:"test" input
+
+let addition ?(source="domain:tasks.out.task_submitted") keeper =
+  `Assoc ["from", `String source;
+          "to", `String ("keeper:" ^ keeper ^ ".in.inbox");
+          "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "gate", `Null]
+
+let changes ?(remove=[]) ?(extra=[]) add =
+  `Assoc (["add", `List add; "remove", `List remove; "explanation", `String "제출 시 알림"] @ extra)
+
+let propose tools ?remove ?extra add =
+  call tools "patchbay_propose" (changes ?remove ?extra add)
+
+let save_patch router writer toml =
+  M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
+    ~arguments:(`Assoc ["patch_id", `String patch_id; "toml", `String toml]))
+
+(* The normal login route and account layout, with the app-server's wire
+   fixture replacing only the executable. A server that omits the isolation
+   acknowledgment must not even see the request's input. *)
+let codex_handoff ~isolated ~existing () =
+  let module Client = Test_runtime_codex_app_server_fixture in
+  with_person (fun t router me csrf ->
+    with_zone_published t @@ fun () ->
+    let writer = pat_with router me ~csrf editing in
+    let keeper = M.make_the_keeper router writer in
+    let token = pat_with router me ~csrf planning in
+    let revision, input =
+      if existing then
+        let saved = save_patch router writer "[patch]\nname = \"Stored\"\nenabled = false\n" in
+        `String (U.to_string (U.member "revision" saved)), U.to_string (U.member "toml" saved)
+      else `Null, draft
+    in
+    let user_id = user_of t me and account_id = String.make 64 'd' and model = "gpt-fixture" in
+    connect t ~user_id ~login_id:account_id ~integration:"codex" [model];
+    let zone = t.routes.R.zone in
+    let state = (Authz_zone.snapshot zone).Authz_zone.state in
+    let namespace =
+      match Authz_principal_state.find_membership state.Authz_state.principals user_id with
+      | Some m -> m.account_home_namespace
+      | None -> Alcotest.fail "no membership"
+    in
+    let runtime_root = get_ok (Server_setup_account_login.person_runtime_root
+        { zone; user_id; namespace } ~base_path:t.base) in
+    let (_ : string) = get_ok (Runtime_account_home_folder.make ~runtime_root ~account_id ~client:Codex_home) in
+    let invoke = Yojson.Safe.to_string (`Assoc [
+      "id", `String "request-1"; "method", `String "item/tool/call";
+      "params", `Assoc ["threadId", `String "thread-1"; "turnId", `String "turn-1";
+        "callId", `String "call-1"; "tool", `String "patchbay_propose";
+        "arguments", changes [addition keeper]]]) in
+    let handshake = if isolated then Client.isolated_thread_result else Client.thread_result in
+    let capture_path = Filename.concat t.base "requests.jsonl" in
+    Client.with_fixture ~capture_path
+      [Client.init_result; Client.account_chatgpt; handshake; Client.turn_result;
+       invoke; Client.item_completed; Client.turn_completed] (fun path ->
+      declare_providers ~toml:(Client.codex_runtime_toml ~model path) t;
+      let body = request ~runtime:(account_id ^ "." ^ model) ~draft:input revision in
+      let reply = send (fresh_browser ()) router ~meth:"POST" ~path:Http_plan.path ~headers:(bearer token) ~body in
+      let expected = if isolated then 200 else 502 in
+      if reply.status <> expected then Alcotest.failf "HTTP %d: %s" reply.status reply.body;
+      if existing then begin
+        let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+        let file = P.patch_file_path ~config_root ~id:patch_id in
+        let stored = get_ok (P.parse_stored ~id:patch_id (Fs_compat.load_file file)) in
+        Alcotest.(check bool) "the proposal left the saved patch untouched" true
+          (List.is_empty stored.cables && not stored.enabled && String.equal stored.name "Stored")
+      end;
+      let sent = Client.captured_requests capture_path in
+      let requests method_ =
+        List.filter_map (fun frame ->
+          if U.member "method" frame = `String method_ then Some (U.member "params" frame) else None) sent
+      in
+      let thread = match requests "thread/start" with
+        | [params] -> params
+        | _ -> Alcotest.fail "expected one isolated thread"
+      in
+      Alcotest.(check bool) "no saved conversation" true (U.member "ephemeral" thread = `Bool true);
+      Alcotest.(check bool) "own tools only" true (U.member "isolatedDynamicTools" thread = `Bool true);
+      Alcotest.(check (list string)) "two tools, no writer" ["patchbay_catalog"; "patchbay_propose"]
+        (U.member "dynamicTools" thread |> U.to_list |> List.map (fun tool -> U.member "name" tool |> U.to_string));
+      match isolated, requests "turn/start" with
+      | false, [] -> ()
+      | true, [params] ->
+          let text = U.member "input" params |> U.index 0 |> U.member "text" |> U.to_string in
+          Alcotest.(check string) "user plan reaches exactly this turn" instruction
+            (U.member "plan" (Yojson.Safe.from_string text) |> U.to_string);
+          let answer = Yojson.Safe.from_string reply.body in
+          Alcotest.(check string) "client's tool reached the checker" "proposed" (U.member "kind" answer |> U.to_string);
+          let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" answer |> U.to_string)) in
+          Alcotest.(check bool) "one unpowered draft" true (not doc.enabled && List.length doc.cables = 1);
+          Alcotest.(check string) "the selected base" (if existing then "Stored" else "Work") doc.name
+      | _ -> Alcotest.fail "unexpected delivery of the plan"))
+
+let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
+  with_person (fun t router me csrf ->
+    with_zone_published t @@ fun () ->
+    let writer = pat_with router me ~csrf editing in
+    let pat_id, token = issue_pat router me ~csrf planning in
+    let revoke () =
+      let reply = send me router ~meth:"DELETE" ~path:("/api/v1/auth/pats/" ^ pat_id) ~headers:(changing ~csrf ()) in
+      Alcotest.(check int) "revoke before the turn returns" 204 reply.status
+    in
+    let keeper = M.make_the_keeper router writer in
+    setup t router me csrf keeper;
+    let gate = {
+      Masc.Auth_gate.credentials = { Authz_credential_presentation.authorization = ["Bearer " ^ token];
+        internal_token = []; session_cookies = []; query_credential = false };
+      method_ = Q.Unsafe; origin = Q.No_origin; csrf = None }
+    in
+    let current () =
+      Runtime.caller t.routes ~expected:(R.expected_user_of_values []) gate |> Result.map_error (fun _ -> "denied")
+    in
+    let authorized = get_ok (Runtime.admit ~current
+      ~runtime_id:(get_ok (Authz_types.Runtime_id.of_string runtime))) in
+    let plan ?(current = fun () -> Runtime.refresh authorized) ?expected_revision ?(draft_toml=draft) turn =
+      Http_plan.plan ~base_path:t.base ~current ~turn ~patch_id ~expected_revision ~draft_toml ~plan:instruction
+    in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    let file = P.patch_file_path ~config_root ~id:patch_id in
+    f ~plan ~keeper ~file ~revoke ~save:(save_patch router writer))
+
+let expect label success (result : Tool.dynamic_tool_result) =
+  if result.success <> success then Alcotest.failf "%s: %s" label result.content
+
+let protected_route () =
+  let module Plan = Server_patch_plan in
+  let source = {|[patch]
+name = "Desk"
+operator_authority = true
+enabled = false
+[[cables]]
+id = "mention"
+from = "keeper:desk.out.owner_mention"
+to = "keeper:desk.in.inbox"
+wake = "now"
+when = "channel:C0123456789"
+[[cables]]
+id = "task"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:desk.in.inbox"
+|} in
+  let base = get_ok (P.parse_toml ~id:patch_id source) in
+  let read () = Ok {Plan.index = `Assoc []; at = Fun.const None; schedules = []; finished_goals = []} in
+  let turn ~prompt:_ ~tools =
+    expect "removing a managed path invalidates the whole edit" false
+      (propose tools ~remove:[`String "task"; `String "mention"] []);
+    expect "remove only the ordinary cable" true (propose tools ~remove:[`String "task"] []);
+    Ok "done"
+  in
+  match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction base) with
+  | Plan.Proposed {proposal; _} ->
+      let keep (c : Patchbay_signal.cable) = String.equal c.id "mention" in
+      Alcotest.(check bool) "keep the chosen channels, authority and all other fields" true
+        (proposal.draft = {base with cables = List.filter keep base.cables})
+  | Replied _ -> Alcotest.fail "the permitted removal was lost"
+
+let private_addons () =
+  let setup t router me csrf mine =
+    let (_ : string) = registration_of (register t me ~csrf {|{"provider":"github","user_id":7}|}) in
+    let other = fresh_browser () in
+    Alcotest.(check int) "another Keeper owner" 200 (sign_in t other ~user_id:7).status;
+    let theirs = M.make_the_keeper router
+        (pat_with router other ~csrf:(csrf_of t other) editing) in
+    let root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    let folder = Filename.concat root "lane-addons" in
+    Fs_compat.mkdir_p folder;
+    let manifest = Filename.concat t.base "package.toml" in
+    Fs_compat.save_file manifest
+      {|id = "plan-observer"
+revision = "1"
+title = "Report"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+[world.outputs.report]
+all_lanes = true
+|};
+    let install id keeper =
+      Fs_compat.save_file (Filename.concat folder (id ^ ".toml"))
+        (Printf.sprintf {|id = %S
+enabled = false
+run_id = "demo"
+manifest_path = %S
+[binding]
+sources = []
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = %S }
+output_id = "report"
+secret_name = "signing"
+|} id manifest keeper)
+    in
+    install "mine" mine;
+    install "theirs" theirs
+  in
+  with_editor ~setup (fun ~plan ~keeper:_ ~file:_ ~revoke:_ ~save:_ ->
+    let answer : R.answer = plan (fun ~prompt:_ ~tools ->
+      let index = call tools "patchbay_catalog" (`Assoc []) in
+      expect "read my catalog" true index;
+      let listed = U.member "addons" (Yojson.Safe.from_string index.content) |> U.to_list |> List.map U.to_string in
+      Alcotest.(check (list string)) "the person's Keeper is the visibility boundary" ["addon:demo/mine"] listed;
+      let query id = call tools "patchbay_catalog" (`Assoc ["module", `String ("addon:demo/" ^ id)]) in
+      expect "can inspect my Keeper's installation" true (query "mine");
+      expect "cannot inspect a known installation of another owner" false (query "theirs");
+      Ok "No changes") in
+    if answer.status <> R.Ok_200 then Alcotest.fail answer.body)
+
+let schedule_targets () =
+  let module F = Patchbay_first_class in
+  let module Jacks = Masc.Patchbay_offered_in_jacks in
+  let module Offered = Masc.Patchbay_offered_jacks in
+  let module Plan = Server_patch_plan in
+  let schedule = F.Mod_schedule "digest" in
+  let goal = F.Mod_goal (F.Specific_goal "launch") in
+  let at address =
+    let target = F.equal_module_addr address in
+    if target (F.Mod_keeper "alice") || target (F.Mod_keeper "bob") then
+      let inbox = {F.target = address; port = F.In_keeper_inbox} in
+      Some {Jacks.in_jacks = [{Jacks.in_jack = inbox; authority = F.port_authority inbox.port}];
+            out_jacks = []; in_jack_forms = []}
+    else if target schedule || target goal then
+      Some {Jacks.in_jacks = []; in_jack_forms = [];
+            out_jacks = Offered.offered_out_jacks_of_owner ~rings:(Fun.const true) address}
+    else None
+  in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = ["digest", Some "alice"]; finished_goals = [goal]} in
+  let turn ~prompt:_ ~tools =
+    let tick = addition ~source:"schedule:digest.out.tick" in
+    expect "a listed Keeper who cannot receive this schedule" false (propose tools [tick "bob"]);
+    expect "a completed goal is silent" false
+      (propose tools [addition ~source:"goal:launch.out.executing" "alice"]);
+    expect "the actual scheduled Keeper" true (propose tools [tick "alice"]);
+    Ok "done"
+  in
+  let initial = get_ok (P.parse_toml ~id:patch_id draft) in
+  match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction initial) with
+  | Plan.Proposed _ -> ()
+  | Replied _ -> Alcotest.fail "expected the repaired proposal"
+
+let proposal () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
+    let turn ~prompt ~tools =
+      let input = Yojson.Safe.from_string prompt in
+      Alcotest.(check string) "the exact user plan" instruction (U.to_string (U.member "plan" input));
+      Alcotest.(check bool) "no draft metadata" false (contains ~sub:"not model input" prompt);
+      Alcotest.(check (list string)) "only two tools"
+        ["patchbay_catalog"; "patchbay_propose"]
+        (List.map (fun (tool : Tool.dynamic_tool) -> tool.name) tools);
+      expect "catalog" true (call tools "patchbay_catalog" (`Assoc []));
+      expect "actual recipient" true (call tools "patchbay_catalog" (`Assoc ["module", `String ("keeper:" ^ keeper)]));
+      expect "no fictional recipient" false (propose tools [addition "missing"]);
+      expect "no activation operation" false (propose tools ~extra:["enabled", `Bool true] [addition keeper]);
+      expect "no duplicate" false (propose tools [addition keeper; addition keeper]);
+      expect "accepted after correction" true (propose tools [addition keeper]);
+      Ok "반려할 때는 누구에게 전할까요?"
+    in
+    let answer : R.answer = plan turn in
+    if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
+    let json = Yojson.Safe.from_string answer.body in
+    Alcotest.(check string) "question accompanying a partial solution"
+      "반려할 때는 누구에게 전할까요?" (U.to_string (U.member "note" json));
+    let patch = get_ok (P.parse_toml ~id:patch_id (U.to_string (U.member "toml" json))) in
+    Alcotest.(check bool) "a new patch stays off" false patch.enabled;
+    Alcotest.(check string) "preserve description" "not model input" patch.description;
+    (match patch.cables with
+     | [cable] ->
+       Alcotest.(check string) "recipient" ("keeper:" ^ keeper ^ ".in.inbox")
+         (Patchbay_first_class.in_jack_to_string cable.to_jack);
+       Alcotest.(check (list string)) "the shown change is the checked addition" [cable.id]
+         (List.map U.to_string (U.to_list (U.member "added" json)))
+     | _ -> Alcotest.fail "proposal changed other connections");
+    Alcotest.(check bool) "no save" false (Sys.file_exists file))
+
+let failure () =
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save ->
+    let accepted tools = expect "proposal" true (propose tools [addition keeper]) in
+    let answer : R.answer = plan (fun ~prompt:_ ~tools ->
+      accepted tools;
+      expect "later proposal refused" false (propose tools [addition "absent"]);
+      Ok "담당자를 알려주세요.") in
+    let reply = Yojson.Safe.from_string answer.body in
+    Alcotest.(check string) "rejection clears prior proposal" "reply" (U.to_string (U.member "kind" reply));
+    Alcotest.(check bool) "does not return the rejected draft" true (U.member "toml" reply = `Null);
+    let failed : R.answer = plan (fun ~prompt:_ ~tools -> accepted tools; Error "turn failed") in
+    Alcotest.(check bool) "unsettled turn cannot offer a change" true (failed.status = R.Bad_gateway_502);
+    Alcotest.(check bool) "still no save" false (Sys.file_exists file);
+    let concurrent : R.answer = plan (fun ~prompt:_ ~tools ->
+      accepted tools;
+      ignore (save "[patch]\nname = \"Another draft\"\nenabled = false\n");
+      Ok "done") in
+    Alcotest.(check bool) "another draft took this id" true (concurrent.status = R.Conflict_409);
+    Alcotest.(check bool) "do not return the superseded draft" true
+      (U.member "toml" (Yojson.Safe.from_string concurrent.body) = `Null);
+    let stored = get_ok (P.parse_stored ~id:patch_id (Fs_compat.load_file file)) in
+    Alcotest.(check string) "the concurrent save stands" "Another draft" stored.name)
+
+let revoked () =
+  with_editor (fun ~plan ~keeper ~file ~revoke ~save:_ ->
+    let answer : R.answer = plan (fun ~prompt:_ ~tools ->
+      expect "initial proposal" true (propose tools [addition keeper]);
+      revoke ();
+      expect "catalogue closed immediately" false (call tools "patchbay_catalog" (`Assoc []));
+      Ok "done") in
+    Alcotest.(check bool) "no handoff on revoked credentials" true
+      (answer.status = R.Forbidden_403 && U.member "toml" (Yojson.Safe.from_string answer.body) = `Null);
+    Alcotest.(check bool) "no hidden save" false (Sys.file_exists file))
+
+let suites =
+  [ "Patch plan", [
+      Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
+      Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
+      Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
+      Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;
+      Alcotest.test_case "a personal isolated client proposes through the HTTP route" `Quick
+        (codex_handoff ~isolated:true ~existing:false);
+      Alcotest.test_case "the HTTP planner accepts a saved revision and leaves its patch alone" `Quick
+        (codex_handoff ~isolated:true ~existing:true);
+      Alcotest.test_case "a client that fails isolation receives no plan" `Quick
+        (codex_handoff ~isolated:false ~existing:false);
+      Alcotest.test_case "revoked between proposal and return" `Quick revoked;
+      Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
+      Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;
+      Alcotest.test_case "no stale suggestion after refusal, failure or simultaneous save" `Quick failure
+    ] ]

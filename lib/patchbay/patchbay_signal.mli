@@ -163,6 +163,9 @@ type trigger_fact =
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
 
+val accepts_schedule_tick : keeper_name:string -> Patchbay_first_class.in_jack -> bool
+(** A tick goes only to the inbox of the Keeper the schedule wakes. *)
+
 val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output, action or
     check name follows a [':']. *)

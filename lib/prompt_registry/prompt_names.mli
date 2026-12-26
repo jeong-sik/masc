@@ -46,6 +46,7 @@ val goal_verification_lookup : string
 (** Describe the read-only lookup tools available to the Goal proof judge. *)
 
 val goal_criterion_review_system : string
+val patch_assistant_system : string
 val goal_criterion_review_criterion : string
 
 val verification_lookup_producer_evidence_only : string

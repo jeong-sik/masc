@@ -80,9 +80,9 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
   }
   each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
-  each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
-  each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, HUNDREDTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)
-  each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
+  each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.ceil(by * 100)}% of it`)
+  each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)
+  each('outside', seen, l => (l.out?.by ?? 0) / l.size, MILLIONTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.
   const on = new Map<string, { say: string; part: number; asked: Line; at: string }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
@@ -102,12 +102,12 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     const say = `"${a.text}" and "${b.text}"; ${lead === null ? 'they need' : `line height ${lead} is too small, they need`} ${needs}`
     tight.set(b.block, { ...(before && before.needs >= needs ? before : { say, needs }), places, part: Math.max(before?.part ?? 0, part) })
   }
-  for (const { say, part, asked, at } of on.values()) note('overlap', inParts(part, THOUSANDTHS), say, asked.by, at)
+  for (const { say, part, asked, at } of on.values()) note('overlap', inParts(part, MILLIONTHS), say, asked.by, at)
   const again = lines.filter(l => l.area > 0)
   if (again.length) note('overlap', [0, 1], '', undefined)
   for (const [block, { say, places, part }] of tight) {
     const place = blocks[block]!.at
-    note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place)
+    note('tight', inParts(part, MILLIONTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place)
   }
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 

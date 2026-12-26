@@ -103,7 +103,7 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
     if (!shared || deep <= small * TOUCH * scale) return
     const isThere = (i: number) => { const c = i % w, r = Math.floor(i / w); return c >= place.left - about && c <= place.right + about && r >= place.top - about && r <= place.bottom + about }
     meetings.push({
-      upper, lower, deep: Math.round((deep / scale + small * CLEAR) * 10) / 10, part: Math.min(1, Math.round((shared / Math.max(1, Math.min(ofFirst, ofSecond))) * 1000) / 1000),
+      upper, lower, deep: Math.round((deep / scale + small * CLEAR) * 10) / 10, part: Math.min(1, shared / Math.max(1, Math.min(ofFirst, ofSecond))),
       ofUpper: some(first, i => !!first[i] && !second[i] && isThere(i)).map(pointOf(area, scale)), ofLower: some(second, i => !!second[i] && !first[i] && isThere(i)).map(pointOf(area, scale)),
     })
   }

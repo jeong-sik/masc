@@ -13,4 +13,4 @@
 - `docs/constitution.xml` is a product and development contract, not a Keeper runtime system prompt.
 - The shared Keeper runtime prompt is `config/prompts/keeper.md`. Per-Keeper behavior also comes from `<base-path>/.masc/config/keepers/<name>.toml` `keeper.instructions`.
 - Edit the contract and runtime prompts independently; changing one does not implicitly change the other.
-- Ordinary PRs require current-head independent source review (the session that authored commits does not approve its own PR); Release/Tag verdicts additionally require completed full CI for that head. Local builds and tests are welcome for fast feedback, but do not substitute for either requirement.
+- Ordinary PRs require current-head independent source review (the session that authored commits does not approve its own PR); Release/Tag verdicts additionally require completed full CI for that head. Leave builds, type checks, and tests to CI; do not run them on the operator's machine, where the server and the Keepers wait for the same processors.

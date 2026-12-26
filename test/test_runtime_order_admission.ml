@@ -120,6 +120,12 @@ supports_image_input = true
 max_context_tokens = 131072
 
 [[models]]
+model_id = "drawing"
+provider_name = "cloud"
+image_output = "in_turn_openai_chat_modalities"
+max_context_tokens = 131072
+
+[[models]]
 model_id = "unthinking"
 provider_name = "cloud"
 supports_reasoning = false
@@ -1005,6 +1011,52 @@ let test_a_server_comes_up_past_an_account_nobody_can_call () =
         (String_util.contains_substring error (step_path 1 ": ")))
 ;;
 
+(* A job and a seat rest when nobody can call their one account. The order beside
+   them goes on. *)
+let test_a_job_and_a_seat_rest_with_an_account_nobody_can_call () =
+  let takes_jobs = "exact-body-timeout-s = 600.0\n" in
+  with_file (fun ~path ~write ->
+    write
+      (config [ short ]
+       ^ account
+           "cloud"
+           "openai-compatible-http"
+           "https://cloud.invalid/v1"
+           ~lines:("kind = \"openai_compat\"\n" ^ takes_jobs)
+       ^ Printf.sprintf
+           {|
+[runtime.exact_output_lanes.librarian_exact]
+steps = [{ %s }]
+
+[runtime.media]
+image_generator = { service = "cloud", model = "drawing" }
+|}
+           hosted);
+    match Runtime.init_default_degraded_report ~config_path:path with
+    | Error error -> failf "the server did not come up: %s" error
+    | Ok () ->
+      check
+        (list string)
+        "the job rests"
+        [ "librarian_exact" ]
+        (Runtime.exact_slot_degradation ()).emptied_lane_ids;
+      check
+        (list string)
+        "the server can say of both"
+        [ "runtime.exact_output_lanes.librarian_exact.steps.1"
+        ; "runtime.media.image_generator"
+        ]
+        (passed_over ());
+      (match Runtime.resolve_assignment "main" with
+       | `Lane lane ->
+         check
+           (list string)
+           "the order goes on"
+           [ "codex-one.short" ]
+           (Runtime_lane.ordered_candidates lane)
+       | `Missing -> fail "the order is gone"))
+;;
+
 let test_a_save_answers_for_the_accounts_it_calls () =
   with_file (fun ~path ~write ->
     let save ~from text =
@@ -1573,6 +1625,9 @@ let () =
         ; case
             "a server comes up past an account nobody can call"
             test_a_server_comes_up_past_an_account_nobody_can_call
+        ; case
+            "a job and a seat rest with an account nobody can call"
+            test_a_job_and_a_seat_rest_with_an_account_nobody_can_call
         ; case
             "a save answers for the accounts it calls"
             test_a_save_answers_for_the_accounts_it_calls

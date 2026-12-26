@@ -14,22 +14,6 @@ let configuration_label ~lang = function
   | Wire_candle.Configuration_disabled _ ->
       tr ~lang ~ko:"설정 오류" ~en:"config error"
 
-(* A candle.toml that does not read stops every payout and sale, so its reason
-   takes the card's bottom line. *)
-let footer_line ~lang ~otherwise ledger_opt =
-  match
-    Option.map
-      (fun (l : Wire_candle.candle_ledger) -> l.policy_configuration)
-      ledger_opt
-  with
-  | Some (Wire_candle.Configuration_disabled { reason }) ->
-      tr ~lang
-        ~ko:("Candle이 멈췄습니다 · " ^ reason)
-        ~en:("Candles are stopped · " ^ reason)
-  | Some (Wire_candle.Configuration_off | Wire_candle.Configuration_enabled)
-  | None ->
-      otherwise
-
 let half_life_label ~lang = function
   | Wire_candle.Half_life_off -> tr ~lang ~ko:"감쇠 없음" ~en:"no decay"
   | Wire_candle.Half_life_hours hours ->
@@ -174,7 +158,8 @@ let build_decay_curve_samples ~circulating_c ~half_life_sec =
       circulating_c *. Float.pow 0.5 (seconds /. half_life_sec))
 
 let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~cache ~ledger_opt ~unlinked_n ~unattrib_n ~fenced_n =
+    ~(model : Model.t) ~cache ~ledger_opt ~stop_lines ~unlinked_n ~unattrib_n
+    ~fenced_n =
   let circ_str, issued_str, burned_str, hl_label, active_s, configuration_s =
     match ledger_opt with
     | Some (l : Wire_candle.candle_ledger) ->
@@ -214,21 +199,27 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
           };
       footer_hint =
         Some
-          (footer_line ~lang:model.lang ledger_opt
-             ~otherwise:
-               (Ops_common.say model
-                  ~ko:"초상화 장신구 전용"
-                  ~en:"Portrait accessories only"));
+          (Ops_common.say model
+             ~ko:"초상화 장신구 전용"
+             ~en:"Portrait accessories only");
     }
   in
   let inner = Card.draw ~cache grid ~rect ~theme spec in
   if not (Rect.is_empty inner) then begin
     let bg = Color.of_rgb theme.surface_1 in
     let pad_x = Ops_common.pad_x_for ~model inner in
-    let content = Card.pad_inner ~pad_x inner in
-    let col_count = if content.w >= 88 then 4 else if content.w >= 48 then 2 else 1 in
+    let figures, stopped = Rect.split_v (Card.pad_inner ~pad_x inner) ~top_h:2 in
+    List.iteri
+      (fun i line ->
+        ignore
+          (Ops_common.put_line ~clip:stopped grid ~x:stopped.x ~y:(stopped.y + i)
+             ~max_w:stopped.w
+             ~style:(Typography.status ~bg theme Theme.Status_attention)
+             line))
+      stop_lines;
+    let col_count = if figures.w >= 88 then 4 else if figures.w >= 48 then 2 else 1 in
     let constraints = List.init col_count (fun _ -> Layout.Flex 1) in
-    let cols = Layout.split_h ~gap:3 content constraints in
+    let cols = Layout.split_h ~gap:3 figures constraints in
     let paint_kpi col_r ~label ~hero ~hero_style ~sub ~sub_style =
       if not (Rect.is_empty col_r) then begin
         let lbl_fit = label ^ "  " in
@@ -287,14 +278,27 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       ( Ops_common.say model ~ko:"진단" ~en:"Health"
       , diag_hero, diag_st, diag_sub, Typography.whisper ~bg theme )
     in
+    let half_life = Ops_common.say model ~ko:"반감기" ~en:"Half-Life" in
+    let setting =
+      Printf.sprintf "%s: %s"
+        (Ops_common.say model ~ko:"Candle" ~en:"Candles") configuration_s
+    in
+    (* The setting has the third column. A card with fewer says it under the
+       first, for no other card does. Who holds Candles is in the list below. *)
+    let under_circulation =
+      if col_count < 3 then
+        Printf.sprintf "%s · %s %s" setting half_life hl_label
+      else
+        Ops_common.say model
+          ~ko:(Printf.sprintf "보유 Keeper %s명" active_s)
+          ~en:(Printf.sprintf "%s active Keepers" active_s)
+    in
     let amounts =
       [
         ( Ops_common.say model ~ko:"유통량" ~en:"Circulating"
         , Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ circ_str
         , Typography.ai ~bg ~bold:true theme
-        , Ops_common.say model
-            ~ko:(Printf.sprintf "보유 Keeper %s명" active_s)
-            ~en:(Printf.sprintf "%s active Keepers" active_s)
+        , under_circulation
         , Typography.whisper ~bg theme );
         ( Ops_common.say model ~ko:"발행" ~en:"Issued"
         , issued_str
@@ -302,11 +306,10 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Printf.sprintf "%s %s"
             (Ops_common.say model ~ko:"소각" ~en:"Burned") burned_str
         , Typography.whisper ~bg theme );
-        ( Ops_common.say model ~ko:"반감기" ~en:"Half-Life"
+        ( half_life
         , hl_label
         , Typography.anchor ~bg theme
-        , Printf.sprintf "%s: %s"
-            (Ops_common.say model ~ko:"Candle" ~en:"Candles") configuration_s
+        , setting
         , Typography.whisper ~bg theme );
       ]
     in
@@ -315,8 +318,8 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     List.iteri
       (fun idx (col_r : Rect.t) ->
         if idx > 0 && col_r.x >= 2 then
-          Card.draw_v_hairline ~bg grid ~x:(col_r.x - 2) ~y:content.y
-            ~h:content.h ~theme;
+          Card.draw_v_hairline ~bg grid ~x:(col_r.x - 2) ~y:figures.y
+            ~h:figures.h ~theme;
         match List.nth_opt items idx with
         | Some (label, hero, hero_style, sub, sub_style) ->
             paint_kpi col_r ~label ~hero ~hero_style ~sub ~sub_style
@@ -337,9 +340,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       | None -> (0, 0)
     in
     let panes = Work_panes.candle ~bp rect model in
+    let stop_lines = Work_panes.candle_stop_lines ~bp rect model in
     if not (Rect.is_empty panes.summary) then
       draw_candle_kpi_strip grid ~rect:panes.summary ~theme ~model ~cache ~ledger_opt
-        ~unlinked_n ~unattrib_n ~fenced_n;
+        ~stop_lines ~unlinked_n ~unattrib_n ~fenced_n;
     let decay = Option.bind ledger_opt Candle_balances_layout.decay in
     let balance_title =
       match decay with
@@ -597,10 +601,11 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           footer_hint =
             (if Rect.is_empty panes.summary then
                Some
-                   (footer_line ~lang:model.lang ledger_opt
-                      ~otherwise:
-                        (Ops_common.say model ~ko:"초상화 전용 · 백로그 보류 진단"
-                           ~en:"Portrait only · backlog hold diagnostics"))
+                 (match stop_lines with
+                 | line :: _ -> line
+                 | [] ->
+                     Ops_common.say model ~ko:"초상화 전용 · 백로그 보류 진단"
+                       ~en:"Portrait only · backlog hold diagnostics")
              else None);
         }
       in

@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_protocol
 module Layout = Masc_tui_ui.Layout
 
 (* A line this wide holds two cards; a narrower screen puts one over the other. *)
@@ -94,11 +95,34 @@ type candle = {
   board : Rect.t;
 }
 
+let candle_stop_lines ~bp (rect : Rect.t) (m : Model.t) =
+  match
+    Option.map
+      (fun (l : Wire_candle.candle_ledger) -> l.policy_configuration)
+      (Observed.to_option m.work.candle_ledger)
+  with
+  | Some (Wire_candle.Configuration_disabled { reason }) ->
+      let content =
+        Detail_text.ops_pad_content ~bp (Masc_tui_ui.Card.inner_rect rect)
+      in
+      Detail_text.wrap_lines ~width:content.w
+        (Say.resolve m.lang
+           (Say.make
+              ~ko:("Candle이 멈췄습니다 · " ^ reason)
+              ~en:("Candles are stopped · " ^ reason)))
+  | Some (Wire_candle.Configuration_off | Wire_candle.Configuration_enabled)
+  | None ->
+      []
+
 let candle ~bp (rect : Rect.t) m =
   let summary, body =
     if rect.h >= 14 then
+      let stop_rows =
+        Int.min (rect.h - 10) (List.length (candle_stop_lines ~bp rect m))
+      in
       two rect
-        (Layout.split_v_bp bp rect [ Layout.Fixed 4; Layout.Flex 1 ])
+        (Layout.split_v_bp bp rect
+           [ Layout.Fixed (4 + stop_rows); Layout.Flex 1 ])
     else (Rect.empty, rect)
   in
   let left, board =

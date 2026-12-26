@@ -298,6 +298,10 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
+  | Post_keeper_group_create of {
+      modal_submission_id : int;
+      group : Wire_keeper_group.creation;
+    }
   | Post_auth_keeper_create of {
       modal_submission_id : int;
       keeper_id : string;
@@ -982,6 +986,7 @@ let post_request_path = function
       Wire_setup_login.setup_login_input_path ~login_id
   | Post_setup_login_cancel { login_id } ->
       Wire_setup_login.setup_login_cancel_path ~login_id
+  | Post_keeper_group_create _ -> Wire_keeper_group.path
   | Post_auth_keeper_create _ -> Wire_personal_keepers.keepers_path
   | Post_auth_keeper_assign _ -> Wire_personal_keepers.assign_path
   | Post_auth_keeper_conversation_start _ ->
@@ -1124,6 +1129,7 @@ let mcp_tool_name_of_post_request = function
   | Post_setup_login_start _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _
@@ -1216,6 +1222,7 @@ let post_request_body = function
   | Post_setup_login_input { login_id = _; input } ->
       Wire_setup_login.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
+  | Post_keeper_group_create { group; _ } -> Wire_keeper_group.encode group
   | Post_auth_keeper_create { keeper_id; instructions; _ } ->
       Wire_personal_keepers.encode_make_keeper ~keeper_id ~instructions
   | Post_auth_keeper_assign { keeper_id; runtime_id } ->
@@ -1665,6 +1672,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_ma_setup_account_key _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _
@@ -1776,6 +1784,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_setup_login_start _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
+  | Post_keeper_group_create _
   | Post_auth_keeper_create _
   | Post_auth_keeper_assign _
   | Post_auth_keeper_conversation_start _

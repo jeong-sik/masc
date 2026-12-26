@@ -133,6 +133,11 @@ type http_reply =
       login_id : string;
       result : (unit, http_error) result;
     }
+  | Reply_keeper_group_create of {
+      modal_submission_id : int;
+      group_id : string;
+      result : (Wire_keeper_group.outcome, http_error) result;
+    }
   | Reply_auth_keepers of
       (Wire_personal_keepers.personal_keeper list, http_error) result
   | Reply_auth_keeper_create of {

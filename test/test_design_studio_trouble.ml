@@ -31,6 +31,16 @@ let no_answer_names_a_folder ~sw folder =
   done;
   names_none "a browser that is slow to start" ~refused:false (Option.get (told ()))
 
+let the_guide_waits_for_nothing ~sw folder =
+  let begun = ref 0 and never () = Eio.Promise.await (fst (Eio.Promise.create ())) in
+  let run = start ~sw folder ~begins:(fun _ () -> incr begun; never ()) in
+  let told = later ~sw (fun () -> call run "design_read" []) in
+  has (Option.fold (told ()) ~none:"it waits for the engine" ~some:(fun { text; _ } -> text)) "how to write a page";
+  Alcotest.(check int) "the engine starts besides" 1 !begun
+
 let () =
+  let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_trouble" [
-    "an answer", [ Alcotest.test_case "names no folder" `Quick (with_folder no_answer_names_a_folder) ] ]
+    "an answer", [
+      test "names no folder" no_answer_names_a_folder;
+      test "that is the guide waits for nothing" the_guide_waits_for_nothing ] ]

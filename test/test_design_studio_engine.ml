@@ -174,6 +174,23 @@ let missing_at_first played =
     | 2 -> Ok { Line_program.send = (fun _ -> Ok ()); next_line = (fun () -> Error "it ended"); stop = Fun.id }
     | _ -> start played ()
 
+let it_ends_when_nobody_asks ~sw clock played engine =
+  let half_an_hour () = pass clock 900.; pass clock 900. in
+  Engine.wake engine; Engine.wake engine; settle ();
+  let fetches = later ~sw (fun () ->
+      Result.map (fun () -> "fetched")
+        (Engine.ask engine ~until:(Engine.after engine 7_200.) (Protocol.fonts { Protocol.words; order = [] }))) in
+  half_an_hour (); half_an_hour ();
+  Alcotest.(check (list int)) "never under an open question" [] played.stopped;
+  answers played (last played).id (`Assoc [ "missing", `List [] ]);
+  check "which has its answer" "fetched" (fetches ());
+  half_an_hour ();
+  Alcotest.(check (list int)) "but then" [ 1 ] played.stopped;
+  let next = ask ~sw engine "e1" in
+  answers played (last played).id (markup "빵");
+  check "the next question starts another one" "빵" (next ());
+  Alcotest.(check int) "the second" 2 played.runs
+
 let the_end_of_the_worker_ends_it ~sw _ played engine =
   let answer = ask ~sw engine "e1" in
   Engine.stop engine;
@@ -194,4 +211,5 @@ let () =
       test "a browser can come later" a_browser_can_come_later ];
     "the program", [
       test ~start:missing_at_first "one that does not start is tried again" one_that_does_not_start_is_tried_again;
+      test "it ends when nobody asks" it_ends_when_nobody_asks;
       test "it ends with the worker" the_end_of_the_worker_ends_it ] ]

@@ -1016,8 +1016,16 @@ let toggle_focus_mode t =
   in
   set_focus_mode next_mode t
 
+let file_revision (schema : Wire_config.config_schema) =
+  if schema.file_exists then Some schema.file_sha256 else None
+
 let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t =
   if equal_config_target schema.target t.target then
+    let previous = Option.bind (Observed.to_option t.schema) file_revision in
+    let t =
+      if Option.equal String.equal previous (file_revision schema) then t
+      else { t with dry_run_preview = Dry_run_idle; dry_run_scroll_offset = 0 }
+    in
     let prev_sec_id =
       Option.map (fun s -> s.section_id) (selected_section t)
     in
@@ -1802,7 +1810,7 @@ let build_patch_request ~dry_run t =
             | Some s ->
                 if not (equal_config_target s.target t.target) then
                   Error "Loaded configuration schema does not match active target"
-                else Ok (if s.file_exists then Some s.file_sha256 else None)
+                else Ok (file_revision s)
             | None -> (
                 match t.target with
                 | Wire_config.Target_keeper_create -> Ok None

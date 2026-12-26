@@ -787,8 +787,34 @@ let test_renamed_keeper_reply ~dry_run () =
     let _, save = send_config ~dry_run:false { renamed with config = restored } in
     Alcotest.(check bool) "switching targets keeps the renamed draft" true (save = beta))
 
-let test_keeper_preview_after_role_change () =
-  let waiting, old = send_config ~dry_run:true (keeper_draft ()) in
+let settings_file (m : Model.t) (target : Wire_config.config_target) file_sha256 =
+  let keeper =
+    match target with
+    | Target_keeper name -> Some name
+    | Target_runtime | Target_keeper_create -> None
+  in
+  let schema : Wire_config.config_schema =
+    { target; keeper; file_exists = true; file_sha256; sections = [] }
+  in
+  let config =
+    m.config |> Config_store.set_target target |> Config_store.apply_schema ~observed_at:t0 schema
+  in
+  { m with config }
+
+let test_keeper_preview_after_role_change ~creating () =
+  let draft = keeper_draft () in
+  let draft =
+    if creating then draft
+    else
+      let stored = settings_file draft (Wire_config.Target_keeper "alpha") "before" in
+      let config =
+        Config_store.stage_patch ~full_key:"keeper.instructions"
+          (Wire_config.Set_scalar { table = "keeper"; key = "instructions"; value = "첫 역할" })
+          stored.config
+      in
+      { stored with config }
+  in
+  let waiting, old = send_config ~dry_run:true draft in
   let role = Wire_config.Set_scalar
     { table = "keeper"; key = "instructions"; value = "서로 다른 값을 표시합니다." } in
   let config = Config_store.stage_patch ~full_key:"keeper.instructions" role waiting.config in
@@ -802,6 +828,35 @@ let test_keeper_preview_after_role_change () =
     (ready.config.dry_run_preview = Config_store.Dry_run_ready response);
   let _, save = send_config ~dry_run:false ready in
   Alcotest.(check bool) "the save uses the revised role" true (List.mem role save.ops)
+
+let test_preview_file_revision () =
+  let check target table key file =
+    let loaded = settings_file (keeper_draft ()) target "before" in
+    let edit = Wire_config.Set_scalar { table; key; value = "one" } in
+    let config = Config_store.stage_patch ~full_key:(table ^ "." ^ key) edit loaded.config in
+    let waiting, sent = send_config ~dry_run:true { loaded with config } in
+    let response = { (config_result ~dry_run:true "alpha") with target = file } in
+    let shown, _ = config_reply waiting sent (Ok response) in
+    let same = settings_file shown target "before" in
+    Alcotest.(check bool) "reading the same file keeps its preview" true
+      (same.config.dry_run_preview = Config_store.Dry_run_ready response);
+    let changed = settings_file same target "new-version" in
+    Alcotest.(check bool) "a new file revision retires the old preview" true
+      (changed.config.dry_run_preview = Config_store.Dry_run_idle);
+    let pending, fresh = send_config ~dry_run:true changed in
+    let delayed, _ = config_reply pending sent (Ok response) in
+    Alcotest.(check bool) "the previous revision cannot answer for the new one" true
+      (delayed.config.dry_run_preview = Config_store.Dry_run_loading);
+    let current = { response with before_sha256 = "new-version" } in
+    let ready, _ = config_reply delayed fresh (Ok current) in
+    Alcotest.(check bool) "the matching preview settles" true
+      (ready.config.dry_run_preview = Config_store.Dry_run_ready current);
+    let _, save = send_config ~dry_run:false ready in
+    Alcotest.(check bool) "the edit stays staged for the displayed file" true
+      (save.expected_sha256 = Some "new-version" && save.ops = [edit])
+  in
+  check (Wire_config.Target_keeper "alpha") "keeper" "instructions" "keepers/alpha.toml";
+  check Wire_config.Target_runtime "runtime" "default_route" "runtime.toml"
 
 let suites =
   [ ( "domains"
@@ -819,8 +874,12 @@ let suites =
             (test_renamed_keeper_reply ~dry_run:false)
       ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
             (test_renamed_keeper_reply ~dry_run:true)
-      ; Alcotest.test_case "Keeper preview follows the edited role" `Quick
-            test_keeper_preview_after_role_change
+      ; Alcotest.test_case "new Keeper preview follows the edited role" `Quick
+            (test_keeper_preview_after_role_change ~creating:true)
+      ; Alcotest.test_case "existing Keeper preview follows the edited role" `Quick
+            (test_keeper_preview_after_role_change ~creating:false)
+      ; Alcotest.test_case "config preview follows its file revision" `Quick
+            test_preview_file_revision
       ; Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
             `Quick test_round1_settings_and_overlay_transitions
       ; Alcotest.test_case

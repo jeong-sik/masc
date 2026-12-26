@@ -28,7 +28,7 @@ function block(overrides: Partial<Block> = {}): Block {
 
 function factsOf(lines: readonly Line[], blocks: readonly Block[]): Facts {
   return {
-    width: 390, height: 844, spill: 0, page: '#ffffff', lines, meetings: [], meant: {}, blocks, families: [],
+    width: 390, height: 844, spill: 0, heldOpen: [], page: '#ffffff', lines, meetings: [], meant: {}, blocks, families: [],
     boxes: [], rows: [], runs: [], gaps: [], controls: [], figures: [], pictures: [], sideways: [], floating: [], moves: [], spilling: [],
   }
 }

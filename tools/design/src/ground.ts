@@ -13,11 +13,10 @@ const ON_THE_PAGE = {
 
 export function ground(values: Values): string {
   const page = Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : []))
-  // Keep whole words in min-content measurements. A flexible track must
-  // still be able to shrink its item before a long address wraps inside it.
+  // A word is cut where it would run out of its box, and not to make a box narrower:
+  // with `anywhere`, or with a `min-inline-size` of 0, a time or a price breaks beside a long text.
   return `@layer ground {
   *, ::before, ::after { box-sizing: border-box; margin: 0; font-synthesis: none; }
-  * { min-inline-size: 0; }
   html { -webkit-text-size-adjust: 100%; }
   body { ${[...page, 'overflow-wrap: break-word'].join('; ')}; }
   :lang(ko) { word-break: keep-all; }

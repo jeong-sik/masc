@@ -141,14 +141,17 @@ After a restack, the second run can reuse the first run's active or successful
 test job only for the same merge commit and comparison base. The `changes`
 summary links the first run. It uses `actions: read` to check the earlier
 job. If the job was skipped, used a different base or cannot be verified,
-the second run tests the selected suites. If the first run later fails or is
+the second run tests the selected suites. When both runs select suites
+before either test job exists, both run the tests. If the first run later fails or is
 cancelled, rerun all jobs of the second run to select suites again.
 
 Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
 starts no test job. If selection fails, the optional
 `targeted-ocaml` job fails before setup. Check the checkout and selection
 steps in `changes`, then rerun all jobs. A checkout failure also fails
-`changes` when the required radio tests need that checkout.
+`changes` when the required radio tests need that checkout. Checkout and
+selection each have a two-minute limit so a stalled step leaves the original
+five minutes for required checks.
 
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver

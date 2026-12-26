@@ -286,16 +286,33 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(plan["suite_since"], base)
         self.assertEqual(self.paths.read_bytes(), b"scripts/install-runtime-setup.py\0")
 
-    def test_a_script_edit_and_deletion_reach_selection_without_ocaml(self) -> None:
+    def test_editing_or_removing_only_a_script_selects_its_dune_suite(self) -> None:
+        self.commit("test/dune", """
+(rule (alias runtest-page_client)
+ (deps client.cjs) (action (run node client.cjs)))
+(alias (name runtest) (deps (alias runtest-page_client)))
+""")
         base = self.commit("test/client.cjs", "original\n")
         edited = self.commit("test/client.cjs", "edited\n")
         self.assertEqual(self.decision(edited)["suite_since"], base)
-        self.assertEqual(self.paths.read_bytes(), b"test/client.cjs\0")
+        self.assertEqual(self.selected_suites(), ["page_client"])
         self.run_git("rm", "-q", "test/client.cjs")
         self.run_git("commit", "-q", "-m", "remove client")
         deleted = self.run_git("rev-parse", "HEAD")
         self.assertEqual(self.decision(deleted)["suite_since"], edited)
-        self.assertEqual(self.paths.read_bytes(), b"test/client.cjs\0")
+        self.assertEqual(self.selected_suites(), ["page_client"])
+
+    def test_a_doc_at_the_stack_top_selects_a_script_from_the_lower_layer(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.commit("test/dune", "(test (name page) (deps (glob_files *.mjs)))\n")
+        lower = self.commit("test/render.mjs", "export const title = 'home'\n")
+        top = self.commit("docs/guide.md", "example\n")
+        stack = {"number": 1, "size": 2, "base": {"sha": base}}
+        self.assertIsNone(self.decision(lower, json.dumps({**stack, "position": 1}))["suite_since"])
+        self.assertEqual(self.decision(top, json.dumps({**stack, "position": 2}))["suite_since"], base)
+        self.assertEqual(self.selected_suites(), ["page"])
+        self.assertEqual(self.decision(top)["suite_since"], lower)
+        self.assertEqual(self.selected_suites(), [])
 
     def test_a_rename_preserves_both_names_and_embedded_line_breaks(self) -> None:
         base = self.commit("before\r\n.cjs", "original\n")

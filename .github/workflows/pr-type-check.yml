@@ -147,7 +147,9 @@ jobs:
 
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Leave the original five minutes for required checks, plus time for
+    # checkout and selection. A stalled optional step ends on its own.
+    timeout-minutes: 9
     permissions:
       contents: read
       # Look up an earlier test job only when this diff selects suites.
@@ -361,6 +363,7 @@ jobs:
         id: source
         if: steps.filter.outputs.suite_since != '' || steps.filter.outputs.radio_web == 'true'
         continue-on-error: ${{ steps.filter.outputs.radio_web != 'true' }}
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -392,6 +395,7 @@ jobs:
         id: select
         if: steps.filter.outputs.suite_since != '' && steps.source.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

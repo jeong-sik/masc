@@ -13,10 +13,15 @@ type refusal =
   | Not_recorded of string
 
 let check_creation_snapshot config name =
-  match Keeper_meta_store.read_meta_presence config name with
-  | Ok Meta_absent -> Ok ()
-  | Ok (Meta_present _ | Meta_not_current _) -> Error Already_exists
-  | Error detail -> Error (Not_recorded detail)
+  match Keeper_access.operator_edits_definition ~keeper:name with
+  | Error Persons_keeper -> Error Person_keeper
+  | Error Authorization_unread ->
+    Error (Not_recorded "Could not verify the Keeper's owner.")
+  | Ok () ->
+    (match Keeper_turn_up.snapshot_occupies_name config name with
+     | Ok false -> Ok ()
+     | Ok true -> Error Already_exists
+     | Error detail -> Error (Not_recorded detail))
 ;;
 
 (* An operator record alone makes a dormant declaration eligible for boot.
@@ -34,7 +39,9 @@ let with_name ~registration name register =
        | Sha256 _ -> Error Already_exists
        | Missing -> without_snapshot config)
      with
-     | Error detail -> Error (Not_recorded detail)
+     | Error detail ->
+       Log.Dashboard.warn "cannot check Keeper %s configuration: %s" name detail;
+       Error (Not_recorded "Could not check for an existing Keeper configuration.")
      | Ok { value; warnings } ->
        List.iter
          (fun warning ->

@@ -530,7 +530,11 @@ let test_create_only_preserves_orphan_snapshots () =
     refuse name status
   in
   invalid "wrong-schema" "{}" 409;
-  invalid "broken-json" "{" 503
+  invalid "broken-json" "{" 409;
+  let blocked = "not-a-file" in
+  Fs_compat.mkdir_p (Keeper_types_profile.keeper_meta_path config blocked);
+  check int "an unverifiable path is not free" 503 (up blocked create_only);
+  check_unregistered config blocked
 ;;
 
 let test_first_chat_after_create () =

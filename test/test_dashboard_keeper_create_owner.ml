@@ -121,7 +121,11 @@ let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-made" in
     let caller = Some (admin_caller fx) in
+    let snapshot_directory = Workspace.keepers_runtime_dir config in
+    let existed = Sys.file_exists snapshot_directory in
     Alcotest.(check int) "the preview answers" 200 (status_of (create ~config ~caller ~dry_run:true name));
+    Alcotest.(check bool) "preview creates no snapshot directory" existed
+      (Sys.file_exists snapshot_directory);
     Alcotest.(check string) "a preview registers nobody" "none" (owner_label fx name);
     Alcotest.(check bool) "a preview writes no file" false (definition_exists ~config name);
     Alcotest.(check int) "the create answers" 200 (status_of (create ~config ~caller ~dry_run:false name));
@@ -251,10 +255,17 @@ let test_a_person_keepers_name_is_refused () =
       ~keeper_id:"dashboard-person"
       ~engine_name:name;
     let caller = Some (admin_caller fx) in
-    Alcotest.(check int)
-      "a person's Keeper name is refused as a conflict"
-      409
-      (status_of (create ~config ~caller ~dry_run:false name));
+    let refused () =
+      List.iter (fun dry_run ->
+        Alcotest.(check int) "a person's Keeper name is refused as a conflict" 409
+          (status_of (create ~config ~caller ~dry_run name)))
+        [ true; false ]
+    in
+    refused ();
+    (* If the preview inspects this path before checking the owner it
+       answers with a storage error and discloses a difference. *)
+    Fs_compat.mkdir_p (Keeper_types_profile.keeper_meta_path config name);
+    refused ();
     Alcotest.(check string) "the person still owns it" "person" (owner_label fx name);
     Alcotest.(check bool) "no operator definition is written" false (definition_exists ~config name))
 ;;

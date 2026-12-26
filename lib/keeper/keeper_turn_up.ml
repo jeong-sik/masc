@@ -39,17 +39,31 @@ let create_only_requested = function
      | _ :: _ :: _ -> Error "create_only must occur only once")
   | _ -> Error "keeper_up arguments must be a JSON object"
 
-(* A normal boot can rebuild an old snapshot from the declaration. Neither
-   way to create a new Keeper may take the name of that snapshot. *)
-let read_for_up ~intent config name =
+(* Any snapshot reserves the name, including one boot cannot decode.
+   Preview must neither create the directory nor read another Keeper's
+   contents. Check the descriptor with no payload and reject unsafe paths. *)
+let snapshot_occupies_name config name =
+  let open Result.Syntax in
+  let* parsed = Keeper_id.Keeper_name.of_string name in
+  let keeper_name = Keeper_id.Keeper_name.to_string parsed in
+  let path = Filename.concat (Workspace.keepers_runtime_dir config)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Keeper_runtime_root_entry.Metadata) in
+  match Fs_compat.load_owned_regular_file_prefix
+          ~ownership_root:config.Workspace.base_path ~max_bytes:0 path with
+  | Ok snapshot -> Ok (Option.is_some snapshot)
+  | Error error ->
+    Log.Keeper.warn "cannot check Keeper %s snapshot: %s" name
+      (Fs_compat.owned_regular_file_read_error_to_string error);
+    Error "Could not check for an existing Keeper snapshot."
+
+let admission ~intent ~snapshot ~observed config name =
+  let module Admission = Keeper_turn_up_admission in
+  let decide = Admission.decide ~intent ~snapshot ~observed in
   match intent with
-  | Keeper_turn_up_admission.Upsert -> read_meta config name
+  | Admission.Upsert -> Result.map decide (read_meta config name)
   | Create_only | Start_declaration _ ->
-    (match read_meta_presence config name with
-     | Ok Meta_absent -> Ok None
-     | Ok (Meta_present meta) -> Ok (Some meta)
-     | Ok (Meta_not_current _) -> Error "Keeper metadata already exists and cannot be decoded"
-     | Error _ as error -> error)
+    snapshot_occupies_name config name
+    |> Result.map (fun taken -> if taken then Admission.Already_exists else decide None)
 
 let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool_result =
   match Runtime_startup_state.get () with
@@ -64,16 +78,16 @@ let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool
        Keeper_turn_up_config_persistence.with_current_config_revision
          ~config:ctx.config
          ~keeper_name:p.name
-         (fun revision -> revision, read_for_up ~intent ctx.config p.name)
+         (fun observed ->
+            admission ~intent ~snapshot:p.declarative_manifest_snapshot ~observed ctx.config p.name)
      with
      | Error e ->
        tool_result_error ~class_:Tool_result.Runtime_failure (Printf.sprintf "%s" e)
-     | Ok { value = _, Error e; warnings } ->
+     | Ok { value = Error e; warnings } ->
        tool_result_error ~class_:Tool_result.Runtime_failure (Printf.sprintf "%s" e)
        |> with_manifest_read_warnings warnings
-     | Ok { value = observed, Ok meta; warnings } ->
-       (match Keeper_turn_up_admission.decide ~intent
-                ~snapshot:p.declarative_manifest_snapshot ~observed meta with
+     | Ok { value = Ok decision; warnings } ->
+       (match decision with
         | Already_exists ->
           tool_result_error ~class_:Tool_result.Workflow_rejection
             "Keeper already exists; creation did not reconfigure it. Choose a new name."

@@ -41,23 +41,35 @@ shape
   }
 })
 
-test('no two decisions answer to one class of Tailwind', () => {
-  const { css } = tailwind(decided(`foundation many
+test('a class of Tailwind stands for one decision, and what goes by another name for that is told', () => {
+  const { css, lost } = tailwind(decided(`foundation many
 colour
   note = #333
   rule = #ccc
+  center = #555
 type
-  note.face = "Hahmlet", serif
   note.weight = 700
+  note.face = "Hahmlet", serif
   note.lead = 1.4
 scale
   note.size = 12px
+  big.size = 40px
+  big = 30px
+space
+  full = 1200px
 shape
   rule.width = 1px
-  note.shadow = shadow(0, 1px, 2px, note)`))
-  // Colours, sizes, widths and shadows share the first word of their classes.
-  const classes = [...css.matchAll(/^  --(?:color|text|border-width|shadow)-((?:(?!--)[\w-])+):/gm)].map(m => m[1]), fonts = [...css.matchAll(/^  --font-(?:weight-)?([\w-]+):/gm)].map(m => m[1])
-  assert.equal(classes.length, 5)
-  assert.equal(new Set(classes).size, classes.length, css)
-  assert.equal(new Set(fonts).size, 2, css)
+  note.shadow = shadow(0, 1px, 2px, note)
+  card.radius = 4px
+  radius.card = 8px`))
+  // Colours, sizes, widths and shadows share the first word of their classes, and so do faces and weights.
+  const named = (spaces: string) => [...css.matchAll(new RegExp(`^  --(?:${spaces})-((?:(?!--)[\\w-])+):`, 'gm'))].map(m => m[1])
+  for (const [spaces, many] of [['color|text|border-width|shadow', 8], ['font-weight|font(?!-weight)', 2], ['radius', 2]] as const) {
+    const all = named(spaces)
+    assert.equal(all.length, many, css)
+    assert.equal(new Set(all).size, many, css)
+  }
+  // text-center and w-full are there without a theme.
+  assert.ok(!named('color').includes('center') && !named('spacing').includes('full'), css)
+  assert.deepEqual(lost.map(l => l.what).sort(), ['big.size', 'center', 'full', 'note.shadow', 'note.size', 'note.weight', 'radius.card'])
 })

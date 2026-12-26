@@ -30,22 +30,7 @@ let with_manifest_read_warnings warnings result =
           :: fields))
       result
 
-let handle ?docker_preflight ?judged_keeper ctx args : tool_result =
-  let create_only =
-    match Json_util.assoc_member_opt "create_only" args with
-    | None | Some (`Bool false) -> Ok false
-    | Some (`Bool true) -> Ok true
-    | Some _ -> Error "create_only must be a boolean"
-  in
-  match create_only with
-  | Error detail -> tool_result_error ~class_:Tool_result.Workflow_rejection detail
-  | Ok create_only ->
-  (* This control belongs to admission below; the argument parser accepts
-     only fields that it returns in the parsed Keeper configuration. *)
-  let configuration_args = match args with
-    | `Assoc fields -> `Assoc (List.remove_assoc "create_only" fields)
-    | value -> value
-  in
+let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool_result =
   match Runtime_startup_state.get () with
   | Setup_required reason ->
     tool_result_error ~class_:Tool_result.Runtime_failure
@@ -66,7 +51,7 @@ let handle ?docker_preflight ?judged_keeper ctx args : tool_result =
        tool_result_error ~class_:Tool_result.Runtime_failure (Printf.sprintf "%s" e)
        |> with_manifest_read_warnings warnings
      | Ok { value = observed, Ok meta; warnings } ->
-       (match Keeper_turn_up_admission.decide ~create_only
+       (match Keeper_turn_up_admission.decide ~intent
                 ~snapshot:p.declarative_manifest_snapshot ~observed meta with
         | Already_exists ->
           tool_result_error ~class_:Tool_result.Workflow_rejection
@@ -80,6 +65,27 @@ let handle ?docker_preflight ?judged_keeper ctx args : tool_result =
         | Update (expected_config_revision, old) ->
           Keeper_turn_up_update.update_keeper ~expected_config_revision ctx p old)
        |> with_manifest_read_warnings warnings)
+
+(* Only the server that saved a declaration can request this form of start.
+   There is no tool argument for it and no caller-supplied configuration. *)
+let start_declaration ctx ~name ~sha256 =
+  apply ~intent:(Start_declaration sha256) ctx (`Assoc [ "name", `String name ])
+
+let handle ?docker_preflight ?judged_keeper ctx args =
+  let intent =
+    match Json_util.assoc_member_opt "create_only" args with
+    | None | Some (`Bool false) -> Ok Keeper_turn_up_admission.Upsert
+    | Some (`Bool true) -> Ok Keeper_turn_up_admission.Create_only
+    | Some _ -> Error "create_only must be a boolean"
+  in
+  match intent with
+  | Error detail -> tool_result_error ~class_:Tool_result.Workflow_rejection detail
+  | Ok intent ->
+    let configuration_args = match args with
+      | `Assoc fields -> `Assoc (List.remove_assoc "create_only" fields)
+      | value -> value
+    in
+    apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args
 
 let handle_keeper_up ?judged_keeper ctx args = handle ?judged_keeper ctx args
 

@@ -135,6 +135,15 @@ let create_keeper ~expected_config_revision (ctx : _ context)
                        ~base_path:ctx.config.base_path
                        ~keeper_name:p.name
                        (fun intake_token ->
+      (* Two starts can have read the same existing TOML before either
+         installed its Owner. The first need not change that file. Check
+         again under intake before the losing start can reserve a session. *)
+      match Keeper_meta_store.read_meta ctx.config p.name with
+      | Error detail -> tool_result_error ~class_:Tool_result.Runtime_failure detail
+      | Ok (Some _) ->
+        tool_result_error ~class_:Tool_result.Workflow_rejection
+          "Another start already created this Keeper."
+      | Ok None ->
       let meta : Keeper_meta_contract.keeper_meta = {
         id = None;
         name = p.name;

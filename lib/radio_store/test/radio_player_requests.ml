@@ -29,16 +29,22 @@ let evening env player steps =
     match Result.bind (Track.of_string song) (Player.play player ~key ~again) with
     | Ok { attempt; goes_on } -> `List [ numbered seen attempt; `Bool goes_on ]
     | Error _ -> `String "refused" in
+  (* The child acknowledges TERM, so cancellation cannot win before the
+     station has actually begun to stop it. *)
+  let cancel_on_term marker request =
+    Eio.Fiber.first request (fun () ->
+      let+ () = await (fun () -> if Sys.file_exists marker then Some () else None) in
+      `String "cancelled") in
   let step : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     | `List [ `String "play"; `String key; `String song; `Bool again ] -> Ok (play key song again)
     | `List [ `String "play and look"; `String key; `String song ] ->
       let played, looked = Eio.Fiber.pair (fun () -> play key song false) ended in
       Ok (`List [ played; looked ])
-    | `List [ `String "cancel replacement"; `String key; `String song ] ->
-      (match Eio.Time.with_timeout clock 0.1 (fun () -> Ok (play key song false)) with
-       | Error `Timeout -> Ok (`String "cancelled")
-       | Ok answer -> Ok answer)
-    | `List [ `String "stop" ] -> Player.stop player; Ok `Null
+    | `List [ `String "cancel replacement"; `String key; `String song; `String marker ] ->
+      cancel_on_term marker (fun () -> Ok (play key song false))
+    | `List [ `String "cancel stop"; `String marker ] ->
+      cancel_on_term marker (fun () -> Result.map (fun () -> `Null) (Player.stop player))
+    | `List [ `String "stop" ] -> Result.map (fun () -> `Null) (Player.stop player)
     | `List [ `String "ended" ] -> Ok (ended ())
     | `List [ `String "at the end" ] -> Result.map (numbered seen) (await (fun () -> Player.ended player))
     | `List [ `String "rename"; `String from; `String into ] -> Sys.rename from into; Ok `Null

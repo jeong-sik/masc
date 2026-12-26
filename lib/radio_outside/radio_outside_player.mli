@@ -21,9 +21,10 @@ val play : t -> key:string -> Radio_station.Track.t -> again:bool -> (playing, s
     previous process exits, and returns an error if exit is not confirmed in time.
     A failed start preserves the previous exit identity. *)
 
-val stop : t -> unit
+val stop : t -> (unit, string) result
 (** Request child termination and wait briefly for confirmation. The station
-    continues termination when the request is cancelled. An explicitly stopped
+    continues termination after cancellation or an unconfirmed exit ([Error]).
+    A pending stop cannot be mistaken for a playing song. An explicitly stopped
     attempt is never reported by [ended]. *)
 
 val ended : t -> string option

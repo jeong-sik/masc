@@ -25,7 +25,7 @@ STEPS = 14
 NAME = "Station 24"
 # It tells who it is and what it was asked. The song says how it behaves.
 PROGRAM = """#!/bin/sh
-case "$*" in *deaf*) trap '' TERM ;; esac
+case "$*" in *deaf*) trap ': > "$0.term"' TERM ;; esac
 printf '%s|%s|%s\\n' "$$" "$PWD" "$*" >> "$0.log"
 : > "$0.runs"
 case "$*" in
@@ -205,13 +205,26 @@ class PlayerInOcaml(unittest.TestCase):
         folder = paired(self.home / "cancelled-replacement")
         steps = [
             ["play", "seg:1", song("deaf"), False], IT_RUNS,
-            ["cancel replacement", "seg:2", SONGS[0]], ["at the end"],
+            ["cancel replacement", "seg:2", SONGS[0], str(folder / "soloist.term")], ["at the end"],
         ]
         self.assertEqual(
             self.by_ocaml(folder, [in_folder(step, folder) for step in steps]),
             {"ok": [[0, False], None, "cancelled", 0]},
         )
         self.assertEqual(len(started(folder)), 1)
+        self.nothing_plays(folder)
+
+    def test_cancelled_stop_cannot_resume_the_same_attempt(self) -> None:
+        folder = paired(self.home / "cancelled-stop")
+        play = ["play", "seg:1", song("deaf"), False]
+        steps = [
+            play, IT_RUNS, ["cancel stop", str(folder / "soloist.term")],
+            ["ended"], play, IT_RUNS, ["ended"],
+        ]
+        self.assertEqual(
+            self.by_ocaml(folder, [in_folder(step, folder) for step in steps]),
+            {"ok": [[0, False], None, "cancelled", None, [1, False], None, None]},
+        )
         self.nothing_plays(folder)
 
     def test_nobody_hears_of_the_last_song_while_the_next_one_starts(self) -> None:

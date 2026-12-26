@@ -116,7 +116,13 @@ let model_checks config_path =
 let persistence_check base_path =
   let root = Common.masc_dir_from_base_path ~base_path in
   let dir = Filename.concat root Common.keepers_runtime_dirname in
-  let listed = if directory_exists dir then Safe_ops.list_dir_safe dir else Ok [] in
+  let listed =
+    match Unix.stat dir with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+    | exception Unix.Unix_error (error, _, _) ->
+      Error (dir ^ ": " ^ Unix.error_message error)
+    | (_ : Unix.stats) -> Safe_ops.list_dir_safe dir
+  in
   match listed with
   | Error detail -> check Keeper_persistence Invalid
       (detail ^ ". Inspect configuration before proceeding.") [Inspect_configuration]

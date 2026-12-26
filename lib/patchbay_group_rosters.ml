@@ -174,15 +174,14 @@ let read_group_members ~owner_of ~base_path ~config_root :
   let group_table, valid_ids = group_table_of scan in
   let indexed, aliases, keepers_dir =
     match Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path with
-    | Some snap ->
+    | Ok snap ->
         let files, claims = List.partition (fun (name, _) ->
           Keeper_types_profile.snapshot_has_file snap name)
           (Keeper_types_profile.snapshot_declarations snap) in
         let aliases = List.filter_map (fun (name, _) ->
           if engine_admits (owner_of name) then Some name else None) claims in
         files, aliases, None
-    | None -> [], [], Some "the Keeper directory is unavailable"
-    | exception Sys_error detail -> [], [], Some detail
+    | Error detail -> [], [], Some detail
   in
   (* Include refused file identities. A mismatched name is not proof
      that the former holder of this event has left the group. *)

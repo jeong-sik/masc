@@ -1480,21 +1480,31 @@ let test_unknown_deny_tool_refuses_load () =
     check (list string) "a model-visible name loads" [ known ]
       defaults.KTP.tool_deny
 
+(* Only a directory that is not there says that no Keeper is declared. A link
+   that leads to itself cannot be opened by anyone, so it stands for a
+   directory the server may not read. *)
 let test_keeper_config_directory_probe_is_typed () =
-  let path = Filename.temp_file "keeper-config-not-dir" ".toml" in
-  Fun.protect
-    ~finally:(fun () -> if Sys.file_exists path then Sys.remove path)
-    (fun () ->
-      match KTP.keeper_toml_config_errors_in_dir_result path with
-      | Ok _ -> fail "expected non-directory config path to fail the probe"
-      | Error error ->
-        check bool "closed probe kind" true
-          (error.kind = KTP.Not_a_directory);
-        check (option string) "probe path" (Some path) error.directory_path;
-        let json = KTP.keeper_config_probe_error_to_json error in
-        let open Yojson.Safe.Util in
-        check string "projected probe kind" "not_a_directory"
-          (json |> member "kind" |> to_string))
+  with_temp_dir "keeper-config-probe" @@ fun root ->
+  let refused label path kind projected =
+    match KTP.keeper_toml_config_errors_in_dir_result path with
+    | Ok _ -> failf "%s: expected the probe to fail" label
+    | Error error ->
+      check bool (label ^ ": probe kind") true (error.kind = kind);
+      check (option string) (label ^ ": probe path") (Some path) error.directory_path;
+      check string (label ^ ": projected probe kind") projected
+        Yojson.Safe.Util.(
+          KTP.keeper_config_probe_error_to_json error |> member "kind" |> to_string)
+  in
+  let missing = Filename.concat root "missing" in
+  check bool "a missing directory declares no Keeper" true
+    (KTP.keeper_toml_config_errors_in_dir_result missing = Ok []);
+  let file = Filename.concat root "file" in
+  Out_channel.with_open_bin file ignore;
+  refused "a file" file KTP.Not_a_directory "not_a_directory";
+  let loop = Filename.concat root "loop" in
+  Unix.symlink loop loop;
+  refused "a directory that cannot be entered" loop KTP.Directory_read_error
+    "directory_read_error"
 
 let with_config_dir f =
   with_temp_dir "keeper-config" @@ fun root ->

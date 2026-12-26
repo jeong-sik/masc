@@ -274,22 +274,40 @@ let log_toml_discovery_error_once ~file ~error =
 
 let logged_missing_keepers_dir : (string, unit) Hashtbl.t = Hashtbl.create 4
 
-let keeper_toml_files (dir : string) : string list option =
-  if not (Fs_compat.is_directory dir)
-  then None
-  else
-    Some
-      (dir
-       |> Sys.readdir
-       |> Array.to_list
-       |> List.filter (fun f -> Filename.check_suffix f ".toml")
-       |> List.sort String.compare
-       |> List.map (Filename.concat dir))
+type keeper_directory_error =
+  | Directory_missing
+  | Not_a_directory
+  | Directory_unread of string
+
+let keeper_directory_error_to_string ~dir = function
+  | Directory_missing -> dir ^ ": no such directory"
+  | Not_a_directory -> dir ^ ": not a directory"
+  | Directory_unread detail -> detail
+
+let keeper_toml_files (dir : string) : (string list, keeper_directory_error) result =
+  match Unix.stat dir with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error Directory_missing
+  | exception Unix.Unix_error (error, _, _) ->
+    Error (Directory_unread (dir ^ ": " ^ Unix.error_message error))
+  | { Unix.st_kind =
+        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
+    ; _
+    } -> Error Not_a_directory
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    (match Sys.readdir dir with
+     | exception Sys_error detail -> Error (Directory_unread detail)
+     | names ->
+       Ok
+         (Array.to_list names
+          |> List.filter (fun f -> Filename.check_suffix f ".toml")
+          |> List.sort String.compare
+          |> List.map (Filename.concat dir)))
 
 let keeper_toml_paths (dir : string) : string list =
   match keeper_toml_files dir with
-  | Some paths -> paths
-  | None ->
+  | Ok paths -> paths
+  | Error (Directory_unread detail) -> raise (Sys_error detail)
+  | Error (Directory_missing | Not_a_directory) ->
     (* A missing keepers directory is a misconfiguration, not an empty
        roster: say so once per process instead of returning silence that
        downstream reports as zero keepers and missing declarations. *)

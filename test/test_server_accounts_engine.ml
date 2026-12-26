@@ -330,11 +330,12 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     "the ready engine starts Memory writers for Operator Keepers (#55931)"
     true
     (Option.is_some (Keeper_memory_writers.find ~base_path:base));
-  Alcotest.(check (option (list string)))
+  Alcotest.(check bool)
     "the folder of Keeper definitions holds none after the engine made the config root"
-    (Some [])
+    true
     (Keeper_types_profile_toml.keeper_toml_files
-       (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base));
+       (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base)
+     = Ok []);
   Alcotest.(check bool)
     "Runtime.source_config retains parsed configuration after boot"
     true

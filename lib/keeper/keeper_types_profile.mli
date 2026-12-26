@@ -145,10 +145,11 @@ val load_keeper_declaration_for_base_path :
 type keeper_profile_snapshot
 val read_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot
 
-val read_available_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot option
-(** A missing directory or a path that is not a directory yields [None]. An
-    existing empty directory yields [Some] with no members. A listing failure
-    raises [Sys_error]. The returned snapshot uses the same single listing. *)
+val read_available_keeper_profile_snapshot :
+  base_path:string -> (keeper_profile_snapshot, string) result
+(** [Error] says why the keepers directory gave no list: it is missing, is not
+    a directory, or cannot be read. An existing empty directory yields a
+    snapshot with no members. The snapshot uses the same single listing. *)
 
 module For_testing : sig
   val read_keeper_profile_snapshot :

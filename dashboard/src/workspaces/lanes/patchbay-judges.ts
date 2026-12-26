@@ -6,9 +6,11 @@
  * names its judge by id, so the id is chosen once, when the judge is added.
  */
 
-import { useEffect, useId, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
+import { useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
-import { loadModelSettings, modelSettings } from '../runtime/model-names'
+import { modelsRead } from '../models/models-read'
+import { modelsHeld } from '../runtime/model-names'
 import { isBlank } from './patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
@@ -26,11 +28,12 @@ function idProblem(id: string, taken: readonly string[]): string | null {
   return taken.includes(id) ? '이 패치에 같은 ID의 심판이 있습니다.' : null
 }
 
-function OrderField({ order, onChange }: {
+export function OrderField({ order, onChange }: {
   readonly order: string | null
   readonly onChange: (order: string | null) => void
 }) {
-  const settings = modelSettings.value
+  useStoreRead(modelsRead)
+  const { settings, failure } = modelsHeld.value
   const names = settings?.orders.map(({ name }) => name) ?? []
   const unlisted = order !== null && !names.includes(order)
   return html`<label>모델 순서
@@ -44,23 +47,30 @@ function OrderField({ order, onChange }: {
       ${names.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
       ${unlisted && html`<option value=${order}>${order}${settings !== null && ' (목록에 없음)'}</option>`}
     </select>
-  </label>`
+  </label>
+  ${failure !== null && html`<span role="status">${failure}</span>`}`
 }
 
-function Instructions({ judge, onChange }: {
-  readonly judge: PatchbayJudge
-  readonly onChange: (judge: PatchbayJudge) => void
+export function Instructions({ value, placeholder, onChange }: {
+  readonly value: string
+  readonly placeholder: string
+  readonly onChange: (instructions: string) => void
 }) {
   return html`
     <label className="pb-judge-instructions">
       <span>지시문</span>
-      <textarea rows="5" data-testid="pb-judge-instructions" value=${judge.instructions}
-        placeholder="어떤 호출을 실행하고, 멈추고, 사람에게 넘길지 적으세요."
-        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) =>
-          onChange({ ...judge, instructions: event.currentTarget.value })}></textarea>
+      <textarea rows="5" data-testid="pb-judge-instructions" value=${value} required
+        placeholder=${placeholder} aria-invalid=${isBlank(value)}
+        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => onChange(event.currentTarget.value)}></textarea>
     </label>
-    ${isBlank(judge.instructions) && html`<p role="status">지시문이 있어야 패치를 저장할 수 있습니다.</p>`}
+    ${isBlank(value) && html`<p role="status">지시문이 있어야 패치를 저장할 수 있습니다.</p>`}
   `
+}
+
+function judgeInstructions(judge: PatchbayJudge, onChange: (judge: PatchbayJudge) => void) {
+  return html`<${Instructions} value=${judge.instructions}
+    placeholder="어떤 호출을 실행하고, 멈추고, 사람에게 넘길지 적으세요."
+    onChange=${(instructions: string) => onChange({ ...judge, instructions })} />`
 }
 
 function NewJudge({ takenIds, onAdd, onCancel }: {
@@ -82,7 +92,7 @@ function NewJudge({ takenIds, onAdd, onCancel }: {
         <${OrderField} order=${judge.order} onChange=${(order: string | null) => setJudge({ ...judge, order })} />
       </div>
       ${problem !== null && html`<p role="status" id=${problemId}>${problem}</p>`}
-      <${Instructions} judge=${judge} onChange=${setJudge} />
+      ${judgeInstructions(judge, setJudge)}
       <div className="pb-approval-actions">
         <button type="button" data-testid="pb-judge-add" disabled=${problem !== null || isBlank(judge.instructions)}
           onClick=${() => onAdd(judge)}>패치에 추가</button>
@@ -96,7 +106,6 @@ export function Judges({ judges, editable, onChange }: JudgesProps) {
   const [adding, setAdding] = useState(false)
   // Shown because a tool cable needs a judge: open while there is none to choose.
   const [startsOpen] = useState(judges.length === 0)
-  useEffect(() => { if (editable) void loadModelSettings('mount') }, [editable])
   if (!editable && judges.length === 0) return null
   return html`
     <div className="pb-approval" data-testid="pb-judges">
@@ -117,7 +126,7 @@ export function Judges({ judges, editable, onChange }: JudgesProps) {
                     : html`<span>${judge.order === null ? '기본 모델 순서' : `모델 순서 ${judge.order}`}</span>`}
                 </div>
                 ${editable
-                  ? html`<${Instructions} judge=${judge} onChange=${change} />`
+                  ? judgeInstructions(judge, change)
                   : html`<p className="pb-judge-text">${judge.instructions}</p>`}
               </div>
             `

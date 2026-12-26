@@ -11,7 +11,7 @@ import { hitlSourceStatus, hostDiskReading, pendingAsks } from '../../../shell/s
 import { isWaitingUnavailable } from '../../keepers/turn-context'
 import type { FlowRead } from '../lanes-flows-view'
 import type { PatchbayTransport } from '../../../patchbay/patchbay-relay'
-import type { LookEntry } from '../../../flow-views/catalogue'
+import { LOOKS, type LookId } from '../../../flow-views/catalogue'
 import { keptFlowTints, tintFlows } from './flow-tints'
 import { laneMovesFor } from './lane-hand'
 import type { LaneMoves } from './lane-moves'
@@ -21,6 +21,7 @@ import { answerTroubles, flowTrouble, lineOf, sourceTrouble } from './look-line'
 import type { ReadUntil } from './look-parts'
 import { dressOf } from './look-picker'
 import type { LookFailure } from './look-stage'
+import { cardStyles } from './cards'
 import { readScene, type SceneInput } from './read-scene'
 import { HALF_HOUR_SEC, type FlowScene } from '../../../flow-views/scene'
 
@@ -28,7 +29,7 @@ import { HALF_HOUR_SEC, type FlowScene } from '../../../flow-views/scene'
 const SCENE_EVERY_MS = 250
 
 export interface LookRoomProps extends Pick<SceneInput, 'turns' | 'tasks'> {
-  readonly look: LookEntry
+  readonly look: LookId
   /** Null until they were read once. */
   readonly keepers: SceneInput['keepers'] | null
   /** How the reads behind `keepers`, `turns` and `tasks` went. */
@@ -157,7 +158,7 @@ export function LookRoom(props: LookRoomProps) {
     ${line !== null && html`<p className="lk-line" role="status" data-testid="lanes-look-line" title=${line.title || undefined}>${line.text}</p>`}
     ${keepers === null
       // A look counts the Keepers it is given. Before they are read it would say that there are none.
-      ? html`<div className="lk-frame" style=${dressOf(props.look)}></div>`
+      ? html`<div className="lk-frame" style=${dressOf(LOOKS[props.look])}></div>`
       : html`<${OpenRoom} ...${props} turns=${old ? 'unseen' : props.turns} keepers=${keepers} asks=${asks} clock=${clock} nowSec=${nowSec} known=${known} />`}
   `
 }
@@ -167,6 +168,7 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   readonly known: Known
 }) {
   const { flowRead, transport, asks, clock, keepers, turns, tasks } = props
+  const look = useMemo(() => ({ ...LOOKS[props.look], loadCards: cardStyles[props.look] }), [props.look])
   const patches = flowRead.kind === 'value' ? flowRead.snapshot : null
   const { isAdmin, canWrite, keeperOwners } = props
   const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, props.askFlows)
@@ -187,6 +189,6 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   const scene = useScene({ keepers, turns, tasks, patches, asks, diskPct, reader, ...props.known }, moves, props.nowSec)
 
   return html`
-    <${LookFrame} look=${props.look} scene=${scene} clock=${clock} candles=${candles} moves=${moves} canWrite=${canWrite} until=${until} onFail=${props.onFail} />
+    <${LookFrame} look=${look} scene=${scene} clock=${clock} candles=${candles} moves=${moves} canWrite=${canWrite} until=${until} onFail=${props.onFail} />
   `
 }

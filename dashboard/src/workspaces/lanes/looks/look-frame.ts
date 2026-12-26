@@ -13,10 +13,9 @@ import { html } from '../../../lib/html'
 import { userPrefs } from '../../../lib/user-prefs'
 import { asksOnStage, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
 import type { Candle } from '../../../flow-views/candle'
-import type { LookEntry } from '../../../flow-views/catalogue'
 import { createFaces } from './faces'
 import type { LaneMoves } from './lane-moves'
-import type { Box, LookHand, Thing } from '../../../flow-views/look'
+import type { Box, LookEdits, LookHand, Thing } from '../../../flow-views/look'
 import { FlowCard } from './look-card-flow'
 import { KeeperCard } from './look-card-keeper'
 import { useHang, type Corner, type Point } from './look-hang'
@@ -24,7 +23,7 @@ import { createPointerLight, sameThing } from './look-light'
 import { HungWords, MoveQuestionCard } from './look-moves'
 import { dressOf } from './look-picker'
 import { usePress } from './look-press'
-import { useWornLook, type LookFailure } from './look-stage'
+import { useWornLook, type LaneLook, type LookFailure } from './look-stage'
 import type { ReadUntil } from './look-parts'
 import { LookWalk, ReachedRing } from './look-walk'
 import type { FlowScene } from '../../../flow-views/scene'
@@ -32,7 +31,7 @@ import './look-frame.css'
 import './look-card.css'
 
 export interface LookFrameProps {
-  readonly look: LookEntry
+  readonly look: LaneLook
   readonly scene: ReadonlySignal<FlowScene>
   /** Unix seconds, each second. It stands still when the facts stop following the server. */
   readonly clock: ReadonlySignal<number>
@@ -109,6 +108,10 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     const inCard = <Of extends unknown[]>(act: (...of: Of) => void) => (...of: Of) => { movedAt.current = null; act(...of) }
     return { ...moves, connect: inCard(moves.connect), move: inCard(moves.move), unplug: inCard(moves.unplug), switchFlow: inCard(moves.switchFlow) }
   }, [moves])
+  // The mounted drawing and an open card can outlive a change of access.
+  // Expose the same workspace permission to the drawing without remounting it.
+  const writable = useSignal(canWrite)
+  useLayoutEffect(() => { writable.value = canWrite }, [writable, canWrite])
   const hand = useMemo<LookHand>(() => {
     // The release of a drag is a click for the page. It must not close the question it brought up. An open card goes, as
     // with every press beside it.
@@ -119,16 +122,17 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
       movedAt.current = press.at.current
       act(...of)
     })
-    return {
-      point: pointer.point, open: show,
-      edits: {
-        refusal: moves.refusal,
-        connect: onStage(moves.connect), move: onStage(moves.move),
-        // The look still draws the flow as it was, so a second press asks for the same again and means the other way.
-        switchFlow: onStage((flow, on) => moves.switchFlow(flow, moves.switching.peek().get(flow) === on ? !on : on)),
-      },
+    const edits: LookEdits = {
+      refusal: moves.refusal,
+      connect: onStage(moves.connect), move: onStage(moves.move),
+      // The look still draws the flow as it was, so a second press asks for the same again and means the other way.
+      switchFlow: onStage((flow, on) => moves.switchFlow(flow, moves.switching.peek().get(flow) === on ? !on : on)),
     }
-  }, [moves, open, pointer, press, show])
+    return {
+      point: pointer.point, open: show, opensAnswerForm: true,
+      get edits() { return writable.value ? edits : undefined },
+    }
+  }, [moves, open, pointer, press, show, writable])
 
   const frameId = useId()
   const { drawing, worn, kept, AskCard, cardStyle } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
@@ -217,7 +221,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   }
   const builtAt = useMemo(() => clock.peek(), [now, clock])
   return html`
-    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${look.name}>
+    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${(worn ?? look).name}>
       <div
         ref=${stage}
         className="lk-stage"

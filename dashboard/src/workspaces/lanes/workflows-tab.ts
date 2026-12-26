@@ -508,7 +508,7 @@ function WorkflowsTabLookHost(props: {
   const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(props.turnPreviews)
   return html`
     <${LookRoom}
-      look=${LOOKS[props.look]}
+      look=${props.look}
       keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
       turns=${turnView}
       tasks=${tasks}

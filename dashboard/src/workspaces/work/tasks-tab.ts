@@ -35,7 +35,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
-import { VerificationSubmission } from './verification-submission'
+import { TaskCriteria, VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
@@ -1144,6 +1144,8 @@ export function TasksTab(props: TasksTabProps) {
                   <${MarkdownContent} class="wk-prose" text=${selectedTask.description} document onNavigate=${props.onNavigate} />
                 </section>
               `}
+
+              <${TaskCriteria} criteria=${selectedTask.criteria} />
 
               <${WorkMaterials} key=${`${epoch}:${selectedTask.id}`}
                 target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />

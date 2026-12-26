@@ -750,6 +750,12 @@ export interface TaskItem {
   readonly id: string
   readonly title: string
   readonly description: string | null
+  /** What the author requested when creating this task. A submission's
+   * evidence and the reviewer's verdict are separate records. */
+  readonly criteria:
+    | { readonly kind: 'read'; readonly completion: readonly string[]; readonly evidence: readonly string[] }
+    | { readonly kind: 'unreadable' }
+    | null
   readonly priority: number
   readonly status: TaskStatus
   readonly assignee: string | null

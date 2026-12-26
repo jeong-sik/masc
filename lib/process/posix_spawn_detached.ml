@@ -69,12 +69,13 @@ let rec reaped pid =
 (* [output] may be numbered 0, 1 or 2 -- a process whose standard descriptors
    are closed gets one of those for the next file it opens. The spawn stub
    reads every source before it writes a target, so it is passed as it is. *)
-let spawn_with ~executable ~argv ~env ~output =
+let spawn_with ~executable ~argv ~env ~input ~output =
   let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
   Fun.protect
     ~finally:(fun () -> try Unix.close devnull with Unix.Unix_error _ -> ())
     (fun () ->
-      posix_spawn executable (Array.of_list argv) env (None, true) [ 0, devnull; 1, output; 2, output ])
+      posix_spawn executable (Array.of_list argv) env (None, true)
+        [ 0, Option.value input ~default:devnull; 1, output; 2, output ])
 
 external sigchld_has_handler : unit -> bool = "masc_process_sigchld_has_handler"
 
@@ -95,14 +96,14 @@ let ensure_sigchld_handler () =
   Mutex.protect sigchld_install (fun () ->
     if not (sigchld_has_handler ()) then Eio_unix.Process.install_sigchld_handler ())
 
-let spawn ~sw ~argv ~env ~output =
+let spawn ~sw ~argv ~env ~input ~output =
   match argv with
   | [] -> Error "posix_spawn: empty argv"
   | executable :: _ ->
     Eio.Switch.check sw;
     ensure_sigchld_handler ();
     let started =
-      match spawn_with ~executable ~argv ~env ~output with
+      match spawn_with ~executable ~argv ~env ~input ~output with
       | pid -> Ok pid
       | exception Unix.Unix_error (code, call, target) ->
         (* [target] is what [call] failed on: "/dev/null" for openfile, the

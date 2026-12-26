@@ -60,7 +60,7 @@ let spawned output =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   match
-    Posix_spawn_detached.spawn ~sw ~argv:print_own_argv ~env:(Unix.environment ()) ~output
+    Posix_spawn_detached.spawn ~sw ~argv:print_own_argv ~env:(Unix.environment ()) ~output ~input:None
   with
   | Error error -> fail error
   | Ok child ->

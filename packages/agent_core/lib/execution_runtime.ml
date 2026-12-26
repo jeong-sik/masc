@@ -1,4 +1,4 @@
-type create_error = Non_positive_domain_count of int
+type create_error = Negative_domain_count of int
 
 type stats =
   { pool_requested : int
@@ -11,8 +11,12 @@ type run_failure =
   ; backtrace : Printexc.raw_backtrace option
   }
 
+type workers =
+  | Worker_domains of Eio.Executor_pool.t
+  | Calling_domain
+
 type t =
-  { pool : Eio.Executor_pool.t
+  { workers : workers
   ; observations : stats Atomic.t
   ; lifecycle : lifecycle Atomic.t
   }
@@ -75,12 +79,16 @@ let release t =
 ;;
 
 let create ~sw ~domain_mgr ~domain_count =
-  if domain_count <= 0
-  then Error (Non_positive_domain_count domain_count)
+  if domain_count < 0
+  then Error (Negative_domain_count domain_count)
   else (
-    let pool = Eio.Executor_pool.create ~sw ~domain_count domain_mgr in
+    let workers =
+      if domain_count = 0
+      then Calling_domain
+      else Worker_domains (Eio.Executor_pool.create ~sw ~domain_count domain_mgr)
+    in
     let t =
-      { pool
+      { workers
       ; observations =
           Atomic.make { pool_requested = 0; reentrant_inline = 0; caller_cancelled = 0 }
       ; lifecycle = Atomic.make (Accepting [])
@@ -96,9 +104,9 @@ let create ~sw ~domain_mgr ~domain_count =
 ;;
 
 let create_error_to_string = function
-  | Non_positive_domain_count domain_count ->
+  | Negative_domain_count domain_count ->
     Printf.sprintf
-      "execution runtime domain_count must be positive, received %d"
+      "execution runtime domain_count must not be negative, received %d"
       domain_count
 ;;
 
@@ -143,6 +151,19 @@ module Private = struct
     Printexc.raise_with_backtrace exn backtrace
   ;;
 
+  (* A job on the calling domain runs on the caller's own fiber, so its
+     cancellation is the caller's and leaves as the caller's. *)
+  let submit t job =
+    match t.workers with
+    | Worker_domains pool -> Eio.Executor_pool.submit pool ~weight:1.0 job
+    | Calling_domain ->
+      (match job () with
+       | Worker_raised { exception_ = Eio.Cancel.Cancelled _ as exn; backtrace } ->
+         let backtrace = Option.value ~default:(Printexc.get_raw_backtrace ()) backtrace in
+         Printexc.raise_with_backtrace exn backtrace
+       | (Worker_completed _ | Worker_raised _) as outcome -> Ok outcome)
+  ;;
+
   let run_cpu t fn =
     match Eio.Fiber.get current_job with
     | Some current when current.runtime == t ->
@@ -166,7 +187,7 @@ module Private = struct
           ~finally:(fun () -> unregister t cancellation)
           (fun () ->
              match
-               Eio.Executor_pool.submit t.pool ~weight:1.0 (fun () ->
+               submit t (fun () ->
                  Eio.Fiber.with_binding
                    current_job
                    { runtime = t; cancellation }

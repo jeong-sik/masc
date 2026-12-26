@@ -42,9 +42,9 @@ const fills = (anyPicture: boolean, anyAddress: boolean) => `
       while (nodes.nextNode()) {
         const node = nodes.currentNode
         if (node instanceof Element) for (const attribute of [...node.attributes]) {
-          const said = say(attribute.value)${anyPicture ? `.replace(${ASSET}, (asset, name) => files.has(name) ? pictures + files.get(name) : asset)` : ''}
-          // What only one name fills goes when nothing was given for it${anyAddress ? ', and so does an address that would run' : ''}.
-          if ((!said && ${ONE_HOLE}.test(attribute.value))${anyAddress ? ` || (/^(${[...ADDRESSES].join('|')})$/.test(attribute.localName) && ${RUNS}.test(said.replace(/[\\t\\n\\r]/g, '')))` : ''}) node.removeAttribute(attribute.name)
+          const said = say(attribute.value)${anyPicture ? `.replace(${ASSET}, (asset, name) => files.has(name) ? pictures + files.get(name) : asset)` : ''}, only = ${ONE_HOLE}.exec(attribute.value)?.[1]
+          // What only one name fills goes when there is no such attribute${anyAddress ? ', and so does an address that would run' : ''}. An empty one is there, as where a box is ticked.
+          if ((only && !this.hasAttribute(only))${anyAddress ? ` || (/^(${[...ADDRESSES].join('|')})$/.test(attribute.localName) && ${RUNS}.test(said.replace(/[\\t\\n\\r]/g, '')))` : ''}) node.removeAttribute(attribute.name)
           else attribute.value = said
         }
         // A brace in a style is none of these.
@@ -58,9 +58,12 @@ const slotted = (inner: readonly string[]) => `
         const to = node.slot ?? ''
         return node instanceof HTMLSlotElement ? [...node.childNodes].map(one => ({ node: one, to })) : [{ node, to }]
       })
+      // Space alone, such as the end of a line between two tags, is nothing that is given.
+      const says = ({ node }) => node instanceof Element || (node instanceof Text && /[^ \\t\\n\\r\\f]/.test(node.data))
       for (const slot of drawn.querySelectorAll('slot')) {
+        const all = given.filter(({ to }) => to === slot.name)
         // The content itself moves in. A second slot of the same name gets a copy.
-        const inside = given.filter(({ to }) => to === slot.name).map(({ node }) => (this.contains(node) ? node : node.cloneNode(true)))
+        const inside = all.some(says) ? all.map(({ node }) => (this.contains(node) ? node : node.cloneNode(true))) : []
         for (const node of inside) if (node instanceof Element) node.removeAttribute('slot')
         const content = inside.length ? inside : [...slot.childNodes]${inner.length ? `
         // One that stands in another part hands on what it was given, and says there where that goes.

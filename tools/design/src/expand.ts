@@ -5,7 +5,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { brief, type Built, hash, HOLE, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
-import { attributeOf, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
+import { attributeOf, isBlank, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
 export interface Part { readonly name: string; readonly html: string }
 
@@ -60,7 +60,6 @@ interface Standing {
 
 /** What is in these is not text, so a brace in it is no hole. */
 const RAW = new Set(['style', 'script'])
-const says = ({ node }: Standing) => isElement(node) || (isText(node) && node.value.trim() !== '')
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
@@ -75,8 +74,14 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
     if (!given || !text.includes('{')) return text
     return counted(text.replace(HOLE, (_, name: string, otherwise = '') => given.attrs.find(a => a.name === name.toLowerCase())?.value ?? otherwise))
   }
+  /** An attribute that is one hole is not there where its place has none of that name. An empty one is there: so a page says that a box is ticked. */
+  const isUnfilled = (text: string, { given }: Scope) => {
+    const name = ONE_HOLE.exec(text)?.[1]?.toLowerCase()
+    return given !== undefined && name !== undefined && !given.attrs.some(a => a.name === name)
+  }
   const note = (notes: Map<string, string[]>, at: string, one: string) => { const all = notes.get(at); if (all) all.push(one); else notes.set(at, [one]) }
   const markOf = (node: Tree.Element, { marks, given }: Scope) => { const own = marks.get(node.sourceCodeLocation?.startOffset ?? -1); return given ? given.mark && own && `${given.mark}/${own}` : own }
+  const says = ({ node, scope }: Standing) => isElement(node) || (isText(node) && !isBlank(fill(node.value, scope)))
   /** What a slot of a part becomes: what was given for it, or else what stands in it. */
   const comes = (slot: Tree.Element, scope: Scope, mark?: string): readonly Standing[] => scope.given!.slots.get(slotOf(slot)!) ?? slot.childNodes.map(node => ({ node, scope, mark }))
   /** What is given to a part, by the slot that it goes to. A slot of the text around it hands on what it was given itself. */
@@ -104,8 +109,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
     // The styles of a part stand once in the head of the page.
     if (given && isPlain(node) && node.tagName === 'style') continue
     const at = markOf(node, scope), mark = outer ?? at
-    // An attribute that is one hole, and is given nothing, is not there.
-    const attrs = node.attrs.flatMap(a => { const value = fill(a.value, scope); return a.name.startsWith(OURS) || (slotted && a.name === 'slot') || (!value && given && ONE_HOLE.test(a.value)) ? [] : [{ ...a, value }] })
+    const attrs = node.attrs.flatMap(a => (a.name.startsWith(OURS) || (slotted && a.name === 'slot') || isUnfilled(a.value, scope) ? [] : [{ ...a, value: fill(a.value, scope) }]))
     const name = node.tagName, part = isPlain(node) ? parts.get(name) : undefined
     if (!part) {
       if (isPlain(node) && name.includes('-')) unknown.add(name)
@@ -117,8 +121,9 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       go(node.childNodes.map(child => ({ node: child, scope })), made)
     } else if (scope.within.includes(name)) circular.add(name)
     else {
-      const slots = new Map([...Map.groupBy(node.childNodes.flatMap(child => goes(child, scope)), g => g.to)].map(([to, all]) => [to, all.map(g => g.standing)]))
-      for (const [slot, all] of slots) if (!part.slots.has(slot) && all.some(says)) unplaced.push({ at: at ?? name, part: name, slot })
+      // Space alone, such as the end of a line between two tags, is nothing that somebody gives.
+      const slots = new Map([...Map.groupBy(node.childNodes.flatMap(child => goes(child, scope)), g => g.to)].map(([to, all]) => [to, all.map(g => g.standing)] as const).filter(([, all]) => all.some(says)))
+      for (const slot of slots.keys()) if (!part.slots.has(slot)) unplaced.push({ at: at ?? name, part: name, slot })
       used.add(name)
       if (at) {
         const words = [...slots.values()].flat().map(g => (isText(g.node) ? fill(g.node.value, g.scope) : '')).join(' ').replace(/\s+/g, ' ').trim(), within = isElement(into) ? attributeOf(into, MARK) : undefined

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { transformSync } from 'esbuild'
 import { elementFile } from '../src/carry/components/element.ts'
 import { componentsOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
 import { partOf, written } from '../src/tree.ts'
+import { type Drawn, run } from './reacted.ts'
 
 /** Words that would end whatever they are written into, if they could. */
 const HOSTILE = '`${stop()}` */ }} {\' \'} </script><!-- "q" \'s\' \\ \\n \u2028 // --> &amp; ]]>'
@@ -19,20 +19,6 @@ const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' 
   }
 }
 
-interface Drawn { readonly tag: string; readonly props: Readonly<Record<string, unknown>>; readonly inside: readonly unknown[] }
-/** Runs the component of a file and gives back the elements that it makes. */
-function run(files: ReadonlyMap<string, string>, name: string, props: Readonly<Record<string, unknown>>): Drawn {
-  const h = (tag: unknown, given: Record<string, unknown> | null, ...inside: unknown[]): unknown => {
-    const kept = inside.flat(9).filter(i => i !== undefined && i !== null)
-    return typeof tag === 'function' ? (tag as (props: object) => unknown)({ ...given, ...(kept.length ? { children: kept } : {}) }) : tag === null ? kept : { tag, props: given ?? {}, inside: kept }
-  }
-  const load = (file: string): Record<string, (props: object) => Drawn> => {
-    const { code } = transformSync(files.get(file)!, { loader: 'tsx', jsx: 'transform', jsxFactory: 'h', jsxFragment: 'null', format: 'cjs', define: { 'import.meta.url': '"file:///release/components/"' } }), out = { exports: {} }
-    new Function('module', 'exports', 'require', 'h', code)(out, out.exports, (from: string) => load(`${from.slice('./'.length)}.tsx`), h)
-    return out.exports
-  }
-  return load(`${name}.tsx`)[name]!(props)
-}
 const wordsIn = (one: unknown): string => (typeof one === 'string' ? one : (one as Drawn).inside.map(wordsIn).join(''))
 
 test('no word of a part ends the code that it is written into', () => {

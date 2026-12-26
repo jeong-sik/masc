@@ -46,7 +46,7 @@ export interface Built {
 }
 
 /** What a part shows of that which is given to it, and what else. The other is an attribute that is nothing but that. */
-export const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{[\w-]+\}$/
+export const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{([\w-]+)\}$/
 /** The name of a slot, '' for one without a name. */
 export const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) && node.tagName === 'slot' ? attributeOf(node, 'name') ?? '' : undefined)
 

@@ -1,16 +1,19 @@
-// The elements that a page takes from a release, held against a drawing, which
-// says what a part means.
+// What a page takes from a release, held against a drawing, which says what a
+// part means.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
-import { componentsOf } from '../src/carry/components/part.ts'
+import { type Components, componentsOf } from '../src/carry/components/part.ts'
+import { reactFiles } from '../src/carry/components/react.ts'
 import { sheetFile } from '../src/carry/sheet.ts'
 import { compose } from '../src/compose.ts'
+import type { Part } from '../src/expand.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { browser, drawing } from './program.ts'
+import { type Drawn, run } from './reacted.ts'
 import { visit } from './visit.ts'
 
 const PARTS = [
@@ -32,9 +35,13 @@ const SHEET = `<p>Press <ui-button>K</ui-button> or <ui-button tone="loud" title
 <ui-link to="#a" file="loaf.svg"></ui-link><ui-link to="&#1; java&#10;script:stop()" file="none.svg"/>
 <ui-table/><ui-card><ui-table slot="head" first="in a head"></ui-table></ui-card>`
 
-test('an element of a release draws what its part draws', { ...drawing, timeout: 300_000 }, async t => {
+/** A folder with the elements of a release in it, and a browser that opens pages there. */
+async function disk(t: TestContext, components: Components) {
   const folder = await mkdtemp(join(tmpdir(), 'design-elements-')), file = join(folder, 'page.html'), eyes = await startBrowser(browser!)
   t.after(async () => { await eyes.close(); await rm(folder, { recursive: true, force: true }) })
+  const scripts = new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, 'try', new Map([['loaf.svg', 'loaf.svg']]))]))
+  await mkdir(join(folder, 'components'))
+  for (const [name, code] of scripts) await writeFile(join(folder, 'components', `${name}.js`), code)
   /** What stands in the page, to the last text. A picture lies elsewhere in each, and has the same name. */
   const held = async (page: string) => {
     await writeFile(file, page)
@@ -47,12 +54,16 @@ test('an element of a release draws what its part draws', { ...drawing, timeout:
     })
     return { opened, found }
   }
-  const { components } = componentsOf(PARTS), scripts = new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, 'try', new Map([['loaf.svg', 'loaf.svg']]))]))
-  await mkdir(join(folder, 'components'))
-  for (const [name, code] of scripts) await writeFile(join(folder, 'components', `${name}.js`), code)
-  const drawn = await held(compose({ html: SHEET, lang: 'en', css: '', parts: PARTS, assets: new Map() }).leaving(''))
-  const sheet = (names: readonly string[]) => sheetFile({ sheet: SHEET, lang: 'en', parts: PARTS, components, styles: [], scripts: names.map(name => `components/${name}.js`), address: () => undefined }).page
-  const names = [...scripts.keys()], one = await held(sheet(names))
+  return { scripts, held }
+}
+const drawnOf = (sheet: string, parts: readonly Part[]) => compose({ html: sheet, lang: 'en', css: '', parts, assets: new Map() }).leaving('')
+/** The page that takes the parts as elements, with the files of these. */
+const sheetOf = (sheet: string, parts: readonly Part[], components: Components, names: readonly string[]) =>
+  sheetFile({ sheet, lang: 'en', parts, components, styles: [], scripts: names.map(name => `components/${name}.js`), address: () => undefined }).page
+
+test('an element of a release draws what its part draws', { ...drawing, timeout: 300_000 }, async t => {
+  const { components } = componentsOf(PARTS), { scripts, held } = await disk(t, components), sheet = (names: readonly string[]) => sheetOf(SHEET, PARTS, components, names)
+  const drawn = await held(drawnOf(SHEET, PARTS)), names = [...scripts.keys()], one = await held(sheet(names))
   assert.deepEqual(one.found, drawn.found)
   // An element can be there before those that it stands in, or that stand in it.
   assert.deepEqual((await held(sheet(names.toReversed()))).found, drawn.found)
@@ -67,4 +78,29 @@ test('an element of a release draws what its part draws', { ...drawing, timeout:
     late.setAttribute('title', 'late'); late.append(inside); place.append(late); inside.click()
     return [place.querySelector('button')?.title, place.querySelector('ui-button'), pressed]
   }), ['late', null, 1])
+})
+
+/** What React makes of its elements. It has names of its own for some attributes, and leaves one out that is undefined or false. */
+const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked' }
+const markupOf = (one: unknown): string => {
+  if (typeof one === 'string') return one
+  const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([, value]) => value !== undefined && value !== false)
+  return `<${tag}${attributes.map(([name, value]) => ` ${AS_WRITTEN[name] ?? name}="${value === true ? '' : value}"`).join('')}>${inside.map(markupOf).join('')}${tag === 'input' ? '' : `</${tag}>`}`
+}
+
+test('what is given empty is there, and what is not given, or is space alone, is not: in a drawing, as elements and in React', { ...drawing, timeout: 60_000 }, async t => {
+  const parts = [
+    { name: 'tick-box', html: '<label title="{note}"><input type="checkbox" checked="{on}"><slot>Take it</slot></label>' },
+    { name: 'two-boxes', html: '<p><tick-box on="{on}" note="{note}">\n<slot></slot>\n</tick-box><tick-box on>{word}</tick-box></p>' },
+  ]
+  const { components } = componentsOf(parts), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map(), '').files.map(f => [f.file, f.text]))
+  const ticked = '<label><input type="checkbox" checked="">Take it</label>'
+  for (const [attributes, props, first] of [
+    ['', {}, '<label><input type="checkbox">Take it</label>'],
+    [' on note="" word=""', { on: true, note: '', word: '' }, '<label title=""><input type="checkbox" checked="">Take it</label>'],
+  ] as const) {
+    const sheet = `<two-boxes${attributes}>\n</two-boxes>`, wanted = `<p>${first}${ticked}</p>`
+    const [drawn, elements] = [await held(drawnOf(sheet, parts)), await held(sheetOf(sheet, parts, components, [...scripts.keys()]))]
+    assert.deepEqual([drawn.found.markup.trim(), elements.found.markup.trim(), markupOf(run(react, 'TwoBoxes', props))], [wanted, wanted, wanted])
+  }
 })

@@ -4,7 +4,7 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
 import type { Loss } from '../../loss.ts'
-import { attributeOf, isElement, isText } from '../../tree.ts'
+import { attributeOf, isBlank, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
 import { attributesOf, type Components, hasHole, type Hole, partAt, piecesOf, textIn } from './part.ts'
@@ -45,11 +45,11 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (parts.length === 1 && typeof first === 'object') return first.code
       return parts.every(p => typeof p === 'string') ? quoted(parts.join('')) : `\`${parts.map(p => (typeof p === 'string' ? escaped(p.replace(/[\\`]|\$\{/g, '\\$&')) : `\${${p.code}}`)).join('')}\``
     }
-    /** Words with props in them. An attribute that is one prop, and is given nothing, is not there. */
+    /** Words with props in them. An attribute that is one prop is not there where nobody gives that. */
     const filled = (text: string, whole = false, asCode = quoted): readonly Said[] => piecesOf(text).map(piece => {
       if (typeof piece === 'string') return piece
       const { code, sure } = prop(piece, asCode)
-      return { code: sure ? code : whole ? `${code} || undefined` : `${code} ?? ''` }
+      return { code: sure || whole ? code : `${code} ?? ''` }
     })
     const addressOf = (file: string) => `new URL('../pictures/${file}', import.meta.url).href`
     const shown = (picture: string): Said => {
@@ -88,15 +88,16 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       const pieces = piecesOf(text), [first] = pieces
       if (pieces.length === 1 && typeof first === 'object') {
         const { code, is, sure } = prop(first, words)
-        // What was given as nothing is not there, as in the part itself.
-        return is.kind !== kind ? undefined : kind === 'words' && !sure ? `${code} || undefined` : code
+        // Any words turn it on, also none at all, as in the part itself.
+        if (kind === 'switch' && is.kind === 'words') return sure ? 'true' : `${code} !== undefined`
+        return is.kind === kind ? code : undefined
       }
       if (kind === 'words') return words(text)
       if (kind === 'style') return style(text)
       if (pieces.some(p => typeof p !== 'string')) return undefined
       // Of what is on or off, only hidden has a third way to be.
       if (kind === 'switch' && /^until-found$/i.test(text)) lose('hidden="until-found"', 'approximated', 'React knows hidden as on or off, so a search in the page does not open what stands in it.')
-      return kind === 'switch' ? 'true' : kind === 'choice' ? quoted(text) : isNumber(text) ? text : undefined
+      return kind === 'switch' ? 'true' : kind === 'choice' ? (text ? quoted(text) : undefined) : isNumber(text) ? text : undefined
     }
     const written = (property: string, code: string) => (code === 'true' ? property : /^"/.test(code) && isLiteral(JSON.parse(code) as string) ? `${property}=${code}` : `${property}={${code}}`)
 
@@ -140,17 +141,33 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
       return open(typedTag(tag) ?? other(tag), attributes(node), inside)
     }
+    /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
+    const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotOf(node) === undefined || node.childNodes.some(gives) : isText(node) && piecesOf(node.value).some(p => typeof p === 'string' && !isBlank(p)))
+    /** The props that it gives something with, as code that is nothing where they are nothing. */
+    const handed = (node: Tree.ChildNode): string[] => {
+      const slot = slotOf(node)
+      if (isElement(node)) return slot === undefined ? [] : [slots.get(slot)!, ...node.childNodes.flatMap(handed)]
+      const holes = isText(node) ? piecesOf(node.value).filter(p => typeof p !== 'string') : []
+      return holes.map(hole => { const { code } = prop(hole); return `${code.includes('??') ? `(${code})` : code} || undefined` })
+    }
     /** Another part, whose attributes are its props and whose content goes where its slots are. */
     const part = (node: Tree.Element): string => {
       const inner = propsOf(node.tagName), tag = called.get(node.tagName)!
       const props = attributesOf(node).flatMap(({ name: attribute, value: text }) => {
         const takes = inner.given.get(attribute)
-        // A name that is given nothing is as good as not given, but for one that has words of its own.
-        if (!takes || (text === '' && takes.kind !== 'words' && takes.otherwise === undefined)) return []
+        // An empty number or style is as good as none, unless the part has one of its own for when there is none.
+        if (!takes || (text === '' && takes.otherwise === undefined && (takes.kind === 'number' || takes.kind === 'style'))) return []
         return [written(takes.name, value(takes.kind, text) ?? `(${words(text, true)}) as never`)]
       })
       const goes = (child: Tree.ChildNode) => (isElement(child) ? attributeOf(child, 'slot') ?? '' : '')
-      const into = (slot: string) => children({ ...node, childNodes: node.childNodes.filter(c => goes(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)) })
+      const into = (slot: string): string[] => {
+        const all = node.childNodes.filter(c => goes(c) === slot).map(c => (isElement(c) ? { ...c, attrs: c.attrs.filter(a => a.name !== 'slot') } : c)), inside = children({ ...node, childNodes: all })
+        if (all.some(gives)) return inside
+        const maybe = all.flatMap(handed), any = maybe.map(code => (code.includes('||') ? `(${code})` : code)).join(' ?? ')
+        if (maybe.length < 2 && inside.length < 2) return maybe.map(code => `{${code}}`)
+        // Where nobody gives these, the space around them is nothing either.
+        return maybe.length ? [`{${maybe.length > 1 ? `(${any})` : any} == null ? undefined : ${only(inside)}}`] : []
+      }
       for (const [slot, property] of inner.slots) if (slot) {
         const inside = into(slot)
         if (inside.length) props.push(`${property}={${content(inside)}}`)
@@ -171,7 +188,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
         if (isComment(node)) return [`{/* ${commented(node)} */}`]
         if (!isText(node)) return []
         const before = nodes[i - 1], after = nodes[i + 1], opens = before ? space.isBlock(before) : edge, ends = after ? space.isBlock(after) : edge, exact = space.counts(node)
-        if (!/[^ \t\n\r\f]/.test(node.value) && (WORDLESS.has(within) || (!exact && (opens || ends)))) return []
+        if (isBlank(node.value) && (WORDLESS.has(within) || (!exact && (opens || ends)))) return []
         if (exact) return piecesOf(node.value).map(p => (typeof p !== 'string' ? `{${prop(p).code}}` : /^\s|\s$/.test(p) ? `{${quoted(p)}}` : text(p)))
         const pieces = piecesOf(node.value.replace(/[ \t\n\r\f]+/g, ' '))
         return pieces.flatMap((piece, k) => {

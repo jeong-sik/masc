@@ -7,7 +7,7 @@ updated: 2026-11-16
 author: claude
 supersedes: []
 superseded_by: null
-related: ["main-domain-scheduler-latency", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs"]
+related: ["main-domain-scheduler-latency"]
 ---
 
 # RFC: OS mutex 를 쥔 채 멈춘 fiber 는 잠금을 놓을 때 실패한다
@@ -357,7 +357,7 @@ RFC 가 Draft 일 때 native stack 으로 묶는다. 층마다 자기 changelog 
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| L0 | 이 RFC 와 시험 기록 | `python3 scripts/rfc-generate-index.py --check` |
+| L0 | 이 RFC 와 시험 기록 | 문서 검토 (frontmatter·링크 확인) |
 | L1 | `Os_mutex`, `Systhread_host.await` 빠른 길 지우기, 비용 측정 | §6.1 |
 | L2 | posix 고정(D6): `Eio_main.run` 을 `Eio_posix.run` 으로 | 층마다 CI 전체 |
 | L3 부터 | 잠금을 디렉터리 단위로 옮기기 | 층마다 CI 전체 (§6.2) |

@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["exact-lane-walks-one-slot-list", "provider-path-rest", "lane-row-offers-actions-filled-from-its-own-fields"]
+related: ["exact-lane-walks-one-slot-list", "lane-row-offers-actions-filled-from-its-own-fields"]
 ---
 
 # exact lane 은 슬롯 고리이고, 분배 방식은 걷기가 고리에 들어가는 자리를 정한다

@@ -7,7 +7,7 @@ updated: 2026-12-20
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modules", "an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did", "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs", "a-patch-cable-runs-a-named-keeper-walk", "patchbay-stages-first-class-modules-across-bays"]
+related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modules", "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"]
 ---
 
 # RFC: 운영자 퀴즈는 Patchbay 케이블로 움직이고, 답과 정답은 운영자만 읽는다

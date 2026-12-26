@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-14
 updated: 2026-12-15
 author: claude
-related: ["patchbay-stages-first-class-modules-across-bays"]
+related: []
 ---
 
 # RFC: Keeper 하나가 계속 거절해도 다른 Keeper 의 사건은 멈추지 않는다

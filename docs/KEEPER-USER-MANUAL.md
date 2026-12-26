@@ -4,8 +4,6 @@ status: runbook
 
 # Keeper user manual
 
-[한국어](KEEPER-USER-MANUAL.ko.md)
-
 A Keeper is a long-running agent that MASC starts, supervises, and records. It
 picks up tasks from the shared workspace, runs turns on a model, edits files and
 runs commands inside a sandbox profile, and posts what it did back to the board.
@@ -75,8 +73,8 @@ file:line, how to reproduce it, and what you think causes it.
 
 ### Edit one Keeper in the dashboard
 
-As an admin, open **Keepers → Operator**, choose a Keeper and open **설정 → 지시문 · 동작**
-(Settings → Instructions & Behavior).
+As an admin, open **Keepers**, choose an operator Keeper, and open **Settings**
+(**설정 → 지시문 · 동작**).
 Its three groups stand one under another on one page. Preview what the edits change
 (**바뀌는 것 보기**), then save them together (**저장**). They apply from the next turn.
 
@@ -110,7 +108,7 @@ Counted across the eleven Keepers on one live runtime, 2026-08-25:
 | `activation_mode` | — | `manual`: off until an operator starts it. `on_demand`: started with the server, works only when a message, mention, board event or due schedule arrives. `autonomous`: started with the server and also works on its own |
 | `instructions` | 11/11 | The Keeper's own instructions, composed with the shared runtime prompt; rejected if empty |
 | `sandbox_profile` | 11/11 | `docker`, `microvm`, or `remote_ssh`. A Keeper runs in one of them or not at all |
-| `group` | — | Optional group id for Pulse, Keepers, and Runtime. It is the file name of `config/groups/<id>.toml`, and that file has to exist. An omitted or blank value leaves the Keeper in no group. |
+| `group` | — | Optional group id for **Keepers**, **Observability → Pulse**, and **Observability → Usage & Quotas** (TUI: **1 Pulse**, **4 Keepers**, **5 Runtime**). It is the file name of `config/groups/<id>.toml`, and that file has to exist. An omitted or blank value leaves the Keeper in no group. |
 | `mention_targets` | 7/11 | The names that route a board mention to it |
 | `network_mode` | 6/11 | Network reachability for its sandbox |
 | `name` | 5/11 | Display name when it differs from the filename |
@@ -560,14 +558,16 @@ group as `null`. Named groups sort alphabetically before the unassigned
 group. The TUI fleet list still displays a shared name prefix or `Other` for
 unassigned Keepers.
 
-**Pulse**, **Keepers (`Companies` mode)**, and **Runtime → Efficiency & Spend**
-use `keeper.group` to organize fleet rows and roll up activity and spend. For
+In the web dashboard, **Keepers**, **Observability → Pulse**, and
+**Observability → Usage & Quotas** (in the TUI: **1 Pulse**, **4 Keepers**, and
+**5 Runtime → Efficiency & Spend**) use `keeper.group` to organize fleet rows
+and roll up activity and spend. For
 an existing Keeper, edit `keeper.group` in `.masc/config/keepers/<name>.toml`
 (or via `POST /api/v1/config/patch` with `target=keeper:<name>`, `next_turn`
 reload scope), in the dashboard Keeper Settings panel (the `keeper.group`
 field), or in TUI **4 Keepers → Dive → Config** (the same schema field); the
 Dive summary row only mirrors it read-only. For a new Keeper, you can set
-`keeper.group` during creation via `n` on **4 Keepers** (or the **4 Keepers &
+`keeper.group` during creation via `n` on **4 Keepers** (or the **2 Keepers &
 Companies** tab in Settings `,`). The id has to name an existing group file
 in every one of these places. The TUI has no group editor, so a group that
 does not exist yet is created from the dashboard or by writing the file.
@@ -707,7 +707,7 @@ capacity.
    `operator_authority = true` at the top of the installation declaration.
    Only the operator can see this installation.
 2. In **Settings → Shared folders**, select **Add-on 할당** and choose a running
-   installation. You can also open the installation in **Lanes → Add-ons**
+   installation. You can also open the installation in **Lanes → Add-on**
    and select **공유 폴더 → 폴더 연결**. Read is the default. For a destination
    folder select **읽기 · 추가** to allow new files, then **할당 저장**.
 3. After running **copy**, match the observation's action request ID to the
@@ -1117,7 +1117,7 @@ A Keeper can be `running` and `stale` at once. That means the process is alive
 and its heartbeat is late, which is a different problem from a dead process.
 
 The terminal UI is the fastest place to watch several at once: **4 Keepers**
-for the grouped fleet roster and 5-tab Keeper Dive, and **6 Infra → Activity &
+for the grouped fleet roster and 6-tab Keeper Dive, and **6 Infra → Activity &
 Logs** for live events and system logs as they land. See
 [`docs/TUI-GUIDE.md`](TUI-GUIDE.md).
 
@@ -1553,10 +1553,10 @@ conversation. `keeper_artifact_publish` accepts `title`, `summary`, `format`
 (`markdown` or `html`) and the complete `content`. Optional `task_id` and
 `goal_id` link it to the work. The running Keeper supplies the author identity.
 
-Open **Work → Artifacts** in the web dashboard to search the published list and
-read a document in a viewport-filling reader (in TUI v2.6, open **3 Knowledge →
-Artifacts** to browse artifact metadata and copy
-SHA-256 hashes; HTML preview and download remain on the web dashboard/API). Use
+Open **Knowledge → Artifacts** in the web dashboard to search the published list
+and read a document in a viewport-filling reader (in TUI v2.6, open
+**3 Knowledge → Artifacts** to browse artifacts, preview structured HTML/Markdown/JSON,
+copy raw bodies or SHA-256 hashes, and export files locally). Use
 Back to list to
 return to the catalog; expand Report information for author and work links.
 The reader offers preview, source, version selection, copy-link
@@ -1673,7 +1673,7 @@ message. A checkpoint keeps unfinished requests pending; completion
 acknowledges the requests admitted to that turn. An arrival preview alone
 does not acknowledge a request.
 
-Open **Work → 예약** (Schedules) in Dashboard. Select a Keeper, then choose
+Open **Work → Schedules** in Dashboard. Select a Keeper, then choose
 the upcoming list or the retained ledger. The detail shows the saved prompt,
 next due time, last observation and most recent retained failure. Creation
 and edit times come from the schedule ledger. Older rows can have a recorded

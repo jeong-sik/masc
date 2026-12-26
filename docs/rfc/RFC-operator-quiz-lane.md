@@ -5,7 +5,7 @@ status: Draft
 created: 2026-10-20
 updated: 2026-12-24
 author: claude
-related: ["0471", "0465", "cli-runtimes-as-lane-slots", "every-lane-is-one-row-in-one-registry", "schedule-history-and-outcome"]
+related: []
 ---
 
 # RFC: Operator quiz
@@ -893,7 +893,7 @@ The core pieces in S1 are already generic: K1 declares any named output and K2 h
 
 | Layer | Slice | Kind | Content | Tests |
 |---|---|---|---|---|
-| L0 | | doc | This RFC | `scripts/rfc-generate-index.py --check` |
+| L0 | | doc | This RFC | Doc review (frontmatter and links) |
 | L1 | S1 | core | K1 config: `[world.exact_outputs]` in the manifest; `[runtime.addon_exact_lanes.<id>.<name>]`; the typed owner on `exact_output_lane_decl`; publication with built-in lanes | Manifest: schema file read, unsupported keyword refused, unknown key refused. TOML: the same key rules, body-deadline gap and CLI schema-channel refusals for add-on tables. Publication: add-on lanes are Optional, and `enabled = false` resolves to `Exact_lane_off`. Account removal and preset capture include add-on lanes. |
 | L2 | S1 | core | K2 ports and cycle, plus the K1 runner and retention | A fixture worker (Python, like `addons/tests`) and a loopback HTTP provider fixture, as the sampling integration scenario uses (`docs/design/lane-addon-model-boundary.md:146-153`). Covered: the request is retained before the provider call; each row of §4.4 Recovery after a crash, with one provider call at most; an unconfigured lane or a rate limit leaves the request undelivered, tried once per cycle and again on each of the five triggers; `not_allowed` for an undeclared output; `request_id_reused`; `relisted_delivered_request` ends the cycle; a schema-invalid answer advances to the next slot; the CLI tail runs; `result_exceeds_frame`. |
 | L3 | S1 | core | K3 `board` and `repository` grants; `read_records`, `read_file`; page retention | `not_allowed` for an ungranted source and for `read_file` outside `paths`; Keeper-owned and manual installations hold no grants; a missing `visibilities` refused; cursors move forward; the hash in the result equals the retained blob. |

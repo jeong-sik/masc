@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-01
 updated: 2026-12-05
 author: vincent
-related: ["tui-slot-knows-the-read-it-waits-for", "#56039", "#56018", "#55562", "#55532", "#57231", "#57232", "#57233"]
+related: ["tui-slot-knows-the-read-it-waits-for"]
 ---
 
 # RFC tui-rereads-what-the-notice-names: TUI 는 알림이 말한 것만 다시 읽는다

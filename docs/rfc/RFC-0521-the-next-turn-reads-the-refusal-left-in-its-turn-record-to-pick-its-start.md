@@ -7,7 +7,7 @@ updated: 2026-11-26
 author: claude
 supersedes: []
 superseded_by: null
-related: ["keeper-context-window-in-tokens", "tool-results-age-out-of-context", "retained-results-carrier-shrinks-to-an-address", "0449"]
+related: ["keeper-context-window-in-tokens", "tool-results-age-out-of-context"]
 ---
 
 # RFC-0521: 다음 턴은 턴 기록에 남은 거절을 읽고 시작점을 고른다

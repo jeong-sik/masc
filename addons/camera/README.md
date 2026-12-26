@@ -20,9 +20,9 @@
 
 서버가 이 패키지를 싣고 있습니다. 워커는 설치할 때 masc 옆에 함께 놓이는 `masc-addon-worker`입니다.
 
-[설치 선언 예시](../../docs/examples/lane-addons/camera.toml)를 Lane Add-ons의 선언 편집기에서
+[설치 선언 예시](../../docs/examples/lane-addons/camera.toml)를 Lane Add-on의 선언 편집기에서
 `camera.toml`로 새로 등록합니다. 선언은 `package = "camera"`로 이 패키지를 고릅니다.
-서버 워크스페이스에서 `masc carried-addon-setup --declared`를 실행하면 패키지 폴더를 씁니다.
+서버 작업 공간에서 `masc carried-addon-setup --declared`를 실행하면 패키지 폴더를 씁니다.
 릴리스 설치는 설치 끝에 이 명령을 실행합니다.
 결과 행의 `preview_url`에 실제 주소가 표시됩니다.
 서버가 실행되는 컴퓨터에서 그 주소를 엽니다. 공개 프록시로 전달하지 마세요.

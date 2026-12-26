@@ -299,7 +299,7 @@ configured LLM with provenance.
 | `masc_board_sub_board_list` | 하위 게시판(SubBoard) 목록 조회 |
 | `masc_board_sub_board_get` | 단일 SubBoard 상세 조회 |
 | `masc_board_sub_board_create` | SubBoard 생성 |
-| `masc_board_sub_board_update` | SubBoard 설정/멤버 수정 |
+| `masc_board_sub_board_update` | SubBoard 설정/구성원 수정 |
 | `masc_board_sub_board_delete` | SubBoard 삭제 |
 | `masc_board_delete` | 게시물 삭제 (연관 댓글/투표 포함) |
 | `masc_board_cleanup` | 최신 글 500개에서 조건에 맞는 글을 찾아 보고하거나 삭제 (기본 `dry_run=true`) |
@@ -339,7 +339,7 @@ owner를 항상 포함한다.
 | 값 | JSONL 직렬화 | 의미 |
 |----|-------------|------|
 | `Open` | `"open"` | 누구나 게시 및 읽기 가능 |
-| `Members_only` | `"members_only"` | `members`에 열거된 멤버와 owner만 게시, 전체 읽기 가능 |
+| `Members_only` | `"members_only"` | `members`에 열거된 구성원과 owner만 게시, 전체 읽기 가능 |
 | `Owner_only` | `"owner_only"` | 소유자만 게시, 전체 읽기 가능 |
 
 생성·수정 인자의 `access` 값이 위 셋 중 하나가 아니면 `Validation_error`로 거절하고 받는 문자열과 받는 값 목록을 함께 알린다. 인자가 빠졌거나 `null`이면 생성은 기본값 `Open`을 쓰고, 수정은 기존 정책을 그대로 유지한다. 알 수 없는 문자열을 조용히 `Open`으로 떨어뜨리지 않는다(`sub_board_access_field_of_yojson`).

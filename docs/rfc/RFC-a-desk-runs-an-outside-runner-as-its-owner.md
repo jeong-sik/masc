@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-19
 author: claude
-related: ["a-production-template-brings-qualified-desks-and-typed-checks", "keeper-turn-ends-while-waiting-for-a-receipt-state-machine", "a-turn-that-read-others-text-asks-before-acting-outward", "a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call"]
+related: ["a-turn-that-read-others-text-asks-before-acting-outward", "a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call"]
 ---
 
 # RFC a-desk-runs-an-outside-runner-as-its-owner: 책상이 운영자의 토큰으로 바깥 러너를 돌리고, 러너의 세션은 그 책상의 Keeper 가 맡는다
@@ -15,7 +15,7 @@ related: ["a-production-template-brings-qualified-desks-and-typed-checks", "keep
 
 ## 0. 요약
 
-[제작 템플릿 RFC](RFC-a-production-template-brings-qualified-desks-and-typed-checks.md)는 바깥 제작 흐름 하나를 Patchbay 책상으로 옮겼다. 그 템플릿의 게시 책상은 만든 페이지를 바깥 서비스의 기록 밖에 올린다. 그래서 페이지에 주인과 판(revision)과 저자가 남지 않는다.
+기존 제작 템플릿 구현은 바깥 제작 흐름 하나를 Patchbay 책상으로 옮겼다. 그 템플릿의 게시 책상은 만든 페이지를 바깥 서비스의 기록 밖에 올린다. 그래서 페이지에 주인과 판(revision)과 저자가 남지 않는다.
 
 바깥 서비스에서 "내가 만든 페이지"가 되는 길은 하나다. 그 서비스의 러너를 운영자 자신의 토큰으로 돌리는 것이다. 러너는 통과한 페이지를 그 사람의 공간에 바로 공개한다. 이 RFC 는 masc 책상이 그 러너를 돌리게 한다.
 
@@ -168,7 +168,7 @@ Docker 샌드박스는 고르지 않는다(§5).
 
 - 확인받은 이름과 주제는 시작 명령의 인자로만 넘긴다. 시작 명령은 그 인자로만 러너의 요청을 만들고, 러너에게 인자나 표준 입력으로 넘긴다. 요청을 파일로 둬야 한다면 Keeper 루트 밖에 둔다. Keeper 가 쓴 파일에서 읽으면, Keeper 가 루트 안에서 승인 없이 고칠 수 있다. D6 뒤에는 시작이 승인보다 늦게 worker 에서 도니 그 틈이 더 길다. 인자로 넘기면 judge 가 확인받은 값을 보고, 그 값이 그대로 러너에게 간다.
 - 시작 명령은 페이지 이름이 운영자 공간 안인지 먼저 본다. 공간 밖 이름은 시작하지 않고 까닭을 남긴다. 러너는 그 이름으로도 끝까지 돌고 아무것도 올리지 않기 때문이다(§1.4).
-- 요청 글은 남이 쓴 글일 수 있다. [남이 쓴 글을 읽은 턴 RFC](RFC-a-turn-that-read-others-text-asks-before-acting-outward.md)가 구현되면 같은 확인이 엔진에서도 걸린다. 이 책상은 그것을 기다리지 않고 지시문으로 먼저 묻는다.
+- 요청 글은 남이 쓴 글일 수 있다. 외부 글(`outside_text`) 승인 규칙이 엔진에서 같은 확인을 걸지만, 이 책상은 지시문으로 먼저 묻는다.
 
 운영자가 확인하는 것은 시작뿐이다. 공개될 내용은 확인하지 않는다. 그 사이에 열린 길이 있다.
 

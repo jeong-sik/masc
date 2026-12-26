@@ -35,11 +35,11 @@ The key distinction is:
 | `<resolved-config-root>/runtime.toml` `[fusion]` | fusion policy | `Patchbay_fusion_host` when a cable starts a deliberation (`Fusion_config_loader.load`) | next deliberation | `request_dynamic` | invalid TOML blocks the fusion policy load |
 | `<resolved-config-root>/runtime.toml` `[keeper_readers]` | who reads an Operator Keeper besides an Admin session | each judgement of a read (`Runtime.operator_keeper_readers`) | next read after a committed write through the settings screen or the runtime.toml editor | `request_dynamic` | a value other than `"admins"` or `"everyone"` refuses the save |
 | `<resolved-config-root>/candle.toml` | explicit Candle payout policy and portrait accessory prices | each Candle request (`Candle_config.load`) | next request | `request_dynamic` | no file means off; enabling requires the complete [payout policy](guides/candle-payout-policy.md), including nonempty grade amounts and matching criteria, explicit sharing/tie/deduction rounding policies and half_life; item prices in `shop.prices_milli` override explicit slot prices in `shop.slot_prices_milli`; items with neither price stay Unpriced; empty, incomplete, unreadable, malformed, unknown-key or overflowing policies disable Candle with a reason without stopping the server |
-| `<base-path>/.masc/operator/places.toml` | the operator's named places that a dashboard device's position is judged against | each place save, delete and position report (`Operator_context_places_file`) | next request | `request_dynamic` | no file means no places; a file that does not parse, has an unknown key, misses a key, repeats a name or holds an out-of-range value is refused whole and never written over; a refusal names the entry and key but no value; written 0600 by the dashboard; kept outside the config root so a Keeper's Docker sandbox does not mount it ([RFC](rfc/RFC-a-keeper-reads-the-operator-situation-from-dashboard-devices.md)) |
+| `<base-path>/.masc/operator/places.toml` | the operator's named places that a dashboard device's position is judged against | each place save, delete and position report (`Operator_context_places_file`) | next request | `request_dynamic` | no file means no places; a file that does not parse, has an unknown key, misses a key, repeats a name or holds an out-of-range value is refused whole and never written over; a refusal names the entry and key but no value; written 0600 by the dashboard; kept outside the config root so a Keeper's Docker sandbox does not mount it |
 
 ## Current Behavior by File
 
-### `runtime.toml`
+### `runtime.toml` — Keeper runtime settings
 
 - Loaded once at boot from
   [`Keeper_runtime_config.load_and_apply`](../lib/keeper_runtime/keeper_runtime_config.ml)
@@ -88,7 +88,7 @@ Operational meaning:
 - See the [installation guide and supported example](guides/lane-addon-toml.md)
   for updates, removal, and the boundary with subsequent composition features.
 
-### `runtime.toml`
+### `runtime.toml` — Models, providers, and orders
 
 - TOML parsing lives in
   [`Runtime_toml`](../lib/runtime/runtime_toml.ml) (`parse_file` for the path,
@@ -132,8 +132,9 @@ Operational meaning:
   write, at **Read again**, or at restart; a plain file edit does not reach the
   next turn.
 - A server that refuses the accounts or the orders of the file runs no Keepers.
-  The first committed write starts them, on the Models screen or with
-  `masc models connect` too. After a hand edit, have the Models screen read the file
+  The first committed write starts them — from the Dashboard **Models** screen,
+  TUI `Ctrl+L`, `masc setup`, or the JSON-on-stdin `masc models connect` plumbing
+  command. After a hand edit, have the Models screen read the file
   (`r` in the terminal), run `masc setup` once, or restart the server.
 - `[fusion]` is also read from this file by `Fusion_config_loader.load` when a
   Patchbay cable starts a deliberation. Fusion edits therefore take effect on

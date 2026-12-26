@@ -38,7 +38,7 @@ observable.
 | Gate mode and judge runtime | MASC Gate config | generic, no product/tool cases |
 | Scheduler conditions | MASC Scheduler | explicit time/event expressions |
 | Connector bindings | Connector config | typed external space identity |
-| Fusion panel/Judge | Fusion config | explicit members, each the name of an order |
+| Patchbay panel deliberation (`[fusion]`) | Patchbay config | explicit panel members, each the name of an order, plus Judge runtime |
 
 Checked-in constants are preferred when a value is an invariant rather than an
 operator choice. Configurability is not added speculatively.
@@ -81,7 +81,7 @@ score, or vendor-specific branch. An account that failed on timeout, 5xx or
 network is deprioritized behind the remaining healthy ones until it answers
 (`#36935`, `#43375`). One refused for a rate limit or quota stays behind them
 until the time the provider stated, or the fallback floor (429) or cap (quota)
-when it stated none (RFC-provider-path-rest §3.3); an answer ends a rate limit
+when it stated none; an answer ends a rate limit
 or an unstated quota sooner. An account of a service that takes a key names it in
 `[providers.<account>.credentials]`; a turn goes past an account without that table
 (`#42927`, `#42933`). Provider outcomes are recorded and returned to the
@@ -191,16 +191,17 @@ space and channel identity. Secrets/credentials remain at the connector's
 credential boundary. Core MASC configuration does not recognize Discord,
 GitHub, or another product in authorization logic.
 
-## 6. Fusion
+## 6. Patchbay Panel Deliberation (`[fusion]`)
 
-Fusion configuration declares panel members and a Judge runtime explicitly.
+The `[fusion]` configuration table declares panel members and a Judge runtime
+explicitly for multi-model panel deliberation in Patchbay.
 Each member result or failure is durable; the Judge receives the complete
 available evidence asynchronously. There is no minimum response quorum,
 majority authority, fixed concurrency budget, token budget, or semantic timeout
 formula. The conclusion leaves through the `out.settled` or `out.degraded` jack
 of the preset's Patchbay module, and the cables there decide who receives it.
 
-Judge-of-Judges is a wiring of the same Fusion seats in Patchbay, not a new
+Judge-of-Judges is a wiring of the same deliberation seats in Patchbay, not a new
 hierarchy.
 
 ## 7. Observability

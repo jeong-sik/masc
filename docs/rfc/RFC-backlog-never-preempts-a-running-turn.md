@@ -6,7 +6,7 @@ created: 2026-10-29
 updated: 2026-11-16
 revision: 6
 author: claude
-related: ["0441", "0377", "event-queue-admit-all-ready", "keeper-recall-reaches-the-turn", "arrived-stimuli-reach-the-running-turn"]
+related: []
 ---
 
 # RFC: 쌓인 대기열은 실행 중인 턴을 멈추지 않는다 — 끝낼 때는 Keeper 가 정한다

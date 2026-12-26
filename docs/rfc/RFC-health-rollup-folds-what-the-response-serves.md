@@ -7,7 +7,7 @@ updated: 2026-11-27
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0484"]
+related: []
 ---
 
 # RFC health-rollup-folds-what-the-response-serves: /health 롤업은 응답에 실린 구역을 한 번 접는다

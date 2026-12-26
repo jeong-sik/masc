@@ -132,7 +132,7 @@ val owner_of_reason : unreadable -> owner
 - `Harness` 소유면 요청은 기록되고 모델을 부르지 않는다. 검증 준비에서 그 항목만 같은 resolver 로 다시 읽는다. `Rate_limited` 는 `reset_at` 까지 기다린다. 읽히면 그 자리에서 `Unreadable` 을 `Read` 로 바꾼다. 덧붙이지 않는다. 못 읽은 항목이 남으면 original 을 보존하지 않고 준비 단계에서 보류한다. 다 읽히면 original 을 보존하고 그 때 `create_task_review` 가 요청 파일에서 질문을 계산한다(`lib/verification_authority_tools.ml:807-813`). 제출 때 계산하지 않는다. 기록은 그 뒤에 바뀌지 않는다. maintenance pulse 마다 다시 시도하고 끝내 안 읽히면 판정 없이 멈춘 것으로 운영자 목록에 싣는다(L2b, `docs/rfc/RFC-a-stalled-handoff-reaches-the-one-who-can-move-it.md:455`). 지금 있는 보류 기계를 쓰고 새 상태를 만들지 않는다.
 - 판정자는 `Unreadable` 을 보지 않는다. 판정자의 입력은 `Read` 와 `Note` 다.
 - 이 정책이 §1.5 의 다섯을 하나로 맞춘다. 제출을 거절하는 경우는 `Submitter` 소유뿐이다. board·fusion capture 실패의 사유(`lib/verification_collaboration_evidence.ml:5-7`)도 같은 규칙으로 갈린다. 없는 글과 읽을 수 없는 글은 제출자 몫이고 저장고 장애는 하네스 몫이다. #38583 의 meta 거절은 D5 가 지운다. artifact 없음은 없는 blob 이 되어 거절이고 잘림은 없어진다.
-- 이 정책은 이전 기록 넷과 다르다. #44713(2026-10-21) 은 artifact 에 게이트를 두지 않았다. `docs/RELIABLE-CHANGE-ROADMAP.md:67`·119·122 의 경계 suite 문구는 기록을 적었다. RFC-0222 는 「빠지거나 실패한 증거는 그 판단의 입력」 이라고 적었다. 이 정책은 그 입력을 판정자에게 넘기지 않는다. LLM 이 판정한다는 것은 그대로다. 헌법 `<gates>` 의 `<order>` 는 게이트 추가를 success_bar 뒤로 붙잡는다(`docs/constitution.xml:526`). 운영자가 2026-11-26 에 이 정책을 골랐다(§6).
+- 이 정책은 이전 기록 넷과 다르다. #44713(2026-10-21) 은 artifact 에 게이트를 두지 않았다. 삭제 전 `docs/RELIABLE-CHANGE-ROADMAP.md:67`·119·122 의 경계 suite 문구는 기록을 적었다. RFC-0222 는 「빠지거나 실패한 증거는 그 판단의 입력」 이라고 적었다. 이 정책은 그 입력을 판정자에게 넘기지 않는다. LLM 이 판정한다는 것은 그대로다. 헌법 `<gates>` 의 `<order>` 는 게이트 추가를 success_bar 뒤로 붙잡는다(`docs/constitution.xml:526`). 운영자가 2026-11-26 에 이 정책을 골랐다(§6).
 
 ### D4. 판정자는 기록만 읽는다
 
@@ -152,7 +152,7 @@ val owner_of_reason : unreadable -> owner
 ### D6. 거절의 처분은 판정과 같은 쓰기에서 정한다
 
 - 판정 커밋에서 producer 의 Keeper meta 를 한 번 읽어 처분을 판정 행에 적는다. `To_keeper_queue of string` 또는 `To_session of string` 이고 책임자를 함께 적는다.
-- 전달은 그 뒤의 이펙트다. Keeper 는 queue 로 간다. 세션의 Task 는 지금처럼 `todo` 로 바로 풀려 누구나 잡을 수 있다. 돌아오지 않는 세션의 Task 가 붙박이가 되지 않게 하는 것이다. 판정 행의 책임자는 그 세션의 agent 다. 세션이 돌아오지 않으면 Task 생성자가, 생성자도 없으면 운영자가 맡는다(`docs/RELIABLE-CHANGE-ROADMAP.md:123`). 그 agent 의 미답변 거절은 판정 행에서 projection 으로 `masc_status` 와 `masc_tasks` 에 보인다. 가시성은 projection 이다.
+- 전달은 그 뒤의 이펙트다. Keeper 는 queue 로 간다. 세션의 Task 는 지금처럼 `todo` 로 바로 풀려 누구나 잡을 수 있다. 돌아오지 않는 세션의 Task 가 붙박이가 되지 않게 하는 것이다. 판정 행의 책임자는 그 세션의 agent 다. 세션이 돌아오지 않으면 Task 생성자가, 생성자도 없으면 운영자가 맡는다(삭제 전 `docs/RELIABLE-CHANGE-ROADMAP.md:123`). 그 agent 의 미답변 거절은 판정 행에서 projection 으로 `masc_status` 와 `masc_tasks` 에 보인다. 가시성은 projection 이다.
 - 지운다. `still_unroutable`, `Producer_became_routable`, `Producer_route_unread`. lock 안의 재질문은 다른 결정이 아니라 경쟁 검사였고, 판정 커밋에서 한 번 읽으면 필요 없다.
 
 ### D7. GitHub 객체는 store 밖에서 읽는다
@@ -210,7 +210,7 @@ RFC-0224(2026-07-13) 는 같은 모양의 체크리스트를 「빠뜨림은 기
 
 ### 3.7 하네스 몫 실패를 판정자에게 넘긴다
 
-`Unreadable` 을 판정자에게 보이면 「읽지 못해 REJECT」 가 남는다. `Rate_limited` 는 `reset_at` 전에 다시 읽혀 실패하고 `Forbidden`·`Reader_unavailable` 은 매회 실패한다. 그 REJECT 은 제출자에게 간다. 판정 없이 멈추고 운영자 목록에 싣는 선례는 `docs/RELIABLE-CHANGE-ROADMAP.md:120` 의 「판정 없음」 이다.
+`Unreadable` 을 판정자에게 보이면 「읽지 못해 REJECT」 가 남는다. `Rate_limited` 는 `reset_at` 전에 다시 읽혀 실패하고 `Forbidden`·`Reader_unavailable` 은 매회 실패한다. 그 REJECT 은 제출자에게 간다. 판정 없이 멈추고 운영자 목록에 싣는 선례는 삭제 전 `docs/RELIABLE-CHANGE-ROADMAP.md:120` 의 「판정 없음」 이다.
 
 ### 3.8 문법이 덮기 전에 `Web_fetch` 를 지운다
 
@@ -238,7 +238,7 @@ RFC-0224(2026-07-13) 는 같은 모양의 체크리스트를 「빠뜨림은 기
 - 요청 기록은 sweep 가 자기 reader 로 읽는다(D8). 몸 항목의 참조만 세고 생산자가 쓴 문자열은 marker 로 읽지 않는다. 보통 트리로 읽으면 `[masc:blob sha256=` 로 시작하는 문자열 하나로 workspace 전체의 sweep 가 멈췄다.
 - 3층이 4층보다 먼저여야 한다. 아니면 지금 live 조회가 구해 주는 잘못된 경로(승인 제출의 `artifact_unreadable` 6개)가 거절로 바뀐다.
 - 5층은 경로 형태와 영속 모양의 hard cut 이다. 옛 경로 형태의 참조를 내는 제출은 `Invalid_reference` 로 거절된다. 옛 모양의 reader 를 만들지 않는다. 옛 요청 기록의 증거는 `Evidence_unavailable` 로 읽힌다(D1). 배포 전에 판정을 기다리던 요청을 비운다.
-- 4층과 함께 `docs/RELIABLE-CHANGE-ROADMAP.md` 의 경계 suite 문구 셋(`missing-artifact`, `producer-root-missing-mcp`, `producer-artifact-unreadable`)을 D3 대로 고친다.
+- 4층에서 경계 suite 문구 셋(`missing-artifact`, `producer-root-missing-mcp`, `producer-artifact-unreadable`)을 D3 대로 맞추는 문서 작업은 대상 로드맵 문서(`docs/RELIABLE-CHANGE-ROADMAP.md`) 삭제로 해당 없다.
 
 ## 5. 운영자에게 보이는 변화
 

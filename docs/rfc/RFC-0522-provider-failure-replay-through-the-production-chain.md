@@ -7,7 +7,7 @@ updated: 2026-11-17
 author: claude
 supersedes: []
 superseded_by: null
-related: ["turn-failure-visible-stop", "0492"]
+related: ["0492"]
 ---
 
 # RFC-0522: 실측 provider 실패를 로컬 대역 끝점에서 재생해 생산 호출 체인으로 고정한다

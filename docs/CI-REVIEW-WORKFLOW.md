@@ -103,8 +103,7 @@ and committed-credential checks. With `native-tui-source-sha`, it also offers an
 exact-source macOS TUI artifact and focused behavior checks. The default native
 scenario is `detail-ownership`; `workspace-files` packages its matching server
 and checks Git file discovery, workspace ownership and file confidentiality.
-See [native TUI proof](guides/NATIVE-TUI-PROOF.md) for the exact targets and
-receipt scope. It has no PR, push or scheduled trigger. Request it deliberately
+It has no PR, push or scheduled trigger. Request it deliberately
 when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
@@ -136,8 +135,7 @@ uses `release.yml` with an existing version tag, `rc_run_id`, and explicit
 Here complete candidate verification means full type/compile, installation on the supported platforms and every suite in the versioned essential behavior manifest. It
 does not mean repository-wide regression. Artifact publication and production
 readiness are separate claims: production-ready also requires every quantitative
-fleet, continuity, performance and Agent Core gate in
-[Production Readiness Gates](PRODUCTION-READINESS-GATES.md).
+fleet, continuity, performance and Agent Core verification gate.
 The publication job verifies its receipt and artifact checksums and uploads the
 existing distribution; it does not rebuild or rerun tests. A publication run is
 not full verification evidence for approval or merge. Development and release-profile OCaml type checks share

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-19
 author: claude
-related: ["keeper-declares-remote-mcp-servers", "a-keeper-connects-several-accounts-of-one-service"]
+related: []
 ---
 
 # RFC: Keeper 가 어떤 MCP 서버든 masc 를 거쳐 Hermes·OpenClaw 만큼 쓴다

@@ -143,8 +143,8 @@ PR 순서는 C1(Play 명부·보유자·좌석 만료) → C2(닿지 않는 Play
 ### 3.6 문서
 
 - 지운다: `docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md`.
-- 새로 쓴다: `docs/guides/sign-in.md` 와 `docs/guides/sign-in.ko.md`. §2 의 네 줄을 사람 순서대로 설명하고, 자주 보는 오류(401 legacy bearer, Safari 의 http 쿠키, 터널 주소에서 거절되는 로컬 로그인)를 표로 둔다.
-- 고친다: `README.md`·`README.ko.md` 의 「MCP client setup」과 `/health` 문단, `docs/INSTALL.md`·`INSTALL.ko.md` 에 「대시보드 열기」, `docs/TUI-GUIDE.md` 의 인증 순서, `docs/MCP-TEMPLATE.md`, `docs/DASHBOARD-INTEGRATION.md`, `docs/spec/09-server-transport.md`, `docs/VOICE-RUNBOOK.md`, `docs/CHECKPOINT-PURGE-RUNBOOK.md`, `docs/LOGGING.md`, `docs/guides/account-server-mcp.md` 의 단일 사용자 문장.
+- 새로 쓴다: `docs/guides/sign-in.md`. §2 의 네 줄을 사람 순서대로 설명하고, 자주 보는 오류(401 legacy bearer, Safari 의 http 쿠키, 터널 주소에서 거절되는 로컬 로그인)를 표로 둔다.
+- 고친다: `README.md`·`README.ko.md` 의 「MCP client setup」과 `/health` 문단, `docs/INSTALL.md` 에 「대시보드 열기」, `docs/TUI-GUIDE.md` 의 인증 순서, `docs/MCP-TEMPLATE.md`, `docs/DASHBOARD-INTEGRATION.md`, `docs/spec/09-server-transport.md`, `docs/VOICE-RUNBOOK.md`, `docs/CHECKPOINT-PURGE-RUNBOOK.md`, `docs/LOGGING.md`, `docs/guides/account-server-mcp.md` 의 단일 사용자 문장.
 
 ## 4. 하지 않는 것
 

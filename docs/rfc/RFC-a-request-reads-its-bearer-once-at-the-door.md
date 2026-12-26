@@ -7,7 +7,7 @@ updated: 2026-12-04
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0340", "main-domain-scheduler-latency"]
+related: ["main-domain-scheduler-latency"]
 ---
 
 # 요청 하나는 bearer 를 입구에서 한 번 읽고, 그 결과를 끝까지 들고 간다

@@ -109,7 +109,7 @@ run 단위 재연결을 여기에 중첩하지 않는다. 각 호출의
 - [#52028](https://github.com/jeong-sik/masc/pull/52028)의 `Retry.Connect_failed` → `Candidate_fault.Not_sent`를 재사용한다.
 - [채팅 operation 재기동 재개 RFC §4.4](RFC-restart-resumes-running-chat-operations.md)는 #52359의 남은 결정을 닫았다. 재시작 뒤 operation을 claim한 쪽이 미수집 실행을 닫고 체크포인트에서 새 실행을 연다. 같은 채팅 턴에서 provider를 다시 부르지 않는 계약을 유지한다. 이 RFC의 예외는 소유권이 살아 있는 직접 HTTP 자율 실행에 한정한다.
 - 입력 한도에 도달한 턴을 도구 경계에서 닫고 새 턴으로 인계하는 경로는 기존 overflow 정책을 따른다.
-- [체크포인트 비용 RFC의 S2·S3](RFC-keeper-checkpoint-cost-follows-what-a-turn-touches.md#4-단계)는 메시지 위치와 검증된 꼬리의 계약을 정한다. 이 설계는 체크포인트 형식을 확장할 필요 없이 기존 head와 위치를 사용한다.
+- 체크포인트 비용 RFC(`RFC-keeper-checkpoint-cost-follows-what-a-turn-touches.md`)의 S2·S3는 메시지 위치와 검증된 꼬리의 계약을 정한다. 이 설계는 체크포인트 형식을 확장할 필요 없이 기존 head와 위치를 사용한다.
 
 ## 검증과 배포 후 측정
 

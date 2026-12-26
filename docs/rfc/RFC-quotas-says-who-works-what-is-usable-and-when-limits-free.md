@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-09
 updated: 2026-12-23
 author: claude
-related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "provider-path-rest"]
+related: ["runtime-and-infra-screens-lead-with-counts-and-spend"]
 ---
 
 # RFC quotas-says-who-works-what-is-usable-and-when-limits-free: Quotas 는 누가 일하는지, 무엇을 쓸 수 있는지, 한도가 언제 풀리는지를 탭 셋으로 나눠 보인다

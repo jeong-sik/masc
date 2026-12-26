@@ -7,7 +7,7 @@ updated: 2026-12-20
 author: claude
 supersedes: []
 superseded_by: null
-related: ["server-carries-its-machine-addon-packages"]
+related: []
 ---
 
 # RFC: TRPG 캠페인은 룰셋 파일 하나를 고르고, 게임 마스터는 장면마다 그림을 그린다

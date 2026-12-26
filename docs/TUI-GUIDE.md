@@ -62,7 +62,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | `--lang <ko\|en>` | UI language (default `ko`) |
 | `--token <token>` | PAT (overrides `MASC_TOKEN` and the local operator files under `<base-path>/.masc/auth/`) |
 | `--no-auto-start` | Do not auto-start a local `masc` server when the port is offline |
-| `--version` | Print executable build version with embedded 8-char Git commit SHA (e.g. `0.81.0 (2a58dc57)`) and exit |
+| `--version` | Print executable build version with embedded 8-char Git commit SHA (e.g. `0.90.0 (2a58dc57)`) and exit |
 | `--build-commit` | Print full embedded 40-char Git commit SHA and exit (exits `1` if unembedded) |
 | `-h`, `--help` | Print usage and exit |
 
@@ -538,7 +538,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
 
 ### `5` Runtime
 
-To wire a Fusion preset, open **Lanes → Patchbay** in the [web dashboard](guides/patchbay-walkthrough.md).
+To wire a multi-model panel deliberation preset, open **Lanes → Workflows** (Patchbay view) in the [web dashboard](guides/patchbay-walkthrough.md).
 
 Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 

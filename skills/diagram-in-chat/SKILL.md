@@ -51,7 +51,7 @@ description: "Draws a flow, pipeline, state machine, message exchange or set of 
 ```mermaid
 graph TD
     subgraph Review ["심사 대기"]
-        PR1["#33120 Fusion 탭"]
+        PR1["#33120 Patchbay 패널 심의"]
         PR2["#33121 JoJ 렌즈"]
     end
     subgraph Ready ["머지 대기"]

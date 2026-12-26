@@ -53,8 +53,7 @@ status: reference
   - runtime config inspector read models
 - `GET /graphql?query=...` (`Query.laneRunsPage`, `Query.laneRun`)
   - Run history of MASC's own jobs
-- [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
-  The command palette opens Patchbay for both `Fusion` and `퓨전`.
+- [Patchbay](guides/patchbay-walkthrough.md) provides multi-model panel deliberation presets and cable wiring.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
   - lane add-on instances and connected browser-lane clients
 - `GET /api/v1/operator/digest`
@@ -86,27 +85,27 @@ status: reference
 - `GET /graphql?query=...` (`Query.verificationRequests`)
   - workspace verification table
 - `GET /graphql?query=...` (`Query.dashboardTools`, `Query.skills`)
-  - lab tools inventory and skills catalog/editor
+  - tools inventory and skills catalog/editor
 - `GET /graphql?query=...` (`Query.toolQuality`, `Query.prompts`)
-  - lab tool quality aggregates, unified usage metrics, and prompt registry read model
+  - tool quality aggregates, unified usage metrics, and prompt registry read model
 - `GraphQL Query.harnessHealth` (`POST /api/v1/dashboard/harness-label` for operator labels)
-  - lab harness health
+  - harness health
 - `GET /api/v1/attachments/limits`
   - the largest file and the largest video `POST /api/v1/attachments` takes now
 - `GET /graphql?query=...` (`Query.dashboardLogs`), `GET /api/v1/dashboard/logs/stream`
   - log viewer snapshot and live stream
 
 ## Additional Server Read Models (not queried by current dashboard screens)
-- `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-fusion))
+- `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-patchbay-panel-deliberation))
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
 - `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
 - `GET /api/v1/verification/evidence` — the original bytes of an image or a PDF submitted as evidence
 
 ## SSE Expectations
-- SSE는 freshness transport다. canonical hydration source는 REST projection이다.
-- dashboard observer session은 live `agent_core:*` tail과 durable replay를 함께 본다.
-- 대시보드가 직접 반응하는 최소 이벤트 클래스:
+- SSE is the freshness transport; canonical hydration comes from GraphQL and REST read models.
+- The dashboard observer session tracks live `agent_core:*` tail events together with durable replay.
+- Minimum event classes handled directly by the dashboard:
   - `broadcast`
   - `task_*`
   - `board_post`

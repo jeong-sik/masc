@@ -7,7 +7,7 @@ updated: 2026-12-22
 author: claude
 supersedes: []
 superseded_by: null
-related: ["tool-results-age-out-of-context", "retained-results-carrier-shrinks-to-an-address"]
+related: ["tool-results-age-out-of-context"]
 ---
 
 # RFC: 저장된 큰 도구 결과는 모델이 나눠 읽지 않고 저장된 곳에서 줄인다

@@ -7,7 +7,7 @@ updated: 2026-11-15
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0437", "0474", "0233"]
+related: []
 ---
 
 # RFC tool-call-row-identity: 도구 호출 장부의 행마다 쓸 때 정한 신원을 남긴다
@@ -166,7 +166,7 @@ type keeper_calls_snapshot = {
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| L0 | 이 RFC | `python3 scripts/rfc-generate-index.py --check` |
+| L0 | 이 RFC | 문서 검토 (frontmatter·링크 확인) |
 | L1 쓰기 | `Ids.Tool_call_record_id`, `log_call` 이 `record_id` 를 쓴다 | 두 번 쓴 행의 값이 다르다. 세 종류 행 모두 값이 있다. 작은 상한으로 회전시킨 뒤 다시 읽어도 값이 같다(`test/test_keeper_tool_call_log.ml:2843-2858` 의 회전 시험과 같은 방법) |
 | L2 응답·decode | `keeper_call_row`·`kcs_unidentified`, 소비처 셋이 `kcr_call` 을 읽는다, Calls 머리의 개수 줄 | `record_id` 가 있는 행은 entries 로, 없는 행은 개수로, 비었거나 문자열이 아니면 `Error`. execution_id 로 하나를 읽는 decode 는 옛 행도 연다. `/tool-calls` 응답 행에 장부의 `record_id` 가 그대로 실린다 |
 | L3 TUI cursor | Calls 목록은 호출마다 한 줄, cursor 는 `record_id`, Enter 는 고른 호출을 자르지 않고 읽기 문서로 연다, 읽기에서 Esc 는 목록으로, 목록에서 Esc 는 지금처럼 Keeper 상세로 | 상태 시험: j/k 가 cursor 의 `record_id` 를 옮긴다. Enter 가 그 `record_id` 의 호출을 연다. 새 호출이 들어와도 cursor 가 같은 `record_id` 다. 고른 행이 100건 창 밖으로 밀리면 「창 밖」 갈래다. 같은 `record_id` 두 행이면 「모호함」 갈래다. 화면 문구·배치는 시험하지 않는다 |

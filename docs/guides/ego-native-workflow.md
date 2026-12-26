@@ -482,8 +482,7 @@ owned real Ego fixture in replacement Space 32 executed 22 input/navigation opti
 and selection steps plus five mouse/state-wait steps. Its
 receipts are SDK evidence with
 explicit routing and UI limits. Installed MASC, Keeper dispatch and visible UI
-behavior for this extension remain unverified. See
-[the SDK inventory](ego-sdk-coverage.md) for evidence and remaining capabilities.
+behavior for this extension remain unverified.
 
 ## Popup continuation in one SDK process
 

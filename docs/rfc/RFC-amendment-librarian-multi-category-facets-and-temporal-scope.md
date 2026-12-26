@@ -7,12 +7,7 @@ updated: 2026-11-19
 author: worker-d
 supersedes: []
 superseded_by: null
-related:
-  - "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"
-  - "0517"
-  - "53538"
-  - "53543"
-  - "53548"
+related: []
 ---
 
 # RFC #53148 개정 제안 — 다중 카테고리 `facets` 와 인과적 `temporal_scope`

@@ -26,14 +26,15 @@ The UI projects source facts from:
 - Channel/Connector scope and message correlations;
 - Gate pending/resolved records, persisted `auto`/`yolo` mode state, rule
   renewal expiry (`expires_at`), and LLM/operator provenance;
-- Fusion presets, panel and Judge connections, and delivery evidence in Patchbay,
+- Patchbay panel deliberation (`[fusion]`) presets, panel and Judge connections,
+  and delivery evidence;
 - World and Keeper Memory events, typed edges, consolidation `merged_from`
   provenance, interactive `MemoryGraphView` layouts, and bucket-aligned
   `UPlotChart` timeline brushing over observed revisions;
 - Typed workspace attachments and isolated 9-format document renditions
   (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) backed by
   immutable originals and cached page PNGs, normalized PDF, and extracted text;
-- agent core runtime/provider/model call telemetry, canonical IDE execution
+- agent core runtime/provider/model call telemetry, canonical execution
   identities, and Skill catalog/editor and tool execution telemetry.
 
 Every projection retains the source id, version, timestamp, and correlation
@@ -81,7 +82,7 @@ The dashboard does not calculate risk tiers, recognize product/tool names, or
 invent local vetoes. Resolving one request wakes only its originating Keeper
 lane. Pending HITL does not render the Keeper or Workspace as paused.
 
-## 5. Task, Goal, Board, and Fusion
+## 5. Task, Goal, Board, and Patchbay Panel Deliberation
 
 Task and Goal controls send expected versions and display conflicts. Goal
 completion shows configured LLM judgment provenance; the UI does not aggregate
@@ -107,8 +108,8 @@ absolute turn. It seals that collector when the turn takes the stable union
 with its direct trajectory IDs. Async completions after settlement do not
 amend an already finished TurnRecord.
 
-Operators configure Fusion through [Patchbay](../guides/patchbay-walkthrough.md).
-The command palette and saved links to the former Fusion mode open the patch rack.
+Operators configure multi-model panel deliberation (`[fusion]`) through
+[Patchbay](../guides/patchbay-walkthrough.md).
 A configured preset creates a disabled draft. Check its panel, Judge and output
 connections before saving and enabling it. A Judge determines the outcome of the
 asynchronous run. Answer count, cost and timing do not determine that outcome.
@@ -128,7 +129,7 @@ snapshots; it must not create a second mutable SSOT.
 ## 7. Observability
 
 The dashboard exposes turn duration, time-to-first-token, token throughput,
-provider/model, canonical IDE execution identities, Skill catalog and tool
+provider/model, canonical execution identities, Skill catalog and tool
 execution telemetry, `/health` process identity (`pid`, RSS memory, build
 identity), tool latency, Job/Gate latency, queue position, failures, and
 correlation ids. Metrics explain behavior; they do not authorize it.

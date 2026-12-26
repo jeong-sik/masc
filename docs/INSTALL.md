@@ -1,7 +1,5 @@
 # Install, use and upgrade MASC
 
-[한국어](INSTALL.ko.md)
-
 ## Quick start
 
 Download the latest installer, then execute it only after the download succeeds.
@@ -238,7 +236,7 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Regular upgrade with existing configuration | Keeps the existing settings. Older model tables are written anew before the upgrade (below) |
 
 A workspace from an earlier version can have older model tables in its `runtime.toml`.
-`v0.90.0` refuses such a file, so write them anew before you install it, with
+`v0.90.0` refuses such a file, so write them anew with
 [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md). While such
 a table is there, or `[runtime].default` names no order of the file, `--provider`,
 `--wizard` and `masc setup` change no model setting and say why.
@@ -345,9 +343,10 @@ environment variable the settings name the variable, and the server reads it fro
 its own environment. Model weights are not downloaded.
 
 `masc models found`, `masc models connect`, `masc models listed` and
-`masc models check` are the same steps as commands: what this computer has, the
-save, the models an account may call, and the question. They read and print JSON.
-`masc models check-default` asks the default order and answers in words.
+`masc models check` are low-level plumbing commands for the same steps: they
+read JSON from stdin and write JSON to stdout. For interactive setup, configure
+models in the Dashboard **Models** screen, TUI `Ctrl+L`, or `masc setup`.
+`masc models check-default` asks the default order and answers in plain text.
 
 ## From setup to the Patchbay
 

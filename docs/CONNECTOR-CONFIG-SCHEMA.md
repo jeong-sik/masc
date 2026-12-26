@@ -472,7 +472,7 @@ cannot be sent even if approved. Check the earlier delivery record before
 requesting a new post in the registered Slack conversation. MASC never fills
 in a missing registration from the app that is open at approval time.
 
-The [channel path](rfc/RFC-connector-requests-and-human-approval.md) sends
+The channel path sends
 an admitted message to the Keeper's chat queue. A guest turn runs with
 principal `Nobody`. It can share the Keeper's conversation and memory.
 Choose a Keeper whose context may be used for the intended audience.

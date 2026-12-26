@@ -5,7 +5,7 @@ status: Active
 created: 2026-09-15
 updated: 2026-11-23
 author: vincent
-related: ["memory-os-bounded-context-and-librarian-curator", "tool-results-age-out-of-context", "runtime-two-layers"]
+related: ["tool-results-age-out-of-context"]
 ---
 
 # RFC: Keeper 창은 Librarian 이 흡수한 지점부터 싣고, 요청이 너무 큰지는 공급자가 판정한다

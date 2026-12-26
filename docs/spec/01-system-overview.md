@@ -28,7 +28,7 @@ MASC가 명시적으로 **하지 않는 것**:
 
 | Non-Goal | 근거 |
 |----------|------|
-| Production multi-tenant SaaS | 단일 머신, localhost-trust 모델. 인증/격리/과금 미구현. |
+| Production multi-tenant SaaS | 단일 호스트 배포 모델. 단일 작업 공간 다중 계정 RBAC(`Admin`/`Worker`/`Player`, `.masc/auth/authz.jsonl`)은 구현되어 있으나, 멀티테넌트 SaaS 격리·과금·호스팅 제어면은 범위 밖. |
 | 범용 오케스트레이션 프레임워크 (Temporal/Airflow 대체) | 대상은 AI 에이전트 협업에 한정. DAG 스케줄링, 재시도 정책, 워커 풀 관리는 범위 밖. |
 | 모델 추론 서버 | LLM 호출은 `runtime.toml`에 적은 계정으로 외부 서비스(OpenAI, Anthropic, Google, GLM, Kimi, Ollama, llama-server)나 공식 클라이언트(Claude Code, Codex, ACP)에 위임. HTTP 호출은 `packages/agent_core`가 맡는다. 자체 GPU 추론 없음. |
 | agent core Agent SDK 대체 | MASC는 `packages/agent_core`에 의존한다. Agent 실행 루프(run, checkpoint, context reduction)는 `agent_core` 책임. MASC는 workspace collaboration 및 Keeper 제품 계층. |
@@ -71,7 +71,7 @@ MASC가 명시적으로 **하지 않는 것**:
 
 | 영역 | 기술 | 비고 |
 |------|------|------|
-| Runtime | OCaml 5.x + Eio | Effect-based cooperative concurrency. Stdlib.Mutex 사용 금지 (EDEADLK). |
+| Runtime | OCaml 5.x + Eio | Effect-based cooperative concurrency. Eio suspension point를 가로질러 `Stdlib.Mutex`를 잡지 않는다(fiber 간 잠금은 `Eio.Mutex` 사용). |
 | HTTP/1.1 | httpun-eio | 기본 transport. Cloudflare Tunnel 호환. |
 | HTTP/2 | h2-eio (h2c, TLS ALPN) | cleartext 8935 는 `MASC_USE_H2=auto`(H1/H2 자동 감지; `h2_only`는 H2 전용, `0`/`h1_only`는 H1 전용), TLS 8938 은 ALPN. 경로 표는 HTTP/1.1 과 하나다. |
 | TLS | mirage-crypto + tls-eio + x509 | 리스너 인증서: `transport.tls_cert_file`/`tls_key_file`, 없으면 `.masc/tls/` 자체 서명. 바깥으로 나가는 연결의 CA: `SSL_CERT_FILE` 환경변수. |
@@ -80,7 +80,7 @@ MASC가 명시적으로 **하지 않는 것**:
 | Protocol | MCP JSON-RPC | `tools/call`, `tools/list` over SSE + POST (`/mcp`, `/mcp/operator`, `/mcp/managed`, `/mcp/play`). |
 | AI | `agent_core` (`packages/agent_core`) | Finite `Agent.run`, typed providers, tools, resource-bound wave scheduler, reasoning, multimodal values. |
 | Inference | 계정과 순서 (`lib/runtime_model/`, `lib/runtime/`) | `runtime.toml`의 순서에 적힌 서비스와 모델을 차례로 부른다([모델 안내서](../guides/models.md)). 한도를 다 쓴 계정은 다른 계정 뒤로 보낸다(#43375). |
-| Build | dune 3.13+ | `dune-project` 기반. opam package: `masc`. |
+| Build | dune 3.22 | `dune-project` 기반 (`(lang dune 3.22)`). opam package: `masc`. |
 | Coverage | bisect_ppx | `BISECT_FILE` 환경변수 필수. |
 | Dashboard | React + HTM + Vite | TypeScript SPA. `dashboard/` 소스, `assets/dashboard/` 빌드 산출물. |
 
@@ -92,7 +92,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 
 | Directory | 역할 |
 |-----------|------|
-| `packages/agent_core/` | 에이전트 실행 루프(`Agent.run`), 프로바이더 어댑터(`Llm_provider`), 도구 스케줄러, 훅, 체크포인트 |
+| `packages/agent_core/` | 에이전트 실행 루프(`Agent.run`), 제공자 어댑터(`Llm_provider`), 도구 스케줄러, 훅, 체크포인트 |
 | `lib/keeper/` | Keeper 자율 에이전트 엔진, 장기 실행 레인, 메모리/스킬/합성/격리 잡 도구 |
 | `lib/server/` | MCP server, HTTP/1.1 & HTTP/2 transport, SSE, REST 라우트 |
 | `lib/dashboard/` | Dashboard 투영, API payload 조립 |
@@ -103,7 +103,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `lib/lane_addon/`, `lib/msx_lane/`, `lib/dos_lane/`, `lib/browser_lane/` | Lane Add-on 호스트, MSX/DOS 공유 머신 레인, Browser 레인 |
 | `lib/operator/` | Operator 제어 및 관측 표면 |
 | `lib/voice/` | Voice/TTS 브리지 |
-| `lib/` (root 및 기타 하위 디렉터리) | Tool dispatch, types, Memory OS, Wiki, Schedule, Fusion 등 |
+| `lib/` (root 및 기타 하위 디렉터리) | Tool dispatch, types, Memory OS, Wiki, Schedule, Patchbay(패널 심의) 등 |
 
 ## 6. Executable Inventory
 
@@ -128,7 +128,9 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_candle_grant` | `masc-candle-grant` | `bin/masc_candle_grant.ml` | Goal 밖에서 Keeper에게 Candle을 선물하는 운영자 CLI. 원장에 한 줄을 더하고 영수증을 출력한다. |
 | `masc_native_addon_launcher` | `masc-native-addon-launcher` | `bin/masc_native_addon_launcher.ml` | native Add-on worker를 인스턴스 ID와 비공개 slot 디렉터리를 잡고 실행하는 런처. |
 | `masc_browser_addon_worker` | `masc-browser-addon-worker` | `bin/masc_browser_addon_worker.ml` | Browser Lane Add-on worker. 한 번에 browser 출처 하나만 맡는다. |
-| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`). `signal-hub`와 `signal-send`는 서버가 부르지 않는다. 운영자가 신호가 나는 곳에서 직접 돌린다(`addons/signal-triggers/README.md`). |
+| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `candle-appraiser`, `vst-phrase`, `music-studio`, `music-diagnostic`, `radio-settings`). `signal-hub`와 `signal-send`는 서버가 부르지 않으며 운영자가 신호가 나는 곳에서 직접 돌린다(`addons/signal-triggers/README.md`). |
+| `masc_radio_decide` | `masc-radio-decide` | `bin/masc_radio_decide.ml` | Radio Lane Add-on의 방송 결정(Rocq 추출 규칙)을 실행하는 독립 바이너리. |
+| `masc_radio_recording` | `masc-radio-recording` | `bin/masc_radio_recording.ml` | Radio Lane Add-on의 다중 제공자 녹음 검색·연결·선택을 수행하는 독립 바이너리. |
 
 내부용 실행 파일 (`public_name` 없음, 빌드 산출물로 직접 실행):
 
@@ -137,7 +139,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `public_tool_manifest` | `bin/public_tool_manifest.ml` | Tool manifest 생성 |
 | `keeper_store_layout_manifest` | `bin/keeper_store_layout_manifest.ml` | Keeper 런타임 저장소 레이아웃 manifest 생성 |
 | `gen_board_tool_registry` | `bin/gen_board_tool_registry.ml` | Board 도구 레지스트리 미러 코드 생성 |
-| `masc_tui_keys_doc_cli` | `bin/masc_tui_keys_doc_cli.ml` | TUI 키 목록 문서를 출력하는 CLI (native TUI proof 의 `key-reference.md`) |
+| `masc_tui_keys_doc_cli` | `bin/masc_tui_keys_doc_cli.ml` | TUI 키 목록 문서를 출력하는 CLI |
 
 ## 7. Canonical Front Door and Internal Supporting Substrates
 
@@ -175,14 +177,14 @@ MASC의 현재 canonical front door는 3가지다.
 | `agent_core` (`packages/agent_core`) | In-process (OCaml library) | Function call | Finite `Agent.run`, typed providers, tools, reasoning, multimodal values | MASC는 Keeper lifecycle과 durable product operation을 소유한다. |
 | Cloudflare Tunnel | `[transport] http_base_url` 의 호스트 | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
 | Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 | `runtime.toml` `[providers.<계정>]`. |
-| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. Antigravity 계정은 그 로그인 파일을 `credentials` 에 적는다. |
+| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Patchbay 패널 심의, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. Antigravity 계정은 그 로그인 파일을 `credentials` 에 적는다. |
 
 ## 9. Invariants (System-Level)
 
 | ID | 불변식 | 검증 방법 |
 |----|--------|----------|
 | INV-SYS-001 | Sub-library 의존성은 단방향이다. masc_workspace -> masc_types는 허용되지만, masc_types -> masc_workspace은 금지. | dune dependency graph (`dune describe`). |
-| INV-SYS-002 | Eio context 내에서 Stdlib.Mutex를 사용하지 않는다. Eio.Mutex만 허용. | AST structural test + `rg 'Stdlib.Mutex'`. |
+| INV-SYS-002 | Eio suspension point를 가로질러 `Stdlib.Mutex`를 잡지 않는다(Eio fiber 간 공유 잠금은 `Eio.Mutex` 사용). | OS mutex suspension guard + 코드 리뷰. |
 | INV-SYS-003 | MCP tool dispatch는 match 패턴을 사용한다. dict/map 라우팅 금지. | Code review. |
 | INV-SYS-004 | 모든 외부 LLM 호출은 Runtime를 경유한다. 직접 HTTP 호출 금지. | `rg` for direct curl/HTTP calls to LLM endpoints. |
 | INV-SYS-005 | MASC는 모델명을 MASC 레벨에 노출하지 않는다. Runtime가 추상화. | Code review, log audit. |

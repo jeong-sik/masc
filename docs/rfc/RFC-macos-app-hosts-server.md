@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-03
 updated: 2026-12-23
 author: claude
-related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-server", "server-exit-status-is-recorded-by-its-parent", "restart-resumes-running-chat-operations", "host-and-shim-share-one-build-identity"]
+related: ["native-keeper-chat-clients", "server-exit-status-is-recorded-by-its-parent", "restart-resumes-running-chat-operations", "host-and-shim-share-one-build-identity"]
 ---
 
 # macOS 앱은 서버를 찾거나 띄우고, 그 판단은 masc CLI 가 한다

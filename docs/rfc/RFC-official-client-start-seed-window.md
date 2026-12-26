@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-21
 updated: 2026-11-21
 author: vincent
-related: ["keeper-context-window-in-tokens", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
+related: ["keeper-context-window-in-tokens"]
 ---
 
 # RFC: 공식 클라이언트의 새 세션 첫 메시지는 Librarian 이 읽은 자리에서만 창에 맞춰 자른다

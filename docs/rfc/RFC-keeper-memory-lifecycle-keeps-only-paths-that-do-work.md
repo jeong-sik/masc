@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-07
 updated: 2026-12-23
 author: vincent
-related: ["a-memory-found-after-it-left-is-recorded-as-found", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "shared-ledger-keeps-support-through-molt-and-revise"]
+related: []
 ---
 
 # RFC keeper-memory-lifecycle-keeps-only-paths-that-do-work: Keeper 기억의 한살이를 한 장에 적고, 일하지 않는 길을 지운다

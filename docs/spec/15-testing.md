@@ -69,7 +69,7 @@ Correctness gate가 아닌 orchestration/benchmark/behavior 실험. Runbook과 �
 
 | 실험 | 스크립트 | 참조 문서 |
 |------|---------|----------|
-| Benchmark | - | `docs/BENCHMARK-RUNBOOK.md` |
+| Benchmark | `scripts/harness_coding_eval.sh` | `benchmarks/coding/README.md` |
 | Supervised delivery | - | `docs/SUPERVISOR-MODE.md` |
 
 규칙: proof artifact, report, runtime 전제, 모델 선택 근거를 함께 남긴다.
@@ -319,4 +319,5 @@ evidence, and trace-only enrichment retains the existing TTL policy.
 
 | 문서 | 경로 |
 |------|------|
-| Verification matrix | `docs/VERIFICATION-MATRIX.md` |
+| Source review and CI | `docs/CI-REVIEW-WORKFLOW.md` |
+| Release evidence | `docs/RELEASE-EVIDENCE.md` |

@@ -4,8 +4,6 @@ Every MASC server is a multi-account server. Each kind of client has one way
 in, and the server refuses anything else with `401`: a token from an old
 `masc login --agent` or an `admin.token` file.
 
-[한국어](sign-in.ko.md)
-
 ## Which way in
 
 | Who and where | Run | What you get |

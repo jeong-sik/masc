@@ -87,7 +87,7 @@ steps = [
 이 순서를 쓸 keeper는 모델 화면에서 고르거나 `[runtime.assignments]`에 적는다. 계정, 순서,
 칸이 함께 도는 방식은 [모델 안내서](guides/models.md)에 있다.
 
-모델 표는 빼면 안 된다. AGENT_CORE 내장 카탈로그에 없는 모델의 창 크기를 말하는 곳이 이
+모델 표는 빼면 안 된다. AGENT_CORE 내장 카탈로그에 없는 모델의 컨텍스트 크기를 말하는 곳이 이
 표뿐이다. 표가 없으면 저장이 그 칸을 거절한다. 손으로 고친 파일로 서버가 뜨면 그 칸을 지나가고
 `/health`의 `steps_passed_over`에 적는다. 그 순서에 다른 칸이 없으면 파일 전체를 거절한다.
 배포 전 점검(`bin/deployment_preflight_helper.ml`)은 지나가는 칸이 하나라도 있으면
@@ -121,7 +121,7 @@ MASC의 내부 작업(기억 정리, 도구 승인 같은 것)은 카탈로그�
 
 반영 후 반드시 확인한다:
 
-1. 모델 화면의 그 순서에 이 모델이 있고, `masc models check`로 물으면 답이 오는가.
+1. 모델 화면의 그 순서에 이 모델이 있고, `masc models check-default`로 물으면 답이 오는가 (`masc models check`는 stdin으로 JSON을 받는 저수준 명령이다).
 2. 첫 keeper 턴 로그에 `cache_n=… prompt_n=…`이 찍히는가 (턴 2부터 cache_n > 0).
 3. `timings.cache_n`이 0에 고정이면 프리픽스가 매턴 깨지고 있다는 뜻이다 — 요청 캡처로 어느 위치에서 바이트가 달라지는지 비교한다.
 4. 콜드 prefill이 `stream_idle_timeout_sec`(fleet 전역)보다 길면 first-event 타임아웃으로 취소된다 — 취소돼도 prefill은 슬롯 KV에 적립되어 재시도가 이어받지만(2026-08-16 실측: 12K→22K→32K 적립 후 4번째 완주), `return-progress = true`가 근본 해법이다.

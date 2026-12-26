@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-11
 updated: 2026-12-18
 author: claude
-related: ["remote-keeper-workspace-entries-are-swept-on-their-endpoint", "idle-keeper-worktrees-are-swept-where-they-live", "keeper-build-output-returns-to-a-disposable-volume", "0122"]
+related: []
 ---
 
 # RFC: 저장 공간 정리는 한 목록의 단계가 돌고, 시도마다 결과를 남긴다

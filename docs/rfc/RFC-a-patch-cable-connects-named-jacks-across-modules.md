@@ -5,14 +5,14 @@ status: Draft
 created: 2026-12-07
 updated: 2026-12-09
 author: jeong-sik
-related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feedback", "keeper-reaction-and-queue", "lane-declaration-operator-authority", "a-client-asks-by-name-and-the-shape-is-written-once", "0482", "patchbay-stages-first-class-modules-across-bays"]
+related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-name-and-the-shape-is-written-once"]
 ---
 
 # RFC a-patch-cable-connects-named-jacks-across-modules: 패치 케이블이 모듈의 이름 있는 잭을 잇고 그룹 사이를 깨운다
 
 - 상태: **초안.** 2026-12-07 설계 인터뷰(`/grill-me`)에서 8개 핵심 결정과 6단계 롤아웃 순서를 운영자와 확정했고(#57807), 같은 날 후속 개정으로 **모듈 우주 확장(`Tool` 1급 `Tap Out` + 양방향 `Addon` 잭)** 와 **Signal-Flow Eurorack 패치베이 UI(Zero-Bloat Task/Goal 원칙)** 를 반영했다.
-- **2026-12-08 개정**: 구성원 사건은 다시 내지 않고 주소 집합으로 그룹 잭에서 들린다(§5.3). 생산자가 없는 Artifacts 모듈과 `artifact_published` 포트를 지운다. 자세한 결정은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7 에 있다.
-- **2026-12-09 개정(깨움 길)**: 깨우기를 예약(schedule)과 carry 영수증으로 나누지 않는다. 모든 케이블은 Keeper 큐 하나로 가고 깨우는 때만 고른다(§5.4, §7.1). 길을 고른 근거와 지우는 것은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.7 에 있다.
+- **2026-12-08 개정**: 구성원 사건은 다시 내지 않고 주소 집합으로 그룹 잭에서 들린다(§5.3). 생산자가 없는 Artifacts 모듈과 `artifact_published` 포트를 지운다. 자세한 결정은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §7 에 있다.
+- **2026-12-09 개정(깨움 길)**: 깨우기를 예약(schedule)과 carry 영수증으로 나누지 않는다. 모든 케이블은 Keeper 큐 하나로 가고 깨우는 때만 고른다(§5.4, §7.1). 길을 고른 근거와 지우는 것은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §7.7 에 있다.
 - 코드 좌표는 최초 초안 `origin/main` `0383298e759` 에서 읽었으며, 후속 개정 좌표(`config/tools/masc_lane_act.toml`, `schema.graphql`)는 `origin/main` `9c9361e79c6` 에서 확인했다.
 - 이 RFC 는 `RFC-keeper-group-is-a-config-file-that-names-its-goals.md` 의 D1~D5(단일 그룹 소속, `<config_root>/groups/<id>.toml`, Goal 무소유, 프롬프트 블록)와 D6 의 권한·삭제 가드(`CanAdmin`, 구성원 존재 시 409 거절)를 유지하면서, D6 의 API 전송 경로를 GraphQL 로 정렬하고 D7 의 「실행 순서·대기 없음」 및 §7 의 「그룹 사이의 메시지 경로」를 **모듈러 패치베이의 Group In/Out 잭과 폴리포닉 분배 계약**으로 개정한다. (Stage 1 에서는 기존 모듈과 충돌을 피하기 위해 `lib/types/keeper_group.ml(i)` 대신 독립 라이브러리 `lib/patchbay/keeper_group_config.ml(i)` 로 시작한다.)
 
@@ -70,7 +70,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 | `Schedule` (예약) | `schedule:<id>` | `out.tick`, `out.all` | 없음 (**출력 전용**) |
 | `Utility` | `utility:<id>` | `out.fire`(Gate·Fusion 좌석), `out.branch:<name>`(Switch) | `in.trigger` |
 
-- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `fusion:<profile_id>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2–§3 에서 정의한다.
+- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `fusion:<profile_id>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2–§3 에서 정의한다.
 
 ### `Tool` (`tool:<tool_name>`) 의 출력 전용 원칙
 
@@ -121,7 +121,7 @@ related: ["keeper-group-is-a-config-file-that-names-its-goals", "lane-patch-feed
 
 모듈러 신스가 몇 가지 전압 약속만으로 서로 다른 제조사의 모듈을 잇듯, MASC 패치베이는 **두 가지 닫힌 신호 타입**만 정의한다.
 
-모듈 주소(`module_addr`), 출력·입력 포트(`out_port`, `in_port`), 잭(`out_jack`, `in_jack`), `payload_ref_kind`·`payload_ref`, `wake_mode` 는 `Patchbay_first_class`(`masc.patchbay_stage`)가 정의한다. 목록과 문자열 문법은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2 에 있다. `Patchbay_signal`(`masc.patchbay`)은 그 위에 케이블이 실행 중에 나르는 것만 더한다.
+모듈 주소(`module_addr`), 출력·입력 포트(`out_port`, `in_port`), 잭(`out_jack`, `in_jack`), `payload_ref_kind`·`payload_ref`, `wake_mode` 는 `Patchbay_first_class`(`masc.patchbay_stage`)가 정의한다. 목록과 문자열 문법은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2 에 있다. `Patchbay_signal`(`masc.patchbay`)은 그 위에 케이블이 실행 중에 나르는 것만 더한다.
 
 ```ocaml
 type verdict =
@@ -306,7 +306,7 @@ type dispatched_effect =
 
 ### 5.3 Group `Out` 잭
 
-- **구성원 사건**: 구성원이 낸 `task_submitted`, `task_created`, `turn_closed` 와 구성원이 만든 작업의 판정(`verdict_approved`, `verdict_rejected`)이 `group:<id>.out.*` 에서 들린다. 엔진이 사건을 다시 내지 않고 주소 집합으로 듣는다([RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §2.2). `out.all` 은 이 사건들과 그룹 고유 사건을 모두 듣는다.
+- **구성원 사건**: 구성원이 낸 `task_submitted`, `task_created`, `turn_closed` 와 구성원이 만든 작업의 판정(`verdict_approved`, `verdict_rejected`)이 `group:<id>.out.*` 에서 들린다. 엔진이 사건을 다시 내지 않고 주소 집합으로 듣는다(`RFC-patchbay-stages-first-class-modules-across-bays.md` §2.2). `out.all` 은 이 사건들과 그룹 고유 사건을 모두 듣는다.
 - **그룹 고유 출력**:
   - `out.all_idle`: 구성원의 턴이 끝났을 때 그룹에 쉬는 구성원이 있고 바쁜 구성원이 없으면 `Group_all_idle` 을 낸다. 멈춘 구성원은 세지 않는다. 선언을 읽지 못한 Keeper 는 어느 그룹에든 있을 수 있다. 그중 하나가 턴 중이면 신호를 미룬다(`Roles.all_idle`). 미룬 신호는 어느 Keeper 의 턴이든 끝날 때마다 다시 묻는다(`Roles.end_asks`). 메모리에만 두어서 서버가 다시 시작하면 없어진다. 선언을 읽지 못한 Keeper 의 턴이 끝날 때는 미룬 신호만 묻는다. 그 Keeper 가 그룹에서 마지막으로 일했고 미룬 신호가 없으면, 아는 구성원의 턴이 다음에 끝날 때 묻는다.
 
@@ -504,7 +504,7 @@ to = "group:master-qc.in.quorum:2"
   - `Mutation.saveKeeperGroup(...)` / `Mutation.deleteKeeperGroup(id)`: `CanAdmin` 전용이며, 참조 중인 Keeper 가 남아 있으면 `GroupHasMembers` 로 삭제를 거절한다.
 - **Signal-Flow Eurorack 패치베이 UI (`dashboard/src/workspaces/lanes/workflows-tab.ts` 및 패치베이 랙 뷰)**:
   - **3열 Eurorack 섀시 배치**: `Sources`(`Domain`, `Tools`, `Lane Plugins` `Out`) -> `논리 제어`(`Gate`, `Switch`) -> `Voices & Actuators`(`Groups` 폴리포닉 4종 `In` + 구성원 idle/busy 마이크로 LED + 피드백 `Out`, `Keepers` `in.inbox`, `Lane Plugins` `in.refresh`/`in.act:<action_id>`). 기존 대시보드 CSS 디자인 토큰을 사용해 **다크·라이트 테마** 모두에서 선명한 대비를 유지한다.
-  - **후속 N-Bay 신호 단(Stage Bay) 확장**: 직렬 체인(`-a-b-c-d-e-`)과 다이아몬드 팬아웃·수직 스파인·팬인(`가 -- {a|b|c|d} -- 나`)을 개별 1급 모듈 카드로 배치하는 4단계 레이아웃 대수와 선택적 `[[bays]]` TOML 핀 문법은 [RFC-patchbay-stages-first-class-modules-across-bays.md](RFC-patchbay-stages-first-class-modules-across-bays.md) §4–§5 를 따른다.
+  - **후속 N-Bay 신호 단(Stage Bay) 확장**: 직렬 체인(`-a-b-c-d-e-`)과 다이아몬드 팬아웃·수직 스파인·팬인(`가 -- {a|b|c|d} -- 나`)을 개별 1급 모듈 카드로 배치하는 4단계 레이아웃 대수와 선택적 `[[bays]]` TOML 핀 문법은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §4–§5 를 따른다.
   - **SVG Catenary Bezier 패치 케이블과 전기/오디오 신호 흐름** (`prefers-reduced-motion` 존중):
     - DOM 실측 잭 좌표 사이에 스팬 비례 처짐(slack/sag)을 갖는 SVG catenary Bezier 케이블, 양단 플러그 칼라, 호버/선택 시 장력 리프트(tension lift)와 비선택 케이블 디밍, 클릭-투-패치(arming 시 호환 `In` 잭 점등 + 비호환 잭 디밍 + 고스트 러버밴드 와이어)를 렌더링한다.
     - **`Trigger` 케이블**: 활성 리비전 전파 또는 `Out` 잭 `PULSE` 테스트 발화 시 `Out -> In` 으로 이동하는 **발광 전압 펄스(traveling voltage pulse) + 양단 잭 링 플래시**.

@@ -110,8 +110,8 @@ installation checks on the supported platforms, and the versioned essential beha
 `config/release-behavior.json` (whose exact profile list and SHA-256 hash are
 recorded in the candidate receipt). A source approval, partial pass, cancelled
 run or old candidate is not complete verification. Production-ready
-additionally requires every quantitative gate in
-[Production readiness](../PRODUCTION-READINESS-GATES.md). Release tags and published assets identify that verified commit;
+additionally requires quantitative Keeper fleet, continuity, performance SLO,
+and Agent Core boundary verification gates. Release tags and published assets identify that verified commit;
 publish its existing RC assets with `rc_run_id`, without a fresh rebuild.
 
 Moving `main` does not require recutting the release. A replacement candidate

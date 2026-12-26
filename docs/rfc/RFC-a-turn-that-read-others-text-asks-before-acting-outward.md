@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-17
 updated: 2026-12-23
 author: claude
-related: ["a-keeper-uses-slack-to-the-full", "connector-requests-and-human-approval", "a-patch-cable-runs-a-named-keeper-walk", "a-keeper-reads-a-slack-thread-from-slack"]
+related: ["a-keeper-uses-slack-to-the-full"]
 ---
 
 # RFC: 남이 쓴 글을 읽은 턴은 밖으로 나가는 일 전에 묻는다
@@ -32,7 +32,7 @@ Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마
 
 ## 0. 요약
 
-2026-12-22 구현 범위. 4층의 패치 저장·표시와 5층의 실행 직전 판정은 함께 적용한다. 채널 접수, 검토, 승인자와 대기 중 권한 변경은 [채널 요청과 사람 승인](RFC-connector-requests-and-human-approval.md)을 따른다. §1은 설계 당시의 상태다.
+2026-12-22 구현 범위. 4층의 패치 저장·표시와 5층의 실행 직전 판정은 함께 적용한다. 채널 접수, 검토, 승인자와 대기 중 권한 변경은 채널 요청과 사람 승인(`RFC-connector-requests-and-human-approval.md`)을 따른다. §1은 설계 당시의 상태다.
 
 - 호스트는 세션에 글이 들어올 때마다 쓴 사람의 신원을 세션 기록에 더한다. 신원은 닫힌 합이다.
   - 글이 들어오는 길은 모두 센다. 시스템 프롬프트, 사용자 메시지에 끼운 글, 도구 결과, 큐로 온 줄, 저장소에서 읽은 줄이다. 정할 수 없는 길은 「알 수 없음」이다.
@@ -407,7 +407,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 다른 턴은 Keeper Gate의 `outside_text` 연산으로 사람의 결정을 요청한다. 현재 대기 중인 같은 질문은 하나로 모은다. 보낸 사람과 검토자, 호출, 세션의 작성자와 대상이 그대로일 때 한 번 쓴다. 검토 권한을 잃은 결정은 실행 없이 끝내고 재요청 시 새 질문을 보여 준다.
 - 채널 원문과 전송용 등록 내역은 승인 목록에 노출하지 않는다. 비공개 경로, 발화자와 세션 기록은 지문에 포함한다.
 - 사람의 답을 받을 때 `Keeper_outside_text.check_reviewer`가 작성자 기록과 주인공, 요청 경로, 작업 대상을 대조한다. 바뀐 요청에 이전 결정을 쓰지 않는다. 판단에 필요한 계정 정보를 일시적으로 읽을 수 없으면 도구 실행을 멈추고 아직 쓰지 않은 결정을 그대로 둔다.
-  - Slack에서 받은 요청은 해당 Keeper의 앱에 등록된 주인이 검토한다. 앱과 주인 등록이 그대로이고 그 사람이 여전히 Keeper를 관리할 수 있어야 한다. 처음 요청한 사람과 승인자를 각각 기록한다. 초대 코드는 승인 권한을 주지 않는다. 버튼을 표시하는 범위와 대시보드 승인 절차는 [커넥터 요청과 사람의 승인](RFC-connector-requests-and-human-approval.md#34-입장과-사람-승인)을 따른다.
+  - Slack에서 받은 요청은 해당 Keeper의 앱에 등록된 주인이 검토한다. 앱과 주인 등록이 그대로이고 그 사람이 여전히 Keeper를 관리할 수 있어야 한다. 처음 요청한 사람과 승인자를 각각 기록한다. 초대 코드는 승인 권한을 주지 않는다. 버튼을 표시하는 범위와 대시보드 승인 절차는 커넥터 요청과 사람의 승인(`RFC-connector-requests-and-human-approval.md` §3.4)을 따른다.
   - 다른 경로에서는 `Outside_text_writer.review_status`가 해당 Keeper의 관리 권한을 확인한다. 관리자면 답한다. 세션에 자기 글이 있어도 답한다. 그 글은 남의 글이 아니라서(§3.2) 질문을 만들지 않았다. 관리자가 아니면 답하지 못한다. 그래서 글이 질문을 만든 계정은 그 질문에 답할 수 없다. 작성자 기록을 읽지 못하는 동안에는 누구의 답도 받지 않는다(`check_reviewer`).
   - 글의 처지, 승인이 아직 맞는지, 답할 자격은 모두 같은 판정(`Outside_text_writer.managers`)을 쓴다. 따로 두면 관리자가 한 명인 설치에서, 관리자가 Keeper 와 말한 뒤에는 아무도 답하지 못한다.
   - `Operator_console`은 과거 기록을 읽을 때 남아 있는 작성자 값이다. 현재 질문에 답하려면 검토자의 계정을 확인해야 한다.
@@ -629,7 +629,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 - 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다.
 - 격리 읽기 walk.
 - Slack 검색(W2).
-- 입장과 답장 검토는 [채널 배선](RFC-connector-requests-and-human-approval.md)에서 정한다. 도구 실행 조건은 이 문서의 규칙을 공통으로 쓴다.
+- 입장과 답장 검토는 채널 배선(`RFC-connector-requests-and-human-approval.md`)에서 정한다. 도구 실행 조건은 이 문서의 규칙을 공통으로 쓴다.
 
 ## 6. 순서
 

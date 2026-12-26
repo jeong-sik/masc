@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-12
 updated: 2026-12-18
 author: claude
-related: ["a-slack-app-is-one-keepers-agent"]
+related: []
 ---
 
 # RFC: Keeper 마다 자기 Slack 앱을 둔다
@@ -21,7 +21,7 @@ Keeper 는 자기 앱으로만 Slack 에 닿는다.
 - 근거 기준: 설계는 main `4516df987ac` 의 코드를 읽고 했다. 타입, 함수, 파일 이름은 지금 코드를 따른다.
 - Slack 문서는 2026-12-12 에 docs.slack.dev 에서 읽었다. 출처는 §1 표에 있다.
 - 층 0 실측(2026-12-12): 시험 워크스페이스에 시험 앱 둘을 깔고, scratch probe 한 프로세스로 두 앱의 이벤트를 349초 동안 받았다. 결과는 §1 과 §6 에 있다.
-- 앞선 RFC: [Slack 앱 하나가 Keeper 하나의 에이전트가 된다](RFC-a-slack-app-is-one-keepers-agent.md). 스트리밍, 작업 카드, 피드백 버튼은 그 RFC 를 따르고 모두 main 에 있다.
+- 앞선 RFC: Slack 앱 하나가 Keeper 하나의 에이전트가 된다(`RFC-a-slack-app-is-one-keepers-agent.md`). 스트리밍, 작업 카드, 피드백 버튼은 그 RFC 를 따르고 모두 main 에 있다.
 
 ## 0. 요약
 

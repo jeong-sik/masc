@@ -6,7 +6,6 @@ created: 2026-12-20
 updated: 2026-12-20
 author: vincent
 related:
-  - "a-window-summary-starts-from-counted-facts"
   - "a-keeper-reads-the-operator-situation-from-dashboard-devices"
 ---
 

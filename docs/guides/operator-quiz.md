@@ -1,8 +1,8 @@
 # 운영자 퀴즈
 
-운영자 퀴즈(`operator-quiz`)는 이 워크스페이스의 Board 글과 changelog 조각을 읽고, 운영자에게 선택형 문제와 서술형 문제를 내는 Lane Add-on 패키지다. 문제는 Approvals 에 나온다. 선택지로 고른 답은 바로 채점되고, 글로 쓴 답은 `grade` 출력이 채점한다. 틀린 문제는 다음 날 이후에 다시 나올 수 있다.
+운영자 퀴즈(`operator-quiz`)는 이 작업 공간의 Board 글과 changelog 조각을 읽고, 운영자에게 선택형 문제와 서술형 문제를 내는 Lane Add-on 패키지다. 문제는 Approvals에 나온다. 선택지로 고른 답은 바로 채점되고, 글로 쓴 답은 `grade` 출력이 채점한다. 틀린 문제는 다음 날 이후에 다시 나올 수 있다.
 
-설계와 근거는 [운영자 퀴즈 RFC](../rfc/RFC-operator-quiz-lane.md)에 있다. 이 문서는 켜고, 시간을 정하고, 결과를 읽는 방법만 다룬다.
+이 문서는 운영자 퀴즈를 켜고, 시간을 정하고, 결과를 읽는 방법을 다룬다.
 
 ## 한 번의 퀴즈가 지나가는 길
 
@@ -57,7 +57,7 @@ paths = ["changelog.d/"]
 - `visibilities` 에 적은 공개 범위의 글은 `author` 출력의 칸이 부르는 서비스로 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 서비스가 그런 글을 받아도 되는지 확인한다.
 - Board 글은 공개 범위를 따로 정하지 않으면 `internal` 이다. `public`, `unlisted` 만 적으면 그렇게 정한 글만 읽으므로, 문제 재료가 거의 없을 수 있다.
 - `repository` 권한은 등록된 저장소 clone 의 기본 브랜치를 읽고, fetch 하지 않는다. 새 changelog 조각을 문제로 내려면 그 저장소의 `auto_sync` 를 켜 둔다.
-- `repository` 권한의 커밋 메시지도 문제 재료가 된다. `paths` 에는 `changelog.d/` 말고도 `CHANGELOG.md`, `docs/rfc/` 처럼 읽힐 파일이나 폴더를 더 적을 수 있다.
+- `repository` 권한의 커밋 메시지도 문제 재료가 된다. `paths`에는 `changelog.d/` 말고도 `CHANGELOG.md`, `docs/rfc/`처럼 읽힐 파일이나 폴더를 더 적을 수 있다.
 
 wiki 와 merge 된 PR 도 읽게 하려면 권한을 더한다.
 

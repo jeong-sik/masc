@@ -7,7 +7,7 @@ updated: 2026-12-19
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-keeper-asks-in-slack-and-a-button-answers", "discord-member-roster-and-person-link", "ask-answer-is-queued-before-it-is-recorded", "a-turn-that-read-others-text-asks-before-acting-outward", "every-keeper-input-lands-in-one-inbox"]
+related: ["a-keeper-asks-in-slack-and-a-button-answers", "discord-member-roster-and-person-link", "a-turn-that-read-others-text-asks-before-acting-outward", "every-keeper-input-lands-in-one-inbox"]
 ---
 
 # Discord 에서 시작한 질문은 Discord 에 보이고 버튼으로 답하며, Keeper 는 자기가 올린 글을 고친다

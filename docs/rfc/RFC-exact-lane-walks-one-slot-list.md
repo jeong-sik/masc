@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
-related: ["cli-runtimes-as-lane-slots", "fusion-seat-routes", "every-lane-is-one-row-in-one-registry", "one-slot-fault-judgment-for-every-walk", "exact-request-waits-only-for-a-seat", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters"]
+related: ["exact-request-waits-only-for-a-seat", "a-lane-is-a-ring-of-slots-and-its-order-picks-where-a-walk-enters"]
 ---
 
 # exact lane 은 슬롯 목록 하나를 적힌 순서대로 걷는다

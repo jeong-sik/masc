@@ -664,6 +664,29 @@ let test_an_act_waits_while_the_accounts_cannot_be_read () =
     ignore (start_and_accept ~clock ~config ~worker ~now:216. "the-operator");
     check string "it is done once they can" "succeeded" (status config "the-operator"))
 
+(* A schedule outlives the account of who made it. *)
+let test_an_act_of_a_stopped_account_is_refused () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    serve (One_keeper own);
+    ignore (create_schedule ~scheduled_by:(automated member) ~schedule_id:"its-owner" config);
+    let _, ran = start_and_accept ~clock ~config ~worker ~now:201. "its-owner" in
+    let stopped =
+      match Authz_principal_event.to_body
+              (Authz_principal_event.Disabled { user_id = accounts.worker_user_id }) with
+      | Ok body -> body
+      | Error _ -> fail "the record of the stop did not encode" in
+    (match Authz_zone.commit accounts.zone
+             { Authz_zone.author = Authz_records.Author.Authenticated
+                 (Authz_types.Principal.Human accounts.admin_user_id)
+             ; kind = Authz_record.Kind.Principal; body = stopped } with
+     | Ok (_ : Authz_zone.committed) -> ()
+     | Error error -> fail (Authz_zone.error_detail error));
+    let error = failure_of (dispatch_of (tick config ~now:261.) "its-owner") in
+    check bool ("the refusal is about who scheduled it: " ^ error) true
+      (String.starts_with ~prefix:("lane_act scheduler_not_allowed: " ^ member ^ " ") error);
+    check (list string) "only the occurrence before the stop ran" [ ran ] !(worker.calls))
+
 let test_an_act_its_maker_may_not_ask_for_is_not_scheduled () =
   with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
     let administrator = Masc_test_rbac_fixture.admin_actor accounts in
@@ -755,6 +778,8 @@ let () =
             test_only_the_next_occurrence_uses_a_new_grant
         ; test_case "an act waits while the accounts cannot be read" `Quick
             test_an_act_waits_while_the_accounts_cannot_be_read
+        ; test_case "an act of a stopped account is refused" `Quick
+            test_an_act_of_a_stopped_account_is_refused
         ; test_case "an act its maker may not ask for is not scheduled" `Quick
             test_an_act_its_maker_may_not_ask_for_is_not_scheduled
         ; test_case "a change is refused for a scheduler who may not act" `Quick

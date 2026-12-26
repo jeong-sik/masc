@@ -102,5 +102,8 @@ let holds (settings : Wire_models.t) = function
   | Set_job_steps { job; steps = Some specs } -> steps_are settings (In_job job) specs
   | Set_job_steps { job; steps = None } ->
       says_of_job settings job (fun j ->
-          match j.steps with Own _ -> false | Followed _ | No_steps -> true)
+          match j.steps, j.lacks with
+          | Own _, _ | No_steps, Some Table -> false
+          | Followed _, _ | No_steps, (Some (Output_limit | Model | Able_account) | None) ->
+              true)
   | Set_media { seat; step } -> steps_are settings (In_seat seat) (Option.to_list step)

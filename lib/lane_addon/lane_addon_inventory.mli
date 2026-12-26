@@ -48,6 +48,10 @@ val described_jobs : config:Workspace.config -> (Runtime_schema.addon_lane * str
     ([[world.exact_outputs.<name>] description]). Reads the last reading of the
     declarations from memory, so there are none before the first one. *)
 
+val asked_jobs : config:Workspace.config -> Runtime_schema.addon_lane list
+(** The jobs that the installed add-ons that are on ask a model for, whether
+    runtime.toml has a table for them or not. Read as {!described_jobs} is. *)
+
 type inventory_issue = {
   issue_path : string;
   issue_owner : Lane_addon_retained_binding.retained_owner;

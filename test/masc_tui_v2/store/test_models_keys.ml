@@ -469,6 +469,38 @@ let test_an_add_on_speaks_for_its_job () =
   Alcotest.(check (list string)) "after its own words, when it has them" (own :: without)
     (said (Some own))
 
+let test_an_add_on_waits_for_a_model () =
+  let name = "quiz/author" in
+  let author =
+    {
+      (List.hd Fixture.settings.jobs) with
+      name;
+      required = false;
+      max_output_tokens = None;
+      steps = No_steps;
+      lacks = Some Table;
+      answers_now = None;
+    }
+  in
+  let settings = { Fixture.settings with jobs = author :: Fixture.settings.jobs } in
+  let row = on (Line (Job name)) settings in
+  let _, requests = press [ enter; enter ] row in
+  Alcotest.check sent "a person has it follow the default order"
+    (writes [ Set_job_steps { job = name; steps = None } ])
+    requests;
+  let _, requests = press (letters "+grok-4.7" @ [ enter ]) row in
+  Alcotest.check sent "or gives it a model of its own"
+    (writes
+       [ Set_job_steps { job = name; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
+    requests;
+  Alcotest.(check bool) "before that a change of the default order does not reach it" false
+    (List.exists
+       (fun (j : job) -> String.equal j.name name)
+       (Models_rows.followers settings "main"));
+  let before_an_order = { settings with orders = []; default_order = None; keepers = [] } in
+  Alcotest.(check bool) "and the first order brings it no model, so it does not wait for one" true
+    (List.mem (Models_rows.Job name) (Models_store.rows (opened before_an_order)))
+
 let test_a_job_somebody_does_is_folded () =
   let stuck = "librarian_exact" and passed_over = "verifier_exact" in
   let change (j : job) =
@@ -794,6 +826,7 @@ let () =
           case "a menu item that is gone" test_a_menu_item_that_is_gone;
           case "a job before its order" test_a_job_waits_for_an_order;
           case "a job of an Add-on" test_an_add_on_speaks_for_its_job;
+          case "a job of an Add-on without a table" test_an_add_on_waits_for_a_model;
           case "a job somebody does" test_a_job_somebody_does_is_folded;
         ] );
     ]

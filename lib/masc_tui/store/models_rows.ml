@@ -77,7 +77,7 @@ let follows_default (j : job) =
 let goes_by_default (j : job) =
   match j.steps, j.lacks with
   | Followed _, _ | No_steps, Some Model -> j.enabled
-  | Own _, _ | No_steps, (Some (Output_limit | Able_account) | None) -> false
+  | Own _, _ | No_steps, (Some (Output_limit | Able_account | Table) | None) -> false
 
 let go_by_default (settings : Wire_models.t) = List.filter goes_by_default settings.jobs
 
@@ -122,9 +122,11 @@ let all_run (settings : Wire_models.t) =
 
 let jobs (settings : Wire_models.t) =
   let waits (j : job) =
-    match j.steps with
-    | No_steps -> j.enabled && settings.orders = []
-    | Own _ | Followed _ -> false
+    match j.steps, j.lacks with
+    (* The first order brings one without a table no model. *)
+    | Own _, _ | Followed _, _ | No_steps, Some Table -> false
+    | No_steps, (Some (Output_limit | Model | Able_account) | None) ->
+        j.enabled && settings.orders = []
   in
   let waiting, shown = List.partition waits settings.jobs in
   let asking, quiet =

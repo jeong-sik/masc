@@ -21,6 +21,7 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
         act: { fills: 'length', words: { ko: '출력 길이 정하기', en: 'Set output length' } },
       }
     case 'MODEL':
+    case 'TABLE':
       return {
         says: say('지금은 돌지 않습니다. 모델을 정하면 돕니다.', 'It does not run now. It will once it has a model.'),
         act: { fills: 'steps', words: { ko: '모델 선택', en: 'Choose a model' } },
@@ -59,9 +60,12 @@ export const isVacant = (media: ModelMediaSeat): boolean => isAway(media) && !me
 export const isUnfilled = ({ running, orders }: ModelSettings, { seat, step, picked }: ModelMediaSeat): boolean =>
   seat === 'READS_IMAGES' && !step && !picked && running && orders.length > 0
 
-/** Before the first order nothing is to be done about a job without a model: the order brings it one. */
-export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps }: ModelJob): boolean =>
-  orders.length === 0 && enabled && steps.length === 0
+/**
+ * Before the first order nothing is to be done about a job without a model: the order brings it one. It brings none to
+ * the job of an Add-on that the settings have no table for.
+ */
+export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps, lacks }: ModelJob): boolean =>
+  orders.length === 0 && enabled && steps.length === 0 && lacks !== 'TABLE'
 
 /** How many internal jobs nobody does now, reading and making images among them. */
 export const countUndone = (settings: ModelSettings): number =>

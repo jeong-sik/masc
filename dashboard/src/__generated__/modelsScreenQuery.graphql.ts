@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
-export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "%future added value";
+export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "TABLE" | "%future added value";
 export type ModelMediaSeatKind = "MAKES_IMAGES" | "READS_IMAGES" | "%future added value";
 export type ModelServiceKind = "API" | "CLIENT" | "%future added value";
 export type ModelServiceStart = "BY_KEEPER" | "FIRST" | "%future added value";

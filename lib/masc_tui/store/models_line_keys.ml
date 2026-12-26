@@ -172,14 +172,16 @@ let one_model settings job =
     (open_model settings (Add (In_job job)))
 
 (* One that waits for the length of its answers has that set first. *)
-let job settings row (job : job) =
+let job (settings : Wire_models.t) row (job : job) =
   let owner = In_job job.name in
+  let choose ?key shown =
+    on ?key shown ~ko:"모델 선택" ~en:"Choose a model" (open_model settings (Add owner))
+  in
   match job.enabled, job.steps, job.lacks with
-  | true, No_steps, (Some (Model | Able_account) | None) ->
-      [
-        on ~key:Enter "Enter" ~ko:"모델 선택" ~en:"Choose a model"
-          (open_model settings (Add owner));
-      ]
+  | true, No_steps, Some Table when Option.is_some settings.default_order ->
+      menu settings row @ [ choose "+" ]
+  | true, No_steps, (Some (Model | Able_account | Table) | None) ->
+      [ choose ~key:Enter "Enter" ]
   | true, Own _, _ -> menu settings row @ add settings owner
   | true, Followed _, _ -> menu settings row @ [ one_model settings job.name ]
   | true, No_steps, Some Output_limit | false, _, _ -> menu settings row

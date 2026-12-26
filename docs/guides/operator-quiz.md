@@ -86,7 +86,9 @@ masc carried-addon-setup --declared
 
 ### 3. `author` 와 `grade` 를 맡을 모델 정하기
 
-`runtime.toml` 에 설치 선언 id 로 출력마다 표를 둔다. 표의 키와 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 "패키지가 선언하는 exact output" 과 같다.
+대시보드 「모델」 화면의 「내부 작업」에 `operator-quiz/author` 와 `operator-quiz/grade` 가 나온다. 하나씩 모델을 고르거나 기본 순서를 따르게 한다. 저장하면 `runtime.toml` 에 표가 생긴다.
+
+파일에 직접 적으려면 설치 선언 id 로 출력마다 표를 둔다. 표의 키와 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 "패키지가 선언하는 exact output" 과 같다.
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]

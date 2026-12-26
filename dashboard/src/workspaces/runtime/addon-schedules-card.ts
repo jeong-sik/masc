@@ -571,7 +571,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                       </div>
                       ${automated && html`
                         <div>
-                          요청자 ${row.requestedBy} · Keeper가 만든 예약은 이 설치에서 실행되지 않습니다.
+                          요청자 ${row.requestedBy} · 기록 권한이 있는 설치에서는 Keeper가 만든 예약이 실행되지 않습니다.
                           ${copyTime && saved && html`
                             <button type="button" className="btn-ghost" disabled=${busy}
                               aria-label=${`${row.scheduleId} 설정으로 새 예약`}

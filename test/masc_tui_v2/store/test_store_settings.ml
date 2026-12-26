@@ -761,7 +761,15 @@ let test_renamed_keeper_reply ~dry_run () =
   in
   let response = config_result ~dry_run "alpha" in
   let after_old = late (Ok response) in
-  ignore (late (Error (Msg.Http_error { status = 409; body = ""; api_error = None })) : Model.t);
+  let refusal = Error (Msg.Http_error { status = 409; body = ""; api_error = None }) in
+  ignore (late refusal : Model.t);
+  let refused, _ = config_reply waiting beta refusal in
+  Alcotest.(check bool) "own refusal reaches the right draft" true
+    (if dry_run then
+       match refused.config.dry_run_preview with Config_store.Dry_run_failed _ -> true | _ -> false
+     else match refused.config.save_state with Config_store.Save_failed _ -> true | _ -> false);
+  let _, retry = send_config ~dry_run:false refused in
+  Alcotest.(check bool) "own refusal preserves the changes to retry" true (retry.ops = beta.ops);
   let own = config_result ~dry_run "alphab" in
   let current, _ = config_reply after_old beta (Ok own) in
   if dry_run then (
@@ -770,9 +778,30 @@ let test_renamed_keeper_reply ~dry_run () =
     let renamed_again = name_keeper current "c" in
     Alcotest.(check bool) "already shown preview cleared on rename" true
       (renamed_again.config.dry_run_preview = Config_store.Dry_run_idle))
-  else
+  else (
     Alcotest.(check int) "own save clears the submitted fields" 0
-      (Config_store.dirty_count current.config)
+      (Config_store.dirty_count current.config);
+    let elsewhere = Config_store.set_target Wire_config.Target_runtime renamed.config in
+    let inactive, _ = config_reply { renamed with config = elsewhere } alpha (Ok response) in
+    let restored = Config_store.set_target Wire_config.Target_keeper_create inactive.config in
+    let _, save = send_config ~dry_run:false { renamed with config = restored } in
+    Alcotest.(check bool) "switching targets keeps the renamed draft" true (save = beta))
+
+let test_keeper_preview_after_role_change () =
+  let waiting, old = send_config ~dry_run:true (keeper_draft ()) in
+  let role = Wire_config.Set_scalar
+    { table = "keeper"; key = "instructions"; value = "서로 다른 값을 표시합니다." } in
+  let config = Config_store.stage_patch ~full_key:"keeper.instructions" role waiting.config in
+  let revised, current = send_config ~dry_run:true { waiting with config } in
+  let response = config_result ~dry_run:true "alpha" in
+  let late, _ = config_reply revised old (Ok response) in
+  Alcotest.(check bool) "a preview of the previous role cannot take over" true
+    (late.config.dry_run_preview = Config_store.Dry_run_loading);
+  let ready, _ = config_reply late current (Ok response) in
+  Alcotest.(check bool) "the revised role gets its own preview" true
+    (ready.config.dry_run_preview = Config_store.Dry_run_ready response);
+  let _, save = send_config ~dry_run:false ready in
+  Alcotest.(check bool) "the save uses the revised role" true (List.mem role save.ops)
 
 let suites =
   [ ( "domains"
@@ -790,6 +819,8 @@ let suites =
             (test_renamed_keeper_reply ~dry_run:false)
       ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
             (test_renamed_keeper_reply ~dry_run:true)
+      ; Alcotest.test_case "Keeper preview follows the edited role" `Quick
+            test_keeper_preview_after_role_change
       ; Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
             `Quick test_round1_settings_and_overlay_transitions
       ; Alcotest.test_case

@@ -5,7 +5,7 @@ test_radio_presenters_in_ocaml. Publishers bring articles, correct them and
 sometimes do not answer, while the operator changes the feeds, the programme and
 the news editor. radio-store-driver and news_loop of news_wire.py must ask at
 the same time and leave the same leads and alerts, and both must judge an alert
-the same when its turn comes. Python asks deliver_signal of worker.py.
+the same when its turn comes. Python asks deliver_signal of signal_delivery.py.
 """
 
 from __future__ import annotations
@@ -33,13 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
-from models import binding_id, identity  # noqa: E402
+from models import SignalKind, binding_id, identity  # noqa: E402
 import news_wire  # noqa: E402
 from news_wire import DC_DATE, FEEDS, PublisherPreviews  # noqa: E402
 import test_radio_presenters_in_ocaml as presenters  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
-import worker  # noqa: E402
+import signal_delivery  # noqa: E402
 
 type Fields = dict[str, object]
 type Answers = dict[str, str | None]
@@ -209,8 +209,8 @@ class Desk:
 
     def alert(self, signal: dict[str, object]) -> list[bool]:
         self.woken = False
-        with mock.patch.object(worker, "_deliver_one_signal", new_callable=mock.AsyncMock) as sent:
-            self.python.loop.run(worker.deliver_signal(self.air, self.home, 0, "radio", signal))
+        with mock.patch.object(signal_delivery, "_deliver_one_signal", new_callable=mock.AsyncMock) as sent:
+            self.python.loop.run(signal_delivery.deliver_signal(self.air, self.home, 0, "radio", signal))
         return [sent.await_count > 0, self.woken]
 
 
@@ -459,7 +459,7 @@ class Days(presenters.Days):
                 self.test.assertEqual(payload.pop("edition"), identity(items))
                 self.test.assertEqual(items, sorted(items))
                 payload["items"] = sorted(names[item] for item in items)
-        ids = [self.python.store._signal_id(row["binding"], worker.SignalKind(row["kind"]), key) for key in keys]
+        ids = [self.python.store._signal_id(row["binding"], SignalKind(row["kind"]), key) for key in keys]
         named = names.get(str(editions[ids.index(row["id"])]))
         return {**row, "id": None, "named after": named, "payload": renamed(names, payload)}
 

@@ -279,8 +279,10 @@ Always Allow인 Keeper는 그대로입니다.
 - `hostname`에서 이름이나 주소를 찍는 꼴이 아닌 것
 - `printf`의 형식에 보통 글자, `%s`, `%%`, `\n`, `\t`, `\r`, `\\` 말고 다른 것이 있을 때. `printf '%d'`,
   `printf '\033[1m'`, `printf -- '---\n'`이 그렇습니다
-- 홈 폴더의 시작 파일을 먼저 실행할 수 있는 셸 호출. `bash -lc`, `sh -ic`, `zsh -c`가 그렇습니다
-- 다른 서버를 지정할 수 있는 `gh` 조회. `gh api --hostname ghe.example user`가 그렇습니다
+- 홈 폴더의 시작 파일을 먼저 실행할 수 있는 셸 호출. `bash -lc`, `sh -ic`, `zsh -c`가 그렇습니다. Execute에서
+  `shell`을 `zsh`로 고르면 `command`에 `ls`만 적어도 `zsh -c`로 실행하므로 여기에 해당합니다
+- 다른 서버를 지정할 수 있는 `gh` 조회. `gh api --hostname ghe.example user`가 그렇습니다.
+  `gh pr view user/topic/sub`처럼 브랜치 이름을 넘겨도 `호스트/소유자/저장소`와 모양이 같으면 여기에 해당합니다
 - 셸이 파일 이름을 펼쳐야 하는 `ls [a]b`나 리다이렉트를 `>&1x`, `02>&1`, `12>/dev/null`처럼 쓴 줄.
   이 항목은 셸을 거치지 않고 인자 목록으로 보낸 명령에는 해당하지 않습니다
 

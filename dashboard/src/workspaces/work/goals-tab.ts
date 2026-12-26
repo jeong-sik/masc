@@ -38,6 +38,7 @@ import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
 import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
+import { phaseReceipt, phaseRequest, type PhaseAction, type PhaseRequest } from './goal-transition'
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -380,7 +381,12 @@ function renderSyncPill(pill: SyncPillState | null) {
   `
 }
 
-type PhaseAction = Exclude<GoalAction, 'request_complete'>
+interface TransitionDraft {
+  readonly note: string
+  readonly proof: ProofDraft | null
+}
+
+const emptyDraft: TransitionDraft = { note: '', proof: null }
 
 function actionLabel(action: PhaseAction): string {
   switch (action) {
@@ -490,17 +496,17 @@ export function GoalsTab(props: GoalsTabProps) {
   const editingGoal = editor?.kind === 'edit' && goalsCurrent
     ? goals.find(goal => goal.id === editor.goal.id) : null
 
-  // Transition & Confirmation state
-  const [transitionNote, setTransitionNote] = useState('')
-  // A response can arrive while another Goal is open. Keep unconfirmed
-  // input on its own Goal, scoped to this session and tab.
-  const [proofDrafts, setProofDrafts] = useState<ReadonlyMap<string, ProofDraft>>(() => new Map())
-  const proofDraftKey = (goalId: string) => JSON.stringify([epoch, goalId])
-  const changeProofDraft = (goalId: string, draft: ProofDraft | null) => {
-    setProofDrafts(previous => {
+  // A response can arrive while another Goal is open. The two forms
+  // acknowledge their own input independently, on the Goal that sent it.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, TransitionDraft>>(() => new Map())
+  const draftKey = (goalId: string) => JSON.stringify([epoch, goalId])
+  const changeDraft = (goalId: string, change: Partial<TransitionDraft>) => {
+    const key = draftKey(goalId)
+    setDrafts(previous => {
+      const draft = { ...(previous.get(key) ?? emptyDraft), ...change }
       const next = new Map(previous)
-      if (draft) next.set(proofDraftKey(goalId), draft)
-      else next.delete(proofDraftKey(goalId))
+      if (draft.proof || draft.note) next.set(key, draft)
+      else next.delete(key)
       return next
     })
   }
@@ -561,6 +567,7 @@ export function GoalsTab(props: GoalsTabProps) {
       : goals.find((g) => g.id === selectedGoalId) ?? null,
     [goals, filteredGoals, selectedGoalId],
   )
+  const draft = selectedGoal ? drafts.get(draftKey(selectedGoal.id)) ?? emptyDraft : emptyDraft
   useLayoutEffect(() => {
     selectedGoalRef.current = selectedGoal?.id ?? null
     if (selectedGoalId === null && goalsCurrent && selectedGoal) setSelectedGoalId(selectedGoal.id)
@@ -666,9 +673,8 @@ export function GoalsTab(props: GoalsTabProps) {
   }, [epoch, canAdminGoal])
 
   useEffect(() => {
-    setTransitionNote('')
     setActionFeedback(null)
-  }, [selectedGoal?.id])
+  }, [epoch, selectedGoal?.id])
 
   useEffect(() => {
     if (canAdminGoal && selectedGoal && selectedGoal.phase === 'Awaiting_confirmation') {
@@ -685,7 +691,7 @@ export function GoalsTab(props: GoalsTabProps) {
     void loadData('manual')
   }
 
-  const handleTransition = (goal: GoalItem, input: ProofRequest | { readonly action: PhaseAction }) => {
+  const handleTransition = (goal: GoalItem, input: ProofRequest | PhaseRequest) => {
     if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
     void transition.run(input.action, async wanted => {
       setActionFeedback(null)
@@ -701,11 +707,9 @@ export function GoalsTab(props: GoalsTabProps) {
         return reportFailure('목표 정보가 변경되었습니다. 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
       }
       if (!wsRes.ok) return reportFailure(wsRes.error.message)
-      const note = transitionNote.trim()
       const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
         goal_id: goal.id,
         ...input,
-        ...(input.action !== 'request_complete' && note ? { note } : {}),
         expected_workspace: toExpectedWorkspaceBody(wsRes.value),
       })
       if (!isEpochCurrent(epoch)) return
@@ -714,17 +718,28 @@ export function GoalsTab(props: GoalsTabProps) {
       } else if (input.action === 'request_complete') {
         const id = proofReceipt(res.value, goal.id, input)
         if (id) {
-          if (wanted()) changeProofDraft(goal.id, null)
+          if (wanted()) changeDraft(goal.id, { proof: null })
           pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
         } else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
       } else {
-        if (isHere()) setTransitionNote('')
-        pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
+        switch (phaseReceipt(res.value, goal, input)) {
+          case 'applied':
+            if (wanted()) changeDraft(goal.id, { note: '' })
+            pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
+            break
+          case 'unchanged':
+            if (input.note) reportFailure('목표가 이미 요청한 단계여서 입력한 사유는 저장되지 않았습니다.')
+            else pushShellToast(`${goal.title} · 이미 요청한 단계입니다.`)
+            break
+          case 'unconfirmed':
+            reportFailure('목표의 변경 결과를 확인하지 못했습니다. 다시 보내기 전에 목표의 단계와 사유를 확인해 주세요.')
+            break
+        }
       }
-      if (res.ok || input.action === 'request_complete') {
-        resourceCache.invalidateTopic('goals')
-        if (wanted()) void loadData('manual')
-      }
+      // A write can commit before its reply is lost. Retire the previous
+      // actions even on transport failure. Only a fresh read enables them.
+      resourceCache.invalidateTopic('goals')
+      if (wanted()) void loadData('manual')
     })
   }
 
@@ -1138,9 +1153,9 @@ export function GoalsTab(props: GoalsTabProps) {
           ${canWriteGoals && html`<section className="wk-section" aria-label="목표 단계 전환">
             <h3 className="wk-section-title">단계 전환</h3>
             ${availableGoalActions(selectedGoal.phase).includes('request_complete') && html`
-              <${GoalProofSources} key=${proofDraftKey(selectedGoal.id)} goal=${selectedGoal}
-                draft=${proofDrafts.get(proofDraftKey(selectedGoal.id)) ?? null}
-                setDraft=${(draft: ProofDraft | null) => changeProofDraft(selectedGoal.id, draft)}
+              <${GoalProofSources} key=${draftKey(selectedGoal.id)} goal=${selectedGoal}
+                draft=${draft.proof}
+                setDraft=${(proof: ProofDraft | null) => changeDraft(selectedGoal.id, { proof })}
                 busy=${actionBusy !== null} current=${goalsCurrent}
                 request=${(body: ProofRequest) => handleTransition(selectedGoal, body)} />
             `}
@@ -1149,22 +1164,25 @@ export function GoalsTab(props: GoalsTabProps) {
               className="wk-input"
               disabled=${actionBusy !== null}
               placeholder="단계 전환 사유 (중단할 때 필수)"
-              value=${transitionNote}
-              onInput=${(e: SyntheticEvent) => setTransitionNote((e.target as HTMLInputElement).value)}
+              value=${draft.note}
+              onInput=${(e: SyntheticEvent) => changeDraft(selectedGoal.id, { note: (e.target as HTMLInputElement).value })}
               aria-label="단계 전환 메모"
             />
             <div className="wk-actions">
-              ${availableGoalActions(selectedGoal.phase).filter(act => act !== 'request_complete').map((act) => html`
-                <button
-                  key=${act}
-                  type="button"
-                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : 'btn-ghost'}
-                  disabled=${actionBusy !== null || !goalsCurrent}
-                  onClick=${() => handleTransition(selectedGoal, { action: act })}
-                >
-                  ${actionBusy === act ? '처리 중…' : actionLabel(act)}
-                </button>
-              `)}
+              ${availableGoalActions(selectedGoal.phase).filter(act => act !== 'request_complete').map(act => {
+                const request = phaseRequest(act, draft.note)
+                return html`
+                  <button
+                    key=${act}
+                    type="button"
+                    className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : 'btn-ghost'}
+                    disabled=${!request || actionBusy !== null || !goalsCurrent}
+                    onClick=${() => { if (request) handleTransition(selectedGoal, request) }}
+                  >
+                    ${actionBusy === act ? '처리 중…' : actionLabel(act)}
+                  </button>
+                `
+              })}
             </div>
           </section>`}
 

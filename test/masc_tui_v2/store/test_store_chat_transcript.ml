@@ -812,6 +812,10 @@ let test_exact_operation_absence_recovery () =
   Alcotest.(check bool) "a disconnect asks about the original POST id" true
     (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_status { operation_id; _ }; _ } ->
                        String.equal operation_id id | _ -> false) (Cmd.flatten cmds));
+  let elsewhere = { detached with nav = { detached.nav with workspace = Nav.Pulse } } in
+  let _, cmds = Update.step ~now:t1 elsewhere (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "so does any screen that missed notices" true
+    (Cmd.reads (Cmd.Get_chat_status { keeper; operation_id = id }) cmds);
   let op_id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string id) in
   let scope = { Keeper_chat_operation_read.keeper_name = keeper; operation_id = op_id } in
   let envelope ?absence () = Keeper_chat_operation_read.public_error_json ?absence

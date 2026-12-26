@@ -79,6 +79,7 @@ import {
 import {
   effectiveHitlSourceStatus,
   hitlLoading,
+  pendingAddonAsks,
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
@@ -470,11 +471,12 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
   const knownKeeperSet = useMemo(() => new Set(keepersList.map((k) => k.name)), [keepersList])
 
-  // The shell reads these five for the quick peek and the Inbox; the queue
+  // The shell reads these six for the quick peek and the Inbox; the queue
   // lists them beside its own sources. Only the refresh button asks the shell
   // to read them again.
   const waitingApprovals = pendingApprovals.value
   const waitingAsks = pendingAsks.value
+  const waitingAddonAsks = pendingAddonAsks.value
   const waitingGates = pendingGateApprovals.value
   const waitingGoalConfirmations = pendingGoalConfirmations.value
   const waitingVerifications = pendingVerifications.value
@@ -484,6 +486,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     held: {
       approvals: waitingApprovals.length,
       asks: waitingAsks.length,
+      addon_asks: waitingAddonAsks.length,
       gate: waitingGates.length,
       planning: waitingGoalConfirmations.length,
       verification: waitingVerifications.length,
@@ -510,13 +513,14 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           keepers: keepersList,
         }),
         ...buildWaitingDecisionRows({
+          addonAsks: waitingAddonAsks,
           gates: waitingGates,
           goalConfirmations: waitingGoalConfirmations,
           verifications: waitingVerifications,
         }),
         ...buildUnansweredRejectionRows(bundle.shell.kind === 'value' ? bundle.shell.data.scorecard : null),
       ]),
-    [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
+    [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingAddonAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
   const attentionEntries = useMemo(() => groupAttentionRows(attentionItems), [attentionItems])
   // A cause group that leaves the queue is forgotten while rendering, so one

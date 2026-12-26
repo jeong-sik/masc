@@ -218,10 +218,6 @@ let test_inventory_representation () = with_base (fun base_path ->
     (available |> member "claim_count" |> to_int);
   Alcotest.(check int) "excluded count" 0
     (available |> member "excluded_count" |> to_int);
-  Alcotest.(check string) "briefing status pending" "pending"
-    (available |> member "briefing" |> member "status" |> to_string);
-  Alcotest.(check bool) "briefing building null" true
-    (available |> member "briefing" |> member "building" = `Null);
   Fs_compat.save_file (Filename.concat (Ledger.directory ~base_path) "ledger.json") "{broken";
   match View.inventory ~base_path () with
   | Error _ -> ()
@@ -237,7 +233,6 @@ let test_missing_workspace_is_not_a_missing_ledger () = with_base (fun base_path
     | Error detail -> Alcotest.(check string) (view ^ " retains the workspace error") expected detail
     | Ok _ -> Alcotest.fail (view ^ " fabricated a missing ledger in an invalid workspace"))
     [ "inventory", (fun ~base_path -> View.inventory ~base_path ())
-    ; "briefing", (fun ~base_path -> View.briefing ~base_path ())
     ; "index", View.summary ];
   Alcotest.(check bool) "read requests do not create the missing workspace" false
     (Sys.file_exists missing_base))

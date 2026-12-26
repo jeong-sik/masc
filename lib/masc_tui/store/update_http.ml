@@ -253,8 +253,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_infra.repository_detail ~now ~repo_id result m
   | Msg.Reply_repository_activity { repo_id; result } ->
       Update_http_infra.repository_activity ~now ~repo_id result m
-  | Msg.Reply_system_logs result ->
-      Update_http_infra.system_logs ~now result m
+  | Msg.Reply_system_logs { level; result } ->
+      Update_http_infra.system_logs ~now ~level result m
   | Msg.Reply_tui_preferences result ->
       Update_http_settings.tui_preferences ~now result m
   | Msg.Reply_config_schema { target; meta; result } ->

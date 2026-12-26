@@ -101,6 +101,7 @@ type action =
   | Interrupt_turn
   | Delete_selected
   | Link_task_goal
+  | Block_goal
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app
@@ -275,6 +276,7 @@ let action_tag = function
   | Ask_code_name -> 79
   | Ask_code_question _ -> 80
   | Ask_code_outline -> 81
+  | Block_goal -> 82
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -365,6 +367,7 @@ let equal_action a b =
     | Interrupt_turn, Interrupt_turn
     | Delete_selected, Delete_selected
     | Link_task_goal, Link_task_goal
+    | Block_goal, Block_goal
     | Keeper_wake_or_online, Keeper_wake_or_online
     | Keeper_stop_armed, Keeper_stop_armed
     | Quit_app, Quit_app ->
@@ -447,6 +450,7 @@ let equal_action a b =
       | Interrupt_turn
       | Delete_selected
       | Link_task_goal
+      | Block_goal
       | Keeper_wake_or_online
       | Keeper_stop_armed
       | Quit_app ),
@@ -1067,6 +1071,12 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"목표 연결" ~en:"Link Goal")
         ~help_desc:(Say.make ~ko:"[작업] 목표 미연결 작업을 목표에 연결 (1회)" ~en:"[Tasks] Link goalless task to a Goal (one-time)")
         ~footer_priority:0 (bare_char 'g');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Block_goal ~key_display:"B"
+        ~hint_label:(Say.make ~ko:"차단" ~en:"Block")
+        ~help_desc:(Say.make ~ko:"[목표] 선택한 목표를 차단하고 a로 차단 해제"
+                      ~en:"[Goals] Mark the selected goal as blocked. Press a to unblock it.")
+        ~footer_priority:0 (bare_char 'B');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")
@@ -1874,6 +1884,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Interrupt_turn
         | Delete_selected
         | Link_task_goal
+        | Block_goal
         | Keeper_wake_or_online
         | Keeper_stop_armed
         | Open_account
@@ -1929,6 +1940,7 @@ let palette_commands ~lang =
           | Open_palette
           | Pop_back_or_close
           | Ask_code_question _
+          | Block_goal
           | Keeper_wake_or_online
           | Keeper_stop_armed ->
               false

@@ -1665,7 +1665,7 @@ describe('workspaces/knowledge', () => {
             ],
           },
         ],
-        briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1, error: null, building_pass: null },
+        briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
         recent_batches: { status: 'available', error: null, last_committed_seq: 10, committed_changes_count: 2, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
         librarian_writers: {
           writers: 'running',
@@ -2704,7 +2704,7 @@ describe('workspaces/knowledge', () => {
       world_mvcc: { digest_revision: 1, digest_sha256: 'dig-1', edges_count: 0, index_count: 1, canonical_count: 1, wiki_count: 0, artifact_count: 0, resource_count: 0 },
       claims: [{ claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 1, has_source_bound: true }],
       active_conflicts: [],
-      briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1, error: null, building_pass: null },
+      briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
       recent_batches: { status: 'available', error: null, last_committed_seq: 1, committed_changes_count: 0, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
       librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
     } }

@@ -51,7 +51,8 @@ val publish_stream : ('snap_key, 'snap, 'ev) t -> 'ev -> unit
 
 val publish_stream_receipt : ('snap_key, 'snap, 'ev) t -> 'ev -> unit
 (** Deliver a terminal command or stream receipt in stream order, even if the
-    ring overflows before the consumer drains it. Use for operation outcomes. *)
+    ring overflows before the consumer drains it. Use for what nothing says
+    again, such as an operation's outcome. *)
 
 val drain : ('snap_key, 'snap, 'ev) t -> ('snap_key, 'snap, 'ev) item list
 (** Atomically drain all pending snapshots, any accumulated {!Stream_gap}, and

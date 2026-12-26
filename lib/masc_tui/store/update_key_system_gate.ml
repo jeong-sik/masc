@@ -219,12 +219,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
                 m
             , [
                 Cmd.Http_get
-                  {
-                    epoch = m.epoch;
-                    req =
-                      Cmd.Get_artifact_detail
-                        { id = art.id; revision = Some art.revision };
-                  };
+                  { epoch = m.epoch; req = View_fetches.artifact_detail_req art m };
               ] )
       | None ->
           Some
@@ -235,61 +230,10 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
             , [] ))
   | Nav.Media_viewer, Keymap.Input.Char "y" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Copy_selected)
-  | Nav.Media_viewer, Keymap.Input.Char "H" when Update_key_text.is_printable_key norm -> (
-      match Pane_focus.focused_artifact m with
-      | Some art ->
-          Some
-            ( Model.with_toast ~now ~level:Model.Toast_info
-                (Say.make ~ko:"SHA-256 복사됨" ~en:"Copied SHA-256")
-                m
-            , [ Cmd.Copy_clipboard art.body.sha256 ] )
-      | None ->
-          Some
-            ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 산출물이 없습니다"
-                   ~en:"No artifact selected")
-                m
-            , [] ))
-  | Nav.Media_viewer, Keymap.Input.Char "e" when Update_key_text.is_printable_key norm -> (
-      match Pane_focus.focused_artifact m with
-      | Some art ->
-          let ext =
-            Wire_artifacts.artifact_extension
-              (Wire_artifacts.artifact_format_of_entry art)
-          in
-          let filename_stem =
-            if String.trim art.title <> "" then art.title else art.id
-          in
-          let content_opt =
-            Option.map
-              (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
-              (Knowledge_documents_store.artifact_detail_for_entry art m.knowledge)
-          in
-          Some
-            ( Model.with_toast ~now ~level:Model.Toast_info
-                (Say.make
-                   ~ko:(Printf.sprintf "%s 파일 내보내는 중…" ext)
-                   ~en:(Printf.sprintf "Exporting %s…" ext))
-                m
-            , [
-                Cmd.Export_artifact
-                  {
-                    epoch = m.epoch;
-                    id = art.id;
-                    revision = Some art.revision;
-                    filename_stem;
-                    ext;
-                    content_opt;
-                    open_after = false;
-                  };
-              ] )
-      | None ->
-          Some
-            ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 산출물이 없습니다"
-                   ~en:"No artifact selected")
-                m
-            , [] ))
+  | Nav.Media_viewer, Keymap.Input.Char "H" when Update_key_text.is_printable_key norm ->
+      Some (Update_actions.execute_action ~now m Keymap.Copy_hash)
+  | Nav.Media_viewer, Keymap.Input.Char "e" when Update_key_text.is_printable_key norm ->
+      Some (Update_actions.execute_action ~now m Keymap.Edit_or_export)
   | Nav.Media_viewer, Keymap.Input.Char "o" when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Open_external)
   | Nav.Media_viewer, Keymap.Input.Char "v" when Update_key_text.is_printable_key norm ->

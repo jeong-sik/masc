@@ -366,11 +366,9 @@ let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
      [status] is the display word for [health] ({!Keeper_status_runtime.
      keeper_surface_status}). Both are published so a reader compares the
      reading, not the word. *)
-  let status = Keeper_status_runtime.keeper_surface_status ~diagnostic in
-  let health =
-    Keeper_status_runtime.keeper_health_to_string
-      (Keeper_status_runtime.keeper_diagnostic_health ~diagnostic ~source:"keeper_list_row")
-  in
+  let health = Keeper_status_runtime.keeper_health_state ~meta ~lifecycle in
+  let status = Keeper_status_runtime.keeper_surface_status health in
+  let health = Keeper_status_runtime.keeper_health_to_string health in
   let phase =
     match registry_phase with
     | Some p -> Keeper_state_machine.phase_to_string p

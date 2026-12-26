@@ -3,7 +3,7 @@ rfc: "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside"
 title: "큐레이터는 거절된 묶음을 좁혀 다시 묻고, 한 건까지 좁혀도 모든 slot 이 거절한 fact 는 옆에 세워 두고 나머지를 계속 분류한다"
 status: Draft
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-12-26
 author: claude
 supersedes: []
 superseded_by: null
@@ -54,14 +54,12 @@ related: ["exact-lane-walks-one-slot-list"]
 | 좁혀서 성공한 크기는 `classification_size <- Up_to n` 으로 적는다. 좁힌 까닭을 가리지 않는다 | 큐레이터 파일 560~563행 |
 | `indivisible_facts` 와 `classification_size` 는 owner 의 메모리 칸이다. lane 세대가 바뀌거나 prompt override 가 바뀌면 비운다 | 큐레이터 파일 446~448행, 520~525행, 806~812행 |
 | lane 이 없거나 꺼져 있으면 debug 로그 한 줄을 남기고 `Idle` 로 끝난다 | 큐레이터 파일 517~519행, 658~660행 |
-| briefing 은 한 항목이 용량으로 거절되면 `Failed` 로 끝난다. 60초 뒤 같은 요청을 다시 보낸다 | 큐레이터 파일 705~709행 |
-| briefing 은 출력 한도에서 좁히지 않는다(`allow_output_limit_split:false`). 그 결과는 `Failed` 다 | 큐레이터 파일 671행, 159~168행 |
 
 `Request.narrow` 는 고른 행의 오래된 절반을 남긴다(`List.length batch.rows / 2`, `workspace_memory_request.ml` 354~364행). 행 하나는 fact 하나와 그 이웃이다. 이웃은 자르지 않는다. 주석은 이것이 실제 provider 거절 뒤에 행을 통째로 반씩 나누는 일이고(「Finite whole-row bisection follows an actual provider refusal.」) byte 나 token 추정이 아니라고 적는다. 이 RFC 는 절반이라는 값을 그대로 쓴다. 크기 사실이 없을 때 반씩 나누기는 아무 크기도 가정하지 않고 답하는 묶음을 찾는 길이다. 다른 비율은 근거 없는 숫자다.
 
 ### 1.3 운영에서 본 것과 못 본 것
 
-- 이슈 #53982 본문(2026-11-21 01:35 KST): 분류 안 된 fact 2,515건, claim 글 3,324,616 B, Keeper 31. 2026-11-20 12:51 KST 배포 뒤 pass 75번에 분류 0, briefing 0.
+- 이슈 #53982 본문(2026-11-21 01:35 KST): 분류 안 된 fact 2,515건, claim 글 3,324,616 B, Keeper 31. 2026-11-20 12:51 KST 배포 뒤 pass 75번에 분류 0.
 - PR #54063 본문의 실측: 한 provider 는 창을 넘는 입력을 HTTP 400 으로 거절하고, 본문에 타입 있는 칸이 없다. 현상 A 가 이 모양에서 생긴다. 이 문서를 쓰며 다시 재지는 않았다.
 - 운영 설정에 이 lane 의 표가 없어 큐레이터는 지금 묻지 않는다. 그래서 1.1 의 현상은 코드에서 읽은 것이다. 운영에서 관측한 것이 아니다.
 
@@ -75,7 +73,7 @@ related: ["exact-lane-walks-one-slot-list"]
 
 **비목표**
 
-- 원장(`ledger.json`)과 briefing 저장 모양을 바꾸지 않는다.
+- 원장(`ledger.json`)의 저장 모양을 바꾸지 않는다.
 - provider 의 오류 글에서 크기를 읽어 내지 않는다. 타입 없는 400 은 크기 사실 없는 거절로 남는다.
 - 한 건 요청이 이웃 때문에 클 때 이웃을 줄여 묻는 것은 다루지 않는다(§11).
 - `Request.narrow` 의 단위를 건수에서 byte 로 바꾸지 않는다.
@@ -217,24 +215,6 @@ related: ["exact-lane-walks-one-slot-list"]
 
 간격은 지금의 고정 tick 그대로다. backoff 를 넣지 않는다. 헌법의 Task 재시도가 같은 모양이다(「횟수 상한은 없다. 간격은 고정 maintenance pulse 간격」). provider 가 다시 받는 시각을 밝힌 slot 은 걷기가 부르지 않고 지나간다(`Exact_lane_walk` 의 `Held`). 모든 slot 이 그렇게 쉬는 동안의 깨우기는 provider 를 부르지 않는다.
 
-「60초 깨우기가 깨운 pass 에서만 다시 묻는다」에는 briefing 예외가 하나 있다. 60초 깨우기는 도는 pass 에 닿지 못하고 다음 pass 를 깨울 뿐이다. 그래서 분류가 이어지는 동안에는 쓸 답을 못 받았거나 실패한 briefing 묶음을 다음 분류 요청 뒤에 다시 묻는다. 그러지 않으면 답 하나를 놓친 briefing 이 분류가 끝날 때까지 기다린다. 앞 pass 에서 기다리던 묶음은 commit 알림이 깨운 pass 의 첫 차례에는 묻지 않는다. 그래서 짧은 pass 가 잇달아 와도 commit 할 때마다 다시 묻지는 않는다.
-
-### 4.5 Q5. briefing 단계도 같은 규칙인가
-
-좁히는 규칙은 같다. 바닥은 다르다.
-
-- **좁히기.** §4.1 c 를 그대로 쓴다. 출력 한도만 다르다. briefing 의 답은 요약 하나라서 항목을 줄여도 답이 짧아진다는 보장이 없다. 지금처럼 출력 한도에서는 좁히지 않는다.
-- **바닥.** 한 항목까지 좁혔을 때 모든 slot 이 그 요청을 거절했으면 그 항목이 선다. briefing 은 그 항목 뒤에서 기다린다. 마지막으로 완성한 briefing 은 그대로 읽힌다. 말하지 않은 slot 이 있으면 서지 않고 60초 깨우기마다 그 slot 에만 다시 묻는다(§4.2).
-- **출력 한도.** 모든 slot 이 출력 한도에서 잘렸으면 그 pass 가 선다. 다시 묻는 계기는 §4.3 과 같다. 출력 몫은 lane 선언에 있으니 선언이 바뀌면 세대가 바뀐다.
-- **기억.** 선 항목은 메모리에 source id 와 lane 세대로 적는다. 다른 claim 이 더해져 pass 가 새로 만들어져도 맨 앞이 같은 항목이면 묻지 않고 선다.
-
-| 안 | 바닥에서 | 평가 |
-|---|---|---|
-| a. 항목이 서고 briefing 이 기다린다 | 앞 완성본을 계속 보여 준다 | briefing 의 뜻이 바뀌지 않는다. 그 항목이 풀릴 때까지 briefing 이 낡는다 |
-| b. 그 항목을 빼고 완성한다 | 빠진 것이 있는 briefing 을 낸다 | briefing 이 「모든 claim 과 conflict 의 종합」이 아니게 된다. 빠졌다는 표시를 답과 읽는 쪽에 더해야 한다 |
-
-**권고: a.** b 는 briefing 의 계약을 바꾼다(§10 D4). briefing 이 서도 분류는 서지 않는다. `run_pass` 는 선 briefing 을 두고 분류를 이어 간다.
-
 ### 4.6 Q6. lane 없음과 pass 결과를 typed 값으로 내고 보이는 법
 
 지금 `domain_step_outcome` 은 `Progressed | Idle | Transient_retry | Failed of string` 이다(큐레이터 파일 452~456행). lane 이 없는 까닭은 `Lane_disabled of string` 으로 글이 된다(29~34행, 38~62행). registry 는 그 까닭을 타입으로 준다(`Registry.publication_error`, `Registry.lane_resolution_error`). 큐레이터가 글로 바꿔 버린다.
@@ -271,7 +251,7 @@ owner 는 가장 최근 `step_end` 와 바닥 기억을 메모리에 든다. 저
 - 싣는 것은 수와 `fact_ref`(Keeper id, 경로, hash)다. claim 글은 싣지 않는다.
 - TUI 의 World 줄(`bin/masc_tui_render_memory.ml` 917행 근처)이 읽는다. TUI 는 칸이 정확히 맞지 않는 응답을 거절하니 서버와 TUI 를 한 PR 에서 바꾼다.
 
-**대안: 로그 수준만 올린다.** 채택하지 않는다. 이슈가 적은 대로 보이게만 하고 고치지 않는 일이다. 이 RFC 에서 projection 은 고친 동작(§4.1~§4.5)의 상태를 읽는 창이다. 동작을 대신하지 않는다.
+**대안: 로그 수준만 올린다.** 채택하지 않는다. 이슈가 적은 대로 보이게만 하고 고치지 않는 일이다. 이 RFC 에서 projection 은 고친 동작(§4.1~§4.4)의 상태를 읽는 창이다. 동작을 대신하지 않는다.
 
 ### 4.7 Q7. slot 결과를 무엇에서 읽는가
 
@@ -358,7 +338,7 @@ type 'rejection t = Slot_answered | Unanswered of 'rejection unanswered
 
 ## 5. 결과 × 다음 행동
 
-분류 단계다. 「지금」은 main `35243f9b2043`, 「제안」은 §4 의 권고다. 「묶음」은 두 건 이상이다.
+「지금」은 main `35243f9b2043`, 「제안」은 §4 의 권고다. 「묶음」은 두 건 이상이다.
 
 | 걷기의 끝 | 지금 | 제안 |
 |---|---|---|
@@ -375,13 +355,6 @@ type 'rejection t = Slot_answered | Unanswered of 'rejection unanswered
 | 저장소·원장·log 실패 | `Failed`, error 로그, 60초 | `Host_failed`. 60초 깨우기 그대로 |
 
 「못 쓰는 답이 없으면」은 slot 이 모두 거절한 행에서도 빈 조건이 아니다. 거절로 끝난 slot 이 그 전에 낸 답이 검증에서 떨어졌으면(`prior_rejections`) 지금 코드는 못 쓰는 답이 있었다고 적는다(`Exact_lane_slots.evidence_of_failure`). 출력 한도 쪽에는 이 조건이 없다.
-
-briefing 단계에서 다른 행이다.
-
-| 걷기의 끝 | 지금 | 제안 |
-|---|---|---|
-| 한 항목, 선언한 slot 이 모두 거절했다 | 용량 거절이면 `Failed`, 60초 뒤 같은 요청 | 그 항목이 선다. briefing 은 기다린다. 앞 완성본은 그대로다 |
-| 출력 한도 | `Failed`, 60초 뒤 같은 요청 | 좁히지 않는다. 모든 slot 이 그랬으면 pass 가 선다 |
 
 ## 6. 원칙 대조
 
@@ -417,7 +390,7 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 
 ### 8.1 모델
 
-[CuratorNarrowingLaws.v](../../proofs/curator_narrowing/CuratorNarrowingLaws.v)에서 분류 상태 전이와 진행 조건을 증명한다. `Workspace_memory_narrowing`이 슬롯 선택, 거절 표식, 접두부 검사, 분할, 대기 및 재시작 판정을 추출해 쓴다. 서버는 분류와 브리핑의 기록 직전에 세대를 확인한다. 운영자 요청과 프롬프트 초기화는 진행 중인 작업에도 적용한다. 레인 설정 변경은 다음 작업을 시작할 때 읽는다.
+[CuratorNarrowingLaws.v](../../proofs/curator_narrowing/CuratorNarrowingLaws.v)에서 분류 상태 전이와 진행 조건을 증명한다. `Workspace_memory_narrowing`이 슬롯 선택, 거절 표식, 접두부 검사, 분할, 대기 및 재시작 판정을 추출해 쓴다. 서버는 답을 원장에 기록하기 직전에 세대를 확인한다. 운영자 요청과 프롬프트 초기화는 진행 중인 작업에도 적용한다. 레인 설정 변경은 다음 작업을 시작할 때 읽는다.
 
 - 기한 초과와 못 쓰는 답은 묶음을 좁히지만 한 건을 거절한 기록으로 쓰지 않는다.
 - 저장소 하나를 읽지 못하면 그 사실의 이력을 보존한다. 사라진 것이 확인된 뒤 같은 내용이 돌아오면 새로 들어온 사실로 센다.
@@ -457,7 +430,6 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 | 크기로 거절하다 작은 묶음에 답함 | 지금과 같다. 다음 묶음이 기억한 크기로 간다 |
 | 400 으로 좁힌 뒤 성공 | 다음 묶음이 기억한 크기 없이 간다 |
 | lane 세대 변경 | 선 fact 를 다시 묻는다 |
-| briefing 한 항목에 400 | 앞 완성본이 그대로 읽힌다. 분류는 이어진다. 깨우기에 POST 가 늘지 않는다 |
 | lane 표 없음 | projection 이 표 없음을 타입으로 낸다 |
 
 ## 9. 층
@@ -466,8 +438,8 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 |---|---|---|
 | L1 | Librarian 의 slot 결과 타입, 방문 타입과 `classify`, 걷기 결과를 방문으로 옮기는 함수를 lane 중립 모듈로 옮긴다. `Lost` 를 둘로 가른다. 표 fixture 의 행이 갈린다. Librarian 모듈은 자기 거절 타입을 넣어 같은 이름으로 다시 내보낸다. `keeper_exact_walk_failure.ml` 82·177행 주석 고침 | type-check. 표 시험이 모든 생성자를 지난다. Librarian 의 시험이 그대로 통과한다 |
 | L2 | [CuratorNarrowingLaws.v](../../proofs/curator_narrowing/CuratorNarrowingLaws.v)와 추출 코드 | 거절한 슬롯 재시도 금지(`no_resend_of_refused`)와 단일 항목 분할 금지(`no_singleton_split`) 등 전이별 속성과 반례 확인 |
-| L3 | 분류 단계: 표에서 읽기, 좁히는 조건, 나머지 절반, 좁힌 자리와 크기 기억, 바닥 기억, 기다리는 fact, 기억의 세대, 깨운 까닭과 깨우는 조건, `step_end` | §8.2 의 분류 장면 |
-| L4 | briefing 단계: 표에서 읽기, 좁히는 조건, 선 항목, 출력 한도. 부르는 곳이 없어진 `Exact_lane_slots.failure_evidence` 와 그 시험을 지운다 | §8.2 의 briefing 장면 |
+| L3 | 표에서 읽기, 좁히는 조건, 나머지 절반, 좁힌 자리와 크기 기억, 바닥 기억, 기다리는 fact, 기억의 세대, 깨운 까닭과 깨우는 조건, `step_end` | §8.2 의 장면 |
+| L4 | 부르는 곳이 없어진 `Exact_lane_slots.failure_evidence` 와 그 시험을 지운다 | type-check |
 | L5 | projection: 서버 route, TUI 의 World 줄, 응답 schema 이름 | TUI 시험(실제 실행 파일이 응답을 읽는다) |
 | L6 | 운영자의 「다시 묻기」(§10 D3 이 하기로 하면) | 요청 뒤 선 fact 가 다시 간다 |
 
@@ -475,10 +447,8 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 - L1 은 Librarian 모듈 넷을 고친다. `librarian_slot_outcome`, `librarian_slot_visit`, `librarian_ask`(함수 하나가 나간다), `librarian_machine`(`unanswered_token` 에 갈래 하나)이다. Librarian 을 맡은 쪽의 리뷰를 받는다.
 - Librarian 의 남은 층(경보 E4, L7 의 남은 조각)은 앞의 두 모듈을 고치지 않는다. 2026-11-21 에 열린 PR 가운데 두 모듈을 고치는 것도 없다. `librarian_machine` 은 그 층들도 고치니 순서를 맞춘다.
 - L3 과 L4 는 같은 파일을 고치니 순서대로 올린다.
-- L3 은 둘로 올렸다. L3a 는 결정 모듈이다(`lib/workspace_memory/workspace_memory_narrowing.ml`). 저장소도 lane 도 읽지 않고, 함수마다 모델의 action 이름을 적는다. L3b 는 큐레이터가 그 모듈로 분류 단계를 돌게 한다.
-- L3b 의 장면은 §8.2 의 분류 장면 가운데 여덟이다. body 기한 장면은 없다(§11).
-- L4 의 결정 모듈은 `lib/workspace_memory/workspace_memory_briefing_narrowing.ml` 이다. briefing 은 pass 의 항목을 차례로 읽는다. 그래서 기억은 기다리는 요청 하나와 그 요청을 거절한 slot 이다. 세대와 깨운 까닭은 분류의 결정 모듈 것을 같이 쓴다.
-- L4 의 장면은 셋이다. §8.2 의 briefing 장면, 출력 한도에서 서는 pass, 거절하지 않은 slot 을 기다리는 항목이다.
+- L3 은 둘로 올렸다. L3a 는 결정 모듈이다(`lib/workspace_memory/workspace_memory_narrowing.ml`). 저장소도 lane 도 읽지 않고, 함수마다 모델의 action 이름을 적는다. L3b 는 큐레이터가 그 모듈로 분류하게 한다.
+- L3b 의 장면은 §8.2 의 장면 가운데 여덟이다. body 기한 장면은 없다(§11).
 - 로컬 빌드는 하지 않는다. PR 의 type-check 와, 가지에 dispatch 한 대상 시험으로 확인한다.
 
 **L1 의 주석 두 줄.** 82행은 저장 태그(`provider_cause`)가 `Exact_output.provider_refusal` 과 다른 까닭을, 177행은 창에서 멈춘 빈 답에 저장 생성자를 더하지 않는 까닭을 「이 algebra 는 컷에서 없어진다」로 든다. 그 까닭은 이제 틀렸다. 바꿀 말의 후보는 둘이다.
@@ -495,11 +465,10 @@ Lambda 가 나눈 두 묶음을 어떤 순서로 다시 부르는지는 확인�
 | D1 | slot 이 한 일을 읽는 표를 Librarian 의 표 하나로 쓸지(§4.7 c), 큐레이터 쪽에 하나 더 둘지(a) | c. 뜻을 정하는 표가 둘이면 SSOT 위반이다. Librarian 의 정책은 바뀌지 않는다. L1 이 Librarian 모듈을 고치니 Librarian 을 맡은 쪽의 리뷰가 필요하다(§9) | 설계 리뷰 |
 | D2 | 보낸 뒤 기한을 넘긴 묶음을 좁힐지, 말 없음처럼 그대로 다시 물을지 | 좁힌다. 기한은 이 요청이 걸린 시간에 대한 사실이다. 좁히지 않으면 큰 묶음 하나가 모든 Keeper 를 세운다. 세우지는 않는다 | 설계 리뷰 |
 | D3 | 운영자가 선 fact 를 다시 묻게 하는 길을 낼지 | 낸다(L6). 없으면 재시작이나 lane 선언 변경이 유일한 길이다. 한도를 400 으로 알리는 provider 에서는 한도가 풀려도 fact 가 서 있다(§4.2) | 운영자 |
-| D4 | briefing 이 선 항목을 빼고 완성해도 되는지 | 안 한다. briefing 의 계약이 바뀐다 | 운영자 |
 | D5 | 재시작마다 선 fact 를 한 번씩 다시 묻는 값을 받아들일지 | 받아들인다. lane 을 켠 뒤 재 보고, 크면 §4.2 의 c 를 다시 본다 | 운영자 |
 | D6 | 한 건 요청의 못 쓰는 답도 그 slot 의 판정으로 쳐서 fact 를 세울지 | 세우지 않는다. 세우면 호출은 늘지 않는다. 대신 운 나쁜 표본 하나가 그 fact 를 재시작이나 lane 변경까지 묶는다 | 운영자 |
 
-D3~D6 은 2026-11-21 에 운영자에게 권고를 알렸다. 다른 지시가 없어 권고대로 구현한다.
+D3, D5, D6 은 2026-11-21 에 운영자에게 권고를 알렸다. 다른 지시가 없어 권고대로 구현한다.
 
 ## 11. 확인하지 못한 것
 
@@ -517,21 +486,11 @@ D3~D6 은 2026-11-21 에 운영자에게 권고를 알렸다. 다른 지시가 �
 - 「작은 묶음일수록 decode 가 통과한다」는 재지 않았다. §4.1 은 그 말에 기대지 않는다.
 - L3 에서 정했다: pass 는 메모리가 다음 요청을 내지 않을 때까지 묻는다. 그래서 분류가 진전해도 owner 를 다시 깨우지 않는다.
 - L3 에서 정했다: 요청은 모두 `Request.prepare` 로 만든다. 원장은 앞 답이 들어간 원장이다(§4.1 「새 원장으로 만든다」). 그대로 묻는 절반은 제 크기를 `Up_to` 로 준다.
-- `request`는 세대를 바꾸고 메모리를 비운다. 분류와 briefing 결과를 저장하기 전에 발급한 요청이 여전히 유효한지 확인한다. 이미 쓰기 승인을 받은 저장이 끝난 뒤에 초기화한다. 초기화 뒤에 도착한 이전 응답은 원장이나 briefing에 반영하지 않는다. lane 변경은 깨우기만 하고, 다음 pass가 시작하며 비운다(§4.3).
-- L3 에서 정했다: 깨운 까닭은 commit 알림, lane 변경, `request` 가 `Commit` 이고 60초 깨우기만 `Tick` 이다. 60초 깨우기는 앞 pass 가 `Lane_silent`, `Not_asked Replacement_in_progress`, `Host_failed` 로 끝났거나 briefing 이 실패했을 때만 깨운다.
+- `request`는 세대를 바꾸고 메모리를 비운다. 분류 결과를 저장하기 전에 발급한 요청이 여전히 유효한지 확인한다. 이미 쓰기 승인을 받은 저장이 끝난 뒤에 초기화한다. 초기화 뒤에 도착한 이전 응답은 원장에 반영하지 않는다. lane 변경은 깨우기만 하고, 다음 pass가 시작하며 비운다(§4.3).
+- L3 에서 정했다: 깨운 까닭은 commit 알림, lane 변경, `request` 가 `Commit` 이고 60초 깨우기만 `Tick` 이다. 60초 깨우기는 앞 pass 가 `Lane_silent`, `Not_asked Replacement_in_progress`, `Host_failed` 로 끝났거나 읽지 못한 Keeper 저장소가 있을 때만 깨운다.
 - L3 에서 정했다: `step_end` 의 이름은 `Nothing_pending`, `Not_asked`, `Drained`, `Lane_silent`, `Host_failed` 이고 `host_step` 은 `Reading`, `Preparing`, `Walking`, `Recording`, `Deciding` 이다.
 - L3 에서 정했다: 큐레이터의 거절 타입은 `Decision_refused of string | Empty_or_partial | Not_json` 이다. 뒤의 둘이 `bodies` 로 간다. 글은 보여 주기만 한다.
 - 저장소·원장·log, 요청 만들기, 걷기의 stop, 답 기록 실패로 pass가 끊겨도 이미 나눈 두 절반과 아직 보내지 않은 나머지는 메모리에 남긴다. 응답이 없던 절반은 그대로 묻고 아직 만들지 않은 새 절반과 나머지는 배운 크기를 적용한다. 원장에서 사라진 fact는 대기가 비거나 lane이 없을 때도 정리한다. 읽기 실패는 사라졌다는 증거가 아니다.
 - L3 에서 확인하지 못했다: §8.2 의 body 기한 장면. 가짜 provider 의 `Reply_with` 는 다 쓴 본문만 내서, 요청마다 본문을 멈출 수 없다. 표가 기한을 `Overdue` 로 읽는 것은 L1 의 표 시험이, `Overdue` 에서 좁히는 것은 L3a 의 결정 시험이 본다.
 - L3 에서 하지 않았다: 말하지 않은 slot 의 마지막 결과(§4.2)는 메모리에 아직 없다. 판정에 쓰지 않으니 L5 의 projection 과 같이 넣는다.
-- L4 에서 정했다: briefing 에서 출력 한도는 표의 `Refused (Sized Output_over_reserve)` 하나다. `Window_reached` 는 입력과 출력이 창을 채운 것이다. 입력을 줄이면 출력 자리가 생기니 좁힌다.
-- L4 에서 정했다: 출력 한도도 그 slot 의 거절로 센다. 그 slot 에는 같은 요청을 다시 묻지 않는다. 모든 slot 이 거절했으면 요청이 선다. 그래서 §4.5 의 「바닥」과 「출력 한도」가 한 규칙이 된다. 두 항목 이상인 요청이 서는 것은 모든 slot 이 출력 한도였을 때뿐이다.
-- L4 에서 정했다: 기다리는 요청은 그 요청이 고른 항목으로 적는다. 항목은 id 와 글의 digest 다. 다음 pass 의 묶음이 그 항목들로 시작하면 같은 요청으로 본다. 앞 요약(`previous_summary`)이 달라도 같다(§4.3 「같은 요청은 같은 fact 들을 묻는 요청」).
-- L4 에서 정했다: briefing 이 읽을 pass 가 없으면(`Unchanged`, `Cleanup`) 기다리는 요청을 놓는다. 빠졌다가 같은 id 와 글로 돌아온 항목도 다시 묻는다(§4.3 「fact 변경」).
-- L4 에서 정했다: 좁힌 요청이 말 없음만 만나면 그 요청이 기다린다. 60초 깨우기는 그 요청을 그대로 묻는다. 남은 항목 전부로 되돌려 합치지 않는다(§4.1 「좁힌 자리를 기억하는 규칙」).
-- L4 에서 정했다: briefing 은 좁힌 크기를 기억하지 않는다. 한 묶음에 답이 오면 다음 묶음은 남은 항목 전부로 다시 시작한다. 지금 코드와 같다.
-- briefing 의 묶음은 한 pass 가 끝까지 이어서 묻는다. claim 이 원장에서 빠지는 것은 pass 가 저장소를 읽을 때뿐이고, briefing 은 이미 읽은 claim 이 빠지면 쓰던 글을 버린다. 그래서 묶음 사이에 다른 pass 를 두지 않는다. 그동안 온 commit 은 다음 pass 가 다룬다.
-- 분류와 briefing 은 번갈아 묻는다. 분류 요청이 하나 끝날 때마다 briefing 이 묶음을 하나 묻고, 완성하거나 서면 멈춘다. 쓸 답을 못 받았거나 실패한 묶음은 다음 차례에 다시 묻는다(§4.4). 그래서 분류할 fact 가 많이 밀려도 briefing 이 그 뒤에서 기다리지 않는다. 완성한 뒤에 분류가 더한 claim 은 분류가 끝난 다음에 한꺼번에 읽는다.
-- L4 에서 정했다: briefing pass 가 끝난 모양은 `Briefing_moved`, `Briefing_published`, `Briefing_idle`, `Briefing_stands`, `Briefing_waits`, `Briefing_failed` 다. 60초 깨우기는 `Briefing_waits` 와 `Briefing_failed` 뒤에만 깨운다. 선 요청은 `request` 나 lane 세대 변경, 항목이 바뀐 pass 에서 다시 묻는다.
-- L4 에서 정했다: 큐레이터의 거절 타입에 `Briefing_refused of string` 을 더했다. 두 단계가 표의 `bodies` 를 같이 쓴다.
 - L4 에서 지웠다: `Exact_lane_slots.failure_evidence` 와 그 시험, 큐레이터의 `lane_call_failure`·`lane_failure`·`execute_exact_prompt`. 큐레이터는 이제 `Keeper_exact_walk_failure` 를 읽지 않는다.

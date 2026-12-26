@@ -220,6 +220,11 @@ let action (m : Model.t) norm =
            || on_runtime Nav.Runtime_addons_browser
            || on_keeper_sandbox () ->
         Some Keymap.Probe_sandbox
+    | Some "B"
+      when no_inspector
+           && Nav.equal_workspace m.nav.workspace Nav.Work
+           && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline ->
+        Some Keymap.Block_goal
     | Some "g"
       when no_inspector
            && Nav.equal_workspace m.nav.workspace Nav.Work

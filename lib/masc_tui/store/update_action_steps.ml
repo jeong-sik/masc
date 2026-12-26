@@ -401,6 +401,14 @@ let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
           (Say.make ~ko:("목표 재개(Reopen): " ^ g.title) ~en:("Reopening goal: " ^ g.title))
         g Wire_goals.Reopen
 
+let block_selected_goal ~now (m : Model.t) =
+  match Work_store.selected_goal m.work with
+  | Some g when Pane_focus.can_block_goal m g.phase ->
+      request_goal_transition ~now m ~level:Model.Toast_info
+        ~toast:(Say.make ~ko:("목표 차단 요청: " ^ g.title) ~en:("Blocking goal: " ^ g.title))
+        g Wire_goals.Block
+  | Some _ | None -> (m, [])
+
 let goal_action_on_stop ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
   | Wire_goals.Paused _ ->

@@ -1,0 +1,253 @@
+import type { Answer, Card, Draft, Facet, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
+import { laneAddonsRelayData } from './lane-addons-graphql'
+
+/** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
+export interface KeptDesign {
+  readonly design: string
+  readonly brief: string
+  readonly owner: string
+  readonly frames: readonly string[]
+  readonly drafts: readonly Draft[]
+  rounds: readonly Round[]
+  pins?: readonly Pin[]
+  releases?: readonly Release[]
+  readers?: readonly string[]
+}
+
+export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
+
+/** Words of a question that the host shows, by facet. */
+const FACET_LABELS: Readonly<Record<Facet, string>> = {
+  colour: '색', type: '글자', scale: '크기', space: '여백', shape: '모양', motion: '움직임',
+}
+
+export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> = {}): Draft => ({
+  n, from: null, took: {}, wears: null, note: '', who: 'bakery', at: 1_798_000_000, state: 'drawn', shots,
+  faults: 0, report: [], promises: [], ...more,
+})
+
+export const aRound = (design: string, round: number, shown: Round['shown'], order: readonly number[], more: Partial<Round> = {}): Round => ({
+  design, round, ask: `${design}:${round}`, question: '어느 쪽이 가게 앞 같으세요?', order, differ: ['colour', 'type'], shown,
+  who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
+})
+
+class Refused extends Error {}
+
+const text = (value: string, hint?: string) => ({ free_text: hint === undefined ? {} : { hint }, prompt: value })
+const choice = (choice_id: string, label: string) => ({ choice_id, label, description: null })
+
+/** The questions that the worker lists for a round (`design_show`), as `GET /api/v1/lane-addons/asks` has them. */
+function questionsOf({ design, order, differ, question }: Round) {
+  const single = order.length === 1
+  return [
+    {
+      question_id: 'which', header: '디자인 고르기', mode: 'single', ...text(question, '말로 답해도 됩니다'),
+      choices: single
+        ? [choice(`${design}/${order[0]}`, '이대로 좋습니다'), choice('none', '다시 그려 주세요')]
+        : [
+          ...order.map((draft, index) => choice(`${design}/${draft}`, `${index + 1}번`)),
+          choice('alike', '비슷합니다'), choice('none', '다 별로입니다'),
+        ],
+    },
+    ...(single || differ.length === 0 ? [] : [{
+      question_id: 'why', header: '까닭', mode: 'multi', ...text('무엇 때문인가요? 안 골라도 됩니다.'),
+      choices: differ.map(facet => choice(facet, FACET_LABELS[facet])),
+    }]),
+    { question_id: 'words', header: '하고 싶은 말', mode: 'single', ...text('더 하고 싶은 말이 있으면 적어 주세요.', '제목은 조금 더 작게요'), choices: [] },
+  ]
+}
+
+interface Submission {
+  readonly question_id: string
+  readonly response: { readonly kind: string; readonly choice_ids?: readonly string[]; readonly text?: string }
+}
+
+/** What the worker writes down for the answers that the host kept. */
+function answerOf(round: Round, answers: readonly Submission[], at: number): Answer {
+  const said = (id: string) => answers.find(answer => answer.question_id === id)?.response
+  const which = said('which')
+  const chosen = which?.choice_ids?.[0]
+  const rest = {
+    because: (said('why')?.choice_ids ?? []) as readonly Facet[],
+    words: [which?.text, said('words')?.text].filter(Boolean).join('\n'), who: 'operator', at,
+  }
+  if (chosen === undefined) return { answer: 'words', ...rest }
+  return chosen === 'alike' || chosen === 'none' ? { answer: chosen, ...rest }
+    : { answer: 'this', draft: Number(chosen.slice(round.design.length + 1)), ...rest }
+}
+
+const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))
+export const sha256 = async (bytes: Uint8Array) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))), byte => byte.toString(16).padStart(2, '0')).join('')
+
+/** What a test may take over: an answer of its own instead of the stand-in's, or a wait before it. */
+export type Between = (path: string, body: Record<string, unknown>) => Promise<Response | undefined> | undefined
+
+/**
+ * A server with one design studio, installed as `installation`, whose worker keeps these designs in memory: section 5 of
+ * the contract between the board and the worker. `calls` lists what the worker was asked and `answers` what the host was
+ * told, oldest first.
+ */
+export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined }: {
+  readonly designs: readonly KeptDesign[]
+  readonly files?: ReadonlyMap<string, KeptFile>
+  readonly installation?: string
+  /** The most bytes of a file in one answer. */
+  readonly piece?: number
+  between?: Between
+}) {
+  const calls: Readonly<Record<string, unknown>>[] = []
+  const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
+  /** What the host kept and the worker has not read yet. */
+  const kept = new Map<string, readonly Submission[]>()
+  let incarnation = 1
+  let state: 'running' | 'starting' | 'gone' = 'running'
+  let called = true
+  let lastPin = 0
+
+  const rounds = () => designs.flatMap(one => one.rounds)
+  const open = (round: Round) => round.answer === null && round.withdrawn === null
+  const cardOf = ({ design, brief, owner, drafts, releases = [] }: KeptDesign): Card => ({
+    design, brief, owner, drafts: drafts.length, last: drafts[0]!, releases: releases.map(({ version }) => version), at: drafts[0]!.at,
+  })
+  /** The worker reads what the host kept for it. */
+  function hear() {
+    for (const one of designs) {
+      one.rounds = one.rounds.map(round => {
+        const said = kept.get(round.ask)
+        return said && open(round) ? { ...round, answer: answerOf(round, said, Date.now() / 1000) } : round
+      })
+    }
+  }
+
+  function designOf(name: unknown): KeptDesign {
+    const one = designs.find(({ design }) => design === name)
+    if (one === undefined) throw new Refused('그런 디자인이 없습니다.')
+    return one
+  }
+
+  function work(action: Readonly<Record<string, unknown>>): unknown {
+    switch (action.kind) {
+      case 'board':
+        return {
+          waiting: rounds().filter(open).sort((one, other) => one.at - other.at),
+          cards: Object.fromEntries(designs.map(one => [one.design, cardOf(one)])),
+          designs: designs.map(cardOf),
+        }
+      case 'design':
+        return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
+      case 'pin': {
+        const one = designOf(action.design)
+        const { draft, frame, x, y, say } = action as unknown as Pin
+        const shot = one.drafts.find(({ n }) => n === draft)?.shots.find(shown => shown.frame === frame)
+        if (shot === undefined || x >= shot.width || y >= shot.height) throw new Refused('그런 자리가 없습니다.')
+        const pin: Pin = { id: lastPin += 1, draft, frame, x, y, say, on: '매일 아침 7시', at: Date.now() / 1000 }
+        one.pins = [...one.pins ?? [], pin]
+        return pin
+      }
+      case 'unpin': {
+        const one = designOf(action.design)
+        one.pins = one.pins?.filter(({ id }) => id !== action.id)
+        return {}
+      }
+      case 'reader': {
+        const one = designOf(action.design)
+        const { keeper, enabled } = action as { readonly keeper: string; readonly enabled: boolean }
+        const others = (one.readers ?? []).filter(name => name !== keeper)
+        one.readers = enabled ? [...others, keeper] : others
+        return { readers: one.readers }
+      }
+      case 'picture': {
+        const file = files.get(String(action.sha))
+        if (file === undefined) throw new Refused('그런 그림이 없습니다.')
+        const from = Number(action.from ?? 0)
+        const part = file.bytes.subarray(from, from + piece)
+        const next = from + part.length
+        return {
+          sha: action.sha, type: file.type, bytes: file.bytes.length, from, base64: base64(part),
+          ...(next < file.bytes.length ? { next } : {}),
+        }
+      }
+      default:
+        throw new Refused(`모르는 일입니다: ${String(action.kind)}`)
+    }
+  }
+
+  const reply = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+  function operate(body: Record<string, unknown>): Response {
+    if (state !== 'running' || body.expected_incarnation !== String(incarnation)) return reply({ error: 'no such worker runs' }, 409)
+    const { action } = body.arguments as { readonly action: Readonly<Record<string, unknown>> }
+    calls.push(action)
+    try {
+      return reply({ status: 'confirmed', result: work(action) })
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error
+      return reply({ status: 'failed_before_effect', result: { code: 'refused', message: error.message } })
+    }
+  }
+
+  function takeAnswer(body: Record<string, unknown>): Response {
+    const { ask_id, answers: given } = body as { readonly ask_id: string; readonly answers: readonly Submission[] }
+    const round = rounds().find(({ ask }) => ask === ask_id)
+    if (body.declaration_id !== installation || round === undefined) return reply({ error: 'no such question' }, 404)
+    if (!open(round) || kept.has(ask_id)) return reply({ error: 'answered before', state: 'answered', ask_id, answered_at: round.at }, 409)
+    const unanswered = questionsOf(round).filter(({ question_id }) => !given.some(answer => answer.question_id === question_id))
+    if (unanswered.length > 0) return reply({ error: 'not every question is answered', invalid_answers: unanswered.map(one => one.question_id) }, 400)
+    answers.push({ ask_id, answers: given })
+    kept.set(ask_id, given)
+    return reply({
+      recorded: true, declaration_id: installation, ask_id, answer_count: given.length,
+      told: called ? { keeper: round.who, delivered: true } : { keeper: round.who, delivered: false, detail: 'it has not called this plugin' },
+    })
+  }
+
+  return {
+    calls,
+    answers,
+    hear,
+    /** Another worker runs from now on. */
+    restart() { incarnation += 1; state = 'running' },
+    /** The worker stops: it is only starting again, or it is gone and the installation with it. */
+    stop(next: 'starting' | 'gone') { state = next },
+    /** The host has not seen the Keeper call the plugin, so no answer goes to it. */
+    unseen() { called = false },
+    /** The plugin list with this installation, as the Relay reading answers it. */
+    addons: () => laneAddonsRelayData({
+      configuration: {
+        directory: '/ws/.masc/lane-addons', complete: true, issues: [],
+        declarations: state === 'gone' ? [] : [{
+          id: installation, source_path: `/ws/.masc/lane-addons/${installation}.toml`, enabled: true, instance_id: 'studio-1',
+          source_revision: 's', desired_revision: 'd', title: 'Design Studio',
+          application: state === 'running' ? { kind: 'applied', instance_id: 'studio-1' } : { kind: 'starting' },
+        }],
+      },
+      instances: state !== 'running' ? [] : [{
+        instance_id: 'studio-1', addon_id: 'design-studio', title: 'Design Studio', revision: 'r', incarnation: String(incarnation),
+        run_id: 'studio', runtime_presence: 'live', stopping: false, phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
+        action_schema: null,
+      }],
+      rows: [], coverage: [],
+    }),
+    /** Answers the board's own requests. `undefined` for every other one. */
+    async fetch(url: string, init?: RequestInit): Promise<Response | undefined> {
+      const path = new URL(url, 'http://localhost').pathname
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+      switch (path) {
+        case '/api/v1/lane-addons/operator': return await between(path, body) ?? operate(body)
+        case '/api/v1/lane-addons/ask-answer': return await between(path, body) ?? takeAnswer(body)
+        case '/api/v1/lane-addons/asks':
+          return await between(path, body) ?? reply({
+            asks: rounds().filter(round => open(round) && !kept.has(round.ask)).map(round => ({
+              declaration_id: installation, title: 'Design Studio', ask_id: round.ask, asked_at: round.at,
+              context: `**${round.design}** · ${designs.find(one => one.design === round.design)?.brief ?? ''}`,
+              keeper: { name: round.who, called },
+              questions: questionsOf(round),
+            })),
+          })
+        default: return undefined
+      }
+    },
+  }
+}

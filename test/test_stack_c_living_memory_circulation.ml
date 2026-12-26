@@ -559,10 +559,16 @@ let test_full_living_memory_circulation () =
   let legacy_dir = Filename.concat masc_dir "workspace_memory" in
   Fs_compat.mkdir_p legacy_dir;
   Fs_compat.save_file (Filename.concat legacy_dir "ledger.json") "{invalid-stale-legacy-ledger";
-  (match Masc.Workspace_memory_ledger.observe_with_briefing_template ~briefing_template:"" ~base_path:root with
+  (match Masc.Workspace_memory_ledger.observe ~base_path:root with
    | Masc.Workspace_memory_ledger.Available obs ->
      check int "observe reads the three active facts of world_memory.db, not the stale ledger.json" 3
-       obs.claim_count
+       obs.claim_count;
+     (match WM_store.latest_digest ~base_path:root with
+      | Ok digest ->
+        check (option string) "the briefing is the World digest"
+          (Option.map (fun (d : WM_types.world_digest) -> d.rendered) digest)
+          obs.briefing
+      | Error err -> fail (WM_store.error_to_string err))
    | Masc.Workspace_memory_ledger.Missing | Masc.Workspace_memory_ledger.Unavailable _ ->
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
 
@@ -1218,7 +1224,15 @@ let test_world_digest_lists_recent_facts_first () =
     | None -> failf "claim missing from the digest: %s" claim
   in
   check bool "the later promotion is listed before the earlier one" true
-    (position later < position earlier)
+    (position later < position earlier);
+  let read =
+    Masc.Keeper_workspace_memory_read.handle ~keeper_name:"keeper-reader" ~base_path:root
+      ~args:(`Assoc [ "view", `String "briefing" ])
+  in
+  check string "a Keeper that asks for the briefing gets this list" rendered
+    Yojson.Safe.Util.(
+      Option.get read.data |> member "workspace_memory" |> member "briefing"
+      |> member "rendered" |> to_string)
 
 (* Promotions whose source facts the shared ledger classified into one claim
    are one world fact, whatever their texts say (RFC
@@ -1497,13 +1511,16 @@ let test_world_reader_selection () =
   let claims = "masc://world-memory/claims" and log = "masc://world-memory/log" in
   check bool "absent World permits a curator read" true
     ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition = Tool_result.Completed ());
+  let briefing = Reader.handle ~keeper_name:"reader" ~base_path ~args:(`Assoc ["view", `String "briefing"]) in
+  check string "absent World has no briefing yet" "pending"
+    Yojson.Safe.Util.(
+      Option.get briefing.data |> member "workspace_memory" |> member "status" |> to_string);
   let blocked () =
     let check_unavailable = function
       | Ledger.Unavailable _ -> ()
       | Ledger.Available _ | Ledger.Missing -> fail "blocked World selected another ledger"
     in
     check_unavailable (Ledger.observe ~base_path);
-    check_unavailable (Ledger.observe_with_briefing_template ~briefing_template:"" ~base_path);
     check bool "Keeper fails on blocked World" true
       ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition =
        Tool_result.Failed Tool_result.Dependency_unavailable);

@@ -44,6 +44,7 @@ export const QUIET_LOOP = {
  * errors and nonempty rows belong to the individual test. */
 export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit): Response {
   const data = <T>(fields: T) => Response.json({ data: fields })
+  if (String(input) === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
   const operation = graphqlOperation(input, init)
   switch (operation) {
     case 'PulseDataKeepersQuery':

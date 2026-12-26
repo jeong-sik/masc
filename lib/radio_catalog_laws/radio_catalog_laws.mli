@@ -154,3 +154,7 @@ val can_be_heard : ('a1 choice -> bool) -> 'a1 choice -> bool
 val shortlisted :
   ('a1 choice -> bool) -> int -> int -> int -> 'a1 choice list -> 'a1 choice
   list
+
+val reserve_source : source -> bool
+
+val may_announce : source -> bool -> bool -> bool -> bool

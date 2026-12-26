@@ -31,6 +31,8 @@ import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type Keeper
 import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
+import { fetchLaneAddonAsks } from '../workspaces/runtime/addon-asks-read'
+import type { LaneAddonAskRow } from '../workspaces/runtime/types'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { OpenInboxRequest } from '../workspaces/work/types'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
@@ -1152,6 +1154,8 @@ export interface PendingVerificationItem {
 
 export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
+/** The questions that installed Add-ons ask. */
+export const pendingAddonAsks = signal<readonly LaneAddonAskRow[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
@@ -1167,7 +1171,7 @@ export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
 export const hitlLoading = signal<boolean>(false)
 
-export type HitlSourceKey = 'approvals' | 'asks' | 'gate' | 'planning' | 'verification'
+export type HitlSourceKey = 'approvals' | 'asks' | 'addon_asks' | 'gate' | 'planning' | 'verification'
 
 export type HitlSourceState =
   | { readonly kind: 'unread' }
@@ -1180,6 +1184,7 @@ export type HitlSourceStatusMap = Readonly<Record<HitlSourceKey, HitlSourceState
 const DEFAULT_HITL_SOURCE_STATUS: HitlSourceStatusMap = {
   approvals: { kind: 'unread' },
   asks: { kind: 'unread' },
+  addon_asks: { kind: 'unread' },
   gate: { kind: 'unread' },
   planning: { kind: 'unread' },
   verification: { kind: 'unread' },
@@ -1198,6 +1203,7 @@ export interface HitlUncheckedSource {
 export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
+  addon_asks: 'Add-on 질문',
   gate: '채널 Gate',
   planning: 'Goal 확인',
   verification: '검증 대기',
@@ -1206,7 +1212,7 @@ export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
 export const hitlUncheckedSummary = computed<readonly HitlUncheckedSource[]>(() => {
   const map = effectiveHitlSourceStatus.value
   const out: HitlUncheckedSource[] = []
-  for (const key of ['approvals', 'asks', 'gate', 'planning', 'verification'] as const) {
+  for (const key of ALL_HITL_SOURCES) {
     const st = map[key]
     if (st.kind !== 'ok') {
       out.push({ key, label: HITL_SOURCE_LABELS[key], state: st })
@@ -1244,15 +1250,17 @@ export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
     + pendingAsks.value.length
+    + pendingAddonAsks.value.length
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )
 
-export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'addon_asks', 'gate', 'planning', 'verification']
 /** The read behind each list, as the server's notices name it. */
 const HITL_SOURCE_READS: Readonly<Record<HitlSourceKey, ServerRead>> = {
   approvals: 'tool_approvals',
   asks: 'keeper_asks',
+  addon_asks: 'lane_addon_asks',
   gate: 'gate_queue',
   planning: 'goals',
   verification: 'verification_requests',
@@ -1379,6 +1387,21 @@ function fetchSingleHitlSource(
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
+        }
+      })
+    })
+  }
+  if (key === 'addon_asks') {
+    return fetchLaneAddonAsks(reqOpts).then((asksRes) => {
+      if (!isCurrent()) return
+      batch(() => {
+        if (asksRes.ok) {
+          acceptHitlAnswer('addon_asks')
+          clearHitlIncident('addon_asks')
+          pendingAddonAsks.value = asksRes.value.asks
+          setHitlSourceState('addon_asks', { kind: 'ok' })
+        } else {
+          recordHitlReadFailure('addon_asks', 'Add-on asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
         }
       })
     })
@@ -1660,6 +1683,7 @@ export async function refreshPendingHitl(
       hitlLoading.value = false
       pendingApprovals.value = []
       pendingAsks.value = []
+      pendingAddonAsks.value = []
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1678,7 +1702,7 @@ export async function refreshPendingHitl(
 }
 
 /**
- * A person asked to see the five lists now. A read still out may be the one that does not answer, and
+ * A person asked to see the waiting lists now. A read still out may be the one that does not answer, and
  * waiting for it would hold the answer until its deadline, so it is dropped and every list is read anew.
  * A list the server refused is read too.
  */
@@ -1929,6 +1953,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
+      pendingAddonAsks.value = []
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1944,6 +1969,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       batch(() => {
         pendingApprovals.value = []
         pendingAsks.value = []
+        pendingAddonAsks.value = []
         pendingGateApprovals.value = []
         pendingGoalConfirmations.value = []
         pendingVerifications.value = []
@@ -2018,6 +2044,7 @@ export function resetShellStateForTests(): void {
     clearShellNotifications()
     pendingApprovals.value = []
     pendingAsks.value = []
+    pendingAddonAsks.value = []
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
     asksOnStage.value = null

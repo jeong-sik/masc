@@ -535,3 +535,19 @@ let shortlisted ready =
                           taken) more)
               else shortlisted0 ready0 enough most taken more
   in shortlisted0 ready
+
+(** val reserve_source : source -> bool **)
+
+let reserve_source = function
+| Apple_music -> true
+| Spotify -> true
+| Youtube -> true
+| Soundcloud -> false
+| Vault -> false
+| Local -> false
+
+(** val may_announce : source -> bool -> bool -> bool -> bool **)
+
+let may_announce s blocked automatic_only video =
+  (&&) ((&&) (reserve_source s) (negb blocked))
+    ((||) (negb automatic_only) video)

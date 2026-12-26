@@ -17,7 +17,8 @@ type lease_lock =
     [st_ino]). Two servers of one workspace can both be alive under different
     lease files ([MASC_BASE_PATH_LEASE_DIR]), or under two kernels that share
     a folder. Neither knows of the other's end then, and the locks they name
-    differ. *)
+    differ. A machine that is copied while it runs is not covered: both copies
+    keep one boot id, so on one shared folder each takes the other for ended. *)
 
 type t =
   { process : string

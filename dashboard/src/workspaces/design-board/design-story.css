@@ -1,0 +1,255 @@
+/* 「내력」: sheets, questions and releases on the mat. */
+
+.db-story {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap: 52px var(--sp-6);
+  margin: 52px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.db-table :is(.db-quiet, .db-from) {
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.db-table .db-quiet {
+  color: var(--db-on-mat-quiet);
+}
+
+.db-across {
+  grid-column: 1 / -1;
+}
+
+/* ── A draft ── */
+
+.db-drawn {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--sp-4);
+  align-items: start;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* A sheet that no clip holds. */
+.db-leaves.db-loose::before {
+  content: none;
+}
+
+.db-drawn > div {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+}
+
+.db-drawn h2 {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.db-drawn h2 > b {
+  font-size: calc(var(--fs-28) * 1.6);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .db-drawn > a:hover {
+    transform: translateY(-4px);
+  }
+
+  a.db-from:hover {
+    text-decoration: underline;
+  }
+}
+
+/* What it comes from: the sheet before it, or a strap that was cut from another one. */
+.db-from {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  font-weight: 600;
+}
+
+.db-from .db-leaf {
+  flex: none;
+  width: 34px;
+  min-height: 0;
+  max-height: 46px;
+}
+
+.db-from > .db-strap {
+  flex: none;
+  width: 78px;
+  height: 38px;
+  font-style: normal;
+}
+
+.db-remarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  list-style: none;
+}
+
+/* One of the ready words: a chip, on the paper of the pins. */
+.db-remark.kp-pill {
+  color: #191c1b;
+  background: #fffdf6;
+}
+
+.db-remark.kp-pill > i {
+  display: inline-block;
+  margin-right: var(--chip-gap);
+  vertical-align: -3px;
+}
+
+/* The person's own words can be long. No chip cuts them off. */
+.db-remark.db-quote {
+  display: flex;
+  flex: 1 1 100%;
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.db-remark.db-quote > i {
+  margin-top: 4px;
+}
+
+/* ── A question ── */
+
+.db-put {
+  display: grid;
+  gap: var(--sp-5) 48px;
+  align-items: start;
+}
+
+.db-put > div {
+  display: grid;
+  gap: var(--sp-3);
+  justify-items: start;
+}
+
+.db-put .db-straps {
+  justify-self: stretch;
+}
+
+.db-number {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding: 0 var(--sp-2);
+  color: #ffffff;
+  background: var(--db-metal);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 24px;
+}
+
+/* The strap of the chosen one, or the one around all when they are alike. */
+.db-leaves .db-band {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 32px;
+  display: grid;
+  height: 38px;
+  place-items: center;
+  font-style: normal;
+}
+
+.db-band > b {
+  padding: 0 var(--sp-2);
+  color: #191c1b;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  outline: 1px dashed rgb(25 28 27 / 0.4);
+  outline-offset: -3px;
+  font-size: var(--fs-13);
+  font-weight: 700;
+  line-height: 26px;
+  white-space: nowrap;
+}
+
+.db-leaves[data-tied="none"] img {
+  opacity: 0.34;
+}
+
+/* ── A release ── */
+
+/* A tag of kraft board with an eyelet. The mat shows through the hole. */
+.db-swing {
+  display: grid;
+  justify-items: start;
+  max-width: 560px;
+  padding: var(--sp-4) var(--sp-5) var(--sp-4) 76px;
+  color: #21160c;
+  background: radial-gradient(circle at 40px 50%, var(--db-mat) 9px, #d5dad7 9.5px 13px, #6d5a3c 13.5px 14px, #dfb878 14.5px);
+  clip-path: polygon(32px 0, 100% 0, 100% 100%, 32px 100%, 0 calc(100% - 32px), 0 32px);
+  line-height: 1.5;
+}
+
+.db-swing > h2 {
+  font-size: calc(var(--fs-28) * 1.4);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-swing > p {
+  font-weight: 600;
+}
+
+.db-swing > .db-quiet {
+  color: #4a3720;
+  font-weight: 400;
+}
+
+.db-swing > .db-key {
+  margin-top: var(--sp-3);
+  color: #ffffff;
+  background: var(--db-metal);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Every design there is, below the questions ── */
+
+.db-table > h2 {
+  margin-top: 72px;
+  font-size: var(--fs-28);
+  font-weight: 700;
+}
+
+.db-designs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(44%, 220px), 1fr));
+  gap: var(--sp-6) var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+.db-designs .db-leaf {
+  max-height: 200px;
+}
+
+.db-designs .db-bundle > strong {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-16);
+  overflow-wrap: anywhere;
+}
+
+@container db-room (width >= 720px) {
+  .db-swing > .db-key {
+    grid-area: 1 / 2 / span 3;
+    align-self: center;
+    justify-self: end;
+    margin-top: 0;
+  }
+}
+
+@container db-room (width >= 860px) {
+  .db-put {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}

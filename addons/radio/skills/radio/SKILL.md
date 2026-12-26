@@ -35,6 +35,9 @@ description: Present, join or cover a radio show, review scripts or prepare news
 
 ## 방송
 
+음악 프로그램의 주인공은 음악입니다. 곡을 만든 사람, 가사, 녹음, 뮤직비디오, 그 시대와 뒷날의 영향에서 이야기를 찾으세요.
+지어낸 생활 장면으로 시간을 채우지 않습니다. 곡마다 모아 둔 자료는 `radio_song_notes`에 있습니다.
+
 `radio_shift_prepare`는 교대 준비 신호입니다. `radio_status`에서 받은 채널의 `next_show`와
 알림의 `slot_start`, `slot_end`를 대조하세요. 지금도 내가 다음 진행자로 배정돼 있을 때만
 진행 중인 일의 다음 단계를 남겨 두고 첫 질문과 화제를 준비하세요. 다른 방송에 출연 중이면

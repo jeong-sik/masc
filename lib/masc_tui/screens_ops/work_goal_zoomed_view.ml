@@ -116,17 +116,26 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
         2
     | Some _ | None -> 1
 
-let phase_keys pen (phase : Wire_goals.goal_phase) =
-  let say = Work_dive_card.say pen in
+let phase_keys model (phase : Wire_goals.goal_phase) =
+  let say = Ops_common.say model in
+  let zoomed = Model.is_zoomed_active model in
+  let zoom = if zoomed then [] else [ ("Enter/z", say ~ko:"확대" ~en:"Zoom") ] in
   let pause = ("x", say ~ko:"일시정지" ~en:"Pause") in
-  match phase with
-  | Awaiting_confirmation -> [ ("a", say ~ko:"완료 확정" ~en:"Confirm"); pause ]
-  | Paused _ ->
-      [ ("a", say ~ko:"재개" ~en:"Resume"); ("x", say ~ko:"중단" ~en:"Drop") ]
-  | Blocked _ -> [ ("a", say ~ko:"차단 해제" ~en:"Unblock"); pause ]
-  | Executing -> [ ("a", say ~ko:"검증 요청" ~en:"Verify"); pause ]
-  | Verifying -> [ pause ]
-  | Completed | Dropped -> [ ("a", say ~ko:"다시 열기" ~en:"Reopen") ]
+  let block =
+    if Pane_focus.can_block_goal model phase then [ ("B", say ~ko:"차단" ~en:"Block") ]
+    else []
+  in
+  let actions =
+    match phase with
+    | Awaiting_confirmation -> [ ("a", say ~ko:"완료 확정" ~en:"Confirm"); pause ]
+    | Paused _ ->
+        [ ("a", say ~ko:"재개" ~en:"Resume"); ("x", say ~ko:"중단" ~en:"Drop") ]
+    | Blocked _ -> [ ("a", say ~ko:"차단 해제" ~en:"Unblock"); pause ]
+    | Executing -> [ ((if zoomed then "a" else "c"), say ~ko:"검증 요청" ~en:"Verify"); pause ]
+    | Verifying -> [ pause ]
+    | Completed | Dropped -> [ ("a", say ~ko:"다시 열기" ~en:"Reopen") ]
+  in
+  actions @ block @ zoom
 
 let back pen = ("z/Esc", Work_dive_card.say pen ~ko:"뒤로" ~en:"Back")
 
@@ -230,7 +239,7 @@ let draw_verifications pen
         ~rect:checklist ~theme:pen.theme ~model:pen.model request;
       Work_dive_card.draw_rejection pen diff ~scroll:0 request
 
-let draw_goal pen inner (g : Wire_goals.goal) =
+let draw_goal pen ~phase_hints inner (g : Wire_goals.goal) =
   let model = pen.Work_dive_card.model in
   let say = Work_dive_card.say pen in
   let layout =
@@ -266,7 +275,7 @@ let draw_goal pen inner (g : Wire_goals.goal) =
        ("↑↓", say ~ko:"선택" ~en:"Select");
        ("Enter", say ~ko:"열기" ~en:"Open");
      ]
-    @ phase_keys pen g.phase
+    @ phase_hints
     @ [ ("Space", "JSON"); back pen ])
 
 let render_goal_zoomed ~(model : Model.t) ~cache ~(rect : Rect.t)
@@ -286,19 +295,21 @@ let render_goal_zoomed ~(model : Model.t) ~cache ~(rect : Rect.t)
         (Work_store.goals_read model.work)
         ~empty_msg:(Say.make ~ko:"목표를 선택하세요" ~en:"Select a goal to inspect")
   | Some (Goal g) ->
-      if not (Rect.is_empty card) then
-        draw_goal pen
+      if not (Rect.is_empty card) then begin
+        let phase_hints = phase_keys model g.phase in
+        draw_goal pen ~phase_hints
           (Work_dive_card.draw_card pen ~cache ~rect:card
              ~title:(Work_dive_card.title_of pen ~ko:"목표" ~en:"Goal" g.id)
              ~subtitle:g.title
              ~badge:(Work_dive_card.badge pen (Ops_common.goal_phase_badge g.phase))
              ~hotkey:
                (Work_dive_card.key_hints
-                  (phase_keys pen g.phase
+                  (phase_hints
                   @ [
                       ("J/K", say ~ko:"본문" ~en:"Measure"); ("Space", "JSON"); back pen;
                     ]))
              ())
-          g;
+          g
+      end;
       if not (Rect.is_empty json) then
         Work_json_card.draw grid ~rect:json ~theme ~model ~cache (Goal g)

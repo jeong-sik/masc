@@ -1,0 +1,130 @@
+/** Asks the design studio's worker, one thing at a time. */
+
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import { isRecord } from '../../lib/type-guards'
+import { WireParseError } from '../../lib/wire-schema'
+import { readers, type Piece, type Results, type Word } from './design-answers'
+
+/** What can be read, by the worker's name for it. */
+export interface Readings {
+  readonly board: { readonly offset?: number }
+  readonly design: { readonly design: string; readonly offset?: number }
+  readonly picture: { readonly sha: string; readonly from?: number }
+}
+
+/** What a person can do there. */
+export interface Acts {
+  readonly pin: { readonly design: string } & Word
+  readonly unpin: { readonly design: string; readonly id: number }
+  /** Lets a Keeper read and change a design, or no longer. */
+  readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
+}
+
+/** What was read, or what to tell the person about why it was not. */
+export type Reply<T> = Result<T, string>
+
+/** What became of an act. After `lost` it may be done or not, and the next reading of the design says which. */
+export type Became<T> =
+  | { readonly kind: 'done'; readonly value: T }
+  | { readonly kind: 'refused' | 'lost'; readonly say: string }
+
+/** Sends one action. `null` when this session may not ask any more. */
+export type Post = (action: Readonly<Record<string, unknown>>) => Promise<Result<unknown, ApiError> | null>
+
+const refused = (more = '') => ({ kind: 'refused', say: `디자인 스튜디오가 거절했습니다.${more}` }) as const
+const lost = (say: string) => ({ kind: 'lost', say }) as const
+
+function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Became<T> {
+  if (answer === null) return lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.')
+  if (!answer.ok) return answer.error.kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.')
+  const { value } = answer
+  const unread = lost('디자인 스튜디오의 답을 읽지 못했습니다.')
+  if (!isRecord(value)) return unread
+  switch (value.status) {
+    case 'confirmed':
+      try {
+        return { kind: 'done', value: read(value.result) }
+      } catch (error) {
+        if (!(error instanceof WireParseError)) throw error
+        console.error('[design-board] An answer of the design studio does not fit:', error.message)
+        return unread
+      }
+    case 'failed_before_effect':
+      return refused(isRecord(value.result) && typeof value.result.message === 'string' ? ` ${value.result.message}` : '')
+    default:
+      return unread
+  }
+}
+
+/** One call without an answer must not hold up all the others. It is not taken back: the studio may still do it. */
+function inTime<T>(answer: Promise<Became<T>>): Promise<Became<T>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(lost('디자인 스튜디오가 답하지 않습니다.')), DEFAULT_POST_TIMEOUT_MS)
+    void answer.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+}
+
+const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
+
+/** A piece of a kept file that somebody wants, and who takes the answer. */
+export interface Wanted {
+  readonly sha: string
+  readonly from: number
+  readonly take: (reply: Reply<Piece>) => void
+}
+
+export interface Line {
+  read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
+  /** What a person does goes before everything that is only read. */
+  act<K extends keyof Acts>(kind: K, fields: Acts[K]): Promise<Became<Results[K]>>
+  /** Check when the act reaches the front of the queue. A null result means it was never sent. */
+  actIfCurrent<K extends keyof Acts>(kind: K, fields: Acts[K], current: () => boolean): Promise<Became<Results[K]> | null>
+  /** `next` says which piece to fetch whenever nobody waits for anything else. */
+  fetchBetween(next: () => Wanted | undefined): void
+  /** Something is wanted again. */
+  wake(): void
+}
+
+/**
+ * The worker answers one call at a time. A call sent beside another waits at the server, where nothing can go before it
+ * any more: a question that is opened would wait for every picture that was asked for earlier. So one call is out at a
+ * time, and the pieces of pictures go last.
+ */
+export function openLine(post: Post): Line {
+  type Call = () => Promise<void>
+  const acts: Call[] = []
+  const readings: Call[] = []
+  let wanted: () => Wanted | undefined = () => undefined
+  let busy = false
+
+  const send = <K extends keyof Results>(kind: K, fields: object) =>
+    inTime(post({ kind, ...fields }).then(answer => becameOf(answer, readers[kind])))
+  function next(): Call | undefined {
+    const first = acts.shift() ?? readings.shift()
+    if (first !== undefined) return first
+    const piece = wanted()
+    return piece && (async () => piece.take(replyOf(await send('picture', { sha: piece.sha, from: piece.from }))))
+  }
+  async function run() {
+    if (busy) return
+    busy = true
+    try {
+      for (let call = next(); call !== undefined; call = next()) await call()
+    } finally {
+      busy = false
+    }
+  }
+  const queued = <T>(row: Call[], call: () => Promise<T>) => new Promise<T>((resolve, reject) => {
+    row.push(() => call().then(resolve, reject))
+    void run()
+  })
+  return {
+    read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
+    act: (kind, fields) => queued(acts, () => send(kind, fields)),
+    actIfCurrent: (kind, fields, current) => queued(acts, async () => current() ? send(kind, fields) : null),
+    fetchBetween: (source) => { wanted = source },
+    wake: () => { void run() },
+  }
+}

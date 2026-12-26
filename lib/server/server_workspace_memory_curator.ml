@@ -2,13 +2,11 @@ module Context = Workspace_memory_context
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
 module Decision = Workspace_memory_decision
-module Briefing = Workspace_memory_briefing
 module Log_store = Workspace_memory_log
 module Exact = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry
 module Slots = Exact_lane_slots
 module Narrowing = Workspace_memory_narrowing
-module Briefing_narrowing = Workspace_memory_briefing_narrowing
 module Outcome = Exact_lane_slot_outcome
 module Visit = Exact_lane_slot_visit
 open Result.Syntax
@@ -19,12 +17,11 @@ open Result.Syntax
    cancelled. *)
 let io work = Systhread_host.run ~label:"workspace-curator-io" work
 
-(* Work that parses the whole shared ledger, compares it or renders its
-   entries. The ledger holds thousands of them: on the caller's fiber this kept
-   the server's own domain from every request, for 3.6 s by the clock in one
-   pass (2026-12-22, load average about 700), and under {!io} it keeps the
-   domain that all other file calls share. A cancelled pass drops it, so it
-   must not write. *)
+(* Work that parses the whole shared ledger or compares it. The ledger holds
+   thousands of entries: on the caller's fiber this kept the server's own
+   domain from every request, for 3.6 s by the clock in one pass (2026-12-22,
+   load average about 700), and under {!io} it keeps the domain that all other
+   file calls share. A cancelled pass drops it, so it must not write. *)
 let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
@@ -143,8 +140,7 @@ let walk_slots ~base_path ~schema ~rendered_prompt ~validate slots =
 (* Why the curator could not use the body a slot sent. The decoder's reason
    is shown only. *)
 type rejection =
-  | Decision_refused of string  (* the classification's decoder *)
-  | Briefing_refused of string  (* the briefing's decoder *)
+  | Decision_refused of string
   | Empty_or_partial
   | Not_json
 
@@ -166,25 +162,10 @@ let word : rejection Outcome.unanswered -> Narrowing.word = function
     Narrowing.Quiet
 ;;
 
-(* What one slot said to a briefing request (RFC curator §4.5). The table is
-   read as for a classification request, except that the output limit does
-   not narrow: a request of fewer entries is not known to give a shorter
-   briefing. *)
-let briefing_word : rejection Outcome.unanswered -> Briefing_narrowing.word = function
-  | Outcome.Refused (Outcome.Sized Outcome.Output_over_reserve) -> Briefing_narrowing.Output_limit
-  | Outcome.Refused
-      (Outcome.Sized (Outcome.Input_too_large | Outcome.Window_reached) | Outcome.Unsized) ->
-    Briefing_narrowing.Refused
-  | Outcome.Silent (Outcome.Unusable (_ : rejection)) -> Briefing_narrowing.Unusable
-  | Outcome.Silent Outcome.Overdue -> Briefing_narrowing.Overdue
-  | Outcome.Silent (Outcome.Not_called | Outcome.Unavailable | Outcome.Busy | Outcome.Lost) ->
-    Briefing_narrowing.Quiet
-;;
-
 (* What each slot an exhausted walk passed said, by the id the lane declares it
-   by, in the stage's [word]. [Error] is a flow that ended on masc's own failure
+   by. [Error] is a flow that ended on masc's own failure
    ({!Visit.of_passed}). *)
-let heard ~word passed =
+let heard passed =
   let rec read said = function
     | [] -> Ok (List.rev said)
     | one :: rest ->
@@ -198,7 +179,7 @@ let heard ~word passed =
   read [] passed
 ;;
 
-let commit_two_phase_log_dynamic ~base_path ~author ~expected_changes ~apply_and_entries =
+let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries =
   if expected_changes <= 0 then
     Result.map fst (apply_and_entries ())
   else
@@ -259,16 +240,6 @@ let commit_two_phase_log_dynamic ~base_path ~author ~expected_changes ~apply_and
            batch_id
            detail;
          Error detail)
-;;
-
-let commit_two_phase_log ~base_path ~author ~entries ~apply_state =
-  commit_two_phase_log_dynamic
-    ~base_path
-    ~author
-    ~expected_changes:(List.length entries)
-    ~apply_and_entries:(fun () ->
-      let* value = apply_state () in
-      Ok (value, entries))
 ;;
 
 let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
@@ -449,7 +420,6 @@ type activity =
   | Preparing_request of { since : float; facts : int }
   | Walking_lane of { since : float; facts : int }
   | Recording_answer of { since : float; facts : int }
-  | Writing_briefing of { since : float }
 
 (* How the last classification pass ended: with its own end, or by an
    exception raised while the owner did [during]. The drain loop logs the
@@ -468,14 +438,12 @@ type pass =
 (* [pending] is why the next pass runs; two wakes before one pass combine.
    [memory] is the classification's narrowing memory: what it narrowed, which
    slots refused a fact alone, which facts wait for the tick, and the kept
-   size. [briefing] is the request the briefing waits at and the slots that
-   refused it. [requests] counts the asks to start over the owner took. *)
+   size. [requests] counts the asks to start over the owner took. *)
 type owner =
   { mutex : Stdlib.Mutex.t
   (* Hold this guard across durable answer publication or reset only.
      Acquire it before [mutex]. No system mutex spans I/O or a lane walk. *)
   ; publication : Cross_context_mutex.t
-  ; mutable epoch : unit ref
   ; mutable pending : Narrowing.wake option
   ; mutable in_flight : bool
   ; mutable stopped : bool
@@ -484,7 +452,6 @@ type owner =
   ; mutable idle_checkpoint : idle_checkpoint
   ; mutable idle_waiters : idle_result Eio.Promise.u list
   ; mutable memory : Narrowing.memory
-  ; mutable briefing : Briefing_narrowing.memory
   ; mutable requests : int
   ; mutable classification : step_end option
   ; mutable activity : activity
@@ -495,32 +462,6 @@ type owner =
 let set_activity (owner : owner) activity =
   Stdlib.Mutex.protect owner.mutex (fun () -> owner.activity <- activity)
 ;;
-
-(* Read under [owner.mutex]. *)
-let current_epoch (owner : owner) epoch =
-  Workspace_memory_narrowing_laws.may_publish ( == ) owner.stopped epoch owner.epoch
-;;
-
-let publish_if_current (owner : owner) ~epoch write =
-  Cross_context_mutex.with_durable_lock owner.publication (fun () ->
-    let current =
-      Stdlib.Mutex.protect owner.mutex (fun () -> current_epoch owner epoch)
-    in
-    if current then Some (write ()) else None)
-;;
-
-(* How a briefing pass ended (RFC curator §4.5). *)
-type briefing_end =
-  | Briefing_moved  (* A chunk was read and the briefing has more to read. *)
-  | Briefing_published  (* The last chunk was read. *)
-  | Briefing_idle
-  (* Nothing to brief, no table for the lane or the lane off, or a new
-     generation started during the pass. *)
-  | Briefing_stands  (* Every slot refused the request the briefing waits at. *)
-  | Briefing_waits
-  (* A slot that has not refused the request is to be asked again, or the
-     registry is being replaced. *)
-  | Briefing_failed of string  (* masc's own failure. The text is shown only. *)
 
 let run_reconciliation ~base_path =
   let* context = io (fun () -> Context.collect ~base_path) in
@@ -550,8 +491,8 @@ let run_reconciliation ~base_path =
             commit_two_phase_log
               ~base_path
               ~author:"workspace-memory-curator"
-              ~entries
-              ~apply_state:(fun () -> Ok ())
+              ~expected_changes:(List.length entries)
+              ~apply_and_entries:(fun () -> Ok ((), entries))
         in
         Ok updated)
     in
@@ -565,7 +506,7 @@ let run_reconciliation ~base_path =
    ledger the answer went into, which the pass's next request is made from. *)
 let record_answer ~base_path ~(batch : Request.batch) assignments =
   io (fun () ->
-    commit_two_phase_log_dynamic
+    commit_two_phase_log
       ~base_path
       ~author:"workspace-memory-curator"
       ~expected_changes:(List.length assignments)
@@ -604,11 +545,11 @@ let record_current_answer ~base_path ~(owner : owner) ~pass ~sent ~batch assignm
 
 (* One classification pass (RFC curator §4.1 to §4.4). The owner's memory
    names each request and reads what the slots said; the pass asks until the
-   memory names none, and calls [take_turn] after each request. A failure of
-   masc's own ends the pass: what the memory took so far stays, and the
-   requests the pass had not asked are made again by the next pass. *)
-let classify ~base_path ~(owner : owner) ~woken_by ~(take_turn : unit -> unit) ~context
-    ~unavailable ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
+   memory names none. A failure of masc's own ends the pass: what the memory
+   took so far stays, and the requests the pass had not asked are made again
+   by the next pass. *)
+let classify ~base_path ~(owner : owner) ~woken_by ~context ~unavailable
+    ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
   let pending_of =
     List.fold_left
@@ -723,10 +664,9 @@ let classify ~base_path ~(owner : owner) ~woken_by ~(take_turn : unit -> unit) ~
              | Some (ledger, continuation) ->
                Mcp_server_eio_resource.notify_world_memory_updated ();
                World_memory.fold_shared_claims ~base_path;
-               take_turn ();
                ask ledger continuation)
           | Ok (Exhausted { passed; standing }) ->
-            (match heard ~word passed with
+            (match heard passed with
              | Error stopped -> Error (Walking, flow_detail stopped)
              | Ok said ->
                let* pass =
@@ -738,9 +678,7 @@ let classify ~base_path ~(owner : owner) ~woken_by ~(take_turn : unit -> unit) ~
                   lane_rests := true;
                   Ok ()
                 | Exact_lane_walk.Every_slot_resting
-                | Exact_lane_walk.Not_every_slot_resting ->
-                  take_turn ();
-                  ask ledger pass))
+                | Exact_lane_walk.Not_every_slot_resting -> ask ledger pass))
           | Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
   in
   match ask reconciliation.ledger pass with
@@ -783,7 +721,7 @@ let unreadable_stores context =
   unavailable, history_unread || not (Keeper_ids.is_empty ordinary && Keeper_ids.is_empty bound)
 ;;
 
-let run_classification ~base_path ~(owner : owner) ~woken_by ~take_turn =
+let run_classification ~base_path ~(owner : owner) ~woken_by =
   match run_reconciliation ~base_path with
   | Error detail -> Host_failed (Reading, detail), false
   | Ok (context, reconciliation) ->
@@ -806,7 +744,6 @@ let run_classification ~base_path ~(owner : owner) ~woken_by ~take_turn =
               ~base_path
               ~owner
               ~woken_by
-              ~take_turn
               ~context
               ~unavailable
               ~reconciliation
@@ -814,244 +751,12 @@ let run_classification ~base_path ~(owner : owner) ~woken_by ~take_turn =
           , partial )))
 ;;
 
-(* Accept a slot's briefing for [batch] and write it with its log entry. *)
-let publish ~base_path ~directory batch ~text =
-  match Briefing.accept batch ~text with
-  | Error detail -> Briefing_failed detail
-  | Ok next_state ->
-    let remaining = Briefing.remaining_count batch in
-    let entries =
-      [ ( "briefing"
-        , Printf.sprintf
-            "Workspace briefing updated (selected=%d, remaining=%d)"
-            (Briefing.selected_count batch)
-            remaining
-        , `Assoc
-            [ "kind", `String "briefing_updated"
-            ; "selected_count", `Int (Briefing.selected_count batch)
-            ; "remaining_count", `Int remaining
-            ; "complete", `Bool (remaining = 0)
-            ] )
-      ]
-    in
-    (match
-       io (fun () ->
-         commit_two_phase_log
-           ~base_path
-           ~author:"workspace-memory-curator"
-           ~entries
-           ~apply_state:(fun () -> Briefing.save ~directory next_state))
-     with
-     | Ok () -> if remaining = 0 then Briefing_published else Briefing_moved
-     | Error detail -> Briefing_failed detail)
-;;
-
-(* Ask the request the briefing memory names for the prepared batch, and
-   narrow it as the slots say, until a slot answers or the briefing waits
-   (RFC curator §4.5). A failure of masc's own ends the request and writes
-   nothing into the memory. *)
-let brief ~base_path ~(owner : owner) ~epoch ~woken_by ~directory ~render
-    (lane : resolved_lane_execution) prepared =
-  let slots = Slots.of_resolved_lane lane.resolved in
-  let ids = List.map Slots.id slots in
-  let keys = Briefing.selected_keys prepared in
-  let generation, first =
-    Stdlib.Mutex.protect owner.mutex (fun () ->
-      let generation = { Narrowing.lane = lane.generation; requests = owner.requests } in
-      if not (current_epoch owner epoch) then generation, None
-      else (
-        let memory, first =
-          Briefing_narrowing.start
-            owner.briefing
-            ~generation
-            ~slots:ids
-            ~wake:woken_by
-            ~keys
-        in
-        owner.briefing <- memory;
-        generation, Some first))
-  in
-  let validate json =
-    Briefing.decode_output json |> Result.map_error (fun reason -> Briefing_refused reason)
-  in
-  let decide sent said =
-    Stdlib.Mutex.protect owner.mutex (fun () ->
-      if not (current_epoch owner epoch) then Ok Briefing_narrowing.Moved
-      else match Briefing_narrowing.unanswered owner.briefing ~generation ~sent ~heard:said with
-      | Error err -> Error err
-      | Ok (memory, decided) ->
-        owner.briefing <- memory;
-        Ok decided)
-  in
-  let rec ask batch asked =
-    match
-      walk_slots
-        ~base_path
-        ~schema:Briefing.output_schema
-        ~rendered_prompt:(Briefing.rendered_prompt batch)
-        ~validate
-        (List.filter (fun slot -> List.mem (Slots.id slot) asked) slots)
-    with
-    | Error detail -> Briefing_failed detail
-    | Ok (Answered { slot = _; value; passed = _ }) ->
-      let text =
-        match value with
-        | Http_answered { slot_id = _; success } -> success.accepted
-        | Cli_answered { runtime_id = _; accepted } -> accepted
-      in
-      let completed =
-        publish_if_current owner ~epoch (fun () ->
-          let result = publish ~base_path ~directory batch ~text in
-          (match result with
-           | Briefing_moved | Briefing_published ->
-             Stdlib.Mutex.protect owner.mutex (fun () ->
-               owner.briefing <- Briefing_narrowing.answered owner.briefing ~generation)
-           | Briefing_idle | Briefing_waits | Briefing_stands | Briefing_failed _ -> ());
-          result)
-      in
-      (* Subscriber sends may block or request a reset. Publication is
-         complete and the guard must have been released first. *)
-      (match completed with
-       | Some ((Briefing_moved | Briefing_published) as read) ->
-         Mcp_server_eio_resource.notify_world_memory_updated ();
-         read
-       | Some (Briefing_failed _ | Briefing_idle | Briefing_waits | Briefing_stands as result) ->
-         result
-       | None -> Briefing_idle)
-    | Ok (Exhausted { passed; standing = _ }) ->
-      (match heard ~word:briefing_word passed with
-       | Error stopped -> Briefing_failed (flow_detail stopped)
-       | Ok said ->
-         (match decide (Briefing.selected_keys batch) said with
-          | Error err -> Briefing_failed (Briefing_narrowing.error_to_string err)
-          | Ok Briefing_narrowing.Narrow ->
-            (match compute (fun () -> Briefing.narrow ~render batch) with
-             | Error detail -> Briefing_failed detail
-             | Ok (Some half) -> ask half ids
-             | Ok None -> Briefing_failed "the briefing narrowed a request of one entry")
-          | Ok Briefing_narrowing.Waits -> Briefing_waits
-          | Ok Briefing_narrowing.Stands ->
-            Log.Server.warn
-              "workspace curator briefing waits at %d entries every slot refused"
-              (Briefing.selected_count batch);
-            Briefing_stands
-          | Ok Briefing_narrowing.Moved -> Briefing_idle))
-    | Ok (Stopped { slot = _; stop; passed = _ }) -> Briefing_failed (stop_detail stop)
-  in
-  match first with
-  | None -> Briefing_idle
-  | Some Briefing_narrowing.Stand -> Briefing_stands
-  | Some Briefing_narrowing.Wait -> Briefing_waits
-  | Some (Briefing_narrowing.Ask { count; slots = asked }) ->
-    (match compute (fun () -> Briefing.select ~render prepared ~count) with
-     | Error detail -> Briefing_failed detail
-     | Ok batch -> ask batch asked)
-;;
-
-let run_briefing ~base_path ~(owner : owner) ~woken_by =
-  let epoch = Stdlib.Mutex.protect owner.mutex (fun () -> owner.epoch) in
-  let directory = Ledger.directory ~base_path in
-  let resolution = Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing in
-  let contract = Briefing.contract ~template:resolution.effective in
-  let render input =
-    Prompt_registry.render_resolved_prompt_template
-      Prompt_names.workspace_memory_briefing
-      resolution
-      [ "workspace_memory_briefing", Yojson.Safe.to_string input ]
-  in
-  (* No pass is left to read, so no request waits: one that comes back in a
-     later pass is asked again. *)
-  let no_pass () =
-    Stdlib.Mutex.protect owner.mutex (fun () ->
-      if current_epoch owner epoch then owner.briefing <- Briefing_narrowing.forget owner.briefing)
-  in
-  match
-    compute (fun () ->
-      let* ledger = Ledger.load ~base_path in
-      let* read = Briefing.load ~directory in
-      let prepare = Briefing.prepare ~sources:(Ledger.briefing_sources ledger) ~contract ~render in
-      let* preparation = prepare read in
-      Ok (read, preparation, prepare))
-  with
-  | Error detail -> Briefing_failed detail
-  | Ok (_, Briefing.Unchanged, _) ->
-    no_pass ();
-    Briefing_idle
-  | Ok (read, ((Briefing.Cleanup _ | Briefing.Prepared _) as preparation), prepare) ->
-    let step = ref None in
-    (match
-       publish_if_current owner ~epoch (fun () ->
-         io (fun () ->
-           Briefing.update ~directory (fun current ->
-             (* This owner writes the state, so it is nearly always the one read
-                above, whose request is made. *)
-             let* prep =
-               if Briefing.equal current read then Ok preparation else prepare current
-             in
-             step := Some prep;
-             match prep with
-             | Briefing.Unchanged -> Ok current
-             | Briefing.Cleanup cleaned -> Ok cleaned
-             | Briefing.Prepared batch -> Ok (Briefing.prepared_state batch))))
-     with
-     | None -> Briefing_idle
-     | Some (Error detail) -> Briefing_failed detail
-     | Some (Ok _) ->
-       (match !step with
-        | None | Some Briefing.Unchanged ->
-          no_pass ();
-          Briefing_idle
-        | Some (Briefing.Cleanup _) ->
-          no_pass ();
-          Mcp_server_eio_resource.notify_world_memory_updated ();
-          Briefing_idle
-        | Some (Briefing.Prepared batch) ->
-          (match resolve_lane_execution () with
-           | Lane_unready (Replacement_in_progress as standing) ->
-             Log.Server.debug
-               "workspace curator briefing deferred: %s"
-               (lane_standing_to_string standing);
-             Briefing_waits
-           | Lane_unready ((Not_published _ | Not_resolved _) as standing) ->
-             Log.Server.debug
-               "workspace curator briefing lane unavailable: %s"
-               (lane_standing_to_string standing);
-             Briefing_idle
-           | Lane_ready lane -> brief ~base_path ~owner ~epoch ~woken_by ~directory ~render lane batch)))
-;;
-
-(* One pass: classification, with a briefing chunk after each of its requests,
-   then the briefing until it has nothing left to ask. Claims leave the ledger
-   only at the start of a pass, and a briefing starts over when a claim it has
-   read leaves. So its chunks are asked with no other pass between them. Gives
-   whether the maintenance tick is to wake the owner. A briefing that every
-   slot refused waits for a new generation or a change of its entries, not for
-   the tick. *)
+(* One pass. Gives whether the maintenance tick is to wake the owner. *)
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
-  let ask_chunk ~woken_by =
-    set_activity owner (Writing_briefing { since = Time_compat.now () });
-    let ended = run_briefing ~base_path ~owner ~woken_by in
-    (match ended with
-     | Briefing_failed detail -> Log.Server.error "workspace curator briefing: %s" detail
-     | Briefing_moved | Briefing_published | Briefing_idle | Briefing_stands
-     | Briefing_waits -> ());
-    ended
-  in
-  (* A long classification does not hold the briefing back: it is published
-     once on the way. The tick cannot reach a running pass, so what it would
-     ask again is asked again at the next turn. What the classification adds
-     after the publication is read when the classification has ended. *)
-  let turn = ref Briefing_idle in
-  let take_turn () =
-    match !turn with
-    | Briefing_idle | Briefing_moved -> turn := ask_chunk ~woken_by
-    | Briefing_waits | Briefing_failed _ -> turn := ask_chunk ~woken_by:Narrowing.Tick
-    | Briefing_published | Briefing_stands -> ()
-  in
   let classified, retry_reads =
-    match run_classification ~base_path ~owner ~woken_by ~take_turn with
+    match run_classification ~base_path ~owner ~woken_by with
     | classified -> classified
     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
     | exception exn ->
@@ -1080,18 +785,7 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
     owner.classification <- Some classified;
     owner.last_pass
     <- Some { started_at; ended_at = Time_compat.now (); outcome = Ended classified });
-  let rec finish = function
-    | Briefing_moved | Briefing_published -> finish (ask_chunk ~woken_by)
-    | Briefing_idle | Briefing_stands -> false
-    | Briefing_waits | Briefing_failed _ -> true
-  in
-  let briefing_retry =
-    match !turn with
-    | Briefing_idle -> finish (ask_chunk ~woken_by)
-    | ( Briefing_moved | Briefing_published | Briefing_stands | Briefing_waits
-      | Briefing_failed _ ) as ended -> finish ended
-  in
-  retry_reads || awaits_tick classified || briefing_retry
+  retry_reads || awaits_tick classified
 ;;
 
 (* The caller holds [owner.mutex]. Resolving promises happens after releasing
@@ -1175,14 +869,12 @@ let reset_and_wake ~base_path =
     (match owner with
      | None -> No_owner
      | Some owner ->
-       (* A new generation (RFC curator §4.3): both memories start empty, and
-          a pass in flight writes nothing more. *)
+       (* A new generation (RFC curator §4.3): the memory starts empty, and a
+          pass in flight writes nothing more. *)
        Cross_context_mutex.with_lock owner.publication (fun () ->
          Stdlib.Mutex.protect owner.mutex (fun () ->
-           owner.epoch <- ref ();
            owner.requests <- owner.requests + 1;
-           owner.memory <- Narrowing.restart owner.memory ~requests:owner.requests;
-           owner.briefing <- Briefing_narrowing.restart owner.briefing ~requests:owner.requests));
+           owner.memory <- Narrowing.restart owner.memory ~requests:owner.requests));
        wake owner Narrowing.Commit)
   | exception Unix.Unix_error (error, operation, _) ->
     Unavailable (operation ^ ": " ^ Unix.error_message error)
@@ -1261,7 +953,6 @@ module Status = struct
       `Assoc [ "kind", `String "walking_lane"; "since", time since; "facts", `Int facts ]
     | Recording_answer { since; facts } ->
       `Assoc [ "kind", `String "recording_answer"; "since", time since; "facts", `Int facts ]
-    | Writing_briefing { since } -> `Assoc [ "kind", `String "writing_briefing"; "since", time since ]
   ;;
 
   let step_end_to_json = function
@@ -1353,7 +1044,6 @@ let start ~sw ~config =
   let owner =
     { mutex = Stdlib.Mutex.create ()
     ; publication = Cross_context_mutex.create ()
-    ; epoch = ref ()
     ; pending = Some Narrowing.Commit
     ; in_flight = false
     ; stopped = false
@@ -1364,7 +1054,6 @@ let start ~sw ~config =
       (* No lane is read yet: the first pass's lane generation differs and
          starts the memory over. *)
     ; memory = Narrowing.empty { Narrowing.lane = ""; requests = 0 } ~slots:[]
-    ; briefing = Briefing_narrowing.empty { Narrowing.lane = ""; requests = 0 } ~slots:[]
     ; requests = 0
     ; classification = None
     ; activity = Waiting

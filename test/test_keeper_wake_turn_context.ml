@@ -915,42 +915,31 @@ let test_direct_turn_discovers_published_workspace_memory () =
     check bool "unavailable direct reply does not reuse a stale read target" false
       (contains ~needle:ledger_sha256 unavailable))
 
-let test_workspace_memory_observation_distinguishes_briefing_states () =
+let prompt_fragment name =
+  match Prompt_registry.render_prompt_template name [] with
+  | Ok text -> text
+  | Error detail -> fail detail
+
+let test_workspace_memory_observation_says_whether_a_briefing_exists () =
   let module Ledger = Masc.Workspace_memory_ledger in
-  let module Briefing = Masc.Workspace_memory_briefing in
   let text = "Board claims require checking the original source before acting." in
-  let summary : Briefing.summary = { source_ids = ["c1"]; text } in
   let render briefing =
     Prompt.format_workspace_memory_observation ~access:(direct_shared_reader ())
       (Ledger.Available
          { ledger_sha256 = "briefing-sha"; claim_count = 1; conflict_count = 0;
-           classified_count = 1; excluded_count = 0; building = Ok None; briefing })
+           classified_count = 1; excluded_count = 0; briefing })
     |> Option.get in
-  let current = render (Ok (Briefing.Current summary)) in
-  check bool "current briefing body waits for explicit retrieval" false (contains ~needle:text current);
-  check bool "turn can search for its own task" true (contains ~needle:"\"query\"" current);
-  let stale = render (Ok (Briefing.Stale summary)) in
-  check bool "stale briefing body is not unsolicited context" false (contains ~needle:text stale);
-  let pending = render (Ok Briefing.Missing) in
-  let unavailable = render (Error "briefing storage read failed") in
-  (* Each briefing state has its own rendering, whatever its words are: a
-     stale summary shown as current would make two of these equal. *)
-  let states =
-    [ "current", current; "stale", stale; "missing", pending; "unreadable", unavailable ]
-  in
-  List.iteri (fun left_index (left_name, left) ->
-    List.iteri (fun right_index (right_name, right) ->
-      if left_index < right_index then
-        check bool
-          (Printf.sprintf "%s and %s briefings render differently" left_name right_name)
-          false
-          (String.equal left right)) states) states;
-  List.iter (fun rendered ->
-    check bool "missing or unreadable summaries do not invent text" false
-      (contains ~needle:text rendered);
-    check bool "readable ledger remains available without a briefing" true
-      (contains ~needle:"briefing-sha" rendered
-       && contains ~needle:"keeper_workspace_memory_read" rendered)) [pending; unavailable]
+  let ready = render (Some text) in
+  check bool "the briefing body waits for explicit retrieval" false (contains ~needle:text ready);
+  check bool "turn can search for its own task" true (contains ~needle:"\"query\"" ready);
+  check bool "a turn is told that there is a briefing" true
+    (contains ~needle:(prompt_fragment Prompt_names.keeper_context_workspace_memory_briefing_current) ready);
+  let none = render None in
+  check bool "a turn is told that there is none yet" true
+    (contains ~needle:(prompt_fragment Prompt_names.keeper_context_workspace_memory_briefing_pending) none);
+  check bool "the ledger remains readable without a briefing" true
+    (contains ~needle:"briefing-sha" none
+     && contains ~needle:"keeper_workspace_memory_read" none)
 
 (* These check what reaches the
    request and which route was chosen, not the wording: the route is compared
@@ -960,11 +949,6 @@ let wiki_reader ~offered ~deferred ~loader_alive =
 
 let direct_wiki_reader () =
   wiki_reader ~offered:["keeper_wiki_read"] ~deferred:[] ~loader_alive:false
-
-let prompt_fragment name =
-  match Prompt_registry.render_prompt_template name [] with
-  | Ok text -> text
-  | Error detail -> fail detail
 
 let one_wiki_page =
   Masc.Keeper_wiki_contents.Listed
@@ -1640,8 +1624,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
     let fresh_decision = WO.keeper_cycle_decision ~meta base_observation in
     let memory = Masc.Workspace_memory_ledger.Available
       {ledger_sha256="original-ledger";claim_count=1;conflict_count=0;classified_count=1;
-       excluded_count=0;building=Ok None;
-       briefing=Ok (Masc.Workspace_memory_briefing.Current {source_ids=["c1"];text="UNSELECTED_PRIVATE_BODY"})} in
+       excluded_count=0;briefing=Some "UNSELECTED_PRIVATE_BODY"} in
     let prepared = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:decision ~current_task:(held "task-original-owner")
         ~workspace_memory:memory ~wiki_contents:one_wiki_page ~observation () in
     let foreign = Prompt.prepare_prompt ~origin_channel:None ~turn_decision:fresh_decision ~current_task:(held "task-other-owner")
@@ -1711,8 +1694,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
     let memory = Masc.Workspace_memory_ledger.Available
       { ledger_sha256 = "direct-original-ledger"; claim_count = 1;
         conflict_count = 0; classified_count = 1;
-        excluded_count = 0; building = Ok None;
-        briefing = Error "PRIVATE_BRIEFING_READ_FAILURE" } in
+        excluded_count = 0; briefing = Some "UNREQUESTED_BRIEFING_BODY" } in
     let prepare ~task_id ~conversation ~workspace_memory ~wiki_contents =
       let task =
         { (make_task ~task_status:(Masc_domain.InProgress
@@ -1750,9 +1732,9 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
          conversation; "ORIGINAL_APPROVAL_OBSERVATION\n";
          "ORIGINAL_TELEMETRY\n"; "  ORIGINAL_INSTRUCTIONS  "];
       check_lane_notice_rendered ~lane:"prepared direct request" context;
-      List.iter (fun needle -> check bool "foreign work and private read failure stay out" false
+      List.iter (fun needle -> check bool "foreign work and the unrequested briefing stay out" false
         (contains ~needle context))
-        ["direct-foreign-task"; "FOREIGN_CONVERSATION"; "PRIVATE_BRIEFING_READ_FAILURE"];
+        ["direct-foreign-task"; "FOREIGN_CONVERSATION"; "UNREQUESTED_BRIEFING_BODY"];
       List.iter (fun fragment -> check bool "reader guidance belongs to this exact request" true
         (contains ~needle:(Option.get fragment) context))
         [Prompt.format_workspace_memory_observation ?access memory;
@@ -1797,8 +1779,8 @@ let () =
             test_direct_turn_pieces_keep_their_order_and_bytes;
           test_case "direct reply discovers shared proposal with source uncertainty" `Quick
             test_direct_turn_discovers_published_workspace_memory;
-          test_case "workspace memory distinguishes briefing freshness and availability" `Quick
-            test_workspace_memory_observation_distinguishes_briefing_states;
+          test_case "workspace memory says whether a briefing exists" `Quick
+            test_workspace_memory_observation_says_whether_a_briefing_exists;
           test_case "wiki contents come from the pages, not index.md" `Quick
             test_wiki_contents_come_from_the_pages_not_index_md;
           test_case "wiki paragraph needs pages and hides listing errors" `Quick

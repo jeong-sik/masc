@@ -70,7 +70,7 @@ proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comp
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	10
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	50
-proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	29
+proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	31
 proofs/radio_asks	MascRadioAsks	RadioAsksLaws.v	radio_asks_laws	lib/radio_asks_laws	11
 proofs/radio_briefs	MascRadioBriefs	RadioBriefsLaws.v	radio_briefs_laws	lib/radio_briefs_laws	16
 proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	43
@@ -81,7 +81,7 @@ proofs/radio_panel	MascRadioPanel	RadioPanelLaws.v	radio_panel_laws	lib/radio_pa
 proofs/radio_requests	MascRadioRequests	RadioRequestsLaws.v	radio_requests_laws	lib/radio_requests_laws	16
 proofs/radio_news	MascRadioNews	RadioNewsLaws.v	radio_news_laws	lib/radio_news_laws	18
 proofs/radio_heard	MascRadioHeard	RadioHeardLaws.v	radio_heard_laws	lib/radio_heard_laws	14
-proofs/radio_scripts	MascRadioScripts	RadioScriptsLaws.v	radio_scripts_laws	lib/radio_scripts_laws	14
+proofs/radio_scripts	MascRadioScripts	RadioScriptsLaws.v	radio_scripts_laws	lib/radio_scripts_laws	18
 proofs/radio_reports	MascRadioReports	RadioReportsLaws.v	radio_reports_laws	lib/radio_reports_laws	9
 proofs/radio_audience	MascRadioAudience	RadioAudienceLaws.v	radio_audience_laws	lib/radio_audience_laws	22
 proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_calls_laws	9

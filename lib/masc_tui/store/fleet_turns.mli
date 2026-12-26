@@ -38,6 +38,12 @@ val current_turns_scope : started_at:Clock.Mono.t -> Fleet_state.t -> bool
 val turns_owner_changed : observer_instance_id:string option -> Fleet_state.t -> bool
 val apply_fleet_stream_event :
   observed_at:Clock.Mono.t -> Wire_fleet_stream.fleet_stream_event -> Fleet_state.t -> Fleet_state.t
+
+val mark_fleet_reading_stale : Fleet_state.t -> Fleet_state.t
+(** The fleet's reading may be old. The server tells it once per connection
+    and then only when it changes, so nothing but the next connection says
+    that it still stands. *)
+
 val apply_heartbeat :
   keeper:string ->
   in_turn:bool option ->

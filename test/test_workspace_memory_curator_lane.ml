@@ -2,7 +2,6 @@ open Alcotest
 open Masc
 module Curator = Server_workspace_memory_curator
 module Ledger = Workspace_memory_ledger
-module Briefing = Workspace_memory_briefing
 module Request = Workspace_memory_request
 module Log_store = Workspace_memory_log
 module Current = Keeper_memory_os_current
@@ -73,20 +72,6 @@ let await_owner clock base_path condition =
     loop ())
 ;;
 
-let briefing_observation base_path =
-  let directory = Ledger.directory ~base_path in
-  let ledger = get (Ledger.load ~base_path) in
-  let state = get (Briefing.load ~directory) in
-  let template = (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective in
-  Briefing.observe ~sources:(Ledger.briefing_sources ledger) ~contract:(Briefing.contract ~template) state
-;;
-
-let ready_summary base_path =
-  match briefing_observation base_path with
-  | Briefing.Current _ -> true
-  | Missing | Stale _ -> false
-;;
-
 let curator_lane_id = Standalone_lane.to_id Standalone_lane.Workspace_memory_curator
 
 let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path urls =
@@ -136,7 +121,6 @@ let with_fixture f =
                   Prompt_registry.set_markdown_dir prompts_dir;
                   Prompt_defaults.init ();
                   Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_curator;
-                  Prompt_registry.clear_prompt_override Prompt_names.workspace_memory_briefing;
                   let config = Workspace.default_config base_path in
                   f ~sw ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ~base_path ~config))))))
 ;;
@@ -152,10 +136,6 @@ let user_content body =
   |> Option.value ~default:""
 ;;
 
-let is_briefing_request user_content =
-  String_util.contains_substring user_content "## Shared context input"
-;;
-
 (* The JSON input of a classification request. *)
 let classification_input user_content =
   let after_heading =
@@ -169,17 +149,11 @@ let classification_input user_content =
   Yojson.Safe.from_string (String.sub trimmed 0 line_end)
 ;;
 
-let classify_or_briefing_response ?(bad = false) ?(shared_claim = false) body =
-  let user_content = user_content body in
-  if is_briefing_request user_content then
-    `Assoc
-      [ ( "briefing"
-        , `String (if bad then "   " else "Workspace uses dune with canonical memory tracking.") )
-      ]
-  else if bad then
+let classification_response ?(bad = false) ?(shared_claim = false) body =
+  if bad then
     `Assoc [ "decisions", `List [] ]
   else
-    let json = classification_input user_content in
+    let json = classification_input (user_content body) in
     let facts_tbl = Hashtbl.create 16 in
     (match member "facts" json with
      | `List items ->
@@ -212,134 +186,36 @@ let classify_or_briefing_response ?(bad = false) ?(shared_claim = false) body =
     `Assoc [ "decisions", `List decisions ]
 ;;
 
-let test_in_process_pipeline_and_mcp_resources () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let received_uris = ref [] in
-    let token =
-      Mcp_subscriptions.register
-        ~subscription_id:(`Int 1)
-        ~filter:
-          { Mcp_transport_protocol.tools_list_changed = false
-          ; prompts_list_changed = false
-          ; resources_list_changed = false
-          ; resource_subscriptions =
-              [ Mcp_server_eio_resource.world_memory_claims_uri
-              ; Mcp_server_eio_resource.world_memory_log_uri
-              ]
-          }
-        ~send:(function
-          | Mcp_subscriptions.Notification msg ->
-            let uri = member "params" msg |> member "uri" |> Yojson.Safe.Util.to_string in
-            received_uris := uri :: !received_uris;
-            true
-          | Mcp_subscriptions.Closing _ -> true)
-    in
-    Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
-      let bad_server =
-        F.start_server ~sw ~net ~clock
-          (F.Reply_with (fun _ body -> `OK, F.openai_response (classify_or_briefing_response ~bad:true body)))
-      in
-      let good_server =
-        F.start_server ~sw ~net ~clock
-          (F.Reply_with (fun _ body -> `OK, F.openai_response (classify_or_briefing_response ~bad:false body)))
-      in
-      publish_lane base_path [ bad_server.base_url; good_server.base_url ];
-      commit_facts ~base_path ~keeper_id:"writer" [ "Dune compiles masc cleanly" ];
-      Curator.start ~sw ~config;
-      Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-        await_owner clock base_path (fun () ->
-          Curator.For_testing.is_idle ~base_path && ready_summary base_path);
-        check bool "invalid output failed over to good candidate" true (F.post_count good_server >= 2);
-        let ledger = get (Ledger.load ~base_path) in
-        check int "one classified claim in ledger" 1 (List.length (Ledger.claims ledger));
-        let log_report =
-          Log_store.recover_file ~path:(Log_store.log_path ~base_path)
-          |> Result.map_error Log_store.error_to_string
-          |> get
-        in
-        check int "no incomplete log batches" 0 (List.length log_report.incomplete_batches);
-        check bool "2-phase log committed entries" true (List.length log_report.committed_changes >= 2);
-        check bool "MCP notified world-memory/claims" true
-          (List.mem Mcp_server_eio_resource.world_memory_claims_uri !received_uris);
-        check bool "MCP notified world-memory/log" true
-          (List.mem Mcp_server_eio_resource.world_memory_log_uri !received_uris);
-        (* Verify MCP 2026-07-28 resource reads *)
-        let state = Mcp_server.For_testing.create_state ~base_path in
-        let read_resource uri =
-          let resp =
-            Mcp_server_eio_resource.handle_read_resource_eio
-              ~sender:Masc_test_deps.operator_principal
-              state
-              (`Int 1)
-              (Some (`Assoc [ "uri", `String uri ]))
-          in
-          let text =
-            member "result" resp |> member "contents" |> Yojson.Safe.Util.index 0 |> member "text"
-            |> Yojson.Safe.Util.to_string
-          in
-          Yojson.Safe.from_string text
-        in
-        let claims_json = read_resource Mcp_server_eio_resource.world_memory_claims_uri in
-        check string "claims resource status available" "available"
-          (member "status" claims_json |> Yojson.Safe.Util.to_string);
-        check int "claims resource shows 1 claim" 1
-          (member "claims" claims_json |> Yojson.Safe.Util.to_list |> List.length);
-        let log_json = read_resource Mcp_server_eio_resource.world_memory_log_uri in
-        check bool "log resource shows committed_changes" true
-          (member "committed_changes" log_json |> Yojson.Safe.Util.to_list <> []);
-        let page1 =
-          read_resource (Mcp_server_eio_resource.world_memory_log_uri ^ "?since_seq=0&limit=1")
-        in
-        let p1_changes = member "committed_changes" page1 |> Yojson.Safe.Util.to_list in
-        check int "world-memory/log limit=1 returns 1 change" 1 (List.length p1_changes);
-        check bool "world-memory/log page1 reports has_more" true
-          (member "has_more" page1 |> Yojson.Safe.Util.to_bool);
-        let cursor1 = member "next_since_seq" page1 |> Yojson.Safe.Util.to_int in
-        check bool "next_since_seq advances" true (cursor1 > 0);
-        let page2 =
-          read_resource
-            (Printf.sprintf "%s?since_seq=%d&limit=1"
-               Mcp_server_eio_resource.world_memory_log_uri cursor1)
-        in
-        let p2_changes = member "committed_changes" page2 |> Yojson.Safe.Util.to_list in
-        check int "world-memory/log page2 returns next change" 1 (List.length p2_changes);
-        let p2_seq = List.hd p2_changes |> member "seq" |> Yojson.Safe.Util.to_int in
-        check bool "page2 advances strictly past cursor1" true (p2_seq > cursor1))))
-;;
-
 (* --- Classification scenes (RFC curator-narrows-a-refused-batch-and-sets-a-
    refused-fact-aside §8.2). Each is judged by the ledger and the requests the
    fake provider received. --- *)
 
-(* The claims a classification request selected; [] for a briefing request. *)
+(* The claims a classification request selected. *)
 let selected_claims body =
-  let user_content = user_content body in
-  if is_briefing_request user_content then []
-  else (
-    let json = classification_input user_content in
-    let claims =
-      match member "facts" json with
-      | `List items ->
-        List.filter_map
-          (fun item ->
-             match member "id" item, member "claim" item with
-             | `String id, `String claim -> Some (id, claim)
-             | _ -> None)
-          items
-      | _ -> []
-    in
-    match member "new_facts" json with
+  let json = classification_input (user_content body) in
+  let claims =
+    match member "facts" json with
     | `List items ->
       List.filter_map
         (fun item ->
-           match member "id" item with
-           | `String id -> List.assoc_opt id claims
+           match member "id" item, member "claim" item with
+           | `String id, `String claim -> Some (id, claim)
            | _ -> None)
         items
-    | _ -> [])
+    | _ -> []
+  in
+  match member "new_facts" json with
+  | `List items ->
+    List.filter_map
+      (fun item ->
+         match member "id" item with
+         | `String id -> List.assoc_opt id claims
+         | _ -> None)
+      items
+  | _ -> []
 ;;
 
-let answered body = `OK, F.openai_response (classify_or_briefing_response body)
+let answered body = `OK, F.openai_response (classification_response body)
 let bad_request = `Bad_request, {|{"error":{"message":"bad request","type":"invalid_request_error"}}|}
 let overloaded = `Service_unavailable, {|{"error":{"message":"overloaded","type":"server_error"}}|}
 
@@ -354,10 +230,9 @@ let not_json =
   )
 ;;
 
-(* A provider for the scenes. [reply] answers a classification request from
-   the claims it selected, sorted; a briefing request is answered. The second
-   value lists the classification requests received, oldest first, each by its
-   sorted claims. *)
+(* A provider for the scenes. [reply] answers a request from the claims it
+   selected, sorted. The second value lists the requests received, oldest
+   first, each by its sorted claims. *)
 let scene_server ~sw ~net ~clock reply =
   let asked = Atomic.make [] in
   let rec record claims =
@@ -367,11 +242,9 @@ let scene_server ~sw ~net ~clock reply =
   let server =
     F.start_server ~sw ~net ~clock
       (F.Reply_with (fun _ body ->
-         match List.sort String.compare (selected_claims body) with
-         | [] -> answered body
-         | claims ->
-           record claims;
-           reply claims body))
+         let claims = List.sort String.compare (selected_claims body) in
+         record claims;
+         reply claims body))
   in
   server, fun () -> List.rev (Atomic.get asked)
 ;;
@@ -423,6 +296,100 @@ let tick ~clock base_path =
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
+
+let test_in_process_pipeline_and_mcp_resources () =
+  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let received_uris = ref [] in
+    let token =
+      Mcp_subscriptions.register
+        ~subscription_id:(`Int 1)
+        ~filter:
+          { Mcp_transport_protocol.tools_list_changed = false
+          ; prompts_list_changed = false
+          ; resources_list_changed = false
+          ; resource_subscriptions =
+              [ Mcp_server_eio_resource.world_memory_claims_uri
+              ; Mcp_server_eio_resource.world_memory_log_uri
+              ]
+          }
+        ~send:(function
+          | Mcp_subscriptions.Notification msg ->
+            let uri = member "params" msg |> member "uri" |> Yojson.Safe.Util.to_string in
+            received_uris := uri :: !received_uris;
+            true
+          | Mcp_subscriptions.Closing _ -> true)
+    in
+    Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
+      let bad_server =
+        F.start_server ~sw ~net ~clock
+          (F.Reply_with (fun _ body -> `OK, F.openai_response (classification_response ~bad:true body)))
+      in
+      let good_server =
+        F.start_server ~sw ~net ~clock
+          (F.Reply_with (fun _ body -> `OK, F.openai_response (classification_response ~bad:false body)))
+      in
+      publish_lane base_path [ bad_server.base_url; good_server.base_url ];
+      commit_facts ~base_path ~keeper_id:"writer"
+        [ "Dune compiles masc cleanly"; "Rocq proofs run in CI" ];
+      run_scene ~sw ~clock ~base_path ~config (fun () ->
+        check int "the good candidate classified both facts, and nothing more was asked" 1
+          (F.post_count good_server);
+        check int "both facts are claims of the ledger" 2 (claim_count base_path);
+        let log_report =
+          Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+          |> Result.map_error Log_store.error_to_string
+          |> get
+        in
+        check int "no incomplete log batches" 0 (List.length log_report.incomplete_batches);
+        check int "the two-phase log committed one change a fact" 2
+          (List.length log_report.committed_changes);
+        check bool "MCP notified world-memory/claims" true
+          (List.mem Mcp_server_eio_resource.world_memory_claims_uri !received_uris);
+        check bool "MCP notified world-memory/log" true
+          (List.mem Mcp_server_eio_resource.world_memory_log_uri !received_uris);
+        (* Verify MCP 2026-07-28 resource reads *)
+        let state = Mcp_server.For_testing.create_state ~base_path in
+        let read_resource uri =
+          let resp =
+            Mcp_server_eio_resource.handle_read_resource_eio
+              ~sender:Masc_test_deps.operator_principal
+              state
+              (`Int 1)
+              (Some (`Assoc [ "uri", `String uri ]))
+          in
+          let text =
+            member "result" resp |> member "contents" |> Yojson.Safe.Util.index 0 |> member "text"
+            |> Yojson.Safe.Util.to_string
+          in
+          Yojson.Safe.from_string text
+        in
+        let claims_json = read_resource Mcp_server_eio_resource.world_memory_claims_uri in
+        check string "claims resource status available" "available"
+          (member "status" claims_json |> Yojson.Safe.Util.to_string);
+        check int "claims resource shows both claims" 2
+          (member "claims" claims_json |> Yojson.Safe.Util.to_list |> List.length);
+        let log_json = read_resource Mcp_server_eio_resource.world_memory_log_uri in
+        check bool "log resource shows committed_changes" true
+          (member "committed_changes" log_json |> Yojson.Safe.Util.to_list <> []);
+        let page1 =
+          read_resource (Mcp_server_eio_resource.world_memory_log_uri ^ "?since_seq=0&limit=1")
+        in
+        let p1_changes = member "committed_changes" page1 |> Yojson.Safe.Util.to_list in
+        check int "world-memory/log limit=1 returns 1 change" 1 (List.length p1_changes);
+        check bool "world-memory/log page1 reports has_more" true
+          (member "has_more" page1 |> Yojson.Safe.Util.to_bool);
+        let cursor1 = member "next_since_seq" page1 |> Yojson.Safe.Util.to_int in
+        check bool "next_since_seq advances" true (cursor1 > 0);
+        let page2 =
+          read_resource
+            (Printf.sprintf "%s?since_seq=%d&limit=1"
+               Mcp_server_eio_resource.world_memory_log_uri cursor1)
+        in
+        let p2_changes = member "committed_changes" page2 |> Yojson.Safe.Util.to_list in
+        check int "world-memory/log page2 returns next change" 1 (List.length p2_changes);
+        let p2_seq = List.hd p2_changes |> member "seq" |> Yojson.Safe.Util.to_int in
+        check bool "page2 advances strictly past cursor1" true (p2_seq > cursor1))))
+;;
 
 (* A size refusal narrows the batch, and the size it came down to is kept:
    the next commit's facts go one at a time. *)
@@ -516,14 +483,14 @@ let test_refused_fact_is_set_aside () =
                | Some (Curator.Walking_lane { facts; since = _ }) -> facts >= 1
                | Some
                    ( Curator.Waiting | Curator.Reading_stores _ | Curator.Preparing_request _
-                   | Curator.Recording_answer _ | Curator.Writing_briefing _ )
+                   | Curator.Recording_answer _ )
                | None -> false)
              seen)))
 ;;
 
 (* A 400 on every request. With one slot, N facts take 2N - 1 requests and
-   are all set aside. Another Keeper's commit asks only its own fact, and an
-   ask to start over asks every fact again. *)
+   are all set aside. Another Keeper's commit asks only its own fact, and a
+   newly saved prompt is asked about every fact again. *)
 let test_every_request_refused () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let server, asked = scene_server ~sw ~net ~clock (fun _ _ -> bad_request) in
@@ -539,8 +506,20 @@ let test_every_request_refused () =
       check (list (list string)) "a commit asks only the new fact" [ [ "Fact four" ] ]
         (List.filteri (fun index _ -> index >= 5) (asked ()));
       check int "the new fact is set aside too" 4 (set_aside base_path);
-      after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
-      check int "starting over asks the four facts again in 2N - 1" 13 (List.length (asked ()));
+      after_pass ~clock base_path (fun () ->
+        match
+          Server_prompt_override_mutation.apply ~base_path
+            (Server_prompt_override_request.Set
+               { key = Prompt_names.workspace_memory_curator
+               ; value = "Classify each new fact.\n\n{{workspace_memory_changes}}"
+               })
+        with
+        | Ok applied ->
+          check bool "the saved prompt reaches the curator" true
+            (applied.curator_refresh = Some Curator.Queued)
+        | Error (Validation detail | Persistence detail) -> fail detail);
+      check int "the new prompt is asked about the four facts in 2N - 1" 13
+        (List.length (asked ()));
       check int "they are set aside again" 4 (set_aside base_path)))
 ;;
 
@@ -638,7 +617,7 @@ let test_output_limit_narrows_classification_batch () =
     let server =
       F.start_server ~sw ~net ~clock
         (F.Reply_with (fun _ body ->
-           let payload = classify_or_briefing_response body in
+           let payload = classification_response body in
            let decision_count =
              match member "decisions" payload with `List xs -> List.length xs | _ -> 0
            in
@@ -647,108 +626,8 @@ let test_output_limit_narrows_classification_batch () =
     in
     publish_lane base_path [ server.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
-    Curator.start ~sw ~config;
-    Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-      await_owner clock base_path (fun () ->
-        Curator.For_testing.is_idle ~base_path
-        && List.length (Ledger.claims (get (Ledger.load ~base_path))) = 3
-        && ready_summary base_path);
-      check int "all 3 facts survived output-limit narrowing" 3
-        (List.length (Ledger.claims (get (Ledger.load ~base_path))))))
-;;
-
-(* --- Briefing scenes (RFC curator §4.5, §8.2). --- *)
-
-(* How many entries the briefing Keepers read covers. *)
-let published_entries base_path =
-  match briefing_observation base_path with
-  | Briefing.Missing -> 0
-  | Briefing.Current summary | Briefing.Stale summary -> List.length summary.source_ids
-;;
-
-(* A provider that answers every classification request. [briefing] answers
-   each briefing request by its prompt; the second value counts them. *)
-let briefing_server ~sw ~net ~clock briefing =
-  let asked = Atomic.make 0 in
-  let server =
-    F.start_server ~sw ~net ~clock
-      (F.Reply_with (fun _ body ->
-         let content = user_content body in
-         if is_briefing_request content then (
-           Atomic.incr asked;
-           briefing content body)
-         else answered body))
-  in
-  server, fun () -> Atomic.get asked
-;;
-
-(* A 400 on every briefing request that holds one Keeper's claim. The
-   briefing stands at that claim: the briefing Keepers read stays the last
-   complete one, the classification goes on, and a commit asks the briefing
-   nothing. An ask to start over asks it once more. *)
-let test_refused_briefing_entry_stands () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let server, briefings =
-      briefing_server ~sw ~net ~clock (fun content body ->
-        if String_util.contains_substring content "Poison fact" then bad_request
-        else answered body)
-    in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"first" [ "Fact one" ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check int "the first briefing covers the first claim" 1 (published_entries base_path);
-      after_pass ~clock base_path (fun () ->
-        commit_facts ~base_path ~keeper_id:"second" [ "Poison fact" ]);
-      check int "the refused claim is asked alone once" 2 (briefings ());
-      after_pass ~clock base_path (fun () ->
-        commit_facts ~base_path ~keeper_id:"third" [ "Fact three" ]);
-      check int "the classification goes on" 3 (claim_count base_path);
-      check int "a commit asks the briefing nothing" 2 (briefings ());
-      check int "the briefing read is the last complete one" 1 (published_entries base_path);
-      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry;
-      after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
-      check int "starting over asks the refused claim once more" 3 (briefings ());
-      check int "the briefing read stays" 1 (published_entries base_path)))
-;;
-
-(* Every briefing request is cut at the output budget. The briefing does not
-   narrow, the pass stands, and nothing waits for the tick. *)
-let test_output_limit_briefing_stands_without_narrowing () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let server, briefings =
-      briefing_server ~sw ~net ~clock (fun _ _ -> `OK, length_cut_response)
-    in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check int "every fact is classified" 3 (claim_count base_path);
-      check int "the briefing is asked once, not narrowed" 1 (briefings ());
-      check int "no briefing is published" 0 (published_entries base_path);
-      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry))
-;;
-
-(* Two slots: the first refuses the briefing of one claim with a 400, the
-   second meets a 503 and later answers. The briefing does not stand; the
-   tick asks only the second slot, and its answer publishes the briefing. *)
-let test_briefing_waits_for_the_slot_that_did_not_refuse () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let busy = Atomic.make true in
-    let refusing, refused = briefing_server ~sw ~net ~clock (fun _ _ -> bad_request) in
-    let waiting, waited =
-      briefing_server ~sw ~net ~clock (fun _ body ->
-        if Atomic.get busy then overloaded else answered body)
-    in
-    publish_lane base_path [ refusing.base_url; waiting.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check bool "the tick wakes the owner" true (snapshot base_path).observation_retry;
-      tick ~clock base_path;
-      check int "the refusing slot is asked once" 1 (refused ());
-      check int "the other slot is asked again" 2 (waited ());
-      Atomic.set busy false;
-      tick ~clock base_path;
-      check int "the refusing slot is still asked once" 1 (refused ());
-      check int "the answer publishes the briefing" 1 (published_entries base_path)))
+      check int "all 3 facts survived output-limit narrowing" 3 (claim_count base_path)))
 ;;
 
 (* A changed snapshot alone cannot tell the ledger whether a fact
@@ -769,124 +648,6 @@ let retract_fixture ~base_path ~config ~keeper_id claim =
   | _ -> fail "the fixture retraction did not commit"
 ;;
 
-(* The input of a briefing request: the summary it goes on from, and the texts
-   of its entries. *)
-let briefing_input content =
-  let input =
-    String.split_on_char '\n' content
-    |> List.find (String.starts_with ~prefix:{|{"previous_summary"|})
-    |> Yojson.Safe.from_string
-  in
-  ( member "previous_summary" input
-  , member "entries" input
-    |> Yojson.Safe.Util.to_list
-    |> List.map (fun entry -> member "text" entry |> Yojson.Safe.Util.to_string) )
-;;
-
-(* The briefing takes one claim a request, and the first claim leaves the
-   Keeper's Memory while the second is asked. The briefing is read to its end
-   first; the next one starts without that claim. *)
-let test_briefing_is_read_to_its_end () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let read = Atomic.make [] in
-    let server, _ =
-      briefing_server ~sw ~net ~clock (fun content body ->
-        match briefing_input content with
-        | previous, [ claim ] ->
-          let earlier = Atomic.get read in
-          Atomic.set read ((previous <> `Null, claim) :: earlier);
-          (match earlier with
-           | [ (_, first) ] -> retract_fixture ~base_path ~config ~keeper_id:"writer" first
-           | _ -> ());
-          answered body
-        | _ -> too_large)
-    in
-    let goes_on () = List.rev_map fst (Atomic.get read) in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check (list bool) "a claim that left does not start the briefing over"
-        [ false; true; true ] (goes_on ());
-      check int "the briefing covers every claim it started with" 3 (published_entries base_path);
-      after_pass ~clock base_path (fun () -> ignore (Curator.request ~base_path));
-      check (list bool) "the next briefing starts without it"
-        [ false; true; true; false; true ] (goes_on ());
-      check int "the next briefing covers the claims left" 2 (published_entries base_path)))
-;;
-
-(* A server starts with four claims no briefing covers and three facts to
-   classify, and a request holds one of either. The request for all three facts
-   is refused first. From then on the two take turns, so neither waits for all
-   of the other. *)
-let test_briefing_takes_turns_with_classification () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let restarted = Atomic.make false in
-    let asked = Atomic.make [] in
-    let one_a_request kind entries body =
-      match entries with
-      | [ _ ] ->
-        Atomic.set asked (kind :: Atomic.get asked);
-        answered body
-      | _ -> too_large
-    in
-    let server =
-      F.start_server ~sw ~net ~clock
-        (F.Reply_with (fun _ body ->
-           let content = user_content body in
-           match is_briefing_request content, Atomic.get restarted with
-           | true, true -> one_a_request "briefing" (snd (briefing_input content)) body
-           | false, true -> one_a_request "facts" (selected_claims body) body
-           | true, false -> bad_request
-           | false, false -> answered body))
-    in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer"
-      [ "Fact one"; "Fact two"; "Fact three"; "Fact four" ];
-    Eio.Switch.run (fun sw -> run_scene ~sw ~clock ~base_path ~config ignore);
-    check int "four claims and no briefing" 4 (claim_count base_path);
-    check int "no briefing covers them" 0 (published_entries base_path);
-    Atomic.set restarted true;
-    commit_facts ~base_path ~keeper_id:"reviewer" [ "Fact five"; "Fact six"; "Fact seven" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check (list string) "the briefing and the facts take turns, then the new claims are read"
-        [ "briefing"; "facts"; "briefing"; "facts"; "briefing"; "facts"; "briefing"
-        ; "briefing"; "briefing"; "briefing"
-        ]
-        (List.rev (Atomic.get asked));
-      check int "the briefing covers every claim" 7 (published_entries base_path)))
-;;
-
-(* A classification request holds one fact, and the answer to the first
-   briefing request is not JSON. The briefing is asked again after the next
-   fact, not after the last one, and nothing is left for the tick. *)
-let test_unanswered_briefing_is_asked_at_its_next_turn () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let garbled = Atomic.make true in
-    let asked = Atomic.make [] in
-    let record kind = Atomic.set asked (kind :: Atomic.get asked) in
-    let server =
-      F.start_server ~sw ~net ~clock
-        (F.Reply_with (fun _ body ->
-           if is_briefing_request (user_content body) then (
-             record "briefing";
-             if Atomic.exchange garbled false then not_json else answered body)
-           else
-             match selected_claims body with
-             | [ _ ] ->
-               record "fact";
-               answered body
-             | _ -> too_large))
-    in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one"; "Fact two"; "Fact three" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check (list string) "the briefing does not wait for the last fact"
-        [ "fact"; "briefing"; "fact"; "briefing"; "fact"; "briefing" ]
-        (List.rev (Atomic.get asked));
-      check int "the briefing covers every claim" 3 (published_entries base_path);
-      check bool "the tick has nothing to wake for" false (snapshot base_path).observation_retry))
-;;
-
 let test_startup_recovery_and_partial_member_survival () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let log_path = Log_store.log_path ~base_path in
@@ -903,15 +664,12 @@ let test_startup_recovery_and_partial_member_survival () =
     let server =
       F.start_server ~sw ~net ~clock
         (F.Reply_with (fun _ body ->
-           `OK, F.openai_response (classify_or_briefing_response ~shared_claim:true body)))
+           `OK, F.openai_response (classification_response ~shared_claim:true body)))
     in
     publish_lane base_path [ server.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "Build uses dune" ];
     commit_facts ~base_path ~keeper_id:"reviewer" [ "Build uses dune" ];
-    Curator.start ~sw ~config;
-    Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-      await_owner clock base_path (fun () ->
-        Curator.For_testing.is_idle ~base_path && ready_summary base_path);
+    run_scene ~sw ~clock ~base_path ~config (fun () ->
       let log_report =
         Log_store.recover_file ~path:log_path
         |> Result.map_error Log_store.error_to_string
@@ -954,7 +712,7 @@ let test_transient_retry_and_idle_barrier () =
         (F.Reply_with (fun _ body ->
            if !fail_temporarily then
              `Service_unavailable, "{\"error\":{\"message\":\"overloaded\",\"type\":\"server_error\"}}"
-           else `OK, F.openai_response (classify_or_briefing_response body)))
+           else `OK, F.openai_response (classification_response body)))
     in
     publish_lane base_path [ server.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "Retry recovers after 503" ];
@@ -968,9 +726,8 @@ let test_transient_retry_and_idle_barrier () =
       in
       check bool "transient outage queued observation_retry" true snap.observation_retry;
       fail_temporarily := false;
-      Curator.retry_pending_observations ~base_path;
-      await_owner clock base_path (fun () ->
-        Curator.For_testing.is_idle ~base_path && ready_summary base_path);
+      tick ~clock base_path;
+      check int "the retry classified the fact" 1 (claim_count base_path);
       let snap2 =
         match Curator.For_testing.snapshot ~base_path with
         | Some s -> s
@@ -1073,14 +830,14 @@ let test_notification_can_request_reset () =
         ~send:(function
           | Mcp_subscriptions.Closing _ -> true
           | Mcp_subscriptions.Notification _ ->
-            if published_entries base_path > 0 && not (Atomic.exchange attempted true)
+            if claim_count base_path > 0 && not (Atomic.exchange attempted true)
                && Curator.For_testing.publication_available ~base_path
             then Atomic.set queued (Curator.request ~base_path = Curator.Queued);
             true)
     in
     Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
       run_scene ~sw ~clock ~base_path ~config (fun () ->
-        check bool "published briefing notified" true (Atomic.get attempted);
+        check bool "the recorded answer is announced" true (Atomic.get attempted);
         check bool "subscriber can reenter without the publication lock" true (Atomic.get queued))))
 ;;
 
@@ -1204,7 +961,7 @@ let test_reconcile_without_lane () =
 
 (* Reset after the provider received a request but before it can return a
    valid response. The new generation refuses. An old answer must never
-   appear in the ledger or become a published briefing. *)
+   appear in the ledger. *)
 let test_late_classification () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let first = Atomic.make true in
@@ -1247,22 +1004,6 @@ let test_reset_mid_split () =
       | _ -> fail "expected one split and one retry after reset"))
 ;;
 
-let test_late_briefing () =
-  with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
-    let first = Atomic.make true in
-    let server, asked = briefing_server ~sw ~net ~clock (fun _ body ->
-      if Atomic.exchange first false then (
-        check bool "queued" true (Curator.request ~base_path = Curator.Queued);
-        answered body)
-      else bad_request) in
-    publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Fact one" ];
-    run_scene ~sw ~clock ~base_path ~config (fun () ->
-      check int "the earlier classification did commit" 1 (claim_count base_path);
-      check int "no old briefing" 0 (published_entries base_path);
-      check int "the new generation asks again" 2 (asked ())))
-;;
-
 (* The Librarian's Memory lane is another reader's table (#53982). With only
    that lane declared, the first pass finds no curator lane and ends without a
    request. *)
@@ -1273,7 +1014,7 @@ let test_librarian_memory_lane_starts_no_curator_call () =
       F.start_server ~sw ~net ~clock
         (F.Reply_with (fun _ body ->
            incr requests;
-           `OK, F.openai_response (classify_or_briefing_response body)))
+           `OK, F.openai_response (classification_response body)))
     in
     publish_lane ~lane_id:Librarian_memory_lane.lane_id base_path [ server.base_url ];
     commit_facts ~base_path ~keeper_id:"writer" [ "Only the Librarian's Memory lane is declared" ];
@@ -1294,7 +1035,7 @@ let () =
     "workspace_memory_curator_lane"
     [ ( "standalone"
       , [ test_case
-            "in-process curation updates ledger, 2-phase log, briefing, and MCP resources"
+            "in-process curation updates the ledger, the two-phase log and the MCP resources"
             `Quick
             test_in_process_pipeline_and_mcp_resources
         ; test_case
@@ -1334,30 +1075,6 @@ let () =
             `Quick
             test_output_limit_narrows_classification_batch
         ; test_case
-            "a briefing entry every slot refused stands and the last briefing stays"
-            `Quick
-            test_refused_briefing_entry_stands
-        ; test_case
-            "a briefing cut at the output budget stands without narrowing"
-            `Quick
-            test_output_limit_briefing_stands_without_narrowing
-        ; test_case
-            "a briefing waits for the slot that did not refuse it"
-            `Quick
-            test_briefing_waits_for_the_slot_that_did_not_refuse
-        ; test_case
-            "a briefing is read to its end though a claim it read leaves"
-            `Quick
-            test_briefing_is_read_to_its_end
-        ; test_case
-            "a briefing that is behind takes turns with the classification"
-            `Quick
-            test_briefing_takes_turns_with_classification
-        ; test_case
-            "a briefing request without a usable answer is asked again at the next turn"
-            `Quick
-            test_unanswered_briefing_is_asked_at_its_next_turn
-        ; test_case
             "startup log recovery aborts incomplete batches and preserves partial-member survival"
             `Quick
             test_startup_recovery_and_partial_member_survival
@@ -1375,10 +1092,10 @@ let () =
         ; test_case "one slot's Retry-After preserves siblings" `Quick (test_rest_is_local ~stated:true)
         ; test_case "an undated rest leaves a vetoed slot callable for its sibling" `Quick
             (test_rest_is_local ~soft:true ~stated:true)
-        ; test_case "briefing sends outside publication" `Quick test_notification_can_request_reset
+        ; test_case "an answer is announced outside the publication lock" `Quick
+            test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "reset during the second half" `Quick test_reset_mid_split
-        ; test_case "late briefing" `Quick test_late_briefing
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

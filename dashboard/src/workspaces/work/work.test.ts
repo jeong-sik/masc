@@ -2482,6 +2482,7 @@ describe('workspaces/work', () => {
         return jsonResponse(approvalBody)
       }
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
       if (isDashboardGateRead(url)) return (await gateRead).clone()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
@@ -3683,6 +3684,7 @@ describe('workspaces/work', () => {
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       }
@@ -3735,6 +3737,7 @@ describe('workspaces/work', () => {
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       if (url.includes('/scheduled-automation/failures')) {
         return Promise.resolve(jsonResponse({
@@ -3788,6 +3791,7 @@ describe('workspaces/work', () => {
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       if (url.includes('/scheduled-automation/failures')) {
         return Promise.resolve(jsonResponse({

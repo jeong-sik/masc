@@ -48,7 +48,6 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['keeper.memory.selection', '지금 일에 맞는 기억 고르기', 'Keeper의 기억과 공유 기억에서 지금 일에 쓸 것을 고르는 기준입니다.'],
       ['keeper.memory.selection.candidate', '기억 하나씩 묻기', '고를 기억을 하나씩 물을 때 붙는 줄입니다.'],
       ['workspace_memory_curator', '공유 기억 정리', '여러 Keeper의 기억에서 같은 것과 어긋나는 것을 가려냅니다.'],
-      ['workspace_memory_briefing', '공유 기억 요약', '여러 Keeper가 함께 읽을 요약을 씁니다.'],
     ],
   },
   {

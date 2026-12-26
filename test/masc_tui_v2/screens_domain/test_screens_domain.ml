@@ -3043,6 +3043,89 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
   check_max_scroll "summary only, split 220x50"
     (model ~cols:220 ~rows:50 ~zoomed:false ~pane_index:1 ~loaded:false)
 
+(* The reader's place can lie past the end of this pane: a zoomed pane has fewer
+   rows, the media view reads further down, and a revision can be shorter. *)
+let test_artifact_pane_past_its_end_shows_its_last_row () =
+  let artifact revision : Wire_artifacts.artifact_entry =
+    {
+      id = "art-report";
+      revision;
+      title = "Report";
+      summary = "";
+      author = "alpha";
+      created_at_unix = now_unix;
+      body = { sha256 = "sha"; bytes = 0; mime = "text/html" };
+    }
+  in
+  let row revision : Wire_artifacts.artifact_revision_summary =
+    { revision; title = "Report"; summary = ""; format = `Html; author = "alpha";
+      created_at_unix = None; sha256 = "sha"; bytes = 0; mime_type = "text/html";
+      preview = None; task_id = None; goal_id = None }
+  in
+  let read revision ~paragraphs (m : Model.t) =
+    let words = String.concat " " (List.init 60 (Fun.const "word")) in
+    let detail : Wire_artifacts.published_artifact_detail =
+      {
+        artifact = artifact revision;
+        content =
+          String.concat ""
+            (List.init paragraphs (fun i -> Printf.sprintf "<p>%d %s</p>" i words));
+        revisions = List.init revision (fun i -> row (revision - i));
+        sharing = None;
+      }
+    in
+    { m with
+      knowledge =
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:now_mono detail
+          m.knowledge }
+  in
+  let press ?(mods = Input_decoder.no_mods) key (m : Model.t) =
+    fst (Update.step ~now:now_mono m (Msg.Key_event { key; mods }))
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let at_the_end : Model.t =
+    { m0 with
+      nav = { m0.nav with workspace = Nav.Knowledge; pane_index = 1 };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_store.set_tab Nav.Knowledge_artifacts
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:now_mono [ artifact 1 ] }
+    |> read 1 ~paragraphs:200
+    |> press Input_decoder.End
+  in
+  (* The list of revisions follows the text, the oldest one last. *)
+  let shows_its_last_row label (m : Model.t) =
+    let w = Pane_layout.inner_body_width m and h = Pane_layout.inner_body_height m in
+    let grid = Cell_grid.create ~cols:(w + 1) ~rows:(h + 1) in
+    Screen_knowledge.render ~model:m ~cache:(Card.Cache.create ())
+      ~rect:(Rect.make ~x:1 ~y:1 ~w ~h) grid;
+    Alcotest.(check bool) label true
+      (contains_sub ~needle:"r1 · Report" ~haystack:(grid_all_text grid))
+  in
+  shows_its_last_row "at the end" at_the_end;
+  shows_its_last_row "a shorter revision" (read 2 ~paragraphs:20 at_the_end);
+  let zoomed =
+    { at_the_end with nav = { at_the_end.nav with zoomed = true; pane_index = 0 } }
+  in
+  shows_its_last_row "zoomed" zoomed;
+  let last_place = Knowledge_scroll_limits.knowledge_detail_max_scroll zoomed in
+  Alcotest.(check int) "the first step up leaves the last row" (last_place - 1)
+    (press Input_decoder.Up zoomed).knowledge.detail_scroll_offset;
+  let in_media_view =
+    zoomed |> press (Input_decoder.Char "M") |> press Input_decoder.End
+  in
+  Alcotest.(check bool) "the media view reads further down" true
+    (in_media_view.knowledge.detail_scroll_offset > last_place);
+  shows_its_last_row "back from the media view"
+    (press Input_decoder.Escape in_media_view);
+  shows_its_last_row "from the media view to the menu"
+    (press
+       ~mods:{ Input_decoder.ctrl = true; alt = false; shift = false }
+       (Input_decoder.Char "b") in_media_view)
+
 let test_screen_file_peek_classify_modes () =
   let describe_mode = function
     | Screen_file_peek.Peek_code (Some Code_lexer.Ocaml) -> "code:ocaml"
@@ -3561,6 +3644,8 @@ let () =
           Alcotest.test_case
             "Wiki card scroll and > match the drawn card (zoomed, rail, summary)"
             `Quick test_wiki_card_scroll_matches_the_drawn_card;
+          Alcotest.test_case "a place past the end of an artifact shows its last row"
+            `Quick test_artifact_pane_past_its_end_shows_its_last_row;
         ] );
       ( "runtime"
       , [

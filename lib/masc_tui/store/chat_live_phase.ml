@@ -635,13 +635,13 @@ let live_chat_phase ~(model : Model.t) ~keeper =
   else
     match buf_opt with
     | Some b when b.active -> (
-        match Fleet_chat_stream.current_tool b with
+        match Chat_stream_buffer.current_tool b with
         | Some { tool_state = Tool_pending; tool_name; _ } ->
             Phase_tool_running tool_name
         | Some { tool_state = Tool_result_pending _; tool_name; _ } ->
             Phase_tool_waiting tool_name
         | Some { tool_state = (Tool_settled | Tool_unfinished); _ } | None -> (
-            match Fleet_chat_stream.current_model_content b with
+            match Chat_stream_buffer.current_model_content b with
             | Some Wire_chat_stream.Content_text -> Phase_streaming
             | Some Wire_chat_stream.Content_thinking -> Phase_thinking
             | None when b.run_started -> Phase_awaiting_turn

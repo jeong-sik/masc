@@ -101,12 +101,6 @@ val update : base_path:string -> (t -> (t, string) result) -> (t, string) result
     already exists and the returned ledger has the identical {!sha256}, the
     write and change notification are skipped. *)
 
-val briefing_sources : t -> Workspace_memory_briefing.source list
-(** Complete claim and conflict texts for shared semantic synthesis. Members
-    remain in the ledger; adding a member alone does not change these inputs.
-    Briefing source IDs include their claim/conflict namespace; they are not
-    unqualified ledger IDs for the read tool. *)
-
 type observation =
   | Missing
   | Unavailable of string
@@ -116,11 +110,10 @@ type observation =
       ; conflict_count : int
       ; classified_count : int
       ; excluded_count : int
-      ; briefing : (Workspace_memory_briefing.observation, string) result
-            (** Last complete Curator synthesis, with source and current
-                prompt/schema-contract freshness.
-                An unreadable briefing does not hide readable ledger metadata. *)
-      ; building : (Workspace_memory_briefing.pass option, string) result
+      ; briefing : string option
+            (** The text of the World Memory digest. [None] before the World
+                store has rendered one, and from the Curator ledger, which
+                holds none. *)
       }
 
 type read_source = World_database | Curator_ledger
@@ -136,10 +129,6 @@ val observe_curator : base_path:string -> observation
 (** Observe only the file-backed Curator ledger. Its generation can be
     compared with {!sha256} of a value returned by {!load}. Old proposal
     files and publication descriptors never count as an available ledger. *)
-
-val observe_with_briefing_template : briefing_template:string -> base_path:string -> observation
-(** As {!observe}, using a caller-supplied resolved briefing template so
-    blocking systhread callers do not acquire the prompt registry Eio mutex. *)
 
 (** A fact the stores hold that the ledger has no disposition for. *)
 type pending_fact =

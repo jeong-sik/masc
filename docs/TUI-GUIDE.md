@@ -737,7 +737,8 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    toggle the **Acting Keepers** side-rail (`Enter` dives into
    **Runtime Trace Dive** via `/api/v1/keepers/:name/runtime-trace` or
    **Log Detail Dive**), `Space` to cycle log level filter (`All` / `ERR` /
-   `WRN` / `INF`), `/` to filter text across both logs and events, and `y` to
+   `WRN` / `INF`; a level reads its own newest lines), `/` to filter text
+   across both logs and events, and `y` to
    copy the selected log message or event detail (`Stream_gap` pill surfaces any
    dropped events honestly).
 

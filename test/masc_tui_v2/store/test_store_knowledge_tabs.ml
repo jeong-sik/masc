@@ -335,7 +335,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let inf_dbg = Infra_store.cycle_log_level_filter inf_logs in
   Alcotest.(check bool) "UX-32 cycle_log_level_filter includes Log_debug first"
     true
-    (match inf_dbg.log_level_filter with
+    (match Infra_store.log_level inf_dbg with
      | Some Wire_infra.Log_debug -> true
      | Some (Wire_infra.Log_info | Wire_infra.Log_warn | Wire_infra.Log_error)
      | None -> false);

@@ -82,16 +82,32 @@ sys.stderr.write("\\x1e" + json.dumps(dict(masc_exec_result=trailer)) + "\\x1e")
         self.make_command("ssh-keyscan", "printf '%s\\n' 'fixture ssh-ed25519 test'\n")
         self.make_command("ssh-keygen", "printf '%s\\n' '256 SHA256:fixture fixture'\n")
         self.make_command("ssh-copy-id", "exit 0\n")
+        # sshd's MaxSessions, 10 unless the machine sets another one.
+        self.max_sessions = self.root / "max-sessions"
+        self.max_sessions.write_text("10")
         transport = self.root / "transport.py"
         # Process_eio scrubs arbitrary host environment keys. The fixture owns
         # these paths directly instead of weakening the product allowlist.
         transport.write_text("root_path = " + repr(str(self.remote)) + "\n" +
+                             "max_sessions_path = " + repr(str(self.max_sessions)) + "\n" +
                              "events_path = " + repr(str(self.events)) + "\n" + '''
-import json, os, pathlib, subprocess, sys
+import fcntl, json, os, pathlib, subprocess, sys
 root = pathlib.Path(root_path)
 with open(events_path, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 command = sys.argv[-1]
+# What shares a connection holds one of its sessions until this process ends.
+if any(word.startswith("ControlPath=/") for word in sys.argv):
+    places = pathlib.Path(max_sessions_path)
+    for place in range(int(places.read_text())):
+        session = open(f"{places}-{place}", "w")
+        try:
+            fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            session.close()
+    else:
+        sys.exit(255)
 for old, new in [
     ("/etc/masc-exec-shim.conf", str(root / "shim.conf")),
     ("/usr/local/bin/masc-exec-shim", str(root / "masc-exec-shim")),
@@ -409,6 +425,15 @@ exit 1
         self.assertIn("remote_ssh_preflight_unavailable:", result.stderr)
         self.assertNotIn("provisioned.", result.stdout)
         self.assertFalse((self.workspace / "keeper-a").exists())
+
+    def test_low_shared_session_capacity_warns_without_blocking_bootstrap(self):
+        # Shared connections would need 8 requests plus 2 reserved sessions.
+        self.max_sessions.write_text("9")
+        result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("takes 9 SSH sessions", result.stderr)
+        self.assertIn("provisioned.", result.stdout)
+        self.assertTrue((self.workspace / "keeper-a").is_dir())
 
     def assert_directory_alias_refused(self, link):
         outside = self.root / "outside"

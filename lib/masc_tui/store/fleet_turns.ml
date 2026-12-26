@@ -251,6 +251,9 @@ let apply_fleet_stream_event ~observed_at ev t =
   | Wire_fleet_stream.Fleet_degraded { degradation; _ } ->
       { t with Fleet_state.fleet_degradation = Some degradation }
 
+let mark_fleet_reading_stale t =
+  { t with Fleet_state.fleet_reading = Observed.invalidate t.Fleet_state.fleet_reading }
+
 let apply_heartbeat ~keeper ~in_turn ~at_unix t =
   let keepers =
     Observed.map

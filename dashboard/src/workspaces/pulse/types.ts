@@ -201,9 +201,10 @@ export interface AttentionCause {
 interface PulseAttentionRow {
   readonly id: string
   readonly severity: AttentionSeverity
-  /** The Keeper the row is about; `null` for a row that names none: a Goal
-   *  waiting for its completion to be confirmed, or a verification request,
-   *  whose submitter can be a session that is not a Keeper. */
+  /** The Keeper the row is about; `null` for a row that names none: an
+   *  installed Add-on's question, a Goal waiting for its completion to be
+   *  confirmed, or a verification request, whose submitter can be a session
+   *  that is not a Keeper. */
   readonly keeper: string | null
   readonly title: string
   readonly detail: string
@@ -221,7 +222,7 @@ interface PulseAttentionRow {
 export type PulseAttentionItem = PulseAttentionRow & (
   | { readonly kind: 'keeper_failure'; readonly raw: PulseKeeperRow }
   | {
-      readonly kind: 'approval' | 'ask' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection' | 'model_settings'
+      readonly kind: 'approval' | 'ask' | 'addon_ask' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection' | 'model_settings'
       readonly raw: unknown
     }
 )

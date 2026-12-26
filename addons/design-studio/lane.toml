@@ -1,6 +1,7 @@
 id = "design-studio"
 revision = "0.1.0"
 title = "Design Studio"
+ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe"]
 # A declaration can add `arguments = ["--folder", "<the folder that Keepers share>"]` for the pictures of a page,
@@ -18,6 +19,9 @@ hooks = ["validate_input"]
 
 [world.outputs.drafts]
 lanes = ["design/drafts"]
+
+[world.skills]
+directory = "skills"
 
 [resources]
 max_reply_bytes = 4194304

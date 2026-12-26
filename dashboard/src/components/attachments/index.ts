@@ -1,5 +1,6 @@
 export {
   AttachmentComposer,
+  attachmentsBlockSend,
   hasFailedAttachments,
   hasUploadingAttachments,
   readyAttachmentsOf,

@@ -52,6 +52,13 @@ def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int)
     return Occurrence(ch.id, start, end, show.title, host, show.panelists, key, show.music_editor)
 
 
+def named_slot(args) -> tuple[str, int]:
+    """The channel and the start of the show that a call names."""
+    # Leave room for the following local midnight in datetime's last year.
+    return (slug(require_str(args["channel"], "channel", max_len=64), "channel"),
+            require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000))
+
+
 def brief_key(channel, programme, language, host, booking):
     # A stricter review can retire a pending question. It must not erase
     # the team's working copy or repeat a completed or declined commission.
@@ -411,7 +418,8 @@ class ProgrammeBriefs:
             if actor not in slot.panel or actor in self.air.busy_hosts(st, at, ch.id):
                 return {}
         _, note = self._latest(slot)
-        return {"preparation": note} if note else {}
+        songs = self.air.show_songs.of(slot)
+        return {**({"preparation": note} if note else {}), **({"song_list": songs} if songs else {})}
 
     def _active_desk(self, st, ch, now, assignments):
         assignment = assignments.get(ch.id)
@@ -449,11 +457,31 @@ class ProgrammeBriefs:
                         "music_editor": slot.music_editor}
         return {"brief_revision": identity(slot.key, version)}
 
+    def _resolve(self, actor, channel, start):
+        st = self.air.config.station
+        slot = occurrence(self.air, st, st.channel(channel), start)
+        now = float(self.air.clock())
+        if not slot or now >= slot.end:
+            raise Refusal("no_programme", "Choose the exact start of an active or upcoming hosted show")
+        if actor != slot.host and not st.is_newsroom(actor):
+            raise Refusal("unauthorized_host", "Only the assigned presenter and newsroom can edit working copy")
+        return slot, now, *self._latest(slot), st
+
+    def open_to_edit(self, actor, channel, start, revision):
+        """The show, the time and its current revision, for someone who read that revision."""
+        slot, now, version, _, st = self._resolve(actor, channel, start)
+        current = self._revision(slot, version, st, now)
+        if revision != current["brief_revision"]:
+            raise Refusal("stale_brief", "Read the current programme and copy before editing")
+        return slot, now, current
+
     def _view(self, slot, version, note, st, now, *, window):
+        songs = self.air.show_songs.for_the_editor(slot, now)
         return {"channel": slot.channel, "slot_start": slot.start, "slot_end": slot.end,
                 "programme": slot.title, "host": slot.host, "panelists": list(slot.panel),
                 "music_window": window,
-                **self._revision(slot, version, st, now), "preparation": note}
+                **self._revision(slot, version, st, now), "preparation": note,
+                **({"song_list": songs} if songs else {})}
 
     async def handle(self, actor, args, mark_effect):
         action = args["action"]
@@ -477,19 +505,7 @@ class ProgrammeBriefs:
             if "years_ago" in args and not args.get("music_sources"):
                 raise ValueError("Use years_ago with music_sources or a brief read")
         fields(args, required, optional)
-        channel = slug(require_str(args["channel"], "channel", max_len=64), "channel")
-        # Leave room for the following local midnight in datetime's last year.
-        start = require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000)
-
-        def resolve():
-            st = self.air.config.station
-            slot = occurrence(self.air, st, st.channel(channel), start)
-            now = float(self.air.clock())
-            if not slot or now >= slot.end:
-                raise Refusal("no_programme", "Choose the exact start of an active or upcoming hosted show")
-            if actor != slot.host and not st.is_newsroom(actor):
-                raise Refusal("unauthorized_host", "Only the assigned presenter and newsroom can edit working copy")
-            return slot, now, *self._latest(slot), st
+        channel, start = named_slot(args)
 
         def window_for(note, st):
             research = note.get("music_research") if note else None
@@ -497,7 +513,7 @@ class ProgrammeBriefs:
             return music_window(start, st.tz(), args.get("years_ago", years))
 
         if action == "brief":
-            slot, now, version, note, st = resolve()
+            slot, now, version, note, st = self._resolve(actor, channel, start)
             view = self._view(slot, version, note, st, now, window=window_for(note, st))
             if self.allow_youtube:
                 publishers, public = report_excerpt.policy(self.air.config.data_dir)
@@ -509,19 +525,17 @@ class ProgrammeBriefs:
         body = plain(require_str(args["body"], "body", max_len=1200), 1200) if action == "prepare" else None
         excerpt = None
         if "excerpt" in args:
-            slot, now, version, _, st = resolve()
+            self._resolve(actor, channel, start)
             if not self.allow_youtube:
                 raise Refusal("youtube_disabled", "The station does not use YouTube")
-            if revision != self._revision(slot, version, st, now)["brief_revision"]:
-                raise Refusal("stale_brief", "Read the current programme and copy before editing")
-            today = datetime.fromtimestamp(now, st.tz()).date()
+            _, now, _ = self.open_to_edit(actor, channel, start, revision)
+            today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
             excerpt = await report_excerpt.verify(self.air.config.data_dir, args["excerpt"], today)
         with self.store.transaction():
             # Acquiring the SQLite writer can outlast a slot or a roster change.
-            slot, now, version, note, st = resolve()
-            current = self._revision(slot, version, st, now)
-            if revision != current["brief_revision"]:
-                raise Refusal("stale_brief", "Read the current programme and copy before editing")
+            slot, now, current = self.open_to_edit(actor, channel, start, revision)
+            st = self.air.config.station
+            version, note = self._latest(slot)
             if "edition" in args:
                 ch = st.channel(channel)
                 day = self._next_day(st, ch, now)

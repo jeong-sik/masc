@@ -5,7 +5,7 @@ Read shared workspace memory. With no selector, get the inventory including conf
 
 Use view=index to inspect conflicts. Each World Memory conflict names two facts. Pass from_fact_id and to_fact_id separately as id to open each side. Curator claims and conflict groups have their own id.
 
-Use query for up to five lexical matches. A world_fact match opens by target_id. Use view=briefing for a broad synthesis. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
+Use query for up to five lexical matches. A world_fact match opens by target_id. Use view=briefing for a size-limited list of the shared claims, the canonical ones first. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
 
 defer_loading = true
 
@@ -23,4 +23,4 @@ description = "Search terms relevant to the current task or concern. Mutually ex
 name = "view"
 type = "string"
 enum = ["index", "briefing"]
-description = "Use index for the full list including conflicts, or briefing for a synthesis. Mutually exclusive with id and query."
+description = "Use index for the full list including conflicts, or briefing for a size-limited list of the shared claims. Mutually exclusive with id and query."

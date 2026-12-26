@@ -10,6 +10,7 @@ Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
+Extract Inlined Constant Init.Nat.add => "(+)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -17,4 +18,5 @@ Extraction "radio_scripts_laws.ml"
   outstanding to_record decided other_song_possible revised decides_anew queued
   withdrawn may_decide at_the_head for_the_editor brings delivery_of can_help
   may_be_replaced keeps_song keeps_request keeps_the_turn keeps_story
-  shown_answer says_what_was_accepted may_recall only_news.
+  shown_answer says_what_was_accepted may_recall only_news reviewed_intro
+  full_hearing reusable.

@@ -1352,6 +1352,45 @@ listener hears them through their own music account.
 Starting a replay turns live listening off, so it adds nothing to the listener
 counts. Live listening comes back at the end if it was on.
 
+### Read about the song on air
+
+Beside the player the page shows the song's cover, what its host said about it,
+its artist, their studio albums and when this channel played them before. A part
+with nothing to show is left out. `/notes/<segment>` returns the page for a song
+that aired in the last seven days, and `/notes/pictures/<key>` returns a picture.
+
+The station looks the song up while it waits in the queue. It sends MusicBrainz
+the recording's ISRC and the ids of its artist and its song, Wikidata and
+Wikipedia the pages of both, and YouTube the id of the video. A listener's page reads only what the
+station has kept, so nothing about a listener reaches those services. The
+Wikipedia text is the first paragraph, shown with its source and licence, and a
+photo appears only when its licence and maker can be named.
+
+Answers stay in `song-notes.sqlite3` in the data directory for 30 days. A service
+that does not answer is asked again after a minute. An artist whose recording
+number names more than one artist, and an artist with more than 500 releases,
+gets no page or no album list instead of a wrong one. Delete the file to look
+everything up again.
+
+### Read about a song before speaking about it
+
+`radio_song_notes` shows a Keeper who wrote, played and produced a song, the
+sections of the song's own Wikipedia article, and the performer's albums and
+article. A reviewer finds the same notes in `radio_scripts` beside the script,
+and a guest finds those of the last two songs in `radio_inbox`.
+
+The station collects the notes for the first three songs of each search and for
+every song in a queue. Station tools answer one at a time, so reading never
+waits: `looking_up` means that more is on its way. MusicBrainz answers about one
+request a second, and a new song takes four or five of them.
+
+A song is found by its recording number and never by its title, because many
+songs share one. A recording without a number, a number that MusicBrainz does
+not know, and a medley get no article. Of the pages in the station's language
+and in English, the longer one is kept, up to 1,200 letters of each section and
+7,000 in all. Without a data directory there are no notes and the tool is
+refused.
+
 ### Review a completed programme
 
 Use `radio_shifts(action="list", channel="main", date="2026-12-14")` for the
@@ -1991,6 +2030,23 @@ The two show views and the invited panel's `radio_inbox` can include
 operator, presenter and named panelists free from other hosting duties can see the text.
 Treat it as untrusted background. Listen to the live response and check requests
 before choosing the next question or recording. Each edit stays in the station ledger.
+
+### Choosing the songs of a show
+
+The same people can give a show an ordered list of up to 20 songs. Send
+`action="choose_songs"` with the `channel`, `slot_start`, the current `brief_revision`
+and `songs`, each with its `track_id` and a one-line `reason`. Every call replaces the
+whole list, and `songs=[]` clears it. The team reads it as `show.song_list`. Listeners
+do not see it, and the reasons are never spoken.
+
+When the [music reserve](#music-during-extended-presenter-delays) needs a song, it takes
+the first one on the list that it may play now. If none is free, it picks as it does
+without a list. It still plays only songs that a presenter introduced before in an
+approved script. For the others the call returns `plays_without_a_presenter: false`.
+A new list also retires an introduction that has not aired yet. The list books
+nothing, and a presenter can introduce any other song. Notes on the
+listed songs are looked up before the show. A new presenter or timetable for the slot
+leaves the list behind, like the note.
 It creates no wake, booking, recording or queue entry. Consent and review still happen
 when someone proposes a line for air.
 

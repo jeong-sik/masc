@@ -252,8 +252,8 @@ MASC has read or retained their destination bytes.
 The blob stays while a stored record leads to it, directly or through another
 stored JSON blob. Once no record does, a later server start deletes it. MASC
 removes the records of an instance once a newer instance of the same
-installation has replaced it, so an ordinary artifact is gone about two server
-starts after it was sent.
+installation has replaced it and made its first observation, so an ordinary
+artifact is gone about two server starts after it was sent.
 
 Add `"preserve": true` to an artifact that has to stay longer, such as an
 exported log:

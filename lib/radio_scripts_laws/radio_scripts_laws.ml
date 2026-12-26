@@ -317,3 +317,29 @@ let only_news host queue =
        | Some h -> negb (equals h w.wt_speaker)
        | None -> true))
     queue
+
+(** val reviewed_intro : script -> string -> int -> int -> bool **)
+
+let reviewed_intro s editor reviewed introduced =
+  match s.sc_state with
+  | In_review -> false
+  | Sent_back -> false
+  | Queued ->
+    (&&) ((&&) (accepted s) (negb ((=) editor s.sc_author)))
+      ((<=) reviewed introduced)
+  | Cancelled -> false
+
+(** val full_hearing : int -> int -> int -> int -> int -> int -> bool **)
+
+let full_hearing introduced spoken played ended length before =
+  (&&)
+    ((&&)
+      ((&&) ((&&) ((<) introduced spoken) ((<=) spoken played))
+        ((<) 0 length))
+      ((<=) ((+) played length) ended))
+    ((<=) ended before)
+
+(** val reusable : bool -> bool -> bool -> bool -> bool **)
+
+let reusable approved complete same_recording same_note =
+  (&&) ((&&) ((&&) approved complete) same_recording) same_note

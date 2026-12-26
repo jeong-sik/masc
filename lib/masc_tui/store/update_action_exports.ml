@@ -29,7 +29,9 @@ let copy_selected ~now (m : Model.t) =
             m
         , [
             Cmd.Fetch_artifact_and_copy
-              { epoch = m.epoch; id = a.id; revision = Some a.revision };
+              { epoch = m.epoch; id = a.id;
+                revision =
+                  Knowledge_documents_store.artifact_revision_to_read a m.knowledge };
           ] )
   in
   let artifact_target_opt =
@@ -62,7 +64,7 @@ let copy_selected ~now (m : Model.t) =
               && Nav.equal_knowledge_tab m.knowledge.active_tab
                    Nav.Knowledge_artifacts
             then
-              match Knowledge_documents_store.selected_artifact m.knowledge with
+              match Knowledge_documents_store.shown_artifact m.knowledge with
               | Some a -> `Artifact a
               | None -> `Other
             else `Other)
@@ -505,7 +507,7 @@ let open_external ~now (m : Model.t) =
           {
             epoch = m.epoch;
             id = a.id;
-            revision = Some a.revision;
+            revision = Knowledge_documents_store.artifact_revision_to_read a m.knowledge;
             filename_stem;
             ext;
             content_opt;
@@ -641,7 +643,7 @@ let open_external ~now (m : Model.t) =
           | Nav.Knowledge -> (
               match m.knowledge.active_tab with
               | Nav.Knowledge_artifacts -> (
-                  match Knowledge_documents_store.selected_artifact m.knowledge with
+                  match Knowledge_documents_store.shown_artifact m.knowledge with
                   | Some a -> export_and_open_artifact a
                   | None -> open_url_or_notice None)
               | Nav.Knowledge_wiki -> (
@@ -858,22 +860,12 @@ let toggle_artifact_share ~now (m : Model.t) =
               m
           , [
               Cmd.Http_get
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Get_artifact_detail
-                      { id = art.id; revision = Some art.revision };
-                };
+                { epoch = m.epoch; req = View_fetches.artifact_detail_req art m };
             ] ))
 
 let copy_hash ~now (m : Model.t) =
   match active_artifact_target m with
-  | Some list_art ->
-      let art =
-        match Knowledge_documents_store.artifact_detail_for_entry list_art m.knowledge with
-        | Some d -> d.artifact
-        | None -> list_art
-      in
+  | Some art ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"SHA-256 복사됨" ~en:"Copied SHA-256")
           m
@@ -901,14 +893,7 @@ let copy_hash ~now (m : Model.t) =
 let copy_public_url ~now (m : Model.t) =
   match active_artifact_target m with
   | Some art ->
-      let url =
-        let id =
-          match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
-          | Some d -> d.artifact.id
-          | None -> art.id
-        in
-        "/published-artifacts/" ^ id
-      in
+      let url = "/published-artifacts/" ^ art.id in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("공개 URL 복사됨: " ^ url)
              ~en:("Copied public URL: " ^ url))

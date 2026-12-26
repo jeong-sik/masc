@@ -42,6 +42,15 @@ val decision_to_string : Laws.decision -> string
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val aired_pairs :
+  Radio_store_database.t -> channel:string -> before:float -> ?script:string -> unit ->
+  (((kept * Radio_store_tracks.kept), string) result list, string) result
+(** A presenter's linked introduction and song, both marked finished on
+    the same channel. Most recent first. The caller still has to check
+    the review, length and credits for that exact revision. A malformed
+    row is an inner error. A failure to read the database is an outer
+    error and never returns a partial list. *)
+
 val outstanding :
   Radio_store_database.t -> ?channel:string -> ?programme:string -> ?author:string -> unit ->
   (kept list, string) result

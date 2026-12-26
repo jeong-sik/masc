@@ -117,9 +117,9 @@ type dataset =
           [GET /api/v1/dashboard/keeper-memory-health] was written. A reader
           reads that row alone ([?keeper=]); a Keeper that left has no row. *)
   | World_memory
-      (** The workspace memory inventory's durable ledger, briefing or
-          constituent Keeper memory changed. Readers revalidate the inventory
-          after this event rather than using a periodic HTTP read. *)
+      (** The workspace memory inventory's durable ledger or a constituent
+          Keeper memory changed. Readers revalidate the inventory after this
+          event rather than using a periodic HTTP read. *)
   | Play_seats
       (** A Play invitation or participation changed, or a machine whose seat
           can be held began or stopped showing a screen. The event carries no

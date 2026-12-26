@@ -894,7 +894,9 @@ let clear_work_reads (work : Work_store.t) =
    - Personal Keeper mutations also lose their replies. Release their guards
      and reconcile the conversation after the handshake.
    - The same Keeper and path can name a file in another workspace, so the
-     File inspector forgets its body and reads again. *)
+     File inspector forgets its body and reads again.
+   - The fleet's stream closes with its epoch, and the word that it closed is
+     dropped with it. The reading it told waits for the next stream. *)
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   if Epoch.equal before.epoch after.epoch then after
   else
@@ -997,6 +999,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
           Fleet_chat_stream.detach_chat_streams
             { after.fleet with worked = Fleet_state.String_map.empty }
           |> Fleet_turns.clear_turn_preview_updates
+          |> Fleet_turns.mark_fleet_reading_stale
           |> Fleet_roster.clear_roster_read_order;
         drafts = Drafts.detach_streams ~now after.drafts;
         attention = Attention.clear_all_in_flight after.attention;

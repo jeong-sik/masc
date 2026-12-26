@@ -170,7 +170,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
   | Nav.Knowledge_wiki ->
       wiki_preview_max_scroll ~bp ~theme ~lang:m.lang (Knowledge_panes.wiki ~bp br m) k
   | Nav.Knowledge_artifacts ->
-      Knowledge_documents_store.selected_artifact k
+      Knowledge_documents_store.shown_artifact k
       |> Option.fold ~none:0 ~some:(artifact_max_scroll ~bp ~theme ~zoomed m)
   | Nav.Knowledge_studio -> 0
   | Nav.Knowledge_memory -> (

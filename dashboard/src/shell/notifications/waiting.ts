@@ -31,8 +31,9 @@ import { closeEndedWaitNotifications, showWaitNotification } from './push'
 import { addShellNotifications, markShellNotificationRead } from './store'
 
 /** The lists whose rows the Inbox asks a person to answer. Passing one as a
- *  `WaitSource` checks that the server's pushes use the same names. */
-type WaitingSource = Exclude<HitlSourceKey, 'verification'>
+ *  `WaitSource` checks that the server's pushes use the same names. The server
+ *  pushes nothing for the question of an installed Add-on. */
+type WaitingSource = Exclude<HitlSourceKey, 'verification' | 'addon_asks'>
 
 interface WaitingItem {
   /** Names one wait for as long as it lasts. */

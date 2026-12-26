@@ -2,13 +2,19 @@ defer_loading = true
 name = "masc_run_get"
 domain = "work"
 description = """
-Retrieve the run record and execution plan for a task. \\nIf the task has no \
-run record yet, create an empty run scaffold and return it so resume flow \
-can continue. \\nUse when resuming work on a task, reviewing progress, or \
-preparing a handoff. \\nPair with masc_run_plan to set the plan."""
+Read a task's plan and metadata together. Omit revision for the current \
+plan, creating a blank run if missing. Supply a revision to read only that \
+committed version. A missing version is an error and never creates a run. \
+Use run.revision to identify the version returned."""
 
 [[params]]
 name = "task_id"
 type = "string"
 required = true
 description = "Task ID to retrieve"
+
+[[params]]
+name = "revision"
+type = "integer"
+minimum = 0
+description = "Plan revision within this task, starting at 0. Omit to read the latest."

@@ -48,7 +48,7 @@ const verification = (over: Partial<PendingVerificationItem> = {}): PendingVerif
   ...over,
 })
 
-const none = { gates: [], goalConfirmations: [], verifications: [] } as const
+const none = { addonAsks: [], gates: [], goalConfirmations: [], verifications: [] } as const
 const gateRows = (over: Partial<PendingGateItem>) => buildWaitingDecisionRows({ ...none, gates: [gate(over)] })
 const verificationRows = (review: ReviewObservation) =>
   buildWaitingDecisionRows({ ...none, verifications: [verification({ review })] })
@@ -220,6 +220,7 @@ describe('workspaces/pulse waiting decisions', () => {
     const ordered = orderAttentionRows([
       ...buildAttentionQueue({ approvals: [], asks: [ask], keepers: [] }),
       ...buildWaitingDecisionRows({
+        ...none,
         gates: [gate({ requestedAt: T0_SEC + 500 }), gate({ id: 'gate-q', phase: 'queued', requestedAt: T0_SEC - 900 })],
         goalConfirmations: [goal({ updatedAt: null })],
         verifications: [verification()],
@@ -238,8 +239,8 @@ describe('workspaces/pulse waiting decisions', () => {
     const stopped = (id: string, cause: ReviewStopCause) =>
       verification({ requestId: id, taskId: `task-${id}`, review: { kind: 'stopped', cause, detail: null } })
     const rows = orderAttentionRows(buildWaitingDecisionRows({
+      ...none,
       gates: [gate({ requestedAt: T0_SEC + 500 })],
-      goalConfirmations: [],
       verifications: [
         stopped('a', 'not_reviewed'),
         stopped('b', 'commit_failed'),
@@ -276,11 +277,12 @@ describe('workspaces/pulse waiting decisions', () => {
   const ok: HitlSourceStatusMap = {
     approvals: { kind: 'ok' },
     asks: { kind: 'ok' },
+    addon_asks: { kind: 'ok' },
     gate: { kind: 'ok' },
     planning: { kind: 'ok' },
     verification: { kind: 'ok' },
   }
-  const nothingHeld = { approvals: 0, asks: 0, gate: 0, planning: 0, verification: 0 }
+  const nothingHeld = { approvals: 0, asks: 0, addon_asks: 0, gate: 0, planning: 0, verification: 0 }
 
   it('says which shell source failed and which was not read whole, with the reason', () => {
     expect(waitingDecisionSourceNotes({ status: ok, reading: false, held: nothingHeld }))
@@ -290,6 +292,7 @@ describe('workspaces/pulse waiting decisions', () => {
         status: {
           approvals: { kind: 'failed', message: 'HTTP 500' },
           asks: { kind: 'unread' },
+          addon_asks: { kind: 'ok' },
           gate: { kind: 'failed', message: 'HTTP 503' },
           planning: { kind: 'unread' },
           verification: { kind: 'partial', message: '읽기 불가 3건' },

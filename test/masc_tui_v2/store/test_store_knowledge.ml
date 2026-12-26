@@ -762,7 +762,7 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check bool) "sharing requests the selected publication's detail" true
     (List.exists
        (function
-         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; revision = Some 2 }; _ } ->
+         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; revision = None }; _ } ->
              String.equal id art_dive.id
          | _ -> false)
        (Cmd.flatten cmds_wrong_detail));
@@ -799,8 +799,14 @@ let test_media_viewer_follows_artifact_dive_target () =
       body = { art_dive.body with sha256 = "rev1-sha256-historical" };
     }
   in
+  let row revision : Wire_artifacts.artifact_revision_summary =
+    { revision; title = "Dive"; summary = ""; format = `Html; author = "alpha";
+      created_at_unix = None; sha256 = "sha"; bytes = 0; mime_type = "text/html";
+      preview = None; task_id = None; goal_id = None }
+  in
   let hist_detail : Wire_artifacts.published_artifact_detail =
-    { dive_detail with artifact = art_hist; content = "<h1>Rev1</h1>" }
+    { dive_detail with artifact = art_hist; content = "<h1>Rev1</h1>";
+      revisions = [ row 2; row 1 ] }
   in
   let m_hist =
     {
@@ -831,6 +837,26 @@ let test_media_viewer_follows_artifact_dive_target () =
              String.equal filename_stem "Historical Title"
          | _ -> false)
        (Cmd.flatten cmds_hist_export));
+  (* So do the keys of the media view, which shows that revision. *)
+  let has pred cmds = List.exists pred (Cmd.flatten cmds) in
+  Alcotest.(check bool) "Media_viewer [H] copies the hash of the revision it shows" true
+    (has
+       (function
+         | Cmd.Copy_clipboard s -> String.equal s "rev1-sha256-historical"
+         | _ -> false)
+       (snd (step_char "H" m_hist)));
+  List.iter
+    (fun ch ->
+      Alcotest.(check bool)
+        (Printf.sprintf "Media_viewer [%s] exports the revision it shows" ch)
+        true
+        (has
+           (function
+             | Cmd.Export_artifact { revision = Some 1; filename_stem; _ } ->
+                 String.equal filename_stem "Historical Title"
+             | _ -> false)
+           (snd (step_char ch m_hist))))
+    [ "e"; "o" ];
   (* Filtered-empty list leaves focused_artifact = None and emits 0 cmds. *)
   let m_filtered_empty =
     {

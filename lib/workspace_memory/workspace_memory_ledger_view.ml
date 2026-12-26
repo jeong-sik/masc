@@ -202,14 +202,6 @@ let summary_with_load ~load ~base_path =
 
 let summary ~base_path = summary_with_load ~load:Ledger.load ~base_path
 
-let briefing_fields = function
-  | Error _ -> ["status", `String "unavailable"]
-  | Ok Workspace_memory_briefing.Missing -> ["status", `String "pending"]
-  | Ok (Workspace_memory_briefing.Current summary) ->
-    ["status", `String "current"; "text", `String summary.text]
-  | Ok (Workspace_memory_briefing.Stale summary) ->
-    ["status", `String "stale"; "text", `String summary.text]
-
 let schema = "workspace.memory.inventory.v1"
 
 let ordinary_absence_json ~base_path ledger =
@@ -225,43 +217,27 @@ let ordinary_absence_json ~base_path ledger =
              "absent", `Int counts.absent; "available_stores", `Int counts.available_stores;
              "missing_stores", `Int counts.missing_stores] @ extra)
 
-let observation ?(now = Unix.gettimeofday ()) ~include_briefing ~base_path () =
+let inventory ?(now = Unix.gettimeofday ()) ~base_path () =
+  let absence ~ledger_sha256 =
+    let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256 in
+    Ok ("ordinary_absence", ordinary_absence_json ~base_path ledger)
+  in
   match Ledger.observe_curator ~base_path with
   | Ledger.Missing ->
-    let* absence = if include_briefing then Ok [] else
-      let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:(Ledger.sha256 Ledger.empty) in
-      Ok ["ordinary_absence", ordinary_absence_json ~base_path ledger] in
+    let* absence = absence ~ledger_sha256:(Ledger.sha256 Ledger.empty) in
     Ok
       (`Assoc
-        ([ "schema", `String schema
+        [ "schema", `String schema
         ; "generated_at", `Float now
         ; "status", `String "missing"
-        ] @ absence))
+        ; absence
+        ])
   | Ledger.Unavailable detail -> Error detail
   | Ledger.Available descriptor ->
-    let* absence = if include_briefing then Ok [] else
-      let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:descriptor.ledger_sha256 in
-      Ok ["ordinary_absence", ordinary_absence_json ~base_path ledger] in
-    let briefing_base = briefing_fields descriptor.briefing in
-    let briefing =
-      if include_briefing
-      then briefing_base
-      else
-        let filtered = List.filter (fun (key, _) -> key <> "text") briefing_base in
-        match descriptor.briefing with
-        | Error _ -> filtered
-        | Ok _ ->
-          let building_json =
-            match descriptor.building with
-            | Ok (Some (pass : Workspace_memory_briefing.pass)) ->
-              `Assoc [ "target", `Int pass.target; "remaining", `Int pass.remaining ]
-            | Ok None | Error _ -> `Null
-          in
-          filtered @ [ "building", building_json ]
-    in
+    let* absence = absence ~ledger_sha256:descriptor.ledger_sha256 in
     Ok
       (`Assoc
-        ([ "schema", `String schema
+        [ "schema", `String schema
         ; "generated_at", `Float now
         ; "status", `String "available"
         ; "semantic_verification", `String "not_performed"
@@ -270,12 +246,9 @@ let observation ?(now = Unix.gettimeofday ()) ~include_briefing ~base_path () =
         ; "conflict_count", `Int descriptor.conflict_count
         ; "excluded_count", `Int descriptor.excluded_count
         ; "classified_count", `Int descriptor.classified_count
-        ; "briefing", `Assoc briefing
-        ] @ absence))
+        ; absence
+        ])
 ;;
-
-let inventory ?now ~base_path () = observation ?now ~include_briefing:false ~base_path ()
-let briefing ?now ~base_path () = observation ?now ~include_briefing:true ~base_path ()
 
 let ranking_failure_logged = Atomic.make false
 

@@ -18,6 +18,11 @@ val fetches_for_whole_screen : Model.t -> Cmd.t list
 (** Every read the screen shows, fresh or not: the current view's, and the
     four the rail's attention count is built from, which every screen draws. *)
 
+val fetches_after_lost_notices : Model.t -> Cmd.t list
+(** {!fetches_for_whole_screen}, and what every screen waits for or draws from
+    elsewhere: the shell, the Keepers, the sandboxes and how each message still
+    on its way stands. *)
+
 val keeper_costs_window_minutes : int
 (** The window every [Get_keeper_costs] asks for, so one response serves each
     view that draws the costs. *)
@@ -93,6 +98,14 @@ val hydrate_chat_tool_results :
     Chat transcript is on screen and tools are expanded ([Tools_results] or
     [Tools_full]). Marks dispatched IDs in-flight in [Keeper_context_store] to
     prevent duplicate requests. *)
+
+val level_logs_fetches : Model.t -> Cmd.t list
+(** The read of the lines a level filter of the log is for. None without a filter. *)
+
+val artifact_detail_req :
+  Masc_tui_protocol.Wire_artifacts.artifact_entry -> Model.t -> Cmd.get_request
+(** The read of a published artifact's text, on the revision
+    {!Knowledge_documents_store.artifact_revision_to_read} gives. *)
 
 val selected_wiki_page_fetch : Model.t -> Cmd.t list
 (** The selected Wiki page's GET when the Wiki tab is on screen and the page

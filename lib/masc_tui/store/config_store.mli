@@ -70,6 +70,9 @@ type t = {
   active_tab : Nav.settings_tab;
   target : Wire_config.config_target;
   preferences : Wire_config.tui_preferences Observed.t;
+  saved_board_sort : Wire_board.board_sort option;
+      (** The order that is saved, as the server last said or Settings last
+          set it. [preferences] can hold the one on screen instead. *)
   schema : Wire_config.config_schema Observed.t;
   field_meta : Wire_config.field_entity_meta String_map.t;
   search_query : string;

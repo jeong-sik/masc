@@ -38,6 +38,11 @@ type timeline_entry =
   | Entry_event of activity_row
 module String_set = Set.Make (String)
 
+type level_logs = {
+  level : Wire_infra.log_level;
+  lines : Wire_infra.system_log_entry list;
+}
+
 type code_right_mode =
   | Code_file
   | Code_search_results
@@ -197,7 +202,7 @@ type t = {
   activity_seen_entries : (string * float) list;
   last_log_seq : int option;
   stream_gap_count : int;
-  log_level_filter : Wire_infra.log_level option;
+  log_level_filter : level_logs option;
   log_keeper_filter : string option;
   source_filter : activity_source_filter;
   activity_events : activity_row list;
@@ -767,22 +772,6 @@ let max_seq_of entries =
       match acc with None -> Some e.seq | Some s -> Some (max s e.seq))
     None entries
 
-let apply_log_snapshot entries t =
-  let sorted_desc =
-    List.stable_sort
-      (fun (a : Wire_infra.system_log_entry) (b : Wire_infra.system_log_entry) ->
-        Int.compare b.seq a.seq)
-      entries
-  in
-  let bounded = List.take max_logs sorted_desc in
-  let last_log_seq =
-    match max_seq_of bounded, t.last_log_seq with
-    | Some a, Some b -> Some (max a b)
-    | Some a, None -> Some a
-    | None, b -> b
-  in
-  { t with logs = bounded; logs_loaded = true; last_log_seq }
-
 let record_stream_gap dropped t =
   if dropped <= 0 then t
   else { t with stream_gap_count = t.stream_gap_count + dropped }
@@ -793,24 +782,21 @@ let log_level_rank = function
   | Wire_infra.Log_warn -> 2
   | Wire_infra.Log_error -> 3
 
+let at_least level (entry : Wire_infra.system_log_entry) =
+  log_level_rank entry.level >= log_level_rank level
+
 let visible_logs t =
   let parsed_k, q = parse_log_keeper_query t.filter_query in
   let eff_keeper =
     match parsed_k with Some _ -> parsed_k | None -> t.log_keeper_filter
   in
-  if
-    Option.is_none t.log_level_filter
-    && Option.is_none eff_keeper
-    && String.equal q ""
-  then t.logs
+  let lines =
+    match t.log_level_filter with None -> t.logs | Some { lines; _ } -> lines
+  in
+  if Option.is_none eff_keeper && String.equal q "" then lines
   else
     List.filter
       (fun (e : Wire_infra.system_log_entry) ->
-        let level_ok =
-          match t.log_level_filter with
-          | None -> true
-          | Some min_level -> log_level_rank e.level >= log_level_rank min_level
-        in
         let keeper_ok =
           match eff_keeper with
           | None -> true
@@ -830,8 +816,8 @@ let visible_logs t =
             | Some k -> Text_util.contains_ci ~needle:q k
             | None -> false
         in
-        level_ok && keeper_ok && query_ok)
-      t.logs
+        keeper_ok && query_ok)
+      lines
 
 let activity_kind_label = function
   | Activity_tool_call -> "TOOL"
@@ -920,7 +906,7 @@ let same_timeline_entry a b =
       && Option.equal String.equal eva.keeper evb.keeper
   | Entry_log _, Entry_event _ | Entry_event _, Entry_log _ -> false
 
-(* Preserve the reader's selected entry when live SSE prepends new items while
+(* Preserve the reader's selected entry when new items come in above it while
    scrolled off the newest row (selected_index > 0). Index 0 stays pinned to
    the live tail head. *)
 let anchor_timeline_selection ~prev_t next_t =
@@ -950,66 +936,70 @@ let anchor_timeline_selection ~prev_t next_t =
              let clamped = Text_util.clamp_index (List.length next_vis) prev_idx in
              { next_t with selected_index = clamped })
 
-let append_log (entry : Wire_infra.system_log_entry) t =
-  let exists =
-    List.exists
-      (fun (e : Wire_infra.system_log_entry) -> Int.equal e.seq entry.seq)
-      t.logs
+let newest_first entries =
+  entries
+  |> List.stable_sort
+       (fun (a : Wire_infra.system_log_entry) (b : Wire_infra.system_log_entry) ->
+         Int.compare b.seq a.seq)
+  |> List.take max_logs
+
+let later_seq a b =
+  match a, b with
+  | Some a, Some b -> Some (max a b)
+  | Some _, None -> a
+  | None, b -> b
+
+let apply_log_snapshot entries t =
+  let logs = newest_first entries in
+  anchor_timeline_selection ~prev_t:t
+    { t with
+      logs;
+      logs_loaded = true;
+      last_log_seq = later_seq (max_seq_of logs) t.last_log_seq;
+    }
+
+let apply_level_logs ~level entries t =
+  match t.log_level_filter with
+  | Some filter when Wire_infra.equal_log_level filter.level level ->
+      anchor_timeline_selection ~prev_t:t
+        { t with log_level_filter = Some { level; lines = newest_first entries } }
+  | Some _ | None -> t
+
+(* [entries] on top of [lines], without the ones already there. *)
+let add_lines entries lines =
+  let held = Hashtbl.create (List.length lines) in
+  let is_new (e : Wire_infra.system_log_entry) =
+    let is_new = not (Hashtbl.mem held e.seq) in
+    Hashtbl.replace held e.seq ();
+    is_new
   in
-  let logs =
-    if exists then t.logs else List.take max_logs (entry :: t.logs)
-  in
-  let last_log_seq =
-    match t.last_log_seq with
-    | None -> Some entry.seq
-    | Some prev -> Some (max prev entry.seq)
-  in
-  let next = { t with logs; logs_loaded = true; last_log_seq } in
-  if exists then next else anchor_timeline_selection ~prev_t:t next
+  List.iter (fun line -> ignore (is_new line)) lines;
+  List.take max_logs (List.filter is_new entries @ lines)
 
 (* A reset frame replaces the list and the cursor. After a server restart the
    ring numbers from zero again, so keeping the old entries would drop every
    new line whose seq an old one already had, and keeping the old maximum
-   would hand the next stream a cursor from the previous run. *)
+   would hand the next stream a cursor from the previous run. It is one page of
+   every level, so a level filter keeps its lines until it has read again. *)
 let apply_log_frame ({ reset; entries } : Wire_infra.system_log_frame) t =
   if reset then
-    let bounded =
-      entries
-      |> List.stable_sort
-           (fun (a : Wire_infra.system_log_entry) (b : Wire_infra.system_log_entry) ->
-             Int.compare b.seq a.seq)
-      |> List.take max_logs
-    in
-    { t with logs = bounded; logs_loaded = true; last_log_seq = max_seq_of bounded }
+    let logs = newest_first entries in
+    anchor_timeline_selection ~prev_t:t
+      { t with logs; logs_loaded = true; last_log_seq = max_seq_of logs }
+  else if List.is_empty entries then t
   else
-    match entries with
-    | [] -> t
-    | [ single ] -> append_log single t
-    | _ ->
-        let seen = Hashtbl.create (List.length t.logs + List.length entries) in
-        List.iter
-          (fun (e : Wire_infra.system_log_entry) -> Hashtbl.replace seen e.seq ())
-          t.logs;
-        let logs, last_log_seq, added =
-          List.fold_left
-            (fun (acc_logs, acc_seq, acc_added)
-                 (entry : Wire_infra.system_log_entry) ->
-              let next_seq =
-                match acc_seq with
-                | None -> Some entry.seq
-                | Some prev -> Some (max prev entry.seq)
-              in
-              if Hashtbl.mem seen entry.seq then (acc_logs, next_seq, acc_added)
-              else begin
-                Hashtbl.add seen entry.seq ();
-                (entry :: acc_logs, next_seq, true)
-              end)
-            (t.logs, t.last_log_seq, false)
-            (List.rev entries)
-        in
-        let logs = if added then List.take max_logs logs else logs in
-        let next = { t with logs; logs_loaded = true; last_log_seq } in
-        if added then anchor_timeline_selection ~prev_t:t next else next
+    let let_through filter =
+      { filter with
+        lines = add_lines (List.filter (at_least filter.level) entries) filter.lines
+      }
+    in
+    anchor_timeline_selection ~prev_t:t
+      { t with
+        logs = add_lines entries t.logs;
+        log_level_filter = Option.map let_through t.log_level_filter;
+        logs_loaded = true;
+        last_log_seq = later_seq (max_seq_of entries) t.last_log_seq;
+      }
 
 let push_activity row t =
   let next =
@@ -1038,18 +1028,23 @@ let cycle_source_filter t =
   in
   set_source_filter next t
 
-let set_log_level_filter log_level_filter t =
+let set_log_level_filter level t =
+  let from_every_level level =
+    { level; lines = List.filter (at_least level) t.logs }
+  in
   {
     t with
-    log_level_filter;
+    log_level_filter = Option.map from_every_level level;
     selected_index = 0;
     scroll_offset = 0;
     detail_scroll_offset = 0;
   }
 
+let log_level t = Option.map (fun { level; _ } -> level) t.log_level_filter
+
 let cycle_log_level_filter t =
   let next =
-    match t.log_level_filter with
+    match log_level t with
     | None -> Some Wire_infra.Log_debug
     | Some Wire_infra.Log_debug -> Some Wire_infra.Log_info
     | Some Wire_infra.Log_info -> Some Wire_infra.Log_warn
@@ -1685,6 +1680,9 @@ let mark_stale_all t =
       };
   }
 
+let forget_logs t =
+  { t with logs = []; logs_loaded = false; last_log_seq = None; log_level_filter = None }
+
 let forget_log_cursor t =
   {
     t with
@@ -1812,13 +1810,14 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
       (fun acc (k, _) -> String_set.add k acc)
       String_set.empty retained_entries
   in
-  {
-    t with
-    activity_events = combined;
-    activity_events_loaded = true;
-    activity_seen_seqs;
-    activity_seen_entries = retained_entries;
-  }
+  anchor_timeline_selection ~prev_t:t
+    {
+      t with
+      activity_events = combined;
+      activity_events_loaded = true;
+      activity_seen_seqs;
+      activity_seen_entries = retained_entries;
+    }
 
 let toggle_acting_rail t =
   { t with acting_rail_open = not t.acting_rail_open; acting_selected_index = 0 }

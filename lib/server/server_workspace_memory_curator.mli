@@ -4,9 +4,10 @@
     Drains pending Keeper ordinary and source-bound facts through its own
     lane, [Standalone_lane.Workspace_memory_curator], via
     {!Agent_core.Exact_output.execute_flow_once} (with declared CLI
-    fallback), writes two-phase {!Workspace_memory_log}
-    commits, updates {!Workspace_memory_ledger} and
-    {!Workspace_memory_briefing}, and notifies subscribed MCP clients via
+    fallback), writes two-phase {!Workspace_memory_log} commits, updates
+    {!Workspace_memory_ledger}, folds the World Memory facts the ledger now
+    puts in one claim ({!World_memory.fold_shared_claims}), and notifies
+    subscribed MCP clients via
     {!Mcp_server_eio_resource.notify_world_memory_updated}. *)
 
 val start : sw:Eio.Switch.t -> config:Workspace.config -> unit
@@ -22,23 +23,20 @@ val retry_pending_observations : base_path:string -> unit
 (** The maintenance tick. Wake an existing owner, as a tick, only when its
     prior pass left something for the tick: a classification that waits for a
     slot that said nothing ([Lane_silent]), a registry replacement in
-    progress, a failure of masc's own, or a briefing that waits for a slot
-    that has not refused its request or that failed. A tick pass asks the
-    waiting facts again with the new ones, and the briefing's request of the
-    slots that have not refused it. A briefing request every slot refused
-    does not wait for the tick. Shutdown owners stay stopped. *)
+    progress, a store that could not be read, or a failure of masc's own. A
+    tick pass asks the waiting facts again with the new ones. Shutdown owners
+    stay stopped. *)
 
 type refresh = Queued | No_owner | Unavailable of string
 
 val request : base_path:string -> refresh
 (** Resolve the physical workspace off-domain and queue one drain cycle on its
     existing owner without running model or storage work in the caller. The
-    classification and briefing memories start over in a new generation: the
-    facts set aside and the briefing request every slot refused are asked
-    again. Publication and reset are serialized. An admitted state write
-    finishes before reset, and a response reaching the owner afterwards
-    cannot publish under the old generation. Provider calls never hold the
-    publication guard. *)
+    classification memory starts over in a new generation: the facts set
+    aside are asked again. Publication and reset are serialized. An admitted
+    state write finishes before reset, and a response reaching the owner
+    afterwards cannot publish under the old generation. Provider calls never
+    hold the publication guard. *)
 
 (** Why a classification pass asked no slot. *)
 type lane_standing =
@@ -77,7 +75,6 @@ type activity =
       (** Ranking neighbors and rendering a request for [facts] pending facts. *)
   | Walking_lane of { since : float; facts : int }  (** Asking the lane's slots. *)
   | Recording_answer of { since : float; facts : int }
-  | Writing_briefing of { since : float }
 
 (** How the last classification pass ended: with its own end, or by an
     exception raised while the owner did [during]. The owner logs the

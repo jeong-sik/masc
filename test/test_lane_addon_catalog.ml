@@ -80,6 +80,17 @@ let registration_defaults () =
   let render () = Catalog.to_json ~studio_arguments:(lazy arguments) catalog in
   let open Yojson.Safe.Util in
   let registration = member "registration" in
+  let design = Carried.name Carried.Design_studio in
+  let design_only = { catalog with entries = [row design (Some Carried.Design_studio)] } in
+  let design_row =
+    Catalog.to_json
+      ~studio_arguments:(lazy (fail "Design Studio asked for the music project folder"))
+      design_only
+    |> member "entries" |> index 0 in
+  check string "Design Studio is a carried package" design
+    (member "carried" design_row |> to_string);
+  check bool "the operator chooses the design run and any shared folder" false
+    (List.mem_assoc "registration" (to_assoc design_row));
   match render () |> member "entries" |> to_list with
   | [game; music; file; other] ->
     check string "preset run" table (registration game |> member "run_id" |> to_string);

@@ -3,7 +3,7 @@ rfc: "a-lane-call-is-sized-by-its-price-step-and-its-spend-is-kept"
 title: "A lane call is sized by its provider's price step, and what it spends is kept"
 status: Draft
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-26
 author: claude
 supersedes: []
 superseded_by: null
@@ -48,16 +48,15 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "curator-narrows-
 - Haiku 5.5 는 프롬프트가 100K 토큰 이하면 백만 토큰당 입력 $0.10, 출력 $0.50 을 받는다. 넘으면 요청 전체에 $0.50, $2.50 을 받는다.
   - 99K 토큰 프롬프트는 입력이 약 $0.0099 다. 101K 토큰이면 약 $0.0505 다. 2K 토큰 차이로 값이 5배가 된다.
 - 계단은 이미 선언돼 있다. 배포 catalog(`packages/agent_core/models.toml`)의 `claude-haiku-5-5` 에 `long_context_threshold_tokens = 100000`, `long_input_per_million`, `long_output_per_million` 이 있고, `Pricing` 이 이 계단으로 값을 계산한다.
-- 그런데 크기를 정하는 규칙 넷은 이 계단을 보지 않는다.
+- 그런데 크기를 정하는 규칙 셋은 이 계단을 보지 않는다.
   - 큐레이터 요청 하나는 lane slot 들의 가장 큰 입력 창을 바이트로 채운다(`lib/server/server_workspace_memory_curator.ml` 603~614행).
   - Memory molt 기준은 바이트다.
-  - 큐레이터 briefing 은 남은 항목을 모두 묻는다.
   - 바이트를 「토큰 한 개 이상」으로 센다. 한국어와 영어가 섞인 Memory 는 약 2.2 바이트가 토큰 하나라서(추정), 토큰을 2~3배 크게 본다.
 
 ### P3. 쓴 돈의 대부분이 기록되지 않는다
 
 - `lib/exact_lane_run_registry.ml` 19~24행은 `librarian_memory`, 큐레이터, verifier 의 run 을 남기지 않는다.
-- 큐레이터는 답한 slot 의 usage 를 버린다. `success.accepted` 만 읽는다(`server_workspace_memory_curator.ml` 의 분류 답과 briefing 답).
+- 큐레이터는 답한 slot 의 usage 를 버린다. `success.accepted` 만 읽는다(`server_workspace_memory_curator.ml` 의 분류 답).
 - run 을 남기는 lane 은 지나간 slot 마다 그 호출의 usage 를 적는다(있을 때, `exact_lane_slot_observation.mli` 의 `of_evidence`). 거절된 앞 slot 도 들어간다. 이번 계정에서 실패한 visit 의 몫은 전체의 0.1% 남짓이었다.
 - 그러나 그 usage 를 돈으로 더하는 곳이 없다. 비용 장부(`costs/`)는 Keeper 턴만 담는다. RFC runtime-and-infra-screens-lead-with-counts-and-spend 도 그 범위다.
 - 그래서 운영자가 본 지출로는 계정이 언제 바닥날지 알 수 없다.
@@ -147,7 +146,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "curator-narrows-
 - 큐레이터 요청 크기는 「lane 의 가장 큰 창」이 아니라 「그 요청을 받을 slot 의 창과 계단 중 작은 것」으로 정한다.
   - 계단이 있는 slot 에는 계단 아래 묶음을 보낸다.
   - 계단이 없는 slot(구독, 정액)에는 지금처럼 큰 묶음을 보낸다.
-- 먼저 큐레이터 요청 크기에만 쓴다(Q2). molt 기준과 briefing 은 4.2(a) 측정 뒤에 정한다.
+- 먼저 큐레이터 요청 크기에만 쓴다(Q2). molt 기준은 4.2(a) 측정 뒤에 정한다.
 
 ### 4.4 계정이 막힌 거절과 내용 거절을 나눈다 (P4)
 
@@ -191,7 +190,7 @@ provider 는 크레딧 소진을 타입으로 주지 않는다. 메시지 문구
   - 처음에는 runtime.toml 모델 선언에 적기로 했다. catalog 에 이미 있다는 리뷰와, binding 값이 계산에 쓰이지 않는다는 리뷰를 보고 두 번 다시 정했다.
 - **Q2. 값 계단을 어디부터 쓸까?** — 정함(운영자, 2026-12-08).
   - 큐레이터 요청 크기에 먼저 쓴다.
-  - molt 기준과 briefing 은 4.2(a) 캐시 측정 뒤에 다시 정한다.
+  - molt 기준은 4.2(a) 캐시 측정 뒤에 다시 정한다.
 - **Q3. slot 의 거절을 가르는 규칙을 어디에 둘까?** — 방향 정함(운영자, 2026-12-08): 확장을 생각해 패치베이 방식으로 둔다. 세부는 열림.
   - 걷는 코드 셋(큐레이터, exact lane, Add-on exact lane)에 같은 규칙을 세 번 쓰지 않는다. Add-on exact lane 의 걸음(`lib/server/server_lane_addon_exact.ml`)은 지금 자리도 잡지 않고 slot 을 쉬게 하지도 않는다.
   - 그림은 이렇다.

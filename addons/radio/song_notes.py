@@ -1,0 +1,187 @@
+"""What a listener can read about a song: its host's words, its artist and its cover.
+
+The host's words and past plays come from the station's own records. The rest comes
+from the services in song_sources, which the station asks itself (see song_cards). A
+listener's page only reads what is already kept here, so no listener reaches those
+services.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+import logging
+from pathlib import Path
+import re
+import sqlite3
+
+from models import normalize_isrc
+from replay import SPOKEN, archive
+from song_sources import (Fetch, FetchPicture, Picture, artist_notes, cover_url, recording, song_story)
+
+LOG = logging.getLogger("radio.song_notes")
+
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+KEEP_SECONDS = 30 * 86400
+RECENT_PLAYS = 5
+# A song's number and its video. A song picked on another service borrows the video that
+# the station keeps for the same recording.
+SONG = """COALESCE(l.isrc, t.isrc) AS isrc,
+    CASE WHEN t.source='youtube' THEN t.id ELSE
+        (SELECT MIN(o.track_id) FROM recording_links o JOIN tracks y ON y.id=o.track_id
+         WHERE o.recording_key=l.recording_key AND y.source='youtube')
+    END AS video"""
+SONG_TABLES = "segments s JOIN tracks t ON t.id=s.track_id LEFT JOIN recording_links l ON l.track_id=t.id"
+
+
+@dataclass(frozen=True, slots=True)
+class Song:
+    """A queued song and what identifies it outside the station."""
+    video: str | None
+    isrc: str | None
+
+    @classmethod
+    def of(cls, row: sqlite3.Row) -> Song:
+        video = row["video"]
+        return cls(video if video and VIDEO_ID.fullmatch(video) else None, normalize_isrc(row["isrc"]))
+
+
+def picture_key(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+def picture_path(key: str) -> str:
+    return f"/notes/pictures/{key}"
+
+
+class NotesShelf:
+    """What the outside services answered, kept beside the station's settings. Each
+    call opens its own connection, because calls come from several threads."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    @contextmanager
+    def _open(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.path, timeout=10.0)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS answers (
+                key TEXT PRIMARY KEY, body TEXT NOT NULL, kept_at REAL NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pictures (
+                key TEXT PRIMARY KEY, kind TEXT NOT NULL, body BLOB NOT NULL, kept_at REAL NOT NULL)""")
+            yield db
+
+    def answers(self, keys: list[str], since: float) -> dict:
+        """The kept answers by key. A service that had nothing left a None."""
+        with self._open() as db:
+            return {key: json.loads(body) for key, body in db.execute(
+                "SELECT key, body FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
+                (json.dumps(keys), since))}
+
+    def keep(self, key: str, body: object, at: float) -> None:
+        with self._open() as db:
+            db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?)", (key, json.dumps(body, ensure_ascii=False), at))
+
+    def keep_picture(self, url: str, picture: Picture, at: float) -> str:
+        key = picture_key(url)
+        with self._open() as db:
+            db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?,?)", (key, picture.kind, picture.body, at))
+        return key
+
+    def picture(self, key: str) -> Picture | None:
+        with self._open() as db:
+            row = db.execute("SELECT kind, body FROM pictures WHERE key=?", (key,)).fetchone()
+        return Picture(*row) if row else None
+
+    def forget(self, before: float) -> None:
+        with self._open() as db:
+            for table in ("answers", "pictures"):
+                db.execute(f"DELETE FROM {table} WHERE kept_at <= ?", (before,))
+
+
+def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: float, *,
+            fetch: Fetch, pictures: FetchPicture) -> None:
+    """Asks for what the shelf does not have yet. Raises Unanswered where a service was silent."""
+    since = now - KEEP_SECONDS
+
+    def known[T](key: str, find: Callable[[], T]) -> T:
+        kept = shelf.answers([key], since)
+        if key not in kept:
+            kept[key] = find()
+            shelf.keep(key, kept[key], now)
+        return kept[key]
+
+    def picture(url: str) -> str | None:
+        found = pictures(url)
+        return shelf.keep_picture(url, found, now) if found else None
+
+    def notes(artist: str) -> dict:
+        found = artist_notes(fetch, artist, languages)
+        if (story := found["about"]) and (photo := story["photo"]):
+            key = picture(photo.pop("url"))
+            story["photo"] = {**photo, "key": key} if key else None
+        return found
+
+    if video := song.video:
+        known(f"cover:{video}", lambda: picture(cover_url(video)))
+    if not (isrc := song.isrc):
+        return
+    made = known(f"recording:{isrc}", lambda: recording(fetch, isrc))
+    if work := made["work"]:
+        known(f"work:{work}", lambda: song_story(fetch, work, languages))
+    if artist := made["artist"]:
+        known(f"performer:{artist}", lambda: notes(artist))
+
+
+def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> dict[str, str]:
+    """The address of each song's cover, for the segments that have one."""
+    with archive(path) as db:
+        rows = db.execute(f"SELECT s.id, {SONG} FROM {SONG_TABLES} WHERE s.id IN (SELECT value FROM json_each(?))",
+                          (json.dumps(segments),)).fetchall()
+    asked = {row["id"]: f"cover:{video}" for row in rows if (video := Song.of(row).video)}
+    if not asked:
+        return {}
+    try:
+        kept = shelf.answers(list(set(asked.values())), now - KEEP_SECONDS)
+    except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
+        # The playlist and replay come from the station archive. Only the
+        # optional artwork depends on the separate notes database.
+        LOG.warning("Cannot read cover artwork from the notes shelf: %s", error)
+        return {}
+    return {segment: picture_path(kept[key]) for segment, key in asked.items() if kept.get(key)}
+
+
+def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, now: float) -> tuple[str, dict] | None:
+    """The channel a song aired on, and what there is to read about it."""
+    with archive(path) as db:
+        row = db.execute(
+            f"""SELECT s.channel, s.started_at, t.artist, t.title, {SONG} FROM {SONG_TABLES}
+                WHERE s.id=? AND s.kind='track' AND s.started_at >= ?""", (segment, since)).fetchone()
+        if row is None:
+            return None
+        said = db.execute(
+            f"""SELECT s.speaker_name AS speaker, s.text FROM track_intros i JOIN segments s ON s.id=i.intro_segment_id
+                 WHERE i.track_segment_id=:segment AND s.speaker != 'station' AND {SPOKEN}""",
+            {"segment": segment, "since": since}).fetchone()
+        plays = db.execute(
+            """SELECT t.title, s.started_at FROM tracks t JOIN segments s ON s.channel=? AND s.track_id=t.id
+                WHERE t.artist=? AND s.kind='track' AND s.status='finished' AND s.started_at < ?
+                ORDER BY s.started_at DESC""", (row["channel"], row["artist"], row["started_at"])).fetchall()
+    song = Song.of(row)
+    cover = who = artist = None
+    if shelf:
+        kept = shelf.answers([f"cover:{song.video}", f"recording:{song.isrc}"], now - KEEP_SECONDS)
+        cover, who = kept.get(f"cover:{song.video}"), (kept.get(f"recording:{song.isrc}") or {}).get("artist")
+    if shelf and who:
+        artist = shelf.answers([f"performer:{who}"], now - KEEP_SECONDS).get(f"performer:{who}")
+    if artist:
+        artist = {key: artist[key] for key in ("name", "about", "albums")}
+        if artist["about"] and (photo := artist["about"]["photo"]):
+            photo["url"] = picture_path(photo.pop("key"))
+    return row["channel"], {
+        "segment": segment, "title": row["title"], "performer": row["artist"], "cover": picture_path(cover) if cover else None,
+        "story": dict(said) if said else None, "artist": artist,
+        "plays": {"count": len(plays), "recent": [dict(one) for one in plays[:RECENT_PLAYS]]},
+    }

@@ -571,6 +571,22 @@ let index_of_artifact_id id (items : Wire_artifacts.artifact_entry list) =
   in
   loop 0 items
 
+(* The list can move a publication to another row, or replace it at the same
+   row. A pending revision and the reading position belong to the publication. *)
+let position_artifact_selection ~same_publication selected_index (t : Knowledge_state.t) =
+  let scroll_offset =
+    Store_scroll.adjust_scroll ~viewport_rows:Store_scroll.default_viewport_rows
+      ~scroll:t.scroll_offset selected_index
+  in
+  let next = { t with selected_index; scroll_offset } in
+  if same_publication then next
+  else
+    { next with
+      detail_scroll_offset = 0;
+      artifact_search_query = "";
+      artifact_search_match_idx = 0;
+      pending_artifact_revision = None }
+
 let sync_artifact_selection_to_id ~allow_clear_filter id t =
   if not (Nav.equal_knowledge_tab t.Knowledge_state.active_tab Nav.Knowledge_artifacts) then t
   else
@@ -588,30 +604,14 @@ let sync_artifact_selection_to_id ~allow_clear_filter id t =
       | Some _ -> (
           if not (doc_exists_in_backing_list t (Knowledge_state.Tab_artifact id)) then t
           else
-            let apply_idx base idx =
-              let scroll_offset =
-                Store_scroll.adjust_scroll
-                  ~viewport_rows:Store_scroll.default_viewport_rows
-                  ~scroll:base.Knowledge_state.scroll_offset idx
-              in
-              {
-                base with
-                Knowledge_state.selected_index = idx;
-                scroll_offset;
-                detail_scroll_offset = 0;
-                artifact_search_query = "";
-                artifact_search_match_idx = 0;
-                pending_artifact_revision = None;
-              }
-            in
             match index_of_artifact_id id (artifacts_filtered t) with
-            | Some idx -> apply_idx t idx
+            | Some idx -> position_artifact_selection ~same_publication:false idx t
             | None -> (
                 if not allow_clear_filter then t
                 else
                   let cleared = { t with Knowledge_state.filter_query = "" } in
                   match index_of_artifact_id id (artifacts_filtered cleared) with
-                  | Some idx -> apply_idx cleared idx
+                  | Some idx -> position_artifact_selection ~same_publication:false idx cleared
                   | None -> t))
 
 let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
@@ -647,23 +647,15 @@ let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
       | Some idx -> idx
       | None -> Text_util.clamp_index (List.length visible) next.Knowledge_state.selected_index
     in
-    let scroll_offset =
-      Store_scroll.adjust_scroll
-        ~viewport_rows:Store_scroll.default_viewport_rows
-        ~scroll:next.Knowledge_state.scroll_offset selected_index
-    in
     let next_art_id =
       Option.map
         (fun (a : Wire_artifacts.artifact_entry) -> a.id)
         (List.nth_opt visible selected_index)
     in
-    let detail_scroll_offset =
-      if Option.equal String.equal prev_art_id next_art_id then
-        next.Knowledge_state.detail_scroll_offset
-      else 0
-    in
     let updated =
-      { next with Knowledge_state.selected_index; scroll_offset; detail_scroll_offset }
+      position_artifact_selection
+        ~same_publication:(Option.equal String.equal prev_art_id next_art_id)
+        selected_index next
     in
     if was_unloaded && updated.Knowledge_state.artifact_doc_tabs.Knowledge_state.open_tabs = [] then
       match selected_artifact updated with
@@ -1124,6 +1116,27 @@ let artifact_observation_for_entry (a : Wire_artifacts.artifact_entry) t =
 
 let artifact_detail_for_entry a t =
   Observed.to_option (artifact_observation_for_entry a t)
+
+let shown_artifact t =
+  Option.map
+    (fun (listed : Wire_artifacts.artifact_entry) ->
+      match artifact_detail_for_entry listed t with
+      | Some detail -> detail.artifact
+      | None -> listed)
+    (selected_artifact t)
+
+let artifact_revision_to_read (a : Wire_artifacts.artifact_entry) t =
+  match t.Knowledge_state.pending_artifact_revision with
+  | Some (id, revision) when String.equal id a.id -> revision
+  | Some _ | None -> (
+      match artifact_detail_for_entry a t with
+      | Some detail
+        when List.exists
+               (fun (r : Wire_artifacts.artifact_revision_summary) ->
+                 r.revision > detail.artifact.revision)
+               detail.revisions ->
+          Some detail.artifact.revision
+      | Some _ | None -> None)
 
 let artifact_detail_failure_for_entry a t =
   match artifact_observation_for_entry a t with

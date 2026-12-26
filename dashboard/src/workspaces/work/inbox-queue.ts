@@ -5,10 +5,11 @@
 // waited an hour sat under one that had just arrived, and a tool approval
 // about to time out looked like any other row.
 //
-// A tool approval and a Keeper Ask say when they were asked. A Gate row says
-// how long it had waited when the server answered. A Goal says when it was
-// proven, which is when it began to wait for the operator. A row whose time
-// cannot be read keeps its place after the rows that have one.
+// A tool approval, a Keeper Ask and the question of an installed Add-on say
+// when they were asked. A Gate row says how long it had waited when the server
+// answered. A Goal says when it was proven, which is when it began to wait for
+// the operator. A row whose time cannot be read keeps its place after the rows
+// that have one.
 
 import { html } from '../../lib/html'
 import { earliestFirst } from '../../lib/earliest-first'

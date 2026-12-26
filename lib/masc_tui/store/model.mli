@@ -497,7 +497,12 @@ val rebuild_attention : t -> t
 (** Recompute Channel 1 {!Attention.t} from authoritative work/knowledge
     slices without touching Channel 2 live health or Channel 3 incidents. *)
 
+val mark_all_answers_stale : t -> t
+(** Every answer of a read may be old. What the person opened stays open. *)
+
 val mark_all_domains_stale : t -> t
+(** {!mark_all_answers_stale}, and what the person opened closes. After a new
+    handshake it may belong to another workspace or another session. *)
 
 val selected_sandbox_keeper : t -> string option
 

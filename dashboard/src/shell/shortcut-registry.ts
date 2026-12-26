@@ -191,6 +191,18 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     workspaces: ['keepers'],
   },
   {
+    id: 'design-drafts',
+    group: 'timeline',
+    keys: ['←', '→', '1', '–', '5', 'Space'],
+    label: { ko: '디자인 시안 넘기기', en: 'Turn to a draft' },
+    description: {
+      ko: '디자인 보드에서 다른 시안을 앞에 놓습니다. 스페이스를 누르고 있는 동안에는 두 시안이 자리를 바꿉니다.',
+      en: 'On the design board, bring another draft. While Space is held, two drafts change places.',
+    },
+    keywords: ['arrow', 'space', 'design', 'draft', 'board', '디자인', '시안', '보드', '스페이스'],
+    workspaces: ['lanes'],
+  },
+  {
     id: 'models-move',
     group: 'models',
     keys: ['Alt+←', 'Alt+→'],

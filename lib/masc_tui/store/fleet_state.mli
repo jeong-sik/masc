@@ -97,7 +97,7 @@ type chat_stream_buffer = {
           [keeper_chat_operation_event] frames rather than a direct local
           [POST /api/v1/keepers/chat/stream] socket. *)
   seen_positions : Position_set.t;
-      (** Bounded set (at most [Fleet_chat_stream.max_seen_positions]) of frame positions
+      (** Bounded set (at most [Chat_stream_buffer.max_seen_positions]) of frame positions
           already applied to this buffer across direct [POST /chat/stream] and
           observer SSE delivery, used to ignore duplicate or replayed frames. *)
 }

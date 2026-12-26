@@ -30,8 +30,10 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
   | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_artifacts ->
       if pane_index = 1 then
         let max_scroll = Lazy.force max_detail_scroll in
+        (* A place past the end is drawn as the end. *)
+        let shown = Int.min max_scroll t.Knowledge_state.detail_scroll_offset in
         let detail_scroll_offset =
-          Store_scroll.clamp_scroll ~max_scroll (t.Knowledge_state.detail_scroll_offset + delta)
+          Store_scroll.clamp_scroll ~max_scroll (shown + delta)
         in
         { t with Knowledge_state.detail_scroll_offset }
       else
@@ -199,7 +201,6 @@ let mark_stale_all t =
     wiki_log = Observed.invalidate t.Knowledge_state.wiki_log;
     wiki_lint = Observed.invalidate t.Knowledge_state.wiki_lint;
     active_artifact_detail = Observed.invalidate t.Knowledge_state.active_artifact_detail;
-    pending_artifact_revision = None;
     artifact_checks = Observed.invalidate t.Knowledge_state.artifact_checks;
     world_memory = Observed.invalidate t.Knowledge_state.world_memory;
     memory_diffs = Knowledge_state.Memory_diff_map.map Observed.invalidate t.Knowledge_state.memory_diffs;

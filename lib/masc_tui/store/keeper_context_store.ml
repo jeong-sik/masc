@@ -1930,6 +1930,14 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
       in
       let merged_opt =
         match (resp, prev_opt) with
+        (* The source names one recording, so what was read past this page still
+           stands. *)
+        | ( Wire_keeper_tool_calls.Tool_result_page page
+          , Some (Wire_keeper_tool_calls.Tool_result_page prev) )
+          when page.offset = 0
+               && String.equal page.source_id prev.source_id
+               && page.next_offset < prev.next_offset ->
+            Some (Wire_keeper_tool_calls.Tool_result_page prev)
         | ( Wire_keeper_tool_calls.Tool_result_page page
           , ( Some (Wire_keeper_tool_calls.Tool_result_page _)
             | Some Wire_keeper_tool_calls.Tool_result_pending
@@ -2057,13 +2065,26 @@ let apply_tool_result ~observed_at ~keeper ~execution_id resp t =
             })
     t
 
+(* A newer page the reader stepped back from is read again on the way back. *)
+let mark_flow_pages_stale ks =
+  {
+    ks with
+    flow_generation = ks.flow_generation + 1;
+    turn_flow = Observed.invalidate ks.turn_flow;
+    newer_flow_pages =
+      List.map
+        (fun (cursor, page) -> (cursor, Observed.invalidate page))
+        ks.newer_flow_pages;
+    absent_turn_flow_ref = None;
+  }
+
 let mark_stale_all t =
   {
     by_keeper =
       String_map.map
         (fun ks ->
           {
-            ks with
+            (mark_flow_pages_stale ks) with
             turn_records = Observed.invalidate ks.turn_records;
             provider_input = Observed.invalidate ks.provider_input;
             provider_input_auth_denied = false;
@@ -2080,11 +2101,6 @@ let mark_stale_all t =
             turn_transcript = Observed.invalidate ks.turn_transcript;
             call_evidence = Observed.invalidate ks.call_evidence;
             call_evidence_auth_denied = false;
-            flow_generation = ks.flow_generation + 1;
-            flow_cursor = None;
-            newer_flow_pages = [];
-            turn_flow = Observed.unreported;
-            absent_turn_flow_ref = None;
             checkpoints = Observed.invalidate ks.checkpoints;
             checkpoints_auth_denied = false;
             checkpoints_absent = false;
@@ -2109,11 +2125,13 @@ let mark_stale_all t =
     oauth_providers = Observed.invalidate t.oauth_providers;
   }
 
+let close_opened t = { t with by_keeper = String_map.map reset_flow_pages t.by_keeper }
+
 let mark_keeper_context_stale ~keeper t =
   update_keeper ~keeper
     (fun ks ->
       {
-        ks with
+        (mark_flow_pages_stale ks) with
         turn_records = Observed.invalidate ks.turn_records;
         next_request = Observed.invalidate ks.next_request;
         next_request_absent = false;
@@ -2129,9 +2147,6 @@ let mark_keeper_context_stale ~keeper t =
           (if ks.prompt_capture_auth_denied then ks.prompt_diff
            else Observed.invalidate ks.prompt_diff);
         absent_prompt_diff_pair = None;
-        flow_generation = ks.flow_generation + 1;
-        turn_flow = Observed.invalidate ks.turn_flow;
-        absent_turn_flow_ref = None;
         checkpoints =
           (if ks.checkpoints_auth_denied then ks.checkpoints
            else Observed.invalidate ks.checkpoints);

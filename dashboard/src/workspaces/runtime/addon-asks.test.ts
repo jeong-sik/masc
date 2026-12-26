@@ -57,9 +57,9 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function openTab(role: 'admin' | 'worker' = 'admin') {
+function openTab(role: 'admin' | 'worker' = 'admin', installationId?: string) {
   authSession.value = makeSignedInSession({ role })
-  return render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  return render(html`<${RoutedScreen} screen=${AddonsTab} entityId=${installationId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
 }
 
 it('answers by choice, in words and by an explicit skip, and sends nothing while a question has no answer', async () => {
@@ -147,6 +147,19 @@ it('says before the answer whether it goes to the Keeper too, and afterwards whe
   const alert = await view.findByText(/its queue is closed/)
   expect(alert.textContent).toContain('alpha')
   await waitFor(() => expect(view.getAllByTestId('lane-addon-ask')).toHaveLength(1))
+})
+
+it('takes the answer to a question whose installation is gone, at the address of that installation', async () => {
+  const waiting = (id: string) => ask(id, 'The gate', [question('ability', { choices: [choice('str')] })])
+  asks = [waiting('gone'), waiting('table')]
+  const view = openTab('admin', 'gone')
+  const inCard = within(await view.findByTestId('lane-addon-ask'))
+  // A phone shows one of the two panes: the one with the question.
+  expect(view.container.querySelector('.md-split')?.getAttribute('data-pane')).toBe('detail')
+  fireEvent.click(inCard.getByRole('button', { name: 'Label str' }))
+  await act(async () => { fireEvent.click(inCard.getByRole('button', { name: '질문 응답 제출' })) })
+  expect(answered).toMatchObject([{ declaration_id: 'gone' }])
+  await waitFor(() => expect(view.queryByTestId('lane-addon-ask')).toBeNull())
 })
 
 it('keeps the answers of two installations that ask under one id apart', async () => {

@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads, noticeNamesFor } from '../../core/observer-notice'
+import { followReads } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -65,7 +65,9 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse, decodeUntoldKeeper } from './addon-asks'
+import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
+import { AddonAskCard } from './addon-asks'
+import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -136,7 +138,7 @@ import type {
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -151,7 +153,6 @@ function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] 
  */
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
-const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
 interface CreateDeclarationDraft extends DeclarationChoices {
   readonly edited: boolean
@@ -317,15 +318,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canManageWorkspaceContent(authSession.peek())
 
-  const loadAsks = (reason: 'mount' | 'sse' | 'manual') => resourceCache.fetch<LaneAddonAsksResponse>(
-    LANE_ADDON_ASKS_KEY,
-    (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
-      signal,
-      decode: decodeLaneAddonAsksResponse,
-    }),
-    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
-  )
-
   const loadAddons = (
     reason: 'mount' | 'sse' | 'manual' = 'mount',
     // How the Keeper subscriptions are read along; null leaves them as they were read.
@@ -337,7 +329,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      loadAsks(reason),
+      readLaneAddonAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -456,7 +448,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
       if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void loadAsks('sse')
+      void readLaneAddonAsks('sse')
     })
 
     return () => {
@@ -715,6 +707,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && props.entityId === selectedInstance?.instance_id
   const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
     || (addressedDeclared && selectedModule?.installationId === props.entityId)))
+  // A question stays open when its installation is switched off or removed. The address of that installation then leads to
+  // a past record or to another module, and its questions stand beside that until the reader picks something here.
+  const asksOfAddress = !selectionMatches && addonsObs.kind === 'value' && props.entityId !== undefined
+    && explicitTarget === null && selectedId === null && pastOverride === null
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
+    ? { kind: 'rack' }
+    : { kind: 'module', installationId: (asksOfAddress ? props.entityId : selectedModule?.installationId) ?? null })
+  const shownAsks = selectionMatches || asksOfAddress ? scopedAsks.visible : []
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
     && (explicitTarget !== null || props.entityId === undefined || exactWorker
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
@@ -752,6 +752,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const musicStudioAddress = selectedActiveMusicLane && selectedInstance !== null && addonsObs.kind === 'value'
     ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
     : undefined
+  const selectedInstallation = selectedInstance !== null && addonsObs.kind === 'value'
+    ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
+    : undefined
+  const selectedDesignBoard = selectedInstallation !== undefined && addonsObs.kind === 'value'
+    && designStudioAt(addonsObs.data, selectedInstallation) !== undefined ? designBoardPath(selectedInstallation) : undefined
   const musicDiagnostic = (() => {
     if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
     if (musicCap.state === 'absent') {
@@ -995,22 +1000,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return result.kind === 'refused' ? result.reason : null
   }
 
-  // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess() || !selectionMatches || rackError || !isEpochCurrent(epoch)) return
-    if (selectedModule?.installationId && selectedModule.installationId !== ask.declaration_id) return
+    if (!hasAdminAddonAccess() || rackError || !isEpochCurrent(epoch) || !shownAsks.includes(ask)) return
     const startEpoch = currentSessionEpoch()
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
-        declaration_id: ask.declaration_id,
-        ask_id: ask.ask_id,
-        answers,
-      }, { decode: decodeUntoldKeeper })
+      const res = await answerLaneAddonAsk(ask, answers)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })
+        const told = res.value
+        setBanner(told?.delivered === false
+          ? { kind: 'err', text: `응답은 기록했지만 Keeper ${told.keeper} 에게 전하지 못했습니다: ${told.detail}` }
+          : null)
         pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
         await loadAddons('manual')
       } else {
@@ -1213,8 +1215,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
-  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
-    ? { kind: 'rack' } : { kind: 'module', installationId: selectedModule?.installationId ?? null })
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1570,6 +1570,35 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
+  `
+  const asksPanel = shownAsks.length > 0 && html`
+    <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
+      <div className="wka-h">
+        <h2>열린 Add-on 질문 (${shownAsks.length})</h2>
+      </div>
+      ${shownAsks.map((ask) => {
+        const key = addonAskKey(ask)
+        return html`
+          <${AddonAskCard}
+            key=${key}
+            ask=${ask}
+            draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
+            isAdmin=${isAdmin}
+            canAnswer=${canAdminAddons}
+            sending=${sendingAsks.has(key)}
+            ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
+            onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+              setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
+            onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+          />
+        `
+      })}
+      ${scopedAsks.otherCount > 0 && html`
+        <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+          다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
+        </div>
+      `}
+    </div>
   `
   const detailPane = html`
     <div className="la-detail">
@@ -1958,6 +1987,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
+      ${asksOfAddress && asksPanel}
       ${!selectionMatches && !showPast && selectedModule && html`
         <p className="la-notice" role="status">원래 선택한 대상을 찾지 못해 아래 항목은 미리보기만 가능합니다. 작업하려면 목록에서 대상을 선택하세요.</p>
       `}
@@ -1968,6 +1998,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
+              ${selectedDesignBoard !== undefined && html`<a className="btn-primary" href=${`#${selectedDesignBoard}`}>디자인 보드 열기</a>`}
               ${selectedSource && html`
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
@@ -2013,34 +2044,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
-      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
-        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
-          <div className="wka-h">
-            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
-          </div>
-          ${scopedAsks.visible.map((ask) => {
-            const key = addonAskKey(ask)
-            return html`
-              <${AddonAskCard}
-                key=${key}
-                ask=${ask}
-                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
-                isAdmin=${isAdmin}
-                canAnswer=${canAdminAddons}
-                sending=${sendingAsks.has(key)}
-                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
-              />
-            `
-          })}
-          ${scopedAsks.otherCount > 0 && html`
-            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
-            </div>
-          `}
-        </div>
-      `}
+      ${!asksOfAddress && asksPanel}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
@@ -2231,7 +2235,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="상세"
                 defaultMasterWidth=${416}
                 maxMasterWidth=${1100}
-                selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
+                selectionKey=${(asksOfAddress && shownAsks.length > 0 ? props.entityId : selectedModule?.id ?? selectedPastKey) ?? WHOLE_RACK_KEY}
                 detailWithoutPick=${true}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}

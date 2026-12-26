@@ -327,11 +327,11 @@ let test_a_started_act_is_not_started_by_the_next_worker () =
     worker.barrier := None;
     declare "quiz.toml";
     await clock (fun () -> serving ~config worker);
-    (* This pass finds the old instance superseded. *)
-    declare "quiz.toml";
-    check bool "its binding is gone" false
-      (Sys.file_exists (Filename.concat (Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config))
-        (Lane_addon_store.binding_path old_instance)));
+    let old_binding = Filename.concat (Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config))
+      (Lane_addon_store.binding_path old_instance) in
+    (* The pass after the new worker's first observation is saved finds the
+       old instance superseded. *)
+    await clock (fun () -> declare "quiz.toml"; not (Sys.file_exists old_binding));
     check (pair string string) "accepted on the receipt of its start" (old_instance, request_id)
       (handed_over (dispatch_of (tick config ~now:216.) "quiz-lost"));
     check (list string) "started once" [ request_id ] !(worker.calls);

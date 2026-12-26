@@ -18,7 +18,7 @@ MASC의 핵심 도메인 용어와 경계를 정의한다. 같은 개념에는 �
 |---|---|---|
 | **Lane** | 독립적으로 상태를 유지하며 순차 실행되는 처리 단위. Keeper 턴, 내부 작업, Lane Add-on이 각자 자기 Lane을 갖는다. | Keeper Lane, Internal Job, Lane Add-on |
 | **Internal Job** (내부 작업) | 서버 자체가 정해진 JSON 출력(`exact-output`)을 받기 위해 모델을 호출하는 백그라운드 작업. Keeper가 아니며 `.masc/config/runtime.toml`의 `[runtime.exact_output_lanes.*]`로 설정한다. | `verifier_exact`, `hitl_auto_judge`, `board_attention_exact`, `librarian_exact`, `librarian_memory`, `workspace_memory_curator`, `candle_appraiser` |
-| **Lane Add-on** (Add-on) | `lane.toml` 매니페스트로 설치해 도구·스킬·관측·동작을 확장하는 독립 워커 패키지. 확장 패키지 명칭은 **Add-on**으로 통일한다. | `webhook`, `browser`, `radio`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `msx-machine`, `dos-machine`, `candle-appraiser`, `music-studio`, `vst-phrase` |
+| **Lane Add-on** (Add-on) | `lane.toml` 매니페스트로 설치해 도구·스킬·관측·동작을 확장하는 독립 워커 패키지. 확장 패키지 명칭은 **Add-on**으로 통일한다. | `webhook`, `browser`, `radio`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `msx-machine`, `dos-machine`, `candle-appraiser`, `music-studio`, `design-studio`, `vst-phrase` |
 | **Connector** (커넥터) | Slack, Discord, Telegram, iMessage 등 외부 메신저와 작업 공간을 잇는 양방향 입출력 경계. Add-on이나 OAuth 외부 도구 연결과 구분한다. | Slack 앱 게이트웨이, Discord 게이트웨이, iMessage 폴러 |
 
 ### Patchbay와 패널 심의 (`[fusion]`)
@@ -115,7 +115,7 @@ Keeper가 외부 효과를 일으키는 도구를 호출하기 직전에 거치�
 Keeper의 명령 실행과 파일 편집을 격리하는 실행 환경이다. `docker`, `microvm`(`apple_container`, `nerdctl_kata`, `microsandbox`), `remote_ssh` 세 프로필과 명시적 네트워크 정책(`none`, `inherit`, `policy`)을 지원한다.
 
 ### Memory OS
-MASC가 소유하는 영속 도메인 기억 계층이다. 각 Keeper의 단일 사서 기록기(`Librarian_writer`)가 `<keeper>.memory-log.jsonl`과 `<keeper>.memory-current.json`을 관리하며, 직접 기록(`keeper_memory_write`), 정확한 ID 기반 철회(`keeper_memory_retract`), Librarian 추출·정리(Molt)를 모두 단일 원장으로 기록한다. 작업 공간 전체 수준에서는 `.masc/workspace-memory/`의 공유 원장과 큐레이터 브리핑을 유지한다.
+MASC가 소유하는 영속 도메인 기억 계층이다. 각 Keeper의 단일 사서 기록기(`Librarian_writer`)가 `<keeper>.memory-log.jsonl`과 `<keeper>.memory-current.json`을 관리하며, 직접 기록(`keeper_memory_write`), 정확한 ID 기반 철회(`keeper_memory_retract`), Librarian 추출·정리(Molt)를 모두 단일 원장으로 기록한다. 작업 공간 전체가 함께 읽는 기억은 `.masc/world_memory.db`에 있고, 어느 Keeper의 사실들이 같은 주장인지는 큐레이터가 `.masc/workspace-memory/ledger.json`에 적는다.
 
 ### Skill (스킬)
 `[[skills.sources]]` 아래 `<name>/SKILL.md`로 선언하는 재사용 가능한 절차 문서다. `Agent_core.Skill_document.decode`가 frontmatter 계약을 검증하며, Keeper는 `keeper_skill` 도구로 고정된 스냅샷의 본문을 필요할 때 읽는다.

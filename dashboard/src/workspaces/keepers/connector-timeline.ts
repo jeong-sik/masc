@@ -1,5 +1,5 @@
 import {
-  useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
@@ -387,7 +387,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     observer.observe(nav)
     return () => observer.disconnect()
   }, [filters.services, counts])
-  const shown = useMemo(() => results.slice(0, limit), [results, limit])
+  // A new row may push the keyboard selection just beyond the last page.
+  // Locate it before slicing so it never unmounts or loses its group.
+  const selectedIndex = useMemo(() => cursorRow === null ? -1
+    : results.findIndex(row => row.id === cursorRow), [results, cursorRow])
+  // Include the selection and its next neighbour so ArrowUp then ArrowDown
+  // can return across this boundary. Only paging changes the saved limit.
+  const extent = Math.max(limit, selectedIndex + 2)
+  const shown = useMemo(() => results.slice(0, extent), [results, extent])
+  const loadMore = useCallback(() => setLimit(n => Math.max(n, shown.length) + batch), [shown.length])
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
   // A direct receipt link always keeps its target at the top level.
@@ -402,8 +410,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const navCount = items.length
   const cursorIndex = cursorRow === null ? -1 : itemForRow(items, cursorRow)
   useLayoutEffect(() => {
-    if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
-  }, [cursorRow, cursorIndex])
+    if (cursorRow !== null && selectedIndex < 0) setCursorRow(null)
+  }, [cursorRow, selectedIndex])
   // Changing the layout or the time unit is an explicit action. A new
   // page may move the selected row while the reader is looking elsewhere.
   useLayoutEffect(() => {
@@ -452,7 +460,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         const nextIdx = Math.min(navCount - 1, cursorIndex + 1)
         moveTo(nextIdx)
         if (remaining > 0 && nextIdx === navCount - 1) {
-          setLimit((n) => n + batch)
+          loadMore()
         }
         return
       }
@@ -472,7 +480,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if (event.code === 'End') {
         event.preventDefault()
         moveTo(navCount - 1)
-        if (remaining > 0) setLimit((n) => n + batch)
+        if (remaining > 0) loadMore()
         return
       }
 
@@ -486,13 +494,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focused, navCount, remaining, cursorIndex, items])
-  useEffect(() => {
+  }, [focused, navCount, remaining, cursorIndex, items, loadMore])
+  useLayoutEffect(() => {
     if (!openReceipts.size) return
-    const visible = new Set(shown.map(row => row.id))
-    const kept = [...openReceipts].filter(id => visible.has(id))
-    if (kept.length !== openReceipts.size) setOpenReceipts(new Set(kept))
-  }, [shown, openReceipts, setOpenReceipts])
+    const kept = new Set<string>()
+    for (const row of results) {
+      if (row.flow === 'in' && openReceipts.has(row.id)) kept.add(row.id)
+      if (kept.size === openReceipts.size) return
+    }
+    setOpenReceipts(kept)
+  }, [results, openReceipts, setOpenReceipts])
   const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current
@@ -508,11 +519,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) setLimit(n => n + batch)
+      if (entries.some(entry => entry.isIntersecting)) loadMore()
     }, { rootMargin: '360px 0px' })
     observer.observe(next.current)
     return () => observer.disconnect()
-  }, [remaining, limit, mode])
+  }, [remaining, loadMore, mode])
   const input = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => e.currentTarget.value
   const chip = (key: string, label: string, remove: () => void) => html`
     <button type="button" key=${key} aria-label=${label + ' 필터 해제'} onClick=${remove}>
@@ -609,7 +620,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
     open=${row.flow === 'in' ? openReceipts.has(row.id) : expanded.has(row.id)}
     toggle=${row.flow === 'in' ? toggleReceipt : toggleRow} />`
-  const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${() => setLimit(n => n + batch)}>
+  const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
     더 보기 · ${remaining}건 남음
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`

@@ -314,6 +314,26 @@ describe('ScheduleActionDialog', () => {
     expect(sent()).toMatchObject({ due_at_iso: iso(31, 8, 30, 15) })
   })
 
+  it('keeps the server instant when a zone cannot be previewed and drops it from a changed rule', () => {
+    const due = '2027-02-01T03:12:00.000Z'
+    const { view, form, sent } = editor(editing({
+      repeat: { kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'Pacific/Unknown' }, nextDueAt: due,
+    }))
+    const saved = () => form.querySelector<HTMLTimeElement>('[data-source="server"] time')
+    const preview = () => form.querySelector<HTMLTimeElement>('[data-source="browser"] time')
+    expect(saved()?.dateTime).toBe(due)
+    expect(preview()).toBeNull()
+    expect(form.querySelector('.wk-when-next[role="status"]')).not.toBeNull()
+    fireEvent.submit(form)
+    expect(sent()).not.toHaveProperty('recurrence_timezone')
+    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: 'UTC' } })
+    expect(form.querySelector('.wk-when-next[role="status"]')).toBeNull()
+    expect(saved()).toBeNull()
+    const first = new Date(preview()!.dateTime)
+    expect(first.getTime()).toBeGreaterThan(NOW.getTime())
+    expect(first.getUTCHours()).toBe(9)
+  })
+
   it('previews each day on the chosen clock and sends the start date for the server to resolve', () => {
     const { view, form, button, sent } = editor(editing({
       repeat: { kind: 'daily', hour: 9, minute: 0, second: 17, zone: 'UTC' }, nextDueAt: null, dueAt: null,

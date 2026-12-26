@@ -119,8 +119,8 @@ describe('what is sent for a time', () => {
     expect(runs(inTenMinutes).storedDue).toBe(NOW + 600_000)
     const changed = { ...inTenMinutes, draft: toKst(inTenMinutes.draft) }
     expect(runs(changed)).toEqual({ storedDue: null, preview: nextRuns(chosenWhen(changed.draft), NOW, 3) })
-    const unsupported = { ...twiceADay.draft, cron: { ...twiceADay.draft.cron, zone: 'Unsupported/Zone' } }
-    expect(runs({ ...twiceADay, stored: unsupported, draft: unsupported })).toEqual({
+    const unsupported = stored({ kind: 'cron', expression: '0 9,18 * * *', zone: 'Unsupported/Zone' }, '2026-12-27T18:00:00Z')
+    expect(runs(unsupported)).toEqual({
       storedDue: Date.parse('2026-12-27T18:00:00.000Z'), preview: null,
     })
   })

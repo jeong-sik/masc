@@ -14,8 +14,7 @@
     the missing parent components and the leaf; it is built from
     [with_deepest_existing_parent] and [split_leaf_components].
     [with_open_directory_components] opens a chain of directories below a
-    parent and calls [on_missing] when one of them does not exist.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    parent and calls [on_missing] when one of them does not exist. *)
 
 val created_file_permissions : int
 

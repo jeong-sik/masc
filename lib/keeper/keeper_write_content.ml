@@ -1,5 +1,8 @@
 type t = Text of string | Artifact of Tool_output.artifact_ref | Patch_input
 type error = Invalid of string | Unavailable of string
+
+let content_required = Invalid "Write requires explicit content or content_artifact"
+
 let of_args = function
   | `Assoc fields ->
     (match List.assoc_opt "content_artifact" fields, List.assoc_opt "content" fields with
@@ -20,7 +23,7 @@ let of_args = function
        (match Keeper_tool_write_mode.of_args (`Assoc fields) with
         | Ok Keeper_tool_write_mode.Patch -> Ok Patch_input
         | Ok (Keeper_tool_write_mode.Overwrite | Keeper_tool_write_mode.Append) ->
-          Error (Invalid "Write requires explicit content or content_artifact")
+          Error content_required
         | Error detail -> Error (Invalid (Keeper_tool_write_mode.rejection_message detail)))
      | None, Some _ -> Error (Invalid "content must be a string"))
   | _ -> Error (Invalid "Write arguments must be an object")

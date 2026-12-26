@@ -19,8 +19,7 @@
     [publication_execution_of_error_effect] turn it into an execution.
     [finish_recovery_guarded_write] finishes a write that ran under a
     publication recovery lane. When the lane could not be released it returns
-    the attempt that [publication_recovery_cleanup_failed_attempt] builds.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    the attempt that [publication_recovery_cleanup_failed_attempt] builds. *)
 open Keeper_tool_filesystem_runtime_write_types
 
 val file_write_attempt_to_execution :
@@ -47,14 +46,9 @@ val finish_recovery_guarded_write :
   keeper_name:string ->
   target:string ->
   observe_result:('a -> publication_callback_observation) ->
-  finish:('a ->
-          (file_write_attempt,
-           string)
-          result) ->
+  finish:('a -> file_write_attempt) ->
   'a Fs_compat.Publication_recovery.lane_outcome ->
-  (file_write_attempt,
-   string)
-  result
+  file_write_attempt
 
 val content_write_observation :
   (unit,

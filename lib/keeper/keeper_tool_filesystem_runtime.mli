@@ -92,39 +92,30 @@ val write_call_summary : requested_target:string -> string option
     {!approved_write_of_gate_input}. [None] when the target is blank. *)
 
 
-type prepared_edit
+type prepared_file
+(** One file opened for one Edit or Write before the call runs. It is good for
+    that call only: it grants no permission and proves no replay. *)
 
-type edit_preparation_error =
-  | Edit_path_refused of Keeper_alerting_path.path_refusal
-  | Edit_resource_unavailable of string
+type file_preparation_error =
+  | File_path_refused of Keeper_alerting_path.path_refusal
+  | File_unavailable of string
 
-val edit_preparation_error_to_execution : edit_preparation_error -> Keeper_tool_execution.t
-
-val prepare_edit :
+val prepare_file :
   sw:Eio.Switch.t ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   args:Yojson.Safe.t ->
-  (prepared_edit option, edit_preparation_error) result
-(** Prepare translated Shared_mount Patch arguments against existing regular
-    source and parent directories. Unsupported or missing resources retain the
-    ordinary Serial path. This never writes, grants permission or proves replay. *)
+  (prepared_file option, file_preparation_error) result
+(** Prepare the translated arguments of an Edit or Write of a tree on this host.
+    An Edit needs its source and both parent directories to exist. A Write takes
+    a file that does not exist yet, and directories that are missing. [None]
+    leaves the call on the ordinary Serial path. This never writes, creates or
+    asks the Gate. *)
 
-val prepared_edit_scopes : prepared_edit -> Agent_core.Tool_contract.Resource_scope.t list
-(** Producer-owned target writes and resolved source reads, with physical
-    directory identities and ancestry. This grants no permission or replay. *)
-
-type prepared_write
-
-val prepare_write :
-  sw:Eio.Switch.t -> config:Workspace.config ->
-  meta:Keeper_meta_contract.keeper_meta -> args:Yojson.Safe.t ->
-  (prepared_write option, string) result
-(** Prepare Shared_mount Overwrite/Append against existing physical parents.
-    New target files are supported; missing parents and endpoint trees retain
-    ordinary execution. No Gate decision, creation or write is performed. *)
-
-val prepared_write_scopes : prepared_write -> Agent_core.Tool_contract.Resource_scope.t list
+val prepared_file_scopes :
+  prepared_file -> Agent_core.Tool_contract.Resource_scope.t list
+(** What the call reads and writes, by physical directory identity and
+    ancestry, so that calls on other files may overlap with it. *)
 
 val handle_file_write_with_outcome :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
@@ -136,8 +127,7 @@ val handle_file_write_with_outcome :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   ?replay_gate_input:Yojson.Safe.t ->
-  ?prepared_edit:prepared_edit ->
-  ?prepared_write:prepared_write ->
+  ?prepared_file:prepared_file ->
   args:Yojson.Safe.t ->
   unit ->
   Keeper_tool_execution.t

@@ -81,7 +81,7 @@ let fits_ceiling_for ctx descriptor =
   Tool_projection.within_ceiling ~model_projection:(result_projection_for ctx descriptor)
 ;;
 
-let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
+let handle_filesystem ?prepared_file ctx descriptor args =
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_read_file ->
     Some
@@ -99,7 +99,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant
-         ?prepared_edit ?prepared_write
+         ?prepared_file
          ~args
          ())
   | Tool_ide_annotate ->
@@ -753,7 +753,7 @@ let after_the_call (ctx : context) ~descriptor call_effect answered =
 (* The writers of a call's result go on the session record before the result
    goes back ({!Keeper_tool_entry}): those known before the call, before it
    runs; those its handler names, after it ran. *)
-let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
+let rec handle ?prepared_file ctx ~descriptor ~args =
   (* Choose the owner once for both the session record and Execute. A
      deferred command gets a new factory from the call's meta. A foreground
      guest uses the turn's frozen factory, including its network override. *)
@@ -782,7 +782,7 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
   | Ok () ->
     let run () =
       match descriptor.Keeper_tool_descriptor.executor with
-      | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
+      | Filesystem -> handle_filesystem ?prepared_file ctx descriptor args
       | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in

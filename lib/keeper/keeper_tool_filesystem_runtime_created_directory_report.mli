@@ -18,8 +18,7 @@
     [observe_created_directory_commit] logs a commit with the failure and the
     sync failures it holds; [observe_created_directory_failure_backtrace] and
     [observe_created_directory_sync_outcome] are the log lines it is built
-    from.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    from. *)
 open Keeper_tool_filesystem_runtime_write_types
 
 val created_directory_target_effect_to_string :

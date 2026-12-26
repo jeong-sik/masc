@@ -5,6 +5,7 @@ import type { Inside } from './inside.ts'
 import { meantIn } from './meant.ts'
 import type { Facts } from './page.ts'
 import { isCovered, isInked } from './reading.ts'
+import { isHalted, paceOf } from './rest.ts'
 
 const SAYS = [
   ['absent', 'words that do not show in the picture, as when no font here has their letters'],
@@ -19,6 +20,7 @@ const SAYS = [
   ['written', 'words that a style writes'],
   ['typed', 'whether the words in a field fit into it, and whether anything lies over them'],
   ['framed', 'what a frame shows'],
+  ['endless', 'other instants of what never comes to rest, such as a spinner'],
   ['rest', 'the words after the first 6000 lines'],
   ['meant', 'what data-meant says without a kind of fault and a reason, as in data-meant="contrast: why"'],
 ] as const
@@ -28,14 +30,19 @@ export interface Unread { readonly why: (typeof SAYS)[number][0]; readonly at: s
 
 /** What no reading of the page sees. Runs inside it. */
 export function readUnread({ style, shown, hidden, placeOf }: Inside): Unread[] {
-  const found: Unread[] = [], WORDS = /"[^"]*[\p{L}\p{N}][^"]*"|\b(counters?|attr)\(/u
+  const found: Unread[] = [], WORDS = /"[^"]*[\p{L}\p{N}][^"]*"|\b(counters?|attr)\(/u, isSeen = (e: Element) => style(e).display !== 'none' && shown(e) && !hidden(e)
   for (const e of document.body.querySelectorAll('*')) {
-    if (style(e).display === 'none' || !shown(e) || hidden(e)) continue
+    if (!isSeen(e)) continue
     if (['::before', '::after'].some(part => WORDS.test(getComputedStyle(e, part).content))) found.push({ why: 'written', at: placeOf(e) })
     if (e.matches('iframe, object, embed')) found.push({ why: 'framed', at: placeOf(e) })
   }
+  // All has ended that ends.
+  const goes = [...document.querySelectorAll<SVGAnimationElement>('animate, animateTransform, animateMotion, set')].flatMap(a => (paceOf(a)?.duration ? a.targetElement ?? [] : []))
+  const turns = document.getAnimations().flatMap(a => (a.timeline === document.timeline && a.effect instanceof KeyframeEffect && a.effect.getComputedTiming().endTime === Infinity && !isHalted(a) ? a.effect.target ?? [] : []))
+  for (const at of new Set([...turns, ...goes].filter(isSeen).map(placeOf))) found.push({ why: 'endless', at })
   return found
 }
+readUnread.uses = [isHalted, paceOf]
 
 const WORD = /[\p{L}\p{N}]/u
 const whyNot = (l: Lettered): Unread['why'] | undefined => {

@@ -2,7 +2,7 @@
 // after that. No time goes by: an instant is set and never waited for, so it
 // looks the same each time. The functions run inside the page.
 import { markIn, placeAround } from './content.ts'
-import { paceOf, settleScrolled } from './rest.ts'
+import { isHalted, paceOf, settleScrolled } from './rest.ts'
 
 /** A property, and what it is at each stop. */
 export interface Change { readonly property: string; readonly values: readonly string[] }
@@ -52,13 +52,6 @@ export interface Opening {
   readonly stands: readonly Stand[]
 }
 
-/** Its author stopped it. What waits to come into view stands still too, and its styles say that it runs. */
-function isHalted(a: Animation): boolean {
-  if (!(a instanceof CSSAnimation) || !(a.effect instanceof KeyframeEffect) || !a.effect.target) return false
-  const { animationName, animationPlayState } = getComputedStyle(a.effect.target, a.effect.pseudoElement), states = animationPlayState.split(', ')
-  return states[animationName.split(', ').lastIndexOf(a.animationName) % states.length] === 'paused'
-}
-
 /**
  * Lets the page open again, and stops it so many ms after that. What goes with
  * the scroll stays where the top of the page has it. `below` that, where nobody
@@ -74,16 +67,17 @@ async function openedAt(ms: number, below: boolean): Promise<{ readonly a: Anima
     ({ a, when: a.timeline !== document.timeline ? 'scroll' : a.playState === 'paused' ? 'view' : 'opening' }))
   const timed = new Set(all.filter(one => one.when !== 'scroll').map(one => one.a))
   for (const a of timed) { a.pause(); a.currentTime = ms }
-  for (const svg of document.querySelectorAll<SVGSVGElement>('svg:not(svg svg)')) { svg.pauseAnimations(); svg.setCurrentTime(ms / 1000) }
+  for (const svg of document.querySelectorAll('svg')) { svg.pauseAnimations(); svg.setCurrentTime(ms / 1000) }
   if (below) await settleScrolled()
   // What has the time of the page and was not there before began only because something else was set just now.
   for (const a of document.getAnimations()) if (!timed.has(a) && !isHalted(a) && a.timeline === document.timeline) try { a.finish() } catch { a.pause() }
   return all
 }
+openedAt.uses = [isHalted, settleScrolled]
 
 /** Draws the page as it is so many ms after it has opened: its first screen, or also what lies `below` that. */
 export async function stopAt(ms: number, below: boolean): Promise<void> { await openedAt(ms, below) }
-stopAt.uses = [isHalted, openedAt, settleScrolled]
+stopAt.uses = [openedAt]
 
 /** Reads all that moves, or what moves the element `at`, and how it stands at these instants. Null where there is no such element. */
 export async function readOpening(mark: string, at: string | null, moments: readonly number[]): Promise<Opening | null> {
@@ -142,4 +136,4 @@ export async function readOpening(mark: string, at: string | null, moments: read
   for (const ms of moments) stands.push(await standAt(ms))
   return { moves: found.map(f => f.move), ends, rest, stands }
 }
-readOpening.uses = [isHalted, openedAt, markIn, placeAround, paceOf, settleScrolled]
+readOpening.uses = [openedAt, markIn, placeAround, paceOf]

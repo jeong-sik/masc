@@ -71,8 +71,8 @@ let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_b
 let markdown_block text =
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
-let markdown_block_json ?(allow_subteam = false) ~mentionable text =
-  markdown_block (Keeper_chat_slack_text.markdown_of_text ~allow_subteam ~mentionable text)
+let markdown_block_json ?mask ?(allow_subteam = false) ~mentionable text =
+  markdown_block (Keeper_chat_slack_text.markdown_of_text ?mask ~allow_subteam ~mentionable text)
 
 let mention_block_json user_ids =
   let text =
@@ -146,18 +146,18 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true)
+let content_blocks_of_text ?mask ?base_url ?(expand_images = true) ?(allow_subteam = true)
     ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
     let media = media_blocks_of_text ?base_url ~expand_images text in
     let block_budget = slack_max_blocks - reserved - List.length media - 1 in
     let { Keeper_chat_slack_chart.text = drawn; visuals; _ } =
-      Keeper_chat_slack_text.draw_reply ~block_budget ~open_fence:Keep text
+      Keeper_chat_slack_text.draw_reply ?mask ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
-      else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
+      else [ markdown_block_json ?mask ~allow_subteam ~mentionable drawn ]
     in
     text_blocks @ media @ visuals
 
@@ -171,9 +171,8 @@ let message_blocks_of_text ~mention_user_ids text =
 
 let file_comment_text ~mention_user_ids content =
   let text =
-    Keeper_chat_slack_text.redact content
-    |> Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
-         ~escape:Keeper_chat_slack_text.escape_mrkdwn_text
+    Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
+      ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
   in
   match mention_user_ids with
   | [] -> text

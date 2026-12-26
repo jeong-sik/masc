@@ -22,9 +22,10 @@ val slack_files_prepare :
   Keeper_surface_post.slack_files ->
   (Slack_rest_client.upload_file_spec list, string) result
 
-val slack_text_blocks : mention_user_ids:string list -> string -> Yojson.Safe.t list
-(** The blocks of a question without controls. A text over one message shows
-    the part that fits, then says that the rest is on the dashboard. *)
+val slack_question_blocks : string -> Yojson.Safe.t list
+(** The blocks of a question without controls, drawn from the text on record,
+    whose secrets are masked. A text over one message shows the part that fits,
+    then says that the rest is on the dashboard. *)
 
 val slack_post_blocks :
   mention_user_ids:string list ->

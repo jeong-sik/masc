@@ -127,16 +127,17 @@ let escape_keeping_mentions ?(allow_subteam = false) ~mentionable ~escape text =
   copy 0 0;
   Buffer.contents buffer
 
-let markdown_of_text ?(allow_subteam = false) ~mentionable text =
-  redact text
+let markdown_of_text ?(mask = redact) ?(allow_subteam = false) ~mentionable text =
+  mask text
   |> escape_keeping_mentions ~allow_subteam ~mentionable
        ~escape:Slack_wire_text.without_mentions
 
 let fallback_chars text = Slack_limits.utf_16_units (escape_mrkdwn_text text)
 
-let draw_reply ?block_budget ~open_fence text =
+let draw_reply ?mask ?block_budget ~open_fence text =
   let fits prose =
-    Slack_limits.utf_16_units (markdown_of_text ~mentionable:[] prose) <= Slack_limits.markdown_text_chars
+    Slack_limits.utf_16_units (markdown_of_text ?mask ~mentionable:[] prose)
+    <= Slack_limits.markdown_text_chars
   in
   Keeper_chat_slack_chart.split ?block_budget ~fits ~open_fence text
 

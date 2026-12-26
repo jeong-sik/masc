@@ -45,9 +45,9 @@ let with_env key value f =
 (* The export runs a command in the Keeper's sandbox. With no turn factory that
    is the Docker fallback, so a fake [docker] on PATH is what stands in for the
    container -- the same stand-in the sandbox read backend's own suite uses. It
-   answers [run] with as many bytes as the test asked for, regardless of the
-   argv, so the size the handler sees is the test's choice. *)
-let with_fake_docker_emitting ~bytes f =
+   answers [run] with the file the test wrote, regardless of the argv, so what
+   the handler sees is the test's choice. *)
+let with_fake_docker_printing ~file f =
   let dir = temp_dir () in
   let docker = Filename.concat dir "docker" in
   write_file docker (Sandbox_read_fixture.guest_payload (Printf.sprintf
@@ -55,10 +55,10 @@ let with_fake_docker_emitting ~bytes f =
         case \"$1\" in\n\
         \  info) printf '[]\\n'; exit 0;;\n\
         \  image) printf '[]\\n'; exit 0;;\n\
-        \  run) printf '%%*s' %d '' | tr ' ' 'x'; exit 0;;\n\
+        \  run) cat %s; exit 0;;\n\
         \  *) exit 2;;\n\
         esac\n"
-       bytes));
+       (Filename.quote file)));
   Unix.chmod docker 0o755;
   let path =
     match Sys.getenv_opt "PATH" with
@@ -73,7 +73,7 @@ let export_request path = `Assoc [ "action", `String "export"; "path", `String p
 
 let never_writes _ = Alcotest.fail "export must not write into the peer's tree"
 
-let run_transfer ~base ~emitting ~args =
+let run_transfer ~base ~content ~args =
   let config = Workspace.default_config base in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ "base", "alpine:test" ];
   let meta =
@@ -87,8 +87,9 @@ let run_transfer ~base ~emitting ~args =
   in
   let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   ensure_dir (Filename.concat host_root "scratch");
-  write_file (Filename.concat host_root "scratch/artifact.bin") (String.make emitting 'x');
-  with_fake_docker_emitting ~bytes:emitting @@ fun () ->
+  let file = Filename.concat host_root "scratch/artifact.bin" in
+  write_file file content;
+  with_fake_docker_printing ~file @@ fun () ->
   Keeper_peer_artifact.handle
     ~config
     ~meta
@@ -98,7 +99,8 @@ let run_transfer ~base ~emitting ~args =
 ;;
 
 let run_export ~base ~emitting =
-  run_transfer ~base ~emitting ~args:(export_request "scratch/artifact.bin")
+  run_transfer ~base ~content:(String.make emitting 'x')
+    ~args:(export_request "scratch/artifact.bin")
 ;;
 
 (* One byte past the ceiling is what the read asks for, and it is the only way
@@ -158,7 +160,7 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let execution =
-    run_transfer ~base ~emitting:8
+    run_transfer ~base ~content:(String.make 8 'x')
       ~args:
         (`Assoc
             [ "action", `String "attach"
@@ -197,6 +199,48 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
   Alcotest.(check bool) "the Keeper that attached it may post it" true
     (readable "peer-exporter");
   Alcotest.(check bool) "another Keeper may not" false (readable "another-keeper")
+;;
+
+(* The post that names a text file hides the Keeper's secrets in its own text,
+   and the people who open the file read no more than that. What stands around a
+   secret stays, so that a script they download still runs. A file that is no text
+   is kept whole, since a mask inside it would break it. *)
+let test_an_attached_text_file_hides_the_keepers_secret () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
+  let value = "Zq81mmTPfk22" in
+  (match
+     Masc.Keeper_secret_projection.set_env_entry ~base_path:base ~keeper_name:"peer-exporter"
+       ~scope:Masc.Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let attached content =
+    let execution =
+      run_transfer ~base ~content
+        ~args:(`Assoc [ "action", `String "attach"; "path", `String "scratch/artifact.bin" ])
+    in
+    match execution.Keeper_tool_execution.data with
+    | None -> Alcotest.fail execution.Keeper_tool_execution.raw_output
+    | Some data ->
+      let id = Yojson.Safe.Util.(member "attachment_id" data |> to_string) in
+      (match Attachment_store.get_bytes (Attachment_store.create ~base_path:base) ~id with
+       | Ok (Some bytes) -> bytes
+       | Ok None -> Alcotest.fail "the store does not hold the attached file"
+       | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error))
+  in
+  Alcotest.(check string) "a log with colours" "\027[31mlogin with [REDACTED]\027[0m\nok\n"
+    (attached ("\027[31mlogin with " ^ value ^ "\027[0m\nok\n"));
+  let script = Printf.sprintf {|curl -H "Authorization: Basic %s" https://example.org/items | jq .|} in
+  Alcotest.(check string) "a script with a secret in it" (script "[REDACTED]")
+    (attached (script value));
+  Alcotest.(check string) "a script that names its secret" (script "$TOKEN")
+    (attached (script "$TOKEN"));
+  Alcotest.(check string) "a dump of an environment"
+    "HOME=/x\000AUTH=Authorization: Basic [REDACTED]\000"
+    (attached "HOME=/x\000AUTH=Authorization: Basic eA==\000");
+  let archive = "entry\000\000\001Authorization: x\000end" in
+  Alcotest.(check string) "an archive" archive (attached archive)
 ;;
 
 (* The export reads through the capture path, which needs an authoritative
@@ -586,6 +630,8 @@ let () =
     ; ( "attach"
       , [ Alcotest.test_case "an attached file is a capture only its Keeper holds" `Quick
             test_an_attached_file_is_a_capture_only_its_keeper_holds
+        ; Alcotest.test_case "an attached text file hides the Keeper's secret" `Quick
+            test_an_attached_text_file_hides_the_keepers_secret
         ] )
     ; ( "recipient reconciliation"
       , [ Alcotest.test_case "verified repeat writes once" `Quick test_materialize_verifies_recipient_and_repeat_does_not_write

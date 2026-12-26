@@ -13,7 +13,6 @@ val discord_question_valid :
     carries none. *)
 
 val slack_question :
-  redaction:Keeper_secret_redaction.t ->
   app_team_id:string ->
   channel_id:string ->
   thread_ts:string option ->

@@ -1,5 +1,6 @@
-(** Shared presentation of the original question to native chat surfaces.
-    [single] fails if redaction would change any choice label. *)
+(** Shared presentation of a recorded question to native chat surfaces. Its
+    secrets were masked before it was recorded, so it is shown as it is.
+    [single] is [None] for more than one question. *)
 val fallback : Keeper_ask.ask -> string
 
 type format =
@@ -12,5 +13,4 @@ type question = {
   free_text : bool;
   content : string;
 }
-val single :
-  redaction:Keeper_secret_redaction.t -> format:format -> Keeper_ask.ask -> question option
+val single : format:format -> Keeper_ask.ask -> question option

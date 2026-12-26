@@ -30,7 +30,13 @@ let with_surface_post
       ~keeper_name:meta.name
   in
   let ask_id = Option.map (fun (a : Keeper_ask.ask) -> a.ask_id) ask in
-  let safe_content = Keeper_secret_redaction.redact_text redaction content in
+  (* The secrets of a question were masked before it was recorded. The cleaner
+     of a post would also hide what stands behind the name of a header. *)
+  let safe_content =
+    match ask with
+    | Some (_ : Keeper_ask.ask) -> content
+    | None -> Keeper_secret_redaction.redact_text redaction content
+  in
   let channel_id =
     match String.trim (Safe_ops.json_string ~default:"" "channel_id" args) with
     | "" -> None
@@ -422,7 +428,7 @@ let with_surface_post
         match ask with
         | Some ask ->
           let ask_id = ask.Keeper_ask.ask_id in
-          let question = Keeper_ask_discord_message.interactive ~redaction ask in
+          let question = Keeper_ask_discord_message.interactive ask in
           let content = match question with None -> safe_content | Some q -> Discord_question.body q in
           Replay_discord_ask_post
             { input =
@@ -471,7 +477,7 @@ let with_surface_post
          let* () = Keeper_surface_slack_post.slack_files_promoted ~base_path:config.Workspace.base_path slack_files in
          match ask, slack_reach with
          | Some ask, Channel_gate_slack_state.Through_own_app { team_id } ->
-           Keeper_surface_question.slack_question ~redaction ~app_team_id:team_id ~channel_id ~thread_ts ask
+           Keeper_surface_question.slack_question ~app_team_id:team_id ~channel_id ~thread_ts ask
          | Some _, Unreachable reason -> Error (Slack_app.unreachable_to_string reason)
          | None, _ ->
            Ok (safe_content, slack_blocks)

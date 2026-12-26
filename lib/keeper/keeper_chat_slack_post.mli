@@ -50,6 +50,8 @@ val post_message_with_blocks_ts :
   ?timeout_sec:float -> ?thread_ts:string -> token:string -> channel:string ->
   content:string -> blocks:Yojson.Safe.t list -> unit -> (string, error) result
 (** Posts a host-generated interactive message and returns its message id.
+    The caller has masked [content], as it has the blocks: a person decides on
+    it, and the mask of an ordinary message hides what runs behind a header.
     [wait] defaults to [Wait_once]. A private approval uses [Return_at_once]
     so a rate limit cannot replay the request after authorization changes. *)
 

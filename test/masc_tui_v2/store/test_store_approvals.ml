@@ -281,8 +281,7 @@ let suites =
                               ("code", `String "identity_unbound");
                               ("operator_detail", `String "No prior attempt");
                             ];
-                        summary_text = Some "Needs human";
-                        summary_judgment = Some "require_human";
+                        summary = Wire_gate.Summary_not_requested;
                       };
                     ];
                   rules =

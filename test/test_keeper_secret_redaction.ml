@@ -73,6 +73,20 @@ let test_an_approval_masks_a_value_whole () =
     (R.redact_approval_text redaction
        ("psql '" ^ secret ^ "' -c 'select 1'; curl -H 'Cookie: abc' h; run"))
 
+(* A code a Keeper keeps as a secret can stand in a call as a number. *)
+let test_an_approval_masks_a_number () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "acme-sandbox" in
+  let root = secret_root_default ~base ~keeper_name in
+  write_file (Filename.concat (Filename.concat root "env") "DOOR_CODE") "48291034";
+  let redaction = R.snapshot ~base_path:base ~keeper_name in
+  Alcotest.(check string) "the code is gone and the count stays"
+    {|{"code":"[REDACTED]","count":12}|}
+    (Yojson.Safe.to_string
+       (R.redact_approval_json redaction
+          (`Assoc [ "code", `Int 48291034; "count", `Int 12 ])))
+
 (* A secret saved with Windows line endings reaches a Keeper without the line
    ending, and the redactor masks that value. *)
 let test_snapshot_masks_the_value_projection_delivers () =
@@ -1750,6 +1764,8 @@ let () =
             test_snapshot_redacts_a_left_shared_slack_token_file;
           Alcotest.test_case "an approval masks a value whole" `Quick
             test_an_approval_masks_a_value_whole;
+          Alcotest.test_case "an approval masks a number that is a secret" `Quick
+            test_an_approval_masks_a_number;
           Alcotest.test_case "redacts env and file exact values" `Quick
             test_snapshot_redacts_env_and_file_values;
           Alcotest.test_case "masks the value projection delivers" `Quick

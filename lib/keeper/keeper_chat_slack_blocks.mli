@@ -25,9 +25,10 @@ val posted_document : Yojson.Safe.t list -> string
 val file_comment_text : mention_user_ids:string list -> string -> string
 (** The comment of a message that shares files without blocks: the
     [mention_user_ids] mentions on the first line ([<@U...>] /
-    [<!subteam^S...>]), then [content] redacted with every unallowed [<@...>]
+    [<!subteam^S...>]), then [content] with every unallowed [<@...>]
     and [<!...>] escaped so only validated mentions and strict subteam tokens
-    reach Slack. *)
+    reach Slack. The content of a post is redacted before its approval, and the
+    comment shows it as approved. *)
 
 val slack_max_blocks : int
 
@@ -37,7 +38,7 @@ val status_block_json : Keeper_chat_blocks.status_block -> [> `Assoc of (string 
 
 val media_blocks_of_text : ?base_url:string -> ?expand_images:bool -> string -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ] list
 
-val content_blocks_of_text : ?base_url:string -> ?expand_images:bool -> ?allow_subteam:bool -> ?reserved:int -> mentionable:string list -> string -> Yojson.Safe.t list
+val content_blocks_of_text : ?mask:(string -> string) -> ?base_url:string -> ?expand_images:bool -> ?allow_subteam:bool -> ?reserved:int -> mentionable:string list -> string -> Yojson.Safe.t list
 
 val final_message_blocks : base_url:string option -> expand_images:bool -> allow_subteam:bool -> mentionable:string list -> content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
 

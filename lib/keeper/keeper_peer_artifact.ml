@@ -375,7 +375,18 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
             "The file is larger than %d bytes, the most one Keeper can hold \
              unposted; nothing was stored"
             limit)
-     | Ok bytes -> attach ~base_path ~keeper ~name bytes)
+     | Ok bytes ->
+       (* The text of a post is redacted, so a text file it carries is too. The
+          file can be as large as [limit], so a worker scans it, with the copy of
+          the patterns that belongs to its domain. *)
+       let redaction =
+         Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:keeper
+       in
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         Keeper_chat_store_redaction.text_file_bytes
+           (Keeper_secret_redaction.copy_for_current_domain redaction)
+           bytes)
+       |> attach ~base_path ~keeper ~name)
   | Ok (Keeper_peer_artifact_request.Materialize { path; artifact }) ->
     materialize ~base_path:config.Workspace.base_path ~artifact ~path ~fetch:(fun () -> fetch ~config artifact)
       ~read:(fun ~max_bytes ->

@@ -203,7 +203,7 @@ let stored_call (replayable : Keeper_gate.replayable) input : stored_call =
        not wall-clock bound, so a post-approval replay still lands. Listen is
        the opposite: its microphone window expires while the judge runs, so it
        never enters the Gate (see keeper_tool_voice_runtime.ml). The approved
-       input is the tool call verbatim. *)
+       input is the tool call with its secrets masked. *)
     Readable (Speak input)
   | Replay_media_read ->
     (* The producer checks it against the original that it names. *)

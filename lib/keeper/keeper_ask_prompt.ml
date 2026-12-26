@@ -37,17 +37,14 @@ type question = {
   content : string;
 }
 
-let single ~redaction ~format (ask : Keeper_ask.ask) =
+let single ~format (ask : Keeper_ask.ask) =
   match ask.questions with
   | [ q ] ->
     let labels = List.map (fun (c : Keeper_ask.choice) -> c.label) q.choices in
-    let redact s = Keeper_secret_redaction.redact_text redaction s |> Observability_redact.redact_text in
-    if List.exists (fun s -> not (String.equal (redact s) s)) labels then None
-    else
-      let content =
-        Option.to_list ask.context @ question_paragraphs format q |> String.concat "\n\n" |> redact
-      in
-      let free_text = match q.free_text with Free_text_allowed _ -> true | Choices_only -> false in
-      Some { labels; multiple = q.mode = Multi; free_text; content }
+    let content =
+      Option.to_list ask.context @ question_paragraphs format q |> String.concat "\n\n"
+    in
+    let free_text = match q.free_text with Free_text_allowed _ -> true | Choices_only -> false in
+    Some { labels; multiple = q.mode = Multi; free_text; content }
   | [] | _ :: _ :: _ -> None
 ;;

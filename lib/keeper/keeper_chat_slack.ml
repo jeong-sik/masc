@@ -1838,13 +1838,9 @@ let adapter_loop_with_transport
           match post_approval ~pending with
           | None -> ()
           | Some post ->
-            let redacted_args = Keeper_chat_slack_text.redact args in
-            let redacted_question = Keeper_chat_slack_text.redact question in
-            let redacted_because = Keeper_chat_slack_text.redact because in
             (match
                Slack_tool_approval.prompt_blocks ~keeper_name ~approval_id
-                 ~tool_call_name ~args:redacted_args ~question:redacted_question
-                 ~because:redacted_because
+                 ~tool_call_name ~args ~question ~because
              with
              | None ->
                Log.Keeper.warn
@@ -1860,8 +1856,7 @@ let adapter_loop_with_transport
                     approval_id :: !registered_approval_ids
                 | None -> ());
                let content =
-                 Slack_tool_approval.prompt_fallback_text ~tool_call_name
-                   ~question:redacted_question
+                 Slack_tool_approval.prompt_fallback_text ~tool_call_name ~question
                in
                (* This authorization covers one attempt. A 429 leaves the
                   request available through the Dashboard or TUI. *)

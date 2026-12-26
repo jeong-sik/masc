@@ -1002,7 +1002,11 @@ let the_reviewer_never_receives_channel_resources () =
     save_patch keeper ~name:"channel" ~reviewed:true ();
     let read = ref [] in
     let ground = judged_by ~read keeper passes in
-    let message = "Read <https://example.org/input?sig=secret-input|the agenda>" in
+    (* Nobody decides on what the guest wrote, so a header's whole line goes. *)
+    let message =
+      "Read <https://example.org/input?sig=secret-input|the agenda> with Bearer abc123def456 today.\n\
+       Cookie: first-private then-private last-private"
+    in
     let file : Keeper_chat_slack.outgoing_file =
       { filename = "/internal-storage/" ^ String.make 64 'd' ^ ".mp3"
       ; title = Some "Narration"
@@ -1032,14 +1036,15 @@ let the_reviewer_never_receives_channel_resources () =
          |> List.length);
       check bool "the request label remains" true (Astring.String.is_infix ~affix:"the agenda" event);
       check bool "request destination remains" true
-        (Astring.String.is_infix ~affix:"https://example.org/input?sig=[REDACTED]" event);
+        (Astring.String.is_infix ~affix:"https://example.org/input?sig=[credential]" event);
       List.iter (fun affix -> check bool "visible detail" true (Astring.String.is_infix ~affix draft))
         [ "the result"; "Coverage"; "Plan"; "Narration"; "audio/mpeg"; "182"; "Summary"
-        ; "https://example.org/result?sig=[REDACTED]"; "https://example.org/plan?d=agenda" ];
+        ; "https://example.org/result?sig=[credential]"; "https://example.org/plan?d=agenda" ];
       List.iter
         (fun affix -> check bool "private resource" false (Astring.String.is_infix ~affix (event ^ draft)))
-        [ "secret-input"; "user:pass"; "secret-query"; "private-audio"; "private-image"; "private-source"
-        ; "private-header"; "internal-storage"; String.make 64 'd' ]
+        [ "secret-input"; "abc123def456"; "first-private"; "then-private"; "last-private"; "user:pass"
+        ; "secret-query"; "private-audio"; "private-image"; "private-source"; "private-header"
+        ; "internal-storage"; String.make 64 'd' ]
     | _ -> fail "one complete review was expected")
 ;;
 

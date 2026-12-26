@@ -65,7 +65,10 @@ let acquire ~host ~run =
     let* release = (try release_of_json (Yojson.Safe.from_string metadata)
       with Yojson.Json_error _ -> Error Invalid_release) in
     (try
-      let path, channel = Filename.open_temp_file ~perms:0o600 "masc-apple-container-" ".pkg" in
+      (* curl opens its file by name, so it lies where no Keeper's command can
+         put a link in its place. *)
+      let path, channel = Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ())
+          ~perms:0o600 "masc-apple-container-" ".pkg" in
       close_out channel;
       let keep = ref false in
       Fun.protect ~finally:(fun () -> if not !keep then (try Sys.remove path with Sys_error _ -> ()))

@@ -195,13 +195,13 @@ Keeper 실행에는 모델 연결과 지원 샌드박스가 필요합니다. 자
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh
 ```
 
 설치 스크립트는 `SHA256SUMS`를 검증한 뒤 설정 마법사를 실행합니다. 설치 디렉터리(기본
 `~/.local/bin`)를 `PATH`에 추가하세요. 실행 전 내용을 확인하려면 다운로드만 먼저 수행해
-`/tmp/masc-install.sh`를 읽어 본 뒤 실행합니다.
+`~/masc-install.sh`를 읽어 본 뒤 실행합니다.
 
 ### 첫 Keeper 만나기
 

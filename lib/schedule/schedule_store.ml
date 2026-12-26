@@ -19,7 +19,10 @@ type mutation_authority =
       ; wake_keeper_name : Schedule_domain.schedule_request -> string option
       }
 
-type recovery_cause = Primary_missing | Primary_unusable
+type recovery_cause =
+  | Primary_missing
+  | Primary_unusable
+  | Finished_unusable
 
 type queue_check = Before_withdrawal | After_withdrawal
 
@@ -205,6 +208,9 @@ let queued_wake_withdrawal_error_to_string ~schedule_id = function
       schedule_id keeper_name
 ;;
 
+let schedules_filename = "schedules.json"
+let finished_schedules_filename = "schedules-finished.json"
+
 let store_error_to_string = function
   | Schedule_already_exists -> "schedule already exists"
   | Schedule_not_found -> "schedule not found"
@@ -295,12 +301,13 @@ let store_error_to_string = function
   | Persistence_failed msg -> "schedule persistence failed: " ^ msg
   | Primary_ledger_unavailable cause ->
     let reason = match cause with
-      | Primary_missing -> "missing"
-      | Primary_unusable -> "unreadable"
+      | Primary_missing -> "schedule primary ledger is missing"
+      | Primary_unusable -> "schedule primary ledger is unreadable"
+      | Finished_unusable ->
+        Printf.sprintf "%s is unreadable (%s beside it can be read)"
+          finished_schedules_filename schedules_filename
     in
-    Printf.sprintf
-      "schedule primary ledger is %s; the .last-good recovery mirror is read-only"
-      reason
+    reason ^ "; the .last-good recovery mirror is read-only"
   | Corrupt_ledger { primary_err; recovery_err } ->
     corrupt_message ~primary_err ~recovery_err
 ;;
@@ -321,8 +328,6 @@ let read_error_to_string = function
    persisted [updated_at] value instead of recomputing it. *)
 let now () = Unix.gettimeofday ()
 
-let schedules_filename = "schedules.json"
-let finished_schedules_filename = "schedules-finished.json"
 let schedule_notes_filename = "schedule_notes.jsonl"
 
 let schedules_path config =
@@ -583,16 +588,23 @@ let load_finished config : (state option, string) result =
 
 (* Read after [ledger]: a schedule leaves the ledger only once the finished
    file holds it, so a reader beside a writer finds it in one of the two. *)
-let with_finished config ledger =
+let with_finished config ledger : (state, string) result =
   let+ finished = load_finished config in
   match finished with
   | None -> ledger
   | Some finished -> joined_state ~ledger ~finished
 ;;
 
-let load_primary config : (state, primary_failure) Result.t =
-  let* ledger = load_file config (schedules_path config) in
-  with_finished config ledger |> Result.map_error (fun detail -> Primary_unparseable detail)
+type load_failure =
+  | Ledger_failed of primary_failure
+  | Finished_failed of string
+
+let load_primary config : (state, load_failure) Result.t =
+  let* ledger =
+    load_file config (schedules_path config)
+    |> Result.map_error (fun failure -> Ledger_failed failure)
+  in
+  with_finished config ledger |> Result.map_error (fun detail -> Finished_failed detail)
 ;;
 
 (* Parse the [.last-good] recovery file. A mirror that exists but yields no
@@ -612,9 +624,9 @@ let load_recovery config : recovery_outcome =
     Recovery_unparseable (Workspace_utils.json_doc_error_to_string read_err)
 ;;
 
-let primary_failure_message ~path = function
-  | Primary_absent -> absent_primary_message path
-  | Primary_unparseable detail -> detail
+let load_failure_message ~path = function
+  | Ledger_failed Primary_absent -> absent_primary_message path
+  | Ledger_failed (Primary_unparseable detail) | Finished_failed detail -> detail
 ;;
 
 (* Total load that distinguishes an uninitialised store from a corrupt one and
@@ -644,7 +656,7 @@ let load config : load_outcome =
   match load_primary config with
   | Ok raw -> Loaded raw
   | Error primary ->
-    let primary_err = primary_failure_message ~path primary in
+    let primary_err = load_failure_message ~path primary in
     (* The outcome depends on both probes, so both are matched together. The
        recovery axis is enumerated in full; the primary axis is collapsed only
        where the answer provably does not depend on it, because [primary_err]
@@ -655,11 +667,13 @@ let load config : load_outcome =
        ([Fresh]), while a broken primary and no mirror is corruption the
        operator must see. *)
     (match primary, load_recovery config with
-     | Primary_absent, Recovery_loaded raw ->
+     | Ledger_failed Primary_absent, Recovery_loaded raw ->
        recovered_from_mirror ~primary_err ~cause:Primary_missing raw
-     | Primary_unparseable _, Recovery_loaded raw ->
+     | Ledger_failed (Primary_unparseable _), Recovery_loaded raw ->
        recovered_from_mirror ~primary_err ~cause:Primary_unusable raw
-     | Primary_absent, Recovery_absent ->
+     | Finished_failed _, Recovery_loaded raw ->
+       recovered_from_mirror ~primary_err ~cause:Finished_unusable raw
+     | Ledger_failed Primary_absent, Recovery_absent ->
        if Workspace_utils.path_exists config (finished_schedules_path config)
        then
          Corrupt
@@ -669,10 +683,11 @@ let load config : load_outcome =
            ; recovery_err = None
            }
        else Fresh
-     | Primary_unparseable _, Recovery_absent ->
+     | (Ledger_failed (Primary_unparseable _) | Finished_failed _), Recovery_absent ->
        Corrupt { primary_err; recovery_err = None }
-     | (Primary_absent | Primary_unparseable _), Recovery_unparseable recovery_err
-       -> Corrupt { primary_err; recovery_err = Some recovery_err })
+     | ( ( Ledger_failed (Primary_absent | Primary_unparseable _) | Finished_failed _ )
+       , Recovery_unparseable recovery_err ) ->
+       Corrupt { primary_err; recovery_err = Some recovery_err })
 ;;
 
 (* Read-only accessor used by [get_schedule]. [Fresh] yields the empty default,
@@ -2046,7 +2061,7 @@ let load_authoritative config ~schedule_id =
   | Ok raw -> Ok raw
   | Error failure ->
     attempt_unavailable schedule_id
-      (primary_failure_message ~path:(schedules_path config) failure)
+      (load_failure_message ~path:(schedules_path config) failure)
 ;;
 
 let attempt_scope config ~schedule_id =

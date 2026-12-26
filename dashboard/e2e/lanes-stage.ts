@@ -52,6 +52,7 @@ const hand: LookHand = {
   switchFlow: (id, on) => moves.push({ id, on }),
 }
 const errors: string[] = []
+const frameTimes: number[] = []
 let drawing: Drawing | null = null
 let end: AbortController | null = null
 const settle = async () => {
@@ -65,7 +66,7 @@ async function show(id: LookId, count: number, routes: number) {
   end?.abort()
   end = new AbortController()
   lit.value = null
-  opening.length = moves.length = errors.length = 0
+  opening.length = moves.length = errors.length = frameTimes.length = 0
   facts.value = sample(count, routes)
   const { keepers } = facts.value
   const faces = await Promise.all(colours.map((_, i) => face(i)))
@@ -87,7 +88,9 @@ async function show(id: LookId, count: number, routes: number) {
     const mounted = look.mount({ ...host, wake() { requested = true; host.wake() } })
     return { ...mounted, draw(frame) {
       requested = false
+      const start = performance.now()
       const active = mounted.draw(frame)
+      frameTimes.push(performance.now() - start)
       if (!requested) done()
       return active
     } }
@@ -109,7 +112,7 @@ function measure() {
     ...(s.flows ?? []).map(f => ({ kind: 'flow', id: f.id } as const)),
     ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
   ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
-  return { boxes, errors, opening, moves, overflow: document.documentElement.scrollWidth - innerWidth,
+  return { boxes, errors, opening, moves, frameTimes, overflow: document.documentElement.scrollWidth - innerWidth,
     stage: [stage.clientWidth, stage.clientHeight], viewport: [viewportWidth.peek(), viewportHeight.peek()],
     screen: [screen.width, screen.height], short: screenShortSide.peek(), mobile: isMobileViewport.peek() }
 }

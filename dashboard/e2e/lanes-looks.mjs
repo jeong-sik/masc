@@ -44,7 +44,7 @@ async function exercise(page, id, width, height, keepers, flows) {
     }
     return { plates: gaps.length, gap: gaps.length ? Math.min(...gaps) : null, outside }
   }) : null
-  record({ label, stage, overflow, errors, visible: visible.length, all: boxes.length, controls })
+  record({ label, stage, overflow, errors, visible: visible.length, all: boxes.length, controls, frames: measured.frameTimes })
   const png = await page.screenshot({ path: join(out, label + '.png') })
   assert.deepEqual(errors, [])
   assert.equal(overflow, 0)
@@ -70,6 +70,22 @@ async function exercise(page, id, width, height, keepers, flows) {
     await writeFile(join(out, id + '.webp'), Buffer.from(data, 'base64'))
   }
   if (keepers === 0) return
+  if (id === 'machine' && flows > 1) {
+    const switches = page.locator('#stage .mod:not(.locked) .switch')
+    const first = await switches.nth(0).boundingBox(), next = await switches.nth(1).boundingBox()
+    assert.ok(first && next)
+    const point = b => [b.x + b.width / 2, b.y + b.height / 2]
+    await page.mouse.move(...point(first))
+    await page.mouse.down()
+    await page.mouse.move(...point(next))
+    await page.mouse.up()
+    assert.deepEqual(await page.evaluate(() => window.probe.measure().moves), [])
+    await page.mouse.click(...point(first))
+    const toggled = await page.evaluate(() => window.probe.measure().moves)
+    assert.equal(toggled.length, 1)
+    assert.equal(toggled[0].on, false)
+    record({ label: label + '-switch', toggled })
+  }
   for (const kind of ['ask', 'flow', 'keeper']) {
     const item = visible.find(i => i.thing.kind === kind)
     assert.ok(item, label + ': no visible ' + kind)

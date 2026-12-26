@@ -7,6 +7,7 @@ import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
+import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
@@ -21,6 +22,21 @@ const errors = []
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+}
+
+// The app marks the shell on window blur. Clearing an animation on blur and
+// adding it back on focus used to wipe a completed illustration a second time.
+async function checkWindowReturn(page) {
+  const art = page.locator('.dl-vignette')
+  await art.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished))
+    window.dispatchEvent(new Event('blur'))
+  })
+  await page.locator('.ap-shell[data-window-focused="false"]').waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.locator('.ap-shell[data-window-focused="true"]').waitFor()
+  assert(await art.evaluate(el => el.getAnimations().every(animation => animation.playState !== 'running')),
+    'Returning to the window must leave the illustration in place')
 }
 
 async function inspect(page, mobile) {
@@ -104,7 +120,7 @@ async function scenario(origin, mobile) {
     }
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
     const filter = page.getByTestId('lanes-filter-input')
-    await filter.waitFor()
+    await page.locator('.ln-spot-card').first().waitFor()
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
@@ -132,13 +148,14 @@ async function scenario(origin, mobile) {
       assert(!backgrounds.has(result.background), 'The header palette must change')
       backgrounds.add(result.background)
       if (mobile) assert(result.animations.every(anim => anim === 'none'))
+      else if (id === 'ink') await checkWindowReturn(page)
       await capture(page, size + '-' + id)
     }
 
-    await visit(ROUTE.workSchedules, '[data-testid=schedules-search]')
+    await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await page.reload()
-    await page.getByTestId('schedules-search').waitFor()
+    await page.locator('.wk-schedule-row').first().waitFor()
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await capture(page, size + '-schedules')
     await page.emulateMedia({ contrast: 'more' })
@@ -152,14 +169,16 @@ async function scenario(origin, mobile) {
 
     if (!mobile) {
       for (const [path, selector, id] of [
-        [ROUTE.keepers, '.kp-root', 'cult'], [ROUTE.knowledgeBoard, '.kn-root', 'glass'],
-        [ROUTE.pulse, '.pulse-root', 'btop'], [ROUTE.models, '.mdl', 'machine'],
-        [ROUTE.settings, '.set-shell', 'ink'], [ROUTE.accountProfile, '[data-testid=account-appearance]', 'glass'],
+        [ROUTE.keepers, '.kp-roster-row', 'cult'], [ROUTE.knowledgeBoard, '.kn-detail-pad .dtable-absent', 'glass'],
+        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
+        [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
+        [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
+        [ROUTE.accountProfile, '[data-testid=account-appearance]', 'glass'],
       ]) {
         await visit(path, selector)
         await choose(id)
         assert.equal((await inspect(page, false)).selected, id)
-        await capture(page, size + '-' + path.split('/').at(-1))
+        await capture(page, size + '-' + path.split('?')[0].split('/').at(-1))
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')

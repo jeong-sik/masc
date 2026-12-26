@@ -6,6 +6,7 @@ import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
+import { makeExample } from '../src/test-support/model-settings.ts'
 import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
 
 const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
@@ -26,6 +27,8 @@ const patchbay = {
 function query(url, init) {
   const data = fields => Response.json({ data: fields })
   switch (graphqlOperation(url, init)) {
+    case 'modelsScreenQuery':
+      return data({ modelSettings: makeExample() })
     case 'WorkflowsTabQuery':
       return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
     case 'PatchbayRelayQuery':
@@ -70,6 +73,22 @@ async function answer(request, response, missing) {
     response.end(JSON.stringify(value))
   }
   switch (path) {
+    case '/api/v1/config/schema':
+      return json({
+        schema_version: 1, instance_id: instance, generated_at_unix: Date.now() / 1000,
+        data: {
+          target: 'runtime', file_exists: true, file_sha256: 'example-revision',
+          categories: [{
+            id: 'observability_ops', title: 'General & UI', field_count: 1, fields: [{
+              table: 'server', key: 'log_level', full_key: 'server.log_level', type: 'enum',
+              current_value: 'info', default_value: 'warn', shipped_value: 'warn',
+              provenance: 'project', value_state: 'written_unlike_shipped', reload_scope: 'hot_reload',
+              secret: false, writable: true, description: '서버 로그 레벨',
+              enum_values: ['debug', 'info', 'warn', 'error'],
+            }],
+          }],
+        },
+      })
     case '/health': return json({ account_mode: 'Multi_account', auth_methods: {} })
     case '/health/ready': return json({ ready: true })
     case '/auth/session': return json({ user_id: 'example', csrf_token: 'fixture-only', workspace_id: 'example' })

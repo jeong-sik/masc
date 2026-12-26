@@ -3,16 +3,11 @@
 @media (prefers-reduced-motion: no-preference) {
   :root[data-dashboard-look]:not([data-reduce-motion="on"]) .dl-vignette,
   :root:not([data-reduce-motion="on"]) .up-theme-swatch:is(:focus-visible, :hover) .dl-print {
-    animation: var(--look-arrival, none) 780ms var(--ease-out) both;
+    animation: var(--look-arrival, none) 780ms var(--ease-out) backwards;
   }
 
   :root[data-dashboard-look]:not([data-reduce-motion="on"]) .ap-stage::before {
     animation: var(--look-arrival) 1100ms var(--ease-out) backwards;
-  }
-
-  :root[data-dashboard-look] .ap-shell[data-window-focused="false"] .dl-vignette,
-  :root[data-dashboard-look] .ap-shell[data-window-focused="false"] .ap-stage::before {
-    animation: none;
   }
 }
 

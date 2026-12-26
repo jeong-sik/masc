@@ -279,7 +279,7 @@ describe('connector timeline Gate decisions', () => {
     })
     const manual = within(await view.findByRole('article', { name: request.id }))
     expect(manual.getByRole('button', { name: '이번만 승인' }).hasAttribute('disabled')).toBe(false)
-    expect(await view.findByRole('alert')).toHaveTextContent('일부 기록 누락')
+    expect((await view.findByRole('alert')).textContent).toContain('일부 기록 누락')
   })
 
   it('never approves a row with only a preview or no input', async () => {

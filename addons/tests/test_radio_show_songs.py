@@ -34,6 +34,8 @@ class ShowSongTests(reserve.ReserveStation):
             for track, (artist, title) in zip(ids, names, strict=True))
         self.new = self.store.upsert_track(track_id="DEFGHIJKLMN", source=TrackSource.YOUTUBE, artist="새벽",
                                            title="처음 듣는 노래", seconds=221, isrc=ISRC)
+        # Without a reel the station fills each gap with a song that it picks at random.
+        self.reel()
         self.worker = RadioWorker(self.store, self.config,
                                   TrackSearcher(self.store, allow_youtube=False, allow_live_network=False), self.air)
 
@@ -49,6 +51,14 @@ class ShowSongTests(reserve.ReserveStation):
         self.assertEqual(bool(reply.get("isError")), refused, reply)
         return reply["structuredContent"]
 
+    async def until(self, wanted):
+        """The first segment after this one that is wanted. The station looks for music at each cut."""
+        for _ in range(MOST_CUTS):
+            if wanted(segment := await self.boundary()):
+                return segment
+            await self.prepare()
+        self.fail("The station never played it")
+
     async def introduce(self, *tracks):
         """A presenter introduced each song in an approved script, and it played to its end."""
         for track in tracks:
@@ -58,13 +68,11 @@ class ShowSongTests(reserve.ReserveStation):
                                            (draft["script_id"],)).fetchone()
             await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, None)
             await self.air.tick()
-            self.assertEqual((await self.boundary())["track_id"], track["id"])
-            self.now = self.store.current_segment()["ends_at"]
-            await self.air.tick()
+            await self.until(lambda segment: segment["track_id"] == track["id"])
+            await self.boundary()
 
     async def next_day(self):
         self.now += 86400
-        self.reel()
         self.configure()
         await self.air.tick()
 
@@ -80,12 +88,7 @@ class ShowSongTests(reserve.ReserveStation):
 
     async def fill(self):
         """The next song that the station plays without its presenter."""
-        for _ in range(MOST_CUTS):
-            segment = await self.boundary()
-            if segment["kind"] == SegmentKind.TRACK:
-                return segment["track_id"]
-            await self.prepare()
-        self.fail("The station played no song")
+        return (await self.until(lambda segment: segment["kind"] == SegmentKind.TRACK))["track_id"]
 
     async def test_the_station_plays_the_list_in_its_order_and_then_any_free_song(self):
         await self.introduce(self.sea, self.train, self.page)

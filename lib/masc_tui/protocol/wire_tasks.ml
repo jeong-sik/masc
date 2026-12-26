@@ -63,6 +63,11 @@ type unanswered_rejection = {
   delivery : rejection_delivery;
 }
 
+type task_contract = Tasks_graphql_t.task_contract = {
+  completion_contract : string list;
+  required_evidence : string list;
+}
+
 type task = {
   id : string;
   title : string;
@@ -70,6 +75,7 @@ type task = {
   priority : int;
   status : task_status;
   goal_link : task_goal_link;
+  contract : task_contract option;
   created_at : string option;
   updated_at : string option;
   unanswered_rejection : unanswered_rejection option;
@@ -141,6 +147,22 @@ let[@inline] task_req_int key = function
    the server writes and filters them by. *)
 let row_key = Shared_types.Task_row_key.to_string
 
+let completion_key = "completion_contract"
+let evidence_key = "required_evidence"
+
+(* The task JSON writer omits empty arrays. An explicit value still has
+   to be an array of strings, as in the GraphQL selection. *)
+let decode_contract = function
+  | None | Some `Null -> Ok None
+  | Some (`Assoc _ as obj) ->
+      let items key =
+        if has_field obj key then required_string_list obj key else Ok []
+      in
+      let* completion_contract = items completion_key in
+      let* required_evidence = items evidence_key in
+      Ok (Some { completion_contract; required_evidence })
+  | Some bad -> field_type_error (row_key Contract) "an object or null" bad
+
 let decode_task_status_fields kind obj =
   let k =
     match kind with
@@ -197,6 +219,7 @@ let decode_task json =
       let f_priority = ref None in
       let f_status = ref None in
       let f_goal_id = ref None in
+      let f_contract = ref None in
       let f_created_at = ref None in
       let f_updated_at = ref None in
       let f_assignee = ref None in
@@ -222,6 +245,7 @@ let decode_task json =
           | Some Priority -> set_once f_priority v
           | Some Status -> set_once f_status v
           | Some Goal_id -> set_once f_goal_id v
+          | Some Contract -> set_once f_contract v
           | Some Created_at -> set_once f_created_at v
           | Some Updated_at -> set_once f_updated_at v
           | Some Assignee -> set_once f_assignee v
@@ -241,7 +265,6 @@ let decode_task json =
               ( Files
               | Created_by
               | Predecessor_task_id
-              | Contract
               | Execution_links
               | Handoff_context
               | Cycle_count
@@ -316,6 +339,7 @@ let decode_task json =
           | None -> fail_task_result (missing_field (row_key Status))
         in
         let goal_id = task_opt_nonblank (row_key Goal_id) !f_goal_id in
+        let contract = fail_task_result (decode_contract !f_contract) in
         let goal_link =
           match goal_id with None -> Unlinked | Some g -> Linked g
         in
@@ -332,6 +356,7 @@ let decode_task json =
             priority;
             status;
             goal_link;
+            contract;
             created_at;
             updated_at;
             unanswered_rejection;
@@ -357,6 +382,7 @@ let decode_task json =
           priority;
           status;
           goal_link;
+          contract = None;
           created_at;
           updated_at;
           unanswered_rejection;
@@ -404,6 +430,13 @@ let task_transition_action_of_string raw =
   | "submit_for_verification" -> Some Task_submit_for_verification
   | _ -> None
 
+let task_contract_json { completion_contract; required_evidence } =
+  let items key = function
+    | [] -> []
+    | values -> [ (key, `List (List.map (fun value -> `String value) values)) ]
+  in
+  `Assoc (items completion_key completion_contract @ items evidence_key required_evidence)
+
 let encode_task_create ~title ~priority ?description ?goal_id
     ?(completion_contract = []) ?(required_evidence = []) ?expected_workspace () =
   let opt_str key = function
@@ -411,17 +444,11 @@ let encode_task_create ~title ~priority ?description ?goal_id
         [ (key, `String (String.trim s)) ]
     | Some _ | None -> []
   in
-  let items key = function
-    | [] -> []
-    | values -> [ (key, `List (List.map (fun value -> `String value) values)) ]
-  in
   let contract =
-    match
-      items "completion_contract" completion_contract
-      @ items "required_evidence" required_evidence
-    with
-    | [] -> []
-    | fields -> [ ("contract", `Assoc fields) ]
+    match completion_contract, required_evidence with
+    | [], [] -> []
+    | _ :: _, _ | [], _ :: _ ->
+        [ (row_key Contract, task_contract_json { completion_contract; required_evidence }) ]
   in
   let ws_field =
     match expected_workspace with
@@ -558,6 +585,7 @@ let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
       priority;
       status;
       goal_link;
+      contract = n.Tasks_graphql_t.contract;
       created_at;
       updated_at;
       unanswered_rejection;

@@ -30,11 +30,16 @@ export type Done =
   | { readonly stress: 'empty'; readonly lists: readonly Bare[]; readonly pictures: number }
   | { readonly stress: 'large' }
 
-export interface Stressed {
+/** A page that holds something else. */
+export interface Filled {
   readonly done: Done
   /** What goes wrong only with it. */
   readonly flaws: readonly Measured[]
   readonly broken: Broken
+  readonly now: Seen
+}
+
+export interface Stressed extends Omit<Filled, 'now'> {
   /** Whose picture it is: the mark of the element, or of what holds it where hardly anything is left of that. */
   readonly shown: string | undefined
   /** At so much of its size on the page, cut into columns where it is long. */
@@ -89,15 +94,26 @@ const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(
   // A name that is wider than its line can only be broken where it has no space.
   (stress === 'long' && check === 'cut' && like !== KEPT_WHOLE)
 
-export async function under({ browser, drawing, seen, dress, values, promises, lang }: Stage, { stress, at, scale: wanted }: Other): Promise<Stressed | Unchanged> {
+/** Puts the other content into the page, or into one element of it, and leaves it there. */
+export async function fill({ drawing, seen, dress, values, promises, lang }: Stage, stress: Stress, at: string | undefined): Promise<Filled | Unchanged> {
   if (at !== undefined && !await drawing.run((selector: string) => !!document.querySelector(selector), `[${MARK}="${at}"]`)) return { missing: true }
   const changed = await change(drawing.run, stress, at ?? null, lang)
   if (!changed) return { missing: false }
   await dress(seen.frame)
   await drawing.settle()
-  const then = await drawing.see(seen.frame), done: Done = changed.stress === 'empty' ? { ...changed, lists: answered(changed.lists, came(seen, then)) } : changed
-  const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), all = allOf(then), region = place ? clipped(place, all) : all
+  const now = await drawing.see(seen.frame)
+  return {
+    done: changed.stress === 'empty' ? { ...changed, lists: answered(changed.lists, came(seen, now)) } : changed,
+    flaws: fresh(seen.measured, now.measured, anywhere).filter(m => !ours(stress, m)), broken: brokenNow(promises, values, seen, now, false), now,
+  }
+}
+
+export async function under(stage: Stage, { stress, at, scale: wanted }: Other): Promise<Stressed | Unchanged> {
+  const filled = await fill(stage, stress, at)
+  if (!('done' in filled)) return filled
+  const { browser, drawing } = stage, { now, ...told } = filled, all = allOf(now)
+  const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), region = place ? clipped(place, all) : all
   const scale = Math.min(wanted, TALLEST / Math.max(region.width, region.height)), size = { width: Math.round(region.width * scale), height: Math.round(region.height * scale) }
   const picture = await fold(browser, { ...size, picture: await drawing.picture(region, scale) })
-  return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m)), broken: brokenNow(promises, values, seen, then, false), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
+  return { ...told, shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
 }

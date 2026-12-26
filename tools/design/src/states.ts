@@ -80,6 +80,15 @@ const OF_DRAFTS: ReadonlySet<Kind> = new Set(['page', 'name', 'wrote', 'rule', '
 /** What changes the look of a place, and not only where it lies. */
 const LOOKS: ReadonlySet<Kind> = new Set(['shown', 'words', 'letters', 'colour', 'look'])
 const NO_NAMES: ReadonlySet<string> = new Set()
+type Changes = Pick<Framed, 'laid' | 'findings'>
+
+/** The page at rest, to hold it in a state against. Where its lines break is not read again there, and its points are compared only where something changes. */
+const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen }, values, built), lined: {} })
+/** What came out otherwise in the second of two drawings of one page. */
+function compared(before: Remembered, after: Remembered): Framed {
+  const framed = inFrame(before, after, { to: new Map(Object.keys(before.worn.looks).map(m => [m, m])) }, NO_NAMES)
+  return { ...framed, findings: framed.findings.filter(f => !f.untold && !OF_DRAFTS.has(f.kind)) }
+}
 const said = ({ key, what }: Finding): string => `${key} ${JSON.stringify(what)}`
 
 /** These elements and all that they hold. What holds an element stands before it in the list, and the page itself is not in it. */
@@ -99,16 +108,18 @@ export function clipped({ x, y, right, bottom }: Box, { width, height }: Pick<Re
   return { x: left, y: top, width: Math.max(1, Math.min(width, Math.ceil(right)) - left), height: Math.max(1, Math.min(height, Math.ceil(bottom)) - top) }
 }
 
+/** Where something looks otherwise. What the page itself wears is seen on all of it. */
+const reachOf = ({ laid, findings }: Changes, { width, height }: Pick<Region, 'width' | 'height'>): Box[] => findings.flatMap(({ kind, thing }): Box[] => {
+  if (!thing || !LOOKS.has(kind)) return []
+  return laid.page.includes(thing) ? [{ x: 0, y: 0, right: width, bottom: height }] : [thing.was, thing.is].flatMap(one => (one && reached(one, true)) ?? [])
+})
+
 /** Where to look: around the element and all that changes its look with it, as far as one screen shows that. */
-function regionOf({ box, seat }: Able, { laid, findings }: Framed, { width, height }: Frame, long: number): Region {
-  const page = { width, height: long }
+function regionOf({ box, seat }: Able, changes: Changes, { width, height }: Frame, long: number): Region {
+  const page = { width, height: long }, others = reachOf(changes, page)
   const around = (x: number, y: number, w: number, h: number): Box => ({ x: x - MARGIN, y: y - MARGIN, right: x + w + MARGIN, bottom: y + h + MARGIN })
-  const itself = laid.things.find(t => t.mark === seat)
+  const itself = changes.laid.things.find(t => t.mark === seat)
   const own = spanned([around(box.x, box.y, box.width, box.height), ...[itself?.was?.node, itself?.is?.node].flatMap(n => (n ? [around(n.x, n.y, n.w, n.h)] : []))])
-  const others = findings.flatMap(({ kind, thing }): Box[] => {
-    if (!thing || !LOOKS.has(kind)) return []
-    return laid.page.includes(thing) ? [{ x: 0, y: 0, right: width, bottom: long }] : [thing.was, thing.is].flatMap(one => (one && reached(one, true)) ?? [])
-  })
   // A dialog can open far away from its button. What reaches further than a screen is seen as from the element on.
   const ways = [spanned([own, ...others]), ...(others.length ? [spanned(others)] : [])].map(way => clipped(way, page)), top = Math.max(0, Math.floor(own.y))
   return ways.find(r => r.height <= height) ?? clipped({ x: 0, y: top, right: width, bottom: top + height }, page)
@@ -133,13 +144,13 @@ function groupsOf(tried: readonly Tried[], state: State): Tried[][] {
 }
 
 /**
- * The marks of all that came out otherwise, by itself or by the look of what
- * holds it. What lies under a menu or in the shade of a dialog did not, and the
- * button that opened it lies there too.
+ * The marks of all that came out otherwise with these elements, by itself or by
+ * the look of what holds it. What lies under a menu or in the shade of a dialog
+ * did not, and the button that opened it lies there too.
  */
-function touched({ mark, seat, changes: { laid, findings } }: Tried, state: State): string[] {
+function touched(own: readonly Pick<Able, 'mark' | 'seat'>[], { laid, findings }: Changes, state: State): string[] {
   const marks = (all: readonly Finding[]) => all.flatMap(f => f.thing?.mark ?? [])
-  return [...marks(findings), ...withAll(laid, [...(state === 'open' ? [] : [mark, seat]), ...marks(findings.filter(f => LOOKS.has(f.kind)))])]
+  return [...marks(findings), ...withAll(laid, [...(state === 'open' ? [] : own.flatMap(({ mark, seat }) => [mark, seat])), ...marks(findings.filter(f => LOOKS.has(f.kind)))])]
 }
 
 /** Only one element at a time can be so, and with it what holds it. */
@@ -147,16 +158,23 @@ const ONE_BY_ONE: ReadonlySet<State> = new Set(['hover', 'focus', 'pressed'])
 const PALE: ReadonlySet<Check> = new Set(['contrast', 'contrast.large'])
 /** The spaces in a row are uneven while one of its cards is lifted, and what cannot be used may be pale (WCAG 1.4.3). */
 const allowed = (state: State, check: Check): boolean => check === 'uneven' || (state === 'disabled' && PALE.has(check))
+/** What goes wrong only in the state, at one of the marks that it touches or on the page as a whole, which has none. */
+function wrongIn(state: State, touches: readonly string[], before: readonly Measured[], after: readonly Measured[]): Measured[] {
+  const there = new Set(['body', ...touches])
+  return fresh(before, after, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!)))
+}
 
-export async function inState({ browser, drawing, seen, dress, built, values, promises }: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
-  const { frame, whole, worn: { rules } } = seen
+/** What can be in the state. */
+const ableIn = ({ drawing, seen: { whole, worn: { rules } } }: Stage, state: State, at: string | undefined) =>
+  drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, MARK, HELD)
+
+export async function inState(stage: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
+  const { browser, drawing, seen, dress, values, promises } = stage, { frame } = seen
   // None of the pictures is larger than a screen, and that has to find room in one.
   const scale = Math.min(wanted, TALLEST / Math.max(frame.width, frame.height))
-  const found = await drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, MARK, HELD)
+  const found = await ableIn(stage, state, at)
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
-  const able = found.able.slice(0, MOST), hold = await holding(drawing)
-  // Where its lines break is not read again in each state, and its points are compared only where something changes.
-  const rest: Remembered = { ...remember({ seen }, values, built), lined: {} }, marks = { to: new Map(Object.keys(rest.worn.looks).map(m => [m, m])) }
+  const able = found.able.slice(0, MOST), hold = await holding(drawing), rest = restOf(stage)
   const lay = async (): Promise<void> => { await dress(frame); await drawing.settle() }
   const now = async (): Promise<Remembered> => {
     await lay()
@@ -167,10 +185,9 @@ export async function inState({ browser, drawing, seen, dress, built, values, pr
 
   const held: (Omit<Tried, 'noticed'> & { readonly all: readonly Finding[]; readonly region: Region; readonly shot: Awaited<ReturnType<typeof shoot>> })[] = []
   for (const [i, one] of able.entries()) {
-    const moves = await hold.put(state, [i]), then = await now(), framed = one.was ? inFrame(then, rest, marks, NO_NAMES) : inFrame(rest, then, marks, NO_NAMES)
-    const all = framed.findings.filter(f => !f.untold && !OF_DRAFTS.has(f.kind)), above = new Set(held.find(h => h.mark === one.around)?.all.map(said))
-    const region = regionOf(one, { ...framed, findings: all }, frame, Math.min(TALLEST, Math.max(rest.long, then.long)))
-    held.push({ ...one, moves, all, changes: { ...framed, findings: all.filter(f => !above.has(said(f))) }, region, shot: await shoot(region) })
+    const moves = await hold.put(state, [i]), then = await now(), changes = one.was ? compared(then, rest) : compared(rest, then), all = changes.findings
+    const above = new Set(held.find(h => h.mark === one.around)?.all.map(said)), region = regionOf(one, changes, frame, Math.min(TALLEST, Math.max(rest.long, then.long)))
+    held.push({ ...one, moves, all, changes: { ...changes, findings: all.filter(f => !above.has(said(f))) }, region, shot: await shoot(region) })
     await hold.back()
   }
   await lay()
@@ -186,11 +203,10 @@ export async function inState({ browser, drawing, seen, dress, built, values, pr
   for (const group of groupsOf(tried.filter(t => !t.was && t.noticed.points), state)) {
     await hold.put(state, group.map(one => tried.indexOf(one)))
     await lay()
-    // The page as a whole has no mark.
-    const then = await drawing.see(frame), there = new Set(['body', ...group.flatMap(one => touched(one, state))])
+    const then = await drawing.see(frame)
     await hold.back()
     for (const [promise, say] of brokenNow(promises, values, seen, then, group.length === 1 || !ONE_BY_ONE.has(state))) if (!broken.has(promise)) broken.set(promise, say)
-    flaws.push(...fresh([...seen.measured, ...flaws], then.measured, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!))))
+    flaws.push(...wrongIn(state, group.flatMap(one => touched([one], one.changes, state)), [...seen.measured, ...flaws], then.measured))
   }
   const { shown: [least, most], ...sheet } = await sets(browser, cells)
   return { tried, flaws, broken, left: found.able.slice(MOST).map(a => a.mark), unseen: found.unseen, picture: { ...sheet, shown: [least * scale, most * scale] } }

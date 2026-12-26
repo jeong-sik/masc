@@ -1112,9 +1112,14 @@ let a_keeper_path_names_its_keeper_or_says_why_not () =
         let answer = post ("/api/v1/keepers/" ^ name ^ "/config") in
         answer.status, answer.body
       in
+      let alice = config_answer "alice" in
+      Alcotest.(check int)
+        "the Admin reaches the handler, which finds no saved Keeper"
+        404
+        (fst alice);
       Alcotest.(check (pair int string))
         "an encoded letter names the same Keeper"
-        (config_answer "alice")
+        alice
         (config_answer "al%69ce"))))
 ;;
 

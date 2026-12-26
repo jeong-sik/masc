@@ -106,8 +106,8 @@ function announceTheme(): void {
   const name = resolveCopy(choice.name)
   const hidden = (isPictureTheme(choice.base) || choice.key !== choice.base) && contrastHidesArtwork.peek()
   pushShellToast(resolveCopy({
-    ko: hidden ? `${name} 테마를 골랐습니다. 대비 설정에 따라 그림은 숨깁니다.` : `${name} 테마를 적용했습니다.`,
-    en: hidden ? `${name} selected. Contrast settings hide the artwork.` : `${name} theme applied.`,
+    ko: hidden ? `${name} 테마를 골랐습니다. 대비 설정에 따라 그림과 팔레트는 숨깁니다.` : `${name} 테마를 적용했습니다.`,
+    en: hidden ? `${name} selected. Contrast settings hide the artwork and palette.` : `${name} theme applied.`,
   }), 'info')
 }
 

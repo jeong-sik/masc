@@ -90,7 +90,7 @@ proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_l
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10
 proofs/radio_player	MascRadioPlayer	RadioPlayerLaws.v	radio_player_laws	lib/radio_player_laws	11
 proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	14
-proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	lib/radio_newsroom_laws	16
+proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	lib/radio_newsroom_laws	18
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	22
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23

@@ -169,6 +169,7 @@ Qed.
 (** ---- An alert whose turn has come ---- *)
 
 Inductive standing :=
+| Needs_owner
 | Waits
 | Goes
 | Over
@@ -231,23 +232,36 @@ Definition for_editor (theirs readable taken : bool) (m : matter) : standing :=
     desk's own letters have a channel and delivery decision here. *)
 Inductive assignment :=
 | Elsewhere
+| Damaged
 | Closed_channel
 | Microphone (readable enabled undecided anybody theirs : bool)
 | News_desk (theirs readable taken : bool) (m : matter).
 
-Definition standing_of (a : assignment) : standing :=
+Definition standing_of (playing : bool) (a : assignment) : standing :=
   match a with
-  | Elsewhere => Goes
+  | Elsewhere => Needs_owner
+  | Damaged => Waits
   | Closed_channel => Over
   | Microphone readable enabled undecided anybody theirs =>
-      for_presenter readable enabled undecided anybody theirs
-  | News_desk theirs readable taken m => for_editor theirs readable taken m
+      if playing then for_presenter readable enabled undecided anybody theirs else Over
+  | News_desk theirs readable taken m =>
+      if playing then for_editor theirs readable taken m else Over
   end.
 
-Theorem another_desk_keeps_its_letters : standing_of Elsewhere = Goes.
+Theorem another_desk_keeps_its_letters :
+  forall playing, standing_of playing Elsewhere = Needs_owner.
 Proof. reflexivity. Qed.
 
-Theorem no_editorial_alert_for_a_closed_channel : standing_of Closed_channel = Over.
+Theorem no_editorial_alert_for_a_closed_channel :
+  forall playing, standing_of playing Closed_channel = Over.
+Proof. reflexivity. Qed.
+
+Theorem no_alert_is_sent_off_air :
+  forall a, standing_of false a <> Goes.
+Proof. intros a. destruct a; discriminate. Qed.
+
+Theorem a_damaged_alert_waits :
+  forall playing, standing_of playing Damaged = Waits.
 Proof. reflexivity. Qed.
 
 Theorem an_alert_goes_to_whoever_presents :

@@ -31,6 +31,7 @@ val desk_hears : bool option -> 'a1 list -> 'a1 list -> bool -> 'a1 call list
 val tells : bool option -> 'a1 list -> 'a1 list -> bool -> 'a1 call list
 
 type standing =
+| Needs_owner
 | Waits
 | Goes
 | Over
@@ -52,11 +53,12 @@ val for_editor : bool -> bool -> bool -> matter -> standing
 
 type assignment =
 | Elsewhere
+| Damaged
 | Closed_channel
 | Microphone of bool * bool * bool * bool * bool
 | News_desk of bool * bool * bool * matter
 
-val standing_of : assignment -> standing
+val standing_of : bool -> assignment -> standing
 
 type 'job lookup = { lk_job : 'job; lk_until : int; lk_over : bool }
 

@@ -8,7 +8,7 @@ let editorial = "editorial"
 let review = "news_review"
 let unavailable = "news_unavailable"
 
-type microphone = { host : string; starts : int; ends : int; items : string list }
+type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
 type t = Other | To_presenter of string * microphone | To_editor of string * string * notice
 
@@ -61,7 +61,11 @@ let read (alert : Signal.kept) =
       let* host = text payload "host" in
       let* starts = second payload "slot_start" in
       let* ends = second payload "slot_end" in
-      let+ items = items payload in
+      (* The first wire alerts covered all pending leads on a channel.
+         A present list must still name at least one valid item. *)
+      let+ items = match List.assoc_opt "items" payload with
+        | None | Some `Null -> Ok None
+        | Some _ -> Result.map Option.some (items payload) in
       To_presenter (channel, { host; starts; ends; items })
     | Some (`String source) when String.equal source editorial -> to_editor payload
     | Some (`String "music") -> Ok Other

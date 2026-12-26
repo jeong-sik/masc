@@ -88,6 +88,7 @@ let tells desk waiting fresh silent =
   app (presenter_hears fresh) (desk_hears desk waiting fresh silent)
 
 type standing =
+| Needs_owner
 | Waits
 | Goes
 | Over
@@ -140,18 +141,23 @@ let for_editor theirs readable taken m =
 
 type assignment =
 | Elsewhere
+| Damaged
 | Closed_channel
 | Microphone of bool * bool * bool * bool * bool
 | News_desk of bool * bool * bool * matter
 
-(** val standing_of : assignment -> standing **)
+(** val standing_of : bool -> assignment -> standing **)
 
-let standing_of = function
-| Elsewhere -> Goes
+let standing_of playing = function
+| Elsewhere -> Needs_owner
+| Damaged -> Waits
 | Closed_channel -> Over
 | Microphone (readable, enabled, undecided, anybody, theirs) ->
-  for_presenter readable enabled undecided anybody theirs
-| News_desk (theirs, readable, taken, m) -> for_editor theirs readable taken m
+  if playing
+  then for_presenter readable enabled undecided anybody theirs
+  else Over
+| News_desk (theirs, readable, taken, m) ->
+  if playing then for_editor theirs readable taken m else Over
 
 type 'job lookup = { lk_job : 'job; lk_until : int; lk_over : bool }
 

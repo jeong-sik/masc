@@ -6,7 +6,7 @@ val editorial : string
 val review : string
 val unavailable : string
 
-type microphone = { host : string; starts : int; ends : int; items : string list }
+type microphone = { host : string; starts : int; ends : int; items : string list option }
 type notice = Review of string list | Silence of string
 type t = Other | To_presenter of string * microphone | To_editor of string * string * notice
 

@@ -586,7 +586,7 @@ class NewsroomInOcaml(unittest.TestCase):
                 self.assertEqual(days.leads("ocaml"), leads)
 
     @contextmanager
-    def quiet(self, channel: str, now: float) -> Iterator[Days]:
+    def station(self, channel: str, now: float) -> Iterator[Days]:
         """A station where only the test makes something happen."""
         with tempfile.TemporaryDirectory() as folder:
             days = Days(self, random.Random(67_000), Path(folder).resolve(), now,
@@ -598,6 +598,11 @@ class NewsroomInOcaml(unittest.TestCase):
                 yield days
             finally:
                 days.close()
+
+    @contextmanager
+    def quiet(self, channel: str, now: float) -> Iterator[Days]:
+        with self.station(channel, now) as days:
+            yield days
             self.assertEqual(days.leads("ocaml"), days.leads("python"))
 
     def test_broken_settings_keep_leads_but_an_empty_selection_withdraws_them(self) -> None:
@@ -618,30 +623,96 @@ class NewsroomInOcaml(unittest.TestCase):
             self.assertEqual(cleared["asked"], [])
             self.assertEqual([days.judged(i) for i in (0, 1)], ["stops", "stops"])
 
-    def test_bad_letters_are_neither_sent_nor_consumed(self) -> None:
-        with self.quiet("main", presenters.MORNING_AT) as days, closing(days.db("ocaml")) as db:
+    def decide(self, days: Days, number: int) -> dict[str, object]:
+        settings = str(days.homes["ocaml"] / news_wire.CONFIG)
+        return days.ocaml.ask(["an alert", settings, str(days.file), True, days.outputs, days.now, number])
+
+    def test_a_bad_letter_leaves_room_for_the_next_one(self) -> None:
+        with self.station("main", presenters.MORNING_AT) as days:
             days.looks(MORNING_NEWS)
-            settings = str(days.homes["ocaml"] / news_wire.CONFIG)
-            for number, key, value in ((0, "items", []), (0, "items", ["one", None]),
-                                       (0, "channel", None), (0, "slot_start", "bad"),
-                                       (1, "reason", "unknown"), (1, "source", "unknown"),
-                                       (1, "recipient", ""), (1, "items", None)):
-                with self.subTest(number=number, key=key, value=value):
-                    row = db.execute("SELECT id, payload_json FROM signals ORDER BY rowid LIMIT 1 OFFSET ?",
-                                     (number,)).fetchone()
-                    bad = {**json.loads(row["payload_json"]), key: value}
-                    with db:
-                        db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (json.dumps(bad), row["id"]))
-                    try:
-                        before = [tuple(r) for r in db.execute("SELECT * FROM signals ORDER BY rowid")]
-                        answer = days.ocaml.ask(["an alert", settings, str(days.file), True, days.outputs,
-                                                 days.now, number])
-                        self.assertEqual(answer, {"refused": f"invalid newsroom field: {key}"})
-                        self.assertEqual([tuple(r) for r in db.execute("SELECT * FROM signals ORDER BY rowid")], before)
-                    finally:
+            with closing(days.db("ocaml")) as db:
+                for number, key, value in ((0, "items", []), (0, "items", ["one", None]),
+                                           (0, "channel", None), (0, "slot_start", "bad"),
+                                           (1, "reason", "unknown"), (1, "source", "unknown"),
+                                           (1, "recipient", ""), (1, "items", None)):
+                    with self.subTest(number=number, key=key, value=value):
+                        row = db.execute("SELECT * FROM signals ORDER BY rowid LIMIT 1 OFFSET ?", (number,)).fetchone()
+                        bad = {**json.loads(row["payload_json"]), key: value}
+                        with db:
+                            db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (json.dumps(bad), row["id"]))
+                        answer = self.decide(days, number)
+                        self.assertIn(row["id"], answer["refused"])
+                        self.assertIn(key, answer["refused"])
+                        self.assertEqual(days.ocaml.ask(["desk warnings"])["ok"], [answer["refused"]])
+                        due = days.ocaml.ask(["due", [], True, 1, days.now])["ok"]
+                        self.assertEqual(len(due), 1)
+                        self.assertNotEqual(due[0]["id"], row["id"])
+                        saved = db.execute("SELECT * FROM signals WHERE id = ?", (row["id"],)).fetchone()
+                        self.assertGreater(saved["next_attempt_at"], days.now)
+                        self.assertEqual(saved["attempts"], row["attempts"])
+                        self.assertIsNone(saved["terminal_error"])
+                        self.assertIsNone(saved["delivered_at"])
                         with db:
                             db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (row["payload_json"], row["id"]))
-            self.assertEqual([days.judged(i) for i in (0, 1)], ["goes", "goes"])
+                        days.now = saved["next_attempt_at"]
+                        self.assertEqual(self.decide(days, number)["ok"], [True, False])
+
+    def test_a_restart_holds_news_until_the_feeds_are_known(self) -> None:
+        with self.station("main", presenters.MORNING_AT) as days:
+            days.looks(MORNING_NEWS)
+            days.ocaml.close()
+            days.ocaml = Driver(days.file.parent / "ocaml")
+            for i in (0, 1):
+                self.assertEqual(self.decide(days, i)["ok"], [False, False])
+            with closing(days.db("ocaml")) as db:
+                rows = list(db.execute("SELECT next_attempt_at, terminal_error FROM signals"))
+            self.assertEqual(len(rows), 2)
+            for until, terminal in rows:
+                self.assertIsNone(terminal)
+                self.assertGreater(until, days.now)
+            days.now = max(row[0] for row in rows)
+            days.ocaml.ask(["the desk looks", str(days.homes["ocaml"] / news_wire.CONFIG), str(days.file),
+                            days.outputs, days.now, MORNING_NEWS, None])["ok"]
+            for i in (0, 1):
+                self.assertEqual(self.decide(days, i)["ok"], [True, False])
+
+    def test_old_wire_alerts_cover_pending_news_but_other_desks_keep_their_letters(self) -> None:
+        with self.station("main", presenters.MORNING_AT) as days:
+            days.looks(MORNING_NEWS)
+            with closing(days.db("ocaml")) as db:
+                first = db.execute("SELECT * FROM signals ORDER BY rowid LIMIT 1").fetchone()
+                old = json.loads(first["payload_json"])
+                del old["items"]
+                for payload, decision in ((old, True), ({**old, "items": None}, True),
+                                          ({"source": "music"}, "check with owner"),
+                                          ({"item_id": "one"}, "check with owner"),
+                                          *(({"source": "editorial", "reason": reason}, "check with owner")
+                                            for reason in ("calendar_review", "music_research", "day_plan"))):
+                    with db:
+                        db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (json.dumps(payload), first["id"]))
+                    self.assertEqual(self.decide(days, 0)["ok"], [decision, False])
+                with db:
+                    db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (first["payload_json"], first["id"]))
+            days.plays("off")
+            for i in (0, 1):
+                self.assertEqual(self.decide(days, i)["ok"], [False, False])
+            with closing(days.db("ocaml")) as db:
+                self.assertEqual([row[0] for row in db.execute("SELECT terminal_error FROM signals")],
+                                 ["superseded", "superseded"])
+
+    def test_one_raising_feed_does_not_discard_the_other_feed(self) -> None:
+        with self.station("main", presenters.MORNING_AT) as days:
+            days.takes({"main": ["seoul", "khan-world"]})
+            answer = days.ocaml.ask(["the desk looks", str(days.homes["ocaml"] / news_wire.CONFIG), str(days.file),
+                                     days.outputs, days.now, {**MORNING_NEWS, "khan-world": False}, None])["ok"]
+            _, answered, silent, fresh, _ = answer["checks"]["main"]
+            self.assertEqual((answered, silent, fresh), (["seoul"], ["khan-world"], 1))
+            [warning] = days.ocaml.ask(["desk warnings"])["ok"]
+            self.assertIn("khan-world", warning)
+            self.assertNotIn("failure injected", warning)
+            self.assertEqual(self.decide(days, 0)["ok"], [True, False])
+            with closing(days.db("ocaml")) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM newsroom_items").fetchone()[0], 1)
 
     def test_an_alert_waits_while_nobody_knows_who_edits(self) -> None:
         with self.quiet("main", presenters.MORNING_AT) as days:

@@ -42,6 +42,11 @@ type situation = {
   presenters : (string * string option * int option) list;
 }
 
+let same_situation (previous : situation) (current : situation) =
+  previous.taken = current.taken && previous.mode = current.mode
+  && Option.equal String.equal previous.editor current.editor
+  && previous.presenters = current.presenters
+
 type settings = Unread | Refused of string | Read
 
 type t = {
@@ -123,7 +128,8 @@ let tell_presenter t db (now : Presenters.t) presenter ~edition items ~at =
   let channel = now.channel.id in
   Signals.post db ~binding Radio_signals_laws.Newsroom_brief
     [ "channel", `String channel; "host", `String presenter; "slot_start", `Int now.on_air.starts;
-      "slot_end", `Int now.on_air.ends; "source", `String Alert.wire; "items", texts items; tools ]
+      "slot_end", `Int now.on_air.ends; "source", `String Alert.wire;
+      "items", Option.fold items ~none:`Null ~some:texts; tools ]
     ~key:(String.concat ":" [ Alert.wire; channel; edition ]) ~returns ~at ()
 
 let tell_editor t db channel (editor, binding) reason ~edition items ?coalesce ~at () =
@@ -139,7 +145,7 @@ let call t db config (now : Presenters.t) presenter desk ~at (call : string Laws
   match call, desk with
   | Present [], _ | (Review _ | Silent), None -> Ok None
   | Present (first :: _ as items), _ ->
-    Result.map Option.some (tell_presenter t db now presenter ~edition:first items ~at)
+    Result.map Option.some (tell_presenter t db now presenter ~edition:first (Some items) ~at)
   | Review items, Some desk ->
     let items = texts (List.sort String.compare items) in
     let* edition = Signal.digest [ items ] in
@@ -225,7 +231,9 @@ let ask t ~fetch taken =
   let* on_air = Mode.on_air t.station.records in
   if feeds = [] || not on_air then Ok ()
   else
-    let answers = Eio.Fiber.List.map (fun (feed : Feeds.t) -> feed.id, fetch feed) feeds in
+    let one (feed : Feeds.t) =
+      feed.id, Radio_newsroom_fetch.run (fun () -> fetch feed) in
+    let answers = Eio.Fiber.List.map one feeds in
     List.iter (fun (feed, answer) -> Result.iter_error (fun why -> t.station.warn (feed ^ ": " ^ why)) answer) answers;
     (* Meanwhile the operator may have chosen other feeds. The next look asks for those. *)
     let* still_taken = sync t in
@@ -244,7 +252,8 @@ let look t ~fetch =
     let at = t.station.now () in
     let* situation = situation t (t.station.config ()) ~at in
     let now = Instant.parts at in
-    let asks = Laws.asks (t.asked <> Some situation) (Instant.parts t.due) now in
+    let changed = not (Option.equal same_situation t.asked (Some situation)) in
+    let asks = Laws.asks changed (Instant.parts t.due) now in
     if asks then begin
       t.asked <- Some situation;
       t.due <- at +. interval
@@ -262,7 +271,9 @@ let look t ~fetch =
 
 let still_open db (channel : Config.channel) items ~at =
   let+ undecided = undecided (Database.reading db) channel.id ~at in
-  List.exists (fun id -> List.mem id undecided) items
+  match items with
+  | None -> not (List.is_empty undecided)
+  | Some ids -> List.exists (fun id -> List.mem id undecided) ids
 
 let no_replacement () = Ok []
 
@@ -302,7 +313,7 @@ let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
       | None -> false in
     let+ matter = match notice with
       | Alert.Review items ->
-        let+ undecided = still_open db channel items ~at in
+        let+ undecided = still_open db channel (Some items) ~at in
         Laws.News undecided
       | Alert.Silence edition ->
         let+ today = today config ~at in
@@ -312,31 +323,46 @@ let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
     Laws.News_desk (theirs, t.settings = Read && t.station.current (), taken, matter),
     leave_the_desk db channel.id alert
 
-let assignment t db alert ~at =
-  let* letter = Alert.read alert in
+let assignment t db alert letter ~at =
   let config = t.station.config () in
   let channel id =
     List.find_opt (fun (ch : Config.channel) -> ch.air.ch_enabled && String.equal ch.id id) config.channels in
   match letter with
-  | Other -> Ok (Laws.Elsewhere, no_replacement)
-  | To_presenter (id, mic) -> for_presenter t db config (channel id) alert mic ~at
-  | To_editor (id, recipient, notice) -> for_editor t db config (channel id) alert recipient notice ~at
+  | Error _ -> Ok (Laws.Damaged, no_replacement)
+  | Ok Alert.Other -> Ok (Laws.Elsewhere, no_replacement)
+  | Ok (Alert.To_presenter (id, mic)) -> for_presenter t db config (channel id) alert mic ~at
+  | Ok (Alert.To_editor (id, recipient, notice)) -> for_editor t db config (channel id) alert recipient notice ~at
 
-let may_go t (seen : Signal.kept) ~at =
-  let* goes, posted =
+type decision = Send | Handled | Check_with_owner
+
+let decide t (seen : Signal.kept) ~at =
+  let* decision, posted =
     Database.transaction t.station.records (fun db ->
-      let* known = Signal.find (Database.reading db) seen.id in
+      let reading = Database.reading db in
+      let* known = Signal.find reading seen.id in
       match known with
       | Some alert when Radio_signals_laws.waits alert.signal ->
-        let* facts, instead = assignment t db alert ~at in
+        let* playing = Mode.on_air reading in
+        let letter = Alert.read alert in
+        let* facts, instead = assignment t db alert letter ~at in
         let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
-        (match Laws.standing_of facts with
-         | Laws.Goes -> Ok (true, [])
-         | Waits -> Result.map (fun () -> false, []) (Signals.put_off db alert.id ~until:(at +. longest_pause))
-         | Over -> Result.map (fun () -> false, []) (stop ())
+        (match Laws.standing_of playing facts with
+         | Needs_owner -> Ok (Ok Check_with_owner, [])
+         | Goes -> Ok (Ok Send, [])
+         | Waits ->
+           (* Persist the delay even if the stored letter needs repair. An
+              outer error would roll back and keep it at the head of due. *)
+           let until = Float.max alert.next_attempt_at (at +. longest_pause) in
+           let+ () = Signals.put_off db alert.id ~until in
+           let result = match letter with
+             | Ok _ -> Ok Handled
+             | Error why -> Error (alert.id ^ ": " ^ why) in
+           result, []
+         | Over -> Result.map (fun () -> Ok Handled, []) (stop ())
          | Passes_on ->
            let* () = stop () in
-           Result.map (fun posted -> false, posted) (instead ()))
-      | Some _ | None -> Ok (false, [])) in
+           Result.map (fun posted -> Ok Handled, posted) (instead ()))
+      | Some _ | None -> Ok (Ok Handled, [])) in
   wake t posted;
-  Ok goes
+  Result.iter_error t.station.warn decision;
+  decision

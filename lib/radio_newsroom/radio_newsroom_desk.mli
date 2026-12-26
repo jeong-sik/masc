@@ -50,8 +50,11 @@ type check = {
 
 val checked : t -> string -> check option
 
-val may_go : t -> Radio_store.Signal.kept -> at:float -> (bool, string) result
-(** Whether this alert of the desk is still right, now that its turn has come.
-    When it is not, it waits, or it is stopped. Then somebody else hears of the
-    news that nobody has decided yet. [true] for any other signal: the desk does
-    not judge it. For a station that plays. *)
+type decision =
+  | Send  (** Current news, for this recipient. *)
+  | Handled  (** Waiting, stopped, already handled or handed over. *)
+  | Check_with_owner  (** Another desk must decide. No sending permission. *)
+
+val decide : t -> Radio_store.Signal.kept -> at:float -> (decision, string) result
+(** Reads the current signal and station mode under the write lock. A malformed
+    signal is deferred and identified in the returned error and warning. *)

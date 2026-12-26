@@ -24,6 +24,7 @@ type around = {
   mutable outputs : string list;
   mutable at : float;
   mutable woken : bool;
+  mutable warnings : string list;
   mutable withdrawn : string list;
 }
 
@@ -33,14 +34,15 @@ let desk db settings station =
   match !the_desk with
   | Some there -> there
   | None ->
-    let around = { station; current = true; outputs = []; at = 0.; woken = false; withdrawn = [] } in
+    let around = { station; current = true; outputs = []; at = 0.; woken = false; warnings = []; withdrawn = [] } in
     let desk =
       Desk.create ~settings
         { Desk.records = db; config = (fun () -> around.station); current = (fun () -> around.current);
           outputs = (fun () -> around.outputs);
           cancel = (fun db piece -> Radio_news_requests.cancel around.at db piece);
           withdraw = (fun _ story -> around.withdrawn <- story :: around.withdrawn; Ok ());
-          wake = (fun () -> around.woken <- true); now = (fun () -> around.at); warn = ignore } in
+          wake = (fun () -> around.woken <- true); now = (fun () -> around.at);
+          warn = (fun why -> around.warnings <- why :: around.warnings) } in
     the_desk := Some (desk, around);
     desk, around
 
@@ -54,6 +56,7 @@ let arrives db ~settings ~file ~current outputs ~at =
   around.at <- at;
   around.woken <- false;
   around.withdrawn <- [];
+  around.warnings <- [];
   desk, around
 
 (* What the operator does while the publishers are asked. *)
@@ -81,6 +84,7 @@ let look db ~settings desk around answers later =
     asked := feed.id :: !asked;
     match List.assoc_opt feed.id answers with
     | Some (`String text) -> Articles.read feed text
+    | Some (`Bool false) -> failwith "failure injected at the publisher"
     | Some _ | None -> Error "it does not answer" in
   let+ () = Eio_main.run (fun _ -> Desk.look desk ~fetch) in
   let checked (channel : Config.channel) =
@@ -162,7 +166,15 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
             `Int number ] ->
     let* desk, around = arrives db ~settings ~file ~current outputs ~at in
     let* alert = signal_number db number in
-    let+ goes = Desk.may_go desk alert ~at in
-    `List [ `Bool goes; `Bool around.woken ]
+    let+ decision = Desk.decide desk alert ~at in
+    let answer = match decision with
+      | Desk.Send -> `Bool true
+      | Handled -> `Bool false
+      | Check_with_owner -> `String "check with owner" in
+    `List [ answer; `Bool around.woken ]
+  | `List [ `String "desk warnings" ] ->
+    (match !the_desk with
+     | None -> Error "no desk"
+     | Some (_, around) -> Ok (texts (List.rev around.warnings)))
   | `List [ `String "pages"; `List steps ] -> pages steps
   | request -> Radio_rota_requests.act db request

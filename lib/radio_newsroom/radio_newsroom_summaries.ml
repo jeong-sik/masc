@@ -7,6 +7,10 @@ module Story = Radio_store.Story
 (* A corrected article is another one, even with the same words. *)
 type edition = { address : string; published : int; words : string; replaces : string option }
 
+let same_edition first other =
+  String.equal first.address other.address && Int.equal first.published other.published
+  && String.equal first.words other.words && Option.equal String.equal first.replaces other.replaces
+
 type page = {
   edition : edition;
   until : int;
@@ -38,7 +42,8 @@ let tidy t ~now =
 let read t (story : Story.kept) (source : Story.source) () =
   let read = match Feeds.find source.credit.cr_source with
     | None -> Error "nobody publishes this feed"
-    | Some feed -> t.fetch feed.publisher ~address:source.url ~headline:story.title in
+    | Some feed ->
+      Radio_newsroom_fetch.run (fun () -> t.fetch feed.publisher ~address:source.url ~headline:story.title) in
   Result.iter_error (fun why -> t.warn ("no summary of an article: " ^ why)) read;
   Result.to_option read
 
@@ -58,7 +63,7 @@ let look t (story : Story.kept) ~now =
     let edition =
       { address = source.url; published = Instant.parts source.published_at;
         words = String.concat " " (Json.words story.title); replaces = story.replaces } in
-    match Laws.looks (fun page -> page.edition = edition) at_once (List.map lookup t.pages) with
+    match Laws.looks (fun page -> same_edition page.edition edition) at_once (List.map lookup t.pages) with
     | Has { lk_job = page; _ } ->
       (match Eio.Promise.peek page.answer with
        | None -> Checking

@@ -12,9 +12,9 @@ type refusal =
   | Already_exists
   | Not_recorded of string
 
-let without_snapshot config name register =
+let check_creation_snapshot config name =
   match Keeper_meta_store.read_meta_presence config name with
-  | Ok Meta_absent -> register ()
+  | Ok Meta_absent -> Ok ()
   | Ok (Meta_present _ | Meta_not_current _) -> Error Already_exists
   | Error detail -> Error (Not_recorded detail)
 ;;
@@ -23,15 +23,16 @@ let without_snapshot config name register =
    Keep the check and that write under the same lock as the config editor.
    Release it before keeper_up takes its own locks and rechecks at commit. *)
 let with_name ~registration name register =
+  let without_snapshot config = Result.bind (check_creation_snapshot config name) register in
   match registration with
   | Upsert -> register ()
-  | Create_under_manifest_lock config -> without_snapshot config name register
+  | Create_under_manifest_lock config -> without_snapshot config
   | Create_only config ->
     let module Config = Keeper_turn_up_config_persistence in
     (match Config.with_current_config_revision ~config ~keeper_name:name (fun revision ->
        match revision.manifest with
        | Sha256 _ -> Error Already_exists
-       | Missing -> without_snapshot config name register)
+       | Missing -> without_snapshot config)
      with
      | Error detail -> Error (Not_recorded detail)
      | Ok { value; warnings } ->

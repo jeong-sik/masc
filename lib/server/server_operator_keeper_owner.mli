@@ -25,6 +25,9 @@ type refusal =
   | Already_exists  (** Creation would adopt a declaration or a snapshot. *)
   | Not_recorded of string  (** A store could not be read or the log write failed. *)
 
+(** A read-only preview. Commit checks this again under the manifest lock. *)
+val check_creation_snapshot : Workspace.config -> string -> (unit, refusal) result
+
 (** [Ok ()] when the log names [engine_name] as an operator Keeper: either it
     already did, or this call wrote the record with [caller] as its author.
     The caller is passed in because a request's work can run on a pool domain

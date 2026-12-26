@@ -22,6 +22,8 @@ Local Dune wrapper for multi-agent development:
   - asserts OCaml exactly matches the repo version declared in dune-project
 
 Set MASC_DUNE_THROTTLE=0 to bypass only the worktree lock.
+The install and server-start scripts use MASC_DUNE_OPERATIONAL_BUILD=1 to
+skip the verification slot while retaining the worktree and opam locks.
 Set MASC_DUNE_CACHE=enabled or enabled-except-user-rules to opt into the shared Dune cache.
 Set MASC_DUNE_LOCK_DIAG=0 to suppress best-effort lock holder diagnostics.
 Set MASC_DUNE_DRY_RUN=1 to print the command without running it.
@@ -123,7 +125,8 @@ _lock_busy_exit=75
 # Take the host slot before inspecting opam, locks or stale RPC sockets. The
 # private handoff follows this script through its worktree and switch leases.
 host_check=""
-if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 ]]; then
+if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 \
+      && "${MASC_DUNE_OPERATIONAL_BUILD:-0}" != 1 ]]; then
   case "$_subcommand" in
     build|runtest|test|exec|utop)
       candidate="${HOME:?}/.local/bin/agent-check"

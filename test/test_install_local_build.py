@@ -1182,6 +1182,7 @@ class LocalBuildInstall(unittest.TestCase):
             gate.write_text("#!/bin/sh\nexit 75\n")
             self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="github-hosted"), 17)
             self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="self-hosted"), 75)
+            self.assertEqual(invoke("build", MASC_DUNE_OPERATIONAL_BUILD="1"), 17)
 
     def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):
         # A free host lock cannot rule out an active build in the Docker VM.

@@ -161,7 +161,9 @@ module Strict : sig
         {!unchanged}, and [decode ()] otherwise. [paths] names all of them,
         with a directory for each list of names the value depends on; a file
         that may appear later is named although it is missing. An [Error] is
-        not kept, nor is a value for which [paths] answers [None]. *)
+        not kept, nor is a value for which [paths] answers [None].
+        Concurrent misses for the same key may each run [paths ()] and
+        [decode ()]. *)
 
     val forget : ('key, 'a) t -> 'key -> unit
     (** Drop what is kept for the key. A writer calls it after it writes. *)

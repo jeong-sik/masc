@@ -75,8 +75,8 @@ val create :
 (** Opens nothing yet. [sw] owns every [ssh], so it has to be the server's own
     switch: a connection outlives the turn whose command opened it, and a
     command that is given up is ended after its caller has gone. [env] is
-    every [ssh]'s. [on_change] is for a log; an exception out of it is
-    logged. *)
+    every [ssh]'s. [on_change] reports changes. It must not call {!cut},
+    which can wait for the reporting fiber. An exception out of it is logged. *)
 
 type lease
 (** A use of an open connection. *)
@@ -91,7 +91,9 @@ val borrow : sw:Eio.Switch.t -> t -> (lease, no_lease) result
     finishes. Reads both files first, so a replaced key counts from the next
     command on. Commands that come while a connection opens wait for that
     one and share how it ends; nothing is tried again. A caller that stops
-    waiting does not stop the opening. *)
+    waiting does not stop the opening. Once [sw] releases the lease, {!run}
+    returns [Not_ready] without starting a process. A command that already
+    started holds its own use of the connection. *)
 
 (** [connection] says why the connection is over when its end ended the
     [ssh -S], which itself never says why. *)
@@ -146,7 +148,7 @@ val run :
     The machine keeps a session busy until the [ssh -S] is gone, or a moment
     longer. [on_ended] is called once then, which can be after this returned.
     It runs in the caller's fiber or in one of the server's, so it must not
-    wait for the caller. An exception out of it is logged. *)
+    wait for the caller or call {!cut}. An exception out of it is logged. *)
 
 val cut : t -> unit
 (** End the connections with every command on them, and open none again.

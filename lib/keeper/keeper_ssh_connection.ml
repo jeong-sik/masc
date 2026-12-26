@@ -156,14 +156,10 @@ let new_socket_folder () =
 ;;
 
 let remove_socket_folder folder =
-  match
+  logged ("removing socket folder " ^ folder) (fun () ->
     Systhread_host.run ~label:"ssh-socket-folder" (fun () ->
       Array.iter (fun name -> Sys.remove (Filename.concat folder name)) (Sys.readdir folder);
-      Sys.rmdir folder)
-  with
-  | () -> ()
-  | exception Sys_error detail ->
-    Log.Keeper.warn "[ssh connection] socket folder %s stays: %s" folder detail
+      Sys.rmdir folder))
 ;;
 
 let spawned t ~sw ~phase ~on_stderr_chunk argv talk =
@@ -300,7 +296,7 @@ let hold_open t connection =
       | exn -> host_failure exn
     in
     settle t connection cause ~said:(Exec_buffer.render said);
-    Eio.Cancel.protect (fun () -> remove_socket_folder folder)
+    remove_socket_folder folder
 ;;
 
 let start t connection =
@@ -317,7 +313,7 @@ let start t connection =
 
 type lease =
   { owner : t
-  ; connection : connection
+  ; held : connection option ref
   ; socket : string
   }
 
@@ -341,7 +337,9 @@ let borrow ~sw t =
   check_domain t;
   let held = ref None in
   Eio.Switch.on_release sw (fun () ->
-    Option.iter (fun connection -> adopt t (Plan.leave t.plan connection)) !held);
+    let borrowed = !held in
+    held := None;
+    Option.iter (fun connection -> adopt t (Plan.leave t.plan connection)) borrowed);
   let await_opened connection =
     held := Some connection;
     Result.map_error (fun ended -> No_connection ended) (Eio.Promise.await connection.opening)
@@ -354,7 +352,7 @@ let borrow ~sw t =
       Error (No_connection { cause = Cut_off; said = "" })
     | Plan.Use connection ->
       let* { socket; since = _ } = await_opened connection in
-      Ok { owner = t; connection; socket }
+      Ok { owner = t; held; socket }
     | Plan.Start connection ->
       held := Some connection;
       start t connection;
@@ -434,7 +432,7 @@ let write_request output request =
 (* One [ssh -S], from its start until it is gone, in a fiber of the server.
    [gone] is resolved when nobody listens to [tell] any more. The result is for
    a caller that still does. *)
-let converse { owner = t; connection; socket } ~phase ~command ~ready_line ~request ~gone ~tell =
+let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~tell =
   let written = ref false in
   let not_sent ?connection cause ~stdout:_ ~stderr = Not_ready { cause; stderr; connection } in
   let lost reason =
@@ -542,16 +540,14 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
   let t = lease.owner in
   check_domain t;
   let ended () = logged "the report of an ended command" on_ended in
-  match Eio.Switch.get_error t.sw with
-  | Some _ ->
+  let not_started reason =
     ended ();
-    Not_ready
-      { cause = Process_eio.Failed_before_ready "the server is stopping"
-      ; stderr = ""
-      ; connection = None
-      }
-  | None ->
-    let connection = lease.connection in
+    Not_ready { cause = Process_eio.Failed_before_ready reason; stderr = ""; connection = None }
+  in
+  match Eio.Switch.get_error t.sw, !(lease.held) with
+  | Some _, (None | Some _) -> not_started "the server is stopping"
+  | None, None -> not_started "the lease has ended"
+  | None, Some connection ->
     let phase = ref Eio_process_capture.Spawning in
     let events = Eio.Stream.create 0 in
     let gone, set_gone = Eio.Promise.create () in
@@ -568,7 +564,9 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
     t.plan <- Plan.join t.plan connection;
     connection.commands <- connection.commands + 1;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-      let ending = converse lease ~phase ~command ~ready_line ~request ~gone ~tell in
+      let ending =
+        converse t ~connection ~socket:lease.socket ~phase ~command ~ready_line ~request ~gone ~tell
+      in
       connection.commands <- connection.commands - 1;
       adopt t (Plan.leave t.plan connection);
       ended ();

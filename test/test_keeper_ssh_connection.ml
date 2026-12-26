@@ -425,6 +425,35 @@ let test_commands_share_a_connection () =
   check string "the next one" "exit 0: next\n" (sh server "echo next");
   expect_changes server [ "opened" ]
 
+let test_a_released_lease_starts_no_command () =
+  with_machine @@ fun machine ->
+  with_server machine @@ fun server ->
+  let lease =
+    Eio.Switch.run (fun sw ->
+      match Ssh.borrow ~sw server.connections with
+      | Ok lease -> lease
+      | Error (Ssh.Files_unreadable detail) -> fail detail
+      | Error (Ssh.No_connection { cause; said = _ }) -> fail (cause_text cause))
+  in
+  let starts = List.length !(server.sockets) in
+  let writes = ref 0 and ends = ref 0 in
+  let outcome =
+    Ssh.run lease ~command:(ready_then_shim machine) ~ready_line:"ready"
+      ~ready_within_sec:20. ~timeout_sec:40. ~request:(request machine run_marker)
+      ~on_request_write:(fun () -> incr writes)
+      ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore ~on_ended:(fun () -> incr ends)
+  in
+  (match outcome with
+   | Ssh.Not_ready _ -> ()
+   | Ssh.Exited _ | Ssh.Timed_out _ | Ssh.Broken _ ->
+     failf "unexpected outcome: %s" (outcome_text outcome));
+  check int "no ssh started" starts (List.length !(server.sockets));
+  check int "nothing sent" 0 !writes;
+  check int "one end" 1 !ends;
+  expect_not_run server;
+  check string "a new lease still works" "exit 0: next\n" (sh server "echo next");
+  expect_changes server [ "opened" ]
+
 let test_eight_at_once () =
   with_machine @@ fun machine ->
   with_server machine @@ fun server ->
@@ -893,6 +922,7 @@ let () =
     run ~argv:[| program |] "keeper ssh connection"
       [ ( "one connection"
         , [ case "is used by one command after another" test_commands_share_a_connection
+          ; case "starts no command on a released lease" test_a_released_lease_starts_no_command
           ; case "keeps the bytes of eight commands apart" test_eight_at_once
           ] )
       ; ( "a connection that cannot be used"

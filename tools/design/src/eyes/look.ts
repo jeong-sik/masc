@@ -79,7 +79,8 @@ export interface Drawing {
 
 export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
-const CLOSE = 2, EDGE = 4   // A drawing from close by, with so much around it in px.
+// A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
+const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
 
 // Entrances are drawn as they end, and what never ends as it starts.
@@ -181,8 +182,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const far = figured(f, bare, HALF)
         if (!far) continue
         if (far.strongest >= FAINT) { figures.push(far); continue }
-        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, CLOSE)
-        figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, CLOSE) ?? far)
+        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), scale = Math.max(f.w, f.h) > ICON ? CLOSE : CLOSER
+        const near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, scale)
+        figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
       await page.run(paintLetters, loudOn(palette))
       const drawn = { shot, bare, painted: await pixels(), scale: HALF }

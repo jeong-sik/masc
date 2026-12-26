@@ -20,6 +20,8 @@ const heading = (style: string, words: string) => `<h1 style="font-size:26px;${s
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
+const menu = (size: number, stroke: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
+const icons = [14, 16, 20, 24].flatMap(size => [menu(size, 1), `<img alt="menu" src="data:image/svg+xml,${encodeURIComponent(menu(size, 1.5))}">`]).join(' ')
 const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
 
 const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
@@ -39,6 +41,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['letters in the colour of the page with a dark outline', [], `<b style="font-size:40px;color:${PALE};-webkit-text-stroke:2px ${DARK}">Outlined</b>`],
   ['words of a button that cannot be pressed', [], '<button disabled style="border:0;padding:8px 16px;background:#e9e9e9;color:#8d8d8d">Order</button>'],
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
+  ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],
   ['a picture in the colours of the page that shows something in itself', [], photo],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
   ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],

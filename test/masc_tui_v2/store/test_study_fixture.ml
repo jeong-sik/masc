@@ -80,9 +80,8 @@ let submitted () =
       | _ -> false) (Cmd.flatten commands));
   next
 
-let receipt model =
-  receive model (Msg.Reply_lane_addon_ask_answer
-    { declaration_id = "learning"; ask_id = "round"; result = Ok () })
+let receipt ?(declaration_id = "learning") ?(ask_id = "round") ?(result = Ok None) model =
+  receive model (Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result })
 
 let card item_id verdict : Wire_study.card =
   { item_id; observed_at = 1.; judgment_id = None;

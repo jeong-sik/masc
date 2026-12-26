@@ -78,6 +78,30 @@ let test_operator_questions () =
       [question; sheet])
     [Rbac.worker_session; Rbac.admin_pat; Rbac.worker_pat; Rbac.service_worker]
 
+let test_recorded_with_warning () =
+  List.iter (fun result ->
+    let m = submitted () in
+    let next, reads = receipt ~result m in
+    let lookup = request reads in
+    Alcotest.(check bool) "look up the recorded answer without a new POST" true
+      (not (posted reads) && Study_window.active next && Option.is_none next.ask_modal
+       && lookup.query = Resolve { declaration_id = "learning"; ask_id = "round" });
+    Alcotest.(check bool) "delivery trouble is still reported" true
+      (match next.toast with Some { level = Model.Toast_warning; _ } -> true | Some _ | None -> false);
+    List.iter (fun (declaration_id, ask_id) ->
+      let other, commands = receipt ~declaration_id ~ask_id ~result m in
+      Alcotest.(check bool) "a different reply leaves the current draft alone" true
+        (not (Study_window.active other) && not (posted commands) && study_reads commands = []
+         && match other.ask_modal with
+            | Some modal ->
+                modal.submitting && modal.lane_addon_declaration_id = Some "learning"
+                && modal.ask.ask_id = "round"
+                && Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]]
+            | None -> false))
+      ["other", "round"; "learning", "other"])
+    [Ok (Some { Wire_lane_addons.keeper_name = "alpha"; detail = "unavailable" });
+     Error (Msg.Decode_error "malformed delivery report")]
+
 let test_answers_and_review () =
   let model = submitted () in
   let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
@@ -213,7 +237,8 @@ let () =
   Alcotest.run "study"
     [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
                    Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
-      "result", [Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
+      "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;
+                 Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
                  Alcotest.test_case "local review, repeat, finish and restart"
                    `Quick Test_study_practice.test_practice;
                  Alcotest.test_case "practice follows current lessons in one sheet"

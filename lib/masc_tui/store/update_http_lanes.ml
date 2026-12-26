@@ -207,56 +207,37 @@ let lane_addon_asks ~now
 (* The answer is recorded: its question closes, and what is still open is read
    again. *)
 let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
-      let nav, ask_modal, study_target =
-        match m.ask_modal with
-        | Some modal when String.equal modal.ask.ask_id ask_id
-            && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
-            let study_target =
-              (* A worker can restart while the operator writes. The answer
-                 belongs to the installation, not the worker in that draft. *)
-              if modal.opens_study && modal.submitting
-                 && Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer)
-              then Some (Wire_study.Resolve { declaration_id; ask_id })
-              else None
-            in
-            let nav =
-              match m.nav.overlay with
-              | Some Nav.Ask_answer -> { m.nav with overlay = None }
-              | Some
-                  ( Nav.Palette
-                  | Nav.Account
-                  | Nav.Settings _
-                  | Nav.Incidents
-                  | Nav.Queue_context _
-                  | Nav.Inline_action _
-                  | Nav.Help
-                  | Nav.System_gate _ )
-              | None ->
-                  m.nav
-            in
-            (nav, None, study_target)
-        | Some _ | None -> (m.nav, m.ask_modal, None)
-      in
-      let answered (row : Wire_lane_addons.lane_addon_ask_row) =
-        String.equal row.declaration_id declaration_id && String.equal row.ask_id ask_id
-      in
-      let runtime =
-        { m.runtime with lane_addon_asks =
-            m.runtime.lane_addon_asks
-            |> Observed.map (List.filter (fun row -> not (answered row)))
-            |> Observed.invalidate }
-      in
-      let next =
-        { m with nav; ask_modal; runtime }
-      in
-      let next, reads =
-        match study_target with
-        | Some query -> Study_window.show query next
-        | None -> next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
-      in
-      ( next
-      , Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }
-        :: reads )
+  let same_question installation question =
+    String.equal installation declaration_id && String.equal question ask_id
+  in
+  let nav, ask_modal, show_grade =
+    match m.ask_modal with
+    | Some modal when Option.fold ~none:false
+        ~some:(fun id -> same_question id modal.ask.ask_id) modal.lane_addon_declaration_id ->
+        (match m.nav.overlay with
+         | Some Nav.Ask_answer ->
+             { m.nav with overlay = None }, None, modal.opens_study && modal.submitting
+         | Some (Nav.Palette | Nav.Account | Nav.Settings _ | Nav.Incidents
+             | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Help | Nav.System_gate _)
+         | None -> m.nav, None, false)
+    | Some _ | None -> m.nav, m.ask_modal, false
+  in
+  let keep (row : Wire_lane_addons.lane_addon_ask_row) =
+    not (same_question row.declaration_id row.ask_id)
+  in
+  let lane_addon_asks =
+    m.runtime.lane_addon_asks |> Observed.map (List.filter keep) |> Observed.invalidate
+  in
+  let next = { m with nav; ask_modal; runtime = { m.runtime with lane_addon_asks } } in
+  let next, reads =
+    (* A worker can restart during submission. Resolve the recorded pair
+       before reading a grade, even if the Keeper was not notified. *)
+    if show_grade then Study_window.show (Wire_study.Resolve { declaration_id; ask_id }) next
+    else next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
+  in
+  ( next
+  , Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }
+    :: reads )
 
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
     (result : (Wire_lane_addons.untold_keeper option, Msg.http_error) result) (m : Model.t) =

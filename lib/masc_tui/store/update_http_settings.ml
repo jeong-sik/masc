@@ -87,14 +87,15 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
 let config_patch ~now ~(request : Wire_config.patch_request)
     (result : (Wire_config.patch_response, Msg.http_error) result) (m : Model.t) =
   let { Wire_config.target; keeper_name; dry_run; ops; _ } = request in
-  (* The name of a new Keeper travels outside the edits. Renaming keeps the
-     draft, so the previous save can have exactly the same edits. *)
+  (* A preview describes every edit against one file revision. A save can
+     still acknowledge a subset while more edits arrive. For creation the
+     Keeper name travels outside those edits. *)
   let same_draft =
-    match target with
-    | Target_keeper_create when dry_run ->
-        Config_store.build_patch_request ~dry_run m.config = Ok request
-    | Target_keeper_create -> Option.equal String.equal keeper_name (Some m.config.new_keeper_name)
-    | Target_keeper _ | Target_runtime -> true
+    if dry_run then Config_store.build_patch_request ~dry_run m.config = Ok request
+    else
+      match target with
+      | Target_keeper_create -> Option.equal String.equal keeper_name (Some m.config.new_keeper_name)
+      | Target_keeper _ | Target_runtime -> true
   in
   let label message =
     match target, keeper_name with

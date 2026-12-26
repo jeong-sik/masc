@@ -50,7 +50,8 @@ import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives'
+import { ReadAgain } from '../../components/common/read-state'
+import { SettingsLink } from '../settings/settings-link'
 import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
 import { PromptDetail } from './prompt-detail'
@@ -413,7 +414,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
           }}
           style=${{ ...fieldStyle, flex: '1 1 0%', minWidth: 0 }}
         />
-        <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
+        <${ReadAgain} reads=${[catalogObs]} onReread=${() => loadPromptCatalog('manual')} />
       </div>
       <div className="pr-filters">
         <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 다른 글에 들어가는 조각도 보기</label>
@@ -483,6 +484,9 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
                 </div>
               </section>
             `)}
+        ${canEdit && html`
+          <p className="pr-elsewhere">Keeper가 스스로 깨어날 때 받는 글은 따로 있습니다. <${SettingsLink} page="keepers" section="start" /></p>
+        `}
       </div>
     </div>
   `

@@ -52,8 +52,8 @@ export const SETTINGS_PAGES = [
     group: 'connections',
     title: { ko: '메신저 · 웹훅', en: 'Messengers & webhooks' },
     about: {
-      ko: 'Slack, Discord 같은 메신저와 웹훅을 Keeper에게 잇습니다.',
-      en: 'Connect messengers such as Slack and Discord, and webhooks, to Keepers.',
+      ko: 'Slack, Discord 같은 메신저와 웹훅을 Keeper에게 잇고, 메신저에서 오가는 글과 파일의 한도를 정합니다.',
+      en: 'Connect messengers such as Slack and Discord, and webhooks, to Keepers, and limit the messages and files that pass through a messenger.',
     },
     sections: [
       { id: 'slack', title: { ko: 'Slack 연결을 확인하고 다시 잇는 시간', en: 'Checking and restoring the Slack connection' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
@@ -111,7 +111,7 @@ export const SETTINGS_PAGES = [
     id: 'answers',
     group: 'keepers',
     title: { ko: '모델 답 · Fusion', en: 'Model answers & Fusion' },
-    about: { ko: 'Keeper가 받는 답의 성격과 답을 기다리는 시간, Fusion을 정합니다.', en: 'Set how models answer Keepers, how long to wait for them, and Fusion.' },
+    about: { ko: '모델이 하는 답의 성격과 답을 기다리는 시간, 답하다 멈췄을 때 다시 부르는 것, Fusion을 정합니다.', en: 'Set how models answer Keepers, how long to wait, when to call again after a stall, and Fusion.' },
     sections: [
       { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
         ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 화면](#/models)에서 정합니다.',
@@ -135,6 +135,7 @@ export const SETTINGS_PAGES = [
       { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
       { id: 'hidden', title: { ko: '채팅과 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
       { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'] },
+      { id: 'changes', title: { ko: '접근 권한이 바뀐 기록', en: 'Changes to who may do what' }, holds: ['dashboard.access_change_ring_entries'], closed: true },
     ],
   },
   {
@@ -171,7 +172,7 @@ export const SETTINGS_PAGES = [
     id: 'media',
     group: 'keepers',
     title: { ko: '파일 · 이미지 · 음성', en: 'Files, Images & Voice' },
-    about: { ko: '주고받는 파일, 이미지, 음성의 크기와 시간을 정합니다.', en: 'Set the size and time limits of files, images and voice.' },
+    about: { ko: '채팅에 올리는 파일과 Keeper가 만드는 파일, 이미지 읽기, 음성의 한도를 정합니다.', en: 'Set the limits of files put in a chat or made by a Keeper, of reading images, and of voice.' },
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
       { id: 'made', title: { ko: 'Keeper가 만들거나 건네는 파일', en: 'Files a Keeper makes or hands over' }, holds: ['generated_media', 'peer_artifact'] },
@@ -185,7 +186,7 @@ export const SETTINGS_PAGES = [
     id: 'sandbox',
     group: 'keepers',
     title: { ko: '샌드박스', en: 'Sandbox' },
-    about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
+    about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리, 거기서 쓰는 도구의 한도를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in, and the limits of its tools.' },
     sections: [
       { id: 'microvm', title: { ko: 'microVM에서 일하는 Keeper', en: 'Keepers in a microVM' }, note: {
         ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
@@ -196,6 +197,7 @@ export const SETTINGS_PAGES = [
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },
       { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },
+      { id: 'filter', title: { ko: '저장한 도구 결과 거르기', en: 'Filtering saved tool results' }, holds: ['result_filter'], closed: true },
       { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'lane_addons', 'browser', 'machines'], closed: true },
     ],
   },
@@ -203,7 +205,7 @@ export const SETTINGS_PAGES = [
     id: 'server',
     group: 'server',
     title: { ko: '서버 · 네트워크', en: 'Server & Network' },
-    about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양을 정합니다.', en: 'Set the server address, its certificate and how many requests it takes.' },
+    about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양, 밖의 서비스와 프로그램에 알리는 이름을 정합니다.', en: 'Set the server address, its certificate, how many requests it takes, and the names it gives outside services and programs.' },
     sections: [
       { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file'] },
       { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, note: {
@@ -229,7 +231,6 @@ export const SETTINGS_PAGES = [
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'otel', title: { ko: '지표와 추적 보내기 (OpenTelemetry)', en: 'Sending metrics and traces (OpenTelemetry)' }, holds: ['otel'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
-      { id: 'filter', title: { ko: '저장한 도구 결과 거르기', en: 'Filtering saved tool results' }, holds: ['result_filter'], closed: true },
       { id: 'size', title: { ko: '기록 파일을 쓰고 정리하기', en: 'Writing and cleaning up record files' }, holds: ['metrics', 'turn.crash_persist_drain_interval_sec', 'heartbeat.stage_timing_ring_size', 'maintenance'], closed: true },
     ],
   },

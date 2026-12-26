@@ -38,6 +38,12 @@
   margin-top: var(--sp-4);
 }
 
+.pr-elsewhere {
+  margin: var(--sp-3) 0 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
 .pr-group > h4 {
   margin: 0;
   padding: var(--sp-1) var(--sp-2);

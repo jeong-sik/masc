@@ -7,6 +7,7 @@ val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
     past: it is the error of an API account whose key is unavailable. *)
 
 val authorize :
+  ?grant:Runtime_account_access.grant ->
   Runtime_account_access.request -> 'client Runtime_account_access.sealed ->
   ('client Runtime_account_access.authorized, Agent_core.Error.t) result
 
@@ -16,14 +17,17 @@ val authorize_host :
   (Runtime_account_access.host_account, Agent_core.Error.t) result
 
 val authorize_api :
+  ?grant:Runtime_account_access.grant ->
   Runtime_account_access.request -> Runtime_account_access.api_sealed ->
   (Llm_provider.Provider_config.t, Agent_core.Error.t) result
 
 val with_call_slot :
   request:Runtime_account_access.request ->
   has_remaining_candidates:bool -> runtime:Runtime_instance.t ->
-  on_busy:(Agent_core.Error.t -> 'a) -> (unit -> 'a) -> 'a
-(** A walk with a fallback tries the account immediately. A final candidate in
+  on_busy:(Agent_core.Error.t -> 'a) ->
+  (Runtime_account_access.grant option -> 'a) -> 'a
+(** Run it in a call of the runtime's account, with the grant a borrowed call
+    brought. A walk with a fallback tries the account immediately. A final candidate in
     an Eio turn waits up to the Keeper lane admission budget. [on_busy] also
     gets the refusal of a server that does not lend [request] the account. *)
 

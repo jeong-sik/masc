@@ -76,6 +76,7 @@ val account_request : turn -> Runtime_instance.t -> Runtime_account_access.reque
 (** Who asks for the account of the runtime. *)
 
 val provider_config :
+  ?grant:Runtime_account_access.grant ->
   turn ->
   Runtime_instance.t ->
   Runtime_account_access.api_sealed ->

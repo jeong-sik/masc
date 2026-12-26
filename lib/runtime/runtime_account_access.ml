@@ -1024,31 +1024,90 @@ let capture_person_account
           Error (Home_unresolved detail)))
 ;;
 
-(* The sealed account of a person a decided turn runs on: the one the log
-   gives the turn, under the root of the person whose Runtime it is. *)
-let decided_turn_person_account
-      ~base_path
-      state
-      (turn : Authz_keeper_turn.turn)
-      (person : _ person_sealed)
-  =
+type grant =
+  { provider_account_id : Authz_types.Provider_account_id.t
+  ; runtime_root : string
+  ; kind : Authz_provider_account_state.kind
+  }
+
+(* What the log gives of [provider_account_id] to the person whose Runtime it
+   is, once [check] has passed the runtime root. *)
+let granted ~base_path state ~owner provider_account_id ~check =
   let open Result.Syntax in
-  let owner = turn.Authz_keeper_turn.runtime_owner in
-  let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
   let* runtime_root = person_root ~base_path state owner in
-  let* expected_home = person_expected_home ~runtime_root provider_account_id person in
+  let* () = check ~runtime_root provider_account_id in
   match
     Authz_provider_account_state.find state.Authz_state.provider_accounts provider_account_id
   with
   | None -> Error (Not_the_account_home provider_account_id)
   | Some { Authz_provider_account_state.kind; owner = _ } ->
-    capture_person_account ~runtime_root ~expected_home ~provider_account_id ~kind person
+    Ok { provider_account_id; runtime_root; kind }
 ;;
 
-let authorize_person request (person : _ person_sealed) =
+let decided_grant ~zone ~base_path ~now request ~check =
+  let of_turn state (turn : Authz_keeper_turn.turn) =
+    granted ~base_path state ~owner:turn.runtime_owner turn.provider_account_id ~check
+  in
+  match request with
+  | Operator_call -> Error No_operator
+  | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
+  | Own_account { user_id; provider_account_id } ->
+    on_trusted zone (fun (_ : Authz_zone.trusted) state ->
+      if Authz_state.acts state user_id
+      then
+        granted ~base_path state ~owner:user_id provider_account_id
+          ~check:(fun ~runtime_root provider_account_id ->
+            Result.bind (check ~runtime_root provider_account_id) (fun () ->
+              Result.map_error
+                (fun reason -> Account_unavailable { provider_account_id; reason })
+                (Authz_provider_account.availability state ~user_id provider_account_id)))
+      else Error (Not_active user_id))
+  | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
+    on_trusted zone (fun trusted state ->
+      Result.bind
+        (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
+        (of_turn state))
+  | Guest_turn { owner; keeper_id; runtime_id } ->
+    on_trusted zone (fun trusted state ->
+      Result.bind
+        (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
+        (of_turn state))
+;;
+
+(* A process that opens no authorization log refuses every person's account. *)
+let without_a_log = function
+  | Operator_call -> No_operator
+  | Operator_keeper_turn { keeper_name; runtime_id = _ } -> No_operator_keeper keeper_name
+  | Own_account { user_id; provider_account_id = _ } -> Not_active user_id
+  | Keeper_turn _ | Guest_turn _ -> Turn_refused Authz_keeper_turn.Not_bootstrapped
+;;
+
+let grant_for request provider_account_id =
   match Atomic.get state with
   | Unpublished -> Error Not_published
   | Test_operator _ | Published (Host_tool _ | Operator_keeper_process _) ->
+    Error (without_a_log request)
+  | Published (Multi_account { zone; base_path; now }) ->
+    Result.bind
+      (decided_grant ~zone ~base_path ~now request ~check:(fun ~runtime_root:_ _ -> Ok ()))
+      (fun grant ->
+         if Authz_types.Provider_account_id.equal grant.provider_account_id provider_account_id
+         then Ok grant
+         else Error (Not_the_account_home grant.provider_account_id))
+;;
+
+let capture_on_grant { provider_account_id; runtime_root; kind } (person : _ person_sealed) =
+  Result.bind
+    (person_expected_home ~runtime_root provider_account_id person)
+    (fun expected_home ->
+       capture_person_account ~runtime_root ~expected_home ~provider_account_id ~kind person)
+;;
+
+let authorize_person ?grant request (person : _ person_sealed) =
+  match Atomic.get state, grant with
+  | Unpublished, _ -> Error Not_published
+  | Published (Operator_keeper_process _), Some grant -> capture_on_grant grant person
+  | (Test_operator _ | Published (Host_tool _ | Operator_keeper_process _)), _ ->
     (match request with
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
@@ -1064,47 +1123,13 @@ let authorize_person request (person : _ person_sealed) =
          }
      | Guest_turn { owner = user_id; keeper_id = _; runtime_id = _ } ->
        Error (No_membership user_id))
-  | Published (Multi_account { zone; base_path; now }) ->
-    (match request with
-     | Operator_call -> Error No_operator
-     | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
-       Error (No_operator_keeper keeper_name)
-     | Own_account { user_id; provider_account_id } ->
-       on_trusted zone (fun (_ : Authz_zone.trusted) state ->
-         if Authz_state.acts state user_id
-         then (
-           let open Result.Syntax in
-           let* runtime_root = person_root ~base_path state user_id in
-           let* expected_home = person_expected_home ~runtime_root provider_account_id person in
-           let* () =
-             Result.map_error
-               (fun reason -> Account_unavailable { provider_account_id; reason })
-               (Authz_provider_account.availability state ~user_id provider_account_id)
-           in
-           match
-             Authz_provider_account_state.find
-               state.Authz_state.provider_accounts
-               provider_account_id
-           with
-           | None -> Error (Not_the_account_home provider_account_id)
-           | Some { Authz_provider_account_state.kind; owner = _ } ->
-             capture_person_account
-               ~runtime_root
-               ~expected_home
-               ~provider_account_id
-               ~kind
-               person)
-         else Error (Not_active user_id))
-     | Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ->
-       on_trusted zone (fun trusted state ->
-         Result.bind
-           (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
-           (fun turn -> decided_turn_person_account ~base_path state turn person))
-     | Guest_turn { owner; keeper_id; runtime_id } ->
-       on_trusted zone (fun trusted state ->
-         Result.bind
-           (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
-           (fun turn -> decided_turn_person_account ~base_path state turn person)))
+  | Published (Multi_account { zone; base_path; now }), _ ->
+    Result.bind
+      (decided_grant ~zone ~base_path ~now request
+         ~check:(fun ~runtime_root provider_account_id ->
+           person_expected_home ~runtime_root provider_account_id person
+           |> Result.map (fun (_ : string) -> ())))
+      (fun grant -> capture_on_grant grant person)
 ;;
 
 let host_caller = function
@@ -1113,12 +1138,12 @@ let host_caller = function
   | Operator_keeper_turn { keeper_name; runtime_id } -> Operator_keeper { keeper_name; runtime_id }
 ;;
 
-let authorize request = function
+let authorize ?grant request = function
   | Captured sealed ->
     judge request (official_claim sealed)
     |> Result.map (fun () -> { account = sealed; caller = host_caller request })
   | Person_account person ->
-    authorize_person request person
+    authorize_person ?grant request person
     |> Result.map (fun account -> { account; caller = Personal })
   | Unread unread ->
     (* Who asks is judged first, as for every account: a caller it is not for
@@ -1260,6 +1285,23 @@ let inject_person_api_key (template_config : Llm_provider.Provider_config.t) key
   }
 ;;
 
+let read_key_generation ~runtime_root ~generation provider_account_id =
+  match Layout.key_file ~runtime_root ~account_id:provider_account_id ~generation with
+  | Error detail -> Error (Home_unresolved detail)
+  | Ok key_path ->
+    Runtime_api_key_file.read key_path
+    |> Result.map_error (fun reason -> Account_key_unusable { provider_account_id; reason })
+;;
+
+let read_granted_key grant ~provider_account_id =
+  match grant.kind with
+  | Authz_provider_account_state.Key { integration_id = _; generation }
+    when Authz_types.Provider_account_id.equal grant.provider_account_id provider_account_id ->
+    read_key_generation ~runtime_root:grant.runtime_root ~generation provider_account_id
+  | Authz_provider_account_state.Key _ | Authz_provider_account_state.Login _ ->
+    Error (Not_the_account_key grant.provider_account_id)
+;;
+
 (* Resolves the key path from the owner's runtime root and the current generation
    recorded in the log, and reads it via [Runtime_api_key_file.read]. Never
    exposes filesystem paths in any refusal. *)
@@ -1273,12 +1315,7 @@ let read_person_api_key ~base_path (state : Authz_state.t) ~owner provider_accou
       ; owner = account_owner
       }
     when Authz_types.User_id.equal account_owner owner ->
-    (match Layout.key_file ~runtime_root ~account_id:provider_account_id ~generation with
-     | Error detail -> Error (Home_unresolved detail)
-     | Ok key_path ->
-       (match Runtime_api_key_file.read key_path with
-        | Ok key -> Ok key
-        | Error reason -> Error (Account_key_unusable { provider_account_id; reason })))
+    read_key_generation ~runtime_root ~generation provider_account_id
   | None
   | Some { Authz_provider_account_state.kind = Authz_provider_account_state.Login { integration_id = _ }; owner = _ }
   | Some { Authz_provider_account_state.kind = Authz_provider_account_state.Key _; owner = _ } ->
@@ -1328,24 +1365,22 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
       decided_turn_api_key ~base_path state turn ~provider_account_id)
 ;;
 
-let authorize_person_api ~provider_account_id request =
-  match Atomic.get state with
-  | Unpublished -> Error Not_published
-  | Published (Multi_account { zone; base_path; now }) ->
+let authorize_person_api ?grant ~provider_account_id request =
+  match Atomic.get state, grant with
+  | Unpublished, _ -> Error Not_published
+  | Published (Multi_account { zone; base_path; now }), _ ->
     authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id request
-  | Test_operator _ | Published (Host_tool _ | Operator_keeper_process _) ->
-    (match request with
-     | Operator_call -> Error No_operator
-     | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
-     | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
-     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
+  | Published (Operator_keeper_process _), Some grant ->
+    read_granted_key grant ~provider_account_id
+  | (Test_operator _ | Published (Host_tool _ | Operator_keeper_process _)), _ ->
+    Error (without_a_log request)
 ;;
 
-let authorize_api_for request = function
+let authorize_api_for ?grant request = function
   | Host_api config ->
     authorize_host_for request Api_provider |> Result.map (fun (Shared_by_host _) -> config)
   | Person_api { provider_account_id; template_config } ->
-    authorize_person_api ~provider_account_id request
+    authorize_person_api ?grant ~provider_account_id request
     |> Result.map (inject_person_api_key template_config)
 ;;
 

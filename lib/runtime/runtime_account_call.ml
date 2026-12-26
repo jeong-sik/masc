@@ -1,16 +1,23 @@
 module Slot_scheduler = Llm_provider.Slot_scheduler
 module Id = Authz_types.Provider_account_id
 
-type t = { of_account : Id.t }
+type t =
+  { of_account : Id.t
+  ; grant : Runtime_account_access.grant option
+  }
 
 let account call = call.of_account
+let grant call = call.grant
 
 exception Not_lent of Keeper_account_refusal.t
 
+type loan =
+  { lender : Slot_scheduler.lender
+  ; granted : unit -> Runtime_account_access.grant option
+  }
+
 (* Set once, in a process whose calls another process counts. *)
-let lenders : (Runtime_account_access.request -> Id.t -> Slot_scheduler.lender) option Atomic.t =
-  Atomic.make None
-;;
+let lenders : (Runtime_account_access.request -> Id.t -> loan) option Atomic.t = Atomic.make None
 
 let borrow_from lender_of =
   Slot_scheduler.hold_elsewhere ();
@@ -35,8 +42,11 @@ let lend provider_account_id =
 
 let scheduler_of ?turn provider_account_id =
   match Atomic.get lenders, turn with
-  | None, (Some (_ : Runtime_account_access.request) | None) -> lend provider_account_id
-  | Some lender_of, Some turn -> Slot_scheduler.borrowed (lender_of turn provider_account_id)
+  | None, (Some (_ : Runtime_account_access.request) | None) ->
+    lend provider_account_id, fun () -> None
+  | Some lender_of, Some turn ->
+    let { lender; granted } = lender_of turn provider_account_id in
+    Slot_scheduler.borrowed lender, granted
   | Some _, None -> raise Slot_scheduler.Slots_held_elsewhere
 ;;
 
@@ -44,9 +54,9 @@ let scheduler_of ?turn provider_account_id =
 let admission_class = Llm_provider.Admission_class.Standard
 
 (* Runs [f] in the call that took the slot, and gives it on. *)
-let holding scheduler provider_account_id f =
+let holding (scheduler, granted) provider_account_id f =
   Fun.protect
-    (fun () -> f { of_account = provider_account_id })
+    (fun () -> f { of_account = provider_account_id; grant = granted () })
     ~finally:(fun () -> Slot_scheduler.release scheduler)
 ;;
 
@@ -56,33 +66,34 @@ type 'a acquire_result =
   | Not_authorized of Keeper_account_refusal.t
 
 let try_acquire ?turn provider_account_id f =
-  let scheduler = scheduler_of ?turn provider_account_id in
+  let ((scheduler, _) as counted) = scheduler_of ?turn provider_account_id in
   match Slot_scheduler.try_acquire scheduler with
-  | true -> Acquired (holding scheduler provider_account_id f)
+  | true -> Acquired (holding counted provider_account_id f)
   | false -> Account_busy provider_account_id
   | exception Not_lent refusal -> Not_authorized refusal
 ;;
 
 let one_call_of provider_account_id ~busy f =
-  let scheduler = scheduler_of provider_account_id in
+  let ((scheduler, _) as counted) = scheduler_of provider_account_id in
   if Slot_scheduler.try_acquire scheduler
-  then holding scheduler provider_account_id f
+  then holding counted provider_account_id f
   else Error busy
 ;;
 
 (* A fiber that was cancelled after the slot was handed to it does not run the
    work, and outside a fiber the check raises. *)
-let run_uncancelled provider_account_id f () =
+let run_uncancelled granted provider_account_id f () =
   Eio.Fiber.check ();
-  f { of_account = provider_account_id }
+  f { of_account = provider_account_id; grant = granted () }
 ;;
 
 let call_in_turn_of provider_account_id f =
   Eio.Fiber.check ();
+  let scheduler, granted = scheduler_of provider_account_id in
   Slot_scheduler.with_permit
     ~admission_class
-    (scheduler_of provider_account_id)
-    (run_uncancelled provider_account_id f)
+    scheduler
+    (run_uncancelled granted provider_account_id f)
 ;;
 
 let call_in_turn_of_with_timeout ?turn ~clock ~timeout_s provider_account_id f =
@@ -90,13 +101,14 @@ let call_in_turn_of_with_timeout ?turn ~clock ~timeout_s provider_account_id f =
   then try_acquire ?turn provider_account_id f
   else (
     Eio.Fiber.check ();
+    let scheduler, granted = scheduler_of ?turn provider_account_id in
     match
       Slot_scheduler.with_permit_until
         ~clock
         ~deadline_at:(Eio.Time.now clock +. timeout_s)
         ~admission_class
-        (scheduler_of ?turn provider_account_id)
-        (run_uncancelled provider_account_id f)
+        scheduler
+        (run_uncancelled granted provider_account_id f)
     with
     | Ok value -> Acquired value
     | Error `Permit_wait_expired -> Account_busy provider_account_id

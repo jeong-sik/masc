@@ -1895,10 +1895,10 @@ streaming = true
               in
               (match Runtime_account_call.try_acquire grace_key.account (fun _ ->
                  attempt ~on_busy
-                   (fun () -> Alcotest.fail "Keeper dispatched while Grace's account was in use")) with
+                   (fun _ -> Alcotest.fail "Keeper dispatched while Grace's account was in use")) with
                | Runtime_account_call.Acquired () -> ()
                | Runtime_account_call.Account_busy _ | Runtime_account_call.Not_authorized _ -> Alcotest.fail "fixture could not hold Grace's account");
-              attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun () -> ())));
+              attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun _ -> ())));
         (match
            Runtime_person_template.of_person_template
              template_cfg

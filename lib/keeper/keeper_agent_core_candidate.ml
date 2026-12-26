@@ -460,8 +460,8 @@ let run sealed turn (candidate : candidate) =
     ~has_remaining_candidates:candidate.has_remaining_candidates
     ~runtime
     ~on_busy:refuse
-  @@ fun () ->
-  match Keeper_attempt_admission.provider_config turn.admission runtime sealed with
+  @@ fun grant ->
+  match Keeper_attempt_admission.provider_config ?grant turn.admission runtime sealed with
   | Error error -> refuse error
   | Ok provider_config ->
     let progress =

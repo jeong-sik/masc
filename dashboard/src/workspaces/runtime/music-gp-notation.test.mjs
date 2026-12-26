@@ -16,6 +16,29 @@ const fixture = () => {
 const beats = score => score.tracks[0].staves[0].bars[0].voices[0].beats
 const read = data => engine.importer.ScoreLoader.loadScoreFromBytes(data, new engine.Settings())
 
+it('opens a compressed MusicXML container as a GP copy without altering the original', () => {
+  const xml = zip.strToU8(`<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+      <clef><sign>G</sign><line>2</line></clef></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><type>whole</type></note>
+  </measure></part>
+</score-partwise>`)
+  const source = zip.zipSync({
+    'META-INF/container.xml': zip.strToU8('<container><rootfiles><rootfile full-path="part.musicxml"/></rootfiles></container>'),
+    'part.musicxml': xml,
+  })
+  const editor = openGpArchive(source, { engine, zip })
+  expect(editor.converted).toBe(true)
+  expect(beats(editor.current.score)[0].notes[0].realValue).toBe(60)
+  editor.edit(setMark(address, 'Staccato', true))
+  expect(beats(read(editor.current.bytes))[0].notes[0].isStaccato).toBe(true)
+  expect(zip.unzipSync(source)['part.musicxml']).toEqual(xml)
+  expect(openGpArchive(editor.current.bytes, { engine, zip }).converted).toBe(false)
+})
+
 it('edits one occurrence of a reused beat and preserves opaque GP members and unrelated XML', () => {
   const files = zip.unzipSync(fixture()), path = 'Content/score.gpif'
   const doc = new DOMParser().parseFromString(zip.strFromU8(files[path]), 'application/xml')

@@ -87,6 +87,26 @@ describe('rack versions', () => {
     expect(versionsFor({ ...later, editBase: { current } }, current, true, false).map((item) => item.kind)).toEqual(['base'])
   })
 
+  it('shows a saved revision only on the actual saved document, not either unsaved draft', () => {
+    const earlier = { ...clonePatch(current), name: '검토 대기' }
+    rememberBeforePlan(earlier)
+    const edited = { ...earlier, cables: [] }
+    const apply = vi.fn()
+    const view = render(h(ReviewVersions, {
+      epoch: currentSessionEpoch(), draft: edited, stored: current, isNew: false, dirty: true,
+      groups: new Map(), disabled: false, apply,
+    }))
+    fireEvent.click(view.getByRole('button', { name: '변경 검토' }))
+    const choose = view.getByRole('combobox') as HTMLSelectElement
+    expect(choose.value).toBe('plan')
+    expect(view.queryByText(current.revision!)).toBeNull()
+    fireEvent.change(choose, { target: { value: 'base' } })
+    expect(view.getByText(current.revision!).closest('details')).toBe(view.getByText('기준 문서 보기').closest('details'))
+    expect(apply).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: current.name, revision: current.revision }))
+  })
+
   it('requires an explicit choice, and refuses it if the server moves during review', () => {
     rememberReplaced(old, 'one', current)
     const props = {

@@ -10,6 +10,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
+import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -92,65 +93,6 @@ async function checkNarrowBar(page) {
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
-async function inspect(page, mobile) {
-  return page.evaluate(async small => {
-    const root = document.documentElement
-    const css = getComputedStyle(root)
-    const find = selector => {
-      const el = document.querySelector(selector)
-      if (!el) throw new Error('Missing ' + selector)
-      return el
-    }
-    const parts = ['.ap-topbar', '.ap-main', small ? '.ap-mobile-bar' : '.ap-rail', '.dl-trigger']
-    for (const selector of parts) {
-      const el = find(selector)
-      const r = el.getBoundingClientRect()
-      if (r.left < 0 || r.right > innerWidth || r.width <= 0 || r.height <= 0) {
-        throw new Error(selector + ' is outside the viewport')
-      }
-    }
-    const ctx = document.createElement('canvas').getContext('2d')
-    const luminance = color => {
-      ctx.fillStyle = color
-      ctx.fillRect(0, 0, 1, 1)
-      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => {
-        const t = v / 255
-        return t <= 0.04045 ? t / 12.92 : ((t + 0.055) / 1.055) ** 2.4
-      })
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    const ratio = (a, b) => {
-      const x = luminance(css.getPropertyValue(a))
-      const y = luminance(css.getPropertyValue(b))
-      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
-    }
-    const artwork = [getComputedStyle(find('.ap-stage'), '::before')]
-    if (!small) artwork.push(getComputedStyle(find('.dl-vignette')))
-    else if (!document.querySelector('[data-disk-level]')) {
-      const strip = getComputedStyle(find('.ap-topbar-left'), '::after')
-      if (root.dataset.dashboardLook && !(parseFloat(strip.width) > 0)) throw new Error('No room for the phone picture')
-      artwork.push(strip)
-    }
-    if (root.dataset.dashboardLook) {
-      for (const style of artwork) {
-        const url = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1]
-        if (!url) throw new Error('The theme has no illustration')
-        const img = new Image()
-        img.src = url
-        await img.decode()
-        if (style.display === 'none' || parseFloat(style.height) <= 0) throw new Error('Hidden illustration')
-      }
-    }
-    return {
-      scheme: css.colorScheme, background: getComputedStyle(find('.ap-topbar')).backgroundColor,
-      palette: css.getPropertyValue('--bg-0'), selected: root.dataset.dashboardLook ?? null,
-      bodyContrast: ratio('--fg-1', '--bg-0'), actionContrast: ratio('--cta-fg', '--cta-bg'),
-      messageContrast: ratio('--fg-3', '--bg-2'),
-      animations: artwork.map(style => style.animationName),
-    }
-  }, mobile)
-}
-
 async function scenario(origin, mobile) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -216,6 +158,7 @@ async function scenario(origin, mobile) {
       await capture(page, size + '-' + id)
     }
 
+    await checkExtension(page, choose, PICTURE_THEMES)
     if (!mobile) await checkLanesPicture(page, choose)
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, 'ink')
@@ -246,6 +189,7 @@ async function scenario(origin, mobile) {
         if (path === ROUTE.keepers) await draft.fill('어제 메모부터 보여줘')
         await choose(id)
         if (path === ROUTE.keepers) assert.equal(await draft.inputValue(), '어제 메모부터 보여줘')
+        if (path === ROUTE.models) await checkButton(page.locator('.mdl-head-acts [data-focus-home]'))
         assert.equal((await inspect(page, false)).selected, id)
         await capture(page, size + '-' + path.split('?')[0].split('/').at(-1))
       }
@@ -285,7 +229,7 @@ try {
     try {
       await scenario(origin, mobile)
     } catch (error) {
-      errors.push(String(error))
+      errors.push(error instanceof Error ? error.stack : String(error))
     }
   }
   assert.deepEqual(errors, [])

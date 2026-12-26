@@ -11,10 +11,29 @@ import { quietPulseResponse } from '../src/test-support/pulse-graphql.ts'
 
 const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
 const instance = observerHeaders['x-masc-sse-instance-id']
-const keepers = names.map(name => ({
+const keepers = names.map((name, index) => ({
   name, status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' },
   ownership: 'operator', keepalive_running: true, activation_mode: 'always', runtime_id: 'example',
+  candle_balance_milli: (index + 1) * 1000, candle_account_revision: 1,
 }))
+
+const waxes = ['PEACH', 'SKY', 'BUTTER', 'MINT', 'ROSE', 'LAVENDER', 'IVORY', 'CHARCOAL']
+const candles = names.map((name, index) => ({
+  name,
+  observation: {
+    __typename: 'KeeperRosterReady',
+    portrait: {
+      __typename: 'KeeperPortraitReady', style: 'GOTHIC',
+      body: {
+        wax: waxes[index], halfWidth: 0.29, halfHeight: 0.4, corner: 0.1, drips: [],
+        flame: index % 2 ? 'GOLD' : 'EMBER', flameSize: 1, flameLean: 0, twinFlame: false,
+        horns: index % 2 ? 'NUB' : 'RAM', hornColour: 'SOOT', hornLength: 1,
+        eyes: index % 2 ? 'DOT' : 'HAPPY', mouth: 'SMILE', blush: true,
+      },
+    },
+  },
+}))
+
 const patchbay = {
   groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [],
   shutGuestPaths: [], templates: [], refusedTemplates: [], availableTools: [], availableAddons: [],
@@ -34,6 +53,14 @@ function query(url, init) {
       } })
     case 'modelsScreenQuery':
       return data({ modelSettings: makeExample() })
+    case 'LookCandlesQuery':
+      return data({ keepers: { nextOffset: null, members: candles } })
+    case 'GraphqlHiveStatusReadQuery':
+      return data({ graphqlHiveStatus: {
+        settings: 'ABSENT', target: null, settingsProblems: [], deployment: null,
+        publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
+        usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' },
+      } })
     case 'TaskSourcesPlanningQuery':
     case 'WorkflowsTabQuery':
       return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
@@ -88,6 +115,8 @@ async function answer(request, response, missing) {
   }
   switch (path) {
     case '/api/v1/runtime/alerts': return json({ instance_id: instance, alerts: [] })
+    case '/api/v1/keepers/dawn/waiting-inventory':
+      return json({ total_row_count: 0, oldest_age_seconds: null, rows: [] })
     case '/api/v1/dashboard/keepers/deletions':
       return json({ operations: [], errors: [], configuration_removals: [], configuration_errors: [] })
     case '/api/v1/keepers/dawn/chat/history/page': {

@@ -265,6 +265,11 @@
 - An access token of an Admin whose scope covers every Keeper gets a 404 for the files of an Operator Keeper unless it also names `manage_operator_keeper`. A Keeper that the account records do not know is a name nobody has on these reads. `masc auth register-operator-keepers` records the Keepers that were there before the accounts.
 - `POST /api/v1/gate/message` is gone. A program of yours that sends messages there gets a 404. Give it an access token of the person who speaks and send with `masc_keeper_msg` over MCP, or with `POST /api/v1/keepers/chat/stream`.
 - An access token of an Admin does not list the schedules and the waiting messages of Operator Keepers unless its scope names `manage_operator_keeper`.
+- A Keeper that was logged in to GitHub as more than one account now uses the
+  last login for its GitHub tools and for registering webhooks. Until now they
+  used the first one. `masc keeper-github status --keeper <name>` shows the
+  account under `stored`. Check that this account may do the Keeper's work. The
+  GitHub tools of a `remote_ssh` Keeper used the last login already.
 
 ### Fresh state required
 
@@ -347,6 +352,7 @@
 - The OCaml radio station can now record a presenter's reply to a listener or dismiss a request. It checks the microphone assignment and the pending answer in the same transaction. Only playback can mark the song as played.
 - The OCaml station can read a channel and select the next sound from the
   offers at that instant. The broadcast worker still controls live playback.
+- An inbound `[[webhooks]]` connection that uses `hmac_sha256_v1` or `bearer_v1` can declare `event_key`, a list of JSON Pointers such as `["/orderId", "/status"]`. Deliveries with the same values there are one event, also when the rest of the body differs: the Keeper is told once, and each repeat adds a receipt time. Nothing changes for a connection without `event_key`: a delivery that names no ID is a new event each time. So is one that lacks a declared field. The connection form of the dashboard has a field for it.
 
 ### Changed
 
@@ -539,6 +545,9 @@
 - The dashboard's menu of an order now says 기본 순서로 지정, 예비 순서로 지정 and 모든 Keeper에 적용, and both screens mark those orders 기본 순서 and 예비 순서 (Spare).
 - The terminal no longer calls the accounts of a service the "default order". An account is excluded from, or included in, the account order of its service, on both screens.
 - The dashboard has no 「앱 설정」 for a service that signs in without an app, such as Figma Desktop. `POST /api/v1/keepers/oauth/client` answers 400 and names the service. It used to save an app that nothing read. For GitHub as shipped, which uses the Keeper's `gh` login, it answers the same.
+- A Keeper whose GitHub login file (`hosts.yml`) holds tokens only for accounts
+  that are not in use counts as not logged in. Its GitHub tools refuse and say
+  how to log in. Until now they acted as one of those accounts.
 
 ### Removed
 
@@ -1354,6 +1363,29 @@
 - GitHub can be connected from the dashboard with an OAuth app of your own, when a copy of its declaration in `identity-overrides/github.toml` says `credential_source = "oauth_exchange"`. Its row has 「앱 설정」, and Connect opens GitHub's sign-in page. Detach GitHub first on a Keeper that is attached through `gh`. Before, the form was hidden, and Connect ran a `gh` login and ended in an error.
 - For a service that uses `gh`, Connect signs `gh` in at the host that the declaration names in `credential_source_host`, also when the Keeper is signed in there already. It used to do so only for the service with the id `github`, and always at `github.com`. `masc identity attach` uses the login that is there.
 - GitHub declared with a token on file is connected at once. Connect used to run a `gh` login first, which replaced the Keeper's own.
+- The iPhone Shortcuts steps in the Patchbay trigger wizard no longer say that a request with an unchanged body is received only once. A request without an `id` is a new event each time.
+- When an append cannot open its file, the answer to the Keeper names the file by the path the Keeper knows, as every other write does. It showed the path on the host.
+- Dashboard: a message that the server did not take, and a waiting one that is cancelled, come back to the box they were written in, with their files. The words were lost.
+- Dashboard: an answer that was stopped or that failed keeps what it had said.
+- Dashboard: a conversation that could not be read says so and offers to read it again. It looked like a conversation without messages.
+- Dashboard: a chat opens with the cursor in its message box, except on a touch screen. The first letters went to the list of Keepers, where some of them are keys, and opened another Keeper.
+- Dashboard: the box of a side question is no longer drawn behind the message box on a low window.
+- A Keeper that was logged in to GitHub again as another account acts as the new
+  one everywhere. Its GitHub tools and the automatic webhook registration went on
+  as the first account, while `gh` and git in its sandbox used the new one.
+- git in a Keeper's sandbox gets the GitHub login when `hosts.yml` was edited by
+  hand and the line with the host ends in a space, or the file has Windows line
+  ends. `gh` worked with such a file and git did not. Quotes and comments are
+  read as `gh` reads them, also when a token is masked in the output of a
+  command.
+- Connecting GitHub to a Keeper that is not logged in names the command that logs
+  in the Keeper. The notice also offered `gh auth login`, which logs in the
+  person who runs it.
+- Dashboard: what a save of a Keeper's settings did is shown next to its button. The button is at the bottom of a long form and the answer opened at the top, so nothing seemed to happen.
+- Dashboard: dropping the edits of the settings can be taken back until the next save.
+- Dashboard: a chat message that is not sent yet and the edits of a Keeper's settings stay when the screen is left, until they are sent, saved or dropped. The browser asks before the page is closed or loaded again. Both went away without a word.
+- Dashboard: a Keeper's settings name what somebody else changed in the file meanwhile, before a save writes over it. A refused save keeps the edits.
+- Dashboard: the chat of a Keeper that never ran says what starts it.
 
 ### Performance
 
@@ -1404,6 +1436,12 @@
 - The tool call log and the prompt captures write out and read back each row on a worker, before the append that puts it in the file.
 - A provider request and its answer check the conversation against the same few messages in many places. Each of those messages is now encoded and hashed once per request, on a worker, instead of again at every check on the main domain.
 - A long HTTPS answer is encrypted one TLS record (16 KiB) at a time. The server used to encrypt all that a connection had ready in one run, and nothing else on the main domain ran until it was done. The request body to a model provider is encrypted in the same steps instead of 64 KiB ones. The bound on a stalled HTTPS peer now counts records: a peer that stops reading is still cut after the same time, and one that keeps taking a record within that time is not.
+- The record of a Librarian, approval judge or candle appraiser run is written out and hashed on a worker. An approval judge's input is about 110 KB, and the serving domain turned it into text and hashed it before every judgement.
+- When a stopped command's whole process group has exited, masc reads the group's members once and reaps it. On macOS it used to send a last SIGKILL to the empty group and read the members a second time.
+- A Keeper's turn, a chat turn and a chat stream list the Keeper's secret files on a worker before they mask anything. The serving domain read the state of every one of those files itself each time a turn began, about half a millisecond on the main domain.
+- Every Keeper turn, tool list and tool call asks which Add-on tools are served now. The server's main domain now only takes what each running installation serves; the reader's own domain makes the exports, and sets aside the names claimed twice or kept by the host. An Add-on call checks its own tool's name instead of every exported tool, and an MCP tool list asks each tool's permission on a worker.
+- The Discord bot's presence check reads the binding file once for all Keepers. It used to read and decode the same file again for each Keeper, every 30 seconds.
+- While many Keepers run at once, telling the open dashboards what each of them is doing goes one Keeper at a time, so the server's other work runs in between.
 
 ### Documentation
 

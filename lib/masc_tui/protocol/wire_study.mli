@@ -28,6 +28,7 @@ type card = {
   verdict : verdict;
   grading_problem : grading_problem option;
   rationale : string option;
+  explanation : string option;
   sources : citation list;
 }
 

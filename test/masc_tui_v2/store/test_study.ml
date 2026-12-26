@@ -87,7 +87,7 @@ let card item_id verdict : Wire_study.card =
   { item_id; topic = "Wiki"; prompt = "What changed?"; choices = ["one"; "two"];
     response = Some ["two"]; expected = Wire_study.Choices ["one"]; verdict;
     sources = [{ source_id = "wiki"; pin = "demo@1"; quote = "one" }];
-    grading_problem = None; rationale = None }
+    grading_problem = None; rationale = None; explanation = None }
 
 let report review : Wire_study.report =
   { round = [card "current" Incorrect]; review; measures =
@@ -143,13 +143,25 @@ let test_answers_and_review () =
   let changed, more = grade_changed waiting in
   Alcotest.(check bool) "updates during a read do not fork more reads" true
     (Option.is_none (study_read more));
-  let missed = card "missed" Incorrect and remaining = card "remaining" Skipped in
+  let missed = { (card "missed" Incorrect) with
+    rationale = Some "The answer omitted the second event.";
+    explanation = Some "The ledger includes both events." } in
+  let remaining = card "remaining" Skipped in
   let initial = report [missed; remaining] in
   let published, deferred = answer changed first (Results initial) in
   let second = request deferred in
   Alcotest.(check (option string)) "the current round comes first" (Some "current") (shown published);
   let reviewing, _ = key published Keymap.Input.Tab in
   let turned, effects = key reviewing (Keymap.Input.Char " ") in
+  let visible_notes model =
+    let lines = (Study_layout.for_viewport model).visible in
+    List.filter (fun note -> List.mem (Study_layout.Text, note) lines)
+      (List.filter_map Fun.id [missed.rationale; missed.explanation])
+  in
+  Alcotest.(check (list string)) "recall hides the judgment and explanation" []
+    (visible_notes reviewing);
+  Alcotest.(check (list string)) "a flipped card teaches both the judgment and original explanation"
+    ["The answer omitted the second event."; "The ledger includes both events."] (visible_notes turned);
   Alcotest.(check bool) "recalling an answer does not grade it" true
     (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
      && shown turned = Some "missed" && not (posted effects));

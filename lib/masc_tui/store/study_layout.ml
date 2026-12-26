@@ -77,9 +77,16 @@ let solution lang (card : Wire_study.card) =
         in
         [Status Theme.Status_critical, message]
   in
+  let note heading body =
+    match body with
+    | None -> []
+    | Some text -> [Heading, heading; Text, text]
+  in
   [Text, say "내 답   " "Your answer   " ^ response]
-  @ trouble @ expected
-  @ List.map (fun reason -> Prompt, reason) (Option.to_list card.rationale)
+  @ trouble
+  @ note (say "판정 이유" "Grader’s rationale") card.rationale
+  @ expected
+  @ note (say "출제 해설" "Author’s explanation") card.explanation
   @ [Caption, ""] @ List.concat_map quote card.sources
 
 let card_lines lang ~hidden (card : Wire_study.card) =

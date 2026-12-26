@@ -29,6 +29,7 @@ type card = {
   verdict : verdict;
   grading_problem : grading_problem option;
   rationale : string option;
+  explanation : string option;
   sources : citation list;
 }
 
@@ -113,10 +114,14 @@ let card ~field fields =
   let* verdict = decode_enum ~field verdict fields in
   let* grading_problem = grading_problem fields in
   let* question = required_object_field fields "question" in
-  let* q = Wire_approvals.decode_ask_question question in
+  (* An observation carries the author's question. Only the open Ask has
+     the operator's input controls, including [free_text.allowed]. *)
+  let* prompt = required_nonblank_string question "prompt" in
+  let* items = required_list_field question "choices" in
+  let* choices = decode_list "choices" Wire_approvals.decode_ask_choice items in
   let label id =
     match List.find_opt (fun (c : Wire_approvals.ask_choice) ->
-        String.equal c.choice_id id) q.choices with
+        String.equal c.choice_id id) choices with
     | Some choice -> Ok choice.label
     | None -> Error ("unknown choice in study result: " ^ id)
   in
@@ -143,14 +148,15 @@ let card ~field fields =
   in
   let* judgments = required_list_field fields "judgments" in
   let* rationale = match List.rev judgments with
-    | [] -> optional_nonblank_string fields "explanation"
+    | [] -> Ok None
     | last :: _ -> Result.map Option.some (required_nonblank_string last "rationale")
   in
+  let* explanation = optional_nonblank_string fields "explanation" in
   let* sources = required_list_field fields "sources" in
   let* sources = decode_list "sources" citation sources in
-  let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) q.choices in
-  Ok { item_id; topic; prompt = q.prompt; choices; response; expected;
-       verdict; grading_problem; rationale; sources }
+  let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) choices in
+  Ok { item_id; topic; prompt; choices; response; expected;
+       verdict; grading_problem; rationale; explanation; sources }
 
 let snapshot target json =
   let* _, body = unwrap_v2_or_raw json in

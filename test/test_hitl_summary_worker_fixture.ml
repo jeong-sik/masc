@@ -11,7 +11,7 @@ module Request = Masc.Hitl_summary_request
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
 let captured ?(reads_results = false) entry =
-  Request.capture_context_bundle ~reads_results ~entry
+  Request.capture_context_bundle ~reads_results ~entry |> fst
 ;;
 
 let context_bundle ?reads_results entry =

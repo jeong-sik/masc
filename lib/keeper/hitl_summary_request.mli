@@ -36,8 +36,11 @@ val results_told : Yojson.Safe.t -> bool
 val capture_context_bundle
   :  reads_results:bool
   -> entry:Keeper_approval_queue_rules_types.pending_approval
-  -> Yojson.Safe.t
-(** Acquire the host-observed task/repository/execution facts and the Keeper's
+  -> Yojson.Safe.t * bool
+(** The masked bundle and whether its projection includes returned text or a
+    tool description. Compute the flag before masking can change the shape.
+
+    Acquire the host-observed task/repository/execution facts and the Keeper's
     instructions, then the configured thinking retention when request context is
     present, and project the judgment bundle without further effects. Missing
     outer-turn context stays explicit as [partial_context]; the exact request

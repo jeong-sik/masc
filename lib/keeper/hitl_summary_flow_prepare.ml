@@ -82,22 +82,14 @@ let prepare_flow
   (* Read once, for the question and for the text that explains it. A judge that may not
      read more is asked as it was before there was more to read, in the same order. *)
   let reads_results = File_setting.(read judge_reads_instructions_and_results) in
-  let* context_bundle =
+  let bundle, tells_results =
     Hitl_summary_request.capture_context_bundle ~reads_results ~entry
-    |> Lane_addon_action.canonical
   in
+  let* context_bundle = Lane_addon_action.canonical bundle in
   let context_bundle =
     if reads_results
     then Hitl_summary_request.shared_first context_bundle
     else context_bundle
-  in
-  let tells_results =
-    match Hitl_summary_request.request_context_told context_bundle with
-    | Some turn ->
-      (* The same prompt also explains an unknown tool before the first call. *)
-      Hitl_summary_request.results_told turn
-      || Option.is_some (Json_util.assoc_member_opt Keeper_gate_types.tool_description_key turn)
-    | None -> false
   in
   let* system_prompt =
     system_prompt

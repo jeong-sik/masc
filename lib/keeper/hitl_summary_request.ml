@@ -306,11 +306,23 @@ let capture_context_bundle ~reads_results ~(entry : pending_approval) =
     let masked = redact_text printed in
     name, (if String.equal printed masked then value else `String masked)
   in
-  match
+  let projected =
     project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest ~entry
-  with
-  | `Assoc fields -> `Assoc (List.map redact_field fields)
-  | value -> value
+  in
+  let tells_results =
+    match request_context_told projected with
+    | Some turn ->
+      (* The prompt also explains a tool description before the first call. *)
+      results_told turn
+      || Option.is_some (Json_util.assoc_member_opt Keeper_gate_types.tool_description_key turn)
+    | None -> false
+  in
+  let bundle =
+    match projected with
+    | `Assoc fields -> `Assoc (List.map redact_field fields)
+    | value -> value
+  in
+  bundle, tells_results
 ;;
 
 let named_first names fields =

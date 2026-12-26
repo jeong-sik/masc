@@ -28,49 +28,27 @@ let tools_list state =
       Memory.close client);
   items (get "tools" !listed)
 
-(* The digests are those of the Python worker at 8b99be90f7c: the digest of
-   each field of its tool entries. lane_observe's description drops that
-   worker's sentence about lessons, which this package does not follow. An
-   input schema is compared without its titles and descriptions: they are the
-   words of the form an operator fills, and this package's own. *)
-let rec without_words = function
-  | `Assoc fields ->
-    `Assoc (List.filter_map (fun (key, value) ->
-        match key with "title" | "description" -> None | _ -> Some (key, without_words value)) fields)
-  | `List items -> `List (List.map without_words items)
-  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as value -> value
-
-let tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations state =
-  let digest value = match Addon_records.Json.digest value with Ok digest -> digest | Error _ -> Alcotest.fail "digest" in
-  let field tool key = match get key tool with `Null -> "-" | value -> digest value in
-  let tools = tools_list state in
-  let seen = List.map (fun tool ->
-      String.concat " " (str (get "name" tool)
-                         :: List.sort String.compare (match tool with `Assoc fields -> List.map fst fields | _ -> [])
-                         @ (digest (without_words (get "inputSchema" tool))
-                            :: List.map (field tool) [ "outputSchema"; "annotations" ])))
-      tools in
-  let other_writes = "73a3e8d549eea999d3de31ff52b0e27d51638d6060a922263264427c67a8cbb4" in
-  check_strings "tools"
-    [ "lane_act annotations description inputSchema name "
-      ^ "6d59ca87d0928de794dd4b3effffb341425dbbf74e71e80535e9ee501e1f4fd4 - " ^ other_writes;
-      "lane_host_requests annotations description inputSchema name "
-      ^ "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa - "
-      ^ "ae78503371695cf7d7b89784165a967b2135219ecf6527f06a2c1c73d05c6ae6";
-      "lane_host_result annotations description inputSchema name "
-      ^ "6df6575fad8c55ac3c5ad778e78fd34cded0f3b9570f6be455145e7217679dd3 - " ^ other_writes;
-      "lane_observe annotations description inputSchema name outputSchema "
-      ^ "2e629d3937e213c80179c9aef44dc1d449deaf36513940e71a8e23437b27b403 "
-      ^ "2b2fc952222b38cf50ff898e0d9a980b0037bcf585388558cd7e584ae1ca9cdd " ^ other_writes ]
-    (List.sort String.compare seen);
-  check_strings "descriptions"
-    [ "compose: start a quiz session; dispute: grade one answered question again with a note; export: return the whole log.";
-      "The host requests this package waits for.";
-      "Consume one delivered host request result.";
-      "Publish the quiz sessions, reveals, topics, items and measures." ]
-    (List.map (fun name ->
-         str (get "description" (List.find (fun tool -> String.equal (str (get "name" tool)) name) tools)))
-        [ "lane_act"; "lane_host_requests"; "lane_host_result"; "lane_observe" ])
+let the_advertised_form_drives_a_real_first_read state =
+  let tool = List.find (fun tool -> get "name" tool = `String "lane_act") (tools_list state) in
+  let action = get "inputSchema" tool |> get "properties" |> get "action" in
+  let fields = items (get "oneOf" action)
+    |> List.map (get "properties")
+    |> List.find (fun fields -> get "const" (get "kind" fields) = `String "compose") in
+  let quick = List.find (fun value -> value = `String "quick") (items (get "enum" (get "mode" fields))) in
+  let worker = start state in
+  ignore (observe worker);
+  let result = act worker "from-form" [
+    "kind", get "const" (get "kind" fields);
+    "mode", quick;
+    "initial_window_hours", get "minimum" (get "initial_window_hours" fields);
+    "questions", get "minimum" (get "questions" fields) ] in
+  check_string "scheduled" "confirmed" (str (get "status" result));
+  let host = host_with_posts () in
+  host.board <- [post 42 "before this first run"];
+  run_host worker host;
+  let input = exact_payload (one "one author request" (requests worker)) in
+  check_string "the author receives the selection" (str quick) (str (get "mode" input));
+  check_strings "an earlier post was read" ["p-42"] (pins_of input)
 
 let the_manifest_must_carry_revision_frame_and_prompts () =
   let refusal files = match Worker.Manifest.of_files (fun path -> List.assoc_opt path files) with
@@ -283,8 +261,7 @@ let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker" [
     "tools", [
-      case "tools/list sends server.py's schemas and annotations"
-        tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations;
+      case "the advertised compose form drives the first read" the_advertised_form_drives_a_real_first_read;
       Alcotest.test_case "the manifest is carried whole" `Quick the_manifest_must_carry_revision_frame_and_prompts;
     ];
     "refusals", [

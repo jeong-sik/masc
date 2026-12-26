@@ -61,13 +61,18 @@ const RUNNING = new Set(['script', 'noscript', 'template'])
 const AHEAD = /\b(?:preconnect|dns-prefetch|prefetch|preload|modulepreload|prerender)\b/i
 /** Whoever opens the page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. */
 const SEALED = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
-const ADDRESSES = new Set(['href', 'src', 'action', 'formaction', 'data'])
+export const ADDRESSES: ReadonlySet<string> = new Set(['href', 'src', 'action', 'formaction', 'data'])
+/** An address that runs. A browser passes over the unseen letters before it. */
+export const RUNS = /^[\0- ]*javascript:/i
 const FONT_SERVICE = /^\s*(?:https?:)?\/\/fonts\.(?:googleapis|gstatic)\.com\b/i
 // An address of the service has semicolons in it, so the rule ends after its quotes.
 const FONT_IMPORT = /@import\s+(?:url\(\s*)?(?:"(?:https?:)?\/\/fonts\.googleapis\.com[^"]*"|'(?:https?:)?\/\/fonts\.googleapis\.com[^']*'|(?:https?:)?\/\/fonts\.googleapis\.com[^)\s]*)\s*\)?[^;]*;\s*/gi
 
-/** Takes out what runs, also in the frames that are written out in it, and tells it. Says nothing of what draws nothing: the page has its letters in it and is written in UTF-8. */
-function still(page: Tree.Document): string[] {
+/**
+ * Takes out what runs, also in the frames that are written out in it, and tells it. Says nothing of what draws nothing: the page has its letters in it and is written in UTF-8.
+ * Where parts stand as elements, an attribute that one of them `asks` for is a word for it, whatever its name is.
+ */
+export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attribute: string) => boolean = () => false): string[] {
   const out: string[] = []
   const stays = (node: Tree.ChildNode): boolean => {
     if (!isElement(node)) return true
@@ -77,17 +82,17 @@ function still(page: Tree.Document): string[] {
     return !runs && rule !== 'content-type' && !(name === 'meta' && attributeOf(node, 'charset') !== undefined) &&
       !(name === 'link' && (FONT_SERVICE.test(attributeOf(node, 'href') ?? '') || AHEAD.test(attributeOf(node, 'rel') ?? '')))
   }
-  for (const node of nodesOf(page)) {
+  for (const node of nodesOf(root)) {
     if ('childNodes' in node) node.childNodes = node.childNodes.filter(stays)
     if (isStyles(node)) node.value = node.value.replace(FONT_IMPORT, '')
     if (!isElement(node)) continue
     const at = attributeOf(node, MARK) ?? node.tagName
     node.attrs = node.attrs.filter(({ name, value }) => {
-      const runs = /^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && /^\s*javascript:/i.test(value.replace(/[\t\n\r]/g, '')))
+      const runs = !asks(node, name) && (/^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && RUNS.test(value.replace(/[\t\n\r]/g, ''))))
       if (runs) out.push(`${name} of ${at}`)
       return !runs
     }).map(one => {
-      if (one.name !== 'srcdoc') return one
+      if (one.name !== 'srcdoc' || asks(node, one.name)) return one
       const frame = pageOf(one.value), inside = still(frame)
       out.push(...inside.map(what => `${what} in ${at}`))
       return inside.length ? { ...one, value: written(frame) } : one
@@ -115,15 +120,15 @@ function misplacedIn(page: Tree.Document): Misplaced[] {
   return [...Map.groupBy(out.filter(({ holder }) => !holder || !gone.has(holder.at)), o => o.holder?.at).values()].map(([first]) => first!)
 }
 
-const ASSET = /asset:([\w-][\w./-]*)/g
+export const ASSET = /asset:([\w-][\w./-]*)/g
 /** The names of the assets that a text asks for. */
 export const assetsIn = (source: string): string[] => [...new Set([...source.matchAll(ASSET)].map(m => m[1]!))]
 
-/** Puts the pictures into the page. Gives the names of those that are not there. */
-function picture(page: Tree.Document, assets: ReadonlyMap<string, Asset>): string[] {
+/** Puts an address where a picture is asked for. Gives the names of those that have none. */
+export function picture(root: Tree.ParentNode, address: (name: string) => string | undefined): string[] {
   const missing = new Set<string>()
-  const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const a = assets.get(name); if (!a) missing.add(name); return a ? dataUrl(a.type, a.data) : whole })
-  for (const node of nodesOf(page)) {
+  const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const at = address(name); if (at === undefined) missing.add(name); return at ?? whole })
+  for (const node of nodesOf(root)) {
     if (isElement(node)) node.attrs = node.attrs.map(a => (a.name === GIVEN ? a : { ...a, value: filled(a.value) }))
     if (isStyles(node)) node.value = filled(node.value)
   }
@@ -131,23 +136,28 @@ function picture(page: Tree.Document, assets: ReadonlyMap<string, Asset>): strin
 }
 
 const childOf = (parent: Tree.ParentNode, name: string) => parent.childNodes.find((c): c is Tree.Element => c.nodeName === name)
+const onLines = (all: readonly Tree.Element[]) => all.flatMap(one => [text('\n'), one])
+const headOf = (page: Tree.Document) => childOf(childOf(page, 'html')!, 'head')!
+/** What holds all that is drawn of a page. */
+export function bodyOf(page: Tree.Document): Tree.Element { const root = childOf(page, 'html')!; return childOf(root, 'body') ?? childOf(root, 'frameset')! }
 
-/** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
-export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
-  const page = pageOf(html), root = childOf(page, 'html')!, head = childOf(root, 'head')!
-  const { told, styles } = expand(childOf(root, 'body') ?? childOf(root, 'frameset')!, marksIn(page), parts)
-  const onLines = (all: readonly Tree.Element[]) => all.flatMap(one => [text('\n'), one])
-  head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
-  const stilled = still(page), sized = head.childNodes.some(n => isElement(n) && n.tagName === 'meta' && attributeOf(n, 'name') === 'viewport'), fonts = element('style', { 'data-from': 'fonts' })
-  head.childNodes.unshift(...onLines([
-    element('meta', { charset: 'utf-8' }), ...(sized ? [] : [element('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' })]),
-    element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts,
-  ]))
+/** Begins a page with what every page needs, and then with these. What its author wrote in its head comes after them. */
+export function begin(page: Tree.Document, lang: string, first: readonly Tree.Element[]): void {
+  const root = childOf(page, 'html')!, head = headOf(page), sized = head.childNodes.some(n => isElement(n) && n.tagName === 'meta' && attributeOf(n, 'name') === 'viewport')
+  head.childNodes.unshift(...onLines([element('meta', { charset: 'utf-8' }), ...(sized ? [] : [element('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' })]), ...first]))
   // masc lays its own foundation under a page that it shows, unless the page says that it has one.
   root.attrs = [...(attributeOf(root, 'lang') === undefined ? [{ name: 'lang', value: lang }] : []), ...root.attrs, { name: 'data-masc-foundation', value: 'off' }]
   page.childNodes = page.childNodes.filter(n => n.nodeName !== '#documentType')
+}
 
-  const misplaced = misplacedIn(page), missing = picture(page, assets), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
+/** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
+export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
+  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
+  head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
+  const stilled = still(page), fonts = element('style', { 'data-from': 'fonts' })
+  begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
+
+  const misplaced = misplacedIn(page), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it asks for is refused one by one, so that its author can hear of it.
   head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))

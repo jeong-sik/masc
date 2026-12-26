@@ -11,3 +11,11 @@ export function designStudioAt(addons: LaneAddonsPayload, installationId: string
   return addons.instances.find(one => one.addon_id === DESIGN_STUDIO && isServingWorker(one)
     && installationAddressOf(addons, one.instance_id) === installationId)
 }
+
+/** Whether the list says that this installation is switched off, or no more. A list that could not be read whole does not
+ *  say so, nor does one with a file that may be the declaration of this installation and cannot be read. */
+export function isTakenAway({ configuration }: LaneAddonsPayload, installationId: string): boolean {
+  return configuration?.complete === true
+    && !configuration.issues.some(({ id }) => id === null || id === installationId)
+    && !configuration.declarations.some(({ id, enabled }) => id === installationId && enabled)
+}

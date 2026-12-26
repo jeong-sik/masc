@@ -98,6 +98,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   /** What the host kept and the worker has not read yet. */
   const kept = new Map<string, readonly Submission[]>()
   let incarnation = 1
+  let state: 'running' | 'starting' | 'gone' = 'running'
 
   const rounds = () => designs.flatMap(one => one.rounds)
   const open = (round: Round) => round.answer === null && round.withdrawn === null
@@ -147,7 +148,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
   function operate(body: Record<string, unknown>): Response {
-    if (body.expected_incarnation !== String(incarnation)) return reply({ error: 'another worker runs' }, 409)
+    if (state !== 'running' || body.expected_incarnation !== String(incarnation)) return reply({ error: 'no such worker runs' }, 409)
     const { action } = body.arguments as { readonly action: Readonly<Record<string, unknown>> }
     calls.push(action)
     try {
@@ -178,17 +179,20 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     answers,
     hear,
     /** Another worker runs from now on. */
-    restart() { incarnation += 1 },
+    restart() { incarnation += 1; state = 'running' },
+    /** The worker stops: it is only starting again, or it is gone and the installation with it. */
+    stop(next: 'starting' | 'gone') { state = next },
     /** The plugin list with this installation, as the Relay reading answers it. */
     addons: () => laneAddonsRelayData({
       configuration: {
         directory: '/ws/.masc/lane-addons', complete: true, issues: [],
-        declarations: [{
+        declarations: state === 'gone' ? [] : [{
           id: installation, source_path: `/ws/.masc/lane-addons/${installation}.toml`, enabled: true, instance_id: 'studio-1',
-          source_revision: 's', desired_revision: 'd', application: { kind: 'applied', instance_id: 'studio-1' }, title: 'Design Studio',
+          source_revision: 's', desired_revision: 'd', title: 'Design Studio',
+          application: state === 'running' ? { kind: 'applied', instance_id: 'studio-1' } : { kind: 'starting' },
         }],
       },
-      instances: [{
+      instances: state !== 'running' ? [] : [{
         instance_id: 'studio-1', addon_id: 'design-studio', title: 'Design Studio', revision: 'r', incarnation: String(incarnation),
         run_id: 'studio', runtime_presence: 'live', stopping: false, phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0,
         action_schema: null,

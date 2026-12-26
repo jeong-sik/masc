@@ -49,7 +49,7 @@ export interface ComposerAttachmentItem {
   readonly filename: string
   readonly mimeType: string
   readonly kind: AttachmentKind
-  readonly bytes: number
+  readonly bytes: AttachmentRef['bytes']
   readonly width: number | null
   readonly height: number | null
   readonly previewUrl: string | null

@@ -1937,15 +1937,15 @@ describe('workspaces/work', () => {
   it.each([
     {
       status: 200, receipt: { ask_id: 'ask-receipt', recorded: true },
-      message: '답변을 기록했습니다.', shown: { value: '', disabled: false },
+      message: '답변을 기록했습니다.', shown: null,
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'answered', recorded: true },
-      message: '이미 답변이 기록된 질문입니다.', shown: { value: 'Keep this answer', disabled: true },
+      message: '이미 답변이 기록된 질문입니다.', shown: { value: 'Keep this answer', disabled: false, readOnly: true },
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'withdrawn', recorded: false },
-      message: '철회된 질문입니다.', shown: { value: 'Keep this answer', disabled: true },
+      message: '철회된 질문입니다.', shown: { value: 'Keep this answer', disabled: false, readOnly: true },
     },
     {
       status: 409, receipt: { error: 'untyped conflict' },
@@ -1980,7 +1980,7 @@ describe('workspaces/work', () => {
       status: null, receipt: null,
       message: '답변 기록 여부를 확인할 수 없습니다.',
     },
-  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, shown = { value: 'Keep this answer', disabled: false } }) => {
+  ])('Inbox uses the Ask receipt to decide whether the question is done ($status, $message)', async ({ status, receipt, message, shown = { value: 'Keep this answer', disabled: false, readOnly: false } }) => {
     const clock = stillClock()
     let submitted = false
     let askReads = 0
@@ -2005,7 +2005,7 @@ describe('workspaces/work', () => {
       }
       if (isKeeperAsksOpenRead(url)) {
         askReads += 1
-        // Return the same snapshot again to verify the draft independently of row removal.
+        // The same snapshot again: a list read before the answer still holds the question.
         return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAskFromRest(ask)]) })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
@@ -2033,7 +2033,8 @@ describe('workspaces/work', () => {
     expect(submitted).toBe(true)
     expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
-    expect(container.querySelector('.wk-field textarea')).toMatchObject(shown)
+    const box = container.querySelector<HTMLTextAreaElement>('.wk-field textarea')
+    expect(box && { value: box.value, disabled: box.disabled, readOnly: box.readOnly }).toEqual(shown)
   })
 
   it('reads the Channel Gate once on the notices of an approval audit, and not on an approval waits notice', async () => {
@@ -2144,26 +2145,23 @@ describe('workspaces/work', () => {
       expect(posts).toEqual([expect.objectContaining({ id: 'gate-47', decision: 'approve' })])
       event('approval:resolved', { id: 'gate-47', keeper_name: 'reviewer', tool_name: 'Post the report', decision: 'approve' })
       await flushUi()
-      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(container.querySelector('.md-detail [data-testid="inbox-over"]')).toBeNull()
       expect(container.textContent).not.toContain('대상 리비전이 변경되었습니다')
       expect(container.textContent).not.toContain('sse-')
-      expect(approve()).toBeUndefined()
+      expect(approve()?.disabled).toBe(true)
 
-      // A list read before the decision brings the row back. It stays decided.
+      // Once its own decision is recorded, the Inbox goes on to the other request. A list read before the decision
+      // still holds the first one, which does not come back.
       settlePost(jsonResponse({ ok: true }))
       await flushUi(12)
-      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
-      expect(approve()).toBeUndefined()
-
-      // The other request was not decided.
-      row('Update the schedule').click()
-      await flushUi()
-      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).toBeNull()
+      expect(row('Post the report')).toBeUndefined()
+      expect(container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')).toBe('gate-49')
+      expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
       expect(approve()?.disabled).toBe(false)
 
       event('approval:resolved', { id: 'gate-49', keeper_name: 'reviewer', tool_name: 'Update the schedule', decision: 'reject:not now' })
       await flushUi()
-      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="inbox-over"]')).not.toBeNull()
       expect(approve()).toBeUndefined()
     } finally {
       spy.mockRestore()
@@ -2796,7 +2794,7 @@ describe('workspaces/work', () => {
     const clock = stillClock()
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false
-    let approvalReceipt = { settled: true, remembered: false }
+    let approvalReceipt = { settled: false, remembered: false }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
@@ -2924,24 +2922,20 @@ describe('workspaces/work', () => {
       },
     })
 
-    expect(container.textContent).toContain('승인됨')
+    expect(container.textContent).toContain('결정 접수를 확인하지 못했습니다.')
+    expect(container.textContent).not.toContain('승인됨')
 
-    approvalReceipt = { settled: false, remembered: false }
+    approvalReceipt = { settled: true, remembered: false }
     const retryApproval = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('승인 (Approve)'),
     )!
     retryApproval.click()
     await flushUi()
-    expect(container.textContent).toContain('결정 접수를 확인하지 못했습니다.')
-    expect(container.textContent).not.toContain('승인됨')
+    expect(container.textContent).toContain('승인됨')
+    expect(container.textContent).not.toContain('결정 접수를 확인하지 못했습니다.')
 
-    // 2. Switch to Keeper Ask and verify clearing free-text & deselecting last multi-choice
-    const askRow = [...container.querySelectorAll('button.wk-row-btn')].find((b) =>
-      b.textContent?.includes('Pick targets'),
-    ) as HTMLButtonElement
-    expect(askRow).toBeDefined()
-    askRow.click()
-    await flushUi(2)
+    // 2. The Keeper Ask has the approval's place: verify clearing free-text & deselecting last multi-choice
+    expect(container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')).toBe('ask-55')
 
     const optBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.includes('Option A'),
@@ -3835,13 +3829,16 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-toolbar-end .wk-status-pill')?.textContent).toBe('sangsu / tool-a → 승인됨')
   })
 
-  it.each([
+  const waitingPairs = [
     { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
     { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
     { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
-  ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
-    const clock = stillClock()
+  ] as const
+
+  /** Opens the Inbox on two requests of one kind. */
+  function openWaitingPair({ kind, first, next, button }: (typeof waitingPairs)[number], { isEvidenceHeld = false } = {}) {
     const answered: string[] = []
+    let isReadHeld = false
     const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -3850,6 +3847,7 @@ describe('workspaces/work', () => {
         answered.push(String(body.approval_id ?? body.goal_id ?? body.id))
         return jsonResponse({ ok: true, settled: true })
       }
+      if (isReadHeld) return new Promise<Response>(() => {})
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
           data: keeperToolApprovalsData(waiting('tool').map((id) => ({
@@ -3880,6 +3878,7 @@ describe('workspaces/work', () => {
         })
       }
       if (url.startsWith('/api/v1/goals/confirmation')) {
+        if (isEvidenceHeld) return new Promise<Response>(() => {})
         const goalId = new URL(url, 'http://localhost').searchParams.get('goal_id')!
         return jsonResponse({
           inspection_operator_id: 'operator-1',
@@ -3907,8 +3906,29 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    const refusals = () => shellToasts.value.filter((toast) => toast.message.includes('누른 것을 받지 않았습니다')).length
-    const refusalsBefore = refusals()
+    return { answered, decide, ready, holdReads: () => { isReadHeld = true } }
+  }
+
+  it('says nothing of evidence that was still being read once its Goal is over', async () => {
+    const goals = waitingPairs[2]
+    const { answered } = openWaitingPair(goals, { isEvidenceHeld: true })
+    const reading = () => container.querySelector('.md-detail .wk-notice--info[role="status"]')
+    await vi.waitFor(() => expect(reading()).not.toBeNull())
+    // Somebody else confirmed it.
+    answered.push(goals.first)
+    await rereadScreen()
+    expect(container.querySelector('[data-testid="inbox-over"]')).not.toBeNull()
+    expect(reading()).toBeNull()
+  })
+
+  it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
+    const clock = stillClock()
+    const { first, next } = pair
+    const { answered, decide, ready } = openWaitingPair(pair)
+    // The toasts of the rows before are still going away.
+    const toastsBefore = shellToasts.value.map((toast) => toast.id)
+    const refusals = () => shellToasts.value
+      .filter((toast) => !toastsBefore.includes(toast.id) && toast.message.includes('누른 것을 받지 않았습니다')).length
     await ready(first)
     clock.pass(500)
 
@@ -3918,7 +3938,7 @@ describe('workspaces/work', () => {
     decide()!.click()
     await flushUi(5)
     expect(answered).toEqual([first])
-    expect(refusals()).toBe(refusalsBefore + 1)
+    expect(refusals()).toBe(1)
 
     // A held Enter presses the button again and again.
     expect(fireEvent.keyDown(decide()!, { key: 'Enter', repeat: true })).toBe(false)
@@ -3927,6 +3947,17 @@ describe('workspaces/work', () => {
     clock.pass(1)
     decide()!.click()
     await vi.waitFor(() => expect(answered).toEqual([first, next]))
+  })
+
+  it.each(waitingPairs)('takes an answer to a $kind request while its list is read again', async (pair) => {
+    const clock = stillClock()
+    const { answered, decide, ready, holdReads } = openWaitingPair(pair)
+    await ready(pair.first)
+    holdReads()
+    await rereadScreen()
+    clock.pass(500)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([pair.first]))
   })
 
   it('a second press does not send the answer picked for the next question', async () => {
@@ -4014,7 +4045,7 @@ describe('workspaces/work', () => {
       await flushUi()
     }
     const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
-    const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
+    const over = () => container.querySelector('[data-testid="inbox-over"]')
     const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
 
     await open()
@@ -4037,22 +4068,24 @@ describe('workspaces/work', () => {
 
     await open(inboxItemPath('tool_approval', 'tool-c'))
     await reread(['tool-a', 'tool-b'])
-    expect(heading()).toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
     render(null, { container })
     await open()
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
 
     await reread(['tool-a', 'tool-b', 'tool-c'])
+    expect(over()).toBeNull()
     await pick('tool-b')
 
     // Somebody else answers it while it is open.
     await reread(['tool-a', 'tool-c'])
-    expect(heading()).toBeNull()
+    expect(heading()).toBe('tool-b')
     expect(approve()).toBeUndefined()
-    expect(gone()).toContain('다음에 볼 요청을 목록에서 고르세요')
+    expect(over()).not.toBeNull()
     await pick('tool-c')
-    expect(gone()).toBeNull()
+    expect(over()).toBeNull()
     expect(heading()).toBe('tool-c')
 
     // A request answered from a link can return under the same key.
@@ -4064,19 +4097,15 @@ describe('workspaces/work', () => {
     expect(heading()).toBe('tool-c')
     await open()
     expect(heading()).toBe('tool-c')
-    await reread(['tool-a'])
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(over()).toBeNull()
 
     // The same while the Inbox is closed.
-    await reread(['tool-a', 'tool-c'])
-    expect(heading()).toBe('tool-c')
     render(null, { container })
     waiting = ['tool-a']
     resourceCache.clearAll()
     await open()
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
   })
 
   it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {

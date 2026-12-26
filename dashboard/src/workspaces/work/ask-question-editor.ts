@@ -12,10 +12,11 @@ import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
 
-function AskQuestion({ question: q, answer, locked, missing, choiceOrWords, onAnswer }: {
+function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWords, onAnswer }: {
   question: AskQuestionItem
   answer: AskAnswerDraft
   locked: boolean
+  isOver: boolean
   missing: boolean
   choiceOrWords: boolean
   onAnswer: (change: Partial<AskAnswerDraft>) => void
@@ -70,7 +71,8 @@ function AskQuestion({ question: q, answer, locked, missing, choiceOrWords, onAn
           rows=${2}
           className="wk-textarea wk-ask-words"
           aria-describedby=${promptId}
-          disabled=${locked || isSkipped}
+          disabled=${isSkipped || (locked && !isOver)}
+          readOnly=${isOver}
           value=${text}
           onInput=${(e: SyntheticEvent) => {
             const written = { text: (e.target as HTMLTextAreaElement).value }
@@ -94,17 +96,20 @@ function AskQuestion({ question: q, answer, locked, missing, choiceOrWords, onAn
 }
 
 /**
- * The questions with what is put down for each, and a mark on the `missing` ones. A locked editor takes nothing.
+ * The questions with what is put down for each, and a mark on the `missing` ones. A locked editor takes nothing. One
+ * whose questions take no answer any more (`isOver`) keeps the caret in the words too: a disabled field drops the focus
+ * to the page, where the letters typed next are keys of the screen.
  *
  * A Keeper reads a choice and the words beside it. An Add-on acts on the choice itself, so its editor takes one of the
  * two (`choiceOrWords`), and putting down one takes the other away.
  */
 export function AskQuestionEditor({
-  questions, draft, locked = false, missing, choiceOrWords = false, onAnswer,
+  questions, draft, locked = false, isOver = false, missing, choiceOrWords = false, onAnswer,
 }: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft
   locked?: boolean
+  isOver?: boolean
   missing?: readonly string[]
   choiceOrWords?: boolean
   onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
@@ -115,6 +120,7 @@ export function AskQuestionEditor({
       question=${q}
       answer=${draft.get(q.questionId) ?? NO_ANSWER}
       locked=${locked}
+      isOver=${isOver}
       missing=${missing?.includes(q.questionId) ?? false}
       choiceOrWords=${choiceOrWords}
       onAnswer=${(change: Partial<AskAnswerDraft>) => onAnswer(q.questionId, change)}

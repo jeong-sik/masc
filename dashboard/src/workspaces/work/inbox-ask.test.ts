@@ -1,13 +1,14 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetObserverStateForTests } from '../../core/observer'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { h, html } from '../../lib/html'
 import { resetRouterForTests } from '../../routes/router'
 import { FastApprovalStrip } from '../../shell/fast-approval-strip'
-import { refreshPendingHitl, resetShellStateForTests } from '../../shell/shell-state'
+import { refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   gqlDashboardGateData,
@@ -40,6 +41,9 @@ const json = (payload: unknown, status = 200) =>
 /** The server: the questions it holds open, and the answers it was sent. */
 let asks: Record<string, unknown>[]
 let answered: unknown[]
+/** What the server answers when it takes no answer. */
+let refusal: (() => Promise<Response>) | null
+let isListHeld: boolean
 let clock: ReturnType<typeof stillClock>
 
 const settle = () => act(async () => { for (let turn = 0; turn < 6; turn += 1) await new Promise((done) => setTimeout(done, 0)) })
@@ -78,15 +82,18 @@ beforeEach(() => {
   clock = stillClock()
   asks = [gqlKeeperAsk({ questions: [question()] })]
   answered = []
+  refusal = null
+  isListHeld = false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url === '/api/v1/keepers/ask-answer') {
+      if (refusal) return refusal()
       const body = JSON.parse(String(init?.body)) as { ask_id: string; answers: unknown }
       answered.push(body.answers)
       asks = asks.filter((row) => row.askId !== body.ask_id)
       return json({ ask_id: body.ask_id, recorded: true })
     }
-    if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData(asks) })
+    if (isKeeperAsksOpenRead(url)) return isListHeld ? new Promise<Response>(() => {}) : json({ data: gqlKeeperAsksListData(asks) })
     if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
     if (isDashboardGateRead(url)) return json({ data: gqlDashboardGateData() })
     return json({ goals: [] })
@@ -115,6 +122,50 @@ describe('the answer to a Keeper\'s question', () => {
     await openInbox()
     expect(isPressed('나중에', detail())).toBe('true')
     expect(words()[0]).toMatchObject({ value: '금요일에요' })
+  })
+
+  it('is not asked for again in the Inbox once it was given on the line', async () => {
+    const inbox = await openInbox()
+    expect(words()).toHaveLength(1)
+    inbox.unmount()
+    const line = await openLine()
+    await press(button('나중에'))
+    await press(button('보내기'))
+    line.unmount()
+    // The Inbox has the list from before that, until it is read again.
+    isListHeld = true
+    await openInbox()
+    expect(answered).toHaveLength(1)
+    expect(document.querySelector('.wk-row-btn')).toBeNull()
+    expect(document.querySelector('.md-detail textarea')).toBeNull()
+  })
+
+  it('stays under the caret when the question ends elsewhere', async () => {
+    await openInbox()
+    const [box] = words()
+    box!.focus()
+    await write(box!, '금요일에')
+    asks = []
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    rereadMountedViews()
+    await act(() => vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS))
+    vi.useRealTimers()
+    await settle()
+    expect(detail().querySelector('[data-testid="inbox-over"]')).not.toBeNull()
+    expect(document.activeElement).toBe(box)
+    expect(box).toMatchObject({ value: '금요일에', readOnly: true, disabled: false })
+  })
+
+  it('is told in a toast when it was refused after the Inbox was closed', async () => {
+    let refuse!: () => void
+    refusal = () => new Promise((resolve) => { refuse = () => resolve(json({ error: 'not now' }, 400)) })
+    const inbox = await openInbox()
+    await press(button('오늘', detail()))
+    await press(button(/답변 제출/, detail()))
+    inbox.unmount()
+    refuse()
+    await settle()
+    expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error'])
   })
 
   it('takes a choice and the words that go with it', async () => {

@@ -1014,6 +1014,16 @@ export interface ScheduleFailureItem {
   readonly failureLabel: string
 }
 
+/** What the Inbox has open, as it was last read. */
+export interface OpenInboxRequest {
+  readonly epoch: number
+  /** The filter and the search it was open under. */
+  readonly view: string
+  readonly entry: InboxEntry
+  /** Where it stood in the list. What stands there after it has left is the next one. */
+  readonly place: number
+}
+
 /** `waitingSinceMs` is when the item began to wait, in ms since the epoch,
  *  and null when its row carries no time to count from. */
 export type InboxEntry =

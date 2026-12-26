@@ -15,7 +15,8 @@ import {
 } from '../workspaces/work/ask-answer'
 import type { KeeperAskItem } from '../workspaces/work/types'
 import {
-  askProgress, hitlSourceStatus, pendingAsks, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision,
+  askProgress, hitlSourceStatus, lastInboxRequest, pendingAsks, pushShellToast, recordedAsks, refreshPendingHitl,
+  rereadHitlAfterDecision,
 } from './shell-state'
 
 const UNTOUCHED: AskProgress = { draft: EMPTY_ASK_DRAFT, sending: false, refusal: null }
@@ -87,6 +88,12 @@ export async function sendPutDown(
   settle(outcome, () => batch(() => {
     if (outcome.kind === 'recorded' || outcome.kind === 'closed') {
       pendingAsks.value = pendingAsks.peek().filter((row) => row.askId !== ask.askId)
+    }
+    if (outcome.kind === 'recorded') {
+      recordedAsks.value = new Set(recordedAsks.peek()).add(ask.askId)
+      // The Inbox does not open on it again.
+      const left = lastInboxRequest.peek()?.entry
+      if (left?.kind === 'keeper_ask' && left.item.askId === ask.askId) lastInboxRequest.value = null
     }
     change(ask.askId, (now) => outcome.kind === 'recorded' ? UNTOUCHED : { ...now, sending: false, refusal: outcome })
   }))

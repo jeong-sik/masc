@@ -245,8 +245,10 @@ image_generator = { service = "codex", model = "gpt-6.2-sol" }
 The reader you name is the only one that is called. When the one you name for
 drawing does not answer, MASC goes on with the next one it finds.
 
-A Fusion seat (`panel` and `judge` in `[fusion.presets.<preset>]`) names an
-order, like an assignment.
+A [Patchbay panel](patchbay-walkthrough.md) can use a different order for
+each member and judge. A seat without an order uses the workspace default.
+If you rename an order, update the seats that name it in their patches.
+Turning a patch on checks the orders its connected seats will use.
 
 ## A model the catalog does not know
 
@@ -354,7 +356,7 @@ A save that is refused changes nothing, and the answer says where the fault is:
 - a value the service has no field for, such as `temperature` for Claude Code;
 - a job on a model or an account that cannot do it;
 - an order that something still uses, when you remove it. The default order, the
-  spare, Keepers and Fusion seats use one.
+  spare and Keeper assignments are checked here.
 
 Only what the change brings in is judged. A step that was already wrong does not
 stop you from changing something else.

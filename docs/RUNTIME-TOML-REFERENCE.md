@@ -591,8 +591,7 @@ call and goes on to the next account of the order. The Models screen, the log an
 `/health` (`accounts_passed_over`) say which account and why. The server reads the key
 file and the home again when it starts and when `runtime.toml` is saved. A save that
 starts calling such an account is refused, and so is the deployment of a file that
-calls one. An account that no order, assignment, default, media seat, job or Fusion
-seat names stops neither. It is logged and listed with `called` as `false`.
+calls one. An account that no order, assignment, default, media seat or job names stops neither. It is logged and listed with `called` as `false`.
 
 ### `[providers.<account>.healthcheck]`
 
@@ -790,7 +789,7 @@ verify the configured model and wire before enabling it.
 An order lists steps. A step names a service and a model, and the accounts of the
 service answer it one after another before the next step is called. A model is
 written once, however many accounts call it. The name of the order is what
-`default`, `spare`, `[runtime.assignments]` and Fusion seats write (§5).
+`default`, `spare` and `[runtime.assignments]` write (§5).
 
 ```toml
 [runtime.orders.main]
@@ -892,8 +891,8 @@ scout = "quick"
 ### `[runtime.assignments]`
 
 One line for each Keeper that uses another order than the default: the name of the
-Keeper and the name of the order. Fusion seats name an order the same way, in `panel`,
-`judge` and `judges[].model` of `[fusion.presets.<preset>]`.
+Keeper and the name of the order. A [Patchbay panel](guides/patchbay-walkthrough.md)
+names its orders in the patch that uses them.
 
 ### `[runtime.media]`
 
@@ -1135,7 +1134,6 @@ finds no file writes the one MASC ships with and starts on that.
 | a window under 100000 at Claude Code | the client takes no less |
 | a model that cannot do the job, or that nothing says reads or makes images | §5, §6 |
 | `steps` of a job that is on that no account that is on answers | nobody to call |
-| a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
 | a call to an account whose API key file is missing, relative, open to others, or holds no raw key | nothing could call the account (§2) |
 | a call to a catalogued account with a `kind` | the catalog row owns that fact |

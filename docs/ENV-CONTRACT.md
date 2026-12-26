@@ -23,7 +23,7 @@ Use this document together with [`TOML-RELOAD-MATRIX.md`](./TOML-RELOAD-MATRIX.m
 | --- | --- | --- |
 | `boot_static` | Requires process restart | socket bind, config root resolution, startup seeding |
 | `sweep_dynamic` | Applied on next supervisor sweep or periodic reconcile | running keeper declarative profile sync |
-| `request_dynamic` | Applied on next request/turn/lookup | `runtime.toml` `[fusion]`, `On_save` rows of the registry |
+| `request_dynamic` | Applied on next request/turn/lookup | Patchbay panel seats, `On_save` rows of the registry |
 | `immediate_dynamic` | Applied immediately inside the running process | `trigger_policy` of `[slack]` and `[discord]`, from every committed `runtime.toml` |
 
 ## Default Policy

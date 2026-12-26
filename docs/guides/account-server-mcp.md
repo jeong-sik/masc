@@ -367,10 +367,10 @@ document, the same document the Patchbay screen edits.
 - **What the list does not promise.** A save still checks the cable as a
   whole: `route_owner` needs a task the event points at, and a schedule's
   output goes only to a Keeper's inbox. An add-on's jacks are listed while
-  the add-on is turned off too. Utilities and walks are declared inside a
+  the add-on is turned off too. Utilities, panels and walks are declared inside a
   patch, so no jack of theirs is listed.
 - **What your token reads.** A token never reads as the operator, so it
-  reads no Fusion profile and only the add-ons it may see. A schedule is
+  reads only the add-ons it may see. A schedule is
   listed while it has not ended, when you may read it and its delivery is
   `patchbay`. An Admin's Patchbay screen reads as the operator and shows
   more jacks than the Admin's token lists.

@@ -1,16 +1,18 @@
 open Result.Syntax
 
 module String_map = Map.Make (String)
+module World = Lane_addon_records_world
 
 type grant =
   | Board of { source_id : string; visibilities : Board_types.visibility list }
   | Repository of { source_id : string; repository_id : string; paths : string list }
   | Wiki of { source_id : string }
   | Github_pulls of { source_id : string; repository_id : string }
+  | World of { source_id : string; source : World.source }
 
 let source_id = function
   | Board { source_id; _ } | Repository { source_id; _ } | Wiki { source_id }
-  | Github_pulls { source_id; _ } -> source_id
+  | Github_pulls { source_id; _ } | World { source_id; _ } -> source_id
 let source_id_of = source_id
 
 let text fields key =
@@ -68,6 +70,21 @@ let grant_of_json = function
      | Some (`String "wiki") ->
        let* () = closed [] in
        Ok (Wiki { source_id })
+     | Some (`String "artifacts") ->
+       let* () = closed [ "visibilities" ] in
+       let* names = strings fields "visibilities" in
+       let* audience = match List.sort String.compare names with
+         | [ "shared" ] -> Ok World.Shared
+         | [ "private" ] -> Ok World.Private
+         | [ "private"; "shared" ] -> Ok World.Both
+         | _ -> Error "artifact visibilities must name shared, private, or both" in
+       Ok (World { source_id; source = World.Artifacts audience })
+     | Some (`String "tasks") ->
+       let* () = closed [] in
+       Ok (World { source_id; source = World.Tasks })
+     | Some (`String "goals") ->
+       let* () = closed [] in
+       Ok (World { source_id; source = World.Goals })
      | Some (`String "github_pulls") ->
        let* () = closed [ "repository_id" ] in
        let* repository_id = text fields "repository_id" in
@@ -107,7 +124,7 @@ type read =
   | Not_allowed of string
   | Unavailable of string
 
-type start =
+type start = Lane_addon_records_world.start =
   | From_beginning
   | After of string
   | Since of float
@@ -200,7 +217,7 @@ let sized json = { json; bytes = String.length (Yojson.Safe.to_string json) }
 
 (* What a page took: its records, the cursor of the last item it passed, and
    whether it passed every item. *)
-type taken = { records : Yojson.Safe.t list; passed : string option; complete : bool }
+type 'cursor taken = { records : Yojson.Safe.t list; passed : 'cursor option; complete : bool }
 
 (* [items] pairs each item's cursor with its record, in the order of the
    source. Items are read as the page asks for them, so a reader that pays for
@@ -718,6 +735,27 @@ let github_records ~base_path ~store ~github ~measure ~max_bytes ~source_id ~rep
         | Error detail -> Unavailable ("GitHub could not be read: " ^ detail)
         | Ok page -> answer_page ~head ~store ~source_id ~start page))
 
+let world_records ~config ~store ~measure ~max_bytes ~source_id ~source ~start =
+  let collect () =
+    let* reading = World.read ~config ~store ~source_id ~source ~start in
+    (* Every world position becomes a fixed-width digest. Do not write one
+       per candidate, or retain the position of the first row that did not fit. *)
+    let empty_body ~next_cursor:_ =
+      page_body ~source_id ~records:[] ~next_cursor:(Some sha256_placeholder)
+        ~complete:false ~sha256:sha256_placeholder () in
+    let items = Seq.map (fun (position, record) ->
+      position, Result.map (fun json -> Some (sized json)) record) reading.items in
+    let* page = take_page ~measure ~max_bytes ~empty_body items
+      |> Result.map_error (fun detail -> World.Unreadable detail) in
+    let position = match page.passed with Some position -> position | None -> reading.initial in
+    let* cursor = World.keep ~store position
+      |> Result.map_error (fun detail -> World.Unreadable detail) in
+    Ok { page with passed = Some cursor } in
+  match Systhread_host.run ~label:"addon-world-records" collect with
+  | Error World.Invalid_cursor -> Not_allowed "after is not a cursor for this grant"
+  | Error (World.Unreadable detail) -> Unavailable ("workspace records cannot be read: " ^ detail)
+  | Ok page -> answer_page ~store ~source_id ~start page
+
 let granted grants source_id = List.find_opt (fun grant -> String.equal (source_id_of grant) source_id) grants
 let not_granted source_id = Not_allowed ("source " ^ source_id ^ " is not granted to this installation")
 
@@ -731,12 +769,15 @@ let board_pending start =
      | Some after -> Ok (fun key -> compare_key key after > 0)
      | None -> Error "after is not a cursor this host gave")
 
-let read_records ~base_path ~store ~grants ~github ~measure ~max_bytes ~source_id ~start =
+let read_records ~(config : Workspace.config) ~store ~grants ~github ~measure ~max_bytes ~source_id ~start =
+  let base_path = config.base_path in
   match granted grants source_id with
   | None -> not_granted source_id
   | Some (Repository { repository_id; _ }) ->
     repository_records ~base_path ~store ~measure ~max_bytes ~source_id ~repository_id ~start
   | Some (Wiki _) -> wiki_records ~base_path ~store ~measure ~max_bytes ~source_id ~start
+  | Some (World { source; _ }) ->
+    world_records ~config ~store ~measure ~max_bytes ~source_id ~source ~start
   | Some (Github_pulls { repository_id; _ }) ->
     github_records ~base_path ~store ~github ~measure ~max_bytes ~source_id ~repository_id ~start
   | Some (Board { visibilities; _ }) ->
@@ -770,6 +811,7 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
   | None -> not_granted source_id
   | Some (Board _) -> Not_allowed ("source " ^ source_id ^ " is a board; read_file reads a repository")
   | Some (Wiki _) -> Not_allowed ("source " ^ source_id ^ " is a wiki; read_file reads a repository")
+  | Some (World _) -> Not_allowed ("source " ^ source_id ^ " is not a repository")
   | Some (Github_pulls _) ->
     Not_allowed ("source " ^ source_id ^ " is GitHub pull requests; read_file reads a repository")
   | Some (Repository { repository_id; paths; _ }) ->

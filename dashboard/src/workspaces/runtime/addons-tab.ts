@@ -1495,6 +1495,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? configuration?.declarations.find(declaration => declaration.id === selectedModule.installationId)
     : undefined
   const target = inspected ? impactTarget(inspected) : null
+  // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
+  const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
+  const logId = manual ? selectedInstance.instance_id : selectedModule?.installationId
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1980,8 +1983,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
-      ${canAdminAddons && selectionMatches && selectedModule?.installationId && html`
-        <${AddonInstallationLogs} key=${`logs:${epoch}:${selectedModule.installationId}`} installationId=${selectedModule.installationId} />
+      ${canAdminAddons && selectionMatches && logId && html`
+        <${AddonInstallationLogs} key=${JSON.stringify([epoch, manual, logId])} installationId=${logId} manual=${manual} />
       `}
       ${detailVisible && target && html`
         <${InstalledChanges} key=${JSON.stringify([epoch, target])} target=${target}
@@ -1990,7 +1993,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
       ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
-        <p className="la-instructions">등록 없이 실행한 워커입니다. 설치별 메뉴와 로그가 없습니다.</p>
+        <p className="la-instructions">${manual
+          ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'
+          : '이 워커의 설치 정보를 확인할 수 없습니다.'}</p>
         ${moduleFacts}
       `}
       ${!rackError && selectedInstance && html`

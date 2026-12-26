@@ -26,9 +26,10 @@ type LoadState =
 
 export interface AddonInstallationLogsProps {
   readonly installationId: string
+  readonly manual?: boolean
 }
 
-export function AddonInstallationLogs({ installationId }: AddonInstallationLogsProps) {
+export function AddonInstallationLogs({ installationId, manual }: AddonInstallationLogsProps) {
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<LoadState>({ kind: 'idle' })
   const [refreshing, setRefreshing] = useState(false)
@@ -75,13 +76,13 @@ export function AddonInstallationLogs({ installationId }: AddonInstallationLogsP
   return html`
     <details className="wka-card" data-testid="addon-installation-logs" open=${open} onToggle=${handleToggle}>
       <summary style=${{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--fs-13)' }}>
-        로그${count} · <span className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>${installationId}</span>
+        로그${count} · ${manual ? '실행 ID' : '설치 ID'} <bdi className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>${installationId}</bdi>
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
           <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              어제·오늘 로그 파일에서 이 설치 이름이 붙은 줄, 최근 ${INSTALLATION_LOGS_LIMIT}줄까지 (워커 출력 포함)
+              어제와 오늘 이 ID로 기록한 로그를 최근 ${INSTALLATION_LOGS_LIMIT}줄까지 표시합니다. 워커 출력도 포함합니다.
             </span>
             <button type="button" className="btn-ghost" data-testid="addon-installation-logs-refresh"
               disabled=${refreshing} onClick=${() => void load()}>
@@ -95,7 +96,7 @@ export function AddonInstallationLogs({ installationId }: AddonInstallationLogsP
           ${state.kind === 'loaded' && (state.entries.length === 0
             ? html`
               <div data-testid="addon-installation-logs-empty" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>
-                어제·오늘 로그에 이 설치의 줄이 없습니다.
+                어제와 오늘 이 ID로 기록한 로그가 없습니다.
               </div>
             `
             : html`

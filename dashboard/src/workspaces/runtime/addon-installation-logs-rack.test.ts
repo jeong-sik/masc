@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -16,6 +16,38 @@ afterEach(() => {
   resourceCache.clearAll()
   resetRelayEnvironmentForTest()
   resetAuthStateForTests()
+})
+
+it('reads an explicitly selected manual worker by instance ID without looking up a declaration', async () => {
+  authSession.value = makeSignedInSession()
+  const reads: unknown[] = []
+  const impacts: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
+      configuration: { directory: '/config', complete: true, issues: [], declarations: [] },
+      instances: ['direct-one', 'direct-two'].map(id => ({
+        instance_id: id, configuration: null, runtime_presence: 'live', addon_id: 'shared', title: 'Manual',
+        incarnation: id, run_id: 'run', revision: 'rev', phase: { kind: 'attached' }, stopping: false,
+        rows_count: 0, observation_seq: 1, action_schema: null,
+      })),
+    }))
+    if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
+    if (url.pathname === '/api/v1/lane-addons/impact') impacts.push(url.href)
+    if (isLogsReadGqlUrl(url.href)) {
+      reads.push(logsReadVariables(url.href))
+      return Response.json({ data: logsReadData([{ message: 'output of direct-two' }]) })
+    }
+    return Response.json({})
+  })
+  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="direct-two"
+    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  const logs = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
+  expect(reads).toEqual([])
+  logs.open = true
+  await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: 'direct-two' }]))
+  await screen.findByText('output of direct-two')
+  expect(impacts).toEqual([])
 })
 
 it('retires an open log card when a missing link falls back to the previous installation', async () => {

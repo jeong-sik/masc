@@ -34,8 +34,9 @@ An issued invitation is answered as
   it, or until it is revoked.
 - It lets a person in only while the Admin who issued it still is an Admin.
   When that Admin is demoted, disabled or deleted, their open links stop
-  working. An allowlist entry stays: it names one identity, and the other
-  Admins see it and can remove it.
+  working, and they do not work again when that person is an Admin again. An
+  allowlist entry stays: it names one identity, and the other Admins see it
+  and can remove it.
 - Whoever opens the link and signs in joins with the role of the
   invitation. An `admin` invitation makes an Admin.
 
@@ -45,8 +46,8 @@ ones included: `invite_id`, `role`, `issuer` (`{"kind":"local_operator"}` or
 person joined through, that person's `user_id`. `status` is `open`,
 `expired`, `revocation_pending` (a revocation the log did not record: no one
 joins through it, and revoking it again closes it), `issuer_ended` (the
-Admin who issued it is no Admin now: no one joins through it, and revoking
-it closes it for good), `revoked` or `consumed`.
+Admin who issued it was demoted, disabled or deleted since: no one joins
+through it), `revoked` or `consumed`.
 
 ## Who may call them
 

@@ -41,7 +41,8 @@ val path : string
 val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer
 
 (** [POST /api/v1/auth/members/<id>/disable]. Commits
-    {!Authz_principal_event.Disabled}. Answers 200
+    {!Authz_principal_event.Disabled}, which also ends the open sessions and
+    PATs of the principal. Answers 200
     [{"user_id": ..., "status": "disabled"}], 400 on an invalid [user_id],
     401/403 on authentication, CSRF, origin, or non-Admin refusal, 404 when
     the principal does not exist, 409 when already disabled or when disabling
@@ -53,7 +54,8 @@ val disable
   -> Login_routes.answer
 
 (** [POST /api/v1/auth/members/<id>/enable]. Commits
-    {!Authz_principal_event.Enabled}. Answers 200
+    {!Authz_principal_event.Enabled}. The principal signs in again and issues
+    new PATs. Answers 200
     [{"user_id": ..., "status": "active"}], 400 on an invalid [user_id],
     401/403 on authentication, CSRF, origin, or non-Admin refusal, 404 when
     the principal does not exist, 409 when the principal is not disabled, and

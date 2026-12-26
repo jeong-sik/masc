@@ -64,7 +64,6 @@ type unbound =
   | Session_inactive of Authz_session_state.inactive
   | Session_of_another
   | Session_revocation_pending
-  | Person_inactive
   | Person_revocation_pending
   | Browser_of_another of Authz_types.User_id.t
 
@@ -74,7 +73,6 @@ let unbound_to_string = function
   | Session_inactive Authz_session_state.Expired -> "the session that started the link has expired"
   | Session_of_another -> "the session that started the link is another person's"
   | Session_revocation_pending -> "the session that started the link is being revoked"
-  | Person_inactive -> "the person who started the link is not active"
   | Person_revocation_pending -> "the person who started the link is being revoked"
   | Browser_of_another (_ : Authz_types.User_id.t) ->
     "the browser came back signed in as another person"
@@ -97,7 +95,7 @@ let acting (state : Authz_state.t) ~now_ms ~person ~session =
   in
   match Authz_state.standing state person with
   | Authz_state.Acting -> Ok ()
-  | Authz_state.Inactive -> Error Person_inactive
+  | Authz_state.Inactive -> Error (Session_inactive Authz_session_state.Ended)
   | Authz_state.Held -> Error Person_revocation_pending
 ;;
 

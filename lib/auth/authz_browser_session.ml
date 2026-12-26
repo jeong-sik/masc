@@ -93,24 +93,24 @@ type refusal =
   | Expired
   | Secret_differs
   | Revocation_pending
-  | Principal_inactive of User_id.t
   | Principal_revocation_pending of User_id.t
 
 let refusal_to_string = function
   | Unknown -> "no session has the id of the cookie"
-  | Ended -> "the session of the cookie was signed out or replaced"
+  | Ended ->
+    "the session of the cookie was ended or replaced, or its person was stopped after it was issued"
   | Expired -> "the session of the cookie has expired"
   | Secret_differs -> "the cookie does not carry the secret of its session"
   | Revocation_pending ->
     "a revocation of the session of the cookie was given up before it reached the log"
-  | Principal_inactive user_id ->
-    Printf.sprintf "the principal %s of the session is disabled or deleted" (User_id.to_string user_id)
   | Principal_revocation_pending user_id ->
     Printf.sprintf
       "a revocation of the principal %s of the session was given up before it reached the log"
       (User_id.to_string user_id)
 ;;
 
+(* The record that stops a person cuts their open sessions off, so a session of
+   someone who is not active has ended. *)
 let authenticate (trusted : Authz_zone.trusted) ~now_ms (cookie : Cookie.t) =
   let state = (trusted :> Authz_zone.snapshot).state in
   match Authz_session_state.find_active state.sessions cookie.Cookie.session_id ~now_ms with
@@ -128,7 +128,7 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms (cookie : Cookie.t) =
     then Error Revocation_pending
     else (
       match Authz_state.standing state user_id with
-      | Authz_state.Inactive -> Error (Principal_inactive user_id)
+      | Authz_state.Inactive -> Error Ended
       | Authz_state.Held -> Error (Principal_revocation_pending user_id)
       | Authz_state.Acting ->
         Ok

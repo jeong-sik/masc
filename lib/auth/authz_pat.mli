@@ -10,10 +10,11 @@
     C4-10 call these; the request gate of C4-8 calls {!authenticate}. Whether
     the scope lets a request through is for {!Authz_decision}. *)
 
-(** Issues a PAT for [user_id], who asked for it, with the scope and the expiry
-    they chose. [draw ()] gives the PAT id. *)
+(** Issues a PAT for [user_id], who asked for it, with the name, the scope and
+    the expiry they chose. [draw ()] gives the PAT id. *)
 val issue
-  :  Authz_zone.t
+  :  ?name:Authz_name.t
+  -> Authz_zone.t
   -> user_id:Authz_types.User_id.t
   -> draw:(unit -> string)
   -> scope:Authz_types.Authorization_scope.t
@@ -31,14 +32,12 @@ type signed_in =
 (** Why a token does not act. *)
 type refusal =
   | Unknown  (** No PAT has the id of the token. *)
-  | Ended  (** The PAT was revoked. *)
+  | Ended  (** The PAT was revoked, or cut off ({!Authz_pat_state.cut_off}). *)
   | Expired
   | Secret_differs  (** The PAT is there, and the secret of the token is not its own. *)
   | Revocation_pending
       (** A revocation of the PAT was given up before it reached the log
           (design 8.3). *)
-  | Principal_inactive of Authz_types.User_id.t
-      (** The Human of the PAT is disabled or deleted. *)
   | Principal_revocation_pending of Authz_types.User_id.t
       (** A revocation of the Human of the PAT was given up before it reached
           the log (design 8.3). *)
@@ -53,7 +52,8 @@ val authenticate
   -> Authz_credential_token.Pat.t
   -> (signed_in, refusal) result
 
-(** Ends a PAT of [user_id]. The state refuses the PAT of another Human. *)
+(** Ends a PAT. [user_id] writes the record. The state refuses the PAT of
+    another Human, unless [user_id] is an Admin. *)
 val revoke
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t

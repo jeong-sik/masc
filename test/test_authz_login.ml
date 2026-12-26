@@ -277,11 +277,8 @@ let with_a_kept_link f =
     f t ~admin ~issuer)
 ;;
 
-let demote t ~admin ~issuer =
-  admin_event
-    t
-    ~by:admin
-    (Authz_admin_event.Revoked { user_id = issuer; cause = Authz_admin_event.Security_incident })
+let demote ?(cause = Authz_admin_event.Security_incident) t ~admin ~issuer =
+  admin_event t ~by:admin (Authz_admin_event.Revoked { user_id = issuer; cause })
 ;;
 
 let lets_nobody_in label t ~now_ms =
@@ -303,14 +300,23 @@ let lets_nobody_in label t ~now_ms =
 ;;
 
 (* An Admin who lost the role must not come back, or bring another, through a
-   link they kept, whichever way they lost it. *)
+   link they kept, whichever way they lost it. Being an Admin again does not open
+   the link: someone else may have written it with a cookie of theirs. *)
 let a_kept_link_ends_with_its_issuer () =
   List.iter
     (fun (label, stop) ->
       with_a_kept_link (fun t ~admin ~issuer ->
         stop t ~admin ~issuer;
         lets_nobody_in label t ~now_ms:(now_ms t.clock)))
-    [ "demoted", demote
+    [ ("demoted", fun t ~admin ~issuer -> demote t ~admin ~issuer)
+    ; ( "demoted and an Admin again"
+      , fun t ~admin ~issuer ->
+          demote t ~cause:Authz_admin_event.Operational ~admin ~issuer;
+          admin_event t ~by:admin (Authz_admin_event.Granted { user_id = issuer }) )
+    ; ( "disabled and enabled again"
+      , fun t ~admin ~issuer ->
+          principal_event t ~admin (Authz_principal_event.Disabled { user_id = issuer });
+          principal_event t ~admin (Authz_principal_event.Enabled { user_id = issuer }) )
     ; ( "disabled"
       , fun t ~admin ~issuer -> principal_event t ~admin (Authz_principal_event.Disabled { user_id = issuer }) )
     ; ( "deleted"

@@ -11,10 +11,12 @@
     an invitation binds a new identity, so it cannot make a Member an Admin.
 
     {b Cause.} Design 4.1 makes the cause of a revocation required. With
-    [Security_incident], the same record puts the shares and the delegated
-    grants that the Admin wrote in [Revocation_pending]; with [Operational],
-    they stay in force. The first stage has no shares and no delegated grants
-    (design 1.1), so the cause is recorded and changes nothing else yet.
+    [Security_incident], the open sessions and PATs of the principal end with
+    the assignment ({!Authz_state.apply}), so whoever holds one of them acts
+    no more, and the principal signs in again as a Member; with [Operational],
+    they stay. The design also puts the shares and the delegated grants that
+    the Admin wrote in [Revocation_pending] for the first cause. The first
+    stage has neither (design 1.1), so that part does nothing yet.
 
     {b Body.} [{"event":"granted","user_id":...}] or
     [{"event":"revoked","user_id":...,"cause":...}], in this order.

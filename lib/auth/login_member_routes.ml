@@ -403,15 +403,11 @@ let keeper_rows state user_id =
     (Authz_keeper_state.owned_by state.S.keepers user_id)
 ;;
 
-(* A PAT acts until it is revoked or its deadline passes. *)
 let open_pats state user_id ~now_ms =
   List.length
     (List.filter
-       (fun ((_ : Authz_types.Pat_id.t), (pat : Authz_pat_state.pat)) ->
-         match pat.status, pat.expires_at_ms with
-         | Authz_pat_state.Revoked, (None | Some _) -> false
-         | Authz_pat_state.Open, None -> true
-         | Authz_pat_state.Open, Some deadline -> now_ms < deadline)
+       (fun (pat_id, (_ : Authz_pat_state.pat)) ->
+         Result.is_ok (Authz_pat_state.find_active state.S.pats pat_id ~now_ms))
        (Authz_pat_state.of_user state.S.pats user_id))
 ;;
 

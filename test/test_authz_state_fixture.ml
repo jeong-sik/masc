@@ -158,8 +158,8 @@ let alice_identity = identity_of "111"
 
 module Admin = Authz_admin_event
 
-let admin_record ~by ~user_id =
-  match Admin.to_body (Admin.Revoked { user_id; cause = Admin.Operational }) with
+let admin_ended ~cause ~by ~user_id =
+  match Admin.to_body (Admin.Revoked { user_id; cause }) with
   | Error _ -> Alcotest.fail "fixture revocation refused"
   | Ok body ->
     (match
@@ -173,6 +173,8 @@ let admin_record ~by ~user_id =
      | Ok record -> record
      | Error _ -> Alcotest.fail "fixture revocation record refused")
 ;;
+
+let admin_record ~by ~user_id = admin_ended ~cause:Admin.Operational ~by ~user_id
 
 (* user and bob, both Admins. *)
 let two_admins () =

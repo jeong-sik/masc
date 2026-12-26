@@ -144,8 +144,9 @@ let revoke (t : R.t) request ~invite_id =
    open, so only an open one is held. *)
 let status_name state ~joins_at_ms invite_id (invitation : Authz_invite_state.invitation) =
   match invitation.status, S.revocation state (Authz_records.Subject.Invite invite_id) with
-  | Authz_invite_state.Open, Authz_records.Revocation_state.Pending -> "revocation_pending"
-  | Authz_invite_state.Open, Authz_records.Revocation_state.Not_pending ->
+  | (Authz_invite_state.Open | Authz_invite_state.Cut_off), Authz_records.Revocation_state.Pending ->
+    "revocation_pending"
+  | (Authz_invite_state.Open | Authz_invite_state.Cut_off), Authz_records.Revocation_state.Not_pending ->
     if joins_at_ms >= invitation.expires_at_ms
     then "expired"
     else if S.issuer_acts state invitation
@@ -167,7 +168,7 @@ let invitation_json state ~joins_at_ms (invite_id, (invitation : Authz_invite_st
   let spent =
     match invitation.status with
     | Authz_invite_state.Consumed user_id -> [ "user_id", `String (Authz_types.User_id.to_string user_id) ]
-    | Authz_invite_state.Open | Authz_invite_state.Revoked -> []
+    | Authz_invite_state.Open | Authz_invite_state.Cut_off | Authz_invite_state.Revoked -> []
   in
   `Assoc
     ([ "invite_id", `String (Authz_types.Invite_id.to_string invite_id)

@@ -37,10 +37,10 @@ val issue : Login_routes.t -> Authz_browser_request.request -> body:string -> Lo
     spent, the [user_id] of the principal that the admission made. [status]
     is ["open"], ["expired"], ["revocation_pending"] (open, but its revocation
     was not recorded and the external store holds it: no one joins through
-    it, and a revoke retries it, design 8.3), ["issuer_ended"] (open, but its
-    issuer is no longer an Admin that acts, so no one joins through it:
-    {!Authz_state.issuer_acts}; it opens again if the issuer acts as an Admin
-    again, and a revoke closes it for good), ["revoked"] or ["consumed"].
+    it, and a revoke retries it, design 8.3), ["issuer_ended"] (not revoked,
+    but its issuer is no longer an Admin that acts, or was not one in between,
+    so no one joins through it: {!Authz_state.issuer_acts}), ["revoked"] or
+    ["consumed"].
     ["expired"] is an open invitation whose [expires_at_ms] is not after the
     earliest time an admission can be judged at: the clock of [t.now], or
     the latest time of the log when that is later, as {!Authz_state} refuses

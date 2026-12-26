@@ -144,7 +144,6 @@ let of_link_error error =
 let of_unbound : Flow.unbound -> t = function
   | Flow.Session_inactive (_ : Authz_session_state.inactive)
   | Flow.Session_revocation_pending
-  | Flow.Person_inactive
   | Flow.Person_revocation_pending -> Signed_out
   | Flow.Session_of_another | Flow.Browser_of_another (_ : Authz_types.User_id.t) -> Another_person
 ;;

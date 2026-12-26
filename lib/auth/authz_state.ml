@@ -97,9 +97,14 @@ let acts_as_admin state user_id =
 ;;
 
 let issuer_acts state (invitation : Authz_invite_state.invitation) =
-  match invitation.issuer with
-  | Authz_invite_state.Local_operator_issued -> true
-  | Authz_invite_state.Admin_issued user_id -> acts_as_admin state user_id
+  match invitation.status with
+  | Authz_invite_state.Cut_off -> false
+  | Authz_invite_state.Open
+  | Authz_invite_state.Revoked
+  | Authz_invite_state.Consumed (_ : Authz_types.User_id.t) ->
+    (match invitation.issuer with
+     | Authz_invite_state.Local_operator_issued -> true
+     | Authz_invite_state.Admin_issued user_id -> acts_as_admin state user_id)
 ;;
 
 let grant_id_used state grant_id =
@@ -632,11 +637,26 @@ let admission state ~workspace_id (record : R.t) =
          })
 ;;
 
+(* A person who is stopped comes back as themselves, and not with the cookies and
+   the tokens they had: one of those can be the reason they were stopped. They
+   sign in again and issue new tokens. The invitations they issued end with
+   those, as whoever held a cookie of theirs could have issued one. No record is
+   refused for this, so a log that ends such a session or PAT later, or lets a
+   person join through such an invitation, reads as it did. *)
+let cut_off state user_id =
+  { state with
+    sessions = Authz_session_state.cut_off state.sessions user_id
+  ; pats = Authz_pat_state.cut_off state.pats user_id
+  ; invites = Authz_invite_state.cut_off state.invites user_id
+  }
+;;
+
 (* An Admin assignment raises the role epoch of its principal when it is made
    and lowers it when it ends (design 8.1). A grant is a [Grant] on that
    principal, as an admission through an Admin invitation is, so a log
    restored from before the grant disagrees with the store; the end is a
-   [Revoke]. *)
+   [Revoke]. The invitations of the person end with the role, whatever the
+   cause: only an Admin issues one. *)
 let admin_assignment state (record : R.t) =
   match Authz_admin_event.of_body record.R.body with
   | Error error -> Error (Admin_assignment_unreadable error)
@@ -655,14 +675,19 @@ let admin_assignment state (record : R.t) =
                   ; subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id)
                   })
          })
-  | Ok (Authz_admin_event.Revoked { user_id; cause = _ }) ->
+  | Ok (Authz_admin_event.Revoked { user_id; cause }) ->
     (match
        Authz_principal_state.revoke_admin state.principals ~author:record.R.author ~held:(person_held state) ~user_id
      with
      | Error refusal -> Error (Admin_assignment refusal)
      | Ok principals ->
+       let state = { state with principals } in
        Ok
-         { state = { state with principals }
+         { state =
+             (match cause with
+              | Authz_admin_event.Security_incident -> cut_off state user_id
+              | Authz_admin_event.Operational ->
+                { state with invites = Authz_invite_state.cut_off state.invites user_id })
          ; high_water =
              Some
                (Authz_external_store.Change.Authz
@@ -700,9 +725,10 @@ let forget_guests_of state user_id =
 ;;
 
 (* A disable and a deletion end what the principal may do, so each is an intent
-   on the principal (design 8.1, principal_epoch). An enable gives back what a
-   disable took, raises no epoch, and has none: a log restored from before it
-   leaves the principal disabled. *)
+   on the principal (design 8.1, principal_epoch), and each ends the sessions,
+   the PATs and the invitations it had ({!cut_off}). An enable lets the
+   principal act again, raises no epoch, and has none: a log restored from
+   before it leaves the principal disabled. *)
 let principal_event state (record : R.t) =
   match Authz_principal_event.of_body record.R.body with
   | Error error -> Error (Principal_unreadable error)
@@ -729,17 +755,18 @@ let principal_event state (record : R.t) =
        in
        let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
        let change authz_event = Some (Authz_external_store.Change.Authz { event = authz_event; subject }) in
-       let high_water =
-         match event with
-         | Authz_principal_event.Disabled _ -> change Authz_external_store.Change.Disable
-         | Authz_principal_event.Deleted _ -> change Authz_external_store.Change.Delete
-         | Authz_principal_event.Enabled _ -> None
+       let state =
+         { state with principals; permission_sets; slack_links; slack_guests; revocation_pending }
        in
-       Ok
-         { state =
-             { state with principals; permission_sets; slack_links; slack_guests; revocation_pending }
-         ; high_water
-         })
+       let state, high_water =
+         match event with
+         | Authz_principal_event.Disabled _ ->
+           cut_off state user_id, change Authz_external_store.Change.Disable
+         | Authz_principal_event.Deleted _ ->
+           cut_off state user_id, change Authz_external_store.Change.Delete
+         | Authz_principal_event.Enabled _ -> state, None
+       in
+       Ok { state; high_water })
 ;;
 
 (* Who let in what a subject is about: the local operator, which is not an
@@ -884,8 +911,9 @@ let cancel state (record : R.t) =
      | Authz_records.Author.System_maintenance -> Error (Canceller_is_not_an_admin record.R.author))
 ;;
 
-(* A sign-out, and a sign-in that ends the session its browser held, end a
-   session, which raises auth_binding_epoch (design 8.1). So each is a [Revoke]
+(* A sign-out, an Admin who ends the session of another, and a sign-in that ends
+   the session its browser held, end a session, which raises
+   auth_binding_epoch (design 8.1). So each is a [Revoke]
    intent on the session it ends: a log restored from before it disagrees with
    the store, and the session does not act again. A sign-in that ends nothing
    takes no intent: cut back, the session is gone and its browser signs in
@@ -900,6 +928,7 @@ let session state (record : R.t) =
          ~author:record.R.author
          ~at_ms:record.R.at_ms
          ~is_active:(Authz_principal_state.is_active state.principals)
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
          event
      with
      | Error refusal -> Error (Session refusal)
@@ -1039,6 +1068,7 @@ let pat state (record : R.t) =
          ~is_active:(fun user_id ->
            Authz_principal_state.is_active state.principals user_id
            && not (Authz_principal_state.has_player_assignment state.principals user_id))
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
          event
      with
      | Error refusal -> Error (Pat refusal)

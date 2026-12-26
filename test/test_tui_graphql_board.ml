@@ -151,7 +151,7 @@ let test_paths_and_get_budget () =
   Alcotest.(check string) "post operation_name" "TuiBoardPostQuery"
     Post_query.operation_name;
   let feed_full =
-    Wire_board.board_list_path ~sort_by:"discussed" ~hearth:"ops"
+    Wire_board.board_list_path ~sort_by:Wire_board.Sort_discussed ~hearth:"ops"
       ~signal_only:true ~limit:50 ~offset:10 ()
   in
   let post_full =
@@ -170,11 +170,11 @@ let test_paths_and_get_budget () =
     ];
   let open Yojson.Safe.Util in
   let clamped_feed =
-    Wire_board.board_list_path ~sort_by:"unknown-sort" ~hearth:"   "
+    Wire_board.board_list_path ~hearth:"   "
       ~signal_only:false ~limit:0 ~offset:(-5) ()
   in
   let v = vars_of_path clamped_feed in
-  Alcotest.(check string) "unknown sort falls back to RECENT" "RECENT"
+  Alcotest.(check string) "no sort asks for RECENT" "RECENT"
     (v |> member "sortBy" |> to_string);
   Alcotest.(check bool) "blank hearth omitted" true (v |> member "hearth" = `Null);
   Alcotest.(check bool) "signalOnly false" false
@@ -246,7 +246,7 @@ let test_live_board_posts_roundtrip () =
     Board_access.Workspace_member { actor_id = "charlie"; owned_keeper_ids = [] }
   in
   let path =
-    Wire_board.board_list_path ~sort_by:"recent" ~hearth:"ops"
+    Wire_board.board_list_path ~sort_by:Wire_board.Sort_recent ~hearth:"ops"
       ~signal_only:true ~limit:10 ~offset:0 ()
   in
   let json = ask_path ~config ~board_reader:charlie_reader path in

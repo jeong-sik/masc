@@ -329,14 +329,6 @@ let toggle_memory_flow_mode t =
 
 let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
     (window : Knowledge_state.memory_diff_window) : Masc_tui_ui.Memory_flow.input =
-  let win_kind =
-    match window with
-    | Knowledge_state.Window_24h -> Masc_tui_ui.Memory_flow.Window_24h
-    | Knowledge_state.Window_7d -> Masc_tui_ui.Memory_flow.Window_7d
-    | Knowledge_state.Window_30d -> Masc_tui_ui.Memory_flow.Window_30d
-    | Knowledge_state.Window_revs { from_rev; to_rev } ->
-        Masc_tui_ui.Memory_flow.Window_revs { from_rev; to_rev }
-  in
   let endpoint complete =
     if complete && Knowledge_memory_reading.verified_window window diff.range then diff.range.end_total else None
   in
@@ -364,7 +356,7 @@ let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
            | Some (Complete_history | Complete_with_retention _) -> true
            | None | Some (Partial_history _) -> false);
         is_world = false;
-        window = win_kind;
+        window;
       }
   | Wire_memory_diff.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
       let recognized (row : Wire_memory_diff.world_revision_tick) =
@@ -401,7 +393,7 @@ let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
            && Option.exists (fun (h : Wire_memory_diff.world_change_history) ->
                 h.missing_evidence = 0) history);
         is_world = true;
-        window = win_kind;
+        window;
       }
 
 let memory_diff_matches_filter t text =

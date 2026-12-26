@@ -229,12 +229,6 @@ type viewport_geometry = {
   prose_w : int;
 }
 
-let model_breakpoint_of_layout = function
-  | Layout.Wide -> Model.Wide
-  | Layout.Standard -> Model.Standard
-  | Layout.Compact -> Model.Compact
-  | Layout.Micro -> Model.Micro
-
 let voice_state_of_drafts (drafts : Drafts.t) =
   match drafts.voice with
   | Drafts.Voice_off | Drafts.Voice_error _ ->
@@ -253,7 +247,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
     {
       model with
       viewport = { cols; rows };
-      breakpoint = model_breakpoint_of_layout breakpoint;
+      breakpoint;
     }
   in
   let comp_mode = Model.composer_mode sized_model in

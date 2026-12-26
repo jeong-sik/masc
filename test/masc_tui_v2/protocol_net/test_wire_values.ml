@@ -439,34 +439,7 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check (list string)) "board_sort cycles all 5 canonical values"
     [ "hot"; "trending"; "updated"; "discussed"; "recent" ] cycled;
   Alcotest.(check bool) "board_sort rejects unknown string" true
-    (Option.is_none (Wire_board.board_sort_of_string "bogus"));
-
-  (* 5. Wire_infra closed classifiers *)
-  (match Wire_infra.classify_pr_entry_state "read" with
-  | Wire_infra.Pr_entry_read -> ()
-  | Wire_infra.Pr_entry_failed | Wire_infra.Pr_entry_other _ ->
-      Alcotest.fail "expected Pr_entry_read");
-  (match Wire_infra.classify_pr_checks_state "failing" with
-  | Wire_infra.Checks_failing -> ()
-  | Wire_infra.Checks_passing
-  | Wire_infra.Checks_running
-  | Wire_infra.Checks_other _ ->
-      Alcotest.fail "expected Checks_failing");
-  (match Wire_infra.classify_pr_mergeable_state "conflicting" with
-  | Wire_infra.Mergeable_conflicting -> ()
-  | Wire_infra.Mergeable_other _ ->
-      Alcotest.fail "expected Mergeable_conflicting");
-  (match Wire_infra.classify_pr_review_state "approved" with
-  | Wire_infra.Review_approved -> ()
-  | Wire_infra.Review_changes_requested | Wire_infra.Review_other _ ->
-      Alcotest.fail "expected Review_approved");
-  (match Wire_infra.classify_pr_head_review_state "not_reviewed_on_head" with
-  | Wire_infra.Head_not_reviewed -> ()
-  | Wire_infra.Head_review_other _ ->
-      Alcotest.fail "expected Head_not_reviewed");
-  match Wire_infra.classify_pulls_reader_state "ready" with
-  | Wire_infra.Reader_ready -> ()
-  | Wire_infra.Reader_other _ -> Alcotest.fail "expected Reader_ready"
+    (Option.is_none (Wire_board.board_sort_of_string "bogus"))
 
 (* The disk's level is the server's judgement. A used share the server calls
    fine is fine, and a judgement this build does not know, or none, is

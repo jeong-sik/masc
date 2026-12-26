@@ -305,6 +305,34 @@ describe('the item the Inbox shows', () => {
 })
 
 describe('what the Inbox says of a decision', () => {
+  it.each([
+    { name: 'null body', payload: null },
+    { name: 'missing audit field', payload: {
+      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null,
+    } },
+    { name: 'wrong request', payload: {
+      ok: true, id: 'post', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [],
+    } },
+    { name: 'invalid audit entry', payload: {
+      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [{}],
+    } },
+  ])('keeps a Gate request open with $name', async ({ payload }) => {
+    tools = []
+    gates = ['mail', 'post']
+    await openInbox()
+    const readsBefore = vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length
+    answerDecision = () => json(payload)
+    await press(approve())
+    expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'approve' })])
+    expect(alertText()).toContain('결정 접수를 확인하지 못했습니다.')
+    expect(rows()).toEqual(['mail', 'post'])
+    expect(heading()).toBe('mail')
+    expect(approve()).toMatchObject({ disabled: false })
+    expect(shellToasts.value).toEqual([])
+    expect(vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length)
+      .toBeGreaterThan(readsBefore)
+  })
+
   it('stands with the item it is about', async () => {
     answerDecision = () => json({ error: 'not now' }, 503)
     await openInbox()

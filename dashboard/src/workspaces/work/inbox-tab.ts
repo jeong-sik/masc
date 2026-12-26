@@ -76,6 +76,7 @@ import {
   readRelaySummaryStatusData,
 } from '../../api/dashboard-gate-read'
 import {
+  decodeResolveGateApprovalResponse,
   deleteGateApprovalRule,
   GATE_MODES,
   normalizeGateModeValue,
@@ -1271,10 +1272,17 @@ export function InboxTab(props: WorkspaceViewProps) {
       await loadInbox('manual', ['channel_gate'])
       return
     }
-    const receipts = isRecord(res.value) && Array.isArray(res.value.audit_receipts)
-      ? res.value.audit_receipts
-      : []
-    const auditFailed = receipts.some((r) => isRecord(r) && r.recorded === false)
+    let auditFailed: boolean
+    try {
+      const receipt = decodeResolveGateApprovalResponse(res.value, item.id, decision)
+      auditFailed = receipt.audit_receipts.some((entry) => !entry.recorded)
+    } catch {
+      report(key, 'err', `${gateDecisionLabel(decision)} · 결정 접수를 확인하지 못했습니다.`)
+      rereadHitlAfterDecision(['gate'])
+      await loadInbox('manual', ['channel_gate'])
+      void refreshPendingHitl()
+      return
+    }
     const outcome = `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`
     // The request is decided either way, so what failed is told for the whole Inbox and not on the item it leaves.
     report(null, auditFailed ? 'err' : 'ok', auditFailed ? `${outcome} · 감사 기록 저장 실패` : outcome)

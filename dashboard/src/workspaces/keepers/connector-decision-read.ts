@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
-import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
+import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -221,10 +221,10 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
       name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
     }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-    if (!res.ok) return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? unconfirmed.message }
+    const verb = submission.decision === 'approve' ? '승인' : '거절'
+    if (!res.ok) return { ok: false, message: decisionFailureText(verb, res.error) }
     if (!isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
     const { settled, remembered } = res.value
-    const verb = submission.decision === 'approve' ? '승인' : '거절'
     if (settled === true && remembered === false) return { ok: true, message: `도구 호출을 ${verb}했습니다.` }
     if (settled === false && remembered === true) return { ok: true, message: `같은 호출 재시도 시 적용할 ${verb} 결정을 저장했습니다.` }
     if (settled === false && remembered === false) return { ok: false, message: `대기 중인 호출이 없어 ${verb} 결정을 적용하지 못했습니다.` }

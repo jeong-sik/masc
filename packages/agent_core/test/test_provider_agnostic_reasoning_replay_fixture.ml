@@ -67,10 +67,11 @@ let project
     messages
 ;;
 
-let content_has_reasoning =
+let content_has_reasoning content =
   List.exists (function
     | Thinking _ | ReasoningDetails _ | RedactedThinking _ -> true
     | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> false)
+    content
 ;;
 
 let tool_result tool_use_id =

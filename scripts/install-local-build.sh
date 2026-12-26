@@ -329,7 +329,7 @@ if [ "$skip_build" = false ]; then
   # went out on OCaml 5.5.0 after the repo moved to 5.5.1, and with an ocaml-dos
   # older than the pin. --root: a worktree under .worktrees sits inside the
   # parent checkout's dune project, which excludes that directory.
-  (cd "$repo" && scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
+  (cd "$repo" && MASC_DUNE_OPERATIONAL_BUILD=1 scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
   step_done build
   # The program keeper_artifact_read's filter runs in is Rust. Without a cargo
   # that can build it the install goes on, and a filter call says the program

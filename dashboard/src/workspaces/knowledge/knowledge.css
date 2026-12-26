@@ -219,7 +219,12 @@
 }
 
 .kn-search-input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+}
+
+.kn-search-row > button[type="submit"] {
+  flex: none;
+  white-space: nowrap;
 }
 
 .kn-search-results {

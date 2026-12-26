@@ -95,6 +95,8 @@
   }
 
   :where(html[data-masc-foundation="theme" i]) .masc-action {
+    display: inline-block;
+    max-width: 100%;
     color: var(--cta-fg);
     background-color: var(--cta-bg);
     border-radius: var(--radius-md);

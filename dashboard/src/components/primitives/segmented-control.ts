@@ -12,6 +12,7 @@ import { html } from '../../lib/html'
 import {
   type ReactNode,
   type ReactElement,
+  useLayoutEffect,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -56,6 +57,28 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
   const selectedIndex = options.findIndex((opt) => opt.value === value && !opt.disabled)
   const fallbackIndex = options.findIndex((opt) => !opt.disabled)
   const focusableIndex = selectedIndex >= 0 ? selectedIndex : fallbackIndex
+
+  // A deep link can select an item beyond either end of a scrolling row.
+  // Move only that row. scrollIntoView would also move the page underneath.
+  useLayoutEffect(() => {
+    const button = btnRefs.current[selectedIndex]
+    const row = button?.parentElement
+    if (!button || !row || getComputedStyle(row).overflowX !== 'auto') return
+    const reveal = () => {
+      if (row.scrollWidth <= row.clientWidth) return
+      const item = button.getBoundingClientRect()
+      const left = row.getBoundingClientRect().left + row.clientLeft
+      const right = left + row.clientWidth
+      if (item.left < left) row.scrollLeft += item.left - left
+      else if (item.right > right) row.scrollLeft += item.right - right
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(row)
+    observer.observe(button)
+    return () => observer.disconnect()
+  }, [selectedIndex, value])
 
   const selectByIndex = (idx: number) => {
     const opt = options[idx]

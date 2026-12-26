@@ -56,13 +56,6 @@ let status_label = function
   | Health.Superseded -> Say.make ~ko:"대체됨" ~en:"SUPERSEDED"
   | Health.Dismissed -> Say.make ~ko:"숨김" ~en:"DISMISSED"
 
-let source_id = function
-  | Health.Source_keeper name -> "keeper:" ^ name
-  | Health.Source_runtime id -> "runtime:" ^ id
-  | Health.Source_sandbox name -> "sandbox:" ^ name
-  | Health.Source_client_http -> "client_http"
-  | Health.Source_stream -> "sse_stream"
-
 let related_logs (m : Model.t) (incident : Health.incident) =
   match incident.source with
   | Health.Source_keeper name | Health.Source_sandbox name ->
@@ -98,7 +91,7 @@ let raw_lines ~lang (incident : Health.incident) =
           ("id", `Int incident.id);
           ( "occurred_at"
           , `String (Wire_common.format_unix_rfc3339 incident.occurred_at_unix) );
-          ("source", `String (source_id incident.source));
+          ("source", `String (Incidents.source_label incident.source));
           ("status", `String (Say.resolve lang (status_label incident.status)));
           ("summary", `String (Say.resolve lang incident.summary));
         ]
@@ -160,12 +153,7 @@ let detail_end ~theme { text; words; _ } =
   | Prose words ->
       Detail_text.markdown_max_scroll ~theme ~width:text.w ~height:text.h words
 
-(* Under the top rail and over the footer, a row each. *)
-let on_screen (m : Model.t) =
-  let screen =
-    Rect.make ~x:0 ~y:1 ~w:m.viewport.cols ~h:(Int.max 0 (m.viewport.rows - 2))
-  in
-  view (Card.inner_rect (card screen)) m
+let on_screen m = view (Card.inner_rect (card (Surface_frame.overlay_rect m))) m
 
 let list_rows m =
   match on_screen m with

@@ -14,6 +14,12 @@ val adjust_scroll : ?viewport_rows:int -> scroll:int -> int -> int
     moves above the top edge, pushes [scroll] down when [selected] moves past
     the bottom edge, and holds [scroll] steady inside the viewport. *)
 
+val follow : viewport_rows:int -> scroll:int -> from:int -> int -> int
+(** [follow ~viewport_rows ~scroll ~from selected] is the scroll once the
+    selection has moved from the row [from] to [selected]. It starts from what the
+    screen shows of [from], which is not [scroll] when the window got lower or the
+    list was replaced. *)
+
 val adjust_grouped_scroll :
   ?viewport_rows:int -> scroll:int -> header_row:int -> int -> int
 (** Grouped-list scroll adjustment that restores a group's [header_row] when

@@ -1444,6 +1444,33 @@ let test_incident_prefixed_and_truncated_redaction () =
       assert_contains ~label:"prefixed_redacted" ~needle:"[redacted]" txt)
 
 (* The lowest of these windows shows the list alone, without the detail. *)
+let press_times n key m =
+  List.fold_left
+    (fun m _ -> fst (Update_nav_move.apply_move m key))
+    m (List.init n Fun.id)
+
+(* Which of the [count] names the open overlay shows. *)
+let names_in_overlay ~count ~name (m : Model.t) =
+  let { Model.cols; rows } = m.viewport in
+  let grid = Cell_grid.create ~cols ~rows in
+  Overlays.render ~model:m ~cache:(Card.Cache.create ())
+    ~rect:(Rect.make ~x:0 ~y:1 ~w:cols ~h:(rows - 2))
+    grid;
+  let text = grid_all_text grid in
+  List.filter (fun i -> has_substring ~needle:(name i) text) (List.init count Fun.id)
+
+let overlay_sizes = [ (80, 14); (80, 24); (140, 40) ]
+
+(* The window gets lower with the last row of the list selected. *)
+let check_first_key_in_a_lower_window ~listed (m : Model.t) =
+  let at_last = press_times (List.length (listed m) - 1) Keymap.Down m in
+  let lower =
+    { at_last with viewport = { at_last.viewport with rows = m.viewport.rows - 16 } }
+  in
+  Alcotest.(check (list int))
+    "the first key in a lower window does not slide the list" (listed lower)
+    (listed (press_times 1 Keymap.Up lower))
+
 let test_incident_list_slides_at_its_last_row () =
   let count = 60 in
   let name = Printf.sprintf "incident-%02d" in
@@ -1457,31 +1484,18 @@ let test_incident_list_slides_at_its_last_row () =
              incidents))
       (List.init count Fun.id) Incidents.empty
   in
-  let times n key m =
-    List.fold_left
-      (fun m _ -> fst (Update_nav_move.apply_move m key))
-      m (List.init n Fun.id)
+  let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    { m with nav = { m.nav with overlay = Some Nav.Incidents }; incidents }
   in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
   List.iter
     (fun (cols, rows) ->
       let label what = Printf.sprintf "%dx%d: %s" cols rows what in
-      let listed model =
-        let grid = Cell_grid.create ~cols ~rows in
-        Overlays.render ~model ~cache:(Card.Cache.create ())
-          ~rect:(Rect.make ~x:0 ~y:1 ~w:cols ~h:(rows - 2))
-          grid;
-        let text = grid_all_text grid in
-        List.filter
-          (fun i -> has_substring ~needle:(name i) text)
-          (List.init count Fun.id)
-      in
-      let m =
-        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
-          ~lang:Say.Lang_en ()
-      in
-      let m =
-        { m with nav = { m.nav with overlay = Some Nav.Incidents }; incidents }
-      in
+      let m = model ~cols ~rows in
       let first = listed m in
       let shown = List.length first in
       Alcotest.(check bool) (label "some are drawn, not all") true
@@ -1489,17 +1503,97 @@ let test_incident_list_slides_at_its_last_row () =
       Alcotest.(check (list int))
         (label "the last one that is drawn does not slide the list")
         first
-        (listed (times (shown - 1) Keymap.Down m));
+        (listed (press_times (shown - 1) Keymap.Down m));
       Alcotest.(check (list int))
         (label "the one after it slides the list by one")
         (List.map succ first)
-        (listed (times shown Keymap.Down m));
-      let at_end = times 1 Keymap.End m in
+        (listed (press_times shown Keymap.Down m));
+      let at_end = press_times 1 Keymap.End m in
       Alcotest.(check (list int))
         (label "up to its first row from the end, the list stays")
         (listed at_end)
-        (listed (times (shown - 1) Keymap.Up at_end)))
-    [ (80, 14); (80, 24); (140, 40) ]
+        (listed (press_times (shown - 1) Keymap.Up at_end)))
+    overlay_sizes
+
+let test_settings_tree_slides_at_its_last_row () =
+  let count = 60 in
+  let name = Printf.sprintf "host-%02d" in
+  (* Each endpoint is a section of the tree. *)
+  let field i : Wire_config.schema_field =
+    let table = "exec.ssh.endpoints." ^ name i in
+    {
+      table;
+      key = "user";
+      full_key = table ^ ".user";
+      label = "User";
+      env = None;
+      description = None;
+      kind = Wire_config.Field_string;
+      value = Wire_config.Val_string "masc";
+      default_value = None;
+      provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_runtime;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "sha256-tree";
+      sections =
+        [
+          {
+            id = "sandbox_ssh";
+            category = Wire_config.Cat_sandbox_ssh;
+            title = "Sandbox & SSH";
+            fields = List.init count field;
+          };
+        ];
+    }
+  in
+  let config =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_sandbox_ssh
+    |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
+    |> Config_store.set_pane Config_store.Pane_tree
+  in
+  let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    let overlay = Some (Nav.Settings Nav.Settings_sandbox_ssh) in
+    { m with nav = { m.nav with overlay }; config }
+  in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
+  List.iter
+    (fun (cols, rows) ->
+      let label what = Printf.sprintf "%dx%d: %s" cols rows what in
+      let m = model ~cols ~rows in
+      let first = listed m in
+      let shown = List.length first in
+      Alcotest.(check bool) (label "some are drawn, not all") true
+        (shown > 1 && shown < count);
+      Alcotest.(check (list int))
+        (label "the last one that is drawn does not slide the tree")
+        first
+        (listed (press_times (shown - 1) Keymap.Down m));
+      Alcotest.(check (list int))
+        (label "the one after it takes the row of the category")
+        (List.init (shown + 1) Fun.id)
+        (listed (press_times shown Keymap.Down m));
+      let at_end = press_times 1 Keymap.End m in
+      let last = listed at_end in
+      Alcotest.(check (list int))
+        (label "up to its first row from the end, the tree stays")
+        last
+        (listed (press_times (List.length last - 1) Keymap.Up at_end)))
+    overlay_sizes
 
 let test_pulse_selection_scroll_and_velocity_units () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -2537,6 +2631,8 @@ let () =
             `Quick test_incident_prefixed_and_truncated_redaction;
           Alcotest.test_case "the incident list slides at its last row" `Quick
             test_incident_list_slides_at_its_last_row;
+          Alcotest.test_case "the settings tree slides at its last row" `Quick
+            test_settings_tree_slides_at_its_last_row;
           Alcotest.test_case "Settings keeps the focused field in view under 2-row errors"
             `Quick test_settings_scroll_keeps_the_focused_field;
           Alcotest.test_case "Settings show a value the row cannot read" `Quick

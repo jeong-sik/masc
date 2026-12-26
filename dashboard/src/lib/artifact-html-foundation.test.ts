@@ -59,7 +59,17 @@ describe('HTML artifact surfaces', () => {
     const prepared = prepareArtifactHtmlPreviewWithMeta(page(`data-masc-foundation="${mode}" data-masc-surfaces`))
     const { tokens, applies } = styles(prepared.html)
     expect(prepared.colorPreserving).toBe(false)
-    for (const [key, value] of Object.entries(surfaces)) expect(tokens.getPropertyValue(key).trim()).toBe(value)
+    // Parse both sides as stylesheets. The CSSOM can omit whitespace
+    // between a length and the hash token in a shadow.
+    const reference = new CSSStyleSheet()
+    reference.replaceSync(`:root { ${root.style.cssText} }`)
+    const expected = reference.cssRules[0]
+    if (!(expected instanceof CSSStyleRule)) throw new Error('Missing input rule')
+    for (const key of Object.keys(surfaces)) {
+      const value = expected.style.getPropertyValue(key).trim()
+      expect(value).not.toBe('')
+      expect(tokens.getPropertyValue(key).trim()).toBe(value)
+    }
     expect(applies('.masc-action', 'display')).toBe(true)
     expect(applies('.masc-card', 'box-shadow')).toBe(true)
     expect(prepared.html).not.toContain('custom.svg')

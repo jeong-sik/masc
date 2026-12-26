@@ -129,7 +129,24 @@ async function readDocument(page, main) {
   await action.waitFor(wait)
   const frame = await (await iframe.elementHandle()).contentFrame()
   return async () => {
-    const fill = await page.locator('html').evaluate(root => getComputedStyle(root).getPropertyValue('--cta-bg').trim())
+    const { fill, surface } = await page.evaluate(() => {
+      const sample = document.createElement('span')
+      sample.hidden = true
+      sample.style.cssText = 'background-color:var(--cta-bg);color:var(--cta-fg);box-shadow:var(--look-shadow);background-image:var(--look-panel)'
+      document.body.append(sample)
+      try {
+        const style = getComputedStyle(sample)
+        return {
+          fill: style.getPropertyValue('--cta-bg').trim(),
+          surface: {
+            action: style.backgroundColor, text: style.color,
+            shadow: style.boxShadow, texture: style.backgroundImage,
+          },
+        }
+      } finally {
+        sample.remove()
+      }
+    })
     await frame.waitForFunction(expected => {
       const link = document.querySelector('.masc-action')
       return link && getComputedStyle(link).getPropertyValue('--cta-bg').trim() === expected
@@ -146,6 +163,7 @@ async function readDocument(page, main) {
     assert.notEqual(actual.text, actual.action)
     assert.notEqual(actual.texture, 'none')
     assert.notEqual(actual.shadow, 'none')
+    assert.deepEqual(actual, surface, 'The sandboxed card and action render the selected colours and shadow')
     return actual
   }
 }

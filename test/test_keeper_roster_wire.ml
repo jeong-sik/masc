@@ -1373,10 +1373,9 @@ let test_a_member_gets_no_words_of_a_fault () =
     (apart_from_message admin = apart_from_message guest)
 
 (* Both people are Admins, and [beta] belongs to one of them: the other may not
-   read it. The clock stands after the last write to the workspace, so the
-   route keeps the list it prepared. *)
+   read it. *)
 let test_a_prepared_list_answers_its_own_reader () =
-  with_workspace @@ fun ~env:_ ~sw:_ ~config ~fx ~instance:_ ~router ->
+  with_workspace @@ fun ~env ~sw:_ ~config ~fx ~instance:_ ~router ->
   let base_path = config.Workspace.base_path in
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
     ~keeper_id:"keeper-of-one-admin" ~engine_name:"beta";
@@ -1390,11 +1389,24 @@ let test_a_prepared_list_answers_its_own_reader () =
   in
   ignore (Keeper_registry.For_testing.register ~base_path "beta" beta);
   Keeper_registry.set_failure_reason ~base_path "beta" (Some (Keeper_registry.Exception said));
-  let after_the_last_write = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time after_the_last_write (Unix.gettimeofday () +. 60.0);
-  Time_compat.set_clock (after_the_last_write :> float Eio.Time.clock_ty Eio.Resource.t);
-  let read headers =
-    let reply = request ~router ~headers "/api/v1/gate/keepers?detailed=true" in
+  (* The mock clock holds the roster TTL still. File versions use wall time.
+     Let the two directories written by the fixture settle before the first GET. *)
+  let clock = Eio.Stdenv.clock env in
+  let written =
+    [ Config_dir_resolver.keepers_dir_for_base_path ~base_path
+    ; Workspace.keepers_runtime_dir config
+    ]
+  in
+  let timeout_s = 5.0 and check_interval_s = 0.005 in
+  let rec await_versions () =
+    match File_version_cache.Strict.Paths.see ~started:(Unix.gettimeofday ()) written with
+    | Some _ -> ()
+    | None -> Eio.Time.sleep clock check_interval_s; await_versions ()
+  in
+  Eio.Time.with_timeout_exn clock timeout_s await_versions;
+  let read ?(fresh = false) headers =
+    let path = "/api/v1/gate/keepers?detailed=true" in
+    let reply = request ~router ~headers (if fresh then path ^ "&fresh=true" else path) in
     check int "the list is read" 200 reply.status;
     reply.body
   in
@@ -1411,7 +1423,8 @@ let test_a_prepared_list_answers_its_own_reader () =
      say it: the other Admin did read past one. *)
   Keeper_registry.set_failure_reason ~base_path "beta" None;
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
-  check bool "the owner is answered from the prepared list" true (said_in (read owner))
+  check bool "the owner is answered from the prepared list" true (said_in (read owner));
+  check bool "a fresh read sees that the fault has cleared" false (said_in (read ~fresh:true owner))
 
 (* [masc_keeper_audit] looks at the files of every Keeper. A Member gets a row
    for each, which says what is missing or does not read. Where the files are

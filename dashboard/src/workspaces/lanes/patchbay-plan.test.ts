@@ -96,6 +96,25 @@ describe('planning a patch', () => {
     expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, cables: [cable] }))
   })
 
+  it('does not ask for a new id that is invalid or already in use', async () => {
+    const props = { ...inputs(), draft: null, stored: null, taken: ['held'] }
+    const view = render(h(PatchPlanAction, props))
+    fireEvent.click(view.getByTestId('pb-plan-open'))
+    const runtimeSelect = await view.findByLabelText('내 런타임')
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '작업 검토' } })
+    fireEvent.change(runtimeSelect, { target: { value: runtime.id } })
+    const id = view.getByLabelText('새 패치 ID')
+    const button = view.getByRole('button', { name: '연결 제안받기' })
+    for (const invalid of ['held', 'review--queue', 'review-', 'x'.repeat(65)]) {
+      fireEvent.change(id, { target: { value: invalid } })
+      expect(button.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(button)
+    }
+    expect(props.planner.ask).not.toHaveBeenCalled()
+    fireEvent.change(id, { target: { value: 'review-queue' } })
+    expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
   it('requires an explicit new choice after the account becomes eligible', async () => {
     const props = inputs()
     let eligible = false

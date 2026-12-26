@@ -16,10 +16,16 @@ type t = {
   services : Radio_search.Services.t;
 }
 
-let spotify config =
-  match config.spotify_toml with
-  | None -> Ok false
-  | Some file -> Result.map Option.is_some (Radio_search.Logins.spotify ~file)
+let spotify config ~reload =
+  let setting = match config.spotify_toml with
+    | None -> Some false
+    | Some file -> Result.to_option (Result.map Option.is_some (Radio_search.Logins.spotify ~file)) in
+  match Laws.service_setting reload setting with
+  | Report_available present -> Ok present
+  | Warn_unavailable ->
+    Log.LaneAddon.warn ~category:Tool "radio could not read its Spotify settings";
+    Ok false
+  | Refuse_reload -> Command.refused "invalid_input" "Check the station's Spotify settings"
 
 let spots config ~reload =
   let+ count = config.spots ~reload in
@@ -71,7 +77,7 @@ let page config db ~load ~now ~spotify =
      @ spots @ [ "tracks", `Int tracks; "spotify_web_api", `Bool spotify ])
 
 let status config db ~load ~now ~fits =
-  let spotify = Result.value ~default:false (spotify config) in
+  let* spotify = spotify config ~reload:false in
   let* reply = Command.read db (fun db -> Command.failed (page config db ~load ~now ~spotify)) in
   if fits reply then Ok reply
   else Command.refused "response_too_large" "The station status would not fit in one reply"
@@ -92,7 +98,7 @@ let reloaded (station : Config.t) library ~spots ~spotify =
                  "spotify_web_api", `Bool spotify ])
 
 let reload config db ~load ~now ~fits ~mark_effect =
-  let* spotify = require "Check the station's Spotify settings" (spotify config) in
+  let* spotify = spotify config ~reload:true in
   let* spots = require "Check the station notice list" (spots config ~reload:true) in
   let* library = require "Check the station catalogue and music folder" (Library.prepare config.library) in
   let* page = Command.in_one_piece db ~now (fun writer ~now ->

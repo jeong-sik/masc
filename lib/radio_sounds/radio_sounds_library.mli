@@ -3,6 +3,7 @@
 type inputs = {
   seed_file : string option;
   music_dir : string option;
+  (** The configured folder may be a link. A broken link fails the reload. *)
   ffprobe : Radio_search.Yt_dlp.run;
 }
 

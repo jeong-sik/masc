@@ -21,7 +21,9 @@ let files inputs =
   | Some folder ->
     match Fs_compat.exact_path_kind ~follow:false folder with
     | Exact_missing -> Ok ([], 0)
-    | Exact_kind Unix.S_DIR ->
+    | Exact_kind (Unix.S_DIR | Unix.S_LNK) ->
+      (* [scan] resolves the operator's root exactly once and uses
+         lstat for entries below it. A broken root link must fail. *)
       let* found = Folder.scan inputs.ffprobe folder in
       (match List.assoc_opt "" found.left_out with
        | Some why -> Error why

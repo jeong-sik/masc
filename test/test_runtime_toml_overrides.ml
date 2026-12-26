@@ -221,6 +221,8 @@ shell_prewarm_outer_timeout_sec = 35.0
 shell_timeout_sec = 16.0
 [turn]
 crash_persist_drain_interval_sec = 2.0
+[providers.sample.healthcheck]
+path = "/models"
 [memory_os]
 judge = "provider.model"
 |}
@@ -253,6 +255,8 @@ let test_retired_keys_warn_and_the_file_loads () =
     ; "operator.cache_stale_grace_factor: " ^ gone
     ; "operator.cache_ttl_sec: " ^ gone
     ; "operator.refresh_interval_sec: " ^ gone
+    ; "providers.sample.healthcheck.path: no longer used; \
+       [providers.sample.healthcheck] can be deleted"
     ; "turn.crash_persist_drain_interval_sec: " ^ gone
     ]
     (List.sort String.compare (Keeper_runtime_config.validation_warnings report));

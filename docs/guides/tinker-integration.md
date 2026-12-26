@@ -35,9 +35,6 @@ connect-timeout-s = 1200.0
 exact-body-timeout-s = 1200.0
 max-concurrent = 4
 
-[providers.tinker.healthcheck]
-path = "/models"
-
 [providers.tinker.credentials]
 type = "env"
 key = "TINKER_API_KEY"
@@ -111,7 +108,7 @@ A `tinker://` model still needs an account of the service with access to that ch
 
 ### Activation requirements and failure symptoms
 
-- Inference requires an account that is on, a step of an order or a job that names the model, network access and a valid key in the server environment. `[providers.tinker.healthcheck] path = "/models"` is retained for install/setup probes; server startup does **not** call it for admission.
+- Inference requires an account that is on, a step of an order or a job that names the model, network access and a valid key in the server environment. Server startup does **not** ask the account anything.
 - An unset or blank `TINKER_API_KEY` is refused before request dispatch with `Required provider credential is unavailable`. A rejected key or an account without model/checkpoint access fails on the actual inference call, or on the short question of setup, with the upstream authentication response (normally HTTP 401 or 403). Do not interpret successful TOML loading or server startup as live authentication proof.
 
 ---

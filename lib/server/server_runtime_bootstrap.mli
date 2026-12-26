@@ -315,8 +315,8 @@ val start_post_ready_owner_lanes :
     only the owner lanes, itself, as its fourth step; the other components,
     among them the gateways and the refresh loops, do not
     run (RFC a-persons-keeper-runs-on-the-engine, S1). The background maintenance of
-    the lanes starts the workers of the Dashboard snapshot sources and the
-    runtime probe loop of the Dashboard, as in the single-user server. The
+    the lanes starts the workers of the Dashboard snapshot sources, as in the
+    single-user server. The
     stages of the engine are logged as the single-user server logs its own
     ([boot stage=...]). As in the
     single-user server, a failure before readiness and no readiness within

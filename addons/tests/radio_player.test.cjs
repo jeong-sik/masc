@@ -7,7 +7,8 @@ const { webcrypto } = require("node:crypto");
 
 // In the order of the page.
 const scripts = [
-  "listening", "mixer", "provider_apis", "voice_files", "station_audio", "level_meter", "apple_music", "mini", "player",
+  "listening", "mixer", "provider_apis", "voice_files", "station_audio", "level_meter", "embeds", "spotify",
+  "apple_music", "mini", "player",
 ].map(name =>
   new vm.Script(fs.readFileSync(require.resolve(`../radio/site/${name}.js`), "utf8")));
 const flush = () => new Promise(resolve => setImmediate(resolve));

@@ -413,9 +413,11 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
             <span className="kp-pill" data-tone=${conversation?.conversation_id ? 'info' : 'default'}>
               ${conversation?.conversation_id
                 ? `대화 ${shortConvId(conversation.conversation_id)}${isViewingHistorical ? ' (이전 기록)' : ' (현재)'}`
-                : '진행 중인 대화 없음'}
+                : conversation
+                  ? '진행 중인 대화 없음'
+                  : loading ? '대화를 불러오는 중…' : '대화를 불러오지 못했습니다'}
             </span>
-            <span className="kp-pill">전체 대화 ${conversations.length}건</span>
+            <span className="kp-pill">전체 대화 ${conversation ? conversations.length : loading ? '…' : '—'}건</span>
             ${assignedRuntime !== null && html`
               <span className="kp-pill" data-tone="brass">${askedName(assignedRuntime)}</span>
             `}

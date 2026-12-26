@@ -2,7 +2,8 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, unfitServices, type ModelRow } from './model-groups'
+import { groupsFor, indexModels, unfitServices, type Group, type ModelRow } from './model-groups'
+import type { ModelSettings } from './model-types'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
 import { foundApart, withModel } from './step-draft'
@@ -13,8 +14,10 @@ const accounts = ['a', 'b'].map((name, place) => makeAccount(name, place, { list
 const settings = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('unsized', { window: null })] })] })
 const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
   new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
+const groups = (of: ModelSettings, listings: Listings, query = '', calls: readonly string[] = []): readonly Group[] =>
+  groupsFor(of, 0, indexModels(of.services, listings), query, ['order'], calls)
 const rows = (listings: Listings): readonly ModelRow[] =>
-  groupsFor(settings, 0, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+  groups(settings, listings).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
 
 it('lists a model once that two accounts have, with both of them and the size either says', () => {
   const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')
@@ -36,15 +39,15 @@ it('takes of a model what both accounts let a call do, as either of them can ans
 it('says which account cannot use a model that another one can, and not that nobody can', () => {
   const listings = heard([model('nova'), model('other')], [model('nova', { takesTools: false }), model('mute', { takesTools: false })])
   const labelled = { ...settings, services: settings.services.map((service) => ({ ...service, accounts: service.accounts.map((account) => ({ ...account, label: `label-${account.name}` })) })) }
-  const notes = (query: string) => groupsFor(labelled, 0, listings, query, ['order']).map(({ id, note }) => [id, note?.match(/label-./g) ?? null])
+  const notes = (query: string) => groups(labelled, listings, query).map(({ id, note }) => [id, note?.match(/label-./g) ?? null])
   expect(rows(listings).map((row) => row.model)).not.toContain('nova')
   expect(notes('')).toEqual(expect.arrayContaining([['+a', ['label-b']], ['+b', ['label-b']]]))
   expect(notes('other')).toEqual(expect.arrayContaining([['+a', null]]))
-  const elsewhere = (one: ListedModel[]) => groupsFor(settings, 0, heard(one, [model('nova', { takesTools: false })]), '', ['order']).find(({ id }) => id === '+b')?.note
+  const elsewhere = (one: ListedModel[]) => groups(settings, heard(one, [model('nova', { takesTools: false })])).find(({ id }) => id === '+b')?.note
   // An account that has nothing but that model does not say that it has none.
   expect(elsewhere([model('nova')])).not.toBe(elsewhere([]))
-  expect(elsewhere([model('nova')])).not.toBe(groupsFor(settings, 0, heard([], []), '', ['order']).find(({ id }) => id === '+b')?.note)
-  const unfit = (name: string) => unfitServices(settings.services, listings, name, ['order']).length
+  expect(elsewhere([model('nova')])).not.toBe(groups(settings, heard([], [])).find(({ id }) => id === '+b')?.note)
+  const unfit = (name: string) => unfitServices(indexModels(settings.services, listings), name, ['order']).length
   expect([unfit('nova'), unfit('mute')]).toEqual([0, 1])
 })
 
@@ -54,10 +57,21 @@ it('takes the size of a model its service lists without one from the account tha
 
 it('tells an account whose models are left out of the list from one that has no other', () => {
   const plain = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('mute', { takesTools: false })] })] })
-  const says = (name: string) => groupsFor(plain, 0, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
+  const says = (name: string) => groups(plain, heard([model(name)])).find((group) => group.id === '+a')?.note
   expect(says('sol')).toBeTruthy()
   expect(says('mute')).toBeTruthy()
   expect(says('mute')).not.toBe(says('sol'))
+})
+
+it('looks up each model of a long list, and does not read the list again for each of them', () => {
+  const reads = (count: number): number => {
+    let seen = 0
+    const long = Array.from({ length: count }, (_, place): ListedModel => ({ ...model(''), get model() { seen += 1; return `m-${place}` } }))
+    groups(settings, heard(long, long), 'm-1')
+    return seen
+  }
+  // A list twice as long takes twice the reads. One that is read again for each model takes four times as many, or eight.
+  expect(reads(80)).toBeLessThan(3 * reads(40))
 })
 
 it('knows of a model found on an account whether the step calls that account', () => {
@@ -85,7 +99,7 @@ it('puts a name nobody lists first through a service that is called there, and b
     makeService('box', [makeAccount('three', 0)], { kind: 'API' }),
   ] })
   const first = (typed: string, calls: readonly string[], listings: Listings = new Map()) =>
-    groupsFor(three, 0, listings, typed, ['order'], calls).flatMap((group) => group.rows).find((row) => row.kind === 'model' && row.isTyped)?.id
+    groups(three, listings, typed, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model' && row.isTyped)?.id
   expect([first('gpt-nova-7', []), first('gpt-nova-7', ['claude', 'codex']), first('gpt-oss-20b', ['box']), first('nova', ['box', 'codex'])])
     .toEqual(['?codex', '?codex', '?box', '?box'])
   // What an account said it has counts as much as what the catalog lists.

@@ -130,7 +130,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.includes('/provider-input?turn_ref=trace-cmp%239')) return jsonResponse(makeProviderManifest(9))
       if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse(makeProviderManifest(8))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
-      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
+      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
@@ -148,6 +148,84 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #8'))
     await waitFor(() => expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-8'))
+    view.unmount()
+  })
+
+  it('tells checkpoints being read, checkpoints that could not be read, and older ones left out apart', async () => {
+    const openContext = (checkpoints: Response | Promise<Response>) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([]))
+        if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
+        if (url.includes('/checkpoints')) return checkpoints
+        if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
+        return jsonResponse({ entries: [], turns: [] })
+      }) as typeof fetch
+      const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+      fireEvent.click(view.getAllByRole('tab')[1]!)
+      return { line: () => view.getByText(/History:/).textContent ?? '', unmount: view.unmount }
+    }
+
+    let answer: (response: Response) => void = () => undefined
+    const read = openContext(new Promise<Response>((resolve) => { answer = resolve }))
+    expect(read.line()).toContain('History: …')
+    answer(jsonResponse({ error: 'store unavailable' }, 503))
+    await waitFor(() => expect(read.line()).toContain('History: —'))
+    read.unmount()
+
+    const partial = openContext(jsonResponse({
+      current: null,
+      current_status: 'unavailable',
+      current_error: { kind: 'superseded_version', expected: 3, found: 2 },
+      history: [],
+      history_errors: [{ kind: 'unreadable', detail: 'a' }, { kind: 'unreadable', detail: 'b' }],
+    }))
+    await waitFor(() => expect(partial.line()).toContain('expected 3, found 2'))
+    expect(partial.line()).toContain('History: 0')
+    expect(partial.line()).toMatch(/2개/)
+    partial.unmount()
+  })
+
+  it('drops only the records whose refresh failed and shows them again on a successful read', async () => {
+    let failing: '/tool-calls' | '/raw-traces' | '/checkpoints' | null = null
+    const checkpoint = { snapshot_id: 'snapshot-27', message_count: 27, created_at: 100 }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (failing && url.includes(failing)) return jsonResponse({ error: 'read failed' }, 500)
+      if (url.includes('/tool-calls')) return jsonResponse({ entries: [{ tool: 'inspect-note', execution_id: 'call-9' }] })
+      if (url.includes('/raw-traces')) return jsonResponse({ turns: [{ file: 'trace-42.jsonl' }] })
+      if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
+      if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([]))
+      if (url.includes('/checkpoints')) return jsonResponse({
+        current: checkpoint, current_status: 'available', current_error: null, history: [checkpoint], history_errors: [],
+      })
+      if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
+      throw new Error(`Unexpected request: ${url}`)
+    }) as typeof fetch
+    const inspect = vi.fn()
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${inspect} />`)
+    const [traceTab, contextTab] = view.getAllByRole('tab')
+    const tool = { name: /inspect-note/ }
+    const trace = { name: /trace-42\.jsonl/ }
+    await view.findByRole('button', tool)
+    expect(view.getByRole('button', trace)).toBeTruthy()
+
+    failing = '/tool-calls'
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(view.queryByRole('button', tool)).toBeNull())
+    expect(view.getByRole('button', trace)).toBeTruthy()
+
+    fireEvent.click(contextTab!)
+    await view.findByText(/snapshot-27/)
+    failing = '/raw-traces'
+    fireEvent.click(traceTab!)
+    fireEvent.click(await view.findByRole('button', tool))
+    expect(view.queryByRole('button', trace)).toBeNull()
+    expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ execution_id: 'call-9' }) }))
+
+    failing = '/checkpoints'
+    fireEvent.click(contextTab!)
+    await waitFor(() => expect(view.queryByText(/snapshot-27/)).toBeNull())
     view.unmount()
   })
 
@@ -223,7 +301,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       const piMatch = url.match(/provider-input\?turn_ref=trace-cmp%23(\d+)/)
       if (piMatch) return jsonResponse(makeProviderManifest(Number(piMatch[1])))
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
-      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
+      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
@@ -253,7 +331,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       if (url.includes('/provider-input?turn_ref=trace-cmp%239')) return jsonResponse(makeProviderManifest(9))
       if (url.includes('/provider-input?turn_ref=trace-cmp%238')) return jsonResponse({ error: 'internal error' }, 500)
       if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
-      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'none', history: [] })
+      if (url.includes('/checkpoints')) return jsonResponse({ current: null, current_status: 'missing', current_error: null, history: [], history_errors: [] })
       if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch

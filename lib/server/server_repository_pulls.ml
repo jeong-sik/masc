@@ -990,20 +990,27 @@ type rest_failure =
   | Reader_host_not_github of string
   | Rest_transport_failed of string
 
+let rest_token = function
+  | Error reader -> Error (Reader_not_ready reader)
+  | Ok { token; endpoint } ->
+    if String.equal endpoint.github_host default_github_host
+    then Ok token
+    else Error (Reader_host_not_github endpoint.github_host)
+
 let rest_request ~path ~read ~send =
   if not (String.starts_with ~prefix:"/" path)
      || String.starts_with ~prefix:"//" path
      || String.exists (fun c -> c <= ' ' || c = '\127') path
   then Error (Rest_transport_failed "invalid GitHub REST path")
   else
-    match read () with
-    | Error reader -> Error (Reader_not_ready reader)
-    | Ok { token; endpoint } ->
-      if not (String.equal endpoint.github_host default_github_host)
-      then Error (Reader_host_not_github endpoint.github_host)
-      else
-        send ~url:(rest_api_url ^ path) ~token
-        |> Result.map_error (fun message -> Rest_transport_failed message)
+    match rest_token (read ()) with
+    | Error failure -> Error failure
+    | Ok token ->
+      send ~url:(rest_api_url ^ path) ~token
+      |> Result.map_error (fun message -> Rest_transport_failed message)
+
+let rest_reader ~(config : Workspace.config) =
+  Result.map ignore (rest_token (resolve_reader ~config))
 
 let rest_get ~http_get ~(config : Workspace.config) ~path =
   rest_request ~path ~read:(fun () -> resolve_reader ~config) ~send:http_get

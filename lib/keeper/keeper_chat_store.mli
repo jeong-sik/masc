@@ -284,7 +284,7 @@ type chat_message = Keeper_chat_types.chat_message = {
   turn_ref : Ids.Turn_ref.t option;
       (** ["<trace_id>#<absolute_turn>"] join key for the turn
           that produced this row.  Stamped by {!append_turn} /
-          {!append_assistant_message} when the caller supplies it; [None]
+          {!append_assistant_message_result} when the caller supplies it; [None]
           on inbound user lines (no turn yet) and rows written before this
           field.  A malformed persisted value is reported as a persistence
           read drop and reads as [None]; the row stays valid. *)
@@ -416,10 +416,11 @@ val append_tool_calls_result :
   unit ->
   (unit, string) result
 
-(** [append_assistant_message_result] is {!append_assistant_message} that
-    returns [Error msg] on a write failure instead of swallowing it (the failure
-    is still counted + warn-logged). For callers whose own contract requires
-    surfacing a chat-append failure. [Ok] carries the new row's id, the [id] a later read returns for it. *)
+(** [append_assistant_message_result ~base_dir ~keeper_name ~content ?surface
+    ?conversation_id ()]
+    appends one keeper-initiated assistant line with no paired user
+    turn (the kind [keeper_surface_post] writes). A write failure is counted +
+    warn-logged and returned as [Error msg]. [Ok] carries the new row's id, the [id] a later read returns for it. *)
 val append_assistant_message_result :
   base_dir:string ->
   keeper_name:string ->
@@ -585,25 +586,6 @@ val append_autonomous_tool_calls_once :
 (** Internal prepared-input binding and common tool rows in one durable chat
     update. The actual turn owns them. Binding conflicts preserve old bytes.
     The receipt contains only newly added canonical execution ownerships. *)
-
-(** [append_assistant_message ~base_dir ~keeper_name ~content ?surface
-    ?conversation_id ()]
-    appends one keeper-initiated assistant line with no paired user
-    turn (the kind [keeper_surface_post] writes). Same failure policy as
-    {!append_turn} (failure is counted + logged, not raised). *)
-val append_assistant_message :
-  base_dir:string ->
-  keeper_name:string ->
-  content:string ->
-  ?tool_calls:tool_call list ->
-  ?surface:Surface_ref.t ->
-  ?conversation_id:string ->
-  ?audio:audio_clip ->
-  ?blocks:chat_block list ->
-  ?turn_ref:Ids.Turn_ref.t ->
-  ?stream_lifecycle:stream_lifecycle_event list ->
-  unit ->
-  unit
 
 val project_user_input :
   base_dir:string -> keeper_name:string ->

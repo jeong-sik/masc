@@ -724,10 +724,9 @@ let runtime_toml_path () : string option =
     section cannot reach disk in a shape that only fails later, at the
     first speak or transcribe. *)
 let parse_runtime_toml_text text =
-  match Otoml.Parser.from_string text with
-  | exception Otoml.Parse_error (_, msg) ->
-    Error (Printf.sprintf "runtime.toml parse error: %s" msg)
-  | toml -> (
+  match Otoml.Parser.from_string_result text with
+  | Error msg -> Error (Printf.sprintf "runtime.toml parse error: %s" msg)
+  | Ok toml -> (
     match Otoml.find_opt toml Fun.id [ Runtime_toml_namespace.(key Voice) ] with
     | None -> Ok None
     | Some voice_value -> (

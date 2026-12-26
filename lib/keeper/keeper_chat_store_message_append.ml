@@ -361,17 +361,6 @@ let append_settled_failures_once ~base_dir ~keeper_name failures =
         nothing_settled failures)
 ;;
 
-(* Unit wrapper: existing callers keep the prior swallow-and-count behavior (the
-   failure is already counted + logged inside the [_result] variant). New callers
-   that must surface the failure call [append_assistant_message_result] directly. *)
-let append_assistant_message ~base_dir ~keeper_name ~(content : string)
-    ?tool_calls ?surface ?conversation_id ?audio ?blocks ?turn_ref
-    ?stream_lifecycle () =
-  ignore
-    (append_assistant_message_result ~base_dir ~keeper_name ~content ?tool_calls
-       ?surface ?conversation_id ?audio ?blocks ?turn_ref ?stream_lifecycle ()
-      : (string, string) result)
-
 let redact_user_input redaction ~content ~attachments =
   Keeper_secret_redaction.redact_text redaction content,
   List.map (redact_attachment redaction) attachments

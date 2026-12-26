@@ -139,6 +139,13 @@ val keeper_cycle_failed_terminal_origin_to_string :
     [<dispatch>] is [Keeper_attempt_dispatch.to_string]. *)
 val runtime_attempt_errors_to_string : runtime_attempt_error list -> string
 
+(** What stands before the error text of a failed turn when its walk failed on
+    more than one candidate: ["8 candidates failed (not_signed_in 7, no_quota
+    1); the turn ended on: "], the causes by {!Keeper_request_failure.Failure_kind},
+    the most frequent first. [""] when one candidate failed or none, and when
+    the turn did not end on a candidate's error. *)
+val walk_causes_prefix : turn_state -> string
+
 val turn_event_bus_manifest_status :
   coverage:Turn_fsm_laws.ToolBus.coverage ->
   Keeper_turn_runtime_budget.turn_event_bus_summary -> string

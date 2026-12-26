@@ -477,7 +477,7 @@ let test_layer2_witness_dedup_chat_mirrors () =
     ~tool_calls ~speaker ~turn_ref ~assistant_content:"a-mirror" ();
   Masc.Keeper_chat_store.append_turn ~base_dir ~keeper_name ~user_content:"other-turn user"
     ~user_attachments:[] ~speaker ~turn_ref:other_turn_ref ~assistant_content:"other-turn reply" ();
-  Masc.Keeper_chat_store.append_assistant_message ~base_dir ~keeper_name ~content:"extra assistant" ~turn_ref ();
+  Masc.Keeper_chat_store.append_assistant_message_result ~base_dir ~keeper_name ~content:"extra assistant" ~turn_ref () |> require;
   Masc.Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name
     ~delivery_key:(Keeper_chat_delivery_identity.Workspace_message (req_id "broadcast-1"))
     ~content:"a-mirror" () |> require;

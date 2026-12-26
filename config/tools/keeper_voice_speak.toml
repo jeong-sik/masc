@@ -15,7 +15,9 @@ status='dedup_skipped'. A TTS failure is an error (ok=false). Concurrent \
 calls are serialized by a global lock. A synthesized clip is also stored as \
 an attachment: attachment_id names it, and keeper_surface_post with \
 attachment_ids=[that id] and as_voice_message=true sends it to Discord as a \
-voice message. attachment_error says why a clip could not be stored."""
+voice message. attachment_error says why a clip could not be stored. \
+chat_error says why the message and its clip are not in the chat: with \
+status='synthesized' nobody has heard or read it."""
 
 # Held back from the request until the model asks for it by name. Not
 # called once on 2026-08-29 or 2026-08-30 across the fleet.

@@ -31,11 +31,14 @@ val record_failure_observation
   -> terminal_reason:Keeper_turn_terminal.t
   -> err:Agent_core.Error.t
   -> error_text:string
+  -> walk_causes:string
   -> terminal_error_origin:Keeper_unified_turn_types.keeper_cycle_failed_terminal_origin
   -> unit
 (** Record one turn failure: advance the durable crash-accounting streak and
     health, then replace the live reason with this failure's typed cause (or
-    its consecutive count when no cause is projected). Every failure class
+    its consecutive count when no cause is projected). [walk_causes] is
+    {!Keeper_unified_turn_types.walk_causes_prefix} of the turn and stands
+    before the error in each text recorded here. Every failure class
     counts — there is no exemption and no per-class budget. This does not
     rewrite Keeper lifecycle: the phase machine derives visibility from the
     streak, and the next successful turn (or an operator clear) resets it. *)
@@ -43,7 +46,8 @@ val record_failure_observation
 (** Record a failed chat-lane turn the way the autonomous lane records its
     own: a provider rest leaves every observation as it was, and any other
     failure goes through {!record_failure_observation}. The chat lane names
-    no failed candidate, so the cause carries no runtime id. *)
+    no failed candidate, so the cause carries no runtime id and no other
+    candidate's cause. *)
 val record_chat_turn_failure
   :  ?failure_release_at:float
   -> config:Workspace.config

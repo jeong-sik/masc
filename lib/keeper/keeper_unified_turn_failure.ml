@@ -66,6 +66,22 @@ let rest_of_turn_failure ?stated_paths ?failure_release_at ~keeper_name ~now ~as
         | None -> Not_a_rest))
 ;;
 
+let with_walk_causes walk_causes (reason : Keeper_registry.failure_reason) =
+  match reason with
+  | Keeper_registry.Provider_runtime_error cause ->
+    Keeper_registry.Provider_runtime_error
+      { cause with detail = walk_causes ^ cause.detail }
+  | Keeper_registry.Turn_effect_review cause ->
+    Keeper_registry.Turn_effect_review { cause with detail = walk_causes ^ cause.detail }
+  | Keeper_registry.Turn_configuration_error cause ->
+    Keeper_registry.Turn_configuration_error
+      { cause with detail = walk_causes ^ cause.detail }
+  | Keeper_registry.Turn_consecutive_failures _
+  | Keeper_registry.Fiber_unresolved _
+  | Keeper_registry.Exception _
+  | Keeper_registry.Operator_interrupt -> reason
+;;
+
 (* Every turn failure advances the durable crash-accounting streak. There is
    no exemption class and no per-class budget. The historical exemption design
    kept a persistent transport outage retrying forever with [consecutive]
@@ -81,6 +97,7 @@ let record_failure_observation
       ~terminal_reason
       ~err
       ~error_text
+      ~walk_causes
       ~terminal_error_origin
   =
   let base_path = config.base_path in
@@ -89,20 +106,20 @@ let record_failure_observation
   in
   Health.record_failure
     ~agent_name:meta.name
-    ~reason:(Keeper_types_profile.short_preview error_text);
+    ~reason:(Keeper_types_profile.short_preview (walk_causes ^ error_text));
   let reason =
     match
       Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
         ~core_error:err terminal_reason ~raw_error:error_text ~terminal_error_origin
     with
-    | Some typed_cause -> typed_cause
+    | Some typed_cause -> with_walk_causes walk_causes typed_cause
     | None -> Keeper_registry.Turn_consecutive_failures count
   in
   Keeper_registry.set_failure_reason ~base_path meta.name (Some reason)
 ;;
 
 (* The chat lane's failed turn. Its lane names no failed candidate, so the
-   cause carries no runtime id. *)
+   cause carries no runtime id and no other candidate's cause. *)
 let record_chat_turn_failure
       ?failure_release_at
       ~config
@@ -129,5 +146,6 @@ let record_chat_turn_failure
       ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:error_text err)
       ~err
       ~error_text
+      ~walk_causes:""
       ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
 ;;

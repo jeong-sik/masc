@@ -373,7 +373,7 @@ let test_delivery_target_of_post_target_drops_payload_only () =
           ; blocks = Some [ `Assoc [ ("type", `String "section") ] ]
           }))
 
-(* ── append_assistant_message ───────────────────────────────────── *)
+(* ── append_assistant_message_result ────────────────────────────── *)
 
 let with_temp_base_dir f =
   let dir =
@@ -394,7 +394,7 @@ let with_temp_base_dir f =
 
 let test_assistant_message_persists_with_typed_surface () =
   with_temp_base_dir (fun base_dir ->
-      Store.append_assistant_message ~base_dir ~keeper_name:"post-keeper"
+      Store.append_assistant_message_result ~base_dir ~keeper_name:"post-keeper"
         ~content:"keeper-initiated hello"
         ~surface:
           (Masc.Surface_ref.Discord
@@ -405,7 +405,7 @@ let test_assistant_message_persists_with_typed_surface () =
                parent_channel_id = None;
                thread_id = None;
              })
-        ();
+        () |> Result.get_ok |> ignore;
       let messages = Store.load ~base_dir ~keeper_name:"post-keeper" in
       check int "one line" 1 (List.length messages);
       let m = List.hd messages in
@@ -1442,8 +1442,8 @@ let test_registered_post_context () =
   receive "discord" (discord_id thread) (discord_surface thread (Some parent)) "msg-two" "thread answer";
   (* A previous post cannot supply the missing guild or convert an unknown
      channel into a direct message. *)
-  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old channel"
-    ~surface:(discord_surface unknown (Some parent)) ~conversation_id:(discord_id unknown) ();
+  Store.append_assistant_message_result ~base_dir:base_path ~keeper_name ~content:"old channel"
+    ~surface:(discord_surface unknown (Some parent)) ~conversation_id:(discord_id unknown) () |> Result.get_ok |> ignore;
   post "discord" unknown "unknown" ~continuation_channel:origin ~discord_send ();
   let bot : Slack_app.bot_identity =
     { bot_user_id = "UREPORTER"; team_id = "TNEW"; bot_app_id = "AREPORTER"
@@ -1452,8 +1452,8 @@ let test_registered_post_context () =
   Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
   let slack_surface team_id thread_ts =
     Masc.Surface_ref.Slack { team_id = Some team_id; channel_id = "CTARGET"; thread_ts; channel_name = None } in
-  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old workspace"
-    ~surface:(slack_surface "TOLD" None) ~conversation_id:"old" ();
+  Store.append_assistant_message_result ~base_dir:base_path ~keeper_name ~content:"old workspace"
+    ~surface:(slack_surface "TOLD" None) ~conversation_id:"old" () |> Result.get_ok |> ignore;
   let continuation_channel =
     Keeper_continuation_channel.slack ~sender_team_id:(Some bot.team_id) ~team_id:(Some bot.team_id)
       ~channel_id:"CSOURCE" ~thread_ts:(Some "1600000000.000200") ~user_id:"U1" |> Result.get_ok in

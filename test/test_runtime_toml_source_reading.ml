@@ -136,6 +136,16 @@ let test_syntax_failure_keeps_each_wording () =
   check_file "file after the string"
 ;;
 
+(* The callers of [parse_file] handle [Error] and no exception. *)
+let test_repeated_key_is_an_error () =
+  with_temp_file
+  @@ fun path ->
+  save path (first_source ^ "steps = []\n");
+  match refused (Runtime_toml.parse_file path) with
+  | [ error ] -> check string "the failure names the file" path error.path
+  | errors -> failf "expected one error, got: %s" (errors_line errors)
+;;
+
 let test_unreadable_file_is_an_error () =
   with_temp_file
   @@ fun path ->
@@ -157,6 +167,7 @@ let () =
             test_file_and_string_share_the_reading
         ; test_case "a syntax failure keeps each wording" `Quick
             test_syntax_failure_keeps_each_wording
+        ; test_case "a repeated key is an error" `Quick test_repeated_key_is_an_error
         ; test_case "an unreadable file is an error" `Quick test_unreadable_file_is_an_error
         ] )
     ]

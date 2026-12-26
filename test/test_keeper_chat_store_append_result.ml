@@ -1,7 +1,6 @@
 (* Keeper_chat_store.append_assistant_message_result must surface a write
    failure as [Error] instead of swallowing it, so its caller does not report a
-   row that was not stored. The unit [append_assistant_message] keeps the
-   swallow-and-count behavior for its other callers. *)
+   row that was not stored. *)
 
 module S = Masc.Keeper_chat_store
 

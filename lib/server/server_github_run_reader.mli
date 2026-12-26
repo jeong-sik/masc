@@ -5,6 +5,11 @@
     [\[repositories\] github_token_file] names
     ({!Server_repository_pulls.rest_get}), resolved again on every read. Nothing is kept between reads. *)
 
+val install : unit -> unit
+(** Answers {!Workspace_hooks.schedule_github_reader_fn} from the reader of
+    {!read}: [Error] while every read would be
+    {!Schedule_run_watch.Reader_unavailable}. *)
+
 val path_of_target : Schedule_run_watch.target -> string
 (** [/repos/<owner>/<repo>/actions/runs/<id>], followed by [/attempts/<n>]
     when the target names an attempt. *)

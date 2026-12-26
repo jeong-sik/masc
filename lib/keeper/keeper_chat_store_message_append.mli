@@ -22,8 +22,8 @@
     passive context for mentions yet is read as conversation.
     [passive_quote] records on the row what the turn quoted. A [Passive_row]
     given one is refused with [Error] and nothing is written.
-    [append_assistant_message] and [append_user_message] write one row with no
-    delivery key, and count and log a write failure instead of returning it.
+    [append_user_message] writes one row with no delivery key, and counts and
+    logs a write failure instead of returning it.
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_store_append_once
 open Keeper_chat_types
@@ -105,20 +105,6 @@ module Settled_failure :
 val append_settled_failures_once :
   base_dir:string -> keeper_name:string -> ('tag * Settled_failure.t) list ->
   (('tag * (append_once_result, string) result) list, string) result
-
-val append_assistant_message :
-  base_dir:string ->
-  keeper_name:string ->
-  content:string ->
-  ?tool_calls:tool_call list ->
-  ?surface:Surface_ref.t ->
-  ?conversation_id:string ->
-  ?audio:audio_clip ->
-  ?blocks:chat_block list ->
-  ?turn_ref:Ids.Turn_ref.t ->
-  ?stream_lifecycle:stream_lifecycle_event list ->
-  unit ->
-  unit
 
 val project_user_input :
   base_dir:string -> keeper_name:string ->

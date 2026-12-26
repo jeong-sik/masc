@@ -1,4 +1,4 @@
-/** The design board of one installation: what its Keepers draw, and what they ask a person about it. */
+/** The design board of one installation: people compare drafts there and choose. */
 
 import { useEffect } from 'react'
 import './design-board.css'
@@ -13,6 +13,7 @@ import type { ResolvedRoute } from '../../routes/router'
 import { readLaneAddons } from '../runtime/addon-address'
 import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
+import { DesignChoose } from './design-choose'
 import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
@@ -100,12 +101,20 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
   }
 }
 
+function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
+  const { design, round } = query
+  if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
+    return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
+  }
+  return html`<${DesignWaiting} board=${board} />`
+}
+
 export interface DesignBoardProps {
   readonly route: ResolvedRoute
   readonly installationId: string
 }
 
-export function DesignBoard({ installationId }: DesignBoardProps) {
+export function DesignBoard({ route, installationId }: DesignBoardProps) {
   const epoch = sessionEpoch.value
   const addons = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const worker = workerOf(addons, installationId)
@@ -146,7 +155,7 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   return html`
     <section className="db-room">
       ${ready
-        ? html`<${DesignWaiting} board=${board} />`
+        ? html`<${DesignScreen} board=${board} query=${route.query} />`
         : html`
           <div className="db-alone">
             ${worker.kind === 'none'

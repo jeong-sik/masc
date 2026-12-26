@@ -71,6 +71,19 @@ export interface Round {
   readonly withdrawn: string | null
 }
 
+export interface Pin {
+  readonly id: number
+  readonly draft: number
+  readonly frame: string
+  /** The place, in CSS pixels of the frame's page. */
+  readonly x: number
+  readonly y: number
+  readonly mark?: string
+  readonly on?: string
+  readonly say: string
+  readonly at: number
+}
+
 export interface Card {
   readonly design: string
   readonly brief: string
@@ -81,10 +94,36 @@ export interface Card {
   readonly at: number
 }
 
+export interface Release {
+  readonly version: string
+  readonly draft: number
+  readonly kind: string
+  readonly at: number
+  readonly who: string
+  /** The person who chose this draft, and in which round. `null` when nobody did. */
+  readonly chosen: { readonly who: string; readonly round: number; readonly at: number } | null
+  readonly tar: string
+  readonly bytes: number
+}
+
 export interface FrontPage {
   readonly waiting: readonly Round[]
   readonly cards: Readonly<Record<string, Card>>
   readonly designs: readonly Card[]
+  readonly next_offset?: number
+}
+
+export interface DesignPage {
+  readonly design: string
+  readonly brief: string
+  readonly lang: string
+  readonly frames: readonly string[]
+  readonly owner: string
+  readonly readers: readonly string[]
+  readonly drafts: readonly Draft[]
+  readonly rounds: readonly Round[]
+  readonly pins: readonly Pin[]
+  readonly releases: readonly Release[]
   readonly next_offset?: number
 }
 
@@ -147,15 +186,40 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
 }).pipe(Schema.filter<Round>(({ order, answer }) => answer?.answer !== 'this' || order.includes(answer.draft)
   || 'The answer names a draft that was not shown'))
 
+const PinShape: WireSchema<Pin> = Schema.Struct({
+  id: FromOne, draft: FromOne, frame: Schema.NonEmptyString, x: Schema.Finite, y: Schema.Finite,
+  mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), say: Schema.String, at: Seconds,
+})
+
 const CardShape: WireSchema<Card> = Schema.Struct({
   design: Schema.NonEmptyString, brief: Schema.String, owner: Schema.String, drafts: FromOne, last: DraftShape,
   releases: Schema.Array(Schema.NonEmptyString), at: Seconds,
+})
+
+const ReleaseShape: WireSchema<Release> = Schema.Struct({
+  version: Schema.NonEmptyString, draft: FromOne, kind: Schema.String, at: Seconds, who: Schema.String,
+  chosen: Schema.NullOr(Schema.Struct({ who: Schema.String, round: FromOne, at: Seconds })),
+  tar: Sha, bytes: FromOne,
 })
 
 const FrontShape: WireSchema<FrontPage> = Schema.Struct({
   waiting: Schema.Array(RoundShape),
   cards: Schema.Record({ key: Schema.String, value: CardShape }),
   designs: Schema.Array(CardShape),
+  next_offset: Offset,
+})
+
+const DesignShape: WireSchema<DesignPage> = Schema.Struct({
+  design: Schema.NonEmptyString,
+  brief: Schema.String,
+  lang: Schema.String,
+  frames: Schema.Array(Schema.NonEmptyString),
+  owner: Schema.String,
+  readers: Schema.Array(Schema.String),
+  drafts: Schema.Array(DraftShape),
+  rounds: Schema.Array(RoundShape),
+  pins: Schema.Array(PinShape),
+  releases: Schema.Array(ReleaseShape),
   next_offset: Offset,
 })
 
@@ -167,10 +231,12 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
 /** What each reading answers when it is confirmed. */
 export interface Results {
   readonly board: FrontPage
+  readonly design: DesignPage
   readonly picture: Piece
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
+  design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
 }

@@ -3,16 +3,16 @@
 import { useEffect } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { designQuestionLink, entityPath, ROUTE } from '../../routes/paths'
 import type { Card, Round, Shot } from './design-answers'
 import type { Board } from './design-board'
 import { frameLike, framesOf, picturesIn, shotOf } from './design-frames'
 import type { Shelf } from './design-pictures'
 
-/** The frame that is most like this window. */
+/** The frame in which the question opens: its pictures are here by then. */
 const firstFrame = (round: Round) => frameLike(framesOf(round), window.innerWidth)
 
-/** One draft, as wide as its share of the bundle. The question says what is on it, so the picture has no name of its own. */
+/** One draft, as wide as its share of the bundle. The question names the link, so the picture has no name of its own. */
 function Leaf({ shelf, shot }: { shelf: Shelf; shot: Shot | undefined }) {
   const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
   return html`
@@ -29,7 +29,7 @@ function Leaf({ shelf, shot }: { shelf: Shelf; shot: Shot | undefined }) {
 function Bundle({ board, round, card }: { board: Board; round: Round; card: Card | undefined }) {
   const frame = firstFrame(round)
   return html`
-    <article className="db-bundle">
+    <a className="db-bundle" href=${`#${designQuestionLink(board.installationId, round)}`}>
       <span className="db-leaves">
         ${round.order.map(draft => html`
           <${Leaf} key=${draft} shelf=${board.shelf} shot=${frame && shotOf(round, draft, frame.name)} />`)}
@@ -39,7 +39,7 @@ function Bundle({ board, round, card }: { board: Board; round: Round; card: Card
         ${card !== undefined && card.brief !== '' && html`<span>${card.brief}</span>`}
         <span>${round.who} · ${formatRelativeTime(round.at)}</span>
       </span>
-    </article>`
+    </a>`
 }
 
 export function DesignWaiting({ board }: { board: Board }) {

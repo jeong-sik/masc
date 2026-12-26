@@ -800,7 +800,16 @@ let set_target target t =
       editing_cursor = 0;
     }
 
-let set_new_keeper_name new_keeper_name t = { t with new_keeper_name }
+let set_new_keeper_name new_keeper_name t =
+  if String.equal new_keeper_name t.new_keeper_name then t
+  else
+    {
+      t with
+      new_keeper_name;
+      dry_run_preview = Dry_run_idle;
+      dry_run_scroll_offset = 0;
+      save_state = Save_idle;
+    }
 
 let set_search_query search_query t =
   let next =

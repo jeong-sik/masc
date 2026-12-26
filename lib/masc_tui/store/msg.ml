@@ -774,9 +774,7 @@ type http_reply =
       result : (Wire_config.config_schema, http_error) result;
     }
   | Reply_config_patch of {
-      target : Wire_config.config_target;
-      dry_run : bool;
-      ops : Wire_config.patch_op list;
+      request : Wire_config.patch_request;
       result : (Wire_config.patch_response, http_error) result;
     }
   | Reply_mcp_action_refused of { modal : Nav.inline_action_kind; reason : string }

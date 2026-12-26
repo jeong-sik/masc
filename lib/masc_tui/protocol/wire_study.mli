@@ -43,7 +43,10 @@ type card = {
 }
 
 type report = { round : card list; review : card list; measures : measures option }
-type reply = Latest_answer of target option | Results of report
+type reply =
+  | Latest_answer of target option
+  | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
+  | Results of report
 
 val path : query -> string
 val decode : query -> Yojson.Safe.t -> (reply, string) result

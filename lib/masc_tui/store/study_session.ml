@@ -169,7 +169,7 @@ let receive ~generation result t =
          | Ok (Wire_study.Latest_answer (Some target)) ->
              let t, request = start (Wire_study.Snapshot target) { t with page = Loading } in
              { t with read }, Some request
-         | Ok (Wire_study.Latest_answer None) ->
+         | Ok (Wire_study.Recorded_awaiting_worker _ | Latest_answer None) ->
              let page = match t.request.query with
                | Resolve _ -> Loading
                | Latest | Snapshot _ -> No_answers

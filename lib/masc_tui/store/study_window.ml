@@ -133,16 +133,21 @@ let failure err =
   | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ -> Study_session.Read_failed reason
 
 let receive_check ~now result (modal : Model.ask_modal) (m : Model.t) =
+  let matches owner id =
+    modal.lane_addon_declaration_id = Some owner && String.equal modal.ask.ask_id id in
+  let confirmed declaration_id ask_id query =
+    let next, refresh = recorded ~declaration_id ~ask_id m in
+    let next = Model.with_toast ~now ~level:Model.Toast_success
+        (Say.make ~ko:"저장된 답안을 확인했어요." ~en:"Found the recorded answer.") next in
+    let next, reads = show query next in
+    next, refresh :: reads
+  in
   match result with
-  | Ok (Wire_study.Latest_answer (Some target))
-    when modal.lane_addon_declaration_id = Some target.declaration_id
-         && String.equal modal.ask.ask_id target.ask_id ->
-      let next, refresh = recorded ~declaration_id:target.declaration_id ~ask_id:target.ask_id m in
-      let next = Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make ~ko:"저장된 답안을 확인했어요." ~en:"Found the recorded answer.") next in
-      let next, reads = show (Wire_study.Snapshot target) next in
-      next, refresh :: reads
-  | Ok (Latest_answer _ | Results _) | Error _ ->
+  | Ok (Wire_study.Latest_answer (Some target)) when matches target.declaration_id target.ask_id ->
+      confirmed target.declaration_id target.ask_id (Wire_study.Snapshot target)
+  | Ok (Recorded_awaiting_worker { declaration_id; ask_id }) when matches declaration_id ask_id ->
+      confirmed declaration_id ask_id (Wire_study.Resolve { declaration_id; ask_id })
+  | Ok (Latest_answer _ | Recorded_awaiting_worker _ | Results _) | Error _ ->
       let error, next, cmds = match result with
         | Ok _ ->
             Say.make ~ko:"이 퀴즈의 풀이를 아직 찾지 못했어요." ~en:"No recorded answer found for this quiz yet.",

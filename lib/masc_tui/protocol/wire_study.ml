@@ -39,7 +39,10 @@ type card = {
 }
 
 type report = { round : card list; review : card list; measures : measures option }
-type reply = Latest_answer of target option | Results of report
+type reply =
+  | Latest_answer of target option
+  | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
+  | Results of report
 
 let path = function
   | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
@@ -251,8 +254,9 @@ let resolve ~declaration_id ~ask_id json =
         (match state with
          | "answered" ->
              let* study = Wire_lane_addons.decode_study_address body in
-             Ok (Latest_answer (Option.map (fun study ->
-                 { declaration_id; ask_id; title = declaration_id; study }) study))
+             (match study with
+              | Some study -> Ok (Latest_answer (Some { declaration_id; ask_id; title = declaration_id; study }))
+              | None -> Ok (Recorded_awaiting_worker { declaration_id; ask_id }))
          | "open" | "withdrawn" -> Ok (Latest_answer None)
          | other -> Error ("unknown installation question state " ^ other))
 

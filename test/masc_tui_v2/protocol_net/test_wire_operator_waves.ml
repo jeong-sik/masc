@@ -1071,7 +1071,7 @@ let test_study_observation () =
          "questions":[],"resolution":{"state":"answered","answered_at":2,"answered_question_ids":["q"]}}]}|} in
   let target = match expect_ok "last answered study" (decode Latest history) with
     | Latest_answer (Some target) -> target
-    | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
+    | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "missing answer"
   in
   let observe ?(grading = `Null) ?(written = false) ?(stopping = false)
       ?(observed_at = `Float 2.25) id kind =
@@ -1115,7 +1115,7 @@ let test_study_observation () =
                            explanation = Some "Only a posed session counts."; _ }];
                measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } }
      when Float.equal at 2.25 && Float.equal reviewed_at 2.25 -> ()
-   | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "the round, score or review came from the wrong record");
   Alcotest.(check bool) "an unknown attempt time cannot stand in for an earlier answer" true
     (Result.is_error (observe ~observed_at:`Null "active" "incorrect"));
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
@@ -1127,11 +1127,11 @@ let test_study_observation () =
                           rationale = Some "This answer used time.";
                           explanation = Some "Only a posed session counts."; _ }];
                review = [{ expected = Rubric _; explanation = Some _; rationale = Some _; _ }]; _ } -> ()
-   | Results _ | Latest_answer _ -> Alcotest.fail "a graded written answer keeps its rubric and explanation");
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "a graded written answer keeps its rubric and explanation");
   let grading = parse_json {|{"state":"waiting","delivery":{"state":"grants_changed"}}|} in
   (match expect_ok "grade withheld" (observe ~grading "active" "awaiting_judgment") with
    | Results {round = [{verdict = Awaiting_judgment; grading_problem = Some Grants_changed; _}]; _} -> ()
-   | Results _ | Latest_answer _ -> Alcotest.fail "missing change of source permissions");
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing change of source permissions");
   Alcotest.(check bool) "unknown verdict is not graded" true
     (Result.is_error (observe "active" "submitted"))
 

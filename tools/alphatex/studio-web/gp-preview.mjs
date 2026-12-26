@@ -1,0 +1,79 @@
+// The renderer reports coordinates in score space, independent of scrolling.
+// Use its actual note heads first. Chords in two voices can share a beat box.
+const sameBeat = (a, b) => a.bar === b.bar && a.staff === b.staff && a.voice === b.voice && a.beat === b.beat
+const contains = (box, x, y) => box && x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h
+const at = bounds => {
+  const beat = bounds.beat
+  return { staff: beat.voice.bar.staff.index, bar: beat.voice.bar.index, voice: beat.voice.index, beat: beat.index }
+}
+export function findSymbol(beats, bars, x, y) {
+  for (const item of beats) {
+    const note = item.notes?.find(n => contains(n.noteHeadBounds, x, y))
+    if (note) return { ...at(item), note: note.note.index }
+  }
+  const item = beats.find(b => contains(b.realBounds, x, y))
+  if (item) return { ...at(item), note: 0 }
+  for (const [bar, box] of bars) if (contains(box, x, y)) return { bar, beat: 0, note: 0 }
+}
+
+function marker(host, name) {
+  const node = document.createElement('span')
+  node.className = name
+  node.setAttribute('aria-hidden', 'true')
+  host.append(node)
+  return box => {
+    node.hidden = !box
+    if (box) Object.assign(node.style, { left: box.x + 'px', top: box.y + 'px',
+      width: box.w + 'px', height: box.h + 'px' })
+  }
+}
+
+export function previewSurface(host, render, select) {
+  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile
+  function highlight(pos, follow = false) {
+    position = pos
+    const measure = bars.get(pos.bar)
+    const beat = beats.find(item => sameBeat(at(item), pos))
+    const head = beat?.notes?.find(n => n.note.index === pos.note)
+    selectBar(measure)
+    selectSymbol(head?.noteHeadBounds ?? beat?.visualBounds)
+    if (follow) reveal(measure)
+  }
+  function reveal(box) {
+    if (!box) return
+    if (box.y < host.scrollTop || box.y + box.h > host.scrollTop + host.clientHeight)
+      host.scrollTop = Math.max(0, box.y - 20)
+    if (box.x < host.scrollLeft || box.x + box.w > host.scrollLeft + host.clientWidth)
+      host.scrollLeft = Math.max(0, box.x - 20)
+  }
+  function paint(score, pos, choice) {
+    current = score
+    profile = choice
+    const points = []
+    bars = render(host, score, pos.track, profile, bounds => points.push(bounds))
+    beats = points
+    selectBar = marker(host, 'ms-gp-selected-bar')
+    selectSymbol = marker(host, 'ms-gp-selected-note')
+    sounding = marker(host, 'ms-gp-playing')
+    highlight(pos)
+    sounding(bars.get(playing))
+  }
+  function play(index) {
+    if (!bars || index === playing) return
+    playing = index
+    const box = bars.get(index)
+    sounding(box)
+    reveal(box)
+  }
+  host.onclick = e => {
+    if (!bars) return
+    const rect = host.getBoundingClientRect()
+    const selected = findSymbol(beats, bars,
+      e.clientX - rect.left + host.scrollLeft, e.clientY - rect.top + host.scrollTop)
+    if (selected) select(selected)
+  }
+  const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
+  const observer = new ResizeObserver(repaint)
+  observer.observe(host)
+  return { highlight, paint, play, repaint, destroy() { observer.disconnect(); host.onclick = null } }
+}

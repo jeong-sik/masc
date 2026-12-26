@@ -125,6 +125,46 @@ describe('AddonInstallationLogs', () => {
     expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
   })
 
+  it('uses the worker selected at reply time when a restart happens during a read', async () => {
+    const installation = 'a & b'
+    const card = (id: string) => html`<${AddonInstallationLogs} installationId=${installation} selectedInstanceId=${id} />`
+    const event = (seq: number, instance: string | null, message: string) => ({
+      ...row(seq, 'INFO', message),
+      details: { installation_id: installation, instance_id: instance },
+    })
+    const before = [event(2, null, 'configuration edited'), event(1, 'current', 'previous worker stopped')]
+    let finish!: (response: ReturnType<typeof snapshot>) => void
+    const pending = new Promise<ReturnType<typeof snapshot>>(resolve => { finish = resolve })
+    readLogsSnapshot.mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(snapshot([event(3, 'replacement', 'replacement ready'), ...before]))
+    const view = render(card('current'))
+    await setOpen(view.container, true)
+    const query = { installation, limit: 200 }
+    expect(readLogsSnapshot).toHaveBeenNthCalledWith(1, query, expect.anything())
+    view.rerender(card('replacement'))
+    await act(async () => finish(snapshot(before)))
+
+    const run = (id: string | undefined) => {
+      const sections = view.getByTestId('addon-installation-logs-rows').querySelectorAll<HTMLDetailsElement>('details')
+      const section = Array.from(sections).find(el => el.dataset.instanceId === id)
+      if (!section) throw new Error(`Missing log group for ${id ?? 'installation'}`)
+      return { open: section.open, messages: Array.from(section.querySelectorAll('li bdi'), el => el.textContent) }
+    }
+    const previous = { open: false, messages: ['previous worker stopped'] }
+    const shared = { open: true, messages: ['configuration edited'] }
+    expect(run('replacement')).toEqual({ open: true, messages: [] })
+    expect(run('current')).toEqual(previous)
+    expect(run(undefined)).toEqual(shared)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
+
+    await act(async () => { fireEvent.click(view.getByTestId('addon-installation-logs-refresh')) })
+    expect(run('replacement')).toEqual({ open: true, messages: ['replacement ready'] })
+    expect(run('current')).toEqual(previous)
+    expect(run(undefined)).toEqual(shared)
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(2)
+    expect(readLogsSnapshot).toHaveBeenNthCalledWith(2, query, expect.anything())
+  })
+
   it('shows a read failure and tries again when the card is opened again', async () => {
     readLogsSnapshot.mockResolvedValueOnce(err({ kind: 'http', status: 500, code: 'x', message: '서버가 읽지 못했습니다', retryable: false }))
     const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)

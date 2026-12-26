@@ -286,14 +286,17 @@ let enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~conte
              in
              `Assoc (assoc_replace "result" (`Assoc result_fields) fields)
            in
+           let sources = List.filter_map (function
+             | _, Page_fetched page -> Some (Tool_misc_web_fetch.source_url page)
+             | _, (Engine_text_kept _ | Unavailable _) -> None) contents in
            Tool_misc_web_fetch.widest_answer ~fits_ceiling ~max_chars:content_max_chars
-             ~store:with_full_texts_stored ~answer contents
-       | _ -> data)
-  | _ -> data
+             ~store:with_full_texts_stored ~answer contents, sources
+       | _ -> data, [])
+  | _ -> data, []
 
-let handle ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
+let handle_with_sources ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
   if not (get_bool args "includeContent" false) then
-    Tool_misc_web_search.handle ~host ~tool_name ~start_time args
+    Tool_misc_web_search.handle_with_sources ~host ~tool_name ~start_time args
   else
     let content_max_chars =
       get_int args "contentMaxChars" web_search_content_default_max_chars
@@ -303,6 +306,10 @@ let handle ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
       get_int args "contentTimeout" Tool_misc_web_fetch.default_timeout_sec
       |> clamp_int ~min:1 ~max:60
     in
-    Tool_misc_web_search.handle_with_rows ~host ~tool_name ~start_time args
-      ~on_rows:
-        (enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~content_timeout)
+    let on_rows =
+      enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~content_timeout
+    in
+    Tool_misc_web_search.handle_with_sources ~on_rows ~host ~tool_name ~start_time args
+
+let handle ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
+  fst (handle_with_sources ?base_path ~fits_ceiling ~host ~tool_name ~start_time args)

@@ -196,8 +196,7 @@ val handle
     keeper-readable [content_text] rendering (fetched bodies ride only
     there — the [results] hits keep title/url/snippet), plus optional
     [contentMaxChars] and [contentTimeout] controls. It reads the rows
-    through {!handle_with_rows}. This module remains the search-provider
-    boundary to avoid depending on fetch.
+    through {!handle_with_sources}.
 
     On success [data] is the typed search result envelope. When the
     serving provider is [brave_llm_context] the envelope carries
@@ -215,18 +214,17 @@ val handle
       still searches then; a provider with a key fails in the chain with an
       [account:] error. *)
 
-val handle_with_rows :
+val handle_with_sources :
+  ?on_rows:(normalized_hit list -> Yojson.Safe.t -> Yojson.Safe.t * string list) ->
   host:(Runtime_account_access.host_account, Runtime_account_access.refusal) result ->
-  on_rows:(normalized_hit list -> Yojson.Safe.t -> Yojson.Safe.t) ->
   tool_name:string ->
   start_time:Tool_timing.started ->
   Yojson.Safe.t ->
-  Tool_result.result
-(** [handle_with_rows ~on_rows] is {!handle}, except that a served answer
-    with result rows reaches the caller as [on_rows rows data]: the typed
-    rows the envelope's [results] were rendered from, in the same order,
-    and the envelope. A cache hit keeps its rows. A grounded answer has no
-    rows and is served as it is; a failure never reaches [on_rows]. *)
+  Tool_result.result * string list
+(** The same result as {!handle} with the serving endpoint and cited URLs
+    for nonempty answers. [on_rows] may enrich ordinary hits and return the
+    final URLs of pages it included. Cached hits and grounded excerpts retain
+    their sources. Failed and empty searches carry no web text. *)
 
 val addon_search_runner :
   access:Lane_addon_sources.access ->

@@ -17,6 +17,10 @@ val valid_url : string -> bool
 (** Whether the tool takes this URL: a nonblank one whose scheme is [http] or
     [https], in any letter case. *)
 
+val source_host : string -> string option
+(** A normalized HTTP(S) source host, with no credentials, port, path or
+    query. Does not resolve the host or admit a network request. *)
+
 val validate_redirect_target : string -> (unit, string) result
 (** [validate_redirect_target target] accepts a redirect hop only when
     it is a valid http(s) URL whose destination passes the literal
@@ -108,10 +112,23 @@ val handle :
     - [Runtime_failure]: missing status, too many redirects, or no network
       context to resolve the host. *)
 
+val handle_with_sources :
+  ?base_path:string ->
+  fits_ceiling:(string -> bool) ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  Tool_result.result * string list
+(** As {!handle}, with the effective URL of the page returned, including
+    a cached one. Failed calls have no page. *)
+
 type fetched
 (** A page that was fetched, as [maxChars] lets it come back. A web search with
     page texts makes one answer of several, so it has them all before it sees
     how much of each fits. *)
+
+val source_url : fetched -> string
+(** The final address of the page after redirects. *)
 
 val fetch :
   ?base_path:string ->

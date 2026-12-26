@@ -160,12 +160,7 @@ let detail_end ~theme { text; words; _ } =
   | Prose words ->
       Detail_text.markdown_max_scroll ~theme ~width:text.w ~height:text.h words
 
-(* Under the top rail and over the footer, a row each. *)
-let on_screen (m : Model.t) =
-  let screen =
-    Rect.make ~x:0 ~y:1 ~w:m.viewport.cols ~h:(Int.max 0 (m.viewport.rows - 2))
-  in
-  view (Card.inner_rect (card screen)) m
+let on_screen m = view (Card.inner_rect (card (Surface_frame.overlay_rect m))) m
 
 let list_rows m =
   match on_screen m with

@@ -487,7 +487,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     else
       ignore
         (Form.draw grid ~rect:form_rect ~theme ~lang:model.lang ~pad_x
-           ~section_header ~show_row_badges:false ~show_help_footer:false
+           ~section_header ~show_row_badges:false
            ~focused:
              (Pane_focus.is_keeper_config_active model && Pane_focus.body_has_focus model)
            form_st);

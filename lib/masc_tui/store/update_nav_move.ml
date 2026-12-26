@@ -207,10 +207,9 @@ let apply_move (m : Model.t) dir =
   else if Option.is_none m.nav.overlay && Drafts.is_focused m.drafts then
     move_in_composer m dir
   else
-    let viewport_rows = Surface_frame.estimated_viewport_rows m in
     let delta = move_delta dir in
     match m.nav.overlay with
-    | Some overlay -> Update_nav_move_overlay.apply_move ~delta ~viewport_rows overlay m dir
+    | Some overlay -> Update_nav_move_overlay.apply_move ~delta overlay m dir
     | None ->
         if Sidebar_layout.sidebar_has_focus m then
           match dir with
@@ -234,4 +233,6 @@ let apply_move (m : Model.t) dir =
           | Keymap.Home | Keymap.End -> (
               match Model.active_inspector m with
               | Some active -> move_inspector ~delta active m
-              | None -> move_workspace ~delta ~viewport_rows m dir))
+              | None ->
+                  let viewport_rows = Surface_frame.estimated_viewport_rows m in
+                  move_workspace ~delta ~viewport_rows m dir))

@@ -22,7 +22,7 @@ let move_palette ~delta (m : Model.t) =
     }
   , [] )
 
-let move_settings ~delta ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
+let move_settings ~delta (m : Model.t) (dir : Keymap.move_dir) =
   let two_pane = Config_store.is_two_pane_width ~cols:m.viewport.cols in
   let cfg0 =
     if not two_pane then
@@ -45,7 +45,7 @@ let move_settings ~delta ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
         else cfg0
     | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down
     | Keymap.Home | Keymap.End ->
-        Config_store.move_selection ~viewport_rows ~delta cfg0
+        Config_store.move_selection ~tree_rows:(Settings_layout.tree_rows m) ~delta cfg0
   in
   let nav = { m.nav with overlay = Some (Nav.Settings config.active_tab) } in
   ({ m with nav; config }, [])
@@ -257,10 +257,10 @@ let scroll_media_viewer ~delta (m : Model.t) (dir : Keymap.move_dir) =
       ( { m with knowledge = { m.knowledge with detail_scroll_offset } }
       , [] )
 
-let apply_move ~delta ~viewport_rows (overlay : Nav.overlay) (m : Model.t) dir =
+let apply_move ~delta (overlay : Nav.overlay) (m : Model.t) dir =
   match overlay with
   | Nav.Palette -> move_palette ~delta m
-  | Nav.Settings _ -> move_settings ~delta ~viewport_rows m dir
+  | Nav.Settings _ -> move_settings ~delta m dir
   | Nav.Incidents -> move_incidents ~delta m
   | Nav.Inline_action _ -> move_inline_action ~delta m dir
   | Nav.Ask_answer -> move_ask_answer m dir

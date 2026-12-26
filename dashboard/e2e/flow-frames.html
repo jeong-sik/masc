@@ -16,6 +16,12 @@
     const root = document.querySelector('#stage')
     const scene = sample(4, 2)
     const current = signal(scene), lit = signal(null)
+    window.question = text => {
+      const [first] = scene.asks
+      current.value = { ...scene, asks: [{ ...first, text, questionCount: 3 }] }
+      lit.value = null
+      return { kind: 'ask', id: first.id }
+    }
     window.focusTitle = name => {
       const [first, ...rest] = scene.flows
       current.value = { ...scene, flows: [{ ...first, name }, ...rest] }

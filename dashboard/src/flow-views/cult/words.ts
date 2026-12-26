@@ -1,5 +1,6 @@
 /** Every word of the hall, as elements that keep their places. */
 
+import { fitQuestion } from '../kit/question'
 import { caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
@@ -31,8 +32,7 @@ interface Word {
 
 /** How much of the width of a flame is bright enough for dark numbers. */
 const IN_FLAME = 0.95
-/** The foot of a letter needs this much for the count of its questions beside the time. */
-const COUNTED_W = 218
+const QUESTION_SIZES = [25, 22.5, 20, 18.5, 17, 16, 15, 14] as const
 const PLUM = '#a3818b', NAME = '#e9cfb0', HEAD = '#bb979b', SLEEP = '#d8bca6'
 const always = () => true
 
@@ -64,7 +64,7 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       }
     }
   })
-  const open = keyed<Letter>(letters, (l) => l.ask.id, () => el('section', 'letter', el('h3', ''), el('p', ''), el('div', 'foot', el('b', ''), el('small', ''))), (letter, element) => {
+  const open = keyed<Letter>(letters, (l) => l.ask.id, () => el('section', 'letter', el('h3', ''), el('p', ''), el('div', 'foot', el('b', ''), el('small', ''))), (letter, element, previous) => {
     const { ask, x, y, w, h } = letter, from = wordsAt(letter), [title, text, foot] = [...element.children]
     if (!(title instanceof HTMLElement) || !(text instanceof HTMLElement)) return
     element.hidden = letter.folded
@@ -73,17 +73,21 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
     const name = fitName(ask.keeper, w - from - 26, { from: 17, to: 13 }, fontAt('name'), measure)
     title.style.fontSize = `${name.size}px`
     put(title, name.head + name.tail)
-    // As large as the sheet lets it be.
-    const room = w - from - 26, high = h - 24 - 19 - 34, needs = (size: number) => Math.ceil(measure(ask.text, fontAt('korean')(size)) / room * 1.08)
-    const size = [25, 22.5, 20, 18.5, 17, 16, 15, 14].find((s) => needs(s) * s * 1.2 <= high - (s > 17 ? 7 : 0)) ?? 14
-    text.style.fontSize = `${size}px`
-    text.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor(high / (size * 1.2)))))
-    put(text, ask.text)
     put(foot?.querySelector('b') ?? null, ask.canAnswer ? '답하기' : '읽기')
+    if (!previous || previous.folded || previous.w !== w || previous.h !== h ||
+      previous.ask.text !== ask.text || previous.ask.canAnswer !== ask.canAnswer) {
+      put(text, ask.text)
+      fitQuestion(text, QUESTION_SIZES)
+    }
   })
-  const tickLetter = (letter: Letter, unix: number) => {
-    const { ask, w } = letter, span = ask.askedAt === null ? null : spanOf(unix - ask.askedAt), counts = ask.questionCount > 1 && w - wordsAt(letter) - 24 >= COUNTED_W
-    return [counts ? `질문 ${ask.questionCount}개` : null, span === null ? null : `${span.n}${span.unit} 지남`].filter((part) => part !== null).join(' · ')
+  const tickLetter = ({ ask, folded }: Letter, element: HTMLElement, unix: number) => {
+    const footer = element.querySelector('small')
+    if (folded || !footer) return
+    const span = ask.askedAt === null ? null : spanOf(unix - ask.askedAt)
+    const age = span === null ? '' : `${span.n}${span.unit} 지남`
+    const combined = ask.questionCount > 1 ? [`질문 ${ask.questionCount}개`, age].filter(Boolean).join(' · ') : age
+    const fits = !age || ask.questionCount <= 1 || measure(combined, fontAt('small')(13)) <= footer.clientWidth
+    put(footer, fits ? combined : age)
   }
 
   let shown: Lighting | null = null
@@ -97,7 +101,7 @@ export function wordsIn(layer: HTMLElement, measure: Measure): Words {
       completeNames.clear()
       words.sync([...moonWords(plan), ...soulWords(scene, plan, unix, measure, completeNames), ...hallWords(scene, plan, measure)])
       open.sync(plan.letters)
-      open.each((letter, element) => { put(element.querySelector('small'), tickLetter(letter, unix)) })
+      open.each((letter, element) => tickLetter(letter, element, unix))
       if (shown !== null) shine(shown)
     },
     shine,

@@ -2,9 +2,8 @@ name: Test
 
 # Explicit behavior checks on the selected ref. It runs only when someone
 # dispatches it or a caller workflow asks for it. An empty `suite` runs the
-# full root @runtest; named suites run on the targeted path. Both paths
-# install the native media tools, the presentation inputs and pnpm; only the
-# targeted path installs the Codex CLI.
+# full root @runtest. PRs pass canonical suite names, so their host setup
+# can be limited to the tools those suites use.
 on:
   workflow_dispatch:
     inputs:
@@ -55,23 +54,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The full path always builds the Keeper sandbox image. A targeted run
-      # builds it only when a selected suite's source names the image helper
-      # or the real-Docker guard. Every step that builds, uses or drops the
-      # image reads this one output.
-      - name: Decide whether this run builds the Keeper sandbox image
-        id: sandbox
+      - name: Select host tools and Keeper sandbox image for these suites
+        id: setup
         env:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
-          if [ -z "${TARGET_SUITES}" ]; then
-            image=true
-          else
-            image="$(python3 scripts/ci/targeted_suites.py needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
-          fi
-          echo "image=${image}" >> "${GITHUB_OUTPUT}"
-          echo "sandbox image=${image}"
+          python3 scripts/ci/targeted_suites.py workflow-setup \
+            --event "$GITHUB_EVENT_NAME" --suites="$TARGET_SUITES" | tee -a "$GITHUB_OUTPUT"
 
       - name: Setup OCaml toolchain
         uses: ./.github/actions/setup-ocaml-toolchain
@@ -98,14 +88,16 @@ jobs:
       # their dependencies separate from opam and omit optional apt recommends.
       # The preceding dependency action has already refreshed the apt index.
       - name: Install native media verification tools
+        if: steps.setup.outputs.media == 'true'
+        env:
+          PRESENTATION: ${{ steps.setup.outputs.presentation }}
         # Normal runs finish this step in 16-141 s. A slow Ubuntu EC2 mirror
         # (10-60 KB/s for 153 MB) once held a run for 4839 s, and only the job
         # limit (180 min) bounded it. apt keeps finished .deb files in
         # /var/cache/apt/archives and resumes partial/ ones, so a killed
         # attempt is not lost: bound each attempt, repair dpkg state, and
         # call the same command again. 3 x (420 s + 30 s kill grace) stays
-        # under the 25 min step limit. A first-try success runs one apt-get
-        # with the same arguments as before.
+        # under the 25 min step limit.
         # apt leaves a mirror when it fails, not when it is slow: three
         # attempts at 80-165 KB/s from azure.archive.ubuntu.com ended a run
         # (job 157927171966). After a failed attempt, take that mirror out of
@@ -113,9 +105,13 @@ jobs:
         timeout-minutes: 25
         run: |
           set -uo pipefail
+          packages=(poppler-utils ffmpeg imagemagick)
+          if [[ "$PRESENTATION" == true ]]; then
+            packages+=(libreoffice-impress python3-venv)
+          fi
           mirrors=/etc/apt/apt-mirrors.txt
           for attempt in 1 2 3; do
-            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
+            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends "${packages[@]}"; then
               exit 0
             else
               status=$?
@@ -151,7 +147,7 @@ jobs:
       # The full path skips it: in run 50627606397 a failing Codex suite left
       # /tmp/.git, and unrelated suites sharing /tmp then failed.
       - name: Install the Codex CLI for the real-Codex measurements
-        if: inputs.suite != ''
+        if: steps.setup.outputs.codex == 'true'
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -171,6 +167,7 @@ jobs:
           echo "${prefix}/node_modules/.bin" >> "${GITHUB_PATH}"
 
       - name: Prepare managed presentation verification inputs
+        if: steps.setup.outputs.presentation == 'true'
         run: python3 scripts/ci/prepare-presentation-verifier.py
 
       # test_run_local_script builds the PATH a dashboard build would run
@@ -178,6 +175,7 @@ jobs:
       # and bash. Every one but pnpm is on the runner. The version is the one
       # release-build.yml builds the SPA with.
       - name: Make pnpm available to the suites that read a dashboard PATH
+        if: steps.setup.outputs.pnpm == 'true'
         run: corepack enable && corepack prepare pnpm@12.26.0 --activate
 
       - name: Prepare static shim compiler outside the test workers
@@ -190,14 +188,14 @@ jobs:
       # shim. A targeted run that needs the Keeper sandbox image sets one up
       # for the image cache.
       - name: Set up image cache for targeted suites
-        if: inputs.suite != '' && steps.sandbox.outputs.image == 'true'
+        if: inputs.suite != '' && steps.setup.outputs.image == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The release lane exercises the embedded recipe through the shipped CLI.
       # Behavior only needs the same checked-in image; preparing it must not
       # force a separate server build before Dune schedules the full suite.
       - name: Prepare Keeper sandbox image
-        if: steps.sandbox.outputs.image == 'true'
+        if: steps.setup.outputs.image == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_SUMMARY: 'false'
@@ -216,7 +214,7 @@ jobs:
       # have filled the runner root (#45218), so drop the builder cache and
       # record the disk before the suite starts.
       - name: Drop the image build cache the suite never reads
-        if: steps.sandbox.outputs.image == 'true'
+        if: steps.setup.outputs.image == 'true'
         run: |
           docker builder prune --all --force
           df -h /
@@ -261,7 +259,7 @@ jobs:
           # executables together do not fit on the runner. The targeted path
           # builds and runs this many at a time and drops them in between.
           TARGETED_BUILD_BATCH: "200"
-          SANDBOX_IMAGE: ${{ steps.sandbox.outputs.image }}
+          SANDBOX_IMAGE: ${{ steps.setup.outputs.image }}
         # Run the complete root @runtest alias once. The suite wrapper keeps
         # Dune's exit status and full log; the observer emits progress and
         # enforces the outer hang backstop.
@@ -312,7 +310,7 @@ jobs:
       # A run that built the Keeper image checks that it can create and reopen
       # real creative artifacts (scripts/verify-sandbox-creative-tools.py).
       - name: Exercise creative artifacts in the built Keeper image
-        if: steps.sandbox.outputs.image == 'true'
+        if: steps.setup.outputs.image == 'true'
         run: |
           docker run --rm --read-only --network none --cap-drop ALL \
             --security-opt no-new-privileges --user 65532:65532 \

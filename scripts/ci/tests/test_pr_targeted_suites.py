@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pr_targeted_suites import select_suites
-from targeted_suites import suites_need_sandbox
+from targeted_suites import workflow_setup
 
 
 class SelectorTests(unittest.TestCase):
@@ -179,8 +179,38 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), selected)
 
-            self.assertTrue(suites_need_sandbox(root, "whole"))
-            self.assertFalse(suites_need_sandbox(root, "left,right,plain"))
+            self.assertTrue(workflow_setup(root, "whole", pull_request=True)["image"])
+            self.assertFalse(any(workflow_setup(root, "left,right,plain", pull_request=True).values()))
+
+    def test_workflow_installs_the_union_of_selected_tools_and_preserves_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            boundary = tests / "codex_read_boundary"
+            boundary.mkdir(parents=True)
+            (tests / "dune").write_text("(tests (names test_run_local_script test_attachment_store))")
+            (boundary / "dune").write_text("(test (name test_codex_read_boundary))")
+            selected = select_suites(root, [
+                Path("test/test_attachment_store.ml"), Path("test/test_run_local_script.ml"),
+                Path("test/codex_read_boundary/test_codex_read_boundary.ml"),
+            ])
+
+            def tools(event: str, suites: str) -> set[str]:
+                result = subprocess.run(
+                    [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "targeted_suites.py"),
+                     "workflow-setup", "--event", event, "--repo-root", directory, "--suites", suites],
+                    capture_output=True, text=True, check=True,
+                )
+                return {line.removesuffix("=true") for line in result.stdout.splitlines()
+                        if line.endswith("=true")}
+
+            self.assertEqual(tools("pull_request", ",".join(selected)), {"media", "codex", "pnpm"})
+            self.assertEqual(tools("pull_request", "test_verification_presentation"),
+                             {"media", "presentation"})
+            self.assertEqual(tools("workflow_dispatch", "some/alias"),
+                             {"media", "presentation", "pnpm", "codex"})
+            self.assertEqual(tools("workflow_dispatch", ""),
+                             {"media", "presentation", "pnpm", "image"})
 
     def test_cli_reports_sources_outside_selection_scope(self):
         with tempfile.TemporaryDirectory() as directory:

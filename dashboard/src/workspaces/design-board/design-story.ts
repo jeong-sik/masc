@@ -12,7 +12,7 @@ import { FACET_NAMES, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear } from './design-leaf'
 import { sayingOf } from './design-marks'
 import { glassOf } from './design-pinning'
-import type { Design } from './design-store'
+import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
 function storyOf({ drafts, rounds, releases }: Design) {
@@ -97,7 +97,9 @@ function Asked({ board: { installationId, shelf, counter }, round }: { board: Bo
         ${answer?.answer === 'none' && html`<p className="db-verdict">${sayingOf('none', round)}</p>`}
         ${answer !== null && html`<${Reasons} said=${saidIn(answer)} />`}
         ${withdrawn !== null && html`<p className="db-verdict">거둔 물음입니다</p><p className="db-quote">${withdrawn}</p>`}
-        ${answer === null && withdrawn === null && counter.waits(round) && html`<a className="db-key" href=${link}>고르러 가기</a>`}
+        ${answer === null && withdrawn === null && (counter.waits(round)
+          ? html`<a className="db-key" href=${link}>고르러 가기</a>`
+          : html`<p>${counter.of(round).value.kind === 'recorded' ? '답을 맡겼습니다.' : '이미 닫힌 물음입니다.'}</p>`)}
       </div>
     </li>`
 }
@@ -120,7 +122,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
   const story = design === undefined ? [] : storyOf(design)
-  const trouble = known.kind === 'failed' ? known.say : known.kind === 'known' ? known.trouble : undefined
+  const trouble = troubleIn(known)
   const whole = known.kind === 'known' && known.whole
 
   useEffect(() => store.watchDesign(name), [store, name])

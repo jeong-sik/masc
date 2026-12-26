@@ -54,6 +54,11 @@ type host_prompt =
       (** The host's cue that resumes an official-client turn from its
           checkpoint ({!Keeper_direct_checkpoint_continuation.official_resume_message}).
           The requester did not write it. *)
+  | Request_sent_again of { requested_by : person }
+      (** A request that waited for an approval, which the host sends again with
+          the outcome after it ({!Keeper_turn_input.admit_answers}). It opens
+          with the words of [requested_by]. Their own message is earlier in the
+          conversation, unless the run that asked for the approval failed. *)
 
 type t =
   | Host_prompt of host_prompt

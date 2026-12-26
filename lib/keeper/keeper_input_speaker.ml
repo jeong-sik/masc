@@ -15,6 +15,7 @@ type person =
 type host_prompt =
   | Autonomous_wake of { answered_asks : person list }
   | Official_client_resume
+  | Request_sent_again of { requested_by : person }
 
 type t =
   | Host_prompt of host_prompt
@@ -48,15 +49,22 @@ let equal_person left right =
   | Agent_session _, (Owner | Owner_account _ | Keeper _ | External _ | Guest _) -> false
 ;;
 
+let equal_host_prompt left right =
+  match left, right with
+  | Autonomous_wake { answered_asks = left }, Autonomous_wake { answered_asks = right } ->
+    List.equal equal_person left right
+  | Official_client_resume, Official_client_resume -> true
+  | Request_sent_again { requested_by = left }, Request_sent_again { requested_by = right } ->
+    equal_person left right
+  | Autonomous_wake _, (Official_client_resume | Request_sent_again _)
+  | Official_client_resume, (Autonomous_wake _ | Request_sent_again _)
+  | Request_sent_again _, (Autonomous_wake _ | Official_client_resume) -> false
+;;
+
 let equal left right =
   match left, right with
   | Person left, Person right -> equal_person left right
-  | ( Host_prompt (Autonomous_wake { answered_asks = left })
-    , Host_prompt (Autonomous_wake { answered_asks = right }) ) ->
-    List.equal equal_person left right
-  | Host_prompt Official_client_resume, Host_prompt Official_client_resume -> true
-  | Host_prompt (Autonomous_wake _), Host_prompt Official_client_resume
-  | Host_prompt Official_client_resume, Host_prompt (Autonomous_wake _)
+  | Host_prompt left, Host_prompt right -> equal_host_prompt left right
   | Person _, Host_prompt _ | Host_prompt _, Person _ -> false
 ;;
 
@@ -94,6 +102,12 @@ let to_json = function
   | Host_prompt Official_client_resume ->
     `Assoc
       [ "kind", `String "host_prompt"; "host_prompt", `String "official_client_resume" ]
+  | Host_prompt (Request_sent_again { requested_by }) ->
+    `Assoc
+      [ "kind", `String "host_prompt"
+      ; "host_prompt", `String "request_sent_again"
+      ; "requested_by", person_to_json requested_by
+      ]
 ;;
 
 open Result.Syntax
@@ -192,7 +206,7 @@ let person_of_fields kind fields =
     let* () = check_fields [ "kind"; "name" ] fields in
     let* name = string_field "name" fields in
     Ok (Agent_session name)
-  | "host_prompt" -> malformed "a host prompt cannot answer an Ask"
+  | "host_prompt" -> malformed "a host prompt is not a person"
   | other -> unknown_kind fields (Printf.sprintf "input speaker kind %S is unknown" other)
 ;;
 
@@ -228,6 +242,12 @@ let of_json json =
        let* () = check_fields [ "kind"; "host_prompt"; "answered_asks" ] fields in
        let* answered_asks = answered_asks_of_fields fields in
        Ok (Host_prompt (Autonomous_wake { answered_asks }))
+     | "request_sent_again" ->
+       let* () = check_fields [ "kind"; "host_prompt"; "requested_by" ] fields in
+       let* requester = field "requested_by" fields in
+       let* person_kind, person_fields = tagged_object requester in
+       let* requested_by = person_of_fields person_kind person_fields in
+       Ok (Host_prompt (Request_sent_again { requested_by }))
      | other ->
        unknown_kind fields (Printf.sprintf "input speaker host prompt %S is unknown" other))
   | person_kind ->
@@ -301,6 +321,10 @@ let header_value = function
       "host:autonomous_wake(answered_asks=%s)"
       (String.concat "," (List.map person_header_value answered_asks))
   | Present (Host_prompt Official_client_resume) -> "host:official_client_resume"
+  | Present (Host_prompt (Request_sent_again { requested_by })) ->
+    Printf.sprintf
+      "host:request_sent_again(requested_by=%s)"
+      (person_header_value requested_by)
   | Invalid detail -> Printf.sprintf "invalid(%S)" detail
   | Duplicate -> "duplicate"
 ;;

@@ -761,7 +761,9 @@ let test_judge_effect_prompt_comes_from_registry () =
       | Person (Keeper _) -> Some (Person (Agent_session "client"))
       | Person (Agent_session _) -> Some (Host_prompt (Autonomous_wake { answered_asks = [] }))
       | Host_prompt (Autonomous_wake _) -> Some (Host_prompt Official_client_resume)
-      | Host_prompt Official_client_resume -> None
+      | Host_prompt Official_client_resume ->
+        Some (Host_prompt (Request_sent_again { requested_by = Owner }))
+      | Host_prompt (Request_sent_again _) -> None
     in
     let rec from speaker = speaker :: Option.fold ~none:[] ~some:from (after speaker) in
     let words speaker =
@@ -776,6 +778,7 @@ let test_judge_effect_prompt_comes_from_registry () =
           (String_util.contains_substring prompt ("`" ^ name ^ "`")))
       ("request_context.initial.user_message_metadata"
        :: "answered_asks"
+       :: "requested_by"
        :: List.concat_map words (from (Speaker.Person Speaker.Owner)))
 ;;
 

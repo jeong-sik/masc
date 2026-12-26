@@ -18,3 +18,7 @@
   (`owner_account`), and so is their answer to the Keeper's question there. It had the same mark as
   an account that nobody checked (`external`), so a judge, and the Keeper itself, could not tell that
   the owner had asked.
+- A request that goes on after an approval is stored as the host's text (`request_sent_again`) with
+  who had asked, because the host sends it again with the outcome of the approval after it. It was
+  stored as the message of the person who had asked, so a judge of a later turn could take the outcome
+  for their words. The message they sent stays theirs.

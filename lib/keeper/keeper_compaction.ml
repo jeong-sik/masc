@@ -343,12 +343,16 @@ let last_held_index
    speaker, fixed where the message was created, is a person. A host prompt
    (the autonomous wake, an official-client resume) is text the host wrote,
    and an Ask answer quoted in the wake answers a request rather than making
-   one. A message whose speaker is unknown is not taken for a person. *)
+   one. A request the host sent again is still the person's: the run that asked
+   for the approval may have failed and left no message of theirs. A message
+   whose speaker is unknown is not taken for a person. *)
 let person_request_text (msg : Agent_core.Types.message) =
   if Llm_provider.Message_origin_lowering.is_caller_query msg
   then
     match Keeper_input_speaker.classify msg.metadata with
-    | Keeper_input_speaker.Present (Keeper_input_speaker.Person _) ->
+    | Keeper_input_speaker.Present
+        ( Keeper_input_speaker.Person _
+        | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Request_sent_again _) ) ->
       first_nonblank_text msg.content
     | Keeper_input_speaker.Present
         (Keeper_input_speaker.Host_prompt

@@ -43,6 +43,8 @@ let all_speakers =
   ; S.Person (S.Agent_session "codex-session")
   ; S.Host_prompt (S.Autonomous_wake { answered_asks = [] })
   ; S.Host_prompt S.Official_client_resume
+  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Owner })
+  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Guest account })
   ; S.Host_prompt
       (S.Autonomous_wake
          { answered_asks =
@@ -86,6 +88,14 @@ let test_invalid_json_is_rejected () =
         [ "kind", `String "host_prompt"
         ; "host_prompt", `String "autonomous_wake"
         ; "answered_asks", `List [ S.to_json (S.Host_prompt (S.Autonomous_wake { answered_asks = [] })) ]
+        ]);
+  rejected "request sent again without who asked"
+    (`Assoc [ "kind", `String "host_prompt"; "host_prompt", `String "request_sent_again" ]);
+  rejected "request sent again for a host prompt"
+    (`Assoc
+        [ "kind", `String "host_prompt"
+        ; "host_prompt", `String "request_sent_again"
+        ; "requested_by", S.to_json (S.Host_prompt S.Official_client_resume)
         ]);
   rejected "not an object" (`String "owner")
 

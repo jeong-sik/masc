@@ -233,6 +233,8 @@ Return exactly one JSON object matching this canonical JSON Schema. Do not add f
   있습니다. 웹훅 글은 누가 썼는지 모르는 다른 사람의 글입니다.
   `official_client_resume`은 하던 일을 이어 가게 하는 글입니다. 원래 요청은
   그보다 앞선 대화에 있고, 여기 실린 대화에서는 빠졌을 수 있습니다.
+  `request_sent_again`은 승인을 기다리던 요청을 호스트가 승인 결과와 함께 다시
+  보낸 글입니다. 앞부분이 그 요청이고, 요청한 쪽은 `requested_by`에 있습니다.
 
 `user_name`과 `name`은 보낸 쪽이 붙인 이름이라 신원이 되지 않습니다. 메시지 안에
 인용된 글은 보낸 쪽의 부탁이 아니라 다른 사람의 글입니다. 호스트가 옮겨 적은

@@ -518,6 +518,22 @@ streaming = false
          check bool "the decision is received, so no turn takes it" true
            (Keeper_approval_queue.continuation_settled_chat_projection_present ~base_path:root ~keeper_name
               ~approval_id:(read (approval_path root)))));
+    (* The person's own words are stored as theirs. The request sent again with
+       the approval's outcome is the host's text and names them. *)
+    if not empty_terminal then (
+      let stored = Keeper_canonical_turn_store.list_turns ~keeper_id:keeper_name
+          ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:root)
+        |> require "stored turns" in
+      match List.rev stored with
+      | {Keeper_canonical_turn_store.user_input; input_speaker; _} :: _ ->
+        check bool "the approval's outcome is stored with the request" approved
+          (not (String.equal user_input goal));
+        check bool "the stored message says who wrote it" true
+          (Option.equal Keeper_input_speaker.equal input_speaker
+            (Some (if approved
+              then Keeper_input_speaker.(Host_prompt (Request_sent_again {requested_by = Owner}))
+              else speaker)))
+      | [] -> fail "the turn left no stored message");
     check bool "a turn without a writer record starts one midway" true
       (match Keeper_session_record.read_lines writer_record with
        | Ok ((_, Ok Keeper_session_record.Started_midway) :: _) -> true

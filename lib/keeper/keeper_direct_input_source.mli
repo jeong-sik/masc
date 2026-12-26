@@ -15,7 +15,8 @@ val of_admitted_input :
     speaker fields and their kind, so the model knows whether the writer is
     the Keeper's owner, a guest, or an account nobody checked; an agent session
     retains the name its caller gave, unverified;
-    Host retains only its cue kind. The caller retains this original operation source when
+    Host retains only its cue kind, except that a request the host sent again
+    keeps the source of whoever asked. The caller retains this original operation source when
     a host-authored cue resumes the operation. [input_marker] is the mark
     every host line of the operation's rendered user message opens with
     ({!Keeper_input_entry.render}). No registry I/O occurs. *)

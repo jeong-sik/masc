@@ -22,7 +22,7 @@ function arch(x0: number, x1: number, base: number, spring: number, apex: number
 /** What the stone shows, so that it is cut anew only when that changes. */
 export function stoneKey(plan: Plan, flameOf: (keeper: string) => Flame): string {
   const heaviest = heavy(plan)
-  return JSON.stringify([plan.hall.key, plan.hall.sortedAt, plan.hall.lines.band, plan.moons.map((m) => m.flow.tint), heaviest === null ? null : [Math.round(heaviest.x), Math.round(heaviest.y), Math.round(heaviest.r)],
+  return JSON.stringify([plan.hall.key, plan.hall.sortedAt, plan.hall.lines.band, plan.hall.lines.lip, plan.moons.map((m) => m.flow.tint), heaviest === null ? null : [Math.round(heaviest.x), Math.round(heaviest.y), Math.round(heaviest.r)],
     plan.souls.map((s) => s.seat.place === 'floor' ? [Math.round(s.seat.x), Math.round(s.seat.w), s.flame === null ? 0 : [flameOf(s.name), Math.ceil(s.flame.full * HEATS)]] : 0)])
 }
 

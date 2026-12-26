@@ -55,6 +55,11 @@ export interface Plan {
 }
 
 const FULL_SEC = 5400
+/** A full candle and flame together, in portrait units. */
+const CANDLE_HEIGHT = 1.36
+const MIN_PORTRAIT = 24
+const FOOT_OFFSET = 12
+const MIN_CLOTH = 29
 /** What a tag on a small cloth covers of it. */
 export const TAG = 9
 
@@ -64,9 +69,24 @@ export const nameSizes = (seat: Seat, wide: boolean, s: number): { readonly head
   return { tail, head: Math.max(12, tail * 0.62) }
 }
 
+/** The crypt grows upwards. Take the space for portraits out of the hanging
+ * cloths before laying out the floor. Keep the original hall in Held, so the
+ * cloths regain their length when the questions or moons change. */
+function fitFloor(hall: Hall, moons: readonly Moon[]): Hall {
+  const { lines } = hall
+  if (lines.gallery !== null || hall.floor === 0) return hall
+  const dark = moons.length === 0 ? eclipseOf(hall) : null
+  const bottom = Math.max(lines.band + 6, dark === null ? 0 : dark.y + dark.r + 12,
+    ...moons.filter(m => m.as === 'vault').map(m => m.y + m.r * 1.2))
+  const lip = bottom + CANDLE_HEIGHT * MIN_PORTRAIT + FOOT_OFFSET * lines.s
+  const shift = clamp(0, lip - lines.lip, lines.drop - MIN_CLOTH)
+  return shift === 0 ? hall : { ...hall, lines: { ...lines, lip: lines.lip + shift, drop: lines.drop - shift } }
+}
+
 export function planOf(scene: LanesScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, held: Held | null, measure: Measure, candleOf: (keeper: string) => Candle | null, steady = false): { readonly plan: Plan; readonly held: Held } {
-  const next = hallOf(scene, size, unix, held, steady), { hall, at } = next, { lines } = hall
-  const floor = floorOf(hall, next.wide, at), known = new Map(scene.keepers.map((k) => [k.name, k])), moons = moonsOf(hall, scene.flows ?? [], measure)
+  const next = hallOf(scene, size, unix, held, steady), { at } = next
+  const moons = moonsOf(next.hall, scene.flows ?? [], measure), hall = fitFloor(next.hall, moons), { lines } = hall
+  const floor = floorOf(hall, next.wide, at), known = new Map(scene.keepers.map((k) => [k.name, k]))
   const seats = [...floor, ...hall.seats.slice(hall.floor)], overhead = hall.seats.filter((seat) => seat.place === 'gallery')
   // The cloths share one scale, so that the longest still ends above the names.
   const most = Math.max(1, ...at.slice(0, hall.floor).map((name) => known.get(name ?? '')?.backlog ?? 0)), widest = Math.max(1, ...floor.map((seat) => seat.w)) - 14
@@ -79,13 +99,14 @@ export function planOf(scene: LanesScene, size: Pick<StageSize, 'width' | 'heigh
     const keeper = known.get(at[i] ?? '')
     if (keeper === undefined) { free.push(seat); continue }
     const candle = candleOf(keeper.name), turns = keeper.activity === 'turning'
-    const full = !turns ? 0 : keeper.turnStartedAt === null ? 0.04 : clamp(0.02, Math.sqrt((unix - keeper.turnStartedAt) / FULL_SEC), 1), burnt = burntBy(turns ? full : 0)
+    const full = !turns ? 0 : keeper.turnStartedAt === null ? 0.04 : clamp(0.02, Math.sqrt(Math.max(0, unix - keeper.turnStartedAt) / FULL_SEC), 1), burnt = burntBy(turns ? full : 0)
     const mood: Mood = keeper.activity === 'unobserved' ? 'ghost' : turns ? 'awake' : seat.place === 'floor' ? 'out' : seat.place
     if (seat.place === 'floor') {
       const wide = next.wide.has(keeper.name), left = seat.x - seat.w / 2, right = seat.x + seat.w / 2
       const near = seat.w * 0.22, under = moons.filter((m) => m.as === 'vault' && m.x + m.r > left && m.x - m.r < right)
       const above = lines.gallery === null ? Math.max(lines.band + 6, dark !== null && left < dark.x + dark.r && right > dark.x - dark.r ? dark.y + dark.r + 12 : 0, ...under.map((m) => m.y + m.r * 1.2)) : overhead.some((s) => s.x + s.w / 2 > seat.x - near && s.x - s.w / 2 < seat.x + near) ? lines.ceiling : lines.gallery - 6
-      const foot = lines.lip - 12 * lines.s, sky = foot - above, k = Math.min(seat.w <= 104 ? seat.w * 1.28 : 133 + (seat.w - 104) * 0.8, sky / 1.36, lines.gallery === null ? 330 : (foot - lines.ceiling) * 0.95)
+      const foot = lines.lip - FOOT_OFFSET * lines.s, sky = Math.max(MIN_PORTRAIT * CANDLE_HEIGHT, foot - above)
+      const k = Math.min(seat.w <= 104 ? seat.w * 1.28 : 133 + (seat.w - 104) * 0.8, sky / CANDLE_HEIGHT, lines.gallery === null ? 330 : (foot - lines.ceiling) * 0.95)
       const body = bodyOf(candle, k, burnt), low = k * 0.4, high = Math.max(low, Math.min(k * 1.15, sky - body.tall - (full > 0.4 || wide ? 0 : 19)))
       const flame = turns ? { h: low + (high - low) * full, w: k * (0.28 + 0.36 * full), full } : null
       const top = foot - body.tall, cloth = clothOf(keeper, seat, wide, wide ? wideDrop : lines.drop, unit, shares.get(keeper.name) ?? [], measure)
@@ -117,7 +138,7 @@ function clothOf(keeper: SceneKeeper, seat: Seat, wide: boolean, drop: number, u
   const { backlog } = keeper
   if (backlog === null || backlog === 0) return null
   const area = unit * backlog, room = seat.w - (wide ? 14 : 8), number = String(backlog), per = measure(number, fontAt('number')(100)) / 100
-  const w = clamp(Math.max(24, 17 * per + 10), wide ? Math.max(area / drop, 60) : Math.sqrt(area), room), tag = shares.length > 0 && !wide ? TAG : 0, h = Math.min(drop, Math.max(29, area / w) + 2 * tag)
+  const w = clamp(Math.max(24, 17 * per + 10), wide ? Math.max(area / drop, 60) : Math.sqrt(area), room), tag = shares.length > 0 && !wide ? TAG : 0, h = Math.min(drop, Math.max(MIN_CLOTH, area / w) + 2 * tag)
   const said = wide && h >= 80
   return { said, w, h, number, size: Math.max(16, Math.min((said ? h - 17 : h - tag) * (wide ? 0.94 : 0.74), (w - 8) / per)), shares }
 }

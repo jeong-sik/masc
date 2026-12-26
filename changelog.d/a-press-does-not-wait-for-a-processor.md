@@ -1,0 +1,3 @@
+### Performance
+
+- On a busy Mac a key press on the DOS or the MSX machine no longer waits behind builds and virtual machines. The two workers now run above ordinary processes, as the server has since 0.91.0. In a test on a 16-core Mac with a load average in the hundreds, the median press took 0.44 seconds instead of 20.8 on the DOS machine and 0.06 seconds instead of 2.9 on the MSX. While a machine computes, builds and virtual machines on the same Mac get up to one processor core less. A worker started with `nice`, or held to a lower priority by `taskpolicy`, keeps that priority and says so in the log. No other setting turns this off. Machines in a container and on Linux are unchanged.

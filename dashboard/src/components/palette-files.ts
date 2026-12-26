@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { resolveCopy, type BilingualCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import type { LocalPalette, PaletteError } from '../lib/local-palettes'
-import { installPalette, removePalette, userPrefs } from '../lib/user-prefs'
+import { installPalette, removePalette, userPrefs, userPrefsSaved } from '../lib/user-prefs'
 
 const EXAMPLE: LocalPalette = {
   id: 'lagoon', name: '산호초', base: 'glass', background: '#071d22', panel: '#0d3036',
@@ -43,20 +43,28 @@ export function PaletteFiles() {
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
+    const initial = userPrefs.peek().theme
     pending.current = file
     setProblem(null)
     setNotice('')
     setRemove(null)
-    if (file.size > MAX_FILE_BYTES) return setProblem('size')
+    if (file.size > MAX_FILE_BYTES) {
+      pending.current = null
+      return setProblem('size')
+    }
     let contents: string
     try {
       contents = await file.text()
     } catch {
-      if (pending.current === file && input.isConnected) setProblem('read')
+      if (pending.current === file && input.isConnected) {
+        pending.current = null
+        setProblem('read')
+      }
       return
     }
     if (pending.current !== file || !input.isConnected) return
     pending.current = null
+    if (userPrefs.peek().theme !== initial) return
     let raw: unknown
     try {
       raw = JSON.parse(contents)
@@ -94,6 +102,10 @@ export function PaletteFiles() {
         en: 'Edit the name and colours in the example JSON. Palettes stay in this browser.',
       })}</p>
       ${problem && html`<p role="alert" className="ap-error">${resolveCopy(ERRORS[problem])}</p>`}
+      ${!userPrefsSaved.value && html`<p role="alert" className="ap-error">${resolveCopy({
+        ko: '브라우저에 저장하지 못했습니다. 새로고침하면 변경 내용이 사라집니다.',
+        en: 'Could not save to this browser. Changes will be lost on reload.',
+      })}</p>`}
       <span role="status">${notice}</span>
       ${palettes.map(p => html`
         <div className="dl-files-row" key=${p.id}>

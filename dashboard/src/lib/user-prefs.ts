@@ -212,7 +212,11 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
   }
 }
 
+const prefsSaved = signal(true)
+export const userPrefsSaved: ReadonlySignal<boolean> = prefsSaved
+
 const storedPrefs = persistentSignal<UserPrefs>({
+  onWrite: saved => { prefsSaved.value = saved },
   key: USER_PREFS_STORAGE_KEY,
   defaultValue: DEFAULT_USER_PREFS,
   deserialize: (raw: string) => sanitizeUserPrefs(JSON.parse(raw)),
@@ -277,6 +281,14 @@ function applyDocumentPrefs(): void {
   root.style.setProperty('--chat-measure', CHAT_MEASURE_MAP[prefs.chatMeasure])
   root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
   root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
+
+  // The installed app starts with the manifest's default. Once CSS is
+  // present the browser bar follows the same surface as the document.
+  const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (chrome) {
+    const surface = getComputedStyle(root).getPropertyValue('--bg-0').trim()
+    if (surface && surface !== chrome.content) chrome.content = surface
+  }
 }
 
 export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {

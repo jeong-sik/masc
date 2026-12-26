@@ -11,6 +11,8 @@ interface PersistentSignalOptions<T> {
   serialize?: (v: T) => string
   /** Optional custom deserializer — default is JSON.parse. */
   deserialize?: (raw: string) => T
+  /** Changes still apply in this tab when storage is unavailable. */
+  onWrite?: (saved: boolean) => void
 }
 
 /** Pure: parse a raw localStorage string into the expected type.
@@ -65,8 +67,10 @@ export function persistentSignal<T>(options: PersistentSignalOptions<T>): Signal
       try {
         window.localStorage.setItem(key, serialize(next))
       } catch {
-        // Quota exceeded / private mode — swallow. Reads still work.
+        options.onWrite?.(false)
+        return
       }
+      options.onWrite?.(true)
     })
   }
 

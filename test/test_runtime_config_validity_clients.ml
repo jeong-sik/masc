@@ -210,14 +210,8 @@ let test_runtime_provider_disable_excludes_its_bindings () =
         (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
 ;;
 
-(* The other half of masc#28403: the binding namespace is now the set of
-   declared providers, not "every top-level table that is not reserved". Both
-   tables below exist in the live runtime.toml and are read by other parsers;
-   under the old exclusion rule each parsed as a binding whose provider did not
-   exist, which is why an unresolved binding had to be dropped quietly for boot
-   to survive at all. If this test fails with a dangling-binding error, the
-   namespace has been re-opened and the check above is load-bearing for config
-   sections it was never meant to judge. *)
+(* Only providers bind runtimes. Other settings tables can also contain
+   names like an account's. *)
 let test_non_provider_namespaces_are_not_bindings () =
   let runtime_toml =
     "[providers.local]\n\
@@ -227,8 +221,8 @@ let test_non_provider_namespaces_are_not_bindings () =
      [voice.local_playback]\n\
      enabled = true\n\
      \n\
-     [fusion.presets]\n\
-     quorum = \"three\"\n\
+     [keeper_readers]\n\
+     operator_keepers = \"admins\"\n\
      \n\
      [runtime]\n\
      default = \"main\"\n\

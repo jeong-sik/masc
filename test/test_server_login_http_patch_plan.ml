@@ -198,7 +198,7 @@ let schedule_targets () =
   | Replied _ -> Alcotest.fail "expected the repaired proposal"
 
 let proposal () =
-  with_editor (fun ~plan ~keeper ~file ~save:_ ~revoke:_ ->
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save:_ ->
     let turn ~prompt ~tools =
       let input = Yojson.Safe.from_string prompt in
       Alcotest.(check string) "the exact user plan" instruction (U.to_string (U.member "plan" input));
@@ -232,7 +232,7 @@ let proposal () =
     Alcotest.(check bool) "no save" false (Sys.file_exists file))
 
 let failure () =
-  with_editor (fun ~plan ~keeper ~file ~save ~revoke:_ ->
+  with_editor (fun ~plan ~keeper ~file ~revoke:_ ~save ->
     let accepted tools = expect "proposal" true (propose tools [addition keeper]) in
     let answer : R.answer = plan (fun ~prompt:_ ~tools ->
       accepted tools;
@@ -253,7 +253,7 @@ let failure () =
     Alcotest.(check string) "the concurrent save stands" "Another draft" stored.name)
 
 let revoked () =
-  with_editor (fun ~plan ~keeper ~file ~save:_ ~revoke ->
+  with_editor (fun ~plan ~keeper ~file ~revoke ~save:_ ->
     let answer : R.answer = plan (fun ~prompt:_ ~tools ->
       expect "initial proposal" true (propose tools [addition keeper]);
       revoke ();

@@ -1,7 +1,7 @@
 /** Where the panes of the window stand: one for each flow while there is room, and small quarries at the foot for the others. */
 
 import type { SceneFlow } from '../scene'
-import { amount, fitLines, type Measure } from '../kit/words'
+import { amount, fitLines, type FittedLines, type Measure } from '../kit/words'
 import { FACE } from './fonts'
 import { footOf, type Foot } from './foot'
 
@@ -19,7 +19,7 @@ export interface Pane {
   readonly h: number
   /** Middle of its words. */
   readonly cy: number
-  readonly word: { readonly size: number; readonly lines: readonly string[] }
+  readonly word: FittedLines
   readonly number: { readonly size: number; readonly text: string; readonly width: number }
   /** From the left of the window: where the lead runs between the name and the number. */
   readonly cut: number
@@ -151,7 +151,7 @@ function paneOf(flow: SceneFlow, y: number, h: number, below: number | null, wid
     return { share, numberWidth, word: wordBeside(numberWidth) }
   }
   const tries = [attempt(1), ...[0.8, 0.62, 0.48].filter((share) => digits * share >= 22).map(attempt)]
-  const whole = tries.filter(({ word }) => !word.lines.some((line) => line.endsWith('…')))
+  const whole = tries.filter(({ word }) => !word.clipped)
   const { numberWidth, word: fitted } = whole.find(({ share, word }) => share >= 0.8 && word.lines.length === 1) ?? whole[0] ?? tries.at(-1) ?? attempt(1)
   const word = fitted.lines.length === 1 ? fitted : { ...fitted, size: Math.min(fitted.size, (room - 8) / 2.15) }
   const size = digits * numberWidth / natural

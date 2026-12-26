@@ -19,6 +19,23 @@ const crowd = (asks: number): FlowScene => scene(
 
 const middle = (box: Box) => [box.x + box.width / 2, box.y + box.height / 2] as const
 
+it('offers a caption only for omitted names and updates it on the same flow', () => {
+  const words = wordsIn(document.createElement('div'), measure)
+  const captions = (name: string, title: string) => {
+    const facts = scene([working(name)], [{ ...flow('source', 0, [[name, 10]]), name: title }])
+    const shown = plan(facts)
+    words.place(facts, shown, NOW)
+    return [
+      words.spokenName(facts, shown, { kind: 'flow', id: 'source' })?.text ?? null,
+      words.spokenName(facts, shown, { kind: 'keeper', id: name })?.text ?? null,
+    ]
+  }
+  const longName = 'Ada'.repeat(54), longTitle = '소식'.repeat(120)
+  expect(captions('…Ada', '소식…')).toEqual([null, null])
+  expect(captions(longName, longTitle)).toEqual([longTitle, longName])
+  expect(captions('…Ada', '소식…')).toEqual([null, null])
+})
+
 describe('a hall of any size', () => {
   it('leaves room to light and select a candle below the moons on a short stage', () => {
     const size = { width: 1040, height: 504 }, facts = sample(140, 45)

@@ -13,6 +13,7 @@ import { rowLabels, spanInto } from './row-labels'
 import { standLabels } from './stand-labels'
 
 export interface Labels {
+  readonly showsName: (keeper: string) => boolean
   readonly place: (scene: FlowScene, plan: Plan) => void
   readonly tick: (unix: number) => void
   readonly shine: (plan: Plan, shine: Lighting) => void
@@ -57,10 +58,14 @@ export function labelsIn(layer: HTMLElement, portrait: (keeper: string) => HTMLI
     at(element, n.x, n.y)
     put(element, `+${amount(n.count)}`)
   })
-  const rows = rowLabels(layer, faces, measure), stands = standLabels(layer, faces, measure)
+  const completeNames = new Set<string>()
+  const rows = rowLabels(layer, faces, measure, completeNames)
+  const stands = standLabels(layer, faces, measure, completeNames)
 
   return {
+    showsName: keeper => completeNames.has(keeper),
     place(scene, plan) {
+      completeNames.clear()
       const known = new Map(scene.keepers.map((k) => [k.name, k]))
       letters.sync(plan.strip.letters)
       rows.place(plan, known)

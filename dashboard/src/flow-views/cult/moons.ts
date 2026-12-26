@@ -59,9 +59,9 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
     const sky = lines.band === 6 && x + Math.max(r * 1.24, 50) > hall.width - COUNT_W ? 174 * lines.s : lines.band + low
     if (r >= HORNED) {
       const large = r >= 90, held = r >= 52 ? fitLines(flow.name, core * (large ? 1.62 : 1.46), { from: large ? r * 0.19 : Math.max(12.5, r * 0.2), to: large ? 14 : 12.5 }, 2, fontAt('korean'), measure) : null
-      const whole = held !== null && (large || !held.lines.some((line) => line.endsWith('…')))
-      const above = whole ? null : fitLines(flow.name, Math.max(r * 2, Math.min(room + 30, roomOver(x))), { from: 17, to: 13 }, 2, fontAt('korean'), measure)
-      const head = above === null ? 0 : above.lines.length * above.size * LINE + 2
+      const whole = held !== null && (large || !held.clipped)
+      const title = whole ? held : fitLines(flow.name, Math.max(r * 2, Math.min(room + 30, roomOver(x))), { from: 17, to: 13 }, 2, fontAt('korean'), measure)
+      const head = whole ? 0 : title.lines.length * title.size * LINE + 2
       const y = id === vault.main ? Math.max(r * 1.05 + 8, lines.band > 6 ? 157 * lines.s : r * 1.05 + 14 + head + low * 0.6) : Math.min(sky + titled + head + r * 1.05 + 5, Math.max(floorOfVault - r - 2, sky + head + r))
       const number = numberIn(flow, core * 1.72, whole ? r * (large ? 0.56 : 0.6) : r * 0.78)
       const nameTop = whole ? y + (held.lines.length > 1 ? r * 0.08 : r * 0.15) : y - r * 1.04 - head
@@ -69,7 +69,7 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
       return [{
         flow, x, y, r, as: 'vault', unknown,
         number: number === null ? null : { ...number, y: whole ? y - r * (held.lines.length > 1 ? 0.2 : 0.14) : y },
-        name: { ...(whole ? held : above ?? { size: 13, lines: [] }), inside: whole, x, top: nameTop, align: 'middle' },
+        name: { ...title, inside: whole, x, top: nameTop, align: 'middle' },
         source: from === null || measure(from, fontAt('small')(sourceSize)) > core * 1.3 ? null : { text: from, y: y - core * 0.72, size: sourceSize },
       }]
     }

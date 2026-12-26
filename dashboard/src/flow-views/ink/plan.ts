@@ -77,7 +77,7 @@ function stonesOf(flows: readonly SceneFlow[], room: Room, measure: Measure): re
   let x = 20
   for (const [i, { flow, name }] of named.entries()) {
     const w = names ? widths[i] ?? 0 : pitch
-    stones.push({ flow, x, y, w: w - 4, name: names ? name : '' })
+    stones.push({ flow, x, y, w: w - 4, name: names ? name : null })
     x += w
   }
   return stones

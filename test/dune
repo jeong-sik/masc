@@ -701,7 +701,6 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -1058,7 +1057,6 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -4088,6 +4086,7 @@
 (include stanzas/test_graphql_logs_and_keeper_memory.inc)
 (include stanzas/test_graphql_ops_core.inc)
 (include stanzas/test_graphql_goal_confirmation.inc)
+(include stanzas/test_graphql_prompt_writes.inc)
 (include stanzas/test_graphql_lane_addons.inc)
 (include stanzas/test_graphql_merged_activity.inc)
 

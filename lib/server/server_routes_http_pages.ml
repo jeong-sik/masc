@@ -709,6 +709,7 @@ let with_graphql_caller state reqd f =
         ; board_reader = Keeper_access.board_reader ~state:authz_state caller
         ; reads_attachment =
             Server_auth_context.may_read_attachment ~state:authz_state ~caller
+        ; refresh_curator = Server_workspace_memory_curator.request
         ; authz_state
         ; observer_instance_id = Server_observer_scope.instance_id scope
         }

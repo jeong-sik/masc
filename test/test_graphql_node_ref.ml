@@ -35,7 +35,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Keeper_tool_approval id
     | Wiki_page id
     | Repository id
-    | Published_artifact id -> id
+    | Published_artifact id
+    | Prompt (Item id | Override id) -> id
     | Keeper_group (Keeper_group_ref.Named name) -> "named " ^ name
     | Keeper_group Keeper_group_ref.Ungrouped -> "ungrouped"
     | Board (Post id) -> Board_types.Post_id.to_string id
@@ -90,6 +91,8 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
           ; turn_ref = Ids.Turn_ref.make ~trace_id:"trace-1-00000" ~absolute_turn:7
           }
       , "KeeperTurn:alpha/trace-1-00000%237" )
+    ; (Prompt (Item "keeper"), "PromptItem:keeper")
+    ; (Prompt (Override "keeper"), "PromptOverride:keeper")
     ]
 
 let test_samples_cover_every_node_type () =
@@ -146,6 +149,8 @@ let test_decode_reads_back_every_constructor () =
             ; Keeper_tool_approval value
             ; Wiki_page value
             ; Repository value
+            ; Prompt (Item value)
+            ; Prompt (Override value)
             ])
         values
     @ List.concat_map

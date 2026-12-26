@@ -2,9 +2,9 @@
  * One preset, named rather than counted (`Query.preset`).
  *
  * - Each prompt override the preset holds is compared with the text in force
- *   now (the prompt catalog the Prompts view already read). A restore sets
+ *   now (the list the Prompts view already read). A restore sets
  *   the overrides exactly, so an override in force now that the preset does
- *   not hold is listed as one the restore clears. Until the catalog is read
+ *   not hold is listed as one the restore clears. Until the list is read
  *   it says it cannot tell what the restore clears.
  * - Keeper instructions, runtime assignments and internal jobs are listed as
  *   the preset would write them. Whoever may not read a Keeper sees its row
@@ -24,11 +24,13 @@
 import { html } from '../../lib/html'
 import { Fragment, useEffect, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
-import { graphql } from 'relay-runtime'
+import { graphql, useFragment } from 'react-relay'
 import { resourceCache, sessionEpoch } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import type { PresetDetailOverrides_catalog$key } from '../../__generated__/PresetDetailOverrides_catalog.graphql'
+import type { PresetDetailPrompt_prompt$key } from '../../__generated__/PresetDetailPrompt_prompt.graphql'
 import type {
   PresetDetailQuery,
   PresetDetailQuery$data,
@@ -45,7 +47,25 @@ import {
   type PresetShow,
   type PresetSnapshot,
 } from './presets-wire'
-import type { PromptCatalog } from './prompts-wire'
+
+const overridesFragment = graphql`
+  fragment PresetDetailOverrides_catalog on PromptCatalog {
+    prompts {
+      key
+      source
+      ...PresetDetailPrompt_prompt
+    }
+  }
+`
+
+/** `key` and `source` are what the list above reads: an answer that holds a changed prompt has to bring them too. */
+const promptFragment = graphql`
+  fragment PresetDetailPrompt_prompt on PromptItem {
+    key
+    source
+    effective
+  }
+`
 
 export const presetDetailQuery = graphql`
   query PresetDetailQuery($name: String!) {
@@ -258,7 +278,8 @@ export function loadPresetShow(name: string, reason: 'mount' | 'manual') {
 
 export interface PresetDetailProps {
   readonly name: string
-  readonly catalog: PromptCatalog | null
+  /** The shared prompts as the page read them; `null` until it has. */
+  readonly catalog: PresetDetailOverrides_catalog$key | null
   /** Prompts with a draft the Prompts view has not saved. */
   readonly promptDrafts: readonly string[]
   readonly canEdit: boolean
@@ -291,38 +312,49 @@ function Section({ title, count, children }: { title: string; count: number; chi
   `
 }
 
-function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: PromptCatalog | null }) {
+/** One text the preset holds, beside the text in force. */
+function Override(props: {
+  override: PresetSnapshot['prompt_overrides'][number]
+  /** The prompt with that key: `null` when there is none, `undefined` until the prompts are read. */
+  prompt: PresetDetailPrompt_prompt$key | null | undefined
+}) {
+  const { key, value, bytes } = props.override
+  const now = useFragment(promptFragment, props.prompt)?.effective
+  const status = props.prompt === undefined
+    ? html`<${Chip} tone="neutral">지금 텍스트를 아직 못 읽음</${Chip}>`
+    : now === undefined
+      ? html`<${Chip} tone="warn">지금 카탈로그에 없는 키</${Chip}>`
+      : now === value
+        ? html`<${Chip} tone="ok">지금과 같음</${Chip}>`
+        : html`<${Chip} tone="warn">지금과 다름</${Chip}>`
+  return html`
+    <details data-testid="preset-override">
+      <summary style=${{ cursor: 'pointer', display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${key}</span>
+        <${Chip} tone="neutral">${bytes} bytes</${Chip}>
+        ${status}
+      </summary>
+      ${now !== undefined && now !== value
+        ? html`<${UnifiedDiffView}
+            diffText=${createTwoFilesPatch(`지금 · ${key}`, `프리셋 · ${key}`, now, value, undefined, undefined, { context: 3 })}
+            testId="preset-override-diff"
+          />`
+        : html`<pre className="mono" style=${preStyle}>${value}</pre>`}
+    </details>
+  `
+}
+
+function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: PresetDetailOverrides_catalog$key | null }) {
+  const prompts = useFragment(overridesFragment, catalog)?.prompts
   const held = new Set(preset.prompt_overrides.map(o => o.key))
-  const cleared = catalog === null ? [] : catalog.prompts.filter(p => p.source === 'override' && !held.has(p.key))
+  const cleared = prompts?.filter(p => p.source === 'OVERRIDE' && !held.has(p.key)) ?? []
   return html`
     <${Section} title="프롬프트 override" count=${preset.prompt_overrides.length}>
-      ${preset.prompt_overrides.map(o => {
-        const now = catalog?.prompts.find(p => p.key === o.key)
-        const status = catalog === null
-          ? html`<${Chip} tone="neutral">지금 텍스트를 아직 못 읽음</${Chip}>`
-          : now === undefined
-            ? html`<${Chip} tone="warn">지금 카탈로그에 없는 키</${Chip}>`
-            : now.effective === o.value
-              ? html`<${Chip} tone="ok">지금과 같음</${Chip}>`
-              : html`<${Chip} tone="warn">지금과 다름</${Chip}>`
-        return html`
-          <details key=${o.key} data-testid="preset-override">
-            <summary style=${{ cursor: 'pointer', display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${o.key}</span>
-              <${Chip} tone="neutral">${o.bytes} bytes</${Chip}>
-              ${status}
-            </summary>
-            ${now !== undefined && now.effective !== o.value
-              ? html`<${UnifiedDiffView}
-                  diffText=${createTwoFilesPatch(`지금 · ${o.key}`, `프리셋 · ${o.key}`, now.effective, o.value, undefined, undefined, { context: 3 })}
-                  testId="preset-override-diff"
-                />`
-              : html`<pre className="mono" style=${preStyle}>${o.value}</pre>`}
-          </details>
-        `
-      })}
+      ${preset.prompt_overrides.map(o => html`
+        <${Override} key=${o.key} override=${o} prompt=${prompts && (prompts.find(p => p.key === o.key) ?? null)} />
+      `)}
     </${Section}>
-    ${catalog === null && html`
+    ${prompts === undefined && html`
       <div role="status" data-testid="preset-clears-unknown" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
         지금 쓰는 override를 아직 읽지 못해서, 복원하면 어떤 override가 지워지는지 알 수 없습니다.
       </div>
@@ -346,7 +378,7 @@ function stepWords(step: PresetStep): string {
   ].filter(Boolean).join(' · ')
 }
 
-function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | null }) {
+function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverrides_catalog$key | null }) {
   const { preset } = show
   return html`
     <${Overrides} preset=${preset} catalog=${catalog} />

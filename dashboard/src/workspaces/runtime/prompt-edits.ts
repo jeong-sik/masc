@@ -5,6 +5,8 @@
  *   leaving Prompts for another Runtime tab unmounts the whole tab; an answer
  *   that arrives then still lands here. Coming back shows the draft, the
  *   request still in flight, or what the server answered.
+ * - A draft remembers the text it was typed over. Once the prompt has another
+ *   one, the detail shows the two beside each other before the draft is saved.
  * - One request per prompt is in flight at a time, whichever button sent it.
  * - A refusal or an unknown outcome is always told in a toast, and stays on
  *   that prompt's edit view. Whether the operator can see the edit view (a
@@ -20,51 +22,36 @@ import { signal } from '@preact/signals-react'
 import { sessionEpoch } from '../../core'
 import { holdUnsaved } from '../../core/unsaved'
 import { pushShellToast } from '../../shell/shell-state'
-import { promptName } from './prompt-names'
-import type { CuratorRefresh, OverrideApplied, PromptOverrideRequest } from './prompts-wire'
 
-/** A request for one prompt: in flight, refused with the server's reason, or sent with no answer to read. */
+export interface PromptDraft {
+  readonly text: string
+  /** `PromptItem.revision` of the text it was typed over. */
+  readonly revision: string
+}
+
+export type PromptWriteAct = 'save' | 'delete'
+
+/** A request for one prompt: in flight, refused with the reason, or sent with no answer to read. */
 export type PromptWrite =
   | { readonly kind: 'sending' }
-  | { readonly kind: 'refused'; readonly action: PromptOverrideRequest['action']; readonly why: string }
+  | { readonly kind: 'refused'; readonly act: PromptWriteAct; readonly why: string }
   | { readonly kind: 'unknown'; readonly why: string }
 
 export type PromptWriteEnd = Exclude<PromptWrite, { readonly kind: 'sending' }>
 
-/** What the operator reads about a request that ended without being applied. */
+/** What the operator reads about a request that wrote nothing, or that nobody knows the end of. */
 export function writeEndText(end: PromptWriteEnd): string {
   switch (end.kind) {
     case 'refused':
-      return `${end.action === 'set' ? '저장하지' : '저장한 글을 지우지'} 못했습니다: ${end.why}`
+      return `${end.act === 'save' ? '저장하지' : '저장한 글을 지우지'} 못했습니다: ${end.why}`
     case 'unknown':
       return `결과를 알 수 없습니다 (${end.why}).`
   }
 }
 
-function curatorRefreshNote(refresh: CuratorRefresh | null): string | null {
-  if (refresh === null) return null
-  switch (refresh.status) {
-    case 'queued':
-      return '공유 기억을 새 글로 다시 정리하도록 대기열에 넣었습니다.'
-    case 'no_owner':
-      return '공유 기억을 정리하는 Keeper가 없어서 다시 정리하지 않습니다.'
-    case 'unavailable':
-      return `공유 기억을 다시 정리하도록 넣지 못했습니다: ${refresh.detail}`
-  }
-}
-
-/** What the operator reads about a request the server applied. */
-export function appliedToast(request: PromptOverrideRequest, applied: OverrideApplied): string {
-  const head = request.action === 'set'
-    ? `저장했습니다: ${promptName(applied.key)}`
-    : applied.source === 'missing' ? `저장한 글을 지웠습니다. 파일에도 글이 없습니다: ${promptName(applied.key)}` : `이제 기본 글을 씁니다: ${promptName(applied.key)}`
-  const curator = curatorRefreshNote(applied.curator_refresh)
-  return curator === null ? head : `${head}. ${curator}`
-}
-
 export interface PromptEdits {
   readonly epoch: number
-  readonly drafts: ReadonlyMap<string, string>
+  readonly drafts: ReadonlyMap<string, PromptDraft>
   readonly writes: ReadonlyMap<string, PromptWrite>
 }
 
@@ -94,10 +81,10 @@ function withEntry<V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
   return next
 }
 
-export function setPromptDraft(epoch: number, key: string, text: string | undefined): void {
+export function setPromptDraft(epoch: number, key: string, draft: PromptDraft | undefined): void {
   const current = edits.peek()
   if (current.epoch !== epoch) return
-  edits.value = { ...current, drafts: withEntry(current.drafts, key, text) }
+  edits.value = { ...current, drafts: withEntry(current.drafts, key, draft) }
 }
 
 /** Marks a request for `key` in flight; false when one already is, or the session moved on. */
@@ -108,7 +95,7 @@ export function beginPromptWrite(epoch: number, key: string): boolean {
   return true
 }
 
-/** Ends the request for `key` with what the server answered (`undefined`: applied), dropping the draft if asked. */
+/** Ends the request for `key`: `undefined` leaves no note, and a draft that was saved is dropped. */
 export function finishPromptWrite(epoch: number, key: string, end: PromptWriteEnd | undefined, dropDraft: boolean): void {
   const current = edits.peek()
   if (current.epoch !== epoch) return

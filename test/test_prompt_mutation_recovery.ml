@@ -9,6 +9,20 @@ let write_file path contents =
   Fun.protect ~finally:(fun () -> close_out channel)
     (fun () -> output_string channel contents)
 
+let read ?(key = key) () = Option.get (Prompt_registry.find_prompt key)
+
+let write_over ~base_path (prompt : Prompt_registry.listed_prompt) value =
+  Prompt_registry.write_override ~base_path ~revision:prompt.revision prompt.key
+    value
+
+let written = function
+  | Ok Prompt_registry.Written -> true
+  | Ok Prompt_registry.Moved -> false
+  | Error
+      ( Prompt_registry.Validation_error detail
+      | Prompt_registry.Persistence_error detail ) ->
+      Alcotest.fail detail
+
 let with_registry f =
   Eio_main.run @@ fun _env ->
   Eio_guard.enable ();
@@ -35,11 +49,9 @@ let with_registry f =
       Prompt_registry.set_markdown_dir prompts;
       f ~base_path ~path:(Filename.concat masc_dir "prompt_overrides.json"))
 
-let set_persisted ?(key = key) base_path text =
-  match Prompt_registry.set_override_persisted ~base_path key text with
-  | Ok () -> ()
-  | Error (Validation_error detail | Persistence_error detail) ->
-      Alcotest.fail detail
+let set_persisted ?key base_path text =
+  Alcotest.(check bool) "nobody else wrote this prompt" true
+    (written (write_over ~base_path (read ?key ()) (Some text)))
 
 let test_observer_failure_keeps_committed_restore_and_allows_next_write () =
   with_registry @@ fun ~base_path ~path ->
@@ -162,6 +174,58 @@ let test_import_does_not_overwrite_a_later_edit () =
     (Prompt_registry.get_prompt key);
   Alcotest.(check bool) "matching import commits" true (apply (Some "edited by another operator"))
 
+let saved_on_disk path =
+  match Prompt_override_persistence.load ~path with
+  | Error error -> Alcotest.fail (Prompt_override_persistence.error_to_string error)
+  | Ok entries ->
+      List.map
+        (fun (entry : Prompt_override_persistence.entry) -> entry.key, entry.value)
+        entries
+
+(* Two operators have the same prompt open. What the second one sends was
+   written over texts that are no longer there. *)
+let test_a_write_replaces_only_what_was_read () =
+  with_registry @@ fun ~base_path ~path ->
+  let first = read () and second = read () in
+  let write prompt value = written (write_over ~base_path prompt value) in
+  Alcotest.(check bool) "the first save is applied" true
+    (write first (Some "from the first"));
+  Alcotest.(check bool) "the second is not" false
+    (write second (Some "from the second"));
+  Alcotest.(check string) "the first text is in force" "from the first"
+    (Prompt_registry.get_prompt key);
+  Alcotest.(check (list (pair string string))) "and in the file"
+    [ key, "from the first" ] (saved_on_disk path);
+  Alcotest.(check bool) "nor does an old read drop it" false (write second None);
+  Alcotest.(check bool) "another prompt is not held up by it" true
+    (write (read ~key:other_key ()) (Some "on its own"));
+  let seen = read () in
+  Alcotest.(check bool) "the second operator reads it and saves over it" true
+    (write seen (Some "from the second"));
+  Alcotest.(check bool) "what was read before that no longer drops it" false
+    (write seen None);
+  Alcotest.(check bool) "what is read now does" true (write (read ()) None);
+  Alcotest.(check string) "and the default is back" "file body"
+    (Prompt_registry.get_prompt key);
+  Alcotest.(check bool) "a read from before the first save names the same texts again"
+    true (String.equal first.revision (read ()).revision)
+
+(* The operator wrote over the default they saw. Another release's default is
+   a text they have not seen, though nobody saved anything. *)
+let test_a_write_over_a_changed_default_is_not_applied () =
+  with_registry @@ fun ~base_path ~path:_ ->
+  let before = read () in
+  let prompts = Option.get (Prompt_registry.get_markdown_dir ()) in
+  write_file (Filename.concat prompts (key ^ ".md"))
+    "---\ndescription: recovery fixture\ncategory: test\n---\nthe next default";
+  Prompt_registry.set_markdown_dir prompts;
+  Alcotest.(check bool) "the save is not applied" false
+    (written (write_over ~base_path before (Some "written over the old default")));
+  Alcotest.(check string) "the new default is in force" "the next default"
+    (Prompt_registry.get_prompt key);
+  Alcotest.(check bool) "after reading it, the save is applied" true
+    (written (write_over ~base_path (read ()) (Some "written over the new default")))
+
 (* The boot meets a file it cannot read and runs on the prompt files. What is
    in that file is still the operator's, so nothing may be saved over it; once
    it reads again, a save keeps the prompts this process never loaded. *)
@@ -181,7 +245,9 @@ let test_an_unreadable_file_is_not_written_over () =
     | Error (Prompt_registry.Persistence_error _) ->
         Alcotest.(check string) (label ^ ": the file is as it was") unreadable (on_disk ())
   in
-  refused "set" (Prompt_registry.set_override_persisted ~base_path key "third override");
+  refused "set"
+    (write_over ~base_path (read ()) (Some "third override")
+     |> Result.map (fun (_ : Prompt_registry.override_write) -> ()));
   refused "set if current"
     (Prompt_registry.set_override_persisted_if_current ~base_path ~expected:None key
        "third override"
@@ -191,13 +257,7 @@ let test_an_unreadable_file_is_not_written_over () =
     (Prompt_registry.clear_prompt_override_persisted ~base_path key
      |> Result.map_error (fun detail -> Prompt_registry.Persistence_error detail));
   let check_saved label expected =
-    match Prompt_override_persistence.load ~path with
-    | Error error -> Alcotest.fail (Prompt_override_persistence.error_to_string error)
-    | Ok entries ->
-        Alcotest.(check (list (pair string string))) label expected
-          (List.map
-             (fun (entry : Prompt_override_persistence.entry) -> entry.key, entry.value)
-             entries)
+    Alcotest.(check (list (pair string string))) label expected (saved_on_disk path)
   in
   write_file path readable;
   set_persisted base_path "third override";
@@ -228,7 +288,11 @@ let () =
   Printexc.record_backtrace true;
   Alcotest.run "prompt-mutation-recovery"
     [ "recovery",
-      [ Alcotest.test_case "import compares the saved text" `Quick
+      [ Alcotest.test_case "a write replaces only what was read" `Quick
+          test_a_write_replaces_only_what_was_read
+      ; Alcotest.test_case "a write over a changed default is not applied" `Quick
+          test_a_write_over_a_changed_default_is_not_applied
+      ; Alcotest.test_case "import compares the saved text" `Quick
           test_import_does_not_overwrite_a_later_edit
       ; Alcotest.test_case "an unreadable file is not written over" `Quick
           test_an_unreadable_file_is_not_written_over

@@ -32,11 +32,12 @@ import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { listNavDelta, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
+import type { PresetDetailOverrides_catalog$key } from '../../__generated__/PresetDetailOverrides_catalog.graphql'
 import type {
   PresetsPanelListingQuery,
   PresetsPanelListingQuery$data,
 } from '../../__generated__/PresetsPanelListingQuery.graphql'
-import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError } from '../../core'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
@@ -70,7 +71,7 @@ import {
   type PresetRestored,
   type PresetSaved,
 } from './presets-wire'
-import type { PromptCatalog } from './prompts-wire'
+import { rereadPrompts } from './prompts-read'
 import { failureOutcome } from './write-outcome'
 import { decodeFailed } from '../../core/transport'
 
@@ -140,12 +141,11 @@ function loadPresetListing(reason: 'mount' | 'manual') {
 
 export interface PresetsPanelProps {
   readonly canEdit: boolean
-  readonly catalog: PromptCatalog | null
-  /** Reads the prompt catalog again, after a restore changed overrides or on refresh. */
-  readonly onPromptsChanged: () => Promise<Observed<PromptCatalog>>
+  /** The shared prompts as the page read them; `null` until it has. */
+  readonly catalog: PresetDetailOverrides_catalog$key | null
 }
 
-export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPanelProps) {
+export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const session = authSession.value
   const canReadPresets = canAccessMemberWorkspace(session)
   const epoch = sessionEpoch.value
@@ -235,13 +235,13 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const reread = async (alsoPrompts: boolean): Promise<boolean> => {
     resourceCache.invalidateTopic('presets')
     const shown = shownPreset()
-    const [listingRead, promptsRead] = await Promise.all([
+    const [listingRead, arePromptsRead] = await Promise.all([
       // A read that a later one replaced answers with the cache; join the later one.
       loadPresetListing('manual').then(read => (read.kind === 'value' && read.stale ? loadPresetListing('mount') : read)),
-      alsoPrompts ? onPromptsChanged() : null,
+      alsoPrompts ? rereadPrompts() : true,
       shown === null ? null : loadPresetShow(shown, 'manual'),
     ])
-    return listingRead.kind === 'value' && (promptsRead === null || promptsRead.kind === 'value')
+    return listingRead.kind === 'value' && arePromptsRead
   }
 
   /** A write ends when the lists read after it do, and says whether that read succeeded. */

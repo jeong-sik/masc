@@ -461,6 +461,15 @@ let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued ~set_con
   check (list string) "the settings screen reads the declared fields" ["/orderId"; "/status"]
     (member "event_key" connection |> to_list |> List.map to_string);
   let notice ~sent status = Printf.sprintf {|{"orderId":42,"status":%S,"sentAt":%d}|} status sent in
+  set_condition {|deliver_when={"/status"="paid","/orderId"={gte=50000}}
+|};
+  let archived, _ = post {|{"orderId":49999,"status":"paid"}|} in
+  let held = get ("/api/v1/lane-webhook-receipts/" ^ archived) in
+  check int "the earlier order is retained" 49999
+    (member "payload" held |> member "orderId" |> to_int);
+  let eligible, _ = post {|{"orderId":50000,"status":"paid"}|} in
+  check (pair string string) "the order at the threshold is offered just once"
+    (eligible, "already_retained") (post {|{"orderId":50000,"status":"paid"}|});
   set_condition "deliver_when={\"/status\"=\"refunded\"}\n";
   let kept, _ = post (notice ~sent:0 "paid") in
   check (pair string string) "a repeated notice is kept once under the same condition"
@@ -480,9 +489,9 @@ let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued ~set_con
   let receipt = get ("/api/v1/lane-webhook-receipts/" ^ paid) in
   check int "the receipt counts both arrivals" 2 (member "attempts" receipt |> to_list |> List.length);
   check int "and keeps the first body" 1 (member "payload" receipt |> member "sentAt" |> to_int);
-  await (fun () -> List.length (queued ()) >= 4);
+  await (fun () -> List.length (queued ()) >= 5);
   check (list string) "the Keeper gets one row for each event"
-    (List.sort String.compare [paid; refunded; unnamed; unnamed_again])
+    (List.sort String.compare [eligible; paid; refunded; unnamed; unnamed_again])
     (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare)
 
 let record_slack_message ~base_path ~keeper_name =

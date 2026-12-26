@@ -156,6 +156,41 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
      "outbound", outbound_raw, review])
 
+let test_integer_condition () =
+  let module Condition = Lane_webhook_condition in
+  let rule op value = `Assoc ["/status", `String "paid"; "/amount", `Assoc [op, value]] in
+  let payment amount = `Assoc ["status", `String "paid"; "amount", amount] in
+  let boundary (op, outcomes) =
+    let expected = rule op (`Int 50_000) in
+    let parsed = Condition.parse expected |> ok in
+    check bool "the comparison round trips" true (Condition.to_json parsed = expected);
+    check (list bool) op outcomes
+      (List.map (fun n -> Condition.holds parsed (payment (`Int n))) [49_999; 50_000; 50_001]) in
+  List.iter boundary
+    ["gt", [false; false; true]; "gte", [false; true; true];
+     "lt", [true; false; false]; "lte", [true; true; false]];
+  let enough = Condition.parse (rule "gte" (`Int 50_000)) |> ok in
+  List.iter (fun body ->
+      check bool body false (Condition.holds enough (Yojson.Safe.from_string body)))
+    [{|{"status":"paid"}|}; {|{"status":"refunded","amount":50001}|};
+     {|{"status":"paid","amount":"50000"}|}; {|{"status":"paid","amount":50000.0}|};
+     {|{"status":"paid","amount":49999.9999999999999}|}; {|{"status":"paid","amount":5e4}|};
+     {|{"status":"paid","amount":-123456789012345678901}|}];
+  check bool "the payload keeps integers larger than a machine word" true
+    (Condition.holds enough (Yojson.Safe.from_string {|{"status":"paid","amount":123456789012345678901}|}));
+  let negative = Condition.parse (rule "lt" (`Int (-1))) |> ok in
+  check bool "negative amount" true (Condition.holds negative (payment (`Int (-2))));
+  let first_unsafe = 1 lsl 53 in
+  List.iter (fun threshold -> ignore (Condition.parse (rule "gte" (`Int threshold)) |> ok))
+    [first_unsafe - 1; 1 - first_unsafe];
+  List.iter (fun bad ->
+      check bool (Yojson.Safe.to_string bad) true (Result.is_error (Condition.parse bad)))
+    [rule "ge" (`Int 1); rule "gt" (`String "5"); rule "lte" (`Float 2.);
+     rule "gt" (`Int first_unsafe); rule "lt" (`Int (-first_unsafe));
+     `Assoc ["/amount", `Assoc []]; `Assoc ["/amount", `Int 50000];
+     `Assoc ["/amount", `Assoc ["gte", `Int 1; "lte", `Int 20]];
+     `Assoc ["/amount", `Assoc ["gt", `Int 1; "gt", `Int 2]]]
+
 let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
   let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
     | [inbound; outbound] -> inbound, outbound | _ -> fail "one connection each way" in
@@ -207,6 +242,9 @@ let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:
        (accepted.delivery = Lane_webhook_wire.Unnamed)
    | Error _ -> fail "the signed delivery was refused");
   let condition = "deliver_when",`Assoc ["/status",`String "paid"] in
+  let amount = "deliver_when",`Assoc ["/amount",`Assoc ["gte",`Int 50_000]] in
+  check bool "a filtered payment cannot share a key with an eligible payment" true
+    (Result.is_error (declare (amount :: key ["/orderId"])));
   check bool "a key may hold more than the condition reads" true
     (Result.is_ok (declare (condition :: key ["/orderId";"/status"])));
   check bool "the outbound connection is good without a key" true (Result.is_ok (declare ~raw:outbound_raw []));
@@ -1144,6 +1182,7 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "integer delivery thresholds preserve both types and boundaries" `Quick test_integer_condition;
   test_case "the declared fields name an event" `Quick test_event_key;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;

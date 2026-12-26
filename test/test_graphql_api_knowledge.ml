@@ -870,34 +870,35 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   Alcotest.(check bool) "cyclic Goal.tasks trips entity edge budget" true
     (has_budget_error cyclic_tasks_resp)
 
-let put_wiki_page ~config ~now ~slug ~title ~source ~tags ~body () =
-  let body_str =
-    Yojson.Safe.to_string
-      (`Assoc
-        [ "title", `String title
-        ; "summary", `String (title ^ " summary")
-        ; "source", `String source
-        ; "tags", `List (List.map (fun tag -> `String tag) tags)
-        ; "body", `String body
-        ])
-  in
+let save_wiki_page ~config ~now ~slug ~title ~source ~tags ~body () =
   match
-    Server_dashboard_http_wiki.put_page_json ~now ~config ~actor:"tester"
-      ~slug ~body_str ()
+    Masc.Wiki_page_save.save ~now ~config ~actor:"tester" ~slug
+      { Masc.Wiki_page_save.expected_sha256 = None
+      ; expected_revision = None
+      ; title = Some title
+      ; summary = Some (title ^ " summary")
+      ; source = Some source
+      ; tags = Some tags
+      ; body
+      ; note = None
+      }
   with
-  | Ok _ -> ()
-  | Error (_, json) ->
-      Alcotest.fail ("wiki fixture PUT failed: " ^ Yojson.Safe.to_string json)
+  | Masc.Wiki_page_save.Saved _ -> ()
+  | Masc.Wiki_page_save.Conflict_cas _ ->
+      Alcotest.failf "wiki fixture %s is there already" slug
+  | Masc.Wiki_page_save.Validation_failed message
+  | Masc.Wiki_page_save.Unavailable message ->
+      Alcotest.fail ("wiki fixture save failed: " ^ message)
 
 let create_wiki_connection_fixture ~base_path ~config =
   let alpha_body = "needle-alpha\n[Beta](beta.md)\n[Gamma](gamma.md)" in
-  put_wiki_page ~config ~now:1_700_000_000. ~slug:"alpha" ~title:"Alpha"
-    ~source:"research" ~tags:[ "shared" ] ~body:alpha_body ();
-  put_wiki_page ~config ~now:1_700_086_400. ~slug:"beta" ~title:"Beta"
-    ~source:"observation" ~tags:[ "Ops" ]
+  save_wiki_page ~config ~now:1_700_000_000. ~slug:"alpha" ~title:"Alpha"
+    ~source:Masc.Wiki_page.Research ~tags:[ "shared" ] ~body:alpha_body ();
+  save_wiki_page ~config ~now:1_700_086_400. ~slug:"beta" ~title:"Beta"
+    ~source:Masc.Wiki_page.Observation ~tags:[ "Ops" ]
     ~body:"needle-beta\n[Gamma](gamma.md)" ();
-  put_wiki_page ~config ~now:1_700_172_800. ~slug:"gamma" ~title:"Gamma"
-    ~source:"research" ~tags:[ "shared" ] ~body:"needle-gamma" ();
+  save_wiki_page ~config ~now:1_700_172_800. ~slug:"gamma" ~title:"Gamma"
+    ~source:Masc.Wiki_page.Research ~tags:[ "shared" ] ~body:"needle-gamma" ();
   let gamma_path =
     match Masc.Wiki_pages.load ~base_path with
     | Error msg -> Alcotest.fail ("wiki fixture path read failed: " ^ msg)
@@ -1216,6 +1217,29 @@ let test_wiki_page_node_batch_search_and_detail () =
   in
   Alcotest.(check bool) "the duplicate summary type is gone" true (old_summary = `Null)
 
+(* A reader never takes a page whose file does not read for one that is not
+   there. *)
+let test_a_missing_wiki_page_is_null () =
+  with_workspace @@ fun ~base_path ~config ->
+  let (_ : string * string) = create_wiki_connection_fixture ~base_path ~config in
+  let open Yojson.Safe.Util in
+  let ask slug =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ "slug", `String slug ])
+      {|query Page($slug: String!) { wikiPage(slug: $slug) { slug } }|}
+  in
+  List.iter
+    (fun (label, slug) ->
+      let answer = ask slug in
+      Alcotest.(check bool) (label ^ " is null") true
+        (answer |> member "data" |> member "wikiPage" = `Null);
+      Alcotest.(check bool) (label ^ " is no error") true
+        (answer |> member "errors" = `Null))
+    [ "a page nobody wrote", "missing"; "a name no page can have", "../alpha" ];
+  Fs_compat.save_file (Masc.Tool_wiki.page_path ~base_path "gamma") "no frontmatter";
+  Alcotest.(check bool) "a page that does not read is an error" true
+    (ask "gamma" |> member "errors" |> to_list <> [])
+
 let test_wiki_save_mutation () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -1224,14 +1248,13 @@ let test_wiki_save_mutation () =
         saveWikiPage(input: $input) {
           __typename
           ... on SaveWikiPageSuccess {
-            action slug revision sha256 warnings missingMediaRefs
-            savedPage: page { id slug revision detail { bodyMarkdown } }
+            action revision sha256 warnings
+            page { id slug revision sha256 detail { bodyMarkdown } }
           }
           ... on SaveWikiPageConflict {
-            message
-            currentPage: page { id slug revision detail { bodyMarkdown } }
+            page { id slug revision detail { bodyMarkdown } }
           }
-          ... on SaveWikiPageValidationFailure { field message }
+          ... on SaveWikiPageValidationFailure { message }
           ... on SaveWikiPageUnavailable { message }
         }
       }|}
@@ -1263,15 +1286,17 @@ let test_wiki_save_mutation () =
   Alcotest.(check string) "create action" "CREATED" (created |> member "action" |> to_string);
   Alcotest.(check int) "create revision" 1 (created |> member "revision" |> to_int);
   Alcotest.(check string) "create returns canonical detail" "first\n"
-    (created |> member "savedPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (created |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let created_sha = created |> member "sha256" |> to_string in
+  Alcotest.(check string) "the digest of the write is the page's" created_sha
+    (created |> member "page" |> member "sha256" |> to_string);
   let without_cas = save (input "relay-save") in
   Alcotest.(check string) "update without CAS conflicts" "SaveWikiPageConflict"
     (without_cas |> member "__typename" |> to_string);
   Alcotest.(check int) "conflict includes current page" 1
-    (without_cas |> member "currentPage" |> member "revision" |> to_int);
+    (without_cas |> member "page" |> member "revision" |> to_int);
   Alcotest.(check string) "conflict includes current body" "first\n"
-    (without_cas |> member "currentPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (without_cas |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let stale =
     save
       (input ~expected_revision:1
@@ -1283,48 +1308,30 @@ let test_wiki_save_mutation () =
   let malformed = save (input ~expected_revision:1 ~expected_sha256:"stale" "relay-save") in
   Alcotest.(check string) "a malformed digest does not read as a changed page"
     "SaveWikiPageValidationFailure" (malformed |> member "__typename" |> to_string);
-  Alcotest.(check string) "the malformed field is named" "expectedSha256"
-    (malformed |> member "field" |> to_string);
-  (match
-     Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug:"relay-save"
-       ~body_str:
-         (Yojson.Safe.to_string
-            (`Assoc
-              [ "expected_revision", `Int 1
-              ; "expected_sha256", `String (String.sub created_sha 0 63)
-              ; "body", `String "second"
-              ]))
-       ()
-   with
-   | Ok _ -> Alcotest.fail "the HTTP save took a digest that is cut short"
-   | Error (status, answer) ->
-     Alcotest.(check int) "over HTTP it is a wrong field, not a conflict" 422
-       (Httpun.Status.to_code status);
-     Alcotest.(check string) "and the field is named" "expected_sha256"
-       (answer |> member "error" |> member "field" |> to_string));
+  Alcotest.(check bool) "the malformed value is named" true
+    (String_util.contains_substring (malformed |> member "message" |> to_string)
+       "expectedSha256");
   let updated = save (input ~expected_revision:1 ~expected_sha256:created_sha "relay-save") in
   Alcotest.(check string) "valid update succeeds" "SaveWikiPageSuccess"
     (updated |> member "__typename" |> to_string);
   Alcotest.(check string) "update action" "UPDATED" (updated |> member "action" |> to_string);
   Alcotest.(check int) "update revision" 2 (updated |> member "revision" |> to_int);
   Alcotest.(check string) "update returns new body" "second\n"
-    (updated |> member "savedPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
+    (updated |> member "page" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let updated_sha = updated |> member "sha256" |> to_string in
   let changed_source =
     save (input ~source:"OBSERVATION" ~expected_revision:2 ~expected_sha256:updated_sha "relay-save")
   in
   Alcotest.(check string) "source change is validation failure" "SaveWikiPageValidationFailure"
     (changed_source |> member "__typename" |> to_string);
-  Alcotest.(check string) "source field" "source" (changed_source |> member "field" |> to_string);
   let invalid_body = save (input ~body:"" ~expected_revision:2 ~expected_sha256:updated_sha "relay-save") in
   Alcotest.(check string) "empty body is validation failure" "SaveWikiPageValidationFailure"
     (invalid_body |> member "__typename" |> to_string);
-  Alcotest.(check string) "body field" "body" (invalid_body |> member "field" |> to_string);
   let unexpected_create_cas = save (input ~expected_revision:1 "other") in
   Alcotest.(check string) "create with CAS conflicts" "SaveWikiPageConflict"
     (unexpected_create_cas |> member "__typename" |> to_string);
   Alcotest.(check bool) "create conflict has no current page" true
-    (unexpected_create_cas |> member "currentPage" = `Null);
+    (unexpected_create_cas |> member "page" = `Null);
   let player =
     { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
       Auth_gate.role = Masc_domain.Player }
@@ -1359,6 +1366,8 @@ let suites =
             test_wiki_page_connection_evicted_cursor_anchor
       ; test_case "canonical Node batch search and nested detail" `Quick
             test_wiki_page_node_batch_search_and_detail
+      ; test_case "a missing page is null and an unreadable one an error" `Quick
+            test_a_missing_wiki_page_is_null
       ; test_case "CAS save mutation, validation, authorization and storage outcomes" `Quick
             test_wiki_save_mutation
       ] )

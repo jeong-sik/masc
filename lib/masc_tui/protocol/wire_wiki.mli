@@ -3,7 +3,6 @@
 val wiki_index_path : string
 
 val wiki_page_path : page:string -> string
-val wiki_put_path : page:string -> string
 val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
@@ -257,9 +256,15 @@ type wiki_lint_report = {
   log_unreadable_line : int;
 }
 
-type wiki_put_request = {
-  expected_revision : int option;
-  expected_sha256 : string option;
+type wiki_version = {
+  revision : int;
+  sha256 : string;
+}
+
+type wiki_save = {
+  slug : string;
+  replaces : wiki_version option;
+      (** The page as it was read; [None] for a new page. *)
   title : string;
   summary : string;
   source : wiki_source;
@@ -268,27 +273,39 @@ type wiki_put_request = {
   note : string;
 }
 
-val wiki_source_to_string : wiki_source -> string
-
 val decode_wiki_index : Yojson.Safe.t -> (wiki_index, string) result
-val decode_wiki_page_detail : Yojson.Safe.t -> (wiki_page_detail, string) result
+
+val decode_wiki_page : Yojson.Safe.t -> (wiki_page_detail option, string) result
+(** [None] when no page has the slug. *)
+
 val decode_wiki_log : Yojson.Safe.t -> (wiki_log_response, string) result
 val decode_wiki_search : Yojson.Safe.t -> (wiki_search_response, string) result
 val decode_wiki_lint : Yojson.Safe.t -> (wiki_lint_report, string) result
-val encode_wiki_put_request : wiki_put_request -> Yojson.Safe.t
 
-type wiki_put_action =
+(** {1 Saving a page} *)
+
+val wiki_save_body : wiki_save -> Yojson.Safe.t
+(** What [POST /graphql] takes to save the page. *)
+
+type wiki_save_action =
   | Wiki_page_created
   | Wiki_page_updated
 
-type wiki_put_result = {
-  action : wiki_put_action;
+type wiki_saved = {
+  action : wiki_save_action;
   revision : int;
   warnings : string list;
       (** Journal or index writes that failed after the page was saved. *)
+  page : wiki_page_detail option;
+      (** The page as saved; [None] when the server could not read it back. *)
 }
 
-val decode_wiki_put_result : Yojson.Safe.t -> (wiki_put_result, string) result
-(** Decode the [PUT /api/v1/wiki/:slug] answer. It names the revision written
-    but carries no rendered page, so the page is read again with
-    [Query.wikiPage]. *)
+type wiki_save_outcome =
+  | Wiki_saved of wiki_saved
+  | Wiki_moved of wiki_page_detail option
+      (** Nothing was saved: the page is not the one the save names. The page
+          as it is now, or [None] when it is gone. *)
+  | Wiki_refused of string
+      (** Nothing was saved, and the server says why. *)
+
+val decode_wiki_save : Yojson.Safe.t -> (wiki_save_outcome, string) result

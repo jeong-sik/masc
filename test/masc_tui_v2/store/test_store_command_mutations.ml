@@ -741,7 +741,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_gpause);
 
-  (* 3. Knowledge: Memory [a] -> Post_memory_act, Wiki [e]/[Ctrl+E] -> Put_wiki_page / Edit_wiki_page *)
+  (* 3. Knowledge: Memory [a] -> Post_memory_act, Wiki [e]/[Ctrl+E] -> Post_wiki_page / Edit_wiki_page *)
   let m_kmem =
     {
       m0 with
@@ -850,37 +850,41 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              (Observed.known ~observed_at:t0 wiki_page);
     }
   in
+  let saves cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_wiki_page { save; modal_submission_id }; _ } ->
+            Some (save, modal_submission_id)
+        | _ -> None)
+      cmds
+  in
   let m_wedit, _ = step m_wiki (char_key "e") in
-  let m_wedit_done, cmds_wput = step m_wedit (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Wiki [e] inline modal submit emits Put_wiki_page" true
-    (has_cmd
-       (function
-         | Cmd.Http_put
-             {
-               req =
-                 Cmd.Put_wiki_page
-                   { page = "guide"; request = { expected_revision = Some 3; _ } };
-               _;
-             } ->
-             true
-         | _ -> false)
-       cmds_wput);
-  Alcotest.(check bool) "Wiki [e] modal closes on submit (no hang)" true
-    (Option.is_none m_wedit_done.inline_modal
-     && Option.is_none m_wedit_done.nav.overlay);
-  (* The PUT answer names the revision written but no page, so the stored
+  let m_wsent, cmds_wsave = step m_wedit (key Keymap.Input.Enter) in
+  let save, modal_submission_id =
+    match saves cmds_wsave with
+    | [ sent ] -> sent
+    | sent -> Alcotest.failf "Wiki [e] sent %d saves" (List.length sent)
+  in
+  Alcotest.(check string) "Wiki [e] saves the page in front" "guide" save.slug;
+  Alcotest.(check bool) "the form waits for the answer" true
+    (Option.is_some m_wsent.inline_modal);
+  (* The server could not read the page back after writing it, so the stored
      page is stale and the Wiki dive reads it again. *)
-  let saved : Wire_wiki.wiki_put_result =
-    { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = [] }
+  let saved : Wire_wiki.wiki_saved =
+    { action = Wire_wiki.Wiki_page_updated; revision = 4; warnings = []; page = None }
   in
   let m_wsaved, cmds_wsaved =
-    Update.step ~now:t1 m_wedit_done
+    Update.step ~now:t1 m_wsent
       (Msg.Http_reply
          {
-           epoch = m_wedit_done.epoch;
-           reply = Msg.Reply_wiki_put { page = "guide"; result = Ok saved };
+           epoch = m_wsent.epoch;
+           reply =
+             Msg.Reply_wiki_save
+               { modal_submission_id; save; result = Ok (Wire_wiki.Wiki_saved saved) };
          })
   in
+  Alcotest.(check bool) "the form closes when the page is saved" true
+    (Option.is_none m_wsaved.inline_modal && Option.is_none m_wsaved.nav.overlay);
   Alcotest.(check bool) "a saved wiki page is stale until it is read again" true
     (Observed.is_stale
        (Knowledge_documents_store.wiki_page_for ~slug:"guide" m_wsaved.knowledge));
@@ -919,15 +923,15 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_wagain.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check (option string)) "pending wiki edit slug cleared on auto-open"
     None m_wauto.knowledge.pending_wiki_edit_slug;
   (match m_wauto.inline_modal, m_wauto.knowledge.wiki_edit_base with
   | Some modal, Some base ->
-      Alcotest.(check int) "auto-opened modal uses fresh revision 4" 4
-        base.revision;
+      Alcotest.(check (option int)) "auto-opened modal uses fresh revision 4" (Some 4)
+        (Option.map (fun (page : Wire_wiki.wiki_version) -> page.revision) base.replaces);
       Alcotest.(check string) "auto-opened modal body uses fresh page"
         "# Guide\n\nRevision 4 body."
         (Modal_form.modal_field_value ~key:"wiki_body" modal)
@@ -942,7 +946,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_waway.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "navigating away suppresses auto-open" true
@@ -973,7 +977,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_werr.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "reply after fetch error does not surprise-open modal"
@@ -1052,7 +1056,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_wtab_req.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "Wiki tab auto-opens edit modal on Reply_wiki_page" true
@@ -1068,7 +1072,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_wtab_help.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "active overlay suppresses wiki edit auto-open" true
@@ -1097,7 +1101,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_tab_sidebar.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "sidebar focus suppresses wiki edit auto-open" true
@@ -1112,7 +1116,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_tab_filter.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "filter focus suppresses wiki edit auto-open" true
@@ -1127,7 +1131,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_tab_composer.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   Alcotest.(check bool) "composer focus suppresses wiki edit auto-open" true
@@ -1143,31 +1147,13 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          {
            epoch = m_wopen.epoch;
            reply =
-             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok page_r4 };
+             Msg.Reply_wiki_page { page = page_r4.slug; result = Ok (Some page_r4) };
          })
   in
   let _, cmds_wbase = step m_wr4 (key Keymap.Input.Enter) in
   Alcotest.(check bool) "the save names the revision the form opened on" true
-    (has_cmd
-       (function
-         | Cmd.Http_put
-             {
-               req =
-                 Cmd.Put_wiki_page
-                   {
-                     page = "guide";
-                     request =
-                       {
-                         expected_revision = Some 3;
-                         expected_sha256 = Some "sha-w3";
-                         _;
-                       };
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       cmds_wbase);
+    (List.map (fun ((save : Wire_wiki.wiki_save), _) -> save.replaces) (saves cmds_wbase)
+     = [ Some { Wire_wiki.revision = 3; sha256 = "sha-w3" } ]);
   let m_mact_mod, _ = step m_kmem (char_key "A") in
   let m_mact_done, cmds_mact_mod = step m_mact_mod (key Keymap.Input.Enter) in
   Alcotest.(check bool) "Memory [A] modal closes on submit and emits Post_memory_act"

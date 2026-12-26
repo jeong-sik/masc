@@ -774,9 +774,13 @@ let test_wire_knowledge () =
          link_kind link_exists link_shape)
   in
   let wp =
-    expect_ok "wiki page"
-      (Wire_wiki.decode_wiki_page_detail (wiki_page_json ()))
+    match expect_ok "wiki page" (Wire_wiki.decode_wiki_page (wiki_page_json ())) with
+    | Some page -> page
+    | None -> Alcotest.fail "the page decodes as missing"
   in
+  Alcotest.(check bool) "a page the server does not have decodes as missing" true
+    (Wire_wiki.decode_wiki_page (parse_json {|{ "data": { "wikiPage": null } }|})
+     = Ok None);
   Alcotest.(check string) "the page name is the slug" "ops-runbook" wp.page;
   Alcotest.(check (list string)) "backlinks" [ "home" ] wp.backlinks;
   (match wp.lint_findings with
@@ -814,16 +818,17 @@ let test_wire_knowledge () =
       Alcotest.fail "an external link decodes as Link_external");
   Alcotest.(check bool) "a page link with no [exists] is refused" true
     (Result.is_error
-       (Wire_wiki.decode_wiki_page_detail (wiki_page_json ~link_kind:"PAGE" ())));
+       (Wire_wiki.decode_wiki_page (wiki_page_json ~link_kind:"PAGE" ())));
   Alcotest.(check bool) "an unsupported link of an unknown shape is refused" true
     (Result.is_error
-       (Wire_wiki.decode_wiki_page_detail
+       (Wire_wiki.decode_wiki_page
           (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"banana"|} ())));
   (match
-     Wire_wiki.decode_wiki_page_detail
+     Wire_wiki.decode_wiki_page
        (wiki_page_json ~link_kind:"UNSUPPORTED" ~link_shape:{|"anchor"|} ())
    with
-  | Ok page ->
+  | Ok None -> Alcotest.fail "the page decodes as missing"
+  | Ok (Some page) ->
       (match (List.hd page.outgoing_links).target with
       | Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor -> ()
       | Wire_wiki.Link_unsupported _ | Wire_wiki.Link_page _
@@ -834,9 +839,7 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "page read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query="
        (Wire_wiki.wiki_page_path ~page:"ops-runbook"));
-  Alcotest.(check string) "the write stays on the REST route"
-    "/api/v1/wiki/ops-runbook" (Wire_wiki.wiki_put_path ~page:"ops-runbook");
-  (* Wiki log, search, put *)
+  (* Wiki log, search *)
   let wl =
     expect_ok "wiki log"
       (Wire_wiki.decode_wiki_log
@@ -904,21 +907,6 @@ let test_wire_knowledge () =
      String.length path > 9
      && String.sub path 0 9 = "/graphql?"
      && String.ends_with ~suffix:"%7B%22limit%22%3A30%2C%22query%22%3A%22ops%20runbook%22%7D" path);
-  let put_create =
-    Wire_wiki.encode_wiki_put_request
-      {
-        expected_revision = None;
-        expected_sha256 = None;
-        title = "New";
-        summary = "S";
-        source = Wire_wiki.Source_research;
-        tags = [];
-        body = "hello";
-        note = "create";
-      }
-  in
-  Alcotest.(check bool) "put create omits expected_revision" false
-    (Wire_common.has_field put_create "expected_revision");
   (* Real World Memory *)
   let world_claim_json id claim stage keepers category =
     Printf.sprintf

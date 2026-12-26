@@ -40,14 +40,12 @@ import {
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { RelayEnvironmentProvider, useMutation } from 'react-relay'
-import { readInlineData, type Disposable } from 'relay-runtime'
+import type { Disposable } from 'relay-runtime'
 import { apiErrorOf, getRelayEnvironment } from '../../core/relay-environment'
 import { observedFailed, type Observed } from '../../core/resource-cache'
-import { mapWikiSource } from '../../api/wiki'
 import { entityPath, ROUTE } from '../../routes/paths'
-import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiPageSort, WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
-import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
 import { prepareWikiSave, type MissingWikiField, type WikiRequiredField } from './wiki-save'
 import { tellWriteResult } from './write-feedback'
@@ -60,7 +58,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { createButtonFace } from '../../components/common/list-head-buttons'
 import { ReadState } from '../../components/common/read-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
-import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
+import { WikiPageDetail, wikiPageDetailQuery } from './wiki-page-detail'
 import { WikiSearchResults } from './wiki-search-results'
 import { rereadWiki, useWikiRead, type WikiRead } from './wiki-read'
 import { WikiLogPanel } from './wiki-log-panel'
@@ -71,9 +69,11 @@ import {
   newWikiPageDraft,
   updateNewWikiPageDraft,
   updateWikiDraft,
+  wikiDraftOf,
   wikiDrafts,
-  type CasConflictState,
+  wikiEditedPage,
   type WikiDraftState,
+  type WikiEditedPage,
 } from './wiki-unsaved-drafts'
 import {
   EditorFormatBar,
@@ -82,12 +82,8 @@ import {
   filterSlashCommands,
   type SlashCommandOption,
 } from './unified-doc-editor'
-import {
-  WIKI_SOURCES,
-  type WikiPageData,
-  type WikiSource,
-  type WorkspaceViewProps,
-} from './types'
+import { WIKI_SOURCES, wikiSourceLabel, wikiSourceOf } from './wiki-source'
+import type { WorkspaceViewProps } from './types'
 import { isImeComposing } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -132,27 +128,12 @@ function embedPagesOf(indexData: WikiPageListData | null, read: Observed<unknown
 
 const NEW_WIKI_TAB_ID = '__new__'
 
-function createDraftFromPage(page: WikiPageData, summary: string, source: WikiSource): WikiDraftState {
-  return {
-    slug: page.slug,
-    title: page.frontmatter.title,
-    summary,
-    source,
-    tags: page.frontmatter.tags.join(', '),
-    body: page.body_markdown,
-    note: '',
-    base: { kind: 'saved', sha256: page.sha256, revision: page.frontmatter.revision },
-    casConflict: null,
-    changed: false,
-  }
-}
-
 function createEmptyNewPageDraft(): WikiDraftState {
   return {
     slug: '',
     title: '',
     summary: '',
-    source: 'observation',
+    source: 'OBSERVATION',
     tags: '',
     body: '',
     note: 'create page',
@@ -306,7 +287,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const editSlug = activeDraft?.slug ?? ''
   const editTitle = activeDraft?.title ?? ''
   const editSummary = activeDraft?.summary ?? ''
-  const editSource: WikiSource = activeDraft?.source ?? 'observation'
+  const editSource = activeDraft?.source ?? 'OBSERVATION'
   const editTags = activeDraft?.tags ?? ''
   const editBody = activeDraft?.body ?? ''
   const editNote = activeDraft?.note ?? ''
@@ -506,14 +487,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     setSaveFeedback(null)
   }, [selectedSlug, creatingNew, canReadMember, epoch, resetUploadUi])
 
-  const startEdit = (page: WikiPageData) => {
+  const startEdit = (page: WikiEditedPage) => {
     if (!canManageWorkspaceContent(authSession.peek())) return false
-    const { summary, source } = page.frontmatter
-    if (summary === null || source === null) {
-      setSaveFeedback({ kind: 'err', message: '이 응답에는 summary와 source가 없어 편집할 수 없습니다.' })
-      return false
-    }
-    const draft = createDraftFromPage(page, summary, source)
+    const draft = wikiDraftOf(page)
     resetUploadUi()
     setSaveFeedback(null)
     updateWikiDraft(page.slug, () => draft)
@@ -523,7 +499,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     return true
   }
 
-  const openConflictPage = (page: WikiPageData) => {
+  const openConflictPage = (page: WikiEditedPage) => {
     // A new page can collide with the address of a different unsaved tab.
     // Loading the server copy into that slot would discard the other edit.
     if (creatingNew && draftsBySlug.get(page.slug)?.changed) {
@@ -564,7 +540,8 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     updateWikiDraft(slug, () => null)
   }
 
-  const submitSave = async (retry?: CasConflictState) => {
+  /** `retry` is the page that a refused save found, which this one replaces. */
+  const submitSave = async (retry?: WikiEditedPage) => {
     if (!canManageWorkspaceContent(authSession.peek()) || savingRef.current) return
     const wasCreatingNew = creatingNewRef.current
     const draftSlugKey = wasCreatingNew ? null : selectedSlugRef.current
@@ -576,16 +553,14 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
     }
-    const prepared = prepareWikiSave(draft, retry && {
-      sha256: retry.serverPage.sha256,
-      revision: retry.serverPage.frontmatter.revision,
-    })
+    const prepared = prepareWikiSave(draft, retry)
     if (prepared.kind === 'missing') {
       if (prepared.field === 'body' && editorViewMode === 'preview') setEditorViewMode('write')
       setSaveFeedback({ ...prepared, draft })
       return
     }
     const { input } = prepared
+    const pageRead = { query: wikiPageDetailQuery, variables: { slug: input.slug } }
     const startEpoch = currentSessionEpoch()
     // A tab can keep its slug while its contents change or its draft is
     // discarded and recreated. Only the submitted draft owns this result.
@@ -593,6 +568,10 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       ? creatingNewRef.current && newWikiPageDraft() === draft
       : draftSlugKey !== null && !creatingNewRef.current
         && selectedSlugRef.current === draftSlugKey && wikiDrafts().get(draftSlugKey) === draft)
+    const updateHeldDraft = (update: (held: WikiDraftState | null) => WikiDraftState | null) => {
+      if (wasCreatingNew) updateNewWikiPageDraft(update)
+      else if (draftSlugKey) updateWikiDraft(draftSlugKey, update)
+    }
     const notifyFailure = (message: string) => tellWriteResult(startEpoch, `${input.slug} · ${message}`, 'error')
     const reportFailure = (message: string) => {
       if (onSubmittedDraft()) setSaveFeedback({ kind: 'err', message, draft })
@@ -610,13 +589,12 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           variables: { input },
           updater: (store) => {
             const result = store.getRootField('saveWikiPage')
-            if (!result) return
-            const typename = result.getValue('__typename')
-            if (typename !== 'SaveWikiPageSuccess' && typename !== 'SaveWikiPageConflict') return
-            const page = result.getLinkedRecord('page')
-            const slug = page?.getValue('slug')
-            if (!page || typeof slug !== 'string') return
-            store.getRoot().setLinkedRecord(page, 'wikiPage', { slug })
+            const page = result?.getLinkedRecord('page')
+            if (page) store.getRoot().setLinkedRecord(page, 'wikiPage', { slug: input.slug })
+            // The page is not there any more. `setLinkedRecord` takes no null.
+            else if (result?.getValue('__typename') === 'SaveWikiPageConflict') {
+              store.getRoot().setValue(null, 'wikiPage', { slug: input.slug })
+            }
           },
           onCompleted: resolve,
           onError: reject,
@@ -627,24 +605,23 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       const result = response.saveWikiPage
       switch (result.__typename) {
         case 'SaveWikiPageConflict': {
+          const showingDraft = onSubmittedDraft()
           if (!result.currentPage) {
-            reportFailure(`저장 실패: ${result.message}`)
+            // The page was removed. The next save makes it again, with what was typed since this one.
+            const remade: WikiDraftState = { ...draft, base: { kind: 'new' }, casConflict: null }
+            updateHeldDraft((held) => {
+              if (held === draft) return remade
+              return held?.base === draft.base ? { ...held, base: remade.base, casConflict: null } : held
+            })
+            const message = '이 문서는 이제 서버에 없습니다. 다시 저장하면 새로 만듭니다.'
+            if (showingDraft) setSaveFeedback({ kind: 'err', message, draft: remade })
+            else notifyFailure(message)
+            await rereadWiki(pageRead)
             return
           }
-          const serverPage = wikiPageDetailData(
-            readInlineData<WikiPageDetail_inline$key>(wikiPageDetailInlineFragment, result.currentPage),
-          )
-          const conflict: CasConflictState = {
-            serverPage,
-            message: result.message || '다른 작성자가 페이지를 먼저 수정했습니다.',
-          }
-          const showingConflict = onSubmittedDraft()
-          if (wasCreatingNew) {
-            updateNewWikiPageDraft((prev) => (prev === draft ? { ...prev, casConflict: conflict } : prev))
-          } else if (draftSlugKey) {
-            updateWikiDraft(draftSlugKey, (prev) => (prev === draft ? { ...prev, casConflict: conflict } : prev))
-          }
-          if (!showingConflict) notifyFailure(`저장 충돌 · ${conflict.message}`)
+          const casConflict = wikiEditedPage(result.currentPage)
+          updateHeldDraft((held) => (held === draft ? { ...held, casConflict } : held))
+          if (!showingDraft) notifyFailure('다른 수정본이 먼저 저장됐습니다.')
           return
         }
         case 'SaveWikiPageValidationFailure':
@@ -652,10 +629,10 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           reportFailure(`저장 실패: ${result.message}`)
           return
         case 'SaveWikiPageSuccess': {
-          // The slug and revision come from the save itself. `savedPage` is
-          // read after the write lock is released: another save may land in
-          // between, and a failed read leaves it null.
-          const savedSlug = result.slug
+          // The revision comes from the save itself. `savedPage` is read after
+          // the write lock is released: another save may land in between, and
+          // a failed read leaves it null.
+          const savedSlug = input.slug
           const stillOnThisDraft = onSubmittedDraft()
           acceptWikiSave(draft, result)
           if (stillOnThisDraft) {
@@ -671,17 +648,14 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             }
           }
           const saved = `${savedSlug} (rev ${result.revision}) ${result.action === 'CREATED' ? '생성' : '저장'} 완료`
-          if (result.warnings.length || result.missingMediaRefs.length) {
-            const issue = result.warnings.length
-              ? result.warnings.join(' · ')
-              : `찾을 수 없는 첨부 파일 · ${result.missingMediaRefs.join(', ')}`
-            tellWriteResult(startEpoch, `${saved} · ${issue}`, 'warning', {
+          if (result.warnings.length) {
+            tellWriteResult(startEpoch, `${saved} · ${result.warnings.join(' · ')}`, 'warning', {
               path: entityPath(ROUTE.knowledgeWiki, savedSlug), query: {}, label: '문서 새 탭에서 보기',
             })
           } else {
             tellWriteResult(startEpoch, saved, 'success')
           }
-          await rereadWiki(result.savedPage ? { query: wikiPageDetailQuery, variables: { slug: savedSlug } } : null)
+          await rereadWiki(result.savedPage ? pageRead : null)
           return
         }
         default:
@@ -758,7 +732,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   }, [editing, saving])
 
   const tags = wikiIndex?.tags ?? []
-  const activeFilters = Number(Boolean(tagFilter)) + Number(Boolean(sourceFilter)) + Number(sort !== 'updated')
+  const activeFilters = Number(Boolean(tagFilter)) + Number(sourceFilter !== null) + Number(sort !== DEFAULT_WIKI_PAGE_FILTERS.sort)
   const pageCount = wikiIndex?.pagesTotal ?? '—'
 
   // A phone's head row has room for the view picker and two icons.
@@ -793,22 +767,22 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             <div className="kn-toolbar">
               <select
                 className="ap-select"
-                value=${sourceFilter}
-                onChange=${(e: SyntheticEvent) => props.onFiltersChange({ ...props.filters, source: (e.target as HTMLSelectElement).value })}
+                value=${sourceFilter ?? ''}
+                onChange=${(e: SyntheticEvent) => props.onFiltersChange({ ...props.filters, source: wikiSourceOf((e.target as HTMLSelectElement).value) })}
                 aria-label="출처 필터"
               >
                 <option value="">전체 출처</option>
-                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
+                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${wikiSourceLabel(s)}</option>`)}
               </select>
               <select
                 className="ap-select"
                 value=${sort}
-                onChange=${(e: SyntheticEvent) => props.onFiltersChange({ ...props.filters, sort: (e.target as HTMLSelectElement).value as WikiPageFilters['sort'] })}
+                onChange=${(e: SyntheticEvent) => props.onFiltersChange({ ...props.filters, sort: (e.target as HTMLSelectElement).value as WikiPageSort })}
                 aria-label="페이지 정렬"
               >
-                <option value="updated">최근 수정순</option>
-                <option value="title">제목순</option>
-                <option value="rank">연결 순위순</option>
+                <option value="UPDATED">최근 수정순</option>
+                <option value="TITLE">제목순</option>
+                <option value="RANK">연결 순위순</option>
               </select>
               ${(tags.length > 0 || tagFilter) && html`
                 <select className="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
@@ -854,13 +828,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 >
                   <div className="kn-row-top">
                     <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
-                    ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
+                    <span className="kn-badge">${wikiSourceLabel(p.source)}</span>
                   </div>
                   <div className="kn-row-meta">
                     <span className="mono">${p.slug}</span>
                     <span className="tnum">rev ${p.revision}</span>
-                    ${p.backlinkCount !== null && html`<span className="tnum">← ${p.backlinkCount}</span>`}
-                    ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
+                    <span className="tnum">← ${p.backlinkCount}</span>
+                    <span>${formatRelativeTime(p.updated)}</span>
                   </div>
                 </button>
               `}
@@ -933,8 +907,8 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             <${WikiConflict}
               draft=${activeDraft}
               busy=${saving || mediaComposer.uploading}
-              openPage=${openConflictPage(activeDraft.casConflict.serverPage)}
-              onRetry=${(conflict: CasConflictState) => void submitSave(conflict)}
+              openPage=${openConflictPage(activeDraft.casConflict)}
+              onRetry=${(page: WikiEditedPage) => void submitSave(page)}
             />
           `}
 
@@ -969,11 +943,11 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 disabled=${!creatingNew || saving}
                 value=${editSource}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-                  const source = WIKI_SOURCES.find((item) => item === e.currentTarget.value)
+                  const source = wikiSourceOf(e.currentTarget.value)
                   if (creatingNew && !saving && source) updateActiveDraft({ source })
                 }}
               >
-                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
+                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${wikiSourceLabel(s)}</option>`)}
               </select>
             </div>
           </div>
@@ -1250,7 +1224,6 @@ function WikiTabContentBody(props: WikiTabContentProps) {
             linked=${props.entityId === selectedSlug}
             pages=${displayedPages}
             canEdit=${!editLocked}
-            saveError=${saveFeedback?.message ?? null}
             onEdit=${startEdit}
             onInspect=${props.onInspect}
             onSelectPage=${selectWikiTab}

@@ -188,16 +188,3 @@ let read ~base_path ~slug =
           Ok
             (of_readable ~base_path ~slug:valid_slug ~graph ~pages ~all_findings p)))
 ;;
-
-let frontmatter_to_json ~updated (fm : Wiki_page.frontmatter) =
-  `Assoc
-    [ "title", `String (fm.title :> string)
-    ; "summary", `String (fm.summary :> string)
-    ; "source", `String (Wiki_page.source_to_string fm.source)
-    ; "author", `String (fm.author :> string)
-    ; "created", `String (fm.created :> string)
-    ; "updated", `String updated
-    ; "revision", `Int fm.revision
-    ; "tags", `List (List.map (fun (t : Wiki_page.Tag.t) -> `String (t :> string)) fm.tags)
-    ]
-;;

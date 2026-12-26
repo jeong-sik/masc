@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { LineDiffChunk } from './types'
-import { computeMarkdownLineDiff } from './wiki-diff'
+import { computeMarkdownLineDiff, type LineDiffChunk } from './wiki-diff'
 import type { WikiComparisonRequest } from './wiki-diff-worker'
 
 interface Comparison {

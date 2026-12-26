@@ -174,8 +174,7 @@ type memory_diagram_state = {
 
 type wiki_edit_base = {
   slug : string;
-  revision : int;
-  sha256 : string;
+  replaces : Wire_wiki.wiki_version option;
   source : Wire_wiki.wiki_source;
   tags : string list;
 }

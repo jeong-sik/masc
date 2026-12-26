@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import type { AttachmentRef } from '../../api/attachments'
 import {
-  hasFailedAttachments,
-  hasUploadingAttachments,
+  attachmentsBlockSend,
   readyAttachmentsOf,
   revokeComposerPreviews,
   type ComposerAttachmentItem,
@@ -415,13 +414,8 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     const submittedItems = draft.attachments.peek()
     const held = steerReadDraft.current
     if (held !== null && held.text === submittedText && held.items === submittedItems) return
+    if (attachmentsBlockSend(submittedItems)) return
     draft.problem.value = null
-    if (hasUploadingAttachments(submittedItems)) {
-      draft.problem.value = '첨부 파일 업로드가 완료된 뒤 전송하세요.'
-      return
-    }
-    // The box itself says what to do with a file that failed.
-    if (hasFailedAttachments(submittedItems)) return
     const text = submittedText.trim()
     const attachments = readyAttachmentsOf(submittedItems)
     if (!text && attachments.length === 0) return

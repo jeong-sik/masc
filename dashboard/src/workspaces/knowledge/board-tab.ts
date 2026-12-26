@@ -30,8 +30,7 @@ import {
 import {
   AttachmentComposer,
   AttachmentGallery,
-  hasFailedAttachments,
-  hasUploadingAttachments,
+  attachmentsBlockSend,
   readyAttachmentsOf,
   revokeComposerPreviews,
   type ComposerAttachmentItem,
@@ -1673,14 +1672,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
-    if (hasUploadingAttachments(postAttachmentsRef.current)) {
-      setCreateError('첨부 파일 업로드가 완료된 뒤 게시하세요.')
-      return
-    }
-    if (hasFailedAttachments(postAttachmentsRef.current)) {
-      setCreateError('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 게시하세요.')
-      return
-    }
+    if (attachmentsBlockSend(postAttachmentsRef.current)) return
     const readyAtts = readyAttachmentsOf(postAttachmentsRef.current)
     if (!newTitle.trim() || !newBody.trim()) {
       setCreateError('제목과 본문을 입력하세요.')
@@ -1724,14 +1716,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
     const view = replyViewRef.current
-    if (hasUploadingAttachments(replyAttachmentsRef.current)) {
-      setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 등록하세요.' })
-      return
-    }
-    if (hasFailedAttachments(replyAttachmentsRef.current)) {
-      setFeedback({ kind: 'err', message: '업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 등록하세요.' })
-      return
-    }
+    if (attachmentsBlockSend(replyAttachmentsRef.current)) return
     if (!activePost || view?.postId !== activePost.id) return
     if (!replyText.trim()) {
       setFeedback({ kind: 'err', message: '댓글 본문을 입력하세요.' })
@@ -2114,7 +2099,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             <button
               type="submit"
               className="btn-primary"
-              disabled=${busy || !newTitle.trim() || !newBody.trim() || hasUploadingAttachments(postAttachments) || hasFailedAttachments(postAttachments)}
+              disabled=${busy || !newTitle.trim() || !newBody.trim() || attachmentsBlockSend(postAttachments)}
             >
               게시
             </button>
@@ -2478,7 +2463,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 <button
                   type="submit"
                   className="btn-primary"
-                  disabled=${busy || !replyText.trim() || hasUploadingAttachments(replyAttachments) || hasFailedAttachments(replyAttachments)}
+                  disabled=${busy || !replyText.trim() || attachmentsBlockSend(replyAttachments)}
                 >
                   댓글 등록
                 </button>

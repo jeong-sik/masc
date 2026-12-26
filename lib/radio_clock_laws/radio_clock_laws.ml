@@ -958,8 +958,7 @@ let earlier current why = function
   if (<) t current.lim_at then { lim_at = t; lim_reason = why } else current
 | None -> current
 
-(** val deadline :
-    int -> int option -> int option -> int option -> limit **)
+(** val deadline : int -> int option -> int option -> int option -> limit **)
 
 let deadline day closing timed panel_end =
   let last = { lim_at = day; lim_reason = Day_end } in
@@ -972,8 +971,8 @@ let deadline day closing timed panel_end =
 let rounded_up scale ticks =
   (fun z s n -> if n <= 0 then z () else s (n - 1))
     (fun _ -> 0)
-    (fun n -> Stdlib.Int.succ ((fun a b -> if b = 0 then 0 else a / b) n
-    scale))
+    (fun n -> Stdlib.Int.succ
+    ((fun a b -> if b = 0 then 0 else a / b) n scale))
     ticks
 
 (** val length_in : int -> int -> int option -> int option **)
@@ -983,8 +982,8 @@ let length_in scale left = function
   let whole = rounded_up scale n in
   Some
   (if (<=) n left
-   then Stdlib.Int.min whole ((fun a b -> if b = 0 then 0 else a / b) left
-          scale)
+   then Stdlib.Int.min whole
+          ((fun a b -> if b = 0 then 0 else a / b) left scale)
    else whole)
 | None -> None
 
@@ -1035,19 +1034,19 @@ let answer_ready f =
 
 (** val waiting_for_host : int -> int -> pickup -> bool **)
 
-let waiting_for_host now hold = function
+let waiting_for_host now hold0 = function
 | No_pickup -> false
 | Reply_on_air -> true
-| Signed_off ended -> (<) now ((+) ended hold)
+| Signed_off ended -> (<) now ((+) ended hold0)
 
 (** val conversation : int -> int -> floor -> panel **)
 
-let conversation now hold f =
+let conversation now hold0 f =
   if answer_ready f
   then PA_answer_ready
   else if f.fl_question
        then PA_waiting
-       else if waiting_for_host now hold f.fl_pickup
+       else if waiting_for_host now hold0 f.fl_pickup
             then PA_pickup
             else PA_none
 
@@ -1074,7 +1073,9 @@ let running now p =
 (** val format_of : programme -> slot **)
 
 let format_of p =
-  if p.pr_reading then SL_reading else if p.pr_host then SL_hosted else SL_hostless
+  if p.pr_reading
+  then SL_reading
+  else if p.pr_host then SL_hosted else SL_hostless
 
 type requests = { rq_pending : bool; rq_recording : bool; rq_holds : 
                   bool; rq_reserved : bool }
@@ -1087,11 +1088,11 @@ let listener_turn p r =
 
 (** val request_start : int -> int -> int -> int **)
 
-let request_start now start hold =
+let request_start now start hold0 =
   Stdlib.Int.max start
-    (if (<) now hold
+    (if (<) now hold0
      then 0
-     else Stdlib.Int.succ ((fun a b -> if a <= b then 0 else a - b) now hold))
+     else Stdlib.Int.succ ((fun a b -> if a <= b then 0 else a - b) now hold0))
 
 (** val reserves : int -> int -> bool -> bool -> bool **)
 
@@ -1110,7 +1111,8 @@ let before_line f =
 let welcomes p f listener =
   (&&)
     ((&&) ((&&) ((&&) p.pr_booked (negb p.pr_reading)) p.pr_host)
-      (negb listener)) (before_line f)
+      (negb listener))
+    (before_line f)
 
 type offers = { of_timed : occurrence option; of_opening : int option;
                 of_song : int option; of_news : int option;
@@ -1118,16 +1120,16 @@ type offers = { of_timed : occurrence option; of_opening : int option;
                 of_ambience : bool }
 
 (** val world_of :
-    int -> int -> int -> limit -> programme -> floor -> requests -> offers
-    -> playing -> int option -> world **)
+    int -> int -> int -> limit -> programme -> floor -> requests -> offers ->
+    playing -> int option -> world **)
 
-let world_of scale now hold cut p f r o active ends =
-  let left = (fun a b -> if a <= b then 0 else a - b) cut.lim_at now in
+let world_of scale now hold0 cut0 p f r o active ends =
+  let left = (fun a b -> if a <= b then 0 else a - b) cut0.lim_at now in
   let seconds = length_in scale left in
   let listener = listener_turn p r in
   { w_regime = (running now p); w_occurrence = o.of_timed; w_slot =
   (format_of p); w_head = (front f); w_turn = f.fl_turn; w_panel =
-  (conversation now hold f); w_air =
+  (conversation now hold0 f); w_air =
   (if before_end now ends then active else PL_nothing); w_left =
   ((fun a b -> if b = 0 then 0 else a / b) left scale); w_opening =
   (if welcomes p f listener then seconds o.of_opening else None); w_song =

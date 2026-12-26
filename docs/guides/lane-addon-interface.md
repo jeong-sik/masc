@@ -89,6 +89,9 @@ Each item has a `kind`, a `name`, a nullable `detail` and an `effect`.
 | `retained` | The record or storage has its own lifetime. |
 
 A saved cable can be inactive. A subscription does not prove delivery.
+For an operator, a record input shows its configured source ID and kind.
+Repository IDs, path filters and record contents stay out of this response.
+Other readers cannot see record grants.
 An incomplete or restricted read sets `complete` to false. Read the links
 again after editing them. The declaration revision covers the declaration
 file only. Other stores may change independently.

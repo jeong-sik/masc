@@ -291,6 +291,18 @@ presentation = '''{"readings":[
       ["display";"hourly";"reader"] (names "consumer" "dependent" data);
     check bool "unreadable patch files prevent a complete answer" false
       Yojson.Safe.Util.(member "complete" data |> to_bool);
+    let restricted =
+      let downstream = declare "private-display" "hall" (input "meter") in
+      let binding = `Assoc (("records", `List [
+        `Assoc ["source_id", `String "review-notes"; "kind", `String "wiki"]])
+        :: Yojson.Safe.Util.to_assoc downstream.binding) in
+      Impact.installation ~declaration:{ downstream with binding } ~peers:[declaration]
+        ~operator:false ~observation:None ~patchbay:{patchbay with complete=true}
+        ~subscriptions:[] ~schedules:[] ~complete:true in
+    check (list string) "a restricted projection keeps lane inputs but withholds record grants"
+      ["feed"] (names "input" "provided" restricted);
+    check bool "unreadable grants do not count as a complete projection" false
+      Yojson.Safe.Util.(member "complete" restricted |> to_bool);
     let preview = Impact.preview declaration.package in
     check (list string) "no live address before registration" [] (names "page" "provided" preview);
     check (list string) "only a public URL on the selected worker's lane is a page"

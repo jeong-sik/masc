@@ -283,13 +283,13 @@ let parse_target ~target ~keeper =
   | Some "keeper", Some k ->
     if Keeper_config.validate_name k
     then Ok (Target_keeper k)
-    else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
+    else Error ("keeper", Keeper_config.invalid_name_error k)
   | Some "keeper", None -> Error ("keeper", "keeper parameter is required when target=keeper")
   | Some raw, None when String.starts_with ~prefix:"keeper:" raw ->
     let name = String.sub raw 7 (String.length raw - 7) |> String.trim in
     if Keeper_config.validate_name name
     then Ok (Target_keeper name)
-    else Error ("target", Printf.sprintf "invalid keeper name %S" name)
+    else Error ("target", Keeper_config.invalid_name_error name)
   | Some raw, None when String.starts_with ~prefix:"group:" raw ->
     let id = String.sub raw 6 (String.length raw - 6) |> String.trim in
     (match Patchbay_first_class.validate_slug id with

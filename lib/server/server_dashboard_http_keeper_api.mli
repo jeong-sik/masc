@@ -57,11 +57,6 @@ val handle_keeper_checkpoints_post :
 (** Handle admin [POST /checkpoints] history deletion, checkpoint purge and
     explicit original-operation input responses. Acceptance is not execution completion. *)
 
-(** {1 Keeper name validation} *)
-
-val is_valid_keeper_name : String.t -> bool
-(** [true] when [name] passes the shared keeper-name character class. *)
-
 (** {1 Action handlers} *)
 
 val handle_keeper_config_post :

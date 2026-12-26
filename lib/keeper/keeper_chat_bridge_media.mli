@@ -5,9 +5,10 @@ val delta :
   scope:int ->
   index:int ->
   media_type:string ->
-  Agent_core.Types.media_source ->
+  Llm_provider.Types.media_source ->
   Keeper_chat_bridge_state.step
-(** Collect one chunk. Nothing is published until the block closes. *)
+(** Collect the source carried by [MediaDelta]. Only the completed block
+    can yield a stored reference for the chat history. *)
 
 val store :
   redact_text:(string -> string) ->

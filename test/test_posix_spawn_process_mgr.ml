@@ -274,7 +274,7 @@ let detached_child_runs_to_its_end sw =
     Fun.protect
       ~finally:(fun () -> Unix.close output)
       (fun () ->
-         Posix_spawn_detached.spawn ~sw ~argv:[ "/bin/echo"; "hi" ] ~env:[||] ~output)
+         Posix_spawn_detached.spawn ~sw ~argv:[ "/bin/echo"; "hi" ] ~env:[||] ~output ~input:None)
   in
   match child with
   | Error reason -> fail reason

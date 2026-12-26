@@ -3,8 +3,9 @@
     It is started with posix_spawn(2), as {!Posix_spawn_process_mgr} starts
     its children, so a server running several domains can start it (fork(2)
     is refused there). It runs in a
-    process group of its own (not a session of its own), reads [/dev/null]
-    and writes [output] on both stdout and stderr. Nothing stops it on its
+    process group of its own (not a session of its own), reads [input], or
+    [/dev/null] when there is none, and writes [output] on both stdout and
+    stderr. Nothing stops it on its
     own: when [sw] is released this process only stops waiting for it, and
     once this process has exited the child is reaped by whoever adopts it. *)
 
@@ -35,11 +36,13 @@ type t = {
 (** [argv]'s first element is the executable's path, used as given: no PATH
     lookup. [output] may be any descriptor, standard ones included. [Error]
     names the call that failed, what it failed on and why: posix_spawn and
-    the executable, or openfile and [/dev/null]. *)
+    the executable, or openfile and [/dev/null]. This process
+    keeps its own copies of the descriptors. *)
 val spawn :
   sw:Eio.Switch.t ->
   argv:string list ->
   env:string array ->
+  input:Unix.file_descr option ->
   output:Unix.file_descr ->
   (t, string) result
 

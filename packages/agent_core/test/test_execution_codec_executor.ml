@@ -418,14 +418,14 @@ let test_runtime_release_is_not_caller_cancellation env =
     check int "live caller is not marked cancelled" 0 stats.caller_cancelled)
 ;;
 
-let test_non_positive_domain_count_is_typed env =
+let test_negative_domain_count_is_typed env =
   Eio.Switch.run (fun sw ->
     match
-      Runtime_internal.create ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:0
+      Runtime_internal.create ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:(-1)
     with
-    | Error (Runtime_internal.Non_positive_domain_count 0) -> ()
+    | Error (Runtime_internal.Negative_domain_count (-1)) -> ()
     | Error error -> fail (Runtime_internal.create_error_to_string error)
-    | Ok _ -> fail "execution runtime accepted a non-positive domain count")
+    | Ok _ -> fail "execution runtime accepted a negative domain count")
 ;;
 
 let () =
@@ -453,8 +453,8 @@ let () =
               test_same_runtime_reentry_inherits_cancellation env)
           ; test_case "runtime release is not caller cancellation" `Quick (fun () ->
               test_runtime_release_is_not_caller_cancellation env)
-          ; test_case "non-positive domain count is typed" `Quick (fun () ->
-              test_non_positive_domain_count_is_typed env)
+          ; test_case "negative domain count is typed" `Quick (fun () ->
+              test_negative_domain_count_is_typed env)
           ] )
       ])
 ;;

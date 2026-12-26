@@ -5,7 +5,7 @@
     {!Eio.Executor_pool.t} access is intentionally not exposed. *)
 
 type t
-type create_error = Non_positive_domain_count of int
+type create_error = Negative_domain_count of int
 
 type stats =
   { pool_requested : int
@@ -18,6 +18,9 @@ val create
   -> domain_mgr:_ Eio.Domain_manager.t
   -> domain_count:int
   -> (t, create_error) result
+(** [domain_count = 0] adds no domain: each job runs on the caller's fiber. A
+    process that runs one Keeper has no other fiber worth a second domain and
+    its heap. *)
 
 val create_error_to_string : create_error -> string
 val stats : t -> stats

@@ -1085,6 +1085,7 @@ let make_rich_model ~lang ~cols ~rows =
                  instance_id = Some "inst-browser-1";
                  application_kind = Wire_lane_addons.Applied;
                  application_messages = [];
+                 advertises_page = false;
                  ui_category = Some "browser";
                };
              ];

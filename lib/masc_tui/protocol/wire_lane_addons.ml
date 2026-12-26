@@ -75,6 +75,7 @@ type addon_declaration = {
   instance_id : string option;
   application_kind : application;
   application_messages : string list;
+  advertises_page : bool;
   ui_category : string option;
 }
 
@@ -141,6 +142,17 @@ let decode_addon_declaration json =
   let* app = required_object_field json "application" in
   let* application_kind = decode_enum ~field:"kind" decode_application app in
   let* application_messages = optional_string_list app "messages" in
+  let* advertises_page =
+    let* package = optional_object_field json "package" in
+    match package with
+    | None -> Ok false
+    | Some pkg ->
+        let* presentation = required_object_field pkg "presentation" in
+        let* readings = required_list_field presentation "readings" in
+        let* formats = decode_list "readings" (fun reading ->
+            required_nonblank_string reading "format") readings in
+        Ok (List.mem "url" formats)
+  in
   let* ui_category = optional_nonblank_string json "ui_category" in
   Ok
     {
@@ -154,6 +166,7 @@ let decode_addon_declaration json =
       instance_id;
       application_kind;
       application_messages;
+      advertises_page;
       ui_category;
     }
 

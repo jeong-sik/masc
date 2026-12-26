@@ -27,7 +27,7 @@ let declaration id instance_id : Wire_lane_addons.addon_declaration =
     source_revision = "source-" ^ id; desired_revision = "desired-" ^ id;
     applied_revision = Option.map (fun _ -> "desired-" ^ id) instance_id;
     instance_id; application_kind = (if Option.is_some instance_id then Applied else Inactive);
-    application_messages = []; ui_category = None }
+    application_messages = []; advertises_page = false; ui_category = None }
 
 let active = declaration "a & b" (Some "current")
 let disabled = declaration "package" None

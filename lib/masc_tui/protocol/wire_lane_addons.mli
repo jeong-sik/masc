@@ -56,6 +56,7 @@ type addon_declaration = {
   instance_id : string option;
   application_kind : application;
   application_messages : string list;
+  advertises_page : bool;
   ui_category : string option;
 }
 

@@ -1271,7 +1271,8 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
         [ { id = "decl-browser"; title = sample_inst.title; enabled = true;
             source_path = "browser.toml"; source_revision = "s1"; desired_revision = "d1";
             applied_revision = Some "d1"; instance_id = Some sample_inst.instance_id;
-            application_kind = Applied; application_messages = []; ui_category = Some "browser" } ];
+            application_kind = Applied; application_messages = []; advertises_page = false;
+            ui_category = Some "browser" } ];
       instances = [ sample_inst ];
       issues = [];
     }

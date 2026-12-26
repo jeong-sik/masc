@@ -76,8 +76,9 @@ val install : unit -> unit
 
 val recover_fusion_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left
-    running, and the signal a finished one still owed
-    ({!Patchbay_fusion_host.recover}). No model is called. A signal it lists
+    running, and the signal a finished one still owed. Each goes only to the
+    patch named in its receipt ({!Patchbay_fusion_host.recover}).
+    No model is called. A signal it lists
     and does not publish is published again by {!recover_sources}. A receipt
     that cannot be read waits for the next start; when the receipt folder
     cannot be read, the next deliberation tries again. Non-fatal on error

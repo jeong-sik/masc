@@ -182,6 +182,110 @@ let test_it_is_judged_again () =
        Alcotest.check names "nothing was deleted" [] machine.deleted)
 ;;
 
+(* The caller holds the inventory lock. Simulate a writer outside that
+   lock returning a volume to service while a probe is outstanding. *)
+let refuse_stale_deletion ~base_path machine ~volume ~during =
+  Alcotest.check names "eligible before the probe" [ volume ] (choosable (read ~base_path machine));
+  let run ~timeout_sec argv =
+    match argv with
+    | [ "container"; "volume"; "delete"; _ ] -> Alcotest.fail "stale delete was issued"
+    | _ ->
+      let answer = run machine ~timeout_sec argv in
+      during argv;
+      answer
+  in
+  (match
+     Removal.delete ~run ~timeout_sec:5.0 ~base_path ~image:"image"
+       ~keeper_here:(keeper_here machine) ~volumes:[ volume ]
+   with
+   | [ _, Removal.Failed _ ] -> ()
+   | _ -> Alcotest.fail "the changed decision was not refused");
+  Alcotest.(check bool) "the volume stays on disk" true (List.mem volume machine.volumes);
+  match ok (Record.load ~base_path ~keeper_name:"alice") with
+  | Some { Record.used = Some used; _ } ->
+    Alcotest.(check string) "the owner keeps the volume" volume used.volume
+  | _ -> Alcotest.fail "the new owner was lost"
+;;
+
+let test_an_old_volume_is_chosen_during_the_probe () =
+  with_machine ~volumes:(fun ~base_path:_ -> []) (fun ~base_path ~other:_ ~gone:_ machine ->
+    let keeper_name = "alice" in
+    let volume = own ~base_path keeper_name in
+    let source = ok (Microvm.numbered_work_volume_name ~base_path ~keeper_name ~number:1) in
+    machine.volumes <- [ volume; source ];
+    note ~base_path ~keeper_name volume;
+    note ~base_path ~keeper_name source;
+    refuse_stale_deletion ~base_path machine ~volume ~during:(function
+      | [ "container"; "list"; "--all"; "--format"; "json" ] ->
+        ok (Record.update ~base_path ~keeper_name (fun record ->
+          Some (Record.switching ~base_path ~created_at ~source ~volume
+                  ~legacy_work:(work keeper_name) ~at:created_at record)))
+      | _ -> ());
+    Alcotest.check names "only the previous source may now go" [ source ]
+      (choosable (read ~base_path machine)))
+;;
+
+let test_a_record_appears_during_the_claim_read () =
+  let volume = work "alice" in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other:_ ~gone:_ machine ->
+    machine.claimed <- [ base_path ];
+    machine.left <- [ base_path ];
+    refuse_stale_deletion ~base_path machine ~volume ~during:(function
+      | "container" :: "run" :: _ -> note ~base_path ~keeper_name:"alice" volume
+      | _ -> ());
+    Alcotest.check names "the new record holds it" [] (choosable (read ~base_path machine)))
+;;
+
+let test_a_departure_needs_the_record_that_was_judged () =
+  let volume = work "alice" in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other:_ ~gone machine ->
+    machine.claimed <- [ gone ];
+    let changed ~timeout_sec argv =
+      let answer = run machine ~timeout_sec argv in
+      (match argv with
+       | "container" :: "run" :: _ -> note ~base_path ~keeper_name:"alice" volume
+       | _ -> ());
+      answer
+    in
+    let say run =
+      Removal.workspace_is_gone ~run ~timeout_sec:5.0 ~base_path ~image:"image"
+        ~keeper_here:(keeper_here machine) ~volume ~workspace:gone ~at:created_at
+    in
+    Alcotest.(check bool) "cannot write from a stale decision" true (Result.is_error (say changed));
+    Alcotest.check names "no marker written" [] machine.left;
+    ok (say (run machine));
+    Alcotest.check names "a new request can mark the missing path" [ gone ] machine.left)
+;;
+
+let test_a_deletion_cannot_clear_a_later_record () =
+  with_machine ~volumes:(fun ~base_path:_ -> []) (fun ~base_path ~other:_ ~gone:_ machine ->
+    let keeper_name = "alice" in
+    let volume = ok (Microvm.copy_work_volume_name ~base_path ~keeper_name ~number:1) in
+    let current = own ~base_path keeper_name in
+    machine.volumes <- [ volume; current ];
+    note ~base_path ~keeper_name volume;
+    note ~base_path ~keeper_name current;
+    let run ~timeout_sec argv =
+      let reply = run machine ~timeout_sec argv in
+      (* The confirmation says it is gone. The name is free for a later
+         copy before the caller removes the old entry from the record. *)
+      (match argv, machine.deleted with
+       | [ "container"; "volume"; "list"; "--format"; "json" ], [ _ ] ->
+         machine.volumes <- volume :: machine.volumes;
+         ok (Record.update ~base_path ~keeper_name (fun record ->
+           Some (Record.partial_copy_left ~base_path ~copy:volume record)))
+       | _ -> ());
+      reply
+    in
+    (match Removal.delete ~run ~timeout_sec:5.0 ~base_path ~image:"image"
+             ~keeper_here:(keeper_here machine) ~volumes:[ volume ] with
+     | [ _, Removal.Failed _ ] -> ()
+     | _ -> Alcotest.fail "the deletion did not report the changed record");
+    Alcotest.check names "one deletion only" [ volume ] machine.deleted;
+    Alcotest.check names "the later copy remains recorded" [ volume ]
+      (Record.partial_copies (ok (Record.load ~base_path ~keeper_name))))
+;;
+
 let test_a_leftover_leaves_the_record () =
   with_machine
     ~volumes:(fun ~base_path -> [ own ~base_path "alice" ])
@@ -199,6 +303,33 @@ let test_a_leftover_leaves_the_record () =
        Alcotest.(check bool) "it is off the list" false
          (Record.left_behind (ok (Record.load ~base_path ~keeper_name:"alice")) ~volume:first);
        Alcotest.check names "the one in use stays" [ second ] machine.volumes)
+;;
+
+let test_a_retained_source_is_not_old_while_copying () =
+  with_machine ~volumes:(fun ~base_path:_ -> []) (fun ~base_path ~other:_ ~gone:_ machine ->
+    let keeper_name = "alice" in
+    let legacy_work = work keeper_name in
+    let source = own ~base_path keeper_name in
+    let copy = ok (Microvm.copy_work_volume_name ~base_path ~keeper_name ~number:1) in
+    let update change = ok (Record.update ~base_path ~keeper_name change) in
+    machine.volumes <- [ source ];
+    note ~base_path ~keeper_name source;
+    update (Record.removed ~base_path ~deleted:[] ~kept:[ source ] ~legacy_work ~legacy_present:false);
+    Alcotest.check names "retained by removal" [ source ] (choosable (read ~base_path machine));
+    update (fun record ->
+      Some (ok (Record.copying ~base_path ~created_at ~source ~copy ~given_up:false ~at:created_at record)));
+    Alcotest.check names "the source is in use" [] (choosable (read ~base_path machine));
+    Alcotest.check outcomes "no deletion before the helper starts" [ source, "not listed" ]
+      (delete ~base_path machine [ source ]);
+    Alcotest.check names "the source stays" [ source ] machine.volumes;
+    machine.volumes <- [ source; copy ];
+    update (fun record ->
+      Some (Record.copied ~base_path ~created_at ~copy ~legacy_work ~at:created_at record));
+    Alcotest.check names "only the source is now old" [ source ]
+      (choosable (read ~base_path machine));
+    Alcotest.check outcomes "the source can now be deleted" [ source, "deleted" ]
+      (delete ~base_path machine [ source ]);
+    Alcotest.check names "the checked copy stays" [ copy ] machine.volumes)
 ;;
 
 let test_a_workspace_that_is_gone () =
@@ -467,8 +598,18 @@ let () =
       , [ Alcotest.test_case "only what is named is deleted" `Quick
             test_only_what_is_named_is_deleted
         ; Alcotest.test_case "it is judged again" `Quick test_it_is_judged_again
+        ; Alcotest.test_case "an old volume is chosen during the probe" `Quick
+            test_an_old_volume_is_chosen_during_the_probe
+        ; Alcotest.test_case "a record appears during the claim read" `Quick
+            test_a_record_appears_during_the_claim_read
+        ; Alcotest.test_case "a departure needs the record that was judged" `Quick
+            test_a_departure_needs_the_record_that_was_judged
+        ; Alcotest.test_case "a deletion cannot clear a later record" `Quick
+            test_a_deletion_cannot_clear_a_later_record
         ; Alcotest.test_case "a leftover leaves the record" `Quick
             test_a_leftover_leaves_the_record
+        ; Alcotest.test_case "a retained source is not old while copying" `Quick
+            test_a_retained_source_is_not_old_while_copying
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
         ; Alcotest.test_case "a mark that cannot be taken back" `Quick

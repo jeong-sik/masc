@@ -42,7 +42,7 @@ type Ways = Pick<Finding, 'hangs' | 'parts' | 'far'>
 export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Finding[] {
   const { before, after, page, things, boxes: { holder, inside } } = laid, findings: Finding[] = []
   /** What nothing else holds is held by the page. */
-  const laying = (t: Thing | undefined, axis: Axis): string[] => (t ? wrapped(laid, t) : page).flatMap(o => [...causes.of(o, axis.laying)])
+  const laying = (t: Thing | undefined, axis: Axis): string[] => (t ? wrapped(laid, t) : page).flatMap(o => [...causes.of(o, axis.laying)]).filter(key => !causes.still.has(key))
   const own = (t: Thing): string[] => wrapped(laid, t).flatMap(o => room(o) ?? [])
   const words = (t: Thing) => [...own(t), `${t.mark} words`, `${t.mark} letters`, `${t.mark} lines`]
   const ends = (t: Thing, axis: Axis) => [`${t.mark} ${axis.size}`, `${t.mark} ${axis.at} in it`]

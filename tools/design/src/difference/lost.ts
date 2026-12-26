@@ -105,7 +105,7 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
     if (!known && !(one.side === 'right' && out.some(o => o.a === one.a))) told.push(one)
   }
 
-  const names = new Set(causes.names.map(n => n.name))
+  const names = new Set(causes.names.flatMap(({ name }) => (causes.still.has(name) ? [] : [name])))
   /** What was done to an element itself that can have moved its edges. */
   const itself = (t: Thing, along: Along): string[] => [...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key))
 

@@ -121,12 +121,12 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
   })
 })
 
-const SPACES = 'foundation list\nspace\n  day = 60px\n  gap = 8px'
+const SPACES = 'foundation list\ncolour\n  line = #2a1c12\nspace\n  day = 60px\n  gap = 8px\nmotion\n  slow = 200ms'
 /** Two days with their prices below each other. A part draws the second one. */
 const LIST: Page = {
   foundation: SPACES,
   html: `<style>p{display:flex;margin:0}</style><main>
-<p><b style="min-width:var(--day)">Thu</b><span style="margin-left:var(--gap)">4,000</span></p>
+<p><b style="min-width:var(--day)">Thu</b><span style="margin-left:var(--gap);border:0 solid var(--line);animation:none var(--slow)">4,000</span></p>
 <day-row></day-row></main>`,
   parts: { 'day-row': '<p><b style="min-width:60px">Fri</b><span style="margin-left:8px">5,000</span></p>' },
 }
@@ -140,6 +140,8 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     { foundation: SPACES.replace('day = 60px', 'day = 90px') },
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
     { edits: [{ in: 'day-row', old: 'margin-left:8px', new: 'margin-left:30px' }] },
+    // Its colour and its time are others, too, but neither moves a price.
+    { foundation: SPACES.replace('#2a1c12', '#b3401a').replace('200ms', '300ms'), edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
     // Other words in the price that stayed are no reason for the other one to leave.
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:last-child span{position:relative;left:20px}' }, { in: 'e4', old: '4,000', new: '4,100' }] },
   ]

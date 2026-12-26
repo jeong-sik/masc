@@ -34,6 +34,8 @@ export type Such = (property: string) => boolean
 export interface Causes {
   /** All names, also those that are as they were. */
   readonly names: readonly NameChange[]
+  /** Those of them that are colours or shadows. Another one moves and stretches nothing. */
+  readonly still: ReadonlySet<string>
   readonly rules: readonly RuleChange[]
   /** Those of them that something in the drawing hangs on. It fills while causes are asked for. */
   readonly shown: ReadonlySet<Rule>
@@ -91,12 +93,19 @@ const FRAMES = '@keyframes ', BY_CONTAINER = /@container/, IN_CONTAINER = /\d(cq
 /** Declarations that decide how much room there is in an element of some size. */
 const inner: Such = property => /^(padding|border|container|zoom)/.test(property)
 
+/** A page is drawn at rest, so nothing in its drawing comes of a time or of a curve. */
+const timed = ({ kind, is }: Named) => kind === 'curve' || (kind === 'number' && is.endsWith('ms'))
+const painted = ({ kind }: Named) => kind === 'colour' || kind === 'shadow'
+
 /** What a changed custom property or animation leads back to: the keys of what was written, and the rules among it. */
 interface Root { readonly keys: ReadonlySet<string>; readonly rules: ReadonlySet<Rule> }
 
 /** `typed` when the sheet was typed anew: then its rules are the page's. */
 export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around, moving }: Wrote): Causes {
   const known = Object.keys({ ...after.names, ...before.names }), names = known.filter(name => before.names[name]?.is !== after.names[name]?.is)
+  /** The names whose value is such a one, before and after. */
+  const only = (such: (name: Named) => boolean): ReadonlySet<string> => new Set(known.filter(name => [before.names[name], after.names[name]].every(n => !n || such(n))))
+  const times = only(timed)
 
   const old = before.worn.rules, now = after.worn.rules, both = sameRules(old, now), then = new Map([...both].map(([b, a]) => [a, b]))
   // Of two rules that set the same the last one counts.
@@ -116,7 +125,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
 
   // The names of the foundation arrive as custom properties. One that is made
   // of a changed one is changed itself, and hangs on the same.
-  const roots = new Map<string, Root>(names.map(n => [cssName(n), { keys: new Set([n]), rules: new Set() }]))
+  const roots = new Map<string, Root>(names.filter(n => !times.has(n)).map(n => [cssName(n), { keys: new Set([n]), rules: new Set() }]))
   /** Whether that told something new. */
   const add = (name: string, more: readonly Root[]): boolean => {
     const root = roots.get(name), all = root ? [root, ...more] : more
@@ -272,7 +281,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
   }
   return {
     names: known.map(name => ({ name, was: before.names[name], is: after.names[name], needs: (after.names[name]?.needs ?? []).filter(n => names.includes(n)) })),
-    rules, shown, of,
+    still: only(painted), rules, shown, of,
     handed(thing, such) {
       for (const t of [thing, ...above(thing)]) {
         const found = of(t, such)

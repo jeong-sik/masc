@@ -248,13 +248,18 @@ let test_first_scaler_fails_second_succeeds () =
   with_runtime @@ fun () ->
   let fixture = write_fixture (png_header 800 600) in
   Fun.protect ~finally:(fun () -> remove_fixture fixture) @@ fun () ->
-  let plans ~max_dim:_ ~in_file:_ ~out_file _media_type =
+  let folders = ref [] in
+  let plans ~max_dim:_ ~in_file ~out_file _media_type =
+    folders := List.map Filename.dirname [ in_file; out_file ];
     [ refusing Vd.Sips; copying Vd.Magick ~fixture ~out_file ]
   in
   let (out_mt, out_bytes), status =
     Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:Image_format.Png
       ~bytes:oversized_input ()
   in
+  let own = Runtime_process_folder.temp_dir () in
+  check (list string) "a scaler reads and writes where no Keeper's command does" [ own; own ]
+    !folders;
   match status with
   | Vd.Downscaled { original_dims; scaled_dims; scaler; failed_before } ->
     check string "output media type" "image/png" (Image_format.wire_mime out_mt);

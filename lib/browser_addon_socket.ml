@@ -43,9 +43,16 @@ let source_of_json = function
   | value -> Error ("browser source descriptor must be an object; it is " ^ Yojson.Safe.to_string value)
 let context ~instance_id ~source = protect (fun () ->
   let* leaf=leaf instance_id in
-  let root=Unix.realpath (Filename.get_temp_dir_name ()) in
+  let* root=Runtime_process_folder.private_dir () in
   Ok (`Assoc ["kind",`String "browser_socket";"directory",`String (Filename.concat root leaf);
     "source",source_to_json source]))
+(* The system may clear the temporary folder while the record of an allocation
+   in it stays, so the folder around [path] may be gone as well. *)
+let canonical_parent path =
+  let parent=Filename.dirname path in
+  match Unix.realpath parent with
+  | real -> String.equal real parent
+  | exception Unix.Unix_error (Unix.ENOENT,_,_) -> true
 let cleanup_descriptor_label = "native cleanup descriptor"
 let cleanup_descriptor_keys = ["directory";"kind";"source"]
 let context_envelope_of_json ~instance_id = function
@@ -55,7 +62,7 @@ let context_envelope_of_json ~instance_id = function
      | `String "browser_socket",`String root ->
        let* expected=leaf instance_id in
        if Filename.is_relative root || Filename.basename root<>expected
-         || Unix.realpath (Filename.dirname root)<>Filename.dirname root then
+         || not (canonical_parent root) then
          Error (Printf.sprintf "browser allocation directory %s must be an absolute path named %s under its own canonical parent"
            root expected)
        else Ok (Some (root,fields))
@@ -341,7 +348,8 @@ let cleanup_with ~(save:string -> string -> (unit, string) result) ~admission ~d
     | Missing|Acquired _|Cleaning _ ->
     let* _,source=decode_context (root,fields) in
     let release ()=
-      Directory_fsync.run (Filename.dirname root);
+      (match Directory_fsync.run (Filename.dirname root) with
+       | () | exception Unix.Unix_error (Unix.ENOENT,_,_) -> ());
       save file (Yojson.Safe.to_string (`Assoc ["state",`String "released"])) in
     match Unix.lstat root with
       | info ->

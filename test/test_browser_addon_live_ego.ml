@@ -469,10 +469,15 @@ let claims_of_a_space =
 
 let scenario mode =
   let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
-  (* The connection's screenshot directory is made here, so what is left of
-     it after the run can be seen. It is not under [root], whose real path
+  (* The connection's screenshot directory is made below here, so what is left
+     of it after the run can be seen. It is not under [root], whose real path
      would make the session socket's path longer than a socket's. *)
-  let temporary = Filename.temp_dir ~perms:0o700 "ego-tmp-" "" in
+  let temporary = Filename.temp_dir ~temp_dir:"/tmp" ~perms:0o700 "ego-tmp-" "" in
+  (* The rest of that folder of this process is the repository that ends a
+     client's walk up. *)
+  let screenshot_directories () =
+    Sys.readdir (Runtime_process_folder.temp_dir ()) |> Array.to_list
+    |> List.filter (fun name -> not (String.equal name ".git")) in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root; Fs_compat.remove_tree temporary) (fun () ->
     let command = Filename.concat root "ego-browser" in
     write command ego; Unix.chmod command 0o700;
@@ -605,7 +610,7 @@ let scenario mode =
              | [] | _::_ -> false);
           check bool "the SDK child has exited before serving" true
             (List.for_all (fun text -> not (running (int_of_string text))) (lines (Filename.concat root "processes")));
-          check (array string) "its temporary directory is gone before serving" [||] (Sys.readdir temporary);
+          check (list string) "its temporary directory is gone before serving" [] (screenshot_directories ());
           (* The operator returns the Space; the lane reclaims it through
              take_over without a clientId and reconnects on its own. Each cycle
              starts an SDK process, so the wait is on the clock, not on
@@ -859,9 +864,9 @@ let scenario mode =
       check bool "owner input is fenced at the end" true (Owner.is_retired owner));
     let steps = lines (Filename.concat root "steps") in
     let processes = List.length (lines (Filename.concat root "processes")) in
-    (match mode, Sys.readdir temporary with
-     | "operator-claim-folder-stays", left -> check int "the folder of the claim is still there" 1 (Array.length left)
-     | _, left -> check (array string) "nothing is left of the screenshot directory" [||] left);
+    (match mode, screenshot_directories () with
+     | "operator-claim-folder-stays", left -> check int "the folder of the claim is still there" 1 (List.length left)
+     | _, left -> check (list string) "nothing is left of the screenshot directory" [] left);
     match mode with
     | "recovery" ->
       check bool "recovery caller work ran" true !entered;
@@ -882,8 +887,11 @@ let scenario mode =
       check bool "upload copies require confirmed closure" (mode="retained")
         (List.exists (fun copy -> Sys.file_exists (Yojson.Safe.Util.to_string copy))
            (Yojson.Safe.Util.to_list (Yojson.Safe.from_string (read (Filename.concat root "uploaded")))));
+      let captures = read (Filename.concat root "captures") in
+      check string "ego writes a screenshot where no Keeper's command enters"
+        (Runtime_process_folder.temp_dir ()) (Filename.dirname captures);
       check bool "the screenshot directory is removed, with what a stopped capture left" false
-        (Sys.file_exists (read (Filename.concat root "captures")));
+        (Sys.file_exists captures);
       check (list string) "taskSpace got the declared name and Profile" ["\"masc\"|\"p0\""] (lines (Filename.concat root "opened"))
     | "late" ->
       check bool "caller work ran" true !entered;

@@ -391,7 +391,10 @@ let http_and_local_backend ~io ~clock ~endpoint =
     | Some (kind, bin_path) ->
         let platform, out_path =
           Eio_unix.run_in_systhread (fun () ->
-              (detect_audio_platform (), Filename.temp_file "masc_ptt_" ".wav"))
+              ( detect_audio_platform (),
+                Filename.temp_file
+                  ~temp_dir:(Runtime_process_folder.temp_dir ())
+                  "ptt-" ".wav" ))
         in
         let argv =
           build_record_argv_for_platform ~platform ~kind ~bin_path ~device

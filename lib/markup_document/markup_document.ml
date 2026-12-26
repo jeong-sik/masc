@@ -63,10 +63,12 @@ let trees ~element signals =
    [lazy] the first time a document uses one (&amp;), and [Lazy.force] raises
    [Lazy.Undefined] when two domains force it at once. Web fetch, search,
    link preview, PDF inspection and Telegram rendering parse HTML on pool
-   domains. Reading one reference here, while the program initializes on the
-   main domain, builds the table before any of them runs. Root fix: Markup
-   builds the table without [lazy]. *)
-let () = Markup.string "&amp;" |> Markup.parse_html |> Markup.signals |> Markup.drain
+   domains. Every parse below first reads one reference here, on one domain at
+   a time, which builds the table. Root fix: Markup builds the table without
+   [lazy]. *)
+let character_references =
+  Built_once.make (fun () ->
+    Markup.string "&amp;" |> Markup.parse_html |> Markup.signals |> Markup.drain)
 
 let is_hex_digit = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
 
@@ -104,6 +106,7 @@ let with_character_numbers source =
   Buffer.contents fixed
 
 let html_signals source =
+  Built_once.get character_references;
   source |> with_character_numbers |> Markup.string |> Markup.parse_html |> Markup.signals
 
 let parse_html source = source |> html_signals |> trees ~element:html_element
@@ -158,6 +161,7 @@ let rec has_xml_text = function
    text are looked at here. Root fix: Markup reports numbers that are not XML
    characters. *)
 let parse_xml source =
+  Built_once.get character_references;
   let first_error = ref None in
   let report location error =
     if Option.is_none !first_error then

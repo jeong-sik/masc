@@ -14,6 +14,7 @@ import { readLaneAddons } from '../runtime/addon-address'
 import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DesignChoose } from './design-choose'
+import { openCounter, type Counter } from './design-hand-in'
 import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
@@ -25,6 +26,7 @@ export interface Board {
   readonly installationId: string
   readonly store: DesignStore
   readonly shelf: Shelf
+  readonly counter: Counter
   /** Reads the studio again, and fetches the pictures that failed once more. */
   refresh(): void
 }
@@ -52,6 +54,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   const shelf = openShelf(line)
   const board: OpenBoard = {
     epoch, installationId, address: null, store, shelf,
+    counter: openCounter(installationId, store.refresh),
     refresh() { store.refresh(); shelf.retry() },
   }
   opened = board
@@ -152,8 +155,9 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
 
   // A worker that is only starting again keeps the board on display.
   const ready = board.address !== null && epoch === currentSessionEpoch()
+  // A letter pressed in the room must not decide the approval that the shell shows above it (fast-approval-strip.ts).
   return html`
-    <section className="db-room">
+    <section className="db-room" data-answering>
       ${ready
         ? html`<${DesignScreen} board=${board} query=${route.query} />`
         : html`

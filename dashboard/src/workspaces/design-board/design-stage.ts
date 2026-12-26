@@ -9,6 +9,9 @@ import { scaleFor } from './design-lie'
 import type { Shelf } from './design-pictures'
 import type { Stand } from './design-stand'
 
+/** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
+const UNDER_THE_END = 88
+
 /** How a draft is called while the person chooses: by its turn in the lot, never by its number. */
 export const nameOf = (index: number) => `${index + 1}번`
 
@@ -32,8 +35,8 @@ function Page({ shelf, shot, name }: { shelf: Shelf; shot: Shot; name: string })
 }
 
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
-function Pane({ shelf, shot, name, place, stand }: {
-  shelf: Shelf; shot: Shot | undefined; name: string; place: number; stand: Stand
+function Pane({ shelf, shot, name, place, stand, children }: {
+  shelf: Shelf; shot: Shot | undefined; name: string; place: number; stand: Stand; children: ReactNode
 }) {
   const { seats, pane, width, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width)
@@ -48,9 +51,10 @@ function Pane({ shelf, shot, name, place, stand }: {
       ${shot === undefined || drawn === null
         ? html`<p className="db-sheet db-none">이 폭으로 그린 그림이 없습니다.</p>`
         : html`
-          <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - drawn.height) }}>
+          <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - UNDER_THE_END - drawn.height) }}>
             <${Page} shelf=${shelf} shot=${shot} name=${name} />
           </div>`}
+      <div className="db-foot">${children}</div>
     </figure>`
 }
 
@@ -76,13 +80,15 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
     </button>`
 }
 
-export function DesignStage({ shelf, round, frame, tall, stand, children }: {
+export function DesignStage({ shelf, round, frame, tall, stand, foot, children }: {
   shelf: Shelf
   round: Round
   frame: string
   /** The height of the longest page, in CSS pixels. */
   tall: number
   stand: Stand
+  /** What holds a draft at its foot, by its turn in the lot. */
+  foot: (index: number) => ReactNode
   /** The question, above the drafts. */
   children: ReactNode
 }) {
@@ -97,13 +103,13 @@ export function DesignStage({ shelf, round, frame, tall, stand, children }: {
       >
         <div className="db-ground" style=${{ width: seats === 1 ? width * round.order.length : width }}>
           <header className="db-asked" style=${{ width }}>${children}</header>
-          <div className="db-lying" style=${{ height: tall * scale }}>
+          <div className="db-lying" style=${{ height: tall * scale + UNDER_THE_END }}>
             ${stops.map(place => html`<i key=${`stop-${place}`} className="db-stop" style=${{ width, left: place * width }} />`)}
             ${round.order.map((draft, index) => html`
               <${Pane}
                 key=${draft} shelf=${shelf} shot=${shotOf(round, draft, frame)} name=${nameOf(index)}
                 place=${stand.lying.indexOf(index)} stand=${stand}
-              />`)}
+              >${foot(index)}<//>`)}
           </div>
         </div>
       </div>

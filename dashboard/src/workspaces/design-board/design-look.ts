@@ -36,7 +36,9 @@ function useTapOrStay(tap: () => void, stay: () => void, letGo: () => void) {
   }
 }
 
-function Thumb({ shelf, sha, index, stand }: { shelf: Shelf; sha: string | undefined; index: number; stand: Stand }) {
+function Thumb({ shelf, sha, index, stand, held }: {
+  shelf: Shelf; sha: string | undefined; index: number; stand: Stand; held: boolean
+}) {
   const picture = sha === undefined ? undefined : shelf.picture(sha).value
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
   const name = nameOf(index)
@@ -46,7 +48,8 @@ function Thumb({ shelf, sha, index, stand }: { shelf: Shelf; sha: string | undef
   useEffect(() => { if (stands) thumb.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [stands])
   return html`
     <button
-      ref=${thumb} type="button" className="db-thumb" aria-label=${`${name} 보기`} aria-current=${stands} ...${touch}
+      ref=${thumb} type="button" className="db-thumb" aria-label=${`${name} 보기`} aria-current=${stands}
+      data-chosen=${held || undefined} ...${touch}
     >
       <span className="db-thumb-face">
         ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
@@ -55,11 +58,17 @@ function Thumb({ shelf, sha, index, stand }: { shelf: Shelf; sha: string | undef
     </button>`
 }
 
-export function DesignThumbs({ shelf, round, frame, stand }: { shelf: Shelf; round: Round; frame: string; stand: Stand }) {
+/** `tied` is what is marked on all of them together. */
+export function DesignThumbs({ shelf, round, frame, stand, chosen, tied }: {
+  shelf: Shelf; round: Round; frame: string; stand: Stand; chosen: number | null; tied: 'alike' | 'none' | undefined
+}) {
   return html`
-    <div className="db-thumbs" role="group" aria-label="시안 고르기">
+    <div className="db-thumbs" role="group" aria-label="시안 고르기" data-tied=${tied}>
       ${round.order.map((draft, index) => html`
-        <${Thumb} key=${draft} shelf=${shelf} sha=${shotOf(round, draft, frame)?.picture} index=${index} stand=${stand} />`)}
+        <${Thumb}
+          key=${draft} shelf=${shelf} sha=${shotOf(round, draft, frame)?.picture} index=${index} stand=${stand}
+          held=${chosen === index}
+        />`)}
     </div>`
 }
 

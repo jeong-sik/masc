@@ -2,7 +2,7 @@
 
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiGet, apiMutate, type ApiError, type ApiRequestOptions } from '../../core/transport'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import type { Result } from '../../lib/result'
 import {
@@ -65,14 +65,22 @@ function decodeKeeper(raw: unknown, context: string): LaneAddonAskRow['keeper'] 
   return { name: expectRequiredStringField(keeper, 'name', context), called }
 }
 
-/** The Keeper that a recorded answer was also meant for and did not reach, as `told_json` writes it. */
-function decodeUntoldKeeper(raw: unknown): { readonly keeper: string; readonly detail: string } | null {
-  const context = 'POST /api/v1/lane-addons/ask-answer told'
-  const { told } = expectWireRecord(raw, context)
+/** What became of a recorded answer for the Keeper that the question was asked for, as `told_json` writes it. */
+export type ToldKeeper =
+  | { readonly keeper: string; readonly delivered: true }
+  | { readonly keeper: string; readonly delivered: false; readonly detail: string }
+
+/** Null when the Add-on asked for nobody in particular. */
+function decodeToldKeeper(raw: unknown): ToldKeeper | null {
+  const context = 'POST /api/v1/lane-addons/ask-answer'
+  const { recorded, told } = expectWireRecord(raw, context)
+  if (recorded !== true) throw new Error(`${context}: 답을 기록했다는 말이 없는 응답입니다.`)
   if (told === undefined || told === null) return null
-  const outcome = expectWireRecord(told, context)
-  if (outcome.delivered === true) return null
-  return { keeper: expectRequiredStringField(outcome, 'keeper', context), detail: expectRequiredStringField(outcome, 'detail', context) }
+  const outcome = expectWireRecord(told, `${context} told`)
+  const keeper = expectRequiredStringField(outcome, 'keeper', `${context} told`)
+  return outcome.delivered === true
+    ? { keeper, delivered: true }
+    : { keeper, delivered: false, detail: expectRequiredStringField(outcome, 'detail', `${context} told`) }
 }
 
 function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
@@ -111,10 +119,11 @@ export function readLaneAddonAsks(reason: FetchReason): Promise<Observed<LaneAdd
 export function answerLaneAddonAsk(
   ask: AskId,
   answers: AskAnswers,
-): Promise<Result<ReturnType<typeof decodeUntoldKeeper>, ApiError>> {
+  opts: Pick<ApiRequestOptions<unknown>, 'timeoutMs'> = {},
+): Promise<Result<ToldKeeper | null, ApiError>> {
   return apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
     declaration_id: ask.declaration_id,
     ask_id: ask.ask_id,
     answers,
-  }, { decode: decodeUntoldKeeper })
+  }, { ...opts, decode: decodeToldKeeper })
 }

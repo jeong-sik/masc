@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests, type AuthSession } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import {
@@ -20,11 +20,15 @@ import {
   writes,
 } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
-import { formatUtcTime, standingStatusWords } from './words'
+import { formatUtcTime, ROLE_WORDS, standingStatusWords } from './words'
 
 const HERE = wireSession('s-here', { user_id: 'u-admin', current: true })
 const SESSION = wireSession('s-1', { user_id: 'u-member' })
 const PAT = wirePat('p-1', { user_id: 'u-member' })
+const MEMBERS = [
+  { user_id: 'u-admin', identity: { provider: 'local_operator' }, role: 'admin', status: 'active', held: [] },
+  { user_id: 'u-member', identity: { provider: 'github', user_id: 42 }, role: 'member', status: 'active', held: [] },
+] as const
 
 describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
   let container: HTMLDivElement
@@ -50,6 +54,12 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
   const person = (id: string) => container.querySelector(`[data-person-id="${id}"]`)
   const endButton = (attribute: string, id: string) =>
     container.querySelector<HTMLButtonElement>(`[${attribute}="${id}"] [data-action="end"]`)
+  const confirmPanel = (attribute: string, id: string) =>
+    container.querySelector(`[${attribute}="${id}"] [data-confirm-end="true"]`)
+  const confirmButton = (attribute: string, id: string) =>
+    container.querySelector<HTMLButtonElement>(`[${attribute}="${id}"] [data-action="confirm-end"]`)
+  const cancelButton = (attribute: string, id: string) =>
+    container.querySelector<HTMLButtonElement>(`[${attribute}="${id}"] [data-action="cancel-end"]`)
   const press = (button: HTMLButtonElement | null) => act(async () => { fireEvent.click(button!) })
 
   /** The server holds `left`, and each answer to a list shows what it holds then. */
@@ -57,7 +67,11 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
     left: { now: Readonly<Record<string, unknown>> },
     answers: Readonly<Record<string, () => Response>> = {},
   ) {
-    const sent = answering({ 'GET /api/v1/auth/credentials': () => answer(wireCredentials(left.now)), ...answers })
+    const sent = answering({
+      'GET /api/v1/auth/credentials': () => answer(wireCredentials(left.now)),
+      'GET /api/v1/auth/members': () => answer({ members: MEMBERS }),
+      ...answers,
+    })
     await mount()
     await waitFor(() => expect(container.querySelector('[data-testid="account-service-credentials"]')).not.toBeNull())
     return sent
@@ -75,7 +89,36 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('ends a session of somebody and reads the list again', async () => {
+  it('shows each person card with member identity and role from the members list', async () => {
+    await openWith({ now: { sessions: [HERE, SESSION], pats: [PAT] } })
+    const adminCard = person('u-admin')
+    expect(adminCard?.textContent).toContain('Local Operator')
+    expect(adminCard?.textContent).toContain(ROLE_WORDS.admin)
+    expect(adminCard?.textContent).toContain('내 계정')
+
+    const memberCard = person('u-member')
+    expect(memberCard?.textContent).toContain('GitHub #42')
+    expect(memberCard?.textContent).toContain(ROLE_WORDS.member)
+    expect(memberCard?.textContent).not.toContain('내 계정')
+  })
+
+  it('falls back to user_id when member lookup fails and still requires 2-click confirmation', async () => {
+    const sent = await openWith(
+      { now: { pats: [PAT] } },
+      { 'GET /api/v1/auth/members': () => answer({ error: 'members unavailable' }, 503) },
+    )
+    expect(person('u-member')).not.toBeNull()
+    await press(endButton('data-pat-id', 'p-1'))
+    expect(writes(sent)).toEqual([])
+    const panel = confirmPanel('data-pat-id', 'p-1')
+    expect(panel?.textContent).toContain('u-member')
+    expect(panel?.textContent).toContain('name of p-1')
+    await press(cancelButton('data-pat-id', 'p-1'))
+    expect(confirmPanel('data-pat-id', 'p-1')).toBeNull()
+    expect(writes(sent)).toEqual([])
+  })
+
+  it('requires a second click naming person and client before ending another person session', async () => {
     const left = { now: { sessions: [HERE, SESSION] } }
     const sent = await openWith(left, {
       'DELETE /api/v1/auth/sessions/s-1': () => {
@@ -84,12 +127,19 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
       },
     })
     await press(endButton('data-session-id', 's-1'))
+    expect(writes(sent)).toEqual([])
+    const panel = confirmPanel('data-session-id', 's-1')
+    expect(panel?.textContent).toContain('GitHub #42 (구성원)')
+    expect(panel?.textContent).toContain('browser-1')
+
+    await press(confirmButton('data-session-id', 's-1'))
     await waitFor(() => expect(person('u-member')).toBeNull())
     expect(person('u-admin')).not.toBeNull()
     expect(writes(sent)).toEqual(['DELETE /api/v1/auth/sessions/s-1'])
+    expect(shellToasts.value.at(-1)?.message).toContain('GitHub #42 (구성원)')
   })
 
-  it('ends a token of somebody and reads the list again', async () => {
+  it('requires a second click naming person and token name before ending another person token', async () => {
     const left = { now: { sessions: [HERE], pats: [PAT] } as Readonly<Record<string, unknown>> }
     const sent = await openWith(left, {
       'DELETE /api/v1/auth/pats/p-1': () => {
@@ -98,8 +148,45 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
       },
     })
     await press(endButton('data-pat-id', 'p-1'))
+    expect(writes(sent)).toEqual([])
+    const panel = confirmPanel('data-pat-id', 'p-1')
+    expect(panel?.textContent).toContain('GitHub #42 (구성원)')
+    expect(panel?.textContent).toContain('name of p-1')
+
+    await press(confirmButton('data-pat-id', 'p-1'))
     await waitFor(() => expect(person('u-member')).toBeNull())
     expect(writes(sent)).toEqual(['DELETE /api/v1/auth/pats/p-1'])
+    expect(shellToasts.value.at(-1)?.message).toContain('GitHub #42 (구성원)')
+  })
+
+  it('names client or fallback for unnamed tokens and unused sessions, and opens only one confirmation at a time', async () => {
+    const unnamedPat = wirePat('p-legacy', { user_id: 'u-member', name: null, client: 'codex-cli/1.0' })
+    const unusedSession = wireSession('s-unused', { user_id: 'u-member', ...UNUSED })
+    const sent = await openWith({ now: { sessions: [HERE, unusedSession], pats: [unnamedPat] } })
+
+    await press(endButton('data-pat-id', 'p-legacy'))
+    expect(confirmPanel('data-pat-id', 'p-legacy')?.textContent).toContain('GitHub #42 (구성원)')
+    expect(confirmPanel('data-pat-id', 'p-legacy')?.textContent).toContain('codex-cli/1.0')
+
+    await press(endButton('data-session-id', 's-unused'))
+    expect(confirmPanel('data-pat-id', 'p-legacy')).toBeNull()
+    expect(confirmPanel('data-session-id', 's-unused')?.textContent).toContain('GitHub #42 (구성원)')
+    expect(confirmPanel('data-session-id', 's-unused')?.textContent).toContain('프로그램 미확인')
+    expect(writes(sent)).toEqual([])
+  })
+
+  it('ends the signed-in Admin own token directly without extra confirmation', async () => {
+    const ownPat = wirePat('p-own', { user_id: 'u-admin' })
+    const left = { now: { sessions: [HERE], pats: [ownPat] } as Readonly<Record<string, unknown>> }
+    const sent = await openWith(left, {
+      'DELETE /api/v1/auth/pats/p-own': () => {
+        left.now = { sessions: [HERE], pats: [] }
+        return new Response(null, { status: NO_CONTENT })
+      },
+    })
+    await press(endButton('data-pat-id', 'p-own'))
+    await waitFor(() => expect(container.querySelector('[data-pat-id="p-own"]')).toBeNull())
+    expect(writes(sent)).toEqual(['DELETE /api/v1/auth/pats/p-own'])
   })
 
   it('says that a token was not ended, and keeps its row', async () => {
@@ -107,8 +194,28 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
       'DELETE /api/v1/auth/pats/p-1': () => answer({ error: 'the log takes no records' }, 503),
     })
     await press(endButton('data-pat-id', 'p-1'))
+    await press(confirmButton('data-pat-id', 'p-1'))
     await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('the log takes no records'))
     await waitFor(() => expect(endButton('data-pat-id', 'p-1')?.disabled).toBe(false))
+    expect(confirmButton('data-pat-id', 'p-1')?.disabled).toBe(false)
+  })
+
+  it('keeps the previous list visible when a refresh fails', async () => {
+    let calls = 0
+    await openWith(
+      { now: { sessions: [HERE, SESSION] } },
+      {
+        'GET /api/v1/auth/credentials': () => {
+          calls += 1
+          if (calls === 1) return answer(wireCredentials({ sessions: [HERE, SESSION] }))
+          return answer({ error: 'store paused' }, 503)
+        },
+      },
+    )
+    expect(person('u-member')).not.toBeNull()
+    await press(container.querySelector<HTMLButtonElement>('.refresh-btn'))
+    await waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('store paused'))
+    expect(person('u-member')).not.toBeNull()
   })
 
   it('shows this browser, Service credentials and players without an action', async () => {

@@ -151,6 +151,20 @@ describe('Account → 구성원: what ends the sign-ins and tokens of a person',
     await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('the log takes no records'))
   })
 
+  it('warns that disabling or deleting own account also signs out this browser', async () => {
+    await openWith()
+    await press(ME, 'open-disable')
+    expect(container.querySelector(`[data-member-id="${ME}"]`)?.textContent).toContain('이 브라우저에서도 로그아웃됩니다.')
+    await press(ME, 'open-delete')
+    expect(container.querySelector(`[data-member-id="${ME}"] [data-testid="delete-member-confirm"]`)?.textContent)
+      .toContain('이 브라우저에서도 로그아웃됩니다.')
+    await press(MEMBER, 'open-disable')
+    expect(container.querySelector(`[data-member-id="${MEMBER}"]`)?.textContent).not.toContain('이 브라우저에서도 로그아웃됩니다.')
+    await press(MEMBER, 'open-delete')
+    expect(container.querySelector(`[data-member-id="${MEMBER}"] [data-testid="delete-member-confirm"]`)?.textContent)
+      .not.toContain('이 브라우저에서도 로그아웃됩니다.')
+  })
+
   it('warns that taking an Admin down ends their sign-ins only when the cause does that', async () => {
     await openWith()
     await press(ME, 'open-revoke-admin')

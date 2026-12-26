@@ -484,6 +484,7 @@ export function MembersTab(): ReactElement {
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 비활성화합니다. 로그인과 토큰이 모두 끝나고, 다시 켜도 돌아오지 않습니다. 다시 켤 때까지 로그인할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
+                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
                           </span>
                           <div className="ap-acct-actions">
                             <button
@@ -598,6 +599,7 @@ export function MembersTab(): ReactElement {
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 삭제합니다. 로그인과 토큰도 모두 끝납니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
+                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
                           </span>
                           <div className="ap-acct-actions">
                             <button

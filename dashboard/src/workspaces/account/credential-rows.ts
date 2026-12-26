@@ -45,28 +45,79 @@ export function EndButton({ ending, disabled, onEnd }: {
   `
 }
 
+/** Inline 2-click confirmation before ending another person's session or token. */
+export function ConfirmEndPanel({ message, ending, disabled, onConfirm, onCancel }: {
+  readonly message: string
+  readonly ending: boolean
+  readonly disabled: boolean
+  readonly onConfirm: () => void
+  readonly onCancel: () => void
+}): ReactElement {
+  return html`
+    <div className="ap-inline-panel ap-inline-panel--err" data-confirm-end="true">
+      <span>${message}</span>
+      <div className="ap-acct-actions">
+        <button
+          type="button"
+          className="btn-primary ap-danger-solid"
+          data-action="confirm-end"
+          disabled=${disabled}
+          onClick=${onConfirm}
+        >
+          ${ending ? '끝내는 중…' : '끝내기 확인'}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          data-action="cancel-end"
+          disabled=${disabled}
+          onClick=${onCancel}
+        >
+          취소
+        </button>
+      </div>
+    </div>
+  `
+}
+
 /** One session. The browser that draws the list has no button: 로그아웃 ends that one. */
-export function SessionRow({ session, recordedSinceMs, ending, disabled, onEnd }: {
+export function SessionRow({ session, recordedSinceMs, ending, disabled, onEnd, confirm = null }: {
   readonly session: SessionRecord
   readonly recordedSinceMs: number | null
   readonly ending: boolean
   readonly disabled: boolean
   readonly onEnd: () => void
+  readonly confirm?: ReactElement | null
 }): ReactElement {
   const status = standingStatusWords(session.status)
+  const facts = html`
+    <div className="ap-credential">
+      ${(session.current || status !== null) && html`
+        <div className="ap-acct-row-top">
+          ${session.current && html`<span className="ap-badge ap-badge--ok">지금 이 브라우저</span>`}
+          ${status !== null && html`<span className="ap-badge ap-badge--warn">${status}</span>`}
+        </div>
+      `}
+      <${LastUse} lastUse=${session.lastUse} recordedSinceMs=${recordedSinceMs} />
+      <div className="ap-muted mono">${lifetimeWords('로그인', session.issuedAtMs, session.expiresAtMs)}</div>
+    </div>
+  `
+  const action = !session.current && html`<${EndButton} ending=${ending} disabled=${disabled} onEnd=${onEnd} />`
+  if (confirm === null) {
+    return html`
+      <li className="ap-acct-row" data-session-id=${session.id}>
+        ${facts}
+        ${action}
+      </li>
+    `
+  }
   return html`
-    <li className="ap-acct-row" data-session-id=${session.id}>
-      <div className="ap-credential">
-        ${(session.current || status !== null) && html`
-          <div className="ap-acct-row-top">
-            ${session.current && html`<span className="ap-badge ap-badge--ok">지금 이 브라우저</span>`}
-            ${status !== null && html`<span className="ap-badge ap-badge--warn">${status}</span>`}
-          </div>
-        `}
-        <${LastUse} lastUse=${session.lastUse} recordedSinceMs=${recordedSinceMs} />
-        <div className="ap-muted mono">${lifetimeWords('로그인', session.issuedAtMs, session.expiresAtMs)}</div>
+    <li className="ap-acct-row ap-acct-row--col" data-session-id=${session.id}>
+      <div className="ap-acct-row-split">
+        ${facts}
+        ${action}
       </div>
-      ${!session.current && html`<${EndButton} ending=${ending} disabled=${disabled} onEnd=${onEnd} />`}
+      ${confirm}
     </li>
   `
 }
@@ -134,10 +185,15 @@ export function OtherCredentialRow({ id, holder, issuedAtMs, expiresAtMs, status
  * Tells what came of the end of one session or token. Answers what went wrong, or null when it is gone and the list is
  * to be read again. One that had ended already is gone as the person asked: that is news, not a failure.
  */
-export function tellEnd(what: keyof typeof END_WORDS, res: Result<null, ApiError>): string | null {
+export function tellEnd(
+  what: keyof typeof END_WORDS,
+  res: Result<null, ApiError>,
+  subject?: string,
+): string | null {
   const words = END_WORDS[what]
   if (!res.ok && !endedAlready(res.error)) return `${words.failed}: ${res.error.message}`
-  if (res.ok) pushShellToast(words.done, 'success')
-  else pushShellToast(words.already, 'info')
+  const prefix = subject ? `${subject}: ` : ''
+  if (res.ok) pushShellToast(`${prefix}${words.done}`, 'success')
+  else pushShellToast(`${prefix}${words.already}`, 'info')
   return null
 }

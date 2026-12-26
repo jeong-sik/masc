@@ -15,7 +15,7 @@ let answered = function
 (* A second connection tells whether the desk holds the writer lock at
    the instant it reads its clock. No sleep or scheduling order is involved. *)
 let at_lock path before after () =
-  let probe = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let probe = Sqlite3.db_open ~mode:`NO_CREATE ~cache:`PRIVATE path in
   Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close probe : bool)) (fun () ->
     let rc = Sqlite3.exec probe "BEGIN IMMEDIATE" in
     if rc = Sqlite3.Rc.BUSY then after

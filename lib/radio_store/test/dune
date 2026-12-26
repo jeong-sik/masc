@@ -16,7 +16,7 @@
   radio_search_requests radio_presenter_requests
   radio_rota_requests)
  (libraries digestif eio eio_main otoml uri yojson masc.addon_database masc.addon_records masc.fs_compat
-  masc.http_client masc.iana_zone masc.lane_action_laws masc.otoml_strings masc.radio_briefs_laws
+  sqlite3 masc.http_client masc.iana_zone masc.lane_action_laws masc.otoml_strings masc.radio_briefs_laws
   masc.radio_bulletins masc.radio_calls masc.radio_calls_laws masc.radio_catalog_laws masc.radio_news_laws masc.radio_outside
   masc.radio_panel_laws masc.radio_recording masc.radio_reports masc.radio_requests_laws masc.radio_schedule_laws
   masc.radio_scripts_laws masc.radio_search masc.radio_shifts_laws masc.radio_signals_laws masc.radio_sounds

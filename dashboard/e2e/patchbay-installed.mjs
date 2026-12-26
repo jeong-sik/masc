@@ -252,8 +252,14 @@ try {
       const c = await browser.newContext({ storageState, viewport: { width, height }, serviceWorkers: 'block' })
       const p = await c.newPage()
       p.setDefaultTimeout(12000)
-      const row = { width, height, reads: 0, writes: [], checks: [], passed: false }
+      const row = { width, height, reads: 0, writes: [], uploads: [], pickers: 0, passed: false }
       observations.push(row)
+      p.on('filechooser', () => { row.pickers++ })
+      p.on('response', response => {
+        if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/attachments') {
+          row.uploads.push(response.status())
+        }
+      })
       const step = name => { check = 'board-' + width + '-' + name; row.step = name }
       const savedTitle = '공유 기록 ' + width
       const first = '공개할 첫 번째 글 ' + width
@@ -288,6 +294,8 @@ try {
         const body = form.getByPlaceholder(/Markdown/)
         const send = form.getByRole('button', { name: '게시', exact: true })
         const cancel = form.getByRole('button', { name: '취소', exact: true })
+        const picker = form.getByRole('button', { name: /이미지 · 파일 첨부/ })
+        const native = form.getByTestId('attachment-file-input')
         const hold = async mode => {
           let release
           const wait = new Promise(resolve => { release = resolve })
@@ -311,6 +319,8 @@ try {
           }
           return { root: rect(document.documentElement), form: rect(el),
             title: rect(el.querySelector('input')), body: rect(el.querySelector('textarea')),
+            native: rect(el.querySelector('input[type=file]')),
+            picker: rect(el.querySelector('.att-composer-bar button')),
             send: rect(el.querySelector('[type=submit]')), cancel: rect(el.querySelector('.kn-actions [type=button]')) }
         })
         step('open')
@@ -318,10 +328,31 @@ try {
         await title.fill(savedTitle)
         await body.fill(first)
         await p.evaluate(() => document.fonts.ready)
+        step('picker-hidden')
+        row.empty = await geometry()
+        assert.equal(await native.count(), 1)
+        assert.equal(await native.isVisible(), false)
+        assert.equal(await picker.isVisible(), true)
+        await p.screenshot({ path: output + '/board-' + width + '-empty.png' })
+        step('picker-open')
+        const [chooser] = await Promise.all([p.waitForEvent('filechooser'), picker.click()])
+        assert.equal(chooser.isMultiple(), true)
+        assert.equal(await chooser.element().evaluate(el => !el.getClientRects().length), true)
+        step('upload')
+        const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=', 'base64')
+        await chooser.setFiles({ name: 'board-probe.png', mimeType: 'image/png', buffer: bytes })
+        const chip = form.getByTestId('attachment-chip')
+        await chip.waitFor()
+        step('upload-confirm')
+        await form.locator('[data-testid=attachment-chip][data-status=ready]').waitFor()
+        assert.equal(row.pickers, 1)
+        assert.equal(row.uploads.length, 1)
+        row.uploadReady = true
         step('held-post')
         const submitted = await hold('real')
         assert.equal(submitted.body, first)
         assert.equal(submitted.title, savedTitle)
+        assert.equal(submitted.attachmentIds.length, 1)
         assert.equal(await send.isDisabled(), true)
         await body.fill(next)
         row.before = await geometry()
@@ -330,10 +361,13 @@ try {
         row.accepted = answer?.__typename
         assert.equal(row.accepted, 'BoardPostCreated')
         step('first-visible')
-        await p.getByText(savedTitle, { exact: true }).waitFor({ state: 'attached' })
+        const posted = p.locator('button.kn-board-row').filter({ has: p.getByText(savedTitle, { exact: true }) })
+        await posted.waitFor({ state: 'attached' })
+        step('kept-draft')
         assert.equal(await title.inputValue(), savedTitle)
         assert.equal(await body.inputValue(), next)
         assert.equal(await send.isEnabled(), true)
+        assert.equal(await chip.count(), 1)
         row.keptDraft = true
         row.after = await geometry()
         await p.screenshot({ path: output + '/board-' + width + '-success.png' })
@@ -342,24 +376,31 @@ try {
           const result = await fetch('/graphql', { method: 'POST', credentials: 'same-origin',
             headers: { 'content-type': 'application/json', 'x-masc-csrf-token': token },
             body: JSON.stringify({ query: `query ProbePostedDraft($title: String!) {
-              boardPosts(first: 10, sortBy: RECENT, query: $title) { edges { node { id title body } } }
+              boardPosts(first: 10, sortBy: RECENT, query: $title) {
+                edges { node { id title body attachments { __typename ... on Attachment { attachmentId } } } }
+              }
             }`, variables: { title } }) })
           const graph = await result.json()
           return graph.data?.boardPosts?.edges.map(edge => edge.node).filter(post => post.title === title)
         }, { token: csrfToken, title: savedTitle })
         const saved = await readBack()
-        assert.deepEqual(saved, [{ id: answer.post.id, title: savedTitle, body: first }])
+        assert.deepEqual(saved, [{ id: answer.post.id, title: savedTitle, body: first,
+          attachments: [{ __typename: 'Attachment', attachmentId: submitted.attachmentIds[0] }] }])
         row.verifiedSavedBody = true
+        step('remove-attachment')
+        await chip.getByRole('button', { name: 'board-probe.png 첨부 제거', exact: true }).click()
+        await chip.waitFor({ state: 'detached' })
         step('held-refusal')
         const second = await hold('fixture-refusal')
         assert.equal(second.body, next)
+        assert.deepEqual(second.attachmentIds, [])
         await cancel.click()
         await create.click()
         assert.equal(await body.inputValue(), next)
         step('reopened')
         const failed = await deliver()
         assert.equal(failed?.__typename, 'BoardWriteFailed')
-        await p.getByText('게시글 작성 실패: ' + refusal, { exact: true }).waitFor()
+        await p.getByText('「' + savedTitle + '」 게시글 작성 실패: ' + refusal, { exact: true }).waitFor()
         assert.equal(await form.getByRole('alert').count(), 0)
         assert.equal(await title.inputValue(), savedTitle)
         assert.equal(await body.inputValue(), next)
@@ -370,16 +411,39 @@ try {
         step('confirm')
         assert.deepEqual(await readBack(), saved)
         assert.equal(row.writes.length, 2)
-        for (const state of [row.before, row.after, row.reopened]) {
+        for (const state of [row.empty, row.before, row.after, row.reopened]) {
           assert.equal(state.root.overflow, 0)
           assert.equal(state.form.overflow, 0)
-          for (const field of [state.title, state.body, state.send, state.cancel]) {
+          assert.equal(state.native.width, 0)
+          assert.equal(state.native.height, 0)
+          for (const field of [state.title, state.body, state.picker, state.send, state.cancel]) {
             assert.ok(field.width > 0 && field.height > 0 && field.x >= 0 && field.x + field.width <= width + 0.5)
           }
         }
+        step('comment-picker')
+        await cancel.click()
+        await posted.click()
+        const commentPicker = p.getByRole('button', { name: /댓글 파일 첨부/ })
+        await commentPicker.waitFor()
+        const commentZone = p.getByTestId('attachment-composer').filter({ has: commentPicker })
+        row.comment = await commentZone.evaluate(el => {
+          const input = el.querySelector('input[type=file]')
+          const button = el.querySelector('.att-composer-bar button').getBoundingClientRect()
+          return { nativeRects: input.getClientRects().length, width: button.width, height: button.height,
+            overflow: el.scrollWidth - el.clientWidth }
+        })
+        assert.equal(row.comment.nativeRects, 0)
+        assert.equal(row.comment.overflow, 0)
+        const [commentChooser] = await Promise.all([p.waitForEvent('filechooser'), commentPicker.click()])
+        await commentChooser.setFiles([])
+        assert.equal(row.pickers, 2)
+        assert.equal(row.uploads.length, 1)
+        await p.screenshot({ path: output + '/board-' + width + '-comment.png' })
         row.passed = true
       } catch (error) {
         row.error = error.name
+        row.requestedTitleOccurrences = await p.getByText(savedTitle, { exact: true }).count()
+        row.fileStates = await p.getByTestId('attachment-chip').evaluateAll(nodes => nodes.map(el => el.dataset.status))
         console.error(error)
         await p.screenshot({ path: output + '/board-' + width + '-failure.png' }).catch(() => {})
       } finally {

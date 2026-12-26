@@ -2194,8 +2194,12 @@ describe('workspaces/work', () => {
       // Once its own decision is recorded, the Inbox goes on to the other request. A list read before the decision
       // still holds the first one, which does not come back.
       settlePost(jsonResponse({
-        ok: true, id: 'gate-47', decision: 'approve',
-        rule_id: null, rule_expires_at: null, audit_receipts: [],
+        ok: true,
+        id: 'gate-47',
+        decision: 'approve',
+        rule_id: null,
+        rule_expires_at: null,
+        audit_receipts: [{ event: 'resolved', recorded: true }],
       }))
       await flushUi(12)
       expect(row('Post the report')).toBeUndefined()
@@ -3884,6 +3888,16 @@ describe('workspaces/work', () => {
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         answered.push(String(body.approval_id ?? body.goal_id ?? body.id))
+        if (url === '/api/v1/dashboard/gate/resolve') {
+          return jsonResponse({
+            ok: true,
+            id: body.id,
+            decision: body.decision,
+            rule_id: null,
+            rule_expires_at: null,
+            audit_receipts: [{ event: 'resolved', recorded: true }],
+          })
+        }
         return jsonResponse({ ok: true, settled: true })
       }
       if (isReadHeld) return new Promise<Response>(() => {})

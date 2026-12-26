@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
+import { setServerBoot } from '../../core/server-boot'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -84,6 +85,7 @@ describe('connector timeline Gate decisions', () => {
     vi.unstubAllGlobals()
     resetObserverStateForTests()
     resetAuthStateForTests()
+    setServerBoot({ kind: 'serving' })
   })
 
   it('displays the complete submitted input masked in place and reveals its exact JSON only on request', async () => {
@@ -319,6 +321,7 @@ describe('connector timeline Gate decisions', () => {
   it.each([
     { status: 403, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '권한이 없습니다' },
     { status: 503, code: 'tool_approval_review_pending', button: '이번만 승인', message: '잠시 후 다시' },
+    { status: 503, code: 'server_booting', button: '이번만 승인', message: null },
     { status: 503, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '접수 여부' },
   ])('keeps the tool question actionable after $status $code', async ({ status, code, button, message }) => {
     const view = mountCards({ approvalError: { status, code }, approvals: [{
@@ -326,7 +329,8 @@ describe('connector timeline Gate decisions', () => {
       args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
     }] })
     fireEvent.click(await view.findByRole('button', { name: button }))
-    expect((await view.findByRole('status')).textContent).toContain(message)
+    const feedback = await view.findByRole('status')
+    if (message !== null) expect(feedback.textContent).toContain(message)
     await waitFor(() => expect(view.getByRole('button', { name: button }).hasAttribute('disabled')).toBe(false))
     expect(view.paths.filter(p => p === '/api/v1/keepers/tool-approval')).toHaveLength(1)
   })

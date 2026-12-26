@@ -27,10 +27,8 @@ import {
 import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
-import {
-  decisionFailureText, mayBeDecided, readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow,
-} from '../api/keeper-tool-approvals'
-import { fetchRelayQuery } from '../core/relay-environment'
+import { decisionFailureText, mayBeDecided, readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import { fetchRelayQuery, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { fetchLaneAddonAsks } from '../workspaces/runtime/addon-asks-read'
@@ -50,7 +48,6 @@ import { resourceCache } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { readFailureMessage } from '../lib/read-failure'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import {
   DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
@@ -1062,6 +1059,8 @@ export function openConnectionPanel(): void {
 
 export interface PendingApprovalItem {
   readonly approvalId: string
+  /** Only on the last displayed copy. A fresh queue reply replaces the whole row. */
+  readonly awaitingDecisionRead?: true
   readonly keeper: string
   readonly toolCallId: string
   readonly tool: string
@@ -1355,7 +1354,7 @@ function fetchSingleHitlSource(
   key: HitlSourceKey,
   startEpoch: number,
   workspaceId: string,
-  reqOpts: { readonly fetchImpl?: typeof fetch; readonly signal: AbortSignal; readonly timeoutMs: number },
+  reqOpts: FetchRelaySnapshotOptions,
   isCurrent: () => boolean,
 ): Promise<void> {
   if (key === 'approvals') {
@@ -1567,23 +1566,26 @@ function runHitlSource(
   workspaceId: string,
   fetchImpl: typeof fetch | undefined,
   timeoutMs: number | undefined,
-  explicit: boolean,
+  mode: 'explicit' | 'scoped' | 'recheck',
 ): Promise<void> {
+  // An unanswered mutation leaves shared GETs in flight. A decision recheck must start
+  // after the attempt even when Inbox still holds a read from before it.
+  const recheck = mode === 'recheck'
   const existing = inflightHitlBySource.get(key)
   let owed: Pick<InflightHitlSource, 'dirtyExplicit' | 'dirtyFetchImpl' | 'dirtyTimeoutMs'> | undefined
   if (existing) {
-    if (existing.epoch === startEpoch && !existing.controller.signal.aborted) {
+    if (!recheck && existing.epoch === startEpoch && !existing.controller.signal.aborted) {
       // Coalesce into one trailing pass instead of aborting the in-flight read
       // mid-transfer (over high-RTT links, abort-and-restart starves slow queues).
       existing.dirty = true
-      existing.dirtyExplicit = existing.dirtyExplicit || explicit
+      existing.dirtyExplicit = existing.dirtyExplicit || mode === 'explicit'
       existing.dirtyFetchImpl = fetchImpl
       existing.dirtyTimeoutMs = timeoutMs
       return untilFollowingRead(key, startEpoch, existing.promise)
     }
-    // A change announced while the dropped read was out is still owed a read. The read that replaces it
-    // can be answered by the same request when another reader holds it, so it may predate the change.
-    if (existing.epoch === startEpoch && existing.dirty) {
+    // A fresh recheck covers changes already announced. Other replacements may
+    // share the dropped request with another reader and still owe a later read.
+    if (!recheck && existing.epoch === startEpoch && existing.dirty) {
       owed = {
         dirtyExplicit: existing.dirtyExplicit,
         dirtyFetchImpl: existing.dirtyFetchImpl,
@@ -1610,12 +1612,16 @@ function runHitlSource(
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
 
+  const checkingDecision = key === 'approvals' && pendingApprovals.peek().some(row => row.awaitingDecisionRead)
+  if (checkingDecision) setHitlSourceState('approvals', { kind: 'unread' })
+
   const isCurrent = (): boolean =>
     inflightHitlBySource.get(key) === entry && isEpochCurrent(startEpoch)
   const reqOpts = {
     fetchImpl,
     signal: ctrl.signal,
     timeoutMs: timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
+    noStore: recheck || checkingDecision,
   }
 
   const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
@@ -1633,7 +1639,7 @@ function runHitlSource(
         activeWorkspaceId.peek(),
         entry.dirtyFetchImpl,
         entry.dirtyTimeoutMs,
-        entry.dirtyExplicit,
+        recheck ? 'recheck' : entry.dirtyExplicit ? 'explicit' : 'scoped',
       )
     } else if (isEpochCurrent(startEpoch)) {
       hitlLoading.value = inflightHitlBySource.size > 0
@@ -1656,7 +1662,7 @@ export function rereadHitlAfterDecision(keys: readonly HitlSourceKey[], fetchImp
     const existing = inflightHitlBySource.get(key)
     if (!existing || existing.epoch !== epoch) continue
     existing.controller.abort()
-    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, false)
+    void runHitlSource(key, epoch, activeWorkspaceId.peek(), fetchImpl, undefined, 'scoped')
   }
 }
 
@@ -1685,12 +1691,12 @@ export async function refreshPendingHitl(
     })
     return
   }
-  const explicit = scoped === undefined
+  const mode = scoped === undefined ? 'explicit' : 'scoped'
   const requestedSources = new Set<HitlSourceKey>(admitted)
   const workspaceId = activeWorkspaceId.peek()
   const jobs: Promise<void>[] = []
   for (const key of requestedSources) {
-    jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, explicit))
+    jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, mode))
   }
   await Promise.all(jobs)
 }
@@ -1708,12 +1714,27 @@ export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
   return refreshPendingHitl(fetchImpl)
 }
 
+export function recheckToolApprovals(fetchImpl?: typeof fetch): void {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  void runHitlSource('approvals', currentSessionEpoch(), activeWorkspaceId.peek(), fetchImpl, undefined, 'recheck')
+}
+
 export async function submitFastToolApproval(
   item: PendingApprovalItem,
   decision: 'approve' | 'deny',
   fetchImpl?: typeof fetch,
-): Promise<{ readonly ok: boolean; readonly message: string; readonly error?: ApiError }> {
-  if (!item.viewerCanAnswer) return { ok: false, message: KEEPER_ANSWER_LOCKED }
+): Promise<
+  | { readonly ok: true; readonly message: string }
+  | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error' }
+> {
+  if (!item.viewerCanAnswer) return { ok: false, message: KEEPER_ANSWER_LOCKED, tone: 'error' }
+  const sameRequest = (row: PendingApprovalItem) => row.workspaceId === item.workspaceId
+    && row.keeper === item.keeper && row.approvalId === item.approvalId
+    && row.toolCallId === item.toolCallId && row.revision === item.revision
+  const current = pendingApprovals.peek().find(sameRequest)
+  if (!current || current.awaitingDecisionRead || !current.viewerCanAnswer) {
+    return { ok: false, message: '목록에서 승인 요청을 다시 확인하세요.', tone: 'warning' }
+  }
   const startEpoch = currentSessionEpoch()
   const res = await apiMutate<Record<string, unknown>>(
     'POST',
@@ -1727,30 +1748,32 @@ export async function submitFastToolApproval(
     { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   )
   if (!isEpochCurrent(startEpoch)) {
-    return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.' }
+    return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.', tone: 'error' }
   }
   const receipt = res.ok && isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true
-  const isTaken = settled || receipt?.remembered === true
-  if (!isTaken) {
-    // An answer that names neither tells as little as no answer.
-    const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
+  const remembered = receipt?.remembered === true
+  if (!settled && !remembered) {
     const label = decision === 'approve' ? '승인' : '거절'
-    const isOpen = mayBeDecided(error)
+    const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
+    const unconfirmed = mayBeDecided(error)
+    const message = decisionFailureText(label, error)
     recordIncident({
-      severity: 'error',
+      severity: unconfirmed ? 'warn' : 'error',
       source: 'approvals',
-      summary: `${label} ${isOpen ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
-      detail: decisionFailureText(label, error),
+      summary: `${label} ${unconfirmed ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
+      detail: message,
     })
-    // The server may have taken it: only its list tells.
-    if (isOpen) void refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
-    return { ok: false, message: toolApprovalRefusalMessage(error) ?? readFailureMessage(error), error }
+    if (unconfirmed) batch(() => {
+      pendingApprovals.value = pendingApprovals.peek().map(row =>
+        sameRequest(row) ? { ...row, awaitingDecisionRead: true } : row,
+      )
+      recheckToolApprovals(fetchImpl)
+    })
+    return { ok: false, message, tone: unconfirmed ? 'warning' : 'error' }
   }
   batch(() => {
-    pendingApprovals.value = pendingApprovals.peek().filter(
-      (row) => row.approvalId !== item.approvalId,
-    )
+    pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
     rereadHitlAfterDecision(['approvals'], fetchImpl)
     resourceCache.invalidateTopic('tool_approval')
     pushShellToast(

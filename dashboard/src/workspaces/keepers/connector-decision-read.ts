@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
-import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
+import { decisionFailureText, mayBeDecided, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -50,7 +50,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
       return decisionPage(asks.filter(ask => readers.has(ask.keeperName)).map(askRow))
     }
     case 'approvals': {
-      const res = await readKeeperToolApprovals({ signal })
+      const res = await readKeeperToolApprovals({ signal, noStore: force })
       if (!res.ok) throw new Error(res.error.message)
       return decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
     }
@@ -222,7 +222,11 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
       name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
     }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     const verb = submission.decision === 'approve' ? '승인' : '거절'
-    if (!res.ok) return { ok: false, message: decisionFailureText(verb, res.error) }
+    if (!res.ok) {
+      return mayBeDecided(res.error)
+        ? unconfirmed
+        : { ok: false, message: decisionFailureText(verb, res.error) }
+    }
     if (!isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
     const { settled, remembered } = res.value
     if (settled === true && remembered === false) return { ok: true, message: `도구 호출을 ${verb}했습니다.` }

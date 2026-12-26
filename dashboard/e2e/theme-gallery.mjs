@@ -1,12 +1,13 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One Chromium process. Each viewport has its own storage, media and session.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { ROUTE, keeperPath } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
@@ -221,6 +222,106 @@ async function scenario(origin, mobile) {
   }
 }
 
+// Manual measurements on the attachment change. The views and upload code
+// come from the production bundle. The server and the response are fixtures.
+async function attachmentScenario(origin, viewport, phone) {
+  const { width } = viewport
+  const c = await browser.newContext({ viewport, screen: viewport, reducedMotion: 'reduce',
+    timezoneId: 'Asia/Seoul', isMobile: phone, hasTouch: phone, serviceWorkers: 'block' })
+  const p = await c.newPage()
+  p.setDefaultTimeout(15000)
+  const summary = { viewport, views: [], choices: 0, uploads: [], passed: false }
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=', 'base64')
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const id = 'att_' + sha
+  const filename = 'sample.png'
+  const step = name => { summary.step = name }
+  p.on('filechooser', () => { summary.choices++ })
+  await c.route('**/*', route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname === '/api/v1/attachments' && req.method() === 'POST') {
+      summary.uploads.push({ filename: req.headers()['x-filename'], type: req.headers()['content-type'],
+        sameFile: bytes.equals(req.postDataBuffer()) })
+      return route.fulfill({ status: 201, json: { ok: true, data: {
+        id, attachment_id: id, sha256: sha, url: '/api/v1/attachments/' + id,
+        mime_type: 'image/png', kind: 'image', bytes: bytes.length,
+        width: 1, height: 1, filename, origin: 'tool_capture',
+      } } })
+    }
+    return route.continue()
+  })
+  try {
+    step('board-first')
+    await p.goto(origin + '/dashboard/#' + ROUTE.knowledgeBoard, { waitUntil: 'domcontentloaded' })
+    const composer = p.getByTestId('attachment-composer')
+    const exercise = async (name, button, select) => {
+      step(name + '-geometry')
+      const zone = composer.filter({ has: button })
+      await button.waitFor()
+      await button.scrollIntoViewIfNeeded()
+      await p.evaluate(() => document.fonts.ready)
+      const trigger = await button.boundingBox()
+      const geometry = await zone.evaluate(el => {
+        const input = el.querySelector('input[type=file]')
+        const nodes = Array.from(el.querySelectorAll('input[type=file]'))
+        const active = nodes.filter(node => node.getClientRects().length > 0)
+        return { count: nodes.length, visible: active.length, native: input.getBoundingClientRect().toJSON(),
+          rendered: input.checkVisibility(), display: window.getComputedStyle(input).display,
+          zone: el.getBoundingClientRect().toJSON(), zoneOverflow: el.scrollWidth - el.clientWidth,
+          rootOverflow: document.documentElement.scrollWidth - innerWidth }
+      })
+      summary.views.push({ name, trigger, ...geometry })
+      await capture(p, name + '-' + width)
+      assert.equal(geometry.count, 1)
+      assert.equal(geometry.visible, 0)
+      assert.equal(geometry.rootOverflow, 0)
+      assert.equal(geometry.zoneOverflow, 0)
+      assert.ok(trigger.width > 0 && trigger.height > 0 && trigger.x >= 0 && trigger.x + trigger.width <= width)
+      step(name + '-picker')
+      const [chooser] = await Promise.all([p.waitForEvent('filechooser'), button.click()])
+      assert.equal(chooser.isMultiple(), true)
+      assert.equal(await chooser.element().evaluate(el => el.getClientRects().length), 0)
+      if (!select) {
+        await chooser.setFiles([])
+        return
+      }
+      step(name + '-select')
+      await chooser.setFiles({ name: filename, mimeType: 'image/png', buffer: bytes })
+      const ready = zone.locator('[data-testid=attachment-chip][data-status=ready]')
+      await ready.waitFor()
+      await capture(p, 'uploaded-' + width)
+      step(name + '-remove')
+      await ready.getByRole('button', { name: filename + ' 첨부 제거', exact: true }).click()
+      await ready.waitFor({ state: 'detached' })
+    }
+    const open = async () => {
+      await p.getByRole('button', { name: /새 글/ }).click()
+      await p.getByPlaceholder('제목', { exact: true }).fill('현장 기록')
+    }
+    await open()
+    const board = p.getByRole('button', { name: /이미지 · 파일 첨부/ })
+    await exercise('board', board, true)
+    step('keeper-chat')
+    await p.evaluate(hash => { location.hash = hash }, keeperPath('dawn', 'chat'))
+    await exercise('keeper', p.getByRole('button', { name: '첨부', exact: true }), false)
+    step('board-return')
+    await p.evaluate(hash => { location.hash = hash }, ROUTE.knowledgeBoard)
+    await open()
+    await exercise('returned', board, false)
+    assert.equal(summary.choices, 3)
+    assert.deepEqual(summary.uploads, [{ filename, type: 'image/png', sameFile: true }])
+    summary.passed = true
+  } catch (e) {
+    await capture(p, 'failed-' + width).catch(() => {})
+    throw e
+  } finally {
+    await writeFile(join(directory, 'attachment-' + width + '.json'), JSON.stringify(summary, null, 2))
+    await c.close()
+  }
+}
+
 try {
   const local = { host: '127.0.0.1', port: 0 }
   if (process.argv.includes('--built')) {
@@ -231,9 +332,9 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const mobile of [false, true]) {
+  for (const [width, height, phone] of [[320, 784, true], [390, 844, true], [1280, 900, false]]) {
     try {
-      await scenario(origin, mobile)
+      await attachmentScenario(origin, { width, height }, phone)
     } catch (error) {
       errors.push(error instanceof Error ? error.stack : String(error))
     }

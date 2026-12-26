@@ -18,6 +18,28 @@ export interface RackCables {
   readonly unsavedIds: ReadonlySet<string>
 }
 
+export interface SavedPassageRoute {
+  readonly patchId: string
+  readonly cable: PatchbayCable
+  readonly logKey: string
+}
+
+/** Passage lines belong to one patch, cable ID and pair of jacks
+ * (Patchbay_passage.tally_at). A filter edit keeps that history. Reusing
+ * the ID with a different end does not. Each session opens its own log. */
+export function savedPassageRoute(
+  { savedPatchId, savedCables }: Pick<RackCables, 'savedPatchId' | 'savedCables'>,
+  selected: PatchbayCable,
+  epoch: number,
+): SavedPassageRoute | null {
+  if (savedPatchId === null) return null
+  const cable = savedCables.find(({ id }) => id === selected.id)
+  if (!cable) return null
+  const key = (c: PatchbayCable) => JSON.stringify([epoch, savedPatchId, c.id, c.fromJack, c.toJack])
+  const logKey = key(cable)
+  return key(selected) === logKey ? { patchId: savedPatchId, cable, logKey } : null
+}
+
 export function useRackCables(input: {
   readonly desk: RackDraft
   readonly preset: PatchbayPreset | null
@@ -32,12 +54,12 @@ export function useRackCables(input: {
   const readEpoch = input.lastRead.epoch
   const savedPatchId = !input.inSandbox && !isNew ? draft?.id ?? null : null
   const savedPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
-  const savedCables = savedPatch?.cables ?? NO_CABLES
+  const savedCables = readEpoch === epoch ? savedPatch?.cables ?? NO_CABLES : NO_CABLES
   const cables = useMemo(() => {
     if (draft === null) return NO_CABLES
     if (savedPatchId === null) return draft.cables
-    return cablesWithActivity(draft.cables, readEpoch === epoch ? savedCables : NO_CABLES)
-  }, [draft, savedPatchId, readEpoch, epoch, savedCables])
+    return cablesWithActivity(draft.cables, savedCables)
+  }, [draft, savedPatchId, savedCables])
   const unsavedIds = useMemo<ReadonlySet<string>>(() => {
     if (draft === null) return new Set()
     const stored = isNew ? undefined : patches.find((p) => p.id === draft.id)

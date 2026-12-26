@@ -3,6 +3,7 @@
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { CablePassageLog, type ReadCablePassages } from './patchbay-cable-passages'
+import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from './patchbay-channel-filter'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import {
@@ -39,10 +40,7 @@ import { WALK_CARD_TEXT } from './patchbay-walk-card'
 type CableFields = Partial<PatchbayCable>
 
 /** Where the server keeps the record of the picked cable, and what the last read said of the whole record. */
-export interface PassageRecord {
-  readonly patchId: string
-  /** The cable as the saved patch has it: its lines are read by the saved cable, not the draft's. */
-  readonly cable: PatchbayCable
+export interface PassageRecord extends SavedPassageRoute {
   readonly oldestAt: number | null
   readonly unreadableLines: number | null
   readonly read: ReadCablePassages
@@ -298,7 +296,7 @@ export function CableStrip(props: CableStripProps) {
       </button>`}
       ${passages !== null && html`
         <${CablePassageLog}
-          key=${JSON.stringify([passages.patchId, passages.cable.id, passages.cable.fromJack, passages.cable.toJack])}
+          key=${passages.logKey}
           patchId=${passages.patchId}
           cableId=${passages.cable.id}
           fromJack=${passages.cable.fromJack}

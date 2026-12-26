@@ -187,9 +187,9 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
   let fusion_inputs = Hashtbl.create (List.length utilities) in
   List.iter (fun (uid, (spec : S.utility_spec)) ->
     match spec with
-    | `Fusion_seat {role=Fusion_input; preset; _} ->
+    | `Fusion_seat {Patchbay_panel.role=Input; preset} ->
         Hashtbl.add fusion_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
-    | `Fusion_seat {role=(Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge | Fusion_output); _}
+    | `Fusion_seat {Patchbay_panel.role=(Panel _ | First_judge _ | Final_judge _ | Output); _}
     | `Gate _ | `Switch _ -> ()) utilities;
   let outgoing = Hashtbl.create (List.length cables) in
   let walk = Queue.create () in

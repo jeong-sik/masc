@@ -1103,7 +1103,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                       readings
               | Some
                   ( (_ : Patchbay_first_class.slug),
-                    `Fusion_seat (_ : Patchbay_signal.fusion_seat) )
+                    `Fusion_seat (_ : Patchbay_panel.t) )
               | None ->
                   [])
         | Patchbay_first_class.In_keeper_inbox

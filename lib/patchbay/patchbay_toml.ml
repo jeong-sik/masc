@@ -659,42 +659,6 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
            (Printf.sprintf "%s: %s" ctx
               (Patchbay_first_class.jack_error_to_string first)))
 
-let parse_fusion_utility ~ctx ~kind entries =
-  let open Result.Syntax in
-  let field key =
-    match List.filter (fun (k, _) -> String.equal key k) entries with
-    | [] -> Ok None
-    | [ (_, v) ] -> Result.map Option.some (expect_string ~ctx:(ctx ^ "." ^ key) v)
-    | _ :: _ -> Error (Invalid_schema (ctx ^ ": duplicate " ^ key))
-  in
-  let required key =
-    let* value = field key in
-    match value with
-    | Some s when String.trim s <> "" -> Ok s
-    | Some _ | None -> Error (Invalid_schema (ctx ^ ": missing or blank " ^ key))
-  in
-  match List.find_opt (fun (k, _) -> not (List.mem k ["id"; "kind"; "preset"; "seat"])) entries with
-  | Some (k, _) -> Error (Invalid_schema (ctx ^ ": unexpected Fusion seat field " ^ k))
-  | None ->
-      let* id = required "id" in
-      let* _ = required "kind" in
-      let* raw_preset = required "preset" in
-      let* preset = map_schema_err ~ctx:(ctx ^ ".preset") (Patchbay_first_class.validate_slug raw_preset) in
-      let* seat = field "seat" in
-      let open Fusion_seat_graph in
-      let node = match kind, seat with
-        | "fusion_input", None -> Some Input
-        | "fusion_output", None -> Some Output
-        | "fusion_final", None -> Some (Seat (Judge_seat Single))
-        | "fusion_panel", Some who -> Some (Seat (Panel_seat who))
-        | "fusion_judge", Some who -> Some (Seat (Judge_seat (First who)))
-        | _ -> None in
-      match node with
-      | None -> Error (Invalid_schema (ctx ^ ": only named panels and first judges require seat"))
-      | Some node ->
-          let* binding = map_schema_err ~ctx (Patchbay_signal.fusion_seat ~preset node) in
-          Ok (id, `Fusion_seat binding)
-
 let parse_utility idx entries =
   let ctx = Printf.sprintf "[[utilities]][%d]" idx in
   let rec walk uid kind gate branches = function
@@ -790,10 +754,12 @@ let parse_utility idx entries =
   let parsed =
     match List.assoc_opt "kind" entries with
     | None -> walk None None None None entries
-    | Some raw -> Result.bind (expect_string ~ctx:(ctx ^ ".kind") raw) (function
-        | ("fusion_input" | "fusion_output" | "fusion_panel" | "fusion_judge" | "fusion_final") as kind ->
-            parse_fusion_utility ~ctx ~kind entries
-        | _ -> walk None None None None entries)
+    | Some raw -> Result.bind (expect_string ~ctx:(ctx ^ ".kind") raw) (fun kind ->
+            match Patchbay_panel.parse ~kind entries with
+            | None -> walk None None None None entries
+            | Some parsed ->
+                parsed |> map_schema_err ~ctx
+                |> Result.map (fun (id, seat) -> id, `Fusion_seat seat))
   in
   Result.bind parsed (fun (raw_id, spec) ->
       match Patchbay_first_class.validate_slug raw_id with
@@ -1438,12 +1404,7 @@ let to_toml_string (doc : patch_doc) =
         (Printf.sprintf "\n[[utilities]]\nid = %s\n"
            (Otoml_strings.quote (Patchbay_first_class.slug_to_string uid)));
       match spec with
-      | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
-          let kind, member = Patchbay_signal.fusion_seat_fields seat.role in
-          Buffer.add_string buf (Printf.sprintf "kind = %s\npreset = %s\n"
-            (Otoml_strings.quote kind) (Otoml_strings.quote (Patchbay_first_class.slug_to_string seat.preset)));
-          Option.iter (fun who -> Buffer.add_string buf
-            (Printf.sprintf "seat = %s\n" (Otoml_strings.quote who))) member
+      | `Fusion_seat seat -> Patchbay_panel.write buf seat
       | `Gate cond ->
           Buffer.add_string buf
             (Printf.sprintf "kind = \"gate\"\ngate = %s\n"

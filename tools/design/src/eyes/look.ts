@@ -85,8 +85,8 @@ function placed(selector: string): Region | null {
  * its author hears that it is not there.
  */
 const HERE = 'http://sheet.invalid/'
-/** A browser asks for the icon of a site by itself. */
-const UNASKED = `${HERE}favicon.ico`
+/** What a browser asks for by itself: the icon of a site, and the page once more for its own tools when the fonts are read. */
+const UNASKED = new Set([HERE, `${HERE}favicon.ico`])
 /**
  * No script runs, by a rule that the browser hands on to every frame whose
  * content the page brings along. Switching scripts off, as `open` does, reaches
@@ -128,7 +128,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         return
       }
       const address = asWritten(url)
-      if (url !== UNASKED && !refused.includes(address)) refused.push(address)
+      if (!UNASKED.has(url) && !refused.includes(address)) refused.push(address)
       // A page that wants to be another one, by a refresh, stays where it is
       // when that is called off. Refused, it would become a page that tells of an error.
       void page.call('Fetch.failRequest', { requestId, errorReason: resourceType === 'Document' ? 'Aborted' : 'BlockedByClient' }).catch(() => undefined)

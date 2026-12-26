@@ -51,6 +51,7 @@ test('the program that masc carries draws what the sources draw', { ...drawing, 
     assert.equal(none, undefined)
     const parts = [{ name: 'day-card', text: await kept.put(CARD) }], made = await told({ ask: 'draw', draft: { ...await draft(PAGE), parts }, frames: ['390', '1440'], brief: '' })
     assert.equal(marks((await drawn.get(made.page))!.toString('utf8')), 0, 'the page that leaves carries no marks of ours')
+    assert.deepEqual(made.lacking, [])
     return { engine, made }
   }))
   assert.notEqual(drawn[0]!.engine, drawn[1]!.engine)

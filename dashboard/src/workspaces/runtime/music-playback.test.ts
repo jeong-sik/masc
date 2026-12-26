@@ -92,7 +92,8 @@ async function studio(song: { id: string }, firstTrack: string, reply?: (request
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember: (id: string, state: unknown) => { drafts.set(id, state) }, recall: (id: string) => drafts.get(id), follow: (changed: () => void) => { announce = changed },
     createPlayer(listener: Listener) {
-      // The page has one player for single notes, and then one for the song.
+      // Single notes and the song have their own players. A/B listening
+      // adds a player only when the musician requests a passage.
       const player = players.length === 0
         ? quietPlayer(listener, note => previews.push(soundOf(note)))
         : quietPlayer(listener, file => { files.push(file); heard.push(file.notes.map(note => note.pitch)) })
@@ -196,6 +197,34 @@ it('plays the TAB entry on its chosen string, loops the duplicated bar and saves
     sheet: expect.objectContaining({ staves: [expect.objectContaining({
       id: 'lead', positions: expect.arrayContaining([expect.objectContaining({ string: 2 })]),
     })] }),
+  })))
+})
+
+it('auditions the next note with its lead-in before committing it at the next bar line', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'a', tick: 1440, pitch: 64, velocity: 87, duration: 480 },
+  ] }
+  const sheet = { endTick: 1920, clock: null, staves: [], sections: [
+    { startTick: 0, endTick: 1920, tonic: 'C', scale: 'major', chord: 'C' },
+  ] }
+  const { host, field, command, files } = await studio({ id: 'next', title: 'Next', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase', sheet }, midi), tracks: [], parts: [part], sheet }, 'Guitar')
+  field('scoreView').click()
+  host.querySelector<HTMLDetailsElement>('.ms-composition')!.open = true
+  const hear = () => host.querySelector<HTMLButtonElement>('[data-idea=land]')
+  await vi.waitFor(() => expect(hear()).toBeTruthy())
+  const pitch = Number(hear()!.dataset.pitch)
+  host.querySelector<HTMLInputElement>('[data-compose=leadIn]')!.checked = true
+  hear()!.click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => n.pitch)).toEqual([64, pitch]))
+  expect(field('save').disabled).toBe(true)
+  host.querySelector<HTMLButtonElement>('[data-insert-idea=land]')!.click()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', parts: [expect.objectContaining({ notes: [
+      expect.objectContaining({ tick: 1440, pitch: 64 }), expect.objectContaining({ tick: 1920, pitch }),
+    ] })],
   })))
 })
 

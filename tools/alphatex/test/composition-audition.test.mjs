@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { importMidiSource, midiSourceFromTracks, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
+import { describePerformance } from '../studio-performance.mjs'
+import { comparePassage } from '../studio-web/song-comparison.mjs'
+import { compositionAudition, passageMidi, transitionMidi } from '../studio-web/composition-audition.mjs'
+
+const key = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+const end = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
+const note = (tick, pitch, duration) => ({ tick, pitch, duration, id: String(tick), velocity: 90 })
+function project() {
+  const midi = midiSourceFromTracks([[
+    key(0, 0xc0, 27), key(0, 0x90, 76, 85), key(120, 0x80, 76, 0),
+    key(1440, 0x90, 64, 85), key(2160, 0x80, 64, 0),
+    key(2880, 0x90, 65, 85), key(3000, 0x80, 65, 0),
+    { tick: 3840, kind: 'meta', type: 0x51, data: [6, 26, 128] }, end(5760),
+  ]], { ppq: 480 })
+  return { id: 'example', revision: 'r1', kind: 'midi', midi, ...describePerformance({ kind: 'midi' }, midi),
+    parts: [{ id: 'low', name: 'Bass', program: 33, channel: 1, notes: [note(1920, 40, 1440)] }] }
+}
+const decode = bytes => midiSourcePattern(importMidiSource(bytes))
+const notesOf = events => events.notes.map(n => [n.start, n.pitch, n.duration]).sort((a, b) => a[0] - b[0] || a[1] - b[1])
+
+test('a transition sounds the preceding bar, the current draft and only the trial duration in the new tempo', async () => {
+  const song = project(), lead = song.tracks[0]
+  const track = { ...lead, notes: lead.notes.map(n => n.pitch === 65 ? { ...n, pitch: 67 } : n) }
+  const draft = { tracks: [track], parts: song.parts }
+  const before = structuredClone(draft)
+  const trial = { ...note(3840, 69, 240), id: 'new:audition', channel: 0, port: 0 }
+  const heard = decode(await transitionMidi(song, draft, track, trial, ['low']))
+  assert.equal(heard.ticks, 2160)
+  assert.deepEqual(notesOf(heard), [[0, 40, 1440], [0, 64, 240], [960, 67, 120], [1920, 69, 240]])
+  assert.equal(heard.events.map(tempoEvent).find(t => t?.tick === 1920).value, 150)
+  assert.deepEqual(draft, before)
+  assert.deepEqual(song.tracks[0].notes.map(n => n.pitch), [76, 64, 65])
+  await assert.rejects(transitionMidi(song, draft, track, { ...trial, pitch: 67, tick: 2880 }, []))
+  assert.deepEqual(draft, before)
+})
+
+test('a comparison plays only the matched track of the other song at its own time resolution', async () => {
+  const reference = project()
+  const state = { song: { id: 'new', ppq: 960 }, track: { channel: 0, notes: [note(0, 60, 1440), note(2880, 61, 240)] },
+    range: { startTick: 0, endTick: 3840 } }
+  const result = await comparePassage(state, reference)
+  assert.equal(result.kind, 'match')
+  const range = { startTick: result.firstTick, endTick: result.endTick }
+  const heard = decode(await passageMidi(reference, reference, range, [result.trackId]))
+  assert.equal(heard.timing.ppq, 480)
+  assert.deepEqual(notesOf(heard), [[0, 64, 720], [1440, 65, 120]])
+  assert.equal(heard.ticks, 1560)
+})
+
+test('an audition uses one player and an abort prevents another audition', () => {
+  const lifetime = new AbortController(), plays = [], notices = []
+  let players = 0, closed = 0, stopped = 0
+  const audition = compositionAudition({ signal: lifetime.signal, createPlayer() {
+    players++
+    return { play: (make, wish, tick) => plays.push([make(), wish.repeat, tick]), stop() { stopped++ }, close() { closed++ } }
+  } }, { pause() { audition.stop() }, status: text => notices.push(text), failed: assert.fail })
+  audition.listen(() => 1, 'A')
+  audition.listen(() => 2, 'B')
+  audition.stop()
+  lifetime.abort()
+  audition.listen(() => 3, 'C')
+  audition.close()
+  assert.deepEqual(plays, [[1, null, 0], [2, null, 0]])
+  assert.equal(players, 1)
+  assert.equal(stopped, 2)
+  assert.equal(closed, 1)
+  assert.equal(notices.at(-1), '')
+})

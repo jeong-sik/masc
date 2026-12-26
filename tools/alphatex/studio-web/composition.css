@@ -36,7 +36,8 @@
   padding-block: 3px;
   min-height: 24px;
 }
-.ms-harmony input {width: 8rem}
+.ms-harmony form input {width: 8rem}
+.music-studio .ms-harmony input[type=checkbox] {inline-size: 1rem; min-height: 1rem; margin: 0; accent-color: var(--brass-1)}
 .ms-harmony strong {color: var(--fg-1); font-weight: 600}
 .ms-harmony [data-compose=notice] {color: var(--warn-fg)}
 .ms-harmony [data-compose=scaleNotes] {font-family: var(--font-mono, monospace); color: var(--fg-3)}

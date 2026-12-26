@@ -1960,6 +1960,9 @@ export function InboxTab(props: WorkspaceViewProps) {
             ${gate.gateModeError !== null && html`
               <div className="wk-notice wk-notice--err" role="alert">작업 공간 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
             `}
+            ${(gate.gateMode !== null || gate.externalGateMode !== null) && html`
+              <p className="wk-muted-sm">자동 판정은 Keeper와 그룹의 지시문, 도구가 반환한 내용을 판정 모델 제공자에게 보냅니다. Keeper가 사용하는 모델과 제공자가 다를 수 있습니다.</p>
+            `}
             ${gate.gateMode !== null && html`
               <div className="wk-row-wrap">
                 <span className="wk-muted-sm">작업 공간 Gate:</span>

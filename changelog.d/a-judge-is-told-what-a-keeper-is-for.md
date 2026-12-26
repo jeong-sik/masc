@@ -4,7 +4,8 @@
   does not say what `keeper_instructions` is. Put `{{keeper_instructions}}` in it, on a line that
   was blank. For a question without the instructions, that line stays blank. Your text of
   `judge.effect` or `judge.tool_call` does not say either what the new `returned` of a finished
-  call and `request_context.tool_description` are. The shipped texts do.
+  call is. Both shipped prompts explain `returned`. The shipped `judge.effect` also explains
+  `request_context.tool_description`.
 - More of a turn now goes to the models of the `hitl_auto_judge` lane: the instructions of the
   Keeper and of its group, what the tools gave back in the turn, and, once the Keeper has read
   someone else's text, what the called tool says of itself. What the tools gave back also goes to

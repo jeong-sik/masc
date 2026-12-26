@@ -55,11 +55,11 @@ let names_a_secret key =
       || ends_with "-token"
       || List.mem "pat" (Re.split segment_end_re key))
 
+let is_secret_as_written key = names_a_secret (String.lowercase_ascii (String.trim key))
+
 (* As it is spelled too, so that finding the words of a name never shows what was hidden
    without them: [passwordHash] ends like a name that points at something else. *)
-let is_secret key =
-  let key = String.trim key in
-  names_a_secret (String.lowercase_ascii key) || names_a_secret (snake_case key)
+let is_secret key = is_secret_as_written key || names_a_secret (snake_case (String.trim key))
 
 let mask_json json = Command_secret_mask.mask_values ~names_secret:is_secret json
 

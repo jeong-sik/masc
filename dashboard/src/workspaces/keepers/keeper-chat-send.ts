@@ -192,7 +192,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     })
     if (!stillShown() || !isDraftOwned()) return null
     if (!control.ok && (control.error === 'workspace_unconfirmed' || chat.controlToken === null)) {
-      draft.problem.value = 'Keeper 작업 공간를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
+      draft.problem.value = 'Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
       return null
     }
     const token = (control.ok ? control.value.controlToken : null) ?? chat.controlToken

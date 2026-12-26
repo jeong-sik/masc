@@ -29,6 +29,15 @@ const envelope = (size: number, stroke: number) => `<svg xmlns="http://www.w3.or
   fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
 const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="mail" src="data:image/svg+xml,${encodeURIComponent(envelope(size, 1.5))}">`]).join(' ')
 const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
+/** All of it is right, and some of it looks like damage to whoever only measures. */
+const odd = `<style>.drop::first-letter { float: left; padding-right: 8px; font-size: 60px; line-height: 1 }</style>
+  <p><ruby style="font-size:28px">Bread<rt>bred</rt></ruby></p><p class="drop">${TEXT}</p><details><summary>What is asked often</summary><p>Not opened yet</p></details>
+  <div style="position:relative;margin:30px 0"><label style="position:absolute;left:10px;top:-9px;padding:0 4px;background:${PALE};font-size:12px;line-height:18px">Name</label>
+    <input style="border:1px solid #6b7280;padding:14px;background:none"></div>
+  <p style="padding:60px 20px;background:${DARK};color:${PALE};clip-path:polygon(0 0, 100% 12%, 100% 100%, 0 88%)">On a slanted band</p>
+  <div style="position:relative;overflow:hidden;width:200px;height:120px;border:1px solid ${DARK}">
+    <b style="position:absolute;right:-30px;top:18px;width:120px;rotate:45deg;background:#b3261e;color:#fff;font-size:12px;text-align:center">New</b></div>
+  <p style="padding:90px 14px 14px;background:linear-gradient(transparent, rgb(0 0 0 / .85)) #c9b48a;color:#fff">A loaf on the table</p>`
 
 const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
   ['a page whose words fell into a style', ['blank'], `<style>p { margin: 0 <p>${TEXT}</p>`],
@@ -114,6 +123,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['small Hangul that runs down in two columns', ['tiny.hangul'], '<p style="writing-mode:vertical-rl;height:90px;font-size:7px">세로로 쓴 아주 작은 글입니다. 아무도 읽지 못합니다.</p>'],
   ['words on a card that is turned away and stretched in depth', [], `<p style="rotate:y 20deg;scale:1.1 1.1 1.2;margin:30px">${TEXT}</p>`],
   ['a line of Hangul that is turned a little', [], `<p style="width:16em;margin:30px 0;font-size:20px;white-space:nowrap;transform:rotate(-4deg)">오늘의 빵은 호밀빵입니다 · 내일은 쉽니다</p>`],
+  ['a small word over a large one, a large first letter, a name on the line of its field, a ribbon, and words on a dark fade', [], odd],
   ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
 ]
 

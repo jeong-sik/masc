@@ -666,12 +666,11 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
   await vi.waitFor(() => expect(picker.options).toHaveLength(3))
   choose('keys')
   input.value = '첫 마디 반주를 어떻게 할까요?'
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-  try {
-    chat.querySelector<HTMLButtonElement>('[data-coach=prompts] button')!.click()
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
-  } finally { confirm.mockRestore() }
+  const decline = vi.fn(() => false)
+  vi.stubGlobal('confirm', decline)
+  chat.querySelector<HTMLButtonElement>('[data-coach=prompts] button')!.click()
+  expect(decline).toHaveBeenCalledTimes(1)
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
   const tools = field('scoreTools')
   tools.querySelector<HTMLButtonElement>('[data-tool=next]')!.click()
   expect(input.value).toBe('')

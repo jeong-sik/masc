@@ -255,7 +255,25 @@ async function checkList(page) {
 // Feed updates only through the tab's GraphQL read, keeping the same mounted canvas and roster.
 async function watchTurns(page, engine, id) {
   const canvas = page.locator('[data-look="'+id+'"] .lk-stage .scroll canvas')
-  await canvas.evaluate(el => { window.mountedDrawing = el; window.lastPixels = null })
+  record({label: engine+'-'+id+'-mount', ...await canvas.evaluate(el => {
+    window.mountedDrawing = el
+    window.lastPixels = null
+    window.sceneSize = () => {
+      const root = el.getRootNode().host.closest('.ln-root')
+      return { canvas:[el.width,el.height], stage:root.querySelector('.lk-stage').clientHeight,
+        childHeights:[...root.children].map(n=>[n.className,n.offsetHeight]), root:root.clientHeight,
+        bar:root.querySelector('.ln-hero').offsetHeight, dpr:devicePixelRatio }
+    }
+    return window.sceneSize()
+  })})
+  // A visible canvas may still have the previous layout's backing store.
+  // Begin the data-only comparison once the toolbar is the only sibling
+  // taking up space and the initial ResizeObserver delivery has been drawn.
+  await page.evaluate(async () => { await document.fonts.ready })
+  await page.waitForFunction(() => {
+    const { canvas, stage, root, bar, dpr } = window.sceneSize()
+    return stage === root - bar && canvas[1] === Math.round(stage * dpr)
+  }, undefined, { timeout: 7000 })
   const team = ['morning-editor', 'valley-editor', 'blue-reader']
   const readings = []
   for (const [active, missing, count] of [
@@ -277,7 +295,7 @@ async function watchTurns(page, engine, id) {
         if (pixels[i]!==before[i] || pixels[i+1]!==before[i+1] || pixels[i+2]!==before[i+2]) changed++
       }
       window.lastPixels = pixels
-      return { same: el===window.mountedDrawing, size:[el.width,el.height], changed,
+      return { same: el===window.mountedDrawing, size:[el.width,el.height], changed, layout:window.sceneSize(),
         names:names.map(name => labels.findLast(t => t.word===name)) }
     }, team)
     record({label:engine+'-'+id+'-roster',active,missing,reads,expected,...image})
@@ -301,6 +319,11 @@ async function chooseDirectly(page, engine) {
   assert.ok(area.width >= 24 && area.height >= 24)
   await root.evaluate(node => {
     window.observedTexts = new WeakMap()
+    const clear = CanvasRenderingContext2D.prototype.clearRect
+    CanvasRenderingContext2D.prototype.clearRect = function() {
+      window.observedTexts.delete(this.canvas)
+      return clear.apply(this,arguments)
+    }
     const text = CanvasRenderingContext2D.prototype.fillText
     CanvasRenderingContext2D.prototype.fillText = function(word, x, y) {
       if (this.canvas.closest('.page')) {
@@ -380,6 +403,7 @@ async function chooseDirectly(page, engine) {
         return {left,top,right,bottom,width,height}
       }
       return { id:active.getAttribute('data-testid'), selected:window.tabProbe.chosen(), panel:box(menu), tile:box(active),
+        bar:box(menu.offsetParent), anchor:box(menu.parentElement), style:menu.getAttribute('style'),
         extra:menu.scrollWidth - menu.clientWidth, scrollTop:menu.scrollTop, outer:window.scrollY }
     })
     record({label:engine+'-picker-'+width, ...result})
@@ -387,6 +411,7 @@ async function chooseDirectly(page, engine) {
     assert.equal(result.id, 'lanes-look-dusk')
     assert.equal(result.selected,'dusk')
     assert.ok(panel.left >= 0 && panel.right <= width && panel.bottom <= height)
+    assert.ok(panel.left >= result.bar.left && panel.right <= result.bar.right)
     assert.ok(tile.top >= panel.top && tile.bottom <= panel.bottom)
     assert.equal(result.extra,0)
     if (engine === 'chromium') await page.screenshot({path:join(out, 'picker-'+width+'.png')})

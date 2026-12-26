@@ -62,6 +62,10 @@ const PALETTE_KEYS = ['id', 'name', 'base', ...LOCAL_COLORS] as const satisfies 
 const BODY_CONTRAST = 7
 const ACTION_CONTRAST = 4.5
 
+export function samePalette(a: LocalPalette, b: LocalPalette): boolean {
+  return PALETTE_KEYS.every(key => a[key] === b[key])
+}
+
 function luminance(hex: string): number {
   const channel = (offset: number) => {
     const srgb = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
@@ -74,7 +78,7 @@ function color(x: unknown): x is string {
   return typeof x === 'string' && HEX.test(x)
 }
 
-export type PaletteError = 'format' | 'contrast' | 'duplicate' | 'read' | 'size'
+export type PaletteError = 'format' | 'contrast' | 'duplicate' | 'read' | 'size' | 'storage' | 'changed'
 
 export function parsePalette(raw: unknown): Result<LocalPalette, PaletteError> {
   if (!isRecord(raw) || Object.keys(raw).length !== PALETTE_KEYS.length
@@ -98,16 +102,6 @@ export function parsePalette(raw: unknown): Result<LocalPalette, PaletteError> {
     }
   }
   return ok({ id, name: name.trim(), base, background, panel, text, accent, action })
-}
-
-export function readPalettes(raw: unknown): readonly LocalPalette[] {
-  if (!Array.isArray(raw)) return []
-  const entries = new Map<string, LocalPalette>()
-  for (const candidate of raw) {
-    const result = parsePalette(candidate)
-    if (result.ok && !entries.has(result.value.id)) entries.set(result.value.id, result.value)
-  }
-  return [...entries.values()]
 }
 
 export function applyLocalPalette(root: HTMLElement, palette: LocalPalette | undefined): void {

@@ -226,7 +226,7 @@ let opening_call state output_index =
   let held = item state output_index in
   match held.disposition with
   | Pending -> set state output_index { held with disposition = Open_call }
-  | Open_call | Replay _ | Unfinished_call -> ()
+  | Open_call | Replay _ | Unfinished_call _ -> ()
 ;;
 
 let open_tool state emit output_index ~kind ~call_id ~name =
@@ -345,6 +345,13 @@ let reported_call_id json =
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None
 ;;
 
+let provider_call_id state output_index =
+  match (item state output_index).disposition with
+  | Unfinished_call (Some _ as id) -> id
+  | Pending | Open_call | Replay _ | Unfinished_call None ->
+    call_id_from Provider_supplied state output_index
+;;
+
 let with_call_id id item =
   let fields = Yojson.Safe.Util.to_assoc item in
   `Assoc (("call_id", `String id) :: List.remove_assoc "call_id" fields)
@@ -353,17 +360,22 @@ let with_call_id id item =
 let function_call_done state emit output_index ~response_cut_off json =
   let* kind = claim_kind state output_index Response_replay.Function_call in
   let held = item state output_index in
-  if response_cut_off
-     || not (Responses_function_call.is_complete json)
-     || held.disposition = Unfinished_call
+  let withdrawn =
+    match held.disposition with
+    | Unfinished_call _ -> true
+    | Pending | Open_call | Replay _ -> false
+  in
+  if response_cut_off || withdrawn || not (Responses_function_call.is_complete json)
   then
-    (* A withdrawn call skips the decoder and tool_block. Its call_id still
-       has to agree with the block that would lose its row. *)
-    (match call_id_from Provider_supplied state output_index, reported_call_id json with
+    (* A done event may be the first mention of this call. Keep its provider
+       identity even when there is no tool block for the terminal echo to find. *)
+    (match provider_call_id state output_index, reported_call_id json with
      | Some id, Some incoming when not response_cut_off && not (String.equal id incoming) ->
        Error invalid_block_identity
-     | (Some _ | None), (Some _ | None) ->
-       Ok (set state output_index { held with disposition = Unfinished_call }))
+     | Some id, (Some _ | None) | None, Some id ->
+       Ok (set state output_index { held with disposition = Unfinished_call (Some id) })
+     | None, None ->
+       Ok (set state output_index { held with disposition = Unfinished_call None }))
   else (
     let call_id = Frame.nonblank "call_id" json in
     let item =
@@ -447,7 +459,7 @@ let known_place state json =
      | Some "function_call", Some id ->
        Index_map.to_seq state.responses_items
        |> Seq.find_map (fun (output_index, _) ->
-         match call_id_from Provider_supplied state output_index with
+         match provider_call_id state output_index with
          | Some held when String.equal held id -> Some output_index
          | Some _ | None -> None)
      | (Some _ | None), (Some _ | None) -> None)
@@ -478,7 +490,7 @@ let take_echo state emit ~response_cut_off (output_index, json) =
   let held = item state output_index in
   (match held.disposition with
    | Replay _ -> set state output_index { held with disposition = Pending }
-   | Pending | Open_call | Unfinished_call -> ());
+   | Pending | Open_call | Unfinished_call _ -> ());
   Result.iter_error emit (take_item state emit output_index ~response_cut_off json)
 ;;
 
@@ -506,7 +518,7 @@ let terminal_item (state : state) emit ~response_cut_off ~explicit_output
         (fun index -> Replay_item (Response_replay.Reasoning, [ index ]))
         item.thinking_block
   | Replay (kind, indices) -> Some (Replay_item (kind, indices))
-  | Open_call | Unfinished_call ->
+  | Open_call | Unfinished_call _ ->
     (match Hashtbl.find_opt state.tool_block_indices output_index with
      | None -> None
      | Some (Tool_index_single index) when response_cut_off ->
@@ -534,7 +546,7 @@ let response_done (state : state) emit ~response_cut_off response =
     List.exists
       (fun (_, (item : Responses_item.t)) ->
          match item.disposition with
-         | Open_call | Unfinished_call -> true
+         | Open_call | Unfinished_call _ -> true
          | Pending | Replay _ -> explicit_output && Option.is_some item.thinking_block)
       items
   in

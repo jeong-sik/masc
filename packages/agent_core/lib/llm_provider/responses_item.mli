@@ -7,8 +7,9 @@ type disposition =
   | Open_call
       (** A function call started but no finished item has arrived. *)
   | Replay of Response_replay.kind * int list
-  | Unfinished_call
-      (** The provider withdrew this call, whether or not it opened a block. *)
+  | Unfinished_call of string option
+      (** The provider's call id, if supplied. A withdrawn item may never
+          open a block, yet appear again at another position in the output. *)
 
 type t =
   { id : string option  (** the first id that is not blank *)

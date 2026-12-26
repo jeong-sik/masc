@@ -5,7 +5,7 @@ type disposition =
   | Pending
   | Open_call
   | Replay of Response_replay.kind * int list
-  | Unfinished_call
+  | Unfinished_call of string option
 
 type t =
   { id : string option

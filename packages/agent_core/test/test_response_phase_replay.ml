@@ -272,6 +272,36 @@ let sparse_done_groups () =
   List.iter check [ []; [ message ]; [ reasoning ]; [ call; message ] ]
 ;;
 
+let withdrawal_without_a_start () =
+  let fields =
+    [ "type", `String "function_call"
+    ; "call_id", `String "cut"
+    ; "name", `String "test"
+    ; "arguments", `String "{}"
+    ]
+  in
+  let echo = `Assoc fields in
+  let check status =
+    let withdrawn = `Assoc (("status", status) :: fields) in
+    let state, acc = start () in
+    done_item state acc 1 (named "fc_cut" withdrawn);
+    terminal state acc [ echo ];
+    let response = result acc in
+    Alcotest.(check bool) "a sparse echo without the item id cannot revive a call" true
+      (response.stop_reason = EndTurn && response.content = []
+       && response.unreadable_tool_uses = []);
+    let state, acc = start () in
+    done_item state acc 0 withdrawn;
+    terminal state acc [ call; echo ];
+    let response = result acc in
+    Alcotest.(check bool) "only the new sibling runs when the terminal order changes" true
+      (response.stop_reason = StopToolUse && response.unreadable_tool_uses = []
+       && response.content = [ ToolUse { id = "call"; name = "test"; input = `Assoc [] } ]
+       && equal_items (replay acc) [ call ])
+  in
+  List.iter check [ `String "incomplete"; `Null ]
+;;
+
 let terminal_call_correction () =
   let first status =
     `Assoc
@@ -613,6 +643,7 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "unfinished item survives a partial terminal echo" `Quick Streams.unfinished_item_done_survives_echo;
   Alcotest.test_case "completed sibling across sparse output" `Quick Streams.sibling_output;
   Alcotest.test_case "sparse echoes retain done groups" `Quick Streams.sparse_done_groups;
+  Alcotest.test_case "withdrawn before any block opens" `Quick Streams.withdrawal_without_a_start;
   Alcotest.test_case "terminal call correction" `Quick Streams.terminal_call_correction;
   Alcotest.test_case "invalid terminal echo" `Quick Streams.rejected_terminal_echo;
   Alcotest.test_case "empty output boundaries" `Quick Streams.empty_output_rules;

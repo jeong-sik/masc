@@ -1702,6 +1702,10 @@ kind = "tasks"
 [[binding.records]]
 source_id = "targets"
 kind = "goals"
+
+[[binding.records]]
+source_id = "memory"
+kind = "world_memory"
 |};
   let binding = (unwrap (load_declaration ~path)).binding in
   let grants = unwrap (Lane_addon_records.grants ~operator_owned:true binding) in
@@ -1712,6 +1716,7 @@ kind = "goals"
   check bool "no private publications" false (allowed "publications" (Artifacts Private));
   check bool "the worker can read task changes" true (allowed "backlog" Tasks);
   check bool "the worker can read goal changes" true (allowed "targets" Goals);
+  check bool "the worker can read shared claims" true (allowed "memory" World_memory);
   check bool "only the operator grants access" true
     (Result.is_error (Lane_addon_records.grants ~operator_owned:false binding));
   (* The schema names the field that does not fit. *)

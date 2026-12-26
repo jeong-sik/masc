@@ -286,6 +286,7 @@ let pins_round_trip () =
       Pin.Kind.Artifact, "artifact-" ^ String.make 32 'e' ^ "@2";
       Pin.Kind.Task, "task-12@" ^ String.make 64 'b';
       Pin.Kind.Goal, "ship@home@" ^ String.make 64 'c';
+      Pin.Kind.World_fact, "wf-example@" ^ String.make 64 'd';
       Pin.Kind.Pr, "44484@" ^ sha; Pin.Kind.Pr_comment, "44484/r12"; Pin.Kind.Pr_comment, "44484/c9" ]
 
 let malformed_pins_are_refused () =
@@ -300,6 +301,7 @@ let malformed_pins_are_refused () =
       Pin.Kind.Wiki_page, "Wiki@6"; Pin.Kind.Wiki_page, "-wiki@6"; Pin.Kind.Wiki_page, "wiki@06";
       Pin.Kind.Artifact, "draft-00@1"; Pin.Kind.Artifact, "artifact-" ^ String.make 32 'e' ^ "@0";
       Pin.Kind.Artifact, "artifact-" ^ String.make 31 'e' ^ "@1";
+      Pin.Kind.World_fact, "wf-example@1"; Pin.Kind.World_fact, "@" ^ String.make 64 'a';
       Pin.Kind.Task, "task-12@" ^ String.make 63 'e'; Pin.Kind.Goal, "@" ^ String.make 64 'a';
       Pin.Kind.Wiki_page, "wiki@0"; Pin.Kind.Wiki_page, "wiki6"; Pin.Kind.Pr, "044484@" ^ sha;
       Pin.Kind.Pr, "44484@" ^ String.make 39 'a'; Pin.Kind.Pr, "\u{0661}\u{0662}@" ^ sha;
@@ -473,7 +475,7 @@ let grant_scopes () =
     let value = grant "feed" kind [] in
     let logged = ok "logged" (Grant.of_json (Grant.to_json value)) in
     Alcotest.(check bool) "logged kind" true (value = logged))
-    [ "artifacts"; "tasks"; "goals" ]
+    [ "artifacts"; "tasks"; "goals"; "world_memory" ]
 
 (* Each outcome is what records.py at 8b99be90f7c gives for the same text. *)
 let bindings_read_as_python_reads_them () =

@@ -91,6 +91,7 @@
                     "artifact",
                     "task",
                     "goal",
+                    "world_fact",
                     "pr",
                     "pr_comment"
                   ]

@@ -7,7 +7,7 @@ import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent }
 import { playScore } from '../score-midi.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
-import { emptySheet, tunings } from '../studio-sheet.mjs'
+import { emptySheet, stringsFor, tunings } from '../studio-sheet.mjs'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'studio-gp-'))
@@ -63,6 +63,22 @@ test('Studio GP carries chord fingering, a capo, triplets, held strings, meter c
     [1, 0, 28, 1920], [1, 3840, 35, 240],
   ])
   assert.equal((await run({ op: 'revision', id: saved.id })).revision, saved.revision)
+  const file = await run({ op: 'export', id: saved.id, format: 'gp' })
+  const gpSource = await run({ op: 'import', ...file })
+  const fork = await run({ op: 'save-as', id: gpSource.id, revision: gpSource.revision, format: 'midi', title: '편집용' })
+  const editable = await run({ op: 'open', id: fork.id })
+  assert.equal(editable.kind, 'midi')
+  const track = editable.tracks.find(t => t.notes.some(n => n.pitch === 66))
+  const upper = track.notes.find(n => n.pitch === 66)
+  const staff = editable.sheet.staves.find(s => s.id === track.id)
+  assert.equal(staff.instrument.capo, 2)
+  assert.deepEqual(staff.instrument.tuning, tunings['Drop D'])
+  assert.equal(stringsFor(editable.sheet, track).get(upper.id), 2)
+  const edits = [{ kind: 'change', id: upper.id, pitch: 67 }]
+  const edited = await run({ op: 'save', id: fork.id, revision: fork.revision, edits })
+  assert.equal((await run({ op: 'export', id: gpSource.id, format: 'original' })).data, file.data)
+  const reread = await gp(run, edited)
+  assert.ok(heard(reread.midi).some(n => n[1] === 0 && n[2] === 67))
 })
 
 test('export uses the unsaved MIDI track at its source PPQ and does not alter the project', async t => {

@@ -715,6 +715,20 @@ export function mountStudio(host, bridge) {
   function editableCopy() {
     if (busy || !song) return
     return operation(async () => {
+      if (song.kind === 'gp') {
+        const index = track()?.index, id = selectedTrack, passage = range
+        await open({ op: 'save-as', ...body(), format: 'midi', title: song.title + ' (편집용)' })
+        if (!active()) return
+        view = 'score'
+        const selected = index === undefined ? draft.parts.find(p => p.id === id) : draft.tracks.find(t => t.index === index)
+        chooseTrack(selected?.id ?? all()[0]?.id)
+        if (passage && track()) {
+          selectRange(selectedTrack, passage.startTick, passage.endTick - 1)
+          seek(passage.startTick)
+        }
+        message('Guitar Pro 원본을 남기고 편집용 사본을 열었습니다. 줄과 프렛이 일치하는 음은 원래 운지를 사용합니다.')
+        return
+      }
       const result = await bridge.command({ op: 'export', ...body(), format: 'midi', audibleTracks: all().map(t => t.id) })
       if (!active()) return
       await open({ op: 'import', name: result.name, data: result.data })

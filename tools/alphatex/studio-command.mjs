@@ -432,6 +432,11 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const carried = request.sheet === undefined && (request.parts !== undefined || request.edits !== undefined)
   const sheet = keepStaves(score, [...projection.tracks, ...parts], carried)
   if (request.op === 'save-as') {
+    if (request.format === 'midi' && info.kind === 'gp') {
+      const { editableGuitarPro } = await import('./studio-gp-copy.mjs')
+      const copy = editableGuitarPro({ info, original, midi, sheet, parts }, projection)
+      return createProject(root, request, copy, markSaveEffect)
+    }
     const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}
     return createProject(root, request, { ...state, midi, parts, sounds, sheet, ...cubase }, markSaveEffect)
   }

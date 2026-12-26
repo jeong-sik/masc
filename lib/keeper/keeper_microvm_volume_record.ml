@@ -958,6 +958,25 @@ let require_current ~base_path ~keeper_name ~expected =
   Result.map ignore (read_for_change ~base_path ~keeper_name ~expected:(Some expected))
 ;;
 
+(* A long copy does not own the other leftovers. Keep their latest state,
+   including a deletion or the operator's answer about a missing workspace.
+   The owner, the answer authorizing this copy and both endpoints must match. *)
+let current_copy ~base_path ~keeper_name ~expected =
+  let open Result.Syntax in
+  let* current = load ~base_path ~keeper_name in
+  let changed = Error "the volume record changed during the copy" in
+  match expected.used, expected.copying_to, current with
+  | Some { volume = source; _ }, Some copy, Some current ->
+    let relevant record =
+      let involved row =
+        String.equal row.left_volume source || String.equal row.left_volume copy
+      in
+      { record with leftovers = List.filter involved record.leftovers }
+    in
+    if relevant current = relevant expected then Ok current else changed
+  | _ -> changed
+;;
+
 let update ~base_path ~keeper_name ?expected change =
   let open Result.Syntax in
   let* before = read_for_change ~base_path ~keeper_name ~expected in

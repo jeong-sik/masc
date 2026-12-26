@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
+import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
 import { AttachmentComposer, type ComposerAttachmentItem } from '../../components/attachments'
 import { VoiceInput } from '../../components/common/voice-input'
 import { authSession, canAccessAdmin, isSharedWorkspaceReadOnly, sessionEpoch } from '../../core/auth'
 import { formatObserved } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { ShellIcon } from '../../shell/icons'
 import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
@@ -28,6 +29,16 @@ function ContextRing({ keeper, isLabelHidden }: { readonly keeper: KeeperRosterI
   `
 }
 
+/**
+ * Whether what is typed now would go nowhere: nothing has the focus, or what has it was pressed with a pointer.
+ * On a touch screen the focus would raise the keyboard over the conversation.
+ */
+function isTypingFree(): boolean {
+  return window.matchMedia?.('(pointer: fine)').matches === true
+    && !hasOpenModalDialog()
+    && document.activeElement?.matches(':focus-visible') !== true
+}
+
 /** The input with its files, the approvals waiting above it, and the running turn in one line. */
 export function KeeperChatComposer(props: {
   readonly keeper: KeeperRosterItem
@@ -38,6 +49,8 @@ export function KeeperChatComposer(props: {
   readonly inputRef: RefObject<HTMLTextAreaElement | null>
   readonly approvalsRef: RefObject<KeeperChatApprovalsHandle | null>
   readonly onSubmit: (intent: SendIntent) => Promise<void>
+  /** What stands right above the input. */
+  readonly children?: ReactNode
 }) {
   const { keeper, draft, draftScope, turn, inputRef, isQueueing } = props
   // A phone composes like a message thread: iOS dictation replaces the
@@ -53,7 +66,7 @@ export function KeeperChatComposer(props: {
 
   useLayoutEffect(() => {
     const input = inputRef.current
-    if (!draft.focusOnOpen || !input) return
+    if (!input || !(draft.focusOnOpen || isTypingFree())) return
     draft.focusOnOpen = false
     input.focus()
     input.setSelectionRange(input.value.length, input.value.length)
@@ -62,6 +75,7 @@ export function KeeperChatComposer(props: {
   const onKeyDown = (e: ReactKeyboardEvent) => {
     // Enter also ends a Korean, Japanese or Chinese syllable being composed.
     if (isImeComposing(e)) return
+    if (isDismissEscape(e)) inputRef.current?.blur()
     if (e.key !== 'Enter' || e.shiftKey) return
     e.preventDefault()
     void props.onSubmit(e.metaKey || e.ctrlKey ? 'steer' : 'queue')
@@ -110,13 +124,21 @@ export function KeeperChatComposer(props: {
                     inputRef.current?.focus()
                   }}
                 >입력칸으로 되돌리기</button>
-                <button type="button" className="btn-ghost" onClick=${() => discardUnsent(draft, message)}>지우기</button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick=${() => {
+                    discardUnsent(draft, message)
+                    inputRef.current?.focus()
+                  }}
+                >지우기</button>
               </div>
             `
           })}
         </div>
       `}
       ${problem !== null && html`<div className="ap-error" role="alert">${problem}</div>`}
+      ${props.children}
 
       <textarea
         ref=${inputRef}

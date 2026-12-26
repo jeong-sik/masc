@@ -126,6 +126,37 @@ describe('Keepers search & keyboard UX', () => {
       expect(document.activeElement).not.toBe(search)
     })
 
+    it('opens the first hit of a search with Enter, and goes into the hits with ArrowDown', async () => {
+      const onSelectKeeper = vi.fn()
+      const view = render(html`<${KeeperRoster}
+        roster=${observedValue(items, Date.now())}
+        turnsObservation=${null}
+        selectedKeeper="alpha-one"
+        onSelectKeeper=${onSelectKeeper}
+        onCreatedKeeper=${vi.fn()}
+      />`)
+      const search = view.getByRole('searchbox', { name: 'Keeper 검색' })
+      const press = (key: string, more: KeyboardEventInit = {}) => {
+        search.focus()
+        fireEvent.keyDown(search, { key, ...more })
+      }
+
+      press('Enter')
+      fireEvent.input(search, { target: { value: 'gamma' } })
+      press('Enter', { isComposing: true })
+      press('ArrowDown')
+      await waitFor(() => expect(document.activeElement?.getAttribute('data-keeper')).toBe('gamma-three'))
+      expect(onSelectKeeper).not.toHaveBeenCalled()
+
+      press('Enter')
+      expect(onSelectKeeper.mock.calls).toEqual([['gamma-three']])
+      expect(document.activeElement).toBe(document.body)
+
+      fireEvent.input(search, { target: { value: 'nobody' } })
+      press('Enter')
+      expect(onSelectKeeper).toHaveBeenCalledOnce()
+    })
+
     it('navigates with IME-safe KeyJ ("ㅓ"), KeyK, ArrowDown/ArrowUp outside .vlist, Home, and End while ignoring composing/modals/mobile-detail', () => {
       const onSelectKeeper = vi.fn()
       const renderRoster = (selectedKeeper: string | null) => html`<${KeeperRoster}

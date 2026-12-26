@@ -1841,11 +1841,9 @@ let check_inspect_timeout_after_run ~inspect_timeouts () =
     Alcotest.(check bool) "running state was not recorded" false started
 ;;
 
-(* A guest whose process is not up. [run] and [start] exit 0, as the daemon's
-   do when it accepted the request, and the state probe answers for a
-   container that exists and is not running. What [start] does beyond exiting
-   0 is chosen by a marker file: bring the process up, lose the container, or
-   leave a daemon that no longer answers. *)
+(* A stopped guest has its own work. Model what the daemon did separately
+   from the reply the CLI could deliver. Moving the guest away also takes
+   its work out of reach, even if [run] recreates the same name. *)
 let fake_docker_guest_not_up_script = {|#!/bin/sh
 state_dir="$(dirname "$0")"
 printf '%s\n' "$*" >> "$MASC_KEEPER_TEST_DOCKER_LOG"
@@ -1868,20 +1866,28 @@ case "$1" in
       esac
     fi
     printf 'no such container\n' >&2; exit 1 ;;
-  run) touch "$state_dir/guest-exists"; printf 'fixture-id\n'; exit 0 ;;
+  run)
+    touch "$state_dir/guest-exists"
+    if [ -f "$state_dir/start-fails" ]; then touch "$state_dir/guest-up"; fi
+    printf 'fixture-id\n'; exit 0 ;;
   start)
     if [ -f "$state_dir/start-brings-it-up" ]; then touch "$state_dir/guest-up"; fi
-    if [ -f "$state_dir/start-loses-it" ]; then rm -f "$state_dir/guest-exists"; fi
+    if [ -f "$state_dir/start-loses-it" ]; then
+      mv "$state_dir/guest-exists" "$state_dir/gone"
+      mv "$state_dir/work" "$state_dir/lost"
+    fi
     if [ -f "$state_dir/start-stops-the-daemon" ]; then touch "$state_dir/daemon-down"; fi
+    if [ -f "$state_dir/start-fails" ]; then printf 'lost reply\n' >&2; exit 1; fi
     exit 0 ;;
   ps) daemon_answers; exit 0 ;;
-  rm) exit 0 ;;
+  rm)
+    if [ -f "$state_dir/work" ]; then mv "$state_dir/work" "$state_dir/removed"; fi
+    exit 0 ;;
   *) printf 'unexpected fixture command\n' >&2; exit 2 ;;
 esac
 |}
 
-(* What [docker start] leaves behind for a guest that was there, stopped. It
-   exits 0 in every case. *)
+(* What the daemon leaves behind after trying to start the stopped guest. *)
 type after_docker_start =
   | Still_stopped
   | Up
@@ -1892,7 +1898,7 @@ type guest_before_start =
   | No_guest
   | Stopped_guest of after_docker_start
 
-let start_with_guest_not_up guest =
+let start_with_guest_not_up ?(start_fails = false) ?(retry = false) guest =
   with_fake_docker fake_docker_guest_not_up_script @@ fun () ->
   setup ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~config ~meta ~playground ->
@@ -1902,17 +1908,14 @@ let start_with_guest_not_up guest =
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
-  let mark name =
-    write_file
-      (Filename.concat
-         (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH"))
-         name)
-      ""
-  in
+  let file = Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) in
+  let mark name = write_file (file name) "" in
+  if start_fails then mark "start-fails";
   (match guest with
    | No_guest -> ()
    | Stopped_guest after_start ->
      mark "guest-exists";
+     mark "work";
      (match after_start with
       | Still_stopped -> ()
       | Up -> mark "start-brings-it-up"
@@ -1921,16 +1924,23 @@ let start_with_guest_not_up guest =
   let runtime =
     Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "fixture:guest-not-up") ()
   in
-  let result =
+  let run () =
     Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true runtime
       ~cwd:playground ~command_argv:[ "printf"; "probe" ]
+  in
+  let result = run () in
+  let result =
+    if retry then (
+      Alcotest.(check bool) "the first attempt failed" true (Result.is_error result);
+      run ())
+    else result
   in
   let started =
     match Keeper_turn_sandbox_runtime.For_testing.get_state runtime with
     | Running _ -> true
     | Not_started -> false
   in
-  result, started, String.split_on_char '\n' (read_file log_path)
+  result, started, String.split_on_char '\n' (read_file log_path), Sys.file_exists (file "work")
 ;;
 
 let docker_calls lines verb =
@@ -1941,7 +1951,7 @@ let docker_calls lines verb =
    The start used to record it as running, and the failure surfaced later as
    the exit status of the first command. *)
 let test_a_guest_stopped_after_docker_run_fails_the_start () =
-  let result, started, lines = start_with_guest_not_up No_guest in
+  let result, started, lines, _ = start_with_guest_not_up No_guest in
   (match result with
    | Ok _ -> Alcotest.fail "a container whose process had ended was used"
    | Error detail ->
@@ -1960,7 +1970,7 @@ let test_a_guest_stopped_after_docker_run_fails_the_start () =
    one keeps its filesystem layer, and one whose state could not be read may
    be up. *)
 let refused_restart after_start ~reason () =
-  let result, started, lines = start_with_guest_not_up (Stopped_guest after_start) in
+  let result, started, lines, _ = start_with_guest_not_up (Stopped_guest after_start) in
   (match result with
    | Ok _ -> Alcotest.fail "a guest that is not running was adopted"
    | Error detail ->
@@ -1988,13 +1998,42 @@ let test_an_unread_state_after_docker_start_fails_the_start =
 (* The path the refusals above leave open: a stopped guest that
    [docker start] does bring up is adopted. *)
 let test_a_stopped_guest_that_comes_up_is_adopted () =
-  let result, started, lines = start_with_guest_not_up (Stopped_guest Up) in
+  let result, started, lines, work = start_with_guest_not_up (Stopped_guest Up) in
   (match result with
    | Ok _ -> ()
    | Error detail -> Alcotest.failf "a guest that came up was refused: %s" detail);
   Alcotest.(check bool) "the guest was started" true (docker_calls lines "start");
   Alcotest.(check bool) "no second container is made" false (docker_calls lines "run");
-  Alcotest.(check bool) "the start is recorded as running" true started
+  Alcotest.(check bool) "the start is recorded as running" true started;
+  Alcotest.(check bool) "the guest still has its work" true work
+;;
+
+let test_lost_docker_start_reply after_start () =
+  let result, started, lines, work =
+    start_with_guest_not_up ~start_fails:true ~retry:(after_start = Still_stopped)
+      (Stopped_guest after_start)
+  in
+  let ready, recreate =
+    match after_start with
+    | Up -> true, false
+    | Gone -> true, true
+    | Still_stopped | Daemon_not_answering -> false, false
+  in
+  let attempts = List.filter (String.starts_with ~prefix:"start ") lines in
+  Alcotest.(check int) "restart attempts" (if after_start = Still_stopped then 2 else 1)
+    (List.length attempts);
+  (match after_start, result with
+   | Still_stopped, Error detail ->
+     Alcotest.(check bool) "an operator can find the recovery tool" true
+       (message_mentions "masc_keeper_sandbox_stop" detail);
+     Alcotest.(check bool) "the recovery selects Docker containers too" true
+       (message_mentions "container_kind=all" detail)
+   | Up, _ | Gone, _ | Daemon_not_answering, _ | Still_stopped, Ok _ -> ());
+  Alcotest.(check bool) "never force-remove after a failed reply" false (docker_calls lines "rm");
+  Alcotest.(check bool) "only replace a confirmed missing guest" recreate (docker_calls lines "run");
+  Alcotest.(check bool) "the guest keeps its work unless it vanished" (not recreate) work;
+  Alcotest.(check bool) "only dispatch to a running guest" ready (Result.is_ok result);
+  Alcotest.(check bool) "only remember a running guest" ready started
 ;;
 
 (* A sandboxed spawn is the Execute argv handed to a spawner instead of run,
@@ -2996,6 +3035,18 @@ let () =
           Alcotest.test_case
             "a stopped guest that comes up is adopted"
             `Quick test_a_stopped_guest_that_comes_up_is_adopted;
+          Alcotest.test_case
+            "lost start reply with a running guest"
+            `Quick (test_lost_docker_start_reply Up);
+          Alcotest.test_case
+            "lost start reply with a stopped guest"
+            `Quick (test_lost_docker_start_reply Still_stopped);
+          Alcotest.test_case
+            "lost start reply without a daemon answer"
+            `Quick (test_lost_docker_start_reply Daemon_not_answering);
+          Alcotest.test_case
+            "lost start reply after removal by another party"
+            `Quick (test_lost_docker_start_reply Gone);
           Alcotest.test_case
             "exec_argv is the container argv"
             `Quick

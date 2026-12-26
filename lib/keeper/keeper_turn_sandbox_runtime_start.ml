@@ -282,48 +282,43 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
          "docker_container_probe_failed: %s"
          (Exec_policy.truncate_for_log probe_error))
   | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
-    (* A stopped container keeps its filesystem layer: [docker start] resumes
-       it instead of losing the installed state the persistence exists to
-       keep. A start failure (image evicted from the daemon, mount source
-       vanished) falls through to remove-and-recreate. *)
+    (* The CLI can lose its reply after the daemon starts the process.
+       A failed start is never authority to remove the old container. *)
     let start_argv =
       Keeper_sandbox_runtime.docker_command_argv ()
       @ [ "start"; container_name ]
     in
-    let start_st, _start_out =
+    let start_st, start_out =
       run_argv_with_status ?timeout_sec start_argv
     in
-    if start_st = Unix.WEXITED 0
-    then (
-      (* [docker start] exiting 0 says the daemon took the start, not that the
-         process stayed up. Only a container whose process is running is
-         adopted; one that stopped again is kept for the next start, as its
-         filesystem layer is what the persistence exists to keep. *)
-      match probe_state () with
-      | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()
-      | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_stopped_after_start: docker start exited 0 and \
-              %s is not running"
-             container_name)
-      | Ok Keeper_sandbox_runtime.Docker_container_absent ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_absent_after_start: docker start exited 0 and \
-              the daemon does not list %s"
-             container_name)
-      | Error probe_error ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_state_unknown_after_start: %s"
-             (Exec_policy.truncate_for_log probe_error)))
-    else (
-      let rm_argv =
-        Keeper_sandbox_runtime.docker_remove_argv container_name
+    let refused reason =
+      let command =
+        Keeper_sandbox_exec_failure.payload_failure_message
+          ~prefix:"docker start" ~status:start_st ~stderr:start_out
       in
-      let _rm_st, _rm_out = run_argv_with_status ?timeout_sec rm_argv in
-      create ())
+      sandbox_failed (reason ^ ". " ^ command)
+    in
+    (match probe_state () with
+     | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()
+     | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
+       refused
+         (Printf.sprintf
+            "docker_container_stopped_after_start: %s is not running. Its configuration was retained. \
+             If the existing container cannot be restarted, an operator can remove this Keeper's \
+             containers with masc_keeper_sandbox_stop (name=%S, container_kind=all) and retry \
+             to create one with the current configuration"
+            container_name t.meta.name)
+     | Ok Keeper_sandbox_runtime.Docker_container_absent ->
+       (* A rejected start of a name that vanished can follow the normal
+          creation path. An accepted start that disappeared is itself a
+          failure to report, just like a missing container after [run]. *)
+       (match start_st with
+        | Unix.WEXITED 0 ->
+          refused ("docker_container_absent_after_start: the daemon does not list " ^ container_name)
+        | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> create ())
+     | Error probe_error ->
+       let detail = Exec_policy.truncate_for_log (Observability_redact.redact_text probe_error) in
+       refused ("docker_container_state_unknown_after_start: " ^ detail))
   | Ok Keeper_sandbox_runtime.Docker_container_absent -> create ()
 ;;
 

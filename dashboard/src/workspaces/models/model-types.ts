@@ -165,8 +165,8 @@ export function answersIn(settings: ModelSettings, { name, answersNow }: ModelOr
   return settings.keepers.find(({ next }) => next?.order === name)?.next ?? answersNow
 }
 
-export function isInUse(settings: ModelSettings, { name, fusionSeats }: ModelOrder): boolean {
-  return settings.defaultOrder === name || settings.spareOrder === name || fusionSeats.length > 0 || keepersOf(settings, name).length > 0
+export function isInUse(settings: ModelSettings, { name }: ModelOrder): boolean {
+  return settings.defaultOrder === name || settings.spareOrder === name || keepersOf(settings, name).length > 0
 }
 
 /** The default order is what most people come for, and the spare one is called last. The rest stay as the file has them. */

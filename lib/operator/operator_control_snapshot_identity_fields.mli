@@ -2,8 +2,8 @@
 
 val keeper_runtime_identity_fields :
   Keeper_meta_contract.keeper_meta -> (string * Yojson.Safe.t) list
-(** The Keeper's route under each name the snapshot has for it, [null] while
-    it has none. *)
+(** [runtime_id] is the route the Keeper's next turn enters on, [null] while it
+    has none. *)
 
 val keeper_current_task_field :
   Keeper_meta_contract.keeper_meta -> string * Yojson.Safe.t

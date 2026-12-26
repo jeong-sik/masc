@@ -351,9 +351,7 @@ let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.con
                        ]
                        @ keeper_runtime_identity_fields meta
                        @ [ keeper_current_task_field meta ]
-                       @ [ "keepalive_running", `Bool keepalive_running
-                         ; "next_model_hint", `Null
-                         ]
+                       @ [ "keepalive_running", `Bool keepalive_running ]
                        @ Operator_control_snapshot_tool_audit.row_fields ~words tool_audit
                        @ [ "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
                          ; "updated_at", `String meta.updated_at

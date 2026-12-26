@@ -5,13 +5,9 @@ open Operator_pending_confirm
 ;;
 
 let keeper_runtime_identity_fields (meta : Keeper_meta_contract.keeper_meta) =
-  let runtime_id =
-    Json_encode.string_opt
-      (Result.to_option (Keeper_meta_contract.runtime_route ~keeper_name:meta.name))
-  in
-  [ "runtime_id", runtime_id
-  ; "runtime_canonical", runtime_id
-  ; "selected_runtime_canonical", runtime_id
+  [ ( "runtime_id"
+    , Json_encode.string_opt
+        (Result.to_option (Keeper_meta_contract.runtime_route ~keeper_name:meta.name)) )
   ]
 ;;
 

@@ -50,11 +50,11 @@ const WIDE = '@media (min-width:900px){main{padding:48px}}'
 const BREAD = `<style>
 body{margin:0;color:var(--ink)} main{padding:16px;container-type:inline-size}
 h1{font-size:var(--title-size);margin:0 0 var(--room)}
-.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--gap)}
+.days{--shade:#f1e4d0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--gap)}
 @container (min-width:340px){.days{padding:6px}}
 h1::after{content:"";position:absolute;left:0;top:4px;width:40px;height:4px;background:var(--accent)}
 .since{float:left;width:60px;height:60px;display:grid;place-items:center;background:rgba(42,26,16,.05)}
-.note{color:var(--accent)} table:has(em){margin-top:20px} main:has(em) h1{color:var(--accent)}
+.note{color:var(--accent);background:var(--shade,#fff)} table:has(em){margin-top:20px} main:has(em) h1{color:var(--accent)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:var(--gap)} dl>*{display:contents}
 ${WIDE}
 </style>
@@ -93,6 +93,10 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'one that was moved': { edits: [{ move: 'e13', where: 'before', of: 'e2' }] },
     'one that holds now what held it': { edits: [{ move: 'e14', where: 'before', of: 'e13' }, { move: 'e13', where: 'last', of: 'e14' }] },
     'a cell of a table whose tbody nobody wrote': { edits: [{ in: 'e9', old: 'Rye', new: 'Rye with a little honey' }] },
+    // The ground of the note is another one, though nothing was done to the note itself or to a rule.
+    'a class that sets what is used inside': { edits: [{ in: 'e13', old: '<div>', new: '<div class="days">' }] },
+    'something moved into what sets what is used inside': { edits: [{ move: 'e13', where: 'last', of: 'e3' }] },
+    'a property that is made of itself': { edits: [{ old: 'background:var(--shade,#fff)', new: '--shade:var(--shade);background:var(--shade,#eee)' }] },
     'an element that a rule looks for in another': { edits: [{ put: '<em>new</em>', where: 'last', of: 'e9' }] },
     // The rows of the last list hold two elements each and have no box themselves.
     'the look of what has no box': { edits: [{ old: 'dl>*{', new: 'dl>*{color:#2050c0;' }] },

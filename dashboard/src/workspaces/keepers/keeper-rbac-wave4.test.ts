@@ -337,7 +337,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
           expect(container.querySelector('[data-testid="ma-keeper-operator-only-tab"]')).not.toBeNull()
         })
         const mobileTabs = [...container.querySelectorAll('.kp-tabs [role="tab"]')].map((el) => el.textContent?.trim())
-        expect(mobileTabs).toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
+        expect(mobileTabs).toEqual(['대화', '기억', '작업 공간', '초상화 · Candle', '설정'])
         expect(container.textContent ?? '').not.toMatch(JARGON_RE)
         expect(calledUrls.some((u) => u.startsWith('/api/v1/keepers/'))).toBe(false)
       }

@@ -15,7 +15,7 @@ const messages = {
   stale: '미리볼 페이지가 바뀌었습니다. 최신 진행 상황을 확인하세요.',
   invalid: '요청한 페이지와 일치하는지 확인할 수 없습니다.',
   large: '페이지가 커서 한 번에 미리볼 수 없습니다.',
-  unavailable: '저장된 페이지를 열 수 없습니다. 플러그인 연결과 관리자 권한을 확인하세요.',
+  unavailable: '저장된 페이지를 열 수 없습니다. Add-on 연결과 관리자 권한을 확인하세요.',
 }
 
 interface Selection { run: string; revision: string; worker: string }

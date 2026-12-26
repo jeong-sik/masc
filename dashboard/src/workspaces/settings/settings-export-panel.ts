@@ -42,9 +42,9 @@ type Making =
 
 function secretPlaceText(place: SecretPlace): string {
   switch (place.kind) {
-    case 'provider_inline_key': return `runtime.toml 의 ${place.provider} 키`
-    case 'provider_header': return `runtime.toml 의 ${place.provider} 헤더 ${place.header}`
-    case 'repository_url': return `저장소 ${place.repository} 의 주소`
+    case 'provider_inline_key': return `runtime.toml의 ${place.provider} 키`
+    case 'provider_header': return `runtime.toml의 ${place.provider} 헤더 ${place.header}`
+    case 'repository_url': return `저장소 ${place.repository}의 주소`
   }
 }
 
@@ -186,7 +186,7 @@ export function SettingsExportPanel() {
         `)}
       </ul>
       ${sealing && html`
-        <${Passphrase} label=${`비밀값을 묶을 암호 (${SHORTEST_PASSPHRASE}자 이상)`} value=${passphrase} disabled=${busy}
+        <${Passphrase} label=${`시크릿을 묶을 암호 (${SHORTEST_PASSPHRASE}자 이상)`} value=${passphrase} disabled=${busy}
           onInput=${setPassphrase} testId="settings-export-passphrase" />
         <${Passphrase} label="암호 다시" value=${again} disabled=${busy} onInput=${setAgain}
           testId="settings-export-passphrase-again" />
@@ -195,7 +195,7 @@ export function SettingsExportPanel() {
       `}
       ${items.size > 0 && html`
         <p data-testid="settings-export-open-part">
-          ${sealing && '암호는 비밀값 부분만 묶습니다. '}설정 부분은 지시문과 프롬프트까지 그대로 읽히니 비밀 문서로 다루세요.
+          ${sealing && '암호는 시크릿 부분만 묶습니다. '}설정 부분은 지시문과 프롬프트까지 그대로 읽히니 보안 문서로 다루세요.
         </p>
       `}
       <p className="set-export-note">
@@ -211,7 +211,7 @@ export function SettingsExportPanel() {
       ${making.kind === 'made' && html`
         <section className="set-export-made" data-testid="settings-export-made">
           <p>파일을 내려받았습니다.</p>
-          <${Listed} label="암호로 묶이지 않은 비밀값" rows=${making.made.openSecrets} open=${true} />
+          <${Listed} label="암호로 묶이지 않은 시크릿" rows=${making.made.openSecrets} open=${true} />
           <${Listed} label="설정 파일 잠금 경고" rows=${making.made.lockWarnings} open=${true} />
           <${Listed} label="담지 않은 것" rows=${making.made.leftOut} />
         </section>

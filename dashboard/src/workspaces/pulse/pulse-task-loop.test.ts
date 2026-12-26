@@ -459,7 +459,7 @@ describe('pulse/pulse-task-loop', () => {
     const view = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`)
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(view.container.textContent).toContain('워크스페이스 구성원만 조회할 수 있습니다.')
+    expect(view.container.textContent).toContain('작업 공간 구성원만 조회할 수 있습니다.')
   })
 
   it('leaves the answer of a session that ended while a read was out out of the next session', async () => {

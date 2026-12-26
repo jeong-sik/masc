@@ -165,7 +165,7 @@ function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedT
     default: {
       // A member this screen does not read arrives under its own name.
       const unnamed: '%other' = taskInspection.__typename
-      return { kind: 'not_found', reason: `이 화면이 모르는 답입니다 (${unnamed}).` }
+      return { kind: 'not_found', reason: `알 수 없는 응답입니다 (${unnamed}). 페이지를 새로고침하세요.` }
     }
   }
 }
@@ -200,7 +200,7 @@ function problemText(problem: NonNullable<TaskHistorySectionList_task$data['hist
       return '이력 저장소를 읽지 못했습니다.'
     default: {
       const unnamed: '%other' = problem.__typename
-      return `이 화면이 모르는 이유로 이력을 더 보여 줄 수 없습니다 (${unnamed}).`
+      return `알 수 없는 이유로 이력을 더 보여 줄 수 없습니다 (${unnamed}). 페이지를 새로고침하세요.`
     }
   }
 }
@@ -248,7 +248,7 @@ function TaskHistoryList(props: AnswerProps & { readonly task: TaskHistorySectio
       <div className=${`wk-notice wk-notice--${sourceChanged ? 'warn' : 'err'}`} role="alert">
         ${problemText(problem)}
         ${sourceChanged && html`
-          <button type="button" className="btn-ghost wk-btn-compact" onClick=${onReread}>처음부터 다시 읽기</button>
+          <button type="button" className="btn-ghost wk-btn-compact" onClick=${onReread}>처음부터 다시 불러오기</button>
         `}
       </div>
     `}
@@ -349,7 +349,7 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
       </summary>
       <div className="ap-disclosure-body">
         <div className="wk-section-head">
-          <button type="button" className="btn-ghost" onClick=${readFirstPage}>처음부터 다시 읽기</button>
+          <button type="button" className="btn-ghost" onClick=${readFirstPage}>처음부터 다시 불러오기</button>
         </div>
         ${read.kind === 'first_failed' && html`<div className="wk-notice wk-notice--err" role="alert">${read.message}</div>`}
         ${read.kind === 'reading_first' && html`

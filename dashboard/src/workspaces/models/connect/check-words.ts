@@ -109,7 +109,7 @@ export function verdictOf(answer: StepAnswer, asked: Asked, settings: ModelSetti
         tone: 'ok',
         short: { ko: `${took}초 만에 답했습니다`, en: `Answered in ${took} s` },
         more: answer.model !== null && answer.model !== asked.model
-          ? [{ ko: `답한 모델은 ${answer.model} 입니다.`, en: `The model that answered is ${answer.model}.` }]
+          ? [{ ko: `답한 모델은 ${answer.model}입니다.`, en: `The model that answered is ${answer.model}.` }]
           : [],
         mayGetIn: false,
       }

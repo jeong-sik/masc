@@ -140,7 +140,7 @@ function mapModelsMetricsData(
 ): Result<ModelsMetricsPayload, ApiError> {
   if (!data || !Array.isArray(data.models)
     || data.models.some(m => !m || !Array.isArray(m.buckets) || m.buckets.includes(null))) {
-    return err(decodeFailed('Query.modelsMetrics: "models" 는 배열이어야 합니다.', 'invalid_models_metrics'))
+    return err(decodeFailed('Query.modelsMetrics: "models"는 배열이어야 합니다.', 'invalid_models_metrics'))
   }
   const snapshot: ModelsMetricsPayload = {
     window_minutes: data.windowMinutes,

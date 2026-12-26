@@ -576,18 +576,29 @@ describe('a question on the line under the top bar', () => {
     expect(button('배포', panel)?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it.each(['배포', '답변 제출 (Submit Answer)'])('takes no letter pressed at「%s」in the Inbox for the approval', async (name) => {
-    await show(ask())
-    render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
-    await press(await screen.findByRole('button', { name: /Keeper Ask/ }))
+  it.each(['choice', 'submit'])('does not approve a tool from the Inbox %s button', async (action) => {
+    const askId = 'inbox-key-target'
+    await show(ask({ askId }))
+    const { container } = render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    // Only one question is queued. Its badge and submit label vary by locale.
+    const row = await within(container).findByRole('listitem')
+    await press(within(row).getByRole('button'))
+    expect(visibleInboxAsk.peek()?.askId).toBe(askId)
     const clock = stillClock()
     act(() => { pendingApprovals.value = [APPROVAL] })
     clock.pass(1_000)
-    expect(line()?.textContent).toContain('bash')
-    await key(screen.getByRole('button', { name }), { key: 'y', code: 'KeyY' })
+    const answer = container.querySelector<HTMLElement>(`[data-request-id="${askId}"]`)
+    if (!answer) throw new Error('The selected question has no answer action')
+    const target = action === 'choice'
+      ? within(container).getByRole('button', { name: question().choices[0]!.label })
+      : within(answer).getByRole('button')
+    await key(target, { key: 'y', code: 'KeyY' })
     expect(posted).toEqual([])
     await key(document.body, { key: 'y', code: 'KeyY' })
-    expect(posted).toHaveLength(1)
+    expect(posted).toEqual([{
+      path: '/api/v1/keepers/tool-approval',
+      body: { name: APPROVAL.keeper, tool_call_id: APPROVAL.toolCallId, approval_id: APPROVAL.approvalId, decision: 'approve' },
+    }])
   })
 
   it('leaves the questions to a look that shows them, keeps the approvals, and has all back when the look is gone', async () => {

@@ -145,7 +145,7 @@ export function NewOrder({ keeper, onClose, onMade, onSaved }: {
             <${NameField} typed=${typed} isTaken=${isTaken} onType=${setTyped} />
             <${WindowField} text=${size} isWrong=${isSizeWrong} onType=${setSize} />
             ${isTaken && html`<span className="ap-field-error" role="alert">${say('이미 있는 이름입니다.', 'There is already an order with this name.')}</span>`}
-            ${isSizeWrong && html`<span className="ap-field-error" role="alert">${say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')}</span>`}
+            ${isSizeWrong && html`<span className="ap-field-error" role="alert">${say('200k, 1M, 262144처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')}</span>`}
           </div>
         `}
         foot=${keeper !== null

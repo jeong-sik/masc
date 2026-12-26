@@ -160,7 +160,7 @@ export function NavRail(): ReactElement {
       <div
         className="ap-rail-trunks"
         role="group"
-        aria-label="워크스페이스"
+        aria-label="작업 공간"
         aria-keyshortcuts="ArrowUp ArrowDown Home End"
         onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
       >

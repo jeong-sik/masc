@@ -24,7 +24,7 @@ function studioAddressOf(addons: Observed<LaneAddonsPayload>, instanceId: string
     case 'value': {
       const address = installationAddressOf(addons.data, instanceId)
       return address === undefined
-        ? { ok: false, reason: 'Music Studio Lane 을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Lanes → Add-on 에서 확인하세요.' }
+        ? { ok: false, reason: 'Music Studio Lane을 가진 Add-on 설치를 찾지 못해 가져오지 않았습니다. Lanes → Add-on에서 확인하세요.' }
         : { ok: true, address }
     }
     case 'failed':
@@ -82,7 +82,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
       // the event that marks that read stale.
       const lane = activeMusicCapability()?.lane
       const studio: StudioAddress = lane === undefined
-        ? { ok: false, reason: '실행 중인 Music Studio Lane 이 없어 가져오지 않았습니다.' }
+        ? { ok: false, reason: '실행 중인 Music Studio Lane이 없어 가져오지 않았습니다.' }
         : studioAddressOf(await readLaneAddonsAtPress(), lane.instance_id)
       if (owner.signal.aborted || currentSessionEpoch() !== epoch) return
       if (!studio.ok) {

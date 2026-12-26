@@ -51,7 +51,7 @@ function sameOrigin() {
 
 function parseCatalog(value: unknown): RadioVoices {
   const parsed = Schema.decodeUnknownResult(status, { onExcessProperty: 'error' })(value)
-  if (!parsed.ok) throw new Error('Radio의 목소리 설정 형식을 확인할 수 없습니다. 애드온 버전을 확인해 주세요.')
+  if (!parsed.ok) throw new Error('Radio의 목소리 설정 형식을 확인할 수 없습니다. Add-on 버전을 확인해 주세요.')
   const result = parsed.value
   const keys = new Set(result.models.map(item => item.model))
   if (!keys.size || keys.size !== result.models.length
@@ -105,8 +105,8 @@ type RadioOperatorTool = 'radio_voices' | 'radio_settings'
 
 function unsupported(tool: RadioOperatorTool) {
   switch (tool) {
-    case 'radio_voices': return '목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.'
-    case 'radio_settings': return '방송국 설정을 지원하는 Radio 애드온을 설치해 주세요.'
+    case 'radio_voices': return '목소리 설정을 지원하는 Radio Add-on을 설치해 주세요.'
+    case 'radio_settings': return '방송국 설정을 지원하는 Radio Add-on을 설치해 주세요.'
   }
 }
 
@@ -117,19 +117,19 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
   if (!radioVoiceCandidate(instance) || !current()) return null
   const target = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
   const invoke = async (args: Record<string, unknown>, tool: RadioOperatorTool = 'radio_voices') => {
-    if (!current()) throw new Error('작업공간이 바뀌었습니다.')
+    if (!current()) throw new Error('작업 공간이 바뀌었습니다.')
     if (!available()) throw new RadioVoiceRetryable('방송국 연결을 확인한 후 다시 시도해 주세요.')
     const response = await apiMutate<unknown>('POST', endpoint, {
       ...target, mode: 'invoke', arguments: { tool, arguments: args },
     }, { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-    if (!current()) throw new Error('작업공간이 바뀌었습니다.')
+    if (!current()) throw new Error('작업 공간이 바뀌었습니다.')
     if (!response.ok) {
       if (response.error.status === 401 || response.error.status === 403) denied()
       const Failure = response.error.retryable ? RadioVoiceRetryable : Error
       throw new Failure('응답을 확인하지 못했습니다. 다시 요청하기 전에 현재 상태를 확인해 주세요.')
     }
     const reply = response.value
-    if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Radio 애드온의 응답을 확인해 주세요.')
+    if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Radio Add-on의 응답을 확인해 주세요.')
     if (reply.status === 'failed_before_effect') {
       if (reply.result.code === 'controller_busy') throw new RadioVoiceRetryable('앞선 요청이 처리 중입니다.')
       if (reply.result.code === 'unknown_tool') throw new Error(unsupported(tool))

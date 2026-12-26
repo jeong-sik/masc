@@ -566,7 +566,7 @@ function drawWorkspace(
     return html`
       <section className="ap-gate" role="status" data-testid="route-gate-auth-required">
         <div className="ap-card">
-          <span className="ap-eyebrow">AUTHENTICATION REQUIRED</span>
+          <span className="ap-eyebrow">인증 필요</span>
           <h1 className="ap-card-title">로그인이 필요합니다</h1>
           <p className="ap-muted">
             인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. 계정 화면에서 로그인하세요.
@@ -623,7 +623,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="대기열과 컨텍스트"
+          title="대기열 · 컨텍스트"
           onClose=${closeActiveOverlay}
         >
           <${LazyQueueContextOverlayBody} />
@@ -637,7 +637,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="장애 기록"
+          title="장애 이력"
           onClose=${closeActiveOverlay}
         >
           <${LazyIncidentsOverlayBody} />
@@ -652,7 +652,7 @@ function QuickPeekHost(): ReactElement | null {
         <${LazyQuickPeekDrawer}
           open=${true}
           title="알림"
-          subtitle="Board · Task 판정 · Ask 답변 · Schedule"
+          subtitle="Board · Task 판정 · 질문 답변 · 예약"
           onClose=${closeActiveOverlay}
         >
           <${LazyNotificationsOverlayBody} />
@@ -841,8 +841,8 @@ export function App(): ReactElement {
         if (isRouteLockedForSession(nav.access, authSession.peek())) {
           pushShellToast(
             nav.access === 'member'
-              ? `${resolveCopy(nav.labelCopy)} 워크스페이스에 접근할 권한이 없습니다.`
-              : `${resolveCopy(nav.labelCopy)} 워크스페이스는 관리자 전용입니다.`,
+              ? `${resolveCopy(nav.labelCopy)} 영역에 접근할 권한이 없습니다.`
+              : `${resolveCopy(nav.labelCopy)} 영역은 관리자 전용입니다.`,
             'info',
           )
           return

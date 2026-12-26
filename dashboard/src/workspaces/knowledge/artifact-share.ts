@@ -7,6 +7,7 @@
  */
 
 import { html } from '../../lib/html'
+import { tCommon } from '../../lib/copy'
 import { useEffect, useRef, useState } from 'react'
 import { isLoopbackHostname } from '../../api/core'
 import {
@@ -210,7 +211,7 @@ export function ArtifactShareControl(props: {
     const copied = await copyToClipboard(artifactShareUrl(props.artifactId))
     if (!mounted.current) return
     if (!copied) {
-      pushShellToast('클립보드 복사를 지원하지 않는 환경입니다.', 'warning')
+      pushShellToast(tCommon('clipboardUnsupported'), 'warning')
     } else if (opensOnlyOnThisComputer(window.location.hostname)) {
       pushShellToast('공유 링크를 복사했습니다. 이 주소는 이 컴퓨터에서만 열립니다. 바깥 사람에게는 바깥에서 열리는 주소로 바꿔 보내세요.', 'warning')
     } else {

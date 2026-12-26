@@ -945,7 +945,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     // Step 3: Completion banner, safe placeholder default, opt-in secret fill, instant poke, and wipe.
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
-    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결 & 저장 완료')
+    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결 및 저장 완료')
     expect(view.getByTestId('pb-wiz-command').textContent).toContain("'<저장한-키>'")
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain(generatedKey)
 
@@ -2148,7 +2148,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       last?.({ ...snapshotWithWebhook, patches: [savedPatchOnServer] })
     })
 
-    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결 & 저장 완료')
+    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결 및 저장 완료')
     // Draft sync and cable selection succeeded (Bar2 cable strip is active for the newly wired cable).
     expect(view.queryByTestId('patchbay-cable-strip')).not.toBeNull()
     expect(view.getByTestId('patchbay-cable-strip').textContent).toContain('maker')
@@ -3495,7 +3495,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     expect(provisionedKeys).toHaveLength(1)
     const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
-    expect(view.getByText('Apps Script 에 붙여 넣을 코드')).not.toBeNull()
+    expect(view.getByText('Apps Script에 붙여 넣을 코드')).not.toBeNull()
     expect(code()).toContain('function installTriggers()')
     expect(code()).toContain('/api/v1/lane-webhooks/webhook/google-apps-script')
     expect(code()).toContain('<저장한-토큰>')

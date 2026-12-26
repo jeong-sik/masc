@@ -24,7 +24,7 @@ const purposes = new Map([
 export function purposeOf(module: RackModule) {
   const instance = module.instance
   if (module.workerHidden) return '이 계정에서는 실행 중인 작업의 세부 내용을 볼 수 없습니다.'
-  if (!instance) return module.enabled === false ? '사용을 중지한 플러그인입니다.' : '실행 정보를 기다리고 있습니다.'
+  if (!instance) return module.enabled === false ? '사용을 중지한 Add-on입니다.' : '실행 정보를 기다리고 있습니다.'
   return (purposes.get(instance.addon_id) ?? instance.package?.presentation?.description?.trim()) || ''
 }
 

@@ -256,7 +256,7 @@ export function groupsFor(
       id: '',
       head: say('목록에 없는 이름으로 부르기', 'Call it by this name'),
       rows: others.map(({ name, label }): ModelRow => ({
-        kind: 'model', id: `?${name}`, label: say(`${label} 서비스로`, `Through ${label}`), service: name, model: typed, window: null, isTyped: true, after: null,
+        kind: 'model', id: `?${name}`, label: say(`${label} 제공자로`, `Through ${label}`), service: name, model: typed, window: null, isTyped: true, after: null,
       })),
       note: null,
     }]),

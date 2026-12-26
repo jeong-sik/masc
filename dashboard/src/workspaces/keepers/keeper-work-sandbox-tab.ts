@@ -9,6 +9,7 @@
 
 import type { WorkspaceInspectPayload } from '../types'
 import { parseTaskStatus } from '../work/types'
+import { TASK_STATUS_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   Fragment,
@@ -137,7 +138,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         <!-- Linked Tasks -->
         <section className="kp-card" aria-label="연결된 작업">
           <div className="kp-card-head">
-            <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
+            <h3>연결된 Task (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
                 ${openScreenLabel(ROUTE.workTasks)} →
@@ -147,13 +148,13 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
           ${!canReadMember
             ? html`
                 <div className="kp-empty" data-testid="keeper-tasks-access-denied" role="status">
-                  워크스페이스 구성원(Admin/Worker)만 연결 작업을 조회할 수 있습니다.
+                  작업 공간 구성원(Admin/Worker)만 연결 작업을 조회할 수 있습니다.
                 </div>
               `
             : html`
                 <${KeeperReadNotice} label="연결 작업" read=${tasksRead} />
                 <${RetainedNotice} observation=${tasks?.retained} />
-                ${sampled && html`<p className="kp-roster-sub">작업공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
+                ${sampled && html`<p className="kp-roster-sub">작업 공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
                 ${tasksRead.received && tasks?.tasks.length === 0 && html`<div className="kp-empty">
                   ${limited ? '이 조회 결과에서 담당 작업을 찾지 못했습니다.' : '조회된 담당 작업 없음'}
                 </div>`}
@@ -162,7 +163,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                         <div className="kp-card-head">
                           <span className="kp-roster-name">${t.title}</span>
                           <span className="kp-pill" data-tone=${t.status === 'Done' ? 'ok' : t.status === 'AwaitingVerification' ? 'warn' : 'info'}>
-                            ${t.status}
+                            ${(TASK_STATUS_COPY as Readonly<Record<string, { readonly ko: string }>>)[t.status]?.ko ?? t.status}
                           </span>
                         </div>
                         <span className="kp-roster-sub">${t.id}${t.goal_id ? ` · goal ${t.goal_id}` : ''}</span>
@@ -174,7 +175,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         <!-- Keeper Sandbox Status -->
         <section className="kp-card" aria-label="Keeper 샌드박스 상태">
           <div className="kp-card-head">
-            <h3>Sandbox Status</h3>
+            <h3>샌드박스 상태</h3>
             ${!adminLocked && html`
               <div className="kp-pill-row">
                 <button
@@ -203,7 +204,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                     ? '개인 Keeper의 샌드박스 텔레메트리는 소유자 또는 관리자만 조회할 수 있습니다.'
                     : !operatorOwned
                       ? 'Keeper 소유권을 확인할 수 없어 샌드박스 상태 조회가 차단되었습니다.'
-                      : '워크스페이스 구성원(Admin/Worker)만 샌드박스 상태를 조회할 수 있습니다.'}
+                      : '작업 공간 구성원(Admin/Worker)만 샌드박스 상태를 조회할 수 있습니다.'}
                 </div>
               `
             : html`
@@ -213,11 +214,11 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   : sandbox ? html`
                       <div className="kp-grid-2">
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Backend</span>
+                          <span className="kp-kv-k">백엔드</span>
                           <span className="kp-kv-v">${sandbox.backend}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Probe State</span>
+                          <span className="kp-kv-k">점검 상태</span>
                           <span className="kp-kv-v">${sandbox.probe_kind}</span>
                         </div>
                       </div>
@@ -243,14 +244,14 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                             ${sandboxRead.received && html`<button
                               type="button" className="btn-ghost"
                               onClick=${() => void sandboxRead.refresh()}
-                            >샌드박스 다시 읽기</button>`}
+                            >샌드박스 다시 불러오기</button>`}
                           </div>
                         </div>
                       </details>
                     `
                   : sandboxRead.received && html`<div className="kp-lifecycle-bar">
                       <span>현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.</span>
-                      <button type="button" className="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 읽기</button>
+                      <button type="button" className="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 불러오기</button>
                     </div>`}
               `}
         </section>
@@ -284,7 +285,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
           ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">이 화면에서는 운영자 노트와 도구별 통계·개별 호출 내역을 개인 Keeper 소유자에게만 표시합니다. 관리자는 샌드박스 상태와 호출 합계도 볼 수 있습니다.</p>`
           : !operatorOwned
             ? html`<p className="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
-            : html`<p className="kp-card">운영자 노트와 도구 호출 통계·내역은 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</p>`}
+            : html`<p className="kp-card">운영자 노트와 도구 호출 통계·내역은 작업 공간 구성원 로그인 후 사용할 수 있습니다.</p>`}
     </div>
   `
 }
@@ -350,7 +351,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Operator-Note Editor -->
       <section className="kp-card" aria-label="운영자 노트 편집기">
         <div className="kp-card-head">
-          <h3 title=${`${noteBytes} B`}>Operator Note</h3>
+          <h3 title=${`${noteBytes} B`}>운영자 노트</h3>
           <div className="kp-pill-row">
             ${noteRead.received && html`
               <span
@@ -402,7 +403,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Tool Stats 24h Summary -->
       <section className="kp-card" aria-label="도구 호출 통계">
         <div className="kp-card-head">
-          <h3>Tool Stats (24h · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)} calls)</h3>
+          <h3>도구 호출 통계 (24시간 · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)}회)</h3>
         </div>
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
@@ -427,7 +428,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
         ? html`
             <section className="kp-card" aria-label="도구 호출 내역">
               <div className="kp-card-head">
-                <h3>Tool Calls</h3>
+                <h3>도구 호출 내역</h3>
               </div>
               <div className="kp-empty" data-testid="keeper-tool-calls-admin-locked" role="status">
                 도구 호출 상세 내역 조회는 관리자 전용입니다.
@@ -494,7 +495,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
     <!-- Paginated Virtualized Tool Calls -->
     <section className="kp-card" aria-label="도구 호출 내역">
       <div className="kp-card-head">
-        <h3>Tool Calls (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
+        <h3>도구 호출 내역 (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
         <div className="kp-pill-row">
           <button
             type="button"

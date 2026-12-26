@@ -862,7 +862,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.tla')).toBeNull()
     expect(container.textContent).not.toContain('Finish Layer 6 Work & Knowledge')
     // One loading status stands for the tab until the new source answers.
-    expect(container.textContent).toContain('워크스페이스 불러오는 중')
+    expect(container.textContent).toContain('화면을 불러오는 중')
   })
 
   describe('Goals reads', () => {
@@ -981,7 +981,7 @@ describe('workspaces/work', () => {
       // The read is out: the tab is still up with its list and the search text.
       expect(container.querySelector<HTMLInputElement>('input[aria-label="목표 검색"]')?.value).toBe('Read')
       expect(container.querySelector('.wk-goal-row')).not.toBeNull()
-      expect(container.textContent).not.toContain('워크스페이스 불러오는 중')
+      expect(container.textContent).not.toContain('화면을 불러오는 중')
 
       answer(gqlGoals([gqlGoal({ id: 'g', title: 'Read again' })]))
       await vi.waitFor(() => expect(container.textContent).toContain('Read again'))
@@ -1229,7 +1229,7 @@ describe('workspaces/work', () => {
       openTab()
       await flushUi()
       expect(reads).toEqual({ goals: 0, verification: 0 })
-      expect(container.textContent).toContain('워크스페이스 불러오는 중')
+      expect(container.textContent).toContain('화면을 불러오는 중')
     })
 
     it('judges the session when the link is reached, not when the read module has arrived', async () => {
@@ -2073,7 +2073,7 @@ describe('workspaces/work', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
     const submit = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('답변 제출 (Submit Answer)'))!
+      .find((button) => button.textContent?.trim() === '답변 제출')!
     const beforeSubmit = askReads
     clock.pass(500)
     submit.click()
@@ -2174,7 +2174,7 @@ describe('workspaces/work', () => {
     const row = (name: string) => [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
       .find((button) => button.textContent?.includes(name))!
     const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
-      .find((button) => button.textContent?.includes('승인 (Approve)'))
+      .find((button) => button.textContent?.trim() === '승인')
 
     try {
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2257,14 +2257,14 @@ describe('workspaces/work', () => {
     await open()
     const controls = container.querySelector('[data-testid="inbox-gate-controls"]')!
     expect(controls.querySelector('summary')!.textContent).toContain('모두 자동으로 허용합니다')
-    expect(controls.querySelector<HTMLSelectElement>('select[aria-label="워크스페이스 Gate 모드"]')!.value).toBe('always_allow')
+    expect(controls.querySelector<HTMLSelectElement>('select[aria-label="작업 공간 Gate 모드"]')!.value).toBe('always_allow')
     await pick(0)
     // The server keeps the answerer it chose when the call was filed, so a
     // request filed under Manual still waits for a person after the mode changes.
     const cases = [...personOnly()!.querySelectorAll('li')].map((item) => item.textContent)
     expect(cases).toHaveLength(5)
     expect(cases).toContain('요청이 올라올 때 승인 방식이 「사람이 하나씩 승인합니다」였거나, 승인 방식을 읽지 못했을 때')
-    expect(cases).toContain('Patchbay 의 승인 규칙을 읽지 못했을 때')
+    expect(cases).toContain('Patchbay의 승인 규칙을 읽지 못했을 때')
     await pick(1)
     expect(personOnly()).toBeNull()
 
@@ -2535,7 +2535,7 @@ describe('workspaces/work', () => {
       }),
     }))
     await rereadScreen()
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Channel Gate 결정 이력 조회 불가')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('채널 Gate 결정 이력 조회 불가')
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
     chip('채널 게이트').click()
     await flushUi()
@@ -2748,7 +2748,7 @@ describe('workspaces/work', () => {
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    for (const [row, label] of [['held-tool', '승인 (Approve)'], ['결정', '답변 제출 (Submit Answer)']] as const) {
+    for (const [row, label] of [['held-tool', '승인'], ['결정', '답변 제출']] as const) {
       ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')].find((each) => each.textContent?.includes(row))!.click()
       await flushUi()
       const button = [...container.querySelectorAll('button')].find((each) => each.textContent?.trim() === label)!
@@ -2959,7 +2959,7 @@ describe('workspaces/work', () => {
     expect(tla!.getAttribute('data-revision')).toBe('appr-77:1732430000')
 
     const approveBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('승인 (Approve)'),
+      b.textContent?.trim() === '승인',
     )
     expect(approveBtn).toBeDefined()
     clock.pass(500)
@@ -2979,7 +2979,7 @@ describe('workspaces/work', () => {
 
     approvalReceipt = { settled: false, remembered: false }
     const retryApproval = [...container.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('승인 (Approve)'),
+      button.textContent?.trim() === '승인',
     )!
     retryApproval.click()
     await flushUi()
@@ -3021,7 +3021,7 @@ describe('workspaces/work', () => {
     expect(freeInput.value).toBe('')
 
     const submitAskBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('답변 제출 (Submit Answer)'),
+      b.textContent?.trim() === '답변 제출',
     ) as HTMLButtonElement
     expect(submitAskBtn).toBeDefined()
     clock.pass(500)
@@ -3378,7 +3378,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     await pickTasksFilter('all')
 
-    expect(container.textContent).toContain('Verification Verdicts')
+    expect(container.textContent).toContain('검증 판정')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
     const verdictBadge = container.querySelector('[aria-label="Task 검증 판정"] [data-review]')
@@ -3507,9 +3507,9 @@ describe('workspaces/work', () => {
 
     const decisions = [...container.querySelectorAll('.wk-badge--ok, .wk-badge--err')].map((badge) => badge.textContent?.trim())
     expect(decisions.sort()).toEqual(['거절', '승인', '승인', '승인'])
-    expect(container.querySelector('.wk-badge--brass')?.textContent?.trim()).toBe('Human')
-    expect(container.querySelector('.wk-badge--info')?.textContent?.trim()).toBe('Auto Judge')
-    expect(container.querySelector('.wk-badge--idle')?.textContent?.trim()).toBe('Always Allowed')
+    expect(container.querySelector('.wk-badge--brass')?.textContent?.trim()).toBe('운영자 판정')
+    expect(container.querySelector('.wk-badge--info')?.textContent?.trim()).toBe('자동 판정')
+    expect(container.querySelector('.wk-badge--idle')?.textContent?.trim()).toBe('자동 허용')
     expect(container.textContent).toContain('판단 주체 미확인')
     expect(container.textContent).toContain('not now')
     expect(container.textContent).not.toMatch(/\b(approve|reject)\b/)
@@ -3569,7 +3569,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
-    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('Schedule Failure')
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('예약 실패')
   })
 
   it('updates the open Inbox after a scheduled Keeper turn fails', async () => {
@@ -3873,7 +3873,7 @@ describe('workspaces/work', () => {
       expect(detailPill()).toBeNull()
       clock.pass(500)
       ;[...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
-        .find((button) => button.textContent?.includes('승인 (Approve)'))!.click()
+        .find((button) => button.textContent?.trim() === '승인')!.click()
       await flushUi(5)
       expect(decided).toBe(true)
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe('tool-b')
@@ -3887,9 +3887,9 @@ describe('workspaces/work', () => {
   })
 
   it.each([
-    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
-    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
-    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
+    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인' },
+    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인' },
+    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: 'Goal 완료 확정' },
   ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
     const clock = stillClock()
     const answered: string[] = []
@@ -4066,7 +4066,7 @@ describe('workspaces/work', () => {
     }
     const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
     const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
-    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
+    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.trim() === '승인')
 
     await open()
     expect(heading()).toBe('tool-a')
@@ -4402,7 +4402,7 @@ describe('workspaces/work', () => {
     expect(execItem.getAttribute('role')).toBe('menuitemradio')
     execItem.click()
     await flushUi()
-    expect(phaseTrigger.textContent).toContain('단계: Executing (1)')
+    expect(phaseTrigger.textContent).toContain('단계: 실행 중 (1)')
 
     // Secondary Goal detail actions folded into ⋯ PopoverMenu
     const actionsTrigger = container.querySelector<HTMLButtonElement>('[data-testid="goal-detail-actions"]')!
@@ -4670,7 +4670,7 @@ describe('workspaces/work', () => {
         expect(pageReads).toBe(1)
         if (phase !== 'initial read') {
           expect(historyReads).toBe(1)
-          expect(container.textContent).toContain('Keeper 큐 대기')
+          expect(container.textContent).toContain('Keeper 대기열 대기')
           if (phase === 'Tasks tab') await openWorkTab('tasks')
           else render(null, { container })
         }
@@ -4707,7 +4707,7 @@ describe('workspaces/work', () => {
         expect(historyReads).toBe(phase === 'initial read' ? 1 : 2)
         await flushUi()
         expect(container.textContent).toContain('턴 완료')
-        expect(container.textContent).not.toContain('Keeper 큐 대기')
+        expect(container.textContent).not.toContain('Keeper 대기열 대기')
       } finally {
         vi.useRealTimers()
         finishFirstRead?.()
@@ -5029,8 +5029,8 @@ describe('workspaces/work', () => {
       'Claimed with no time',
     ])
     expect(ages()).toEqual(['2시간', '40분', '5분', null])
-    expect(rows()[0]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('시작한 지 2시간')
-    expect(rows()[1]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('맡은 지 40분')
+    expect(rows()[0]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('진행 중 2시간')
+    expect(rows()[1]?.querySelector('[data-testid="task-row-state-age"]')?.getAttribute('title')).toBe('배정된 지 40분')
   })
 
   it('Tasks marks a Task whose rejection nobody has answered, counts it from the rejection, and lists those under their own filter', async () => {
@@ -5078,7 +5078,7 @@ describe('workspaces/work', () => {
       await pickTasksFilter('all')
       expect(titles()).toEqual(['Under way', 'Rejected an hour ago', 'Rejected a day ago'])
       expect(badges()).toEqual([null, '반려됨', '반려됨'])
-      expect(ageTitles()).toEqual(['시작한 지 30분', '반려된 지 1시간 · 재제출 없음', '반려된 지 1일 · 아직 전달 안 됨'])
+      expect(ageTitles()).toEqual(['진행 중 30분', '반려된 지 1시간 · 재제출 없음', '반려된 지 1일 · 아직 전달 안 됨'])
     } finally {
       navigate('/work/tasks')
     }
@@ -5719,7 +5719,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
 
     const find = container.querySelector<HTMLButtonElement>('[data-testid="task-find-by-id"]')!
-    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 Task ID 로 보관함까지 찾기')
+    expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 Task ID로 보관함까지 찾기')
     find.click()
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/fix%20a%2Fb')
   })
@@ -5960,7 +5960,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.includes('bash'))!.click()
     await flushUi()
     const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('승인 (Approve)'))!
+      .find((b) => b.textContent?.trim() === '승인')!
     expect(approveBtn.disabled).toBe(false)
     clock.pass(500)
     approveBtn.click()
@@ -5973,7 +5973,7 @@ describe('workspaces/work', () => {
     askRow.click()
     await flushUi(3)
     const submitAskBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('답변 제출 (Submit Answer)'))!
+      .find((b) => b.textContent?.trim() === '답변 제출')!
     expect(submitAskBtn.disabled).toBe(false)
 
     // Channel gate is enabled for Admin
@@ -5982,7 +5982,7 @@ describe('workspaces/work', () => {
     gateRow.click()
     await flushUi(3)
     const gateApproveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('승인 (Approve)'))!
+      .find((b) => b.textContent?.trim() === '승인')!
     expect(gateApproveBtn.disabled).toBe(false)
   })
 
@@ -6490,7 +6490,7 @@ describe('workspaces/work', () => {
     const gateRow = container.querySelector<HTMLButtonElement>('.wk-row-btn')
     gateRow?.click()
     await flushUi(8)
-    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Auto-Judge 재시도')!
+    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '자동 판정 재시도')!
     retryBtn.click()
     await flushUi(8)
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/retry'))).toBe(true)
@@ -6501,7 +6501,7 @@ describe('workspaces/work', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('/api/v1/dashboard/gate/rules/delete'))).toBe(true)
     expect(container.textContent).toContain('승인 규칙 rule-1 (masc_git_push) 삭제됨')
 
-    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="워크스페이스 Gate 모드"]')!
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="작업 공간 Gate 모드"]')!
     modeSelect.value = 'manual'
     modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(8)
@@ -6510,7 +6510,7 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'manual' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드: 사람이 하나씩 승인합니다')
+    expect(container.textContent).toContain('작업 공간 Gate 모드: 사람이 하나씩 승인합니다')
 
     // Switching to always_allow requires explicit 2-step confirmation
     const modeCallsBefore = calls.filter((c) => c.url === '/api/v1/dashboard/gate/mode').length
@@ -6528,6 +6528,6 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'always_allow' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드: 모두 자동으로 허용합니다')
+    expect(container.textContent).toContain('작업 공간 Gate 모드: 모두 자동으로 허용합니다')
   })
 })

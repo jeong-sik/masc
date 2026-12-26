@@ -284,7 +284,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
         </div>
         <div className="kn-actions">
           ${props.canEdit && html`
-            <button type="button" className="btn-primary" onClick=${() => props.onEdit(pageDetail)}>CAS 편집</button>
+            <button type="button" className="btn-primary" onClick=${() => props.onEdit(pageDetail)}>편집</button>
           `}
           <button
             type="button"
@@ -330,7 +330,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
           <div className="ap-disclosure-body">
             <div className="kn-grid-links">
               <section className="kn-section">
-                <h3 className="kn-section-title">Backlinks (${pageDetail.backlinks.length})</h3>
+                <h3 className="kn-section-title">역링크 (${pageDetail.backlinks.length})</h3>
                 ${pageDetail.backlinks.length === 0
                   ? html`<span className="dtable-absent">없음</span>`
                   : html`<div className="kn-chips">
@@ -340,7 +340,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
                     </div>`}
               </section>
               <section className="kn-section">
-                <h3 className="kn-section-title">Outgoing Links (${pageDetail.outgoing_links.length})</h3>
+                <h3 className="kn-section-title">연결된 문서 (${pageDetail.outgoing_links.length})</h3>
                 ${pageDetail.outgoing_links.length === 0
                   ? html`<span className="dtable-absent">없음</span>`
                   : html`<div className="kn-chips">

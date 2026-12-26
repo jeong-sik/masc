@@ -237,7 +237,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
         className="ap-switcher-trigger"
         aria-haspopup="menu"
         aria-expanded=${open ? 'true' : 'false'}
-        aria-label="계정 및 워크스페이스 전환"
+        aria-label="계정 및 작업 공간 전환"
         title=${triggerTitle}
         data-testid="account-workspace-switcher"
         onClick=${() => setOpen((v) => !v)}
@@ -255,9 +255,9 @@ function AccountWorkspaceSwitcher(): ReactElement {
       </button>
 
       ${open && html`
-        <div className="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 워크스페이스">
+        <div className="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 작업 공간">
           <div className="ap-popover-section">
-            <div className="ap-popover-eyebrow">OPERATOR IDENTITY</div>
+            <div className="ap-popover-eyebrow">운영자 계정</div>
             ${session.kind === 'signed_in' && html`
               <div className="ap-switcher-identity-row">
                 <div>
@@ -270,7 +270,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   disabled=${signingOut}
                   onClick=${() => { void handleSignOut() }}
                 >
-                  ${signingOut ? 'Signing out…' : 'Sign out'}
+                  ${signingOut ? '로그아웃 중…' : '로그아웃'}
                 </button>
               </div>
               <div className="ap-popover-links">
@@ -280,7 +280,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   role="menuitem"
                   onClick=${() => { setOpen(false); navigate(ROUTE.accountProfile) }}
                 >
-                  Profile & Sessions
+                  프로필 · 화면
                 </button>
                 ${canAccessMemberWorkspace(session) && html`
                   <button
@@ -289,7 +289,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                     role="menuitem"
                     onClick=${() => { setOpen(false); navigate(ROUTE.accountPats) }}
                   >
-                    Personal Access Tokens (PATs)
+                    액세스 토큰 (PAT)
                   </button>
                 `}
               </div>
@@ -298,7 +298,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
             ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
               <div className="ap-switcher-oauth">
                 <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link">
-                  Sign In (${[
+                  로그인 (${[
                     session.authMethods.google ? 'Google' : '',
                     session.authMethods.github ? 'GitHub' : '',
                   ].filter(Boolean).join(' / ')})
@@ -314,7 +314,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   data-testid="switcher-local-login-btn"
                   onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
                 >
-                  Local Operator Sign-In →
+                  로컬 운영자 로그인 →
                 </button>
               </div>
             `}
@@ -330,14 +330,14 @@ function AccountWorkspaceSwitcher(): ReactElement {
                     void bootstrapAuthSession().then(() => startObserverStream())
                   }}
                 >
-                  Reload Session
+                  세션 다시 불러오기
                 </button>
               </div>
             `}
           </div>
 
           <div className="ap-popover-section">
-            <div className="ap-popover-eyebrow">WORKSPACE TARGET</div>
+            <div className="ap-popover-eyebrow">작업 공간</div>
             <div className="ap-popover-links">
               ${targets.map((target) => {
                 const selected = target.id === activeWsId
@@ -353,7 +353,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                       const changed = selectWorkspace(target.id)
                       setOpen(false)
                       if (changed) {
-                        pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
+                        pushShellToast(`작업 공간 전환: ${target.label}`, 'info')
                         void startObserverStream()
                       }
                     }}
@@ -478,7 +478,7 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
           </dl>
           ${buildInfo.mismatched && html`
             <div className="ap-prov-mismatch" role="status">
-              서버와 대시보드 번들이 다른 소스에서 나왔습니다. 새로고침해도 같으면 scripts/install-local-build.sh 로 둘을 같은 커밋에서 다시 설치하세요.
+              서버와 대시보드 번들이 다른 소스에서 나왔습니다. 새로고침해도 같으면 scripts/install-local-build.sh로 둘을 같은 커밋에서 다시 설치하세요.
             </div>
           `}
           <div className="ap-prov-actions">
@@ -752,8 +752,8 @@ export function TopBar(): ReactElement {
               type="button"
               className=${`ap-top-btn${incidentsOpen ? ' is-active' : ''}${unreadInc > 0 ? ' ap-top-btn--err' : ''}`}
               aria-pressed=${incidentsOpen ? 'true' : 'false'}
-              aria-label=${`장애 기록 [I] (읽지 않음 ${unreadInc}건)`}
-              title=${`장애 기록 [I] (읽지 않음 ${unreadInc}건)`}
+              aria-label=${`장애 이력 [I] (읽지 않음 ${unreadInc}건)`}
+              title=${`장애 이력 [I] (읽지 않음 ${unreadInc}건)`}
               data-testid="incidents-pill"
               onClick=${() => {
                 // Opening reads them all, so this button goes with the drawer, which gives focus back to where it was.
@@ -791,8 +791,8 @@ export function TopBar(): ReactElement {
               closeShortcuts()
             }
           }}>
-          <summary>분류별 바로가기 <span>등록된 플러그인 ${installations.length}개</span></summary>
-          <nav aria-label="등록된 플러그인">
+          <summary>분류별 바로가기 <span>등록된 Add-on ${installations.length}개</span></summary>
+          <nav aria-label="등록된 Add-on">
           ${addonMenu.map((group) => html`
             <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span className="ap-addon-group-label" aria-hidden="true"><${LaneAddonCategoryTitled} category=${group.category}>${group.label}<//></span>

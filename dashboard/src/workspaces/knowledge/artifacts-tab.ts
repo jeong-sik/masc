@@ -11,7 +11,7 @@
  */
 
 import { html } from '../../lib/html'
-import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, resolveCopy, tCommon } from '../../lib/copy'
 import {
   useCallback,
   useEffect,
@@ -346,14 +346,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const artifactId = asNonEmptyString(res.value.publishedArtifact?.artifactId)
     const title = asNonEmptyString(docRevision?.title)
     if (!docRevision || !artifactId || !title) {
-      setDocError('아티팩트 메타데이터를 해석하지 못했습니다.')
+      setDocError('산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
     let format: 'markdown' | 'html'
     try {
       format = mapPublishedArtifactFormat(docRevision.format)
     } catch (error) {
-      setDocError(error instanceof Error ? error.message : '아티팩트 메타데이터를 해석하지 못했습니다.')
+      setDocError(error instanceof Error ? error.message : '산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
     const artifact: PublishedArtifactItem = {
@@ -470,7 +470,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         setHtmlHydration({
           key: htmlDocKey,
           kind: 'error',
-          message: '아티팩트 내부 이미지를 인라인으로 불러오지 못했습니다.',
+          message: '산출물 내부 이미지를 인라인으로 불러오지 못했습니다.',
         })
       }
     })
@@ -596,7 +596,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (copied) {
       pushShellToast(`${label} 복사됨`, 'success')
     } else {
-      pushShellToast('클립보드 복사를 지원하지 않는 환경입니다.', 'warning')
+      pushShellToast(tCommon('clipboardUnsupported'), 'warning')
     }
   }
 
@@ -640,7 +640,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (needsHtmlMediaHydration && activeHtmlHydration === null) {
       return html`
         <div className="kn-notice kn-notice--info" role="status" data-testid="artifact-media-hydrating">
-          아티팩트 이미지 불러오는 중…
+          산출물 이미지 불러오는 중…
         </div>
       `
     }
@@ -775,7 +775,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const readState = html`
     <${ReadState}
       reads=${canListArtifacts
-        ? [{ label: '아티팩트 목록', observation: listObs, late: listLate }]
+        ? [{ label: '산출물 목록', observation: listObs, late: listLate }]
         : []}
       onReread=${() => reread('manual')}
     />
@@ -790,7 +790,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             type="search"
             className="kn-input"
             data-shortcut-search="true"
-            placeholder="아티팩트 검색"
+            placeholder="산출물 검색"
             title="제목, 요약, ID에서 찾습니다"
             value=${query}
             onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
@@ -804,7 +804,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 e.currentTarget.blur()
               }
             }}
-            aria-label="아티팩트 검색"
+            aria-label="산출물 검색"
           />
           ${!mobile && canImportDraft && html`
             <button
@@ -821,7 +821,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             </button>
           `}
         </div>
-        <div className="kn-chips" role="group" aria-label="아티팩트 형식 필터">
+        <div className="kn-chips" role="group" aria-label="산출물 형식 필터">
           <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
             All <span className="kn-count">${list ? artifacts.length : '—'}</span>
           </button>
@@ -855,7 +855,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             <input
               type="text"
               className="kn-input kn-import-panel-input"
-              placeholder="선택: 새 아티팩트 제목"
+              placeholder="선택: 새 산출물 제목"
               value=${importTitle}
               data-testid="artifacts-import-title-input"
               onInput=${(e: SyntheticEvent) => setImportTitle((e.target as HTMLInputElement).value)}
@@ -929,7 +929,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
       ${!canListArtifacts && html`
         <div className="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
-          아티팩트 목록을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+          산출물 목록을 조회하려면 작업 공간 구성원(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `}
       ${diagnostics.length > 0 && html`
@@ -945,12 +945,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         items=${filtered}
         estimateSize=${76}
         height="100%"
-        ariaLabel="발행된 아티팩트 목록"
+        ariaLabel="발행된 산출물 목록"
         keyboardNavigation=${true}
         getItemKey=${(a: PublishedArtifactItem) => a.id}
         empty=${list && html`<div className="kn-detail-pad"><span className="dtable-absent">${artifacts.length > 0
-          ? '조건에 맞는 아티팩트가 없습니다.'
-          : '발행된 아티팩트가 없습니다.'}</span></div>`}
+          ? '조건에 맞는 산출물이 없습니다.'
+          : '발행된 산출물이 없습니다.'}</span></div>`}
         renderItem=${(a: PublishedArtifactItem, index: number) => {
           const checkState = resolveCheckState(a)
           const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
@@ -1126,7 +1126,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   triggerClassName="btn-ghost"
                   triggerTestId="artifact-detail-actions"
                   popoverTestId="artifact-detail-actions-menu"
-                  ariaLabel="아티팩트 추가 작업"
+                  ariaLabel="산출물 추가 작업"
                   items=${[
                     {
                       id: 'copy-sha',
@@ -1191,11 +1191,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
           </div>
         `
       : docLoading
-        ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 본문 불러오는 중…</span></div>`
+        ? html`<div className="kn-detail-pad"><span className="dtable-absent">산출물 본문 불러오는 중…</span></div>`
         : docError
           ? html`
               <div className="kn-detail-pad">
-                ${linkedArtifactAbsent && html`<${LinkedItemAbsent} kind="아티팩트" id=${selectedId} class="kn-notice kn-notice--warn" />`}
+                ${linkedArtifactAbsent && html`<${LinkedItemAbsent} kind="산출물" id=${selectedId} class="kn-notice kn-notice--warn" />`}
                 <div className="kn-notice kn-notice--err" role="alert">${docError}</div>
               </div>
             `
@@ -1207,7 +1207,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
           ${!mobile && html`<${DocumentTabs}
             tabs=${tabItems}
             activeId=${selectedId}
-            ariaLabel="열린 아티팩트 문서 탭"
+            ariaLabel="열린 산출물 문서 탭"
             onSelect=${(id: string) => {
               setSelectedId(id)
               setSelectedRevision(null)
@@ -1230,9 +1230,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       hasSelection=${selectedId !== null}
       selectionKey=${selectedId}
       linkedKey=${props.entityId ?? null}
-      masterLabel="아티팩트 목록"
-      detailLabel="아티팩트 미리보기"
-      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">HTML 또는 Markdown 아티팩트를 선택해 미리보세요.</span></div>`}
+      masterLabel="산출물 목록"
+      detailLabel="산출물 미리보기"
+      emptyDetail=${html`<div className="kn-detail-pad"><span className="dtable-absent">HTML 또는 Markdown 산출물을 선택해 미리보세요.</span></div>`}
     />
   `
 }

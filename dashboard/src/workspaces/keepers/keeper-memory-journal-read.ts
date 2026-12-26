@@ -251,7 +251,7 @@ function decodeKeeperMemoryJournal(
       })
     case 'KeeperMemoryJournalSnapshot': {
       if (answer.keeper !== keeper) {
-        return err(decodeFailed('요청한 키퍼와 기억 저널의 소유자가 다릅니다.'))
+        return err(decodeFailed('요청한 Keeper와 기억 저널의 소유자가 다릅니다.'))
       }
       const factCategories = new Map<string, string>()
       const entries: KeeperMemoryJournalEntrySummary[] = []

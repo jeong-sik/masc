@@ -61,7 +61,7 @@ export function drawerWindowText(
     : u?.unit === 'credit_unlimited'
       ? '무제한 크레딧'
       : u?.unit === 'credit_overage'
-        ? (u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성')
+        ? (u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 대기')
         : u?.unit === 'usd'
           ? (u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}` : `${formatUsd(u.value)} 사용`)
           : (burn.utilizationPct !== null ? `${burn.utilizationPct.toFixed(1)}%` : '미보고')
@@ -148,7 +148,7 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
     case 'credit_unlimited':
       return '무제한 크레딧'
     case 'credit_overage':
-      return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
+      return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 대기'
   }
 }
 
@@ -247,7 +247,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
   const scopeImageGen = capabilities.some((caps) => caps.imageOutput)
 
   ctx.onInspect({
-    title: `할당량 상세 · ${item.displayName}`,
+    title: `한도 상세 · ${item.displayName}`,
     subtitle: `${item.credentialSourceLabel} · ${badge.label}`,
     kind: 'quota_scope_detail',
     data: {
@@ -268,8 +268,8 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
             <div>
               <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>
                 <span>${item.displayName}</span>
-                ${scopeVision && html`<span className="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
-                ${scopeImageGen && html`<span className="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
+                ${scopeVision && html`<span className="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>이미지 읽기</span>`}
+                ${scopeImageGen && html`<span className="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>이미지 만들기</span>`}
               </div>
               <div className="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
             </div>
@@ -363,8 +363,8 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                       ${(ctxLabel !== null || caps.visionInput || caps.imageOutput || identity.isLocal || cred !== null) && html`
                         <div className="rt-info-chips">
                           ${ctxLabel !== null && html`<span className="rt-meta-chip">${ctxLabel}</span>`}
-                          ${caps.visionInput && html`<span className="mono rt-cap-chip">Vision</span>`}
-                          ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">Image Gen</span>`}
+                          ${caps.visionInput && html`<span className="mono rt-cap-chip">이미지 읽기</span>`}
+                          ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">이미지 만들기</span>`}
                           ${identity.isLocal && html`<span className="rt-meta-chip" data-tone="info">로컬</span>`}
                           ${cred !== null && html`<span className="rt-meta-chip" data-tone=${cred.tone}>${cred.label}</span>`}
                         </div>
@@ -390,7 +390,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>창별 잔액 · 소진 · 지속 시간 분석</h4>
           ${windowBurns.length === 0
-            ? html`<div className="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 할당량 창이 없습니다.'}</div>`
+            ? html`<div className="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 한도 기간이 없습니다.'}</div>`
             : html`
                 <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                   ${windowBurns.map((burn, bIdx) => {

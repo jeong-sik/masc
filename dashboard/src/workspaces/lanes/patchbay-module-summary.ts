@@ -123,7 +123,7 @@ function wiredFirst<T>(items: readonly T[], wired: (item: T) => boolean): readon
 }
 
 export function producedWord(produced: boolean): string {
-  return produced ? '울릴 수 있음' : SILENT_JACK_WORD
+  return produced ? '출력 발생 가능' : SILENT_JACK_WORD
 }
 
 /** The 가는 곳 list is about cables leaving the module; one that only receives is still in the patch. */

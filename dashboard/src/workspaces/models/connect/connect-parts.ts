@@ -117,7 +117,7 @@ const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
 function Unheard() {
   return html`
     <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
-    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}<//></div>
+    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}<//></div>
   `
 }
 

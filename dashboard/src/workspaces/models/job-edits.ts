@@ -42,10 +42,10 @@ function jobEdit(name: string, setting: JobSetting): JobEdit {
       const { tokens } = setting
       return {
         says: tokens === null
-          ? { ko: `「${job.ko}」 작업의 답 길이를 모델에 맡겼습니다.`, en: `“${job.en}” leaves the length of its answers to the model.` }
+          ? { ko: `「${job.ko}」 작업의 출력 길이를 모델에 맡겼습니다.`, en: `“${job.en}” leaves its output length to the model.` }
           : { ko: `「${job.ko}」 작업의 답을 ${tokenWords(tokens)} 토큰까지로 정했습니다.`, en: `Answers of “${job.en}” now stop at ${tokenWords(tokens)} tokens.` },
         deed: tokens === null
-          ? { ko: `「${job.ko}」 작업의 답 길이를 모델에 맡긴 것`, en: `leaving the length of the answers of “${job.en}” to the model` }
+          ? { ko: `「${job.ko}」 작업의 출력 길이를 모델에 맡긴 것`, en: `leaving the output length of “${job.en}” to the model` }
           : { ko: `「${job.ko}」 작업의 답을 ${tokenWords(tokens)} 토큰까지로 정한 것`, en: `stopping the answers of “${job.en}” at ${tokenWords(tokens)} tokens` },
         // A job that runs only with a limit goes by the default order as soon as it has one.
         draw: (before, settings) => {

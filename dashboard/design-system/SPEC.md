@@ -234,27 +234,38 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 
 #### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
 
-대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Slack`)는 영문 표기를 유지한다(§7.4). 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
+대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Patchbay`, `Add-on`, `Candle`, `Lane`, `Pulse`, `Slack`)는 영문 표기를 유지한다(§7.4). 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 한국어 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 데스크톱과 같은 표기를 유지한다.
 
 **L0 트렁크 / 푸터**
 
 | ID | Korean (`ko`) | English (`en`) | 단축키 |
 |----|---------------|----------------|--------|
 | `lanes` | Lanes | Lanes | `1` |
-| `work` | Work | Work | `2` |
+| `work` | 작업 | Work | `2` |
 | `keepers` | Keepers | Keepers | `3` |
-| `knowledge` | Knowledge | Knowledge | `4` |
+| `knowledge` | 지식 | Knowledge | `4` |
 | `observability` | 관측 | Observability | `5` |
 | `models` | 모델 | Models | `6` |
 | `settings` | 설정 | Settings | `,` |
 | `account` | 계정 | Account | — |
 
-**그룹 L1 탭 및 L2 세그먼트 (`Observability` 10→4, `Account` 9→2, `Keeper Detail` 7→5)**
+**그룹 L1 탭 및 L2 세그먼트**
 
-화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. 명령 팔레트와, 다른 화면으로 보내는 글도 같은 이름을 읽는다(`routes/screen-name.ts`의 `screenName`, `menuPath`). Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 견준다.
+화면 제목(`h1`)과 브라우저 탭 제목은 그 화면을 여는 메뉴 이름과 같다. 화면은 이름을 따로 적지 않고 `lib/copy.ts`의 메뉴 이름을 읽는다. 명령 팔레트와, 다른 화면으로 보내는 글도 같은 이름을 읽는다(`routes/screen-name.ts`의 `screenName`, `menuPath`). Keeper 화면의 제목은 그 Keeper의 이름이다. `src/routes/screen-title.test.ts`가 화면마다 비교한다.
 
 | 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
 |------|------------------------|---------------------------|-----------|
+| `Lanes` | `워크플로` / `Workflows` | — | `member` |
+| `Lanes` | `Add-on` / `Add-ons` | — | `member` |
+| `Work` | `Goal` / `Goals` | — | `member` |
+| `Work` | `Task` / `Tasks` | — | `member` |
+| `Work` | `예약` / `Schedules` | — | `member` |
+| `Work` | `승인 · 질문` / `Inbox` | — | `member` |
+| `Work` | `Candle` / `Candle` | — | `member` |
+| `Knowledge` | `Board` / `Board` | — | `member` |
+| `Knowledge` | `Wiki` / `Wiki` | — | `member` |
+| `Knowledge` | `산출물` / `Artifacts` | — | `member` |
+| `Knowledge` | `공유 기억` / `Shared Memory` | — | `member` |
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
 | `Observability` | `사용량 · 한도` / `Usage & Quotas` | `지금 실행` / `Running Now`, `한도` / `Limits` (`admin`), `사용량 · 비용` / `Usage & Cost`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
 | `Observability` | `도구` / `Tools` | — | `member` |
@@ -263,8 +274,8 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
-| `Keeper Detail` | `작업공간` / `Workspace` | `하는 일 · 실행 상태` / `Work & Status`, `파일` / `Files`, `받은 프롬프트` / `Received Prompts` | `member` |
-| `Keeper Detail` | `초상화 · 캔들` / `Portrait & Candle` | — | `member` |
+| `Keeper Detail` | `작업 공간` / `Workspace` | `하는 일 · 실행 상태` / `Work & Status`, `파일` / `Files`, `받은 프롬프트` / `Received Prompts` | `member` |
+| `Keeper Detail` | `초상화 · Candle` / `Portrait & Candle` | — | `member` |
 | `Keeper Detail` | `설정` / `Settings` | `모델 · 지시문 · 샌드박스 · 예약` / `Model, Instructions, Sandbox & Schedules`, `메신저 · 서비스 · 시크릿` / `Messengers, Services & Secrets` (개인 Keeper에는 없음) | `member` |
 
 ### 7.2 Common Actions & States
@@ -282,7 +293,8 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `cancel` | 취소 | Cancel |
 | `close` | 닫기 | Close |
 | `reset_default` | 기본값 복원 | Reset to default |
-| `removed` | 제거 예정 | Removed |
+| `removed` | 제거됨 | Removed |
+| `secret` | 시크릿 | Secret |
 | `recoverable` | 복구 가능 | Recoverable |
 | `fatal` | 치명적 | Fatal |
 | `paused` | 일시정지 | Paused |
@@ -297,8 +309,15 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `task_status.AwaitingVerification` | 검증 대기 | Awaiting verification |
 | `task_status.Done` | 완료 | Done |
 | `task_status.Cancelled` | 취소됨 | Cancelled |
+| `goal_phase.Executing` | 실행 중 | Executing |
+| `goal_phase.Verifying` | 검증 중 | Verifying |
+| `goal_phase.Awaiting_confirmation` | 확인 대기 | Awaiting confirmation |
+| `goal_phase.Blocked` | 차단됨 | Blocked |
+| `goal_phase.Paused` | 일시정지 | Paused |
+| `goal_phase.Completed` | 완료 | Completed |
+| `goal_phase.Dropped` | 중단 | Dropped |
 
-`turn_activity.*`(`TURN_ACTIVITY_COPY`)와 `task_status.*`(`TASK_STATUS_COPY`)는 한국어로 쓴 줄 안에 들어간다. 그래서 화면 언어와 상관없이 `.ko` 를 읽는다. 한 줄 안에 두 언어가 섞이지 않게 하려는 것이다.
+`turn_activity.*`(`TURN_ACTIVITY_COPY`), `task_status.*`(`TASK_STATUS_COPY`), `goal_phase.*`(`GOAL_PHASE_COPY`)는 한국어로 쓴 줄 안에 들어갈 때 화면 언어와 상관없이 `.ko`를 읽는다. 한 줄 안에 두 언어가 섞이지 않게 하려는 것이다.
 
 ### 7.3 Prompt Block 이름
 
@@ -306,15 +325,15 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 
 ### 7.4 Lanes 화면 낱말
 
-대시보드 `Lanes` 워크스페이스(Workflows · Add-ons · 패치베이)의 문구는 같은 것을 아래 한 낱말로 부른다.
+대시보드 `Lanes` 작업 공간(워크플로 · Add-on · Patchbay)의 문구는 같은 것을 아래 한 낱말로 부른다.
 
 | 가리키는 것 | 화면에 쓰는 말 | 뜻 |
 |-------------|----------------|-----|
-| Workflows 탭의 카드 하나 | 흐름 | 서로 이어진 Keeper·Task·Goal·예약·Add-on 을 브라우저가 묶어 그린 덩어리. 서버에 저장된 물건이 아니다. 서버의 Lane(고정 실행 경로, `docs/spec/00-glossary.md`)과 다른 것이라 레인이라 부르지 않는다. |
-| Lane Add-on | Add-on | 선언 파일로 띄우는 worker. Keeper 에게 도구나 관측을 준다. |
-| Task | Task | Keeper 가 맡는 일 하나. Keeper·Add-on 처럼 영어 그대로 적는다. Work 화면도 같은 말을 쓴다. |
-| Schedule | 예약 | 정한 때에 Keeper 나 Add-on 에 보내는 일. Work 화면과 Add-on 예약 카드도 같은 말을 쓴다. |
-| 랙에 꽂힌 한 단 | 모듈 | Add-on 랙에서는 Add-on 하나다. 패치베이 랙에서는 Keeper·그룹·목표·도구·제어·Add-on 출력 한 단이다. |
+| 워크플로 탭의 카드 하나 | 흐름 | 서로 이어진 Keeper·Task·Goal·예약·Add-on을 브라우저가 묶어 그린 덩어리. 서버에 저장된 물건이 아니다. 서버의 Lane(고정 실행 경로, `docs/spec/00-glossary.md`)과 다른 것이라 레인이라 부르지 않는다. |
+| Lane Add-on | Add-on | 선언 파일로 띄우는 worker. Keeper에게 도구나 관측을 준다. |
+| Task | Task | Keeper가 맡는 일 하나. Keeper·Add-on처럼 영어 그대로 적는다. 작업 화면도 같은 말을 쓴다. |
+| Schedule | 예약 | 정한 때에 Keeper나 Add-on에 보내는 일. 작업 화면과 Add-on 예약 카드도 같은 말을 쓴다. |
+| 랙에 꽂힌 한 단 | 모듈 | Add-on 랙에서는 Add-on 하나다. Patchbay 랙에서는 Keeper·그룹·목표·도구·제어·Add-on 출력 한 단이다. |
 
 ### 7.5 문장 끝
 
@@ -322,12 +341,13 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 
 | 문장 | 끝 | 예 |
 |------|-----|-----|
-| 사실을 알리는 문장 | 「~니다」 | 목록을 다시 읽는 중입니다 |
-| 사용자에게 하는 요청 | 「~세요」 | 놓을 자리를 고르세요 |
+| 사실을 알리는 문장 | 「~합니다 / ~습니다 / ~입니다」 | 목록을 다시 불러오는 중입니다 |
+| 사용자에게 하는 요청 | 「~하세요 / ~해 주세요」 | 놓을 자리를 고르세요 |
+| 확인 질문 | 「~하시겠습니까?」 | 저장되지 않은 변경을 버리시겠습니까? |
 | 짧은 상태 | 명사 | 읽기 실패, 연결 끊김 |
-| 버튼과 메뉴의 동작 이름 | 명사나 「~기」 | 저장, 다시 읽기 |
+| 버튼과 메뉴의 동작 이름 | 명사나 「~기」 | 저장, 새로고침, 다시 불러오기 |
 
-「~어요」·「~해요」로 새 문구를 쓰지 않는다. 한 화면에 두 말투가 섞여 보이지 않게 하려는 것이다. 2026-12-12 에 `dashboard/src` 의 시험 아닌 `.ts` 를 정규식으로 세었을 때 「~니다」가 1,602곳, 「~요」가 545곳이었다(어림값이다. 「~세요」 330곳은 두 말투에 다 어울려서 따로 셌다). 남아 있는 「~요」 문장은 그 줄을 고치는 변경에서 함께 바꾼다.
+「~어요」·「~해요」·「~예요」로 UI 문구를 쓰지 않는다. 한 화면에 두 말투가 섞여 보이지 않게 하려는 것이다.
 
 ---
 

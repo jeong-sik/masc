@@ -30,11 +30,11 @@ export function checkOffer(integrationId: string, integrations: readonly MultiAc
 export function noModelsWords(why: NoModels): string {
   switch (why) {
     case 'unread':
-      return resolveCopy({ ko: '이 서비스의 모델을 아직 읽지 못했습니다.', en: 'The models of this service are not read yet.' })
+      return resolveCopy({ ko: '이 제공자의 모델을 아직 읽지 못했습니다.', en: 'The models of this service are not read yet.' })
     case 'service_gone':
       return serviceGoneWords()
     case 'no_model':
-      return resolveCopy({ ko: '이 서비스의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다.', en: 'None of the models of this service can be called with this account.' })
+      return resolveCopy({ ko: '이 제공자의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다.', en: 'None of the models of this service can be called with this account.' })
   }
 }
 

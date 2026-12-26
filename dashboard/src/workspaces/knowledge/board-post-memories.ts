@@ -107,7 +107,7 @@ export function BoardPostMemories() {
     return html`
       <div className="kn-notice kn-notice--err" role="alert">
         같은 글에서 나온 기억을 읽지 못했습니다. ${read.error.message}
-        <button type="button" className="btn-ghost btn-sm" onClick=${() => { void loadBoardPostMemories('manual') }}>다시 읽기</button>
+        <button type="button" className="btn-ghost btn-sm" onClick=${() => { void loadBoardPostMemories('manual') }}>다시 불러오기</button>
       </div>
     `
   }

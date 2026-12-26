@@ -82,7 +82,7 @@ export function describeWebhookActivityRow(row: WebhookActivityRow): {
     return { label: receiptLabel(row), tone: 'ok' }
   }
   if (row.kind === 'webhook_rejected') {
-    return { label: `거부됨 (HTTP ${row.http})`, tone: 'err' }
+    return { label: `거절됨 (HTTP ${row.http})`, tone: 'err' }
   }
   if (row.state === 'confirmed') {
     return { label: row.http !== null ? `발신 완료 (HTTP ${row.http})` : '발신 완료', tone: 'ok' }

@@ -94,7 +94,7 @@ describe('pulse/pulse-failed-turns', () => {
     expect(failedTurnsNotes({ ...whole, pulseFailedTurns: 5 }, now)).toEqual(['원인 없이 기록된 실패 2'])
     // Rows the live Pulse did not count (its seed failed, or a row landed before its count).
     expect(failedTurnsNotes({ ...whole, pulseFailedTurns: 4 }, now))
-      .toEqual(['Pulse 에 안 잡힌 실패 줄 1', '원인 없이 기록된 실패 2'])
+      .toEqual(['Pulse에 안 잡힌 실패 줄 1', '원인 없이 기록된 실패 2'])
   })
 
   it('dates a time that is not of today', () => {

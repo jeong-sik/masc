@@ -143,9 +143,9 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   const rack = patchbayPath()
   cmds.push({
     id: 'route:patchbay',
-    label: '패치베이',
+    label: 'Patchbay',
     category: menuName('lanes'),
-    keywords: ['patchbay', 'patch', 'fusion', '퓨전', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
+    keywords: ['patchbay', '패치베이', 'patch', 'fusion', '퓨전', '패널 심의', 'cable', 'wake', 'trigger', '케이블', '깨우기', '연결', '트리거'],
     group: 'Route',
     destination: rack,
     locked: isRouteLockedForSession('member', session),
@@ -366,7 +366,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     ...(canAccessMemberWorkspace(session)
       ? [{
           id: 'action:queue-context',
-          label: '대기열과 컨텍스트',
+          label: '대기열 · 컨텍스트',
           category: resolveCopy(GROUP_NAME.Action),
           keywords: ['quick-peek', 'queue', 'context', 'ctx', 'peek', '큐', '컨텍스트'],
           group: 'Action' as const,
@@ -378,7 +378,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       : []),
     {
       id: 'action:incidents',
-      label: '장애 기록',
+      label: '장애 이력',
       category: resolveCopy(GROUP_NAME.Action),
       keywords: ['incidents', 'incident', 'error', 'alert', 'ch3', '장애', '이력'],
       group: 'Action',

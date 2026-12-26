@@ -430,7 +430,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setProviderInput(null)
     } else {
       setProviderInput(null)
-      errs.push(`Provider 입력: ${piRes.error.message}`)
+      errs.push(`제공자 입력: ${piRes.error.message}`)
     }
     if (errs.length > 0) setContextError((prev) => (prev ? `${prev} · ${errs.join(' · ')}` : errs.join(' · ')))
   }, [keeperName, ownershipKey])
@@ -829,18 +829,18 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       />` : null
 
   return html`
-    <aside className="kp-companion" aria-label="Debug Companion (⌘.)" data-companion-tab=${tab}>
+    <aside className="kp-companion" aria-label="디버그 패널 (⌘.)" data-companion-tab=${tab}>
       <div className="kp-companion-head">
-        <span className="kp-roster-name">Debug Companion (⌘.)</span>
+        <span className="kp-roster-name">디버그 패널 (⌘.)</span>
         <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
       </div>
 
       <div className="kp-companion-tabs" ...${debugTabs.list} aria-label="디버그 탭">
         ${([
-          ['trace', 'Trace'],
-          ['context', 'Context'],
-          ['memory', 'Memory'],
-          ['config-diff', 'Config Diff'],
+          ['trace', '실행 추적'],
+          ['context', '컨텍스트'],
+          ['memory', '기억'],
+          ['config-diff', '설정 비교'],
         ] as const).map(([id, label]) => html`
           <button
             key=${id}
@@ -860,13 +860,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Turn Gantt Waterfall (${turnRecords.length})</h3>
+              <h3>턴 지연 타임라인 (${turnRecords.length})</h3>
               ${canTokenReadDebug || canAdminDebug
                 ? html`<${RefreshButton} onRefresh=${loadTrace} />`
                 : html`<button type="button" className="btn-ghost" disabled>새로고침</button>`}
             </div>
             ${!canTokenReadDebug
-              ? html`<div className="kp-empty" data-testid="companion-turn-records-locked" role="status">턴 기록 조회는 워크스페이스 멤버 로그인 세션 전용입니다.</div>`
+              ? html`<div className="kp-empty" data-testid="companion-turn-records-locked" role="status">턴 기록 조회는 작업 공간 구성원 로그인 세션 전용입니다.</div>`
               : turnRecords.length === 0
                 ? html`<div className="kp-empty">턴 기록 없음</div>`
                 : turnRecords.slice(0, 14).map((r) => {
@@ -916,7 +916,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Recent Tool Calls (${toolCalls?.count ?? 0})</h3>
+              <h3>최근 도구 호출 (${toolCalls?.count ?? 0})</h3>
             </div>
             ${!canAdminDebug
               ? html`<div className="kp-empty" data-testid="companion-tool-calls-admin-locked" role="status">도구 호출 상세 내역은 관리자 전용입니다.</div>`
@@ -955,7 +955,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Raw Traces (${rawTraces.length})</h3>
+              <h3>원시 트레이스 (${rawTraces.length})</h3>
             </div>
             ${!canAdminDebug
               ? html`<div className="kp-empty" data-testid="companion-raw-traces-admin-locked" role="status">Raw Trace 조회는 관리자 전용입니다.</div>`
@@ -984,17 +984,17 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
             ? html`
                 <div className="kp-card">
                   <div className="kp-card-head">
-                    <h3>60-Turn Context Fill & Prompt Cache</h3>
+                    <h3>최근 60턴 컨텍스트 · 프롬프트 캐시</h3>
                   </div>
                   <div className="kp-empty" data-testid="companion-context-locked" role="status">
-                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 워크스페이스 멤버 로그인 세션 전용입니다.
+                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 작업 공간 구성원 로그인 세션 전용입니다.
                   </div>
                 </div>
               `
             : html`
                 <${UPlotChart}
                   id=${`kp-ctx-${keeperName}`}
-                  title="60-Turn Context Fill %"
+                  title="최근 60턴 컨텍스트 점유율 (%)"
                   subtitle=${html`
                     <span className="kp-pill" data-tone="brass">
                       ${!compaction || compaction.read_error !== null
@@ -1019,7 +1019,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
                 <${UPlotChart}
                   id=${`kp-cache-hit-${keeperName}`}
-                  title="60-Turn Cache Hit %"
+                  title="최근 60턴 캐시 적중률 (%)"
                   subtitle=${html`
                     <span className="kp-pill" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
                       ${cacheHitChart.avgHitPct !== null
@@ -1045,7 +1045,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   return html`
                     <div className="kp-card">
                       <div className="kp-card-head">
-                        <h3>Prompt Cache (4-Segment)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
+                        <h3>프롬프트 캐시 (4구간)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
                         <span
                           className="kp-pill"
                           data-tone=${headerHitPct !== null ? turnCacheHitPillTone(headerHitPct) : 'muted'}
@@ -1070,19 +1070,19 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                         : html`<div className="kp-empty" role="status">4구간 막대에는 한 요청에서 측정한 입력·출력과 캐시 읽기·쓰기 값이 모두 필요합니다.</div>`}
                       <div className="kp-grid-2">
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Cache Read</span>
+                          <span className="kp-kv-k">캐시 읽기</span>
                           <span className="kp-kv-v">${cacheSegs.cacheRead?.toLocaleString('en-US') ?? '미상'}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Cache Write</span>
+                          <span className="kp-kv-k">캐시 쓰기</span>
                           <span className="kp-kv-v">${cacheSegs.cacheCreate?.toLocaleString('en-US') ?? '미상'}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Uncached In</span>
+                          <span className="kp-kv-k">미캐시 입력</span>
                           <span className="kp-kv-v">${cacheSegs.uncachedInput?.toLocaleString('en-US') ?? '미상'}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Output</span>
+                          <span className="kp-kv-k">출력</span>
                           <span className="kp-kv-v">${cacheSegs.output?.toLocaleString('en-US') ?? '미상'}</span>
                         </div>
                       </div>
@@ -1093,10 +1093,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Prompt History & Provider Input</h3>
+              <h3>프롬프트 기록 · 제공자 입력</h3>
             </div>
             ${!canAdminDebug
-              ? html`<div className="kp-empty" data-testid="companion-last-prompt-admin-locked" role="status">최근 프롬프트 및 Provider 입력 조회는 관리자 전용입니다.</div>`
+              ? html`<div className="kp-empty" data-testid="companion-last-prompt-admin-locked" role="status">최근 프롬프트 및 제공자 입력 조회는 관리자 전용입니다.</div>`
               : html`
                   ${(showSelectedTurnPlaceholder || selectableTurns.length > 0) && html`
                     <select
@@ -1144,10 +1144,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Checkpoints / Clear / Reset</h3>
+              <h3>체크포인트 · 초기화</h3>
             </div>
             ${!canAdminDebug
-              ? html`<div className="kp-empty" data-testid="companion-checkpoints-admin-locked" role="status">체크포인트 조회 및 Clear/Reset은 관리자 전용입니다.</div>`
+              ? html`<div className="kp-empty" data-testid="companion-checkpoints-admin-locked" role="status">체크포인트 조회 및 초기화는 관리자 전용입니다.</div>`
               : html`
                   <div className="kp-roster-sub">
                     Current: ${checkpoints?.current ? `${checkpoints.current.message_count} msgs (${checkpoints.current.snapshot_id.slice(0, 12)})` : checkpoints?.current_status ?? '없음'}
@@ -1204,10 +1204,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
           ? html`
               <div className="kp-card">
                 <div className="kp-card-head">
-                  <h3>Memory Facts & Recovery</h3>
+                  <h3>기억 요약 · 복구</h3>
                 </div>
                 <div className="kp-empty" data-testid="companion-memory-admin-locked" role="status">
-                  메모리 Facts·Journal 조회 및 memory/act 복구는 관리자 전용입니다.
+                  기억 사실·저널 조회 및 기억 복구는 관리자 전용입니다.
                 </div>
               </div>
             `
@@ -1215,17 +1215,17 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
           ${memError && html`<div className="ap-error" role="alert">${memError}</div>`}
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Memory Facts Summary</h3>
+              <h3>기억 요약</h3>
               <${RefreshButton} onRefresh=${loadMemory} />
             </div>
             ${!memFacts
               ? (memError
-                  ? html`<div className="kp-empty">Memory Facts 조회 실패</div>`
+                  ? html`<div className="kp-empty">기억 조회 실패</div>`
                   : html`<div className="kp-empty">불러오는 중…</div>`)
               : html`
                   <div className="kp-grid-2">
                     <div className="kp-kv-box">
-                      <span className="kp-kv-k">Ordinary Facts</span>
+                      <span className="kp-kv-k">일반 기억</span>
                       <span className="kp-kv-v">
                         ${memFacts.ordinary.state === 'present'
                           ? memFacts.ordinary.facts.length
@@ -1235,7 +1235,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                       </span>
                     </div>
                     <div className="kp-kv-box">
-                      <span className="kp-kv-k">Source-Bound</span>
+                      <span className="kp-kv-k">근거 연결</span>
                       <span className="kp-kv-v">
                         ${memFacts.source_bound.state === 'present'
                           ? memFacts.source_bound.facts.length
@@ -1247,13 +1247,13 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   </div>
                 `}
             <div className="kp-roster-sub">
-              Journal entries: ${memJournal?.returned ?? 0} · undecodable: ${memJournal?.undecodable_lines ?? 0}
+              저널 항목: ${memJournal?.returned ?? 0} · 해독 불가: ${memJournal?.undecodable_lines ?? 0}
             </div>
           </div>
 
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>memory/act Recovery</h3>
+              <h3>기억 복구</h3>
             </div>
             <select
               className="kp-input"
@@ -1295,11 +1295,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         ${tab === 'config-diff' && html`
           <div className="kp-card">
             <div className="kp-card-head">
-              <h3>Quick CAS Config Diff</h3>
+              <h3>빠른 설정 비교</h3>
               ${!adminLocked && html`<span className="kp-pill">sha: ${cfgSchema?.file_sha256.slice(0, 8) || '없음'}</span>`}
             </div>
             ${adminLocked
-              ? html`<div className="kp-empty" data-testid="companion-config-diff-admin-locked" role="status">Config Diff 조회 및 시뮬레이션은 관리자 전용입니다.</div>`
+              ? html`<div className="kp-empty" data-testid="companion-config-diff-admin-locked" role="status">설정 비교 및 시뮬레이션은 관리자 전용입니다.</div>`
               : html`
                   ${cfgError && html`<div className="ap-error" role="alert">${cfgError}</div>`}
                   ${cfgSchema && html`

@@ -77,6 +77,15 @@ RULES: list[tuple[str, re.Pattern[bytes]]] = [
     ("huggingface-token", re.compile(rb"\bhf_[A-Za-z0-9]{30,}\b")),
     ("groq-key", re.compile(rb"\bgsk_[A-Za-z0-9]{40,}\b")),
     (
+        # What this server issues itself: an access token, a Service
+        # credential and a Player credential, each `<prefix><id>.<secret>`.
+        # An id may hold `.` and `:`. lib/auth/authz_credential_token.ml draws
+        # them, and test/test_committed_secret_check.ml puts a drawn one of
+        # each kind through this file.
+        "masc-credential",
+        re.compile(rb"\bm(?:pat|svc|play)_[A-Za-z0-9._:-]{1,255}\.[0-9a-f]{64}"),
+    ),
+    (
         # The shape #3422 and the task-362 bundle both carried, and the one
         # push protection does not name. Requires a password in the
         # userinfo: `postgresql://[redacted]@host` is what a cleaned log

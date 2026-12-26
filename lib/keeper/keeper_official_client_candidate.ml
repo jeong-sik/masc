@@ -513,7 +513,8 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
         ?on_model_input_window_observation:(Window.handed_over window)
         ~carried_front_seed:(carried_front_seed turn)
         ~librarian_front:(Keeper_turn_reads.official_client_continuity turn.reads)
-        ~on_carried_front:(record_start turn)
+        ~on_carried_front:(fun front ~transmitted_bytes:_ ~sends_from ->
+          record_start turn front ~sends_from)
         ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
         ~history_front:turn.history_front
         ?on_official_client_tool_boundary:turn.on_tool_boundary

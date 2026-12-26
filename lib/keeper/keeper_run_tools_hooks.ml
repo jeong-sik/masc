@@ -69,7 +69,7 @@ type ctx =
   ; current_model_surface : unit -> Keeper_tools_agent_core.model_tool_surface option
   ; project_for_runtime : Keeper_tools_agent_core.model_tool_projection
   ; compute_tool_surface :
-      turn:int -> current_tool_choice:Agent_core.Types.tool_choice option -> unit ->
+      current_tool_choice:Agent_core.Types.tool_choice option -> unit ->
       string list * turn_lane
   ; record_tool_assignment :
       turn:int -> tool_list:string list -> lane:turn_lane -> unit

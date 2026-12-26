@@ -5,15 +5,13 @@
   on (see Added). Before you turn that on, put `{{keeper_instructions}}`, `{{results}}` and
   `{{read_text}}` in `judge.effect`, and `{{results}}` in `judge.tool_call`, where the shipped texts
   have them.
-- If `skill_applicability` is on, the inputs of the calls to attached services, to the Skill reader
-  and to the tool listing now go to that service too. What these calls gave back does not.
 
 ### Added
 
-- `judge_reads_instructions_and_results` in `[approval]`, off as shipped, lets the judges read more
-  of a turn: the instructions of the Keeper and of its group, what the finished calls gave back, and
-  the description of a tool whose effect the host does not know. While it is off, none of these
-  texts goes to a judge's model.
+- `judge_reads_instructions_and_results` in `[approval]` defaults to off. Enabling it lets judges
+  read additional calls and results. The approval judge also gets Keeper and group instructions
+  and descriptions of tools with unknown effects. Turning it off restores the original call list
+  and omission count, even for approvals already waiting in the queue.
 - They go to the provider of the judge's model, which can be another than the Keeper's. Stored
   secrets, texts that look like tokens and values behind the name of a secret (`DB_PASSWORD=x`,
   `password: x`, a field of JSON) are masked. A password in a sentence is not, nor one on another
@@ -42,8 +40,9 @@
 
 ### Fixed
 
-- The calls of attached services, of the Skill reader and of the tool listing are in the list of
-  finished calls that the judges read, each with its name, its input and how it ended. They were
-  missing.
-- The question whether an attached reader may open a picture or a file lists the calls that ended
-  before it. That list was always empty.
+- With the setting on, judges also see the names, inputs and outcomes of calls to attached
+  services, the Skill reader and the tool listing. The `skill_applicability` service keeps its
+  original input in either setting.
+- A question about opening a picture or file uses the calls known at reader setup. With the
+  setting on, it can include later calls up to the moment the reader asks. The retained original
+  never includes returned text.

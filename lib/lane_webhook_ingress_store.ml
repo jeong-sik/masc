@@ -17,6 +17,7 @@ type row = {
   origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
+type repeat = Same_bytes | Same_name
 type acceptance = Retained | Already_retained
 type handoff = Offer | Keep
 type error = Conflicting_delivery | Other_format of int64 | Storage_error of string
@@ -149,11 +150,11 @@ let choose db ~operation sql bindings decode =
         let+ () = Sql.done_ ~error:sql_error db st ~operation in
         Some value)
 
-(* [delivery] holds only an ID the sender chose; it is NULL for an unnamed
-   arrival and for a test signal, so the uniqueness below compares sender
-   IDs with sender IDs. The first arrival is observations.at. Each later
-   verified, identical delivery gets a redeliveries row without a new
-   trigger, payload or authority. *)
+(* [delivery] holds an ID the sender chose, or the name the connection's
+   [event_key] made, which no sender can choose. It is NULL for an unnamed
+   arrival and for a test signal, so the uniqueness below compares names with
+   names. The first arrival is observations.at. Each later verified repeat
+   gets a redeliveries row without a new trigger, payload or authority. *)
 let schema = Printf.sprintf {|CREATE TABLE observations (
   sequence INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, run TEXT NOT NULL,
   installation TEXT NOT NULL, binding TEXT NOT NULL, output TEXT NOT NULL, keeper TEXT,
@@ -414,7 +415,7 @@ let read_row st =
 let lookup db predicate bindings =
   choose db ~operation:"read webhook receipt" ("SELECT " ^ columns ^ " FROM observations " ^ predicate) bindings read_row
 
-let admit ~config ~origin ~observed_at ~source ~context ~handoff ~body =
+let admit ~config ~origin ~observed_at ~source ~repeat ~context ~handoff ~body =
   let* () = if valid_context origin source context && Float.is_finite observed_at
     then Ok () else Error (Storage_error "invalid webhook context") in
   let body_digest = digest body in
@@ -426,7 +427,10 @@ let admit ~config ~origin ~observed_at ~source ~context ~handoff ~body =
       | None -> Ok None in
     match existing with
     | Some (row,_) ->
-        if row.body_digest=body_digest && row.origin.protocol=origin.protocol && row.origin.principal_fingerprint=origin.principal_fingerprint
+        let same_body = match repeat with
+          | Same_bytes -> String.equal row.body_digest body_digest
+          | Same_name -> true in
+        if same_body && row.origin.protocol=origin.protocol && row.origin.principal_fingerprint=origin.principal_fingerprint
            && row.origin.run_id=origin.run_id && row.origin.output_id=origin.output_id && row.origin.identity=origin.identity
            && context_columns row.context = context_columns context
         then
@@ -458,7 +462,14 @@ let admit ~config ~origin ~observed_at ~source ~context ~handoff ~body =
            Sqlite3.Data.INT test_signal;optional cloud_column;optional github_column;
            Sqlite3.Data.INT accepted] in
         Some (row,Retained)) in
-  match result with Some accepted -> Ok accepted | None -> Error (Storage_error "webhook admission unavailable")
+  match result with
+  | None -> Error (Storage_error "webhook admission unavailable")
+  | Some (row,acceptance) ->
+      (* Only the first body is kept, so the log says which event the other one was taken for. *)
+      if not (String.equal row.body_digest body_digest) then
+        Log.Keeper.info "webhook %s/%s took a delivery with another body for a repeat of %s: its event_key is the same"
+          origin.installation_id origin.binding_id row.event_id;
+      Ok (row,acceptance)
 
 let rec drain ~config ~accept =
   let get () = with_db ~config ~mode:Read ~missing:None (fun db ->

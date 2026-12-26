@@ -29,9 +29,11 @@ import {
   WEBHOOK_PROTOCOLS,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
+  type WebhookDraft,
 } from './addon-webhooks'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
+import { decodeEventKey, eventKeyText } from './webhook-event-key'
 import { KeeperWebhooksCard } from '../keepers/keeper-webhooks-card'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -53,6 +55,7 @@ const sampleBinding = (overrides: Partial<WebhookBindingInventory> = {}): Webhoo
   secretName: 'incoming_key',
   timestampToleranceSeconds: 300,
   deliverWhen: {},
+  eventKey: [],
   credentialStatus: 'missing',
   canProvision: true,
   ...overrides,
@@ -115,7 +118,7 @@ describe('전달 조건', () => {
   const held = sampleBinding({ id: 'gh', protocol: 'github_v1', port: 'changes', timestampToleranceSeconds: null, deliverWhen: condition })
   const draft = {
     id: 'gh', direction: 'inbound' as const, port: 'renamed', destination: '', identityKind: 'installation' as const,
-    keeperName: '', protocol: 'github_v1' as const, secretName: 'gh_key', timestampToleranceSeconds: '',
+    keeperName: '', protocol: 'github_v1' as const, secretName: 'gh_key', timestampToleranceSeconds: '', eventKey: '',
   }
 
   it('다른 칸을 고쳐 저장해도 파일에 있던 조건을 그대로 보낸다', () => {
@@ -133,6 +136,62 @@ describe('전달 조건', () => {
       const body = changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec })
       expect(body.fields).not.toHaveProperty('deliver_when')
     }
+  })
+})
+
+describe('같은 알림으로 볼 칸', () => {
+  const held = sampleBinding({
+    id: 'shop', protocol: 'hmac_sha256_v1', port: 'order', timestampToleranceSeconds: null, eventKey: ['/orderId', '/status'],
+  })
+  const draft: WebhookDraft = {
+    id: 'shop', direction: 'inbound', port: 'order', destination: '', identityKind: 'installation', keeperName: '',
+    protocol: 'hmac_sha256_v1', secretName: 'shop_key', timestampToleranceSeconds: '', eventKey: eventKeyText(held.eventKey),
+  }
+  const check = (change: Partial<WebhookDraft>, binding = held) =>
+    validateWebhookDraft({ ...draft, ...change }, [binding], binding.id)
+  /** The fields a save of the changed draft sends. */
+  const sent = (change: Partial<WebhookDraft>, binding = held) => {
+    const checked = check(change, binding)
+    if (!checked.ok) throw new Error(checked.error)
+    return changeBody({ kind: 'replace_webhook', webhookId: binding.id, webhook: checked.value.spec }).fields
+  }
+
+  it('서버가 보낸 칸을 읽고, 글자가 아닌 항목은 거절한다', () => {
+    expect(decodeEventKey({ event_key: ['/orderId', '/status'] }, 'binding')).toEqual(['/orderId', '/status'])
+    expect(() => decodeEventKey({ event_key: ['/orderId', 1] }, 'binding')).toThrow()
+    expect(() => decodeEventKey({}, 'binding')).toThrow()
+  })
+
+  it('한 줄에 하나씩 적은 칸을 보내고, 빈 줄은 뺀다', () => {
+    expect(sent({ eventKey: ' /order/id \n\n/a~1b/0/m~0n\n' })).toMatchObject({ event_key: ['/order/id', '/a~1b/0/m~0n'] })
+    expect(sent({ protocol: 'bearer_v1', eventKey: '/orderId' })).toMatchObject({ event_key: ['/orderId'] })
+  })
+
+  it('다른 칸을 고쳐 저장하면 파일에 있던 칸을 그대로 보낸다', () => {
+    expect(sent({ port: 'renamed' })).toMatchObject({ output_id: 'renamed', event_key: ['/orderId', '/status'] })
+    // A field name may end with a blank, which a changed line would lose.
+    const blank = { ...held, eventKey: ['/order ', '/status'] }
+    expect(sent({ port: 'renamed', eventKey: eventKeyText(blank.eventKey) }, blank)).toMatchObject({ event_key: ['/order ', '/status'] })
+  })
+
+  it('비운 칸, 제 id 를 주는 규격, 발신 연결에는 보내지 않는다', () => {
+    for (const change of [
+      { eventKey: '\n' },
+      { protocol: 'github_v1' },
+      { direction: 'outbound', destination: 'https://receiver.example/x' },
+    ] as const) {
+      expect(sent(change)).not.toHaveProperty('event_key')
+    }
+  })
+
+  it('서버가 거절할 칸은 보내기 전에 막는다', () => {
+    for (const eventKey of ['orderId', '/a~2', '/orderId\n/orderId']) {
+      expect(check({ eventKey }).ok).toBe(false)
+    }
+    const conditional = { ...held, deliverWhen: { '/status': 'paid' } }
+    expect(check({ eventKey: '/orderId' }, conditional).ok).toBe(false)
+    expect(sent({ eventKey: '/status\n/orderId' }, conditional))
+      .toMatchObject({ event_key: ['/status', '/orderId'], deliver_when: { '/status': 'paid' } })
   })
 })
 
@@ -165,6 +224,7 @@ describe('addon-webhooks wire decoding and validation', () => {
           secret_name: 'incoming_key',
           timestamp_tolerance_seconds: 300,
           deliver_when: {},
+          event_key: [],
           credential_status: 'needs_reapproval',
           can_provision: true,
         }],
@@ -228,6 +288,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'standard_v1',
       secretName: 'out1_key',
       timestampToleranceSeconds: '300',
+      eventKey: '',
     }, existing, null)
     expect(mixed.ok).toBe(false)
 
@@ -241,6 +302,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'standard_v1',
       secretName: 'out1_key',
       timestampToleranceSeconds: '300',
+      eventKey: '',
     }, existing, null)
     expect(httpUrl.ok).toBe(false)
 
@@ -254,6 +316,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'standard_v1',
       secretName: 'out1_key',
       timestampToleranceSeconds: '300',
+      eventKey: '',
     }, existing, null)
     expect(valid.ok).toBe(true)
     if (valid.ok) {
@@ -290,7 +353,7 @@ describe('addon-webhooks wire decoding and validation', () => {
     const vercel = {
       id: 'deploy-in', direction: 'inbound', port: 'deploy', destination: '',
       identityKind: 'installation', keeperName: '', protocol: 'vercel_v1',
-      secretName: 'deploy_key', timestampToleranceSeconds: '',
+      secretName: 'deploy_key', timestampToleranceSeconds: '', eventKey: '',
     } as const
     const save = validateWebhookDraft(vercel, [], null)
     expect(save.ok && save.value.spec).toMatchObject({ protocol: 'vercel_v1', direction: 'inbound', outputId: 'deploy' })
@@ -320,6 +383,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'discord_v1',
       secretName: 'dc_key',
       timestampToleranceSeconds: '',
+      eventKey: '',
     }, [], null)
     expect(discordIn.ok).toBe(false)
 
@@ -334,6 +398,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'stripe_v1',
       secretName: 'st_key',
       timestampToleranceSeconds: '',
+      eventKey: '',
     }, [], null)
     expect(stripeMissingTol.ok).toBe(false)
 
@@ -347,6 +412,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'stripe_v1',
       secretName: 'st_key',
       timestampToleranceSeconds: '300',
+      eventKey: '',
     }, [], null)
     expect(stripeOk.ok).toBe(true)
     if (stripeOk.ok) {
@@ -375,6 +441,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'github_v1',
       secretName: 'gh_key',
       timestampToleranceSeconds: '',
+      eventKey: '',
     }, [], null)
     expect(reservedAll.ok).toBe(false)
 
@@ -389,6 +456,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       protocol: 'linear_v1',
       secretName: 'lin_key',
       timestampToleranceSeconds: '',
+      eventKey: '',
     }, [], null)
     expect(linearBlank.ok).toBe(true)
   })
@@ -800,6 +868,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         secret_name: 'incoming_key',
         timestamp_tolerance_seconds: 300,
         deliver_when: {},
+        event_key: [],
         credential_status: 'missing',
         can_provision: true,
       }],
@@ -995,6 +1064,49 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(tolerance().value).toBe('')
     fireEvent.click(view.getByTestId('webhook-edit-btn-linear'))
     expect(tolerance().value).toBe('')
+  })
+
+  it('같은 알림으로 볼 칸을 카드에 보여 주고 폼에서 고친다', async () => {
+    const edit = vi.fn(async () => true)
+    const view = render(html`
+      <${AddonWebhooksPanel}
+        fileName="webhook.toml"
+        installationId="webhook"
+        runId="default"
+        inventory=${sampleInventory({
+          bindings: [
+            sampleBinding({ id: 'shop', protocol: 'hmac_sha256_v1', port: 'order', timestampToleranceSeconds: null, eventKey: ['/orderId', '/status'] }),
+            sampleBinding({ id: 'gh', protocol: 'github_v1', port: 'github_event', timestampToleranceSeconds: null }),
+          ],
+        })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${edit}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+    const card = (id: string) => view.container.querySelector(`[data-webhook-id="${id}"]`)!
+    expect(card('shop').textContent).toContain('/orderId · /status')
+
+    fireEvent.click(view.getByTestId('webhook-edit-btn-gh'))
+    const form = () => view.getByTestId('addon-webhook-editor-form')
+    expect(form().querySelector('textarea')).toBeNull()
+
+    fireEvent.click(view.getByTestId('webhook-edit-btn-shop'))
+    const field = () => form().querySelector('textarea')!
+    expect(field().value).toBe('/orderId\n/status')
+    fireEvent.input(field(), { target: { value: '/orderId\n/status\n/refundId' } })
+    await act(async () => { fireEvent.submit(form()) })
+    expect(edit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'replace_webhook',
+        webhookId: 'shop',
+        webhook: expect.objectContaining({ eventKey: ['/orderId', '/status', '/refundId'] }),
+      }),
+      'a'.repeat(64),
+    )
   })
 
   it('opens quick GitHub preset and curl preview in AddonWebhooksPanel', async () => {

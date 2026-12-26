@@ -1282,6 +1282,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
     test_case "MASC signed route retains, replays and refuses a conflicting delivery" `Quick (webhook Lane_webhook_config.Masc_v1);
     test_case "CloudEvents occurrence owns the exact authenticated body across retries" `Quick (webhook Lane_webhook_config.Cloudevents_v1);
     test_case "Slack form delivery acknowledges retained commands and button actions" `Quick (webhook Lane_webhook_config.Slack_v1);
+    test_case "Declared payload fields tell a repeat from a new event when the sender gives no ID" `Quick (webhook Lane_webhook_config.Hmac_sha256_v1);
     test_case "Standard Webhooks signed route on a distinct installed port retains, replays and refuses a conflicting delivery" `Quick (webhook Lane_webhook_config.Standard_v1)
   ]; "shared TOML owner",[
   test_case "declaration list exposes wiring and enforces read scope" `Quick

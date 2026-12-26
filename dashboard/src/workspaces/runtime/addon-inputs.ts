@@ -428,6 +428,8 @@ export type WebhookSpec =
       readonly timestampToleranceSeconds?: number
       /** JSON Pointer → exact string, as `Lane_webhook_condition` reads it. Absent when every delivery passes. */
       readonly deliverWhen?: WebhookCondition
+      /** JSON Pointers, as `Lane_webhook_event_key` reads them. Absent when each delivery without an ID is a new event. */
+      readonly eventKey?: readonly string[]
     }
   | {
       readonly direction: 'outbound'
@@ -522,6 +524,7 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
         ? { timestamp_tolerance_seconds: spec.timestampToleranceSeconds }
         : {}),
       ...(spec.deliverWhen !== undefined ? { deliver_when: { ...spec.deliverWhen } } : {}),
+      ...(spec.eventKey !== undefined ? { event_key: [...spec.eventKey] } : {}),
     }
   }
   return {

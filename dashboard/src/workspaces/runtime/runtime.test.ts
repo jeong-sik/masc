@@ -2174,7 +2174,7 @@ describe('workspaces/runtime', () => {
         endpoint_path: direction === 'inbound' ? `/api/v1/lane-webhooks/quiz/${id}` : null,
         patchbay_jack: direction === 'inbound' ? `addon:default/quiz.out.${port}` : `addon:default/quiz.in.act:${port}`,
         protocol: 'standard_v1', secret_name: `${id}_key`, timestamp_tolerance_seconds: 300, deliver_when: {},
-        credential_status: 'ready', can_provision: true,
+        event_key: [], credential_status: 'ready', can_provision: true,
       })),
     })
     const server = {

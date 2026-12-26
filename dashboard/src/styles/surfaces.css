@@ -1120,10 +1120,11 @@ body[data-resizing="row"] {
 .rack-wh-key-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); }
 .rack-wh-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--sp-2); }
 .rack-wh-form-grid label { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
-.rack-wh-form-grid input, .rack-wh-form-grid select {
+.rack-wh-form-grid input, .rack-wh-form-grid select, .rack-wh-form-grid textarea {
   padding: var(--sp-1) var(--sp-2); background: var(--input-bg); border: 1px solid var(--input-border);
   border-radius: var(--radius-sm); color: var(--fg-1); font-size: var(--fs-12);
 }
+.rack-wh-form-grid textarea { resize: vertical; }
 .rack-wh-form-wide { grid-column: 1 / -1; }
 .rack-wh-presets {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1);

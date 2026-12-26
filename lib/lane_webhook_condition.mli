@@ -13,6 +13,9 @@ val always : t
 
 val is_always : t -> bool
 
+val pointers : t -> Json_pointer.t list
+(** Every place the condition reads. *)
+
 val parse : Yojson.Safe.t -> (t, string) result
 (** A nonempty object of JSON Pointers to strings. A malformed pointer, a
     repeated one, or a value that is not a string is an error. *)

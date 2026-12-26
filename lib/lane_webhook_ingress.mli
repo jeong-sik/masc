@@ -28,6 +28,7 @@ val poke : config:Workspace.config -> installation_id:string -> binding_id:strin
     matching the binding's wire payload format, and immediately offers it to
     Patchbay without exposing signing key bytes. The receipt is stored as a
     test signal, which keeps no delivery ID. The connection's [deliver_when]
-    reads [payload] as it reads a sender's. *)
+    reads [payload] as it reads a sender's. Its [event_key] does not: each test
+    signal is a new event. *)
 val read_evidence : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   (Yojson.Safe.t option,string) result

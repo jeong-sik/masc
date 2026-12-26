@@ -442,6 +442,43 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
          (Store.body_unread_to_string unread)
    | Ok _ -> fail "changed context was accepted")
 
+(* The sender gives no delivery ID, and the connection declares the two fields
+   that tell its events apart. *)
+let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued =
+  let open Yojson.Safe.Util in
+  let get path =
+    let status, body = send ~meth:"GET" ~path ~headers:admin ~body:"" in
+    check int ("read " ^ path) 200 status;
+    Yojson.Safe.from_string body in
+  let post body =
+    let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body)) in
+    let status, reply = send ~meth:"POST" ~path:url ~headers:["X-Signature-256", signature] ~body in
+    check int "the delivery is accepted" 202 status;
+    let reply = Yojson.Safe.from_string reply in
+    member "event_id" reply |> to_string, member "state" reply |> to_string in
+  let connection = get ("/api/v1/lane-addons/webhooks?installation_id=" ^ installation)
+    |> member "declarations" |> index 0 |> member "bindings" |> index 0 in
+  check (list string) "the settings screen reads the declared fields" ["/orderId"; "/status"]
+    (member "event_key" connection |> to_list |> List.map to_string);
+  let notice ~sent status = Printf.sprintf {|{"orderId":42,"status":%S,"sentAt":%d}|} status sent in
+  let paid, state = post (notice ~sent:1 "paid") in
+  check string "the first notice is retained" "retained" state;
+  check (pair string string) "the same notice sent at another time is the event already received"
+    (paid, "already_retained") (post (notice ~sent:2 "paid"));
+  let refunded, state = post (notice ~sent:3 "refunded") in
+  check string "another status of the order is its own event" "retained" state;
+  let incomplete = {|{"orderId":42}|} in
+  let unnamed, _ = post incomplete in
+  let unnamed_again, state = post incomplete in
+  check string "a notice without one of the fields is new each time" "retained" state;
+  let receipt = get ("/api/v1/lane-webhook-receipts/" ^ paid) in
+  check int "the receipt counts both arrivals" 2 (member "attempts" receipt |> to_list |> List.length);
+  check int "and keeps the first body" 1 (member "payload" receipt |> member "sentAt" |> to_int);
+  await (fun () -> List.length (queued ()) >= 4);
+  check (list string) "the Keeper gets one row for each event"
+    (List.sort String.compare [paid; refunded; unnamed; unnamed_again])
+    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare)
+
 let record_slack_message ~base_path ~keeper_name =
   let module Attention = Keeper_external_attention in
   let secret = "fixture.private!" in
@@ -498,9 +535,10 @@ all_lanes=true
 [world.outputs.ordinary]
 all_lanes=true
 |} (installation ^ "-package") port);
-    let timing = match protocol with
+    let optional = match protocol with
       | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
-      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
+      | Hmac_sha256_v1 -> "event_key=[\"/orderId\",\"/status\"]\n"
+      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Bearer_v1 -> "" in
     let declaration = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
@@ -514,7 +552,7 @@ output_id=%S
 secret_name="test-signature"
 [binding]
 sources=[]
-|} installation manifest binding protocol_id timing port in
+|} installation manifest binding protocol_id optional port in
     write (Filename.concat directory (installation ^ ".toml")) declaration;
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";installation;binding;"test-signature"] in
@@ -556,6 +594,9 @@ sources=[]
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else if protocol = Config.Slack_v1 then
       check_slack ~config ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+        ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
+    else if protocol = Config.Hmac_sha256_v1 then
+      check_event_key ~installation ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =

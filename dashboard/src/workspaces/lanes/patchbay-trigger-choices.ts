@@ -87,7 +87,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
       'installTriggers 를 한 번 실행하고 권한을 허용합니다. 그 뒤로 캘린더가 바뀌거나 새 메일이 오면 이 주소로 보냅니다.',
       'Apps Script 와 iPhone 은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost 면 터널을 먼저 켜세요.',
       'iPhone 단축어는 URL의 콘텐츠 가져오기에서 방법 POST, 헤더 Authorization: Bearer <토큰>, 요청 본문 JSON 으로 같은 주소를 부릅니다.',
-      '단축어 본문에는 id 를 넣고 값으로 현재 날짜(ISO 8601)를 고르세요. 본문이 매번 같으면 두 번째부터는 받지 않습니다.',
+      '단축어 본문은 매번 같아도 됩니다. id 가 없는 요청은 보낼 때마다 새 이벤트로 받습니다.',
     ],
     example: 'apps_script',
   },

@@ -50,6 +50,7 @@ import {
   type WebhookKey,
   type WebhookPresetTemplate,
 } from './addon-webhooks'
+import { eventKeyLabel, eventKeyText, takesEventKey } from './webhook-event-key'
 
 export interface AddonWebhooksPanelProps {
   readonly fileName: string
@@ -101,7 +102,8 @@ function initialDraft(
       secretName: editing.secretName,
       timestampToleranceSeconds: editing.timestampToleranceSeconds !== null
         ? String(editing.timestampToleranceSeconds)
-        : ''
+        : '',
+      eventKey: eventKeyText(editing.eventKey),
     }
   }
   const existingBindings = inventory?.bindings ?? []
@@ -125,6 +127,7 @@ function initialDraft(
       protocol: preset.protocol,
       secretName: `${id}_key`,
       timestampToleranceSeconds: webhookTolerance(preset.protocol, preset.direction),
+      eventKey: '',
     }
   }
   const defaultOutput = inventory?.availableOutputs[0] ?? 'received'
@@ -140,6 +143,7 @@ function initialDraft(
     protocol: 'github_v1',
     secretName: '',
     timestampToleranceSeconds: '',
+    eventKey: '',
   }
 }
 
@@ -156,9 +160,9 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<WebhookDraft>(() => initialDraft(inventory, null))
-  const editField = (field: 'port' | 'keeperName' | 'secretName' | 'timestampToleranceSeconds' | 'destination') =>
+  const editField = (field: 'port' | 'keeperName' | 'secretName' | 'timestampToleranceSeconds' | 'eventKey' | 'destination') =>
     (event: SyntheticEvent) => {
-      const value = (event.currentTarget as HTMLInputElement | HTMLSelectElement).value
+      const value = (event.currentTarget as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value
       setDraft(cur => ({ ...cur, [field]: value }))
     }
   const [formError, setFormError] = useState<string | null>(null)
@@ -411,6 +415,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     ? (inventory?.availableOutputs ?? ['received'])
     : (inventory?.availableActions ?? ['send'])
   const draftProtocolInfo = webhookGuide(draft.protocol, draft.direction)
+  const draftTakesEventKey = draft.direction === 'inbound' && takesEventKey(draft.protocol)
   const otherBindings = (bindings ?? []).filter(b => b.id !== editingId)
   const sharedPort = draft.direction === 'inbound' && otherBindings.some(b =>
     b.direction === draft.direction && b.port === draft.port.trim())
@@ -583,6 +588,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">전달 조건</span>
                       <code className="mono rack-wh-code">${webhookConditionLabel(binding.deliverWhen)}</code>
+                    </div>
+                  `}
+                  ${eventKeyLabel(binding.eventKey) !== null && html`
+                    <div className="rack-wh-meta-line">
+                      <span className="rack-wh-meta-k">같은 알림으로 볼 칸</span>
+                      <code className="mono rack-wh-code">${eventKeyLabel(binding.eventKey)}</code>
                     </div>
                   `}
                   <div className="rack-wh-meta-line">
@@ -947,6 +958,19 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                 />
               </label>
             `}
+            ${draftTakesEventKey && html`
+              <label className="rack-wh-form-wide">
+                <span>같은 알림으로 볼 칸 (event_key · 선택)</span>
+                <textarea
+                  className="mono"
+                  rows="3"
+                  value=${draft.eventKey}
+                  placeholder=${'예:\n/orderId\n/status'}
+                  disabled=${formBusy}
+                  onInput=${editField('eventKey')}
+                />
+              </label>
+            `}
             ${draft.direction === 'outbound' && html`
               <label className="rack-wh-form-wide">
                 <span>발신 대상 HTTPS URL</span>
@@ -964,6 +988,11 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
           <div className="rack-wh-key-note">
             <strong>${draftProtocolInfo.shortLabel}</strong> · 호환: ${draftProtocolInfo.providers.join(', ')} · 규격: <span className="mono">${draftProtocolInfo.headerSpec}</span>
           </div>
+          ${draftTakesEventKey && html`
+            <div className="rack-wh-key-note">
+              같은 알림으로 볼 칸은 보내는 쪽이 id 를 주지 않을 때 씁니다. 본문의 칸을 한 줄에 하나씩 적으면, 적은 칸의 값이 모두 같은 알림은 다시 와도 한 번만 전달합니다. 다른 알림일 때 값이 달라지는 칸은 빠짐없이 적으세요. 주문 번호만 적으면 결제와 취소가 한 알림이 됩니다. 비워 두면 id 가 없는 알림은 올 때마다 새 이벤트입니다.
+            </div>
+          `}
           ${sharedPort && html`
             <div className="rack-wh-key-note" role="status">같은 포트의 연결은 배선을 공유합니다. 기존 대상도 이벤트를 받습니다.</div>
           `}

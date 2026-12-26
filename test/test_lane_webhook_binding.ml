@@ -154,6 +154,78 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
      "outbound", outbound_raw, review])
 
+let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
+    | [inbound; outbound] -> inbound, outbound | _ -> fail "one connection each way" in
+  let declare ?(protocol="hmac_sha256_v1") ?(raw=inbound_raw) fields = match raw with
+    | `Assoc held ->
+        C.parse (`List [`Assoc (("protocol",`String protocol)::fields @ List.remove_assoc "protocol" held)])
+    | _ -> fail "object" in
+  let pointers names = `List (List.map (fun name -> `String name) names) in
+  let key names = ["event_key",pointers names] in
+  let declared = declare (key ["/orderId";"/status"]) |> ok in
+  check bool "the declaration keeps the fields as written" true
+    (Yojson.Safe.Util.member "event_key" (C.to_json (List.hd declared)) = pointers ["/orderId";"/status"]);
+  check bool "no key writes no field" false
+    (List.mem_assoc "event_key" (Yojson.Safe.Util.to_assoc inbound_raw));
+  let resolve webhooks = input ~base_path {d with webhooks} |> bound in
+  check bool "a connection without a key has none" true (Option.is_none (B.event_key (resolve d.webhooks)));
+  let name_under webhooks text =
+    let key = match B.event_key (resolve webhooks) with
+      | Some key -> key | None -> fail "the declared key is missing" in
+    Lane_webhook_event_key.name key (Yojson.Safe.from_string text) in
+  let name = name_under declared in
+  let paid = match name {|{"orderId":42,"status":"paid","sentAt":1}|} with
+    | Some paid -> paid | None -> fail "both fields hold a value" in
+  List.iter (fun (label, same) -> check (option string) label (Some paid) same)
+    ["the rest of the payload does not count", name {|{"sentAt":2,"status":"paid","orderId":42}|};
+     "nor does the order of the fields in the declaration",
+       name_under (declare (key ["/status";"/orderId"]) |> ok) {|{"orderId":42,"status":"paid"}|}];
+  let differ label a b =
+    check bool label true (Option.is_some a && Option.is_some b && a <> b) in
+  differ "another value is another event" (Some paid) (name {|{"orderId":42,"status":"refunded"}|});
+  differ "a number is not its text" (Some paid) (name {|{"orderId":"42","status":"paid"}|});
+  differ "a value belongs to its field" (name {|{"orderId":"a","status":"b"}|}) (name {|{"orderId":"b","status":"a"}|});
+  differ "a long integer keeps every digit" (name {|{"orderId":123456789012345678901,"status":"paid"}|})
+    (name {|{"orderId":123456789012345678902,"status":"paid"}|});
+  List.iter (fun (label, text) -> check (option string) label None (name text))
+    ["a missing field makes no name", {|{"orderId":42}|};
+     "nor does null", {|{"orderId":42,"status":null}|};
+     "nor a blank text", {|{"orderId":42,"status":" "}|};
+     "nor a number with a fraction", {|{"orderId":42.5,"status":"paid"}|};
+     "nor true or false", {|{"orderId":42,"status":true}|};
+     "nor an object", {|{"orderId":42,"status":{"name":"paid"}}|};
+     "nor a list", {|{"orderId":[42],"status":"paid"}|};
+     "nor a payload without fields", {|"paid"|}];
+  let body = {|{"orderId":42,"status":"paid"}|} in
+  (match Lane_webhook_wire.authenticate ~inbound:(resolve declared) ~now:0. ~body
+           ~headers:["X-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:"fixture-secret" body));
+                     "X-Delivery-Id",paid] with
+   | Ok accepted -> check bool "a sender cannot give such a name as its ID" true
+       (accepted.delivery = Lane_webhook_wire.Unnamed)
+   | Error _ -> fail "the signed delivery was refused");
+  let condition = "deliver_when",`Assoc ["/status",`String "paid"] in
+  check bool "a key may hold more than the condition reads" true
+    (Result.is_ok (declare (condition :: key ["/orderId";"/status"])));
+  check bool "the outbound connection is good without a key" true (Result.is_ok (declare ~raw:outbound_raw []));
+  List.iter (fun (label, refused) -> check bool label true (Result.is_error refused))
+    ["an empty key", declare (key []);
+     "a text instead of a list", declare ["event_key",`String "/orderId"];
+     "an item that is no text", declare ["event_key",`List [`Int 1]];
+     "a field that is no pointer", declare (key ["orderId"]);
+     "a bad escape", declare (key ["/a~2"]);
+     "a field named twice", declare (key ["/orderId";"/orderId"]);
+     "a key without a field that the condition reads", declare (condition :: key ["/orderId"]);
+     "an outbound connection", declare ~raw:outbound_raw (key ["/orderId"])];
+  let tolerance = ["timestamp_tolerance_seconds",`Int 300] in
+  List.iter (fun (protocol, fields) ->
+    check bool (protocol ^ " is a connection without a key") true (Result.is_ok (declare ~protocol fields));
+    check bool (protocol ^ " takes no key") true
+      (Result.is_error (declare ~protocol (key ["/orderId"] @ fields))))
+    ["masc_v1",[]; "github_v1",[]; "linear_v1",[]; "vercel_v1",[]; "cloudevents_v1",[]; "cloudevents_hmac_v1",[];
+     "standard_v1",tolerance; "stripe_v1",tolerance; "slack_v1",tolerance];
+  check bool "bearer_v1 takes one" true (Result.is_ok (declare ~protocol:"bearer_v1" (key ["/orderId"]))))
+
 let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ _ ->
   let root = Filename.concat base_path "private-keys" in Unix.mkdir root 0o700;
   let key = Filename.concat root "key" in write key "synthetic-only"; Unix.chmod key 0o600;
@@ -1070,6 +1142,7 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "the declared fields name an event" `Quick test_event_key;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;

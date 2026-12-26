@@ -3,12 +3,23 @@ rfc: "a-person-asks-their-own-runtime-for-a-draft-patch"
 title: "사람이 고른 자기 런타임에게 말로 물어 패치 초안을 받는다"
 status: Draft
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-26
 author: jeong-sik
 related: ["a-patch-cable-connects-named-jacks-across-modules"]
 ---
 
 # RFC a-person-asks-their-own-runtime-for-a-draft-patch: 사람이 고른 자기 런타임에게 말로 물어 패치 초안을 받는다
+
+> **2026-12-26 구현 메모.** 아래는 최초 제안입니다. [사용 절차](../guides/patchbay-walkthrough.md#작업-계획서를-보고-첫-연결-만들기)를
+> 기준으로 실행 경계를 좁혔습니다. 지금은 개인 계정을 준비하고 격리한 클라이언트를
+> 실행하는 서버의 개인 턴 경로에 `GET /api/v1/auth/patch-plans/runtimes`와
+> `POST /api/v1/auth/patch-plans`를 둡니다. 본인 소유와 Direct 호출을
+> `Authz_turn_facts.own_model`로 확인하고 `Runtime_account_access.Own_account`로
+> 호출할 계정과 네이티브 도구 제한을 확인합니다. 모델은 현재 케이블과 계획만 읽고
+> 보통 연결의 추가·제거 목록을 제안합니다. 서버가 원본에 반영해
+> `Patchbay_patch_store.check`로 검사하고 편집기는 기존 `Query.patchbayDraft`로
+> 그립니다. 저장·켜기·권한·승인 규칙·심판과 대화 전달 설정은 이 도구로 바꿀 수
+> 없습니다. §3의 실제 모델 평가는 고정 답변을 사용한 회귀 시험과 구별합니다.
 
 - 상태: **초안.** 운영자 요청(2026-12-08): 「자동 패치베이 만드는 기능은 여튼 있으면 좋겠음, 런타임 선택해서 질문하게」.
 - 코드 좌표는 `origin/main` `b75b585eff3` 에서 읽었다.

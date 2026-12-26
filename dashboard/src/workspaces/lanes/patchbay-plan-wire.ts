@@ -1,0 +1,94 @@
+/** Personal turns run through the account API. The rack still reads the checked
+ * document through patchbayDraft and saves through savePatch. */
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import type { Result } from '../../lib/result'
+import { expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
+
+const path = '/api/v1/auth/patch-plans'
+const context = '패치 연결 제안'
+
+export interface PlanRuntime {
+  readonly id: string
+  readonly model: string
+  readonly availability: 'available' | 'unsupported' | 'unavailable'
+}
+export interface PlanRequest {
+  readonly runtimeId: string
+  readonly plan: string
+  readonly patchId: string
+  readonly draftToml: string
+  readonly expectedRevision: string | null
+}
+export type PlanAnswer =
+  | { readonly kind: 'reply'; readonly message: string }
+  | {
+      readonly kind: 'proposed'
+      readonly explanation: string
+      readonly toml: string
+      readonly added: readonly string[]
+      readonly removed: readonly string[]
+      readonly activationBlocked: string | null
+    }
+
+export interface PatchPlanner {
+  readonly choices: (account: string, signal: AbortSignal) => Promise<Result<readonly PlanRuntime[], ApiError>>
+  readonly ask: (account: string, request: PlanRequest, signal: AbortSignal) => Promise<Result<PlanAnswer, ApiError>>
+}
+
+function required(row: Record<string, unknown>, field: string): string {
+  const value = expectRequiredStringField(row, field, context)
+  if (value.trim() === '') throw new Error(`비어 있는 응답 항목 · ${field}`)
+  return value
+}
+
+export function readPlanRuntimes(raw: unknown): readonly PlanRuntime[] {
+  const rows = expectRequiredArrayField(expectWireRecord(raw, context), 'runtimes', context)
+  const seen = new Set<string>()
+  return rows.map((item): PlanRuntime => {
+    const row = expectWireRecord(item, context)
+    const id = required(row, 'runtime_id')
+    const availability = required(row, 'availability')
+    if (seen.has(id) || (availability !== 'available' && availability !== 'unsupported' && availability !== 'unavailable')) {
+      throw new Error('런타임과 사용 가능 여부를 확인할 수 없습니다.')
+    }
+    seen.add(id)
+    return { id, model: required(row, 'model'), availability }
+  })
+}
+
+export function readPlanAnswer(raw: unknown): PlanAnswer {
+  const row = expectWireRecord(raw, context)
+  const kind = required(row, 'kind')
+  if (kind === 'reply') return { kind, message: required(row, 'message') }
+  if (kind !== 'proposed') throw new Error('제안 형식을 확인할 수 없습니다.')
+  const seen = new Set<string>()
+  const ids = (field: string) => expectRequiredArrayField(row, field, context).map((id) => {
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) throw new Error('변경할 연결을 구별할 수 없습니다.')
+    seen.add(id)
+    return id
+  })
+  const added = ids('added')
+  const removed = ids('removed')
+  if (seen.size === 0) throw new Error('바뀐 연결이 없습니다.')
+  return {
+    kind, added, removed,
+    toml: required(row, 'toml'),
+    explanation: required(row, 'explanation'),
+    activationBlocked: row.activation_blocked === null ? null : required(row, 'activation_blocked'),
+  }
+}
+
+const headers = (account: string) => ({ 'X-Masc-Expected-User-Id': account })
+
+export const patchPlanner: PatchPlanner = {
+  choices: (account, signal) => apiGet(`${path}/runtimes`, {
+    headers: headers(account), signal, cache: 'no-store', decode: readPlanRuntimes,
+  }),
+  ask: (account, request, signal) => apiMutate('POST', path, {
+    runtime_id: request.runtimeId,
+    plan: request.plan,
+    patch_id: request.patchId,
+    draft_toml: request.draftToml,
+    expected_revision: request.expectedRevision,
+  }, { headers: headers(account), signal, decode: readPlanAnswer }),
+}

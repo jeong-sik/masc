@@ -1,0 +1,167 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { h } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { inJack, outJack } from './patchbay-address'
+import { createEmptyPatch, renderPatchToml, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
+import { goalPlan, reviewedConnections, type Proposal } from './patchbay-plan'
+import { PatchPlanAction, type PlanActionProps } from './patchbay-plan-sheet'
+import { readPlanAnswer, readPlanRuntimes, type PatchPlanner, type PlanAnswer } from './patchbay-plan-wire'
+import { PatchbayRack } from './patchbay-rack'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+
+const saved: PatchbayPatch = { ...createEmptyPatch('work'), revision: 'first' }
+const cable: PatchbayCable = {
+  id: 'route', fromJack: outJack('domain:tasks', 'task_submitted'), toJack: inJack('keeper:review', 'inbox'),
+  wake: 'NOW', gate: null, excludeActor: false, whenFilter: 'any',
+}
+const candidate = { ...saved, cables: [cable] }
+const proposal: Proposal = {
+  kind: 'proposed', explanation: '제출 시 리뷰 담당자에게 전달합니다.', added: [cable.id], removed: [],
+  toml: renderPatchToml(candidate), activationBlocked: null,
+}
+const signed = makeSignedInSession({ role: 'worker' })
+const runtime = { id: 'mine', model: 'Reviewer', availability: 'available' as const }
+const editor = { ...saved, editBase: { current: saved } }
+const snapshot: PatchbaySnapshot = {
+  patches: [saved], groups: [], refusedGroups: [], refusedPatches: [], shutGuestPaths: [],
+  templates: [], refusedTemplates: [], availableTools: [], availableAddons: [], outJacks: [],
+  goalThroughput: { linkedGoalIds: [] }, passageReadError: null, passageUnreadQueues: [],
+  passageOldestAt: null, passageUnreadableLines: null, configuredKeeperNames: ['review'], unresolvedKeepers: [],
+}
+function inputs(ask: PatchPlanner['ask'] = async () => ok(proposal)): PlanActionProps {
+  return {
+    account: signed.accountId, epoch: currentSessionEpoch(), draft: editor, stored: saved, isNew: false,
+    taken: ['work'], groups: new Map(), goals: [], disabled: false, onOpen: vi.fn(), apply: vi.fn(),
+    planner: { choices: async () => ok([runtime]), ask: vi.fn(ask) },
+    view: vi.fn(async () => ok({ kind: 'viewed' as const, patch: candidate })),
+  }
+}
+async function begin(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByTestId('pb-plan-open'))
+  const selector = await view.findByLabelText('내 런타임')
+  const submit = view.getByRole('button', { name: '연결 제안받기' })
+  fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '제출할 때 리뷰 담당자에게 전달' } })
+  expect(submit.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(selector, { target: { value: runtime.id } })
+  await act(async () => { fireEvent.click(submit) })
+  return submit
+}
+
+beforeEach(() => {
+  bumpSessionEpoch()
+  authSession.value = signed
+})
+afterEach(() => {
+  cleanup()
+  resetAuthStateForTests()
+  vi.restoreAllMocks()
+})
+
+describe('planning a patch', () => {
+  it('projects through the server, applies only on request, and saves on the original revision', async () => {
+    const { planner, view: viewDraft } = inputs()
+    const savePatch = vi.fn(async () => ok({ kind: 'saved' as const, patch: { ...candidate, revision: 'second' } }))
+    const transport: PatchbayTransport = {
+      ...defaultPatchbayTransport, planner, viewDraft, savePatch, loadSnapshot: async () => ok(snapshot),
+    }
+    const view = render(h(PatchbayRack, { isAdmin: false, canWrite: true, transport, initialSnapshot: snapshot }))
+    await begin(view)
+    const apply = await view.findByRole('button', { name: '초안에 반영' })
+    expect(planner.ask).toHaveBeenCalledWith(signed.accountId,
+      { runtimeId: runtime.id, patchId: 'work', plan: '제출할 때 리뷰 담당자에게 전달',
+        draftToml: renderPatchToml(saved), expectedRevision: 'first' }, expect.anything())
+    expect(viewDraft).toHaveBeenCalledWith('work', proposal.toml, expect.anything())
+    expect(view.queryByTestId('patchbay-unsaved-tag')).toBeNull()
+    expect(savePatch).not.toHaveBeenCalled()
+    fireEvent.click(apply)
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.getByTestId('patchbay-unsaved-tag')).toBeTruthy()
+    expect(savePatch).not.toHaveBeenCalled()
+    fireEvent.click(view.getByTestId('patchbay-save-btn'))
+    await waitFor(() => expect(savePatch).toHaveBeenCalledWith('work', proposal.toml, false, 'first'))
+  })
+
+  it('starts an unsaved, switched-off document on an empty rack', async () => {
+    const base = inputs()
+    const props = { ...base, draft: null, stored: null, taken: [],
+      view: async (id: string) => ok({ kind: 'viewed' as const, patch: { ...candidate, id } }) }
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    fireEvent.click(await view.findByRole('button', { name: '초안에 반영' }))
+    expect(props.planner.ask).toHaveBeenCalledWith(signed.accountId, expect.objectContaining({ expectedRevision: null }), expect.anything())
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, cables: [cable] }))
+  })
+
+  it('a question is plain text, leaves the document alone and permits a corrected request', async () => {
+    const props = inputs(async () => ok({ kind: 'reply', message: '어느 팀인가요?' }))
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    await view.findByText('어느 팀인가요?')
+    expect(props.view).not.toHaveBeenCalled()
+    expect(props.apply).not.toHaveBeenCalled()
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수팀입니다.' } })
+    expect(view.queryByText('어느 팀인가요?')).toBeNull()
+  })
+
+  it('withholds approval after another editor saves the file', async () => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    await view.findByRole('button', { name: '초안에 반영' })
+    view.rerender(h(PatchPlanAction, { ...props, stored: { ...saved, revision: 'another' } }))
+    const apply = view.getByRole('button', { name: '초안에 반영' })
+    expect(apply.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(apply)
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('prevents duplicate spending and discards a delayed answer across a login change', async () => {
+    let finish!: (answer: PlanAnswer) => void
+    const pending = new Promise<PlanAnswer>((resolve) => { finish = resolve })
+    const props = inputs(async () => ok(await pending))
+    const view = render(h(PatchPlanAction, props))
+    const submit = await begin(view)
+    fireEvent.click(submit)
+    expect(props.planner.ask).toHaveBeenCalledTimes(1)
+    act(() => { bumpSessionEpoch() })
+    await act(async () => { finish(proposal); await pending })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(props.view).not.toHaveBeenCalled()
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('leaves local authority and unrelated edits with the editor and refuses hidden changes', () => {
+    const origin = { ...editor, description: 'keep', clearedOutsideText: true }
+    const answer = reviewedConnections(origin, { ...candidate, operatorAuthority: true }, proposal)
+    expect(answer.ok && answer.value.patch).toMatchObject({
+      description: 'keep', clearedOutsideText: true, operatorAuthority: false, cables: [cable],
+    })
+    expect(answer.ok && answer.value.patch.editBase).toBe(origin.editBase)
+    expect(reviewedConnections(origin, { ...candidate, enabled: true }, proposal).ok).toBe(false)
+    expect(reviewedConnections(origin, candidate, { ...proposal, added: ['elsewhere'] }).ok).toBe(false)
+    const extra = { ...cable, id: 'different', gate: 'approval_clear' }
+    expect(reviewedConnections(candidate,
+      { ...candidate, cables: [{ ...cable, wake: 'CARRY' }, extra] }, { ...proposal, added: [extra.id] }).ok).toBe(false)
+    const remove = reviewedConnections(candidate, editor, { ...proposal, added: [], removed: [cable.id] })
+    expect(remove.ok && remove.value.removed).toEqual([cable])
+  })
+
+  it('reads the selected goal without copying its review or evidence', () => {
+    const goal = { id: 'goal-7', title: '검토', procedure: '제출 때 전달', measureText: '검토 완료', lastReviewNote: '비공개' }
+    expect(goalPlan(goal)).toBe('검토 (goal-7)\n\n검토 완료\n\n제출 때 전달')
+  })
+
+  it('rejects ambiguous runtime identities, partial data and contradictory changes', () => {
+    const row = { runtime_id: 'me', model: 'model', availability: 'available' }
+    expect(() => readPlanRuntimes({ runtimes: [row, row] })).toThrow()
+    expect(() => readPlanRuntimes({ runtimes: [{ ...row, availability: 'maybe' }] })).toThrow()
+    expect(() => readPlanAnswer({ ...proposal, activation_blocked: null, removed: [cable.id] })).toThrow()
+    expect(() => readPlanAnswer({ ...proposal })).toThrow()
+    expect(readPlanAnswer({ kind: 'reply', message: '확인' })).toEqual({ kind: 'reply', message: '확인' })
+  })
+})

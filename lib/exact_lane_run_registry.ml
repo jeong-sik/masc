@@ -175,18 +175,14 @@ let input_to_yojson = function
 type payload_source =
   | In_file of
       { bytes : int
-      ; sha256 : Agent_core_sha256.t
+      ; sha256 : string
       }
   | In_row
 
 let payload_source_to_yojson ~value source =
   match source with
   | In_file { bytes; sha256 } ->
-    `Assoc
-      [ "kind", `String "file"
-      ; "bytes", `Int bytes
-      ; "sha256", `String (Agent_core_sha256.to_hex sha256)
-      ]
+    `Assoc [ "kind", `String "file"; "bytes", `Int bytes; "sha256", `String sha256 ]
   | In_row -> `Assoc [ "kind", `String "row"; "value", value ]
 ;;
 
@@ -201,11 +197,6 @@ let payload_source_of_yojson json =
   | "file" ->
     let* fields = exactly [ "kind"; "bytes"; "sha256" ] in
     let* sha256 = Json.string_field "sha256" fields in
-    let* sha256 =
-      Agent_core_sha256.of_hex sha256
-      |> Result.map_error (fun error ->
-        "payload sha256: " ^ Agent_core_sha256.hex_error_to_string error)
-    in
     (match List.assoc_opt "bytes" fields with
      | Some (`Int bytes) when bytes >= 0 -> Ok (In_file { bytes; sha256 }, `Null)
      | Some _ | None -> Error "payload bytes must be a non-negative integer")
@@ -567,10 +558,9 @@ type payload_kind =
   | Output_payload
 
 let payload_leaf kind ~sha256 =
-  let digest = Agent_core_sha256.to_hex sha256 in
   match kind with
-  | Input_payload -> Printf.sprintf "input-%s.json" digest
-  | Output_payload -> Printf.sprintf "output-%s.json" digest
+  | Input_payload -> Printf.sprintf "input-%s.json" sha256
+  | Output_payload -> Printf.sprintf "output-%s.json" sha256
 ;;
 
 (* A run id names a directory. Producers mint them with [Random_id.prefixed];
@@ -600,7 +590,7 @@ let payload_path ~log_path ~run_id kind ~sha256 =
    out and hashed on a worker. *)
 let write_payload ~log_path ~run_id kind value =
   let text, sha256 =
-    Json_text.encode ~name:__FUNCTION__ value (fun text -> text, Agent_core_sha256.digest_string text)
+    Json_text.encode ~name:__FUNCTION__ value (fun text -> text, Agent_core_sha256.hex text)
   in
   match
     Keeper_fs.save_bytes_durable_atomic (payload_path ~log_path ~run_id kind ~sha256) text
@@ -1003,12 +993,26 @@ let sweep_payload_dirs t ~log_path =
           remove_payload_directory ~parent ~directory ~log_path ~run_id:name
             ~on_unlink ~on_directory_removed
         | Some keep ->
-          (* Only the original retained digest names survive. A leaf link is
-             either retained by that name or unlinked through the held parent;
-             its target is never opened for cleanup. A foreign entry is kept
-             and reported through [failed_root_entries], not swallowed. *)
-          let foreign = remove_files_in directory ~keep ~on_unlink in
-          if foreign = [] then Ok () else Error ()) with
+          let missing =
+            String_set.diff keep (String_set.of_list (Payload_directory.names directory))
+          in
+          if not (String_set.is_empty missing)
+          then (
+            (* A payload file is written before the row that names it. When a
+               name is not here, the row's digest is damaged or the file is
+               lost, and the file no row names may be the one this row meant. *)
+            Log.Keeper.warn
+              "exact_lane_run_registry: the row of %s names %s, which its directory does not hold; no file of the run is removed"
+              name
+              (String.concat ", " (String_set.elements missing));
+            Error ())
+          else (
+            (* Only the original retained digest names survive. A leaf link is
+               either retained by that name or unlinked through the held parent;
+               its target is never opened for cleanup. A foreign entry is kept
+               and reported through [failed_root_entries], not swallowed. *)
+            let foreign = remove_files_in directory ~keep ~on_unlink in
+            if foreign = [] then Ok () else Error ())) with
       | Some result -> result
       | None ->
         (* Non-directory entries, including directory links, cannot be opened
@@ -1225,7 +1229,7 @@ let read_payload_file ~log_path ~run_id kind ~bytes ~sha256 ~missing =
     Error
       (Invalid_payload
          (Printf.sprintf "%s holds %d bytes; its row recorded %d" path (String.length text) bytes))
-  | text when not (Agent_core_sha256.equal (Agent_core_sha256.digest_string text) sha256) ->
+  | text when not (String.equal (Agent_core_sha256.hex text) sha256) ->
     Error (Invalid_payload (Printf.sprintf "%s does not match the SHA-256 its row recorded" path))
   | text ->
     (match Yojson.Safe.from_string text with

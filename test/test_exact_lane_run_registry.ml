@@ -729,12 +729,8 @@ let test_invalid_measured_duration_cannot_mutate_a_run () =
    second is the shape the previous version wrote (the input value inside the
    row), and changing the decoder means changing both fixtures and
    [storage_filename] in one commit. *)
-let registration_row_with_digest =
-  Printf.sprintf
-    {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"file","bytes":20,"sha256":"%s"}}}|}
-
 let current_registration_row =
-  registration_row_with_digest "4f8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"
+  {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"file","bytes":20,"sha256":"4f8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"}}}|}
 
 let inline_input_registration_row =
   {|{"event":"register","id":"exact-board-attention-pin","started_at":30.0,"registration":{"lane":"board_attention_exact","actor":"keeper-a","input":{"kind":"exact","payload":{"candidate_id":"c"}}}}|}
@@ -756,13 +752,7 @@ let test_store_version_pins_the_registration_shape () =
   check (pair int int) "a registration row of this version is read and accepted"
     (1, 0) (malformed_lines current_registration_row);
   check (pair int int) "an input value inside the row is rejected, not read"
-    (1, 1) (malformed_lines inline_input_registration_row);
-  (* The digest names the payload file that the start-up sweep keeps. *)
-  check (pair int int) "a row whose payload digest is damaged is rejected, not read"
-    (1, 1)
-    (malformed_lines
-       (registration_row_with_digest
-          "4F8c3b7d2a1e9f6c5b0a8d7e6f5c4b3a2918273645546372819a0b1c2d3e4f50"))
+    (1, 1) (malformed_lines inline_input_registration_row)
 ;;
 
 (* The retained-run bound exists to serve the lane run screens, which page
@@ -969,6 +959,39 @@ let test_replay_opens_the_directories_of_runs_it_settled () =
     check bool (run_id ^ " run keeps its input") true
       (run.input_availability = R.Available));
   remove_if_exists path
+;;
+
+(* The digest in a run's row is the name of its payload file. With one digit of
+   it damaged, the run's real file looks like one that no row names. The start
+   leaves the files of such a run alone, whether or not the damaged text still
+   is a digest. *)
+let test_a_damaged_digest_does_not_cost_a_run_its_payload () =
+  List.iter
+    (fun (label, damaged_digit) ->
+       let path = fresh_log_path "exact-lane-damaged-digest-" in
+       Fun.protect ~finally:(fun () -> remove_if_exists path) (fun () ->
+         let registry = R.create ~path () in
+         R.register_running registry ~run_id:"interrupted" ~lane:R.Librarian ~actor:"fixture"
+           ~started_at:1.0 ~input:(R.Exact_input (`String "actual input"));
+         let input = payload_file path ~run_id:"interrupted" "input" in
+         let digest = Agent_core_sha256.hex (Fs_compat.load_file input) in
+         let damaged = damaged_digit digest.[0] ^ String.sub digest 1 63 in
+         Fs_compat.save_file path
+           (String_util.replace_substring ~needle:digest ~by:damaged (Fs_compat.load_file path));
+         Fs_compat.invalidate_cached_writer path;
+         let replayed = R.replay path in
+         check bool (label ^ ": the input is still on disk") true (Sys.file_exists input);
+         let run = R.get replayed ~run_id:"interrupted" |> Option.get in
+         check bool (label ^ ": and the run says that it cannot be read") true
+           (run.input_availability = R.Unavailable R.Missing_registration);
+         match (R.startup_observation replayed).payload_sweep with
+         | R.Swept counts ->
+           check int (label ^ ": the directory is counted as not swept") 1
+             counts.failed_root_entries
+         | R.Not_attempted | R.Replay_not_trusted | R.Root_absent | R.Root_unavailable
+         | R.Sweep_scope_failed _ ->
+           fail "a readable log did not record its sweep"))
+    [ "another digest", (function '0' -> "1" | _ -> "0"); "no digest", (fun _ -> "x") ]
 ;;
 
 let registration_row lane_key =
@@ -2180,6 +2203,8 @@ let () =
             test_replay_removes_payload_files_no_row_names
         ; test_case "replay opens the directories of the runs it settled" `Quick
             test_replay_opens_the_directories_of_runs_it_settled
+        ; test_case "a damaged digest does not cost a run its payload" `Quick
+            test_a_damaged_digest_does_not_cost_a_run_its_payload
         ; test_case "a partial replay leaves payload files alone" `Quick
             test_a_partial_replay_leaves_payload_files_alone
         ; test_case "a replay that skipped an unreadable row leaves payload files alone" `Quick

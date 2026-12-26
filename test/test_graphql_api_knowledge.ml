@@ -1391,7 +1391,7 @@ let test_wiki_save_mutation () =
     (without_cas |> member "currentPage" |> member "detail" |> member "bodyMarkdown" |> to_string);
   let stale =
     save
-      (input ~expected_revision:0
+      (input ~expected_revision:1
          ~expected_sha256:Agent_core_sha256.(to_hex (digest_string "stale"))
          "relay-save")
   in
@@ -1402,6 +1402,23 @@ let test_wiki_save_mutation () =
     "SaveWikiPageValidationFailure" (malformed |> member "__typename" |> to_string);
   Alcotest.(check string) "the malformed field is named" "expectedSha256"
     (malformed |> member "field" |> to_string);
+  (match
+     Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug:"relay-save"
+       ~body_str:
+         (Yojson.Safe.to_string
+            (`Assoc
+              [ "expected_revision", `Int 1
+              ; "expected_sha256", `String (String.sub created_sha 0 63)
+              ; "body", `String "second"
+              ]))
+       ()
+   with
+   | Ok _ -> Alcotest.fail "the HTTP save took a digest that is cut short"
+   | Error (status, answer) ->
+     Alcotest.(check int) "over HTTP it is a wrong field, not a conflict" 422
+       (Httpun.Status.to_code status);
+     Alcotest.(check string) "and the field is named" "expected_sha256"
+       (answer |> member "error" |> member "field" |> to_string));
   let updated = save (input ~expected_revision:1 ~expected_sha256:created_sha "relay-save") in
   Alcotest.(check string) "valid update succeeds" "SaveWikiPageSuccess"
     (updated |> member "__typename" |> to_string);

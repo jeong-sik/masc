@@ -31,12 +31,15 @@ third-party requests. For HTML previews, the dashboard automatically injects \
 the @layer masc-foundation design system (Pretendard/JetBrains Mono stacks, \
 .masc-* layout/KPI/badge/callout/timeline/diagram primitives, and live OKLCH \
 dark/light/preset theme token tracking for unstyled HTML and MASC-opted-in HTML \
-via data-masc-foundation="on", .masc-* classes, @layer masc-fallback, or \
+via data-masc-foundation="on" or "theme", .masc-* classes, @layer masc-fallback, or \
 undeclared exact MASC color tokens; custom color-styled HTML without opt-in \
 stays in color-preserving mode with light fallback tokens for paired chart \
 cards) and synthesizes accessible inline SVG previews for \
 figure[data-masc-chart="column|bar|line|pie"] tables (Dashboard preview only) \
-while preserving stored bytes untouched. Setting data-masc-foundation="off" on \
+while preserving stored bytes untouched. To style .masc-card and .masc-action \
+with the dashboard's textures and button colors, use <html data-masc-foundation="on" data-masc-surfaces>. \
+The "theme" alias also requires data-masc-surfaces. Shared links use plain cards \
+and button colors that follow the reader's light or dark mode. Setting data-masc-foundation="off" on \
 <html> returns the raw HTML unmodified, disabling both foundation CSS injection \
 and data-masc-chart SVG synthesis. Structure HTML reports visually for their \
 subject using KPI grids, splits, timelines, inline <svg>, and data-masc-chart \
@@ -80,6 +83,8 @@ For HTML artifacts, prefer visual structuring matched to the subject: declare <h
 use @layer masc-foundation tokens and semantic primitives (.masc-doc, .masc-hero, .masc-grid, .masc-split, .masc-kpi, \
 .masc-badge, .masc-callout, .masc-bar, .masc-timeline/.masc-step, .masc-kv, .masc-diagram, .masc-code-block/.masc-code-head/.masc-code-lang), \
 inline <svg viewBox> diagrams, and <details> for drill-down evidence (see html-artifact-design skill). \
+For optional card textures and button colors, add data-masc-surfaces to the same <html> tag. \
+Use .masc-card on a section and <summary class="masc-action"> inside <details> to toggle its contents without scripts. \
 For theme-safe inline SVG legibility, never omit fill on <text>/<tspan> when <svg> has no fill, never place fill="none" on the root <svg> \
 around text (put fill="none" on shape elements only), and never hardcode near-black colors (#000/#111/#222/#333/black) on dark or transparent \
 surfaces; use fill="var(--fg-1)" (or --fg-2/--fg-3) or currentColor instead. \

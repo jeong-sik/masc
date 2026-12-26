@@ -67,10 +67,41 @@ let test_plain_document () =
   Alcotest.(check bool) "plain leaves the author's colours" false (has ":where(body) {" css);
   Alcotest.(check bool) "plain sets no colour scheme" false (has "color-scheme" css)
 
+let test_author_colour_fallbacks () =
+  let author_css =
+    "p { color: var(--focus, #123); background: var(--cta-bg, #eee); }"
+  in
+  let check_document (attrs, themed) =
+    let source =
+      "<!doctype html><html " ^ attrs ^ "><head><style>" ^ author_css
+      ^ "</style></head><body><p class=\"masc-card\">Document</p></body></html>"
+    in
+    let served = F.inject source in
+    match M.elements_named "style" (M.parse_html served) with
+    | [foundation; author] ->
+      let css = M.text_content foundation in
+      Alcotest.(check string) ("author rules " ^ attrs) author_css (M.text_content author);
+      Alcotest.(check bool) ("reader colour scheme " ^ attrs) themed (has "color-scheme: light;" css);
+      List.iter
+        (fun key ->
+          Alcotest.(check bool) ("shared link leaves " ^ key ^ " unset " ^ attrs)
+            false (has (key ^ ":") css))
+        ["--focus"; "--cta-bg"; "--cta-fg"; "--cta-bg-hover"; "--look-panel"; "--look-shadow"]
+    | styles -> Alcotest.failf "expected foundation and author styles, got %d" (List.length styles)
+  in
+  List.iter check_document
+    [ ("", false);
+      ("data-masc-surfaces", false);
+      ({|data-masc-foundation="on"|}, true);
+      ({|data-masc-foundation="theme"|}, true);
+      ({|data-masc-foundation="on" data-masc-surfaces|}, true);
+      ({|data-masc-foundation="theme" data-masc-surfaces|}, true) ]
+
 let test_opt_out_is_unchanged () =
   List.iter
     (fun source -> Alcotest.(check string) "off is served as stored" source (F.inject source))
     [ "<!DOCTYPE html><html data-masc-foundation=\" OFF \"><body>x</body></html>";
+      {|<!doctype html><html data-masc-foundation="off" data-masc-surfaces><body>x</body></html>|};
       "<!DOCTYPE html>\n<!-- note -->\n<html lang=\"ko\" data-masc-foundation=\"off\">x</html>" ]
 
 (* Markup's full parse took 22 s on this 68 KB input; reading only the root
@@ -106,6 +137,7 @@ let () =
     [ ( "inject",
         [ Alcotest.test_case "themed document" `Quick test_themed_document;
           Alcotest.test_case "plain document" `Quick test_plain_document;
+          Alcotest.test_case "author colour fallbacks" `Quick test_author_colour_fallbacks;
           Alcotest.test_case "opt-out" `Quick test_opt_out_is_unchanged;
           Alcotest.test_case "insertion point" `Quick test_insertion_point;
           Alcotest.test_case "misnested input" `Quick test_misnested_input_is_read_quickly ] ) ]

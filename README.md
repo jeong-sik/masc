@@ -159,9 +159,10 @@ each model once regardless of how many accounts back it.
   Build, Mistral Vibe), API-key providers, Ollama, and custom OpenAI-compatible
   servers.
 - **Live routing visibility.** The summary line shows how many Keepers currently
-  have an available model. Each order highlights its active step, resting
-  accounts show when their quota resets, and accounts needing re-login, a key,
-  or billing action state why.
+  have an available model, and how many places need you. The links beside that
+  number, or `f` in the terminal, take you to where you fix them. Each order
+  highlights its active step, resting accounts show when their quota resets, and
+  accounts needing re-login, a key, or billing action state why.
 - **Validation before save.** Steps with no backing account, unknown context
   size, or unsupported reasoning effort are flagged inline before saving.
 - **Undo, step by step.** Saves apply immediately. **Undo** takes back one save

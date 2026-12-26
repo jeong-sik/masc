@@ -3,50 +3,12 @@ import { signal } from '@preact/signals-react'
 import { installViewportListener, isMobileViewport, screenShortSide, viewportHeight, viewportWidth } from '../src/shell/shell-state'
 import type { Candle } from '../src/workspaces/lanes/looks/candle'
 import { LOOKS, type LookId } from '../src/workspaces/lanes/looks/catalogue'
-import { flow, keeper, NOW, scene } from '../src/workspaces/lanes/looks/kit/scenes.test-fixture'
+import { NOW, sample } from '../src/workspaces/lanes/looks/kit/scenes.test-fixture'
 import type { Drawing, LookHand, Thing } from '../src/workspaces/lanes/looks/look'
 import { openStage } from '../src/workspaces/lanes/looks/open-stage'
-import { DAY_SLOTS, FLOW_TINTS, HALF_HOUR_SEC, type LanesScene } from '../src/workspaces/lanes/looks/scene'
 
-const desks = ['morning', 'valley', 'quiet', 'blue', 'silver', 'paper', 'spring', 'velvet', 'night', 'snow']
-const roles = ['editor', 'reader', 'maker', 'printer', 'weaver', 'painter', 'listener', 'carver']
-const topics = ['아침 소식', '문서 검토 요청', '새 원고 편집', '디자인 확인', '사진과 기록', '변경 내역', '독자 편지', '오늘의 주문', '프로젝트 알림']
 const wax = ['ivory', 'mint', 'lavender', 'rose', 'sky', 'butter'] as const
 const colours = ['#ffdc91', '#60d6be', '#ae8aec', '#fa867f', '#78b9f3', '#f6af44']
-
-function sample(count: number, routes: number): LanesScene {
-  const people = Array.from({ length: count }, (_, i) => keeper(
-    desks[i % desks.length] + '-' + roles[Math.floor(i / desks.length) % roles.length] + (i >= desks.length * roles.length ? '-' + i : ''),
-    {
-      activity: i % 4 === 0 ? 'turning' : 'idle',
-      turnStartedAt: i % 4 === 0 ? NOW - 53 * (i + 1) : null,
-      backlog: i === 2 ? null : i % 3 === 0 ? Math.max(0, 35 - i) : 0,
-      tail: i % 4 === 0 ? '두 원고를 대조하고 제목을 다시 살피고 있어요.' : null,
-      contextPct: i === 0 ? 78 : null,
-    },
-  ))
-  const flows = Array.from({ length: routes }, (_, i) => {
-    const entries = people.slice(i * 3, i * 3 + (i % 4) + 1)
-    const day = Array.from({ length: DAY_SLOTS }, (_, j) =>
-      (j * 7 + i) % 5 === 0 ? 0 : Math.floor((1 + (i * 3 + j) % 9) * routes / (i + 1)))
-    const total = day.reduce((a, b) => a + b, 0)
-    const reach = entries.map(({ name }, j) => [name, Math.floor(total / entries.length) + Number(j < total % entries.length)] as const)
-    return {
-      ...flow('flow-' + i, i % FLOW_TINTS, reach),
-      name: topics[i % topics.length] + (i >= topics.length ? ' ' + (i + 1) : ''),
-      day: i === 4 ? null : day, delivered: i === 4 ? null : total, on: i !== 5,
-      canChange: i !== 3, owner: i === 3 ? 'other' as const : 'shared' as const,
-    }
-  })
-  return scene(people, flows, {
-    dayStartsAt: (Math.floor(NOW / HALF_HOUR_SEC) - DAY_SLOTS + 1) * HALF_HOUR_SEC,
-    diskPct: 62,
-    asks: people.slice(0, 2).map((k, i) => ({
-      id: 'ask-' + i, keeper: k.name, askedAt: NOW - (2 - i) * 480, questionCount: 1, canAnswer: true,
-      text: i === 0 ? '오늘의 첫 소식을 독자에게 전할까요?' : '두 번째 사진은 어느 쪽으로 할까요?',
-    })),
-  })
-}
 
 // A small synthetic portrait. No production names, content or image files enter the probe.
 async function face(i: number) {

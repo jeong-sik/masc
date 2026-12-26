@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { MUCH_BACKLOG, type LanesScene, type SceneEnd } from '../scene'
-import { NOW, end, flow, keeper, scene, working } from '../kit/scenes.test-fixture'
+import { NOW, end, flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
 import { freshLines, lineOf, NO_LINES } from './cables'
 import { reachedBy } from './display'
 import { boxOf, groundOf, planOf, type Held } from './plan'
@@ -26,6 +26,26 @@ const apart = (a: Rect, b: Rect): boolean => a.x + a.w <= b.x + 0.01 || b.x + b.
 const inside = (a: Rect, b: Rect): boolean => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01
 
 describe('the places of the machine', () => {
+  it('keeps each flow and its own switch usable when the large meters no longer fit', () => {
+    const facts = sample(140, 45), first = plan(facts)
+    const { plan: made } = plan(facts, { width: 1040, height: 504 }, first.held)
+    const switched: [string, boolean][] = []
+    const hit = groundOf(made, facts, { work: [], rest: [], ended: new Map(), day: false }, {
+      ...hand, switchFlow: (id, on) => { switched.push([id, on]) },
+    })
+    for (const f of facts.flows ?? []) {
+      const module = made.rack.modules.find(m => m.flow.id === f.id)
+      if (module === undefined) throw new Error('flow missing from rack')
+      const { x, y, w, h, lever } = module
+      expect(inside(module, made.rack)).toBe(true)
+      expect(h).toBeGreaterThanOrEqual(24)
+      expect(hit.thingAt(x + w / 2, y + h / 2)).toEqual({ kind: 'flow', id: f.id })
+      expect(hit.pressAt?.(x + w / 2, y + h / 2)).toBeNull()
+      hit.pressAt?.(lever.x + lever.w / 2, lever.y + lever.h / 2)?.()
+      expect(switched.splice(0)).toEqual(f.canChange ? [[f.id, !f.on]] : [])
+    }
+  })
+
   for (const size of SIZES) {
     for (const [working_, fed, idle, flows] of [[0, 0, 0, 0], [1, 0, 0, 0], [16, 22, 21, 16], [32, 40, 68, 46], [59, 0, 0, 16], [140, 0, 0, 3], [4, 30, 0, 160]] as const) {
       it(`gives ${working_} at work, ${fed} who received, ${idle} at rest and ${flows} flows one place each at ${size.width}x${size.height}`, () => {

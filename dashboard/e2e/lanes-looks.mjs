@@ -54,29 +54,43 @@ async function exercise(page, id, width, height, keepers, flows) {
   await page.mouse.move(0, 0)
 }
 
-async function run(engine, url) {
-  const browser = await engine.launch(engine === chromium ? { args: ['--enable-unsafe-swiftshader'] } : {})
+async function isolated(browser, url, exercisePage) {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR' })
   try {
-    const page = await browser.newPage({ reducedMotion: 'reduce', locale: 'ko-KR' })
+    const page = await context.newPage()
     page.on('pageerror', err => report.failures.push(err.message))
     await page.route('**/*', route => new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort())
     await page.goto(url.href)
     await page.waitForFunction(() => window.probe)
-    for (const [width, height] of [[1670, 950], [980, 800], [390, 844], [1670, 950]]) {
-      await page.setViewportSize({ width, height })
-      await page.evaluate(() => window.probe.settle())
-      const { viewport, screen, short, mobile } = await page.evaluate(() => window.probe.measure())
-      record({ browser: engine.name(), window: [width, height], screen, short, mobile, viewport })
-      assert.deepEqual(viewport, [width, height])
-      if (Math.min(...screen) > 0) assert.equal(short, Math.min(...screen))
-    }
+    return await exercisePage(page)
+  } finally { await context.close() }
+}
+
+async function run(engine, url) {
+  const browser = await engine.launch(engine === chromium ? { args: ['--enable-unsafe-swiftshader'] } : {})
+  try {
+    const ids = await isolated(browser, url, async page => {
+      for (const [width, height] of [[1670, 950], [980, 800], [390, 844], [844, 390], [1670, 950]]) {
+        await page.setViewportSize({ width, height })
+        await page.evaluate(() => window.probe.settle())
+        const { viewport, screen, short, mobile } = await page.evaluate(() => window.probe.measure())
+        const reading = { browser: engine.name(), window: [width, height], screen, short, mobile, viewport }
+        record(reading)
+        try {
+          assert.deepEqual(viewport, [width, height])
+          if (Math.min(...screen) > 0) assert.equal(short, Math.min(...screen))
+          if (width === 1670 || width === 390) assert.equal(mobile, width === 390)
+        } catch (error) { report.failures.push({ ...reading, reason: error.message }) }
+      }
+      return page.evaluate(() => window.probe.ids)
+    })
     if (engine !== chromium) return
-    for (const id of await page.evaluate(() => window.probe.ids)) {
+    for (const id of ids) await isolated(browser, url, async page => {
       for (const size of [[1600, 900, 59, 17], [1040, 504, 140, 45], [1304, 730, 4, 2], [1304, 730, 0, 0]]) {
         try { await exercise(page, id, ...size) }
         catch (error) { report.failures.push(id + ': ' + error.message); console.error(error) }
       }
-    }
+    })
   } finally { await browser.close() }
 }
 

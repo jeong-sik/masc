@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { keeper, flow, NOW, scene, working } from '../kit/scenes.test-fixture'
+import { keeper, flow, NOW, sample, scene, working } from '../kit/scenes.test-fixture'
 import type { Measure } from '../kit/words'
 import type { Box } from '../look'
 import type { LanesScene, SceneAsk, SceneKeeper } from '../scene'
@@ -20,6 +20,29 @@ const crowd = (asks: number): LanesScene => scene(
 const middle = (box: Box) => [box.x + box.width / 2, box.y + box.height / 2] as const
 
 describe('a hall of any size', () => {
+  it('leaves room to light and select a candle below the moons on a short stage', () => {
+    const size = { width: 1040, height: 504 }, facts = sample(140, 45)
+    const before = planOf({ ...facts, asks: [] }, size, NOW, null, measure, () => null)
+    const shown = planOf(facts, size, NOW, before.held, measure, () => null)
+    const { thingAt } = groundOf(shown.plan, facts, () => true)
+    for (const soul of shown.plan.souls) {
+      expect(soul.k).toBeGreaterThan(0)
+      if (soul.keeper.activity === 'turning') expect(soul.flame?.w).toBeGreaterThan(0)
+      if (soul.seat.place !== 'floor') continue
+      const thing = { kind: 'keeper', id: soul.name } as const
+      const box = boxOf(shown.plan, thing)
+      if (box === null) throw new Error('candle has no target')
+      expect(thingAt(...middle(box))).toEqual(thing)
+    }
+    const back = planOf({ ...facts, asks: [] }, size, NOW, shown.held, measure, () => null)
+    expect(back.plan.hall.lines.lip).toBe(before.plan.hall.lines.lip)
+  })
+
+  it('lights a turn observed just before the client clock reaches its start', () => {
+    const shown = plan(scene([{ ...working('one'), turnStartedAt: NOW + 1 }], []))
+    expect(shown.souls[0]?.flame?.h).toBeGreaterThan(0)
+  })
+
   it.each([1, 2, 3, 4, 7, 12, 30])('lets a hand press each of %i questions', (count) => {
     for (const height of [500, 700, 950]) for (let width = 1040; width <= 1920; width += 40) {
       const of = crowd(count), made = plan(of, { width, height }), { thingAt } = groundOf(made, of, () => true)

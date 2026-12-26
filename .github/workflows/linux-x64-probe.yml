@@ -62,6 +62,10 @@ jobs:
           pnpm exec playwright install --with-deps chromium webkit
           sudo apt-get install -y fonts-noto-cjk
           node e2e/lanes-looks.mjs "$RUNNER_TEMP/lanes-looks"
+      - name: Exercise layout, interaction and display change behavior
+        if: success() || failure()
+        working-directory: dashboard
+        run: pnpm test src/shell/phone-layout.test.ts src/workspaces/lanes/looks/
       - name: Save the measurements and synthetic previews
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

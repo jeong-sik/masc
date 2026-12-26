@@ -33,7 +33,7 @@ const GAP = 6
 const SLOT = 9
 const HEIGHT: Readonly<Record<ModuleSize, number>> = { xl: 152, l: 96, m: 82, s: 68, half: 38, plate: 25 }
 const STRETCH: Readonly<Record<ModuleSize, number>> = { xl: 1.45, l: 1.4, m: 1.35, s: 1.35, half: 1.12, plate: 1 }
-const LOW: Readonly<Record<ModuleSize, number>> = { xl: 118, l: 78, m: 66, s: 58, half: 36, plate: 23 }
+const LOW: Readonly<Record<ModuleSize, number>> = { xl: 118, l: 78, m: 66, s: 58, half: 36, plate: 24 }
 const NEXT: Readonly<Record<ModuleSize, ModuleSize>> = { xl: 'l', l: 'm', m: 's', s: 'half', half: 'plate', plate: 'plate' }
 const JACK: Readonly<Record<ModuleSize, number>> = { xl: 19, l: 14, m: 13, s: 11, half: 7.5, plate: 6 }
 /** So few flows share the rack, and each module is so many times higher than usual. */
@@ -78,6 +78,16 @@ function sizesFor(flows: readonly SceneFlow[], room: Rect): readonly (readonly [
     const keep = from === 's' || from === 'half' ? 2 : 1
     for (let i = sizes.length - 1; i >= keep && !fits(); i--) if (sizes[i] === from) sizes[i] = NEXT[from]
   }
+  // A short rack may have no room for the two preferred modules either.
+  // Move them to smaller formats before squeezing the rows. Only plain
+  // plates can shrink further without taking space from a meter.
+  for (let i = sizes.length - 1; i >= 0; i--) {
+    let size = sizes[i]
+    while (size !== undefined && size !== 'plate' && heightOf(sizes, room, s => LOW[s]) > room.h) {
+      size = NEXT[size]
+      sizes[i] = size
+    }
+  }
   return sorted.map((f, i): readonly [string, ModuleSize] => [f.id, sizes[i] ?? 'plate'])
 }
 
@@ -111,7 +121,7 @@ export function rackOf(flows: readonly SceneFlow[] | null, outer: Rect, unix: nu
 
   // One measure for how much every module is stretched or squeezed, so that the rack is full.
   const at = (u: number) => (size: ModuleSize) => u < 0 ? LOW[size] * (1 + u * 0.4) : u < 1 ? LOW[size] + (HEIGHT[size] - LOW[size]) * u : HEIGHT[size] * (1 + (STRETCH[size] * (flows.length <= FEW ? HIGHER : 1) - 1) * (u - 1))
-  let low = -2, high = 2
+  let low = sizes.every(size => size === 'plate') ? -2 : 0, high = 2
   for (let i = 0; i < 24; i++) { const u = (low + high) / 2; if (heightOf(sizes, room, at(u)) <= room.h + GAP) low = u; else high = u }
   const height = at(low)
 

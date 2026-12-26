@@ -137,11 +137,14 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       if (free > 34) { const words = fitLines(from.title, free, { from: small, to: 12 }, 1, textFont, measure), said = el('small', '', words.lines[0] ?? ''); said.style.fontSize = `${words.size}px`; head.append(said) }
     }
     number.style.cssText = `right:${size === 'xl' ? 14 : w - (jack.x - jack.r - x) + 7}px;top:${look.head + 2}px;font-size:${figure}px`
-    const top = look.head + (size === 'xl' ? 38 : 28), under = size === 'xl' ? lever.x - x - left - 18 - Math.max(wide - (w - 14 - (lever.x - x)), w > 440 ? OWED_WHOLE : OWED_SHORT) : w * 0.58, rows = Math.max(3, Math.round((h - top - 10) / clamp(5, under / DAY_SLOTS * (paired(under, 5) ? 2 : 1), 7)))
+    const top = look.head + (size === 'xl' ? 38 : 28), under = size === 'xl' ? lever.x - x - left - 18 - Math.max(wide - (w - 14 - (lever.x - x)), w > 440 ? OWED_WHOLE : OWED_SHORT) : w * 0.58
     const owed = el('span', 'owed')
     owed.dataset.room = String(lever.x - x - 10 - left - under - 8)
     owed.style.cssText = `right:${w - (lever.x - x) + 10}px;top:${jack.y - module.y - 9}px`
-    return [head, number, meterOf(left, top, under, h - top - 10, rows), owed, ...tools]
+    const available = h - top - 10
+    const rows = Math.max(3, Math.round(available / clamp(5, under / DAY_SLOTS * (paired(under, 5) ? 2 : 1), 7)))
+    const meter = under > 0 && available > 0 ? [meterOf(left, top, under, available, rows)] : []
+    return [head, number, ...meter, owed, ...tools]
   }
 
   function meterOf(x: number, y: number, w: number, h: number, rows: number): HTMLElement {

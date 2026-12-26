@@ -159,6 +159,35 @@ let pending_author_requires_the_original_scope state =
   ignore (W.observe reopened);
   check_json "restoring the grant restores the original request" pending (one "author" (W.requests reopened))
 
+let a_revoked_grant_withholds_the_grade_not_the_answer state =
+  let worker = W.start state and host = W.host_with_posts () in
+  ignore (W.observe worker);
+  host.author <- answering [ (fun p -> text_draft (material p 0) "the ledger records facts") ];
+  ignore (W.act worker "write" (request "explain" 1));
+  W.run_host worker host;
+  let ask = one "already asked" (W.requests worker) in
+  let binding = ("records", `List [ tightened ]) :: List.remove_assoc "records" W.binding_json in
+  ignore (W.observe ~binding worker);
+  W.answer_ask host ask (R.to_json (R.Wrote "facts"));
+  W.run_host worker host;
+  check_bool "no prompt sent under the changed grant" true (W.requests worker = []);
+  let row = one "answer" (W.rows (W.observe ~binding worker) "quiz/questions") in
+  check_json "answer retained" (R.to_json (R.Wrote "facts")) (field "response" row);
+  check_json "not scored" (`String "awaiting_judgment") (field "verdict" row);
+  check_json "held for permission" (`String "grants_changed") (get "state" (get "delivery" (field "grading" row)));
+  ignore (W.observe worker);
+  let grade = one "authorized again" (W.requests worker) in
+  check_json "same grade request" (get "request_id" (field "grading" row)) (get "request_id" grade);
+  host.grade <- judging "correct";
+  W.run_host worker host;
+  let completed = W.observe ~binding worker in
+  check_json "counted once" (fraction 1 1) (measure "score" completed);
+  check_json "no dispute offered without the grant" `Null
+    (field "dispute" (one "answer" (W.rows completed "quiz/questions")));
+  let disputed = W.act worker "dispute" [ "kind", `String "dispute"; "ask_id", get "request_id" ask;
+    "question_id", `String "q1"; "note", `String "review the premise" ] in
+  check_json "a manual dispute cannot resend the source" (`String "failed_before_effect") (get "status" disputed)
+
 let invalid_modes_never_write state =
   let worker = W.start state in
   ignore (W.observe worker);
@@ -184,5 +213,6 @@ let () =
     "grants", [
       case "changed permissions reset cursors and author history" reusing_a_source_id_cannot_reuse_its_old_grant;
       case "dispatch and delivery recheck the current grants" pending_author_requires_the_original_scope;
+      case "revocation withholds grading while keeping answers" a_revoked_grant_withholds_the_grade_not_the_answer;
     ];
   ]

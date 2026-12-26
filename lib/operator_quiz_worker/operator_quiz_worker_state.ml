@@ -86,12 +86,12 @@ let grade_delivery worker next requested =
 let observation ?export ?fits worker =
   match worker.binding with
   | None -> Error unbound
-  | Some { zone; _ } ->
+  | Some { zone; scopes = grant_scopes; _ } ->
     let read =
       let* sessions = Flow.sessions worker.flow in
       let now = worker.now () in
       let project ?grade_delivery () =
-        let* output = Projection.observation ?grade_delivery ~zone ~now ?export sessions in
+        let* output = Projection.observation ~grant_scopes ?grade_delivery ~zone ~now ?export sessions in
         Ok (Projection.output_to_json output) in
       match fits with
       | None -> project ()

@@ -43,7 +43,7 @@ export async function savePatchDocument(
   }
   for (const seat of patch.utilities) {
     if (!('modelSeat' in seat)) continue
-    const problem = modelSeatProblem(seat.modelSeat)
+    const problem = modelSeatProblem(seat, patch.utilities)
     if (problem !== null) {
       return ok({ kind: 'validation_failure' as const, reason: `패널과 심판 · ${seat.id} — ${problem.reason}` })
     }

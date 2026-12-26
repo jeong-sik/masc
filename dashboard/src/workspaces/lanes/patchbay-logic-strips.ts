@@ -18,6 +18,7 @@ import {
   humanGateLabel,
   parseSwitchBranches,
   portLabelOn,
+  removableUtility,
   shortPortLabel,
   utilityKindLabel,
   type GateEvalContext,
@@ -98,7 +99,7 @@ export function WalkStrip(props: WalkStripProps) {
     </article>`
 }
 
-/** The name the patch gives the module. A Fusion seat goes by its member or its profile. */
+/** The name the patch gives the module. A seat goes by its own name or its panel's. */
 function utilityTitle(util: PatchbayUtility): string {
   return 'fusionMember' in util ? util.fusionMember : 'fusionPreset' in util ? util.fusionPreset : util.id
 }
@@ -158,7 +159,7 @@ export function UtilityStrip(props: UtilityStripProps) {
               hiddenCount: shownIn.hiddenCount + shownOut.hiddenCount,
               onToggle: look.onToggle,
             })}
-            ${gateChoices !== null && html`
+            ${gateChoices !== null && removableUtility(util) && html`
               <button
                 type="button"
                 className="pb-icon-x"

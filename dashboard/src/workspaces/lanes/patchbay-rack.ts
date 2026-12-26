@@ -36,7 +36,7 @@ import type { GoalItem } from '../work/types'
 import { resolvePatchIdentity } from './lane-identity'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
-import { ApprovalRules } from './patchbay-approval-rules'
+import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -209,6 +209,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
+  const ruleKey = JSON.stringify([epoch, presetId, draftId])
+  const ruleEntry = useApprovalEntry(ruleKey, restored?.pending?.rule)
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -308,7 +310,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onDelivered: sync.readNow,
   })
 
-  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, askedPatchIdRef })
+  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending, askedPatchIdRef })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
     yields: menu.name !== null || forms.creatingKeeper,
@@ -372,7 +374,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const viewOnly = target?.block != null
   const shown = useRackMode({
     shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
-    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
+    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
   const viewing = shown.mode === 'view'
@@ -1094,7 +1096,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
         <${ApprovalRules}
-          key=${JSON.stringify([epoch, presetId, draft.id])}
+          key=${ruleKey}
+          entry=${ruleEntry}
           pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}

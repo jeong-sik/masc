@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchbay-model'
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
+import type { NewApprovalRule } from './patchbay-drafts'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
@@ -27,12 +28,30 @@ export function mergeApprovalRules(stored: readonly Rule[], proposed: readonly R
   return rules
 }
 
+/** The form and the rack's unsaved edits use one selection. Only the first
+ *  mount can resume the entry from the signed-in session. A different
+ *  patch on the same rack starts with no partial selection. */
+export function useApprovalEntry(key: string, initial?: NewApprovalRule) {
+  const [state, setState] = useState<{ key: string; value: NewApprovalRule | null }>(
+    () => ({ key, value: initial ?? null }),
+  )
+  if (state.key !== key) setState({ key, value: null })
+  const adding = state.key === key ? state.value : null
+  // A preselected Keeper is not user input, even after a roster refresh.
+  const pending = adding && (
+    adding.rule.writers.length > 0 || adding.rule.ask.length > 0
+    || (adding.rule.keeper !== '' && adding.rule.keeper !== adding.initialKeeper)
+  ) ? adding : undefined
+  return { adding, pending, setAdding: (value: NewApprovalRule | null) => setState({ key, value }) }
+}
+
 interface Props {
   policy: Policy
   keepers: readonly string[]
   rules: readonly Rule[]
   enabled: boolean
   editable: boolean
+  entry: ReturnType<typeof useApprovalEntry>
   /** The rack can return to the first field of a rule still outside the patch. */
   pendingField?: (field: HTMLSelectElement | null) => void
   onChange: (rules: readonly Rule[]) => void
@@ -81,20 +100,15 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, keepers, rules, enabled, editable, pendingField, onChange }: Props) {
-  // A preselected Keeper is not user input. Its initial value stays put if
-  // a later read of the roster adds or removes a Keeper.
-  const [adding, setAdding] = useState<{ initialKeeper: string; rule: Rule } | null>(null)
+export function ApprovalRules({ policy, keepers, rules, enabled, editable, entry, pendingField, onChange }: Props) {
   const id = useId()
   if (!editable && rules.length === 0) return null
-  const pending = editable && adding !== null && (
-    adding.rule.writers.length > 0 || adding.rule.ask.length > 0
-    || (adding.rule.keeper !== '' && adding.rule.keeper !== adding.initialKeeper)
-  )
+  const { adding, setAdding } = entry
+  const pending = editable && entry.pending !== undefined
 
   const form = (rule: Rule, index: number | null) => {
     const change = (next: Rule) => {
-      if (index === null) setAdding(before => before && { ...before, rule: next })
+      if (index === null) setAdding(adding && { ...adding, rule: next })
       else onChange(rules.map((row, i) => i === index ? next : row))
     }
     const knownKeeper = keepers.includes(rule.keeper)

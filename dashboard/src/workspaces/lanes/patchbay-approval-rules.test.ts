@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { ApprovalRules } from './patchbay-approval-rules'
+import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
 import { patchRequiresOperatorAuthority, renderPatchToml, type PatchbayOutsideTextRule } from './patchbay-model'
 
 afterEach(cleanup)
@@ -15,9 +15,14 @@ const policy = {
 }
 const rule = { keeper: 'desk', writers: ['guest', 'addon_outside'], ask: ['hands_off'] }
 
+function Editor(props: Omit<Parameters<typeof ApprovalRules>[0], 'entry'>) {
+  const entry = useApprovalEntry('test')
+  return h(ApprovalRules, { ...props, entry })
+}
+
 function mount(rules: readonly PatchbayOutsideTextRule[], editable: boolean, readable = true) {
   const onChange = vi.fn()
-  const { container } = render(h(ApprovalRules, {
+  const { container } = render(h(Editor, {
     keepers: ['desk', 'lab'], rules, enabled: true, policy: { ...policy, readable }, editable, onChange,
   }))
   const view = within(container)
@@ -55,7 +60,7 @@ describe('Patchbay tool approval', () => {
     const writers = [...policy.writers, 'unknown']
     const other = { ...rule, writers: ['unknown'], ask: ['runs_code'] }
     const onChange = vi.fn()
-    const editor = (rules: readonly PatchbayOutsideTextRule[]) => h(ApprovalRules, {
+    const editor = (rules: readonly PatchbayOutsideTextRule[]) => h(Editor, {
       keepers: ['desk'], rules, enabled: true, policy: { ...policy, writers }, editable: true, onChange,
     })
     const { container, rerender } = render(editor([rule, other]))
@@ -78,7 +83,7 @@ describe('Patchbay tool approval', () => {
     const onChange = vi.fn()
     let field: HTMLSelectElement | null = null
     const pendingField = (input: HTMLSelectElement | null) => { field = input }
-    const editor = (keepers: string[], editable = true) => h(ApprovalRules, {
+    const editor = (keepers: string[], editable = true) => h(Editor, {
       keepers, rules: [rule], enabled: false, policy, editable, pendingField, onChange,
     })
     const { container, rerender } = render(editor(['desk', 'lab']))

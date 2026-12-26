@@ -1,9 +1,10 @@
 /** What the rack opens with, and the unsaved patch it keeps for the next time it opens. */
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { PatchbayPractice } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
-import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type UnsavedPatch } from './patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch, type NewApprovalRule, type UnsavedPatch } from './patchbay-drafts'
 import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import type { PatchOnRack, RackDraft } from './patchbay-rack-draft'
 import { clonePatch, NO_PATCHES } from './patchbay-rack-helpers'
@@ -43,7 +44,7 @@ export function firstOnRack(
   return {
     patchId: restored?.patch.id ?? requestedPatchId ?? listed[0]?.id ?? null,
     draft: drawn(),
-    dirty: restored !== undefined,
+    dirty: restored?.pending?.patchEdited ?? (restored !== undefined),
     isNew: restored?.isNew ?? false,
   }
 }
@@ -55,26 +56,27 @@ export function useKeptEdits(input: {
   /** A preset preview or a walkthrough is on. The patch it set aside stays the one kept. */
   readonly inSandbox: boolean
   readonly restored: UnsavedPatch | undefined
+  readonly pendingRule: NewApprovalRule | undefined
   /** The patch the address asked for, until a read opened it. */
   readonly askedPatchIdRef: RefObject<string | null>
 }): void {
-  const { practice, inSandbox, restored, askedPatchIdRef } = input
+  const { practice, inSandbox, restored, pendingRule, askedPatchIdRef } = input
   const { draft, dirty, isNew } = input.desk
+  const [openedIn] = useState(currentSessionEpoch)
   useEffect(() => {
-    if (practice !== null || inSandbox) return
-    if (draft !== null && dirty) keepUnsavedPatch(draft, isNew)
-    else forgetUnsavedPatch()
-  }, [draft, dirty, isNew, inSandbox, practice])
+    if (practice !== null || inSandbox || !isEpochCurrent(openedIn)) return
+    if (draft !== null && (dirty || pendingRule)) {
+      keepUnsavedPatch(draft, isNew, pendingRule && { rule: pendingRule, patchEdited: dirty })
+    } else forgetUnsavedPatch()
+  }, [draft, dirty, isNew, inSandbox, practice, pendingRule, openedIn])
   useEffect(() => {
     if (restored === undefined) return
     const asked = askedPatchIdRef.current
     const name = restored.patch.name || restored.patch.id
-    pushShellToast(
-      asked !== null && asked !== restored.patch.id
-        ? `‘${name}’의 초안을 다시 열었습니다. 고른 패치는 열지 않았습니다. 다른 패치를 열려면 패치 선택에서 골라 주세요.`
-        : `‘${name}’의 초안을 다시 열었습니다.`,
-      'info',
-    )
+    const other = asked !== null && asked !== restored.patch.id
+      ? ' 고른 패치는 열지 않았습니다. 다른 패치를 열려면 패치 선택에서 골라 주세요.' : ''
+    const rule = restored.pending ? ' 입력 중이던 승인 규칙은 아직 패치에 추가되지 않았습니다.' : ''
+    pushShellToast(`‘${name}’의 초안을 다시 열었습니다.${rule}${other}`, 'info')
   }, [restored, askedPatchIdRef])
 }
 

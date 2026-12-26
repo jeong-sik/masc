@@ -89,8 +89,8 @@ export function useRackForms(input: {
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
 
   const inputRef = useRef<HTMLInputElement>(null)
-  // ApprovalRules owns the selection. It attaches this ref only for an
-  // unfinished edit and releases it on apply, cancel or loss of edit access.
+  // The rule editor attaches this ref only for an unfinished edit and
+  // releases it on apply, cancel or loss of edit access.
   const [ruleField, pendingRuleField] = useState<HTMLSelectElement | null>(null)
   const hasPendingRule = ruleField !== null
   const hasText = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))

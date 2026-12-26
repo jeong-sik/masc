@@ -276,7 +276,7 @@ let found base_path port =
          match target with
          | Remote.Running_server server ->
            let+ { Remote.text; revision; path } = or_unavailable (Remote.fetch ~clock server) in
-           text, revision, path
+           text, Runtime_config_projection.config_source_revision_to_string revision, path
          | No_server ->
            let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
            let+ observation =

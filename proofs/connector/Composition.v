@@ -60,6 +60,30 @@ Module StoredMessage.
       judged_again equal by_registration A.Refused (Some stored) w
         (live_of w link grant).
 
+    (** A saved invitation admits a guest turn exactly while the guest,
+        owner link and invitation still match. This check does not depend
+        on which effects a patch selects for review. *)
+    Theorem guest_recheck_exact invited_under invitation w link grant :
+      let now := run_writer (Invitation invited_under invitation) w link grant in
+      let live := w = A.Guest /\ link = invited_under /\ grant = invitation in
+      (A.judge_person now = A.Run_guest_turn <-> live) /\
+      (A.judge_operator now = A.Run_guest_turn <-> live).
+    Proof.
+      intros now live.
+      destruct (A.a_guest_turn_is_only_for_a_guest P now) as [person operator].
+      rewrite person, operator.
+      assert (H : now = A.Guest <-> live); [| exact (conj H H)].
+      unfold now, live, run_writer, judged_again, same_registration.
+      destruct w; cbn; try (split; [discriminate | intros [E _]; discriminate]).
+      - destruct (equal (Invitation invited_under invitation) (Owners_link link));
+          (split; [discriminate | intros [E _]; discriminate]).
+      - destruct (equal (Invitation invited_under invitation) (Invitation link grant)) eqn:Same.
+        + apply exact in Same. inversion Same. intuition.
+        + split; [discriminate|]. intros [_ [-> ->]].
+          rewrite (proj2 (exact (Invitation invited_under invitation) _) eq_refl) in Same.
+          discriminate.
+    Qed.
+
     (** A message that came in by an invitation names no person at any run,
         although its account may be linked by then. *)
     Theorem a_guests_message_names_no_person invited_under invitation w link grant p :

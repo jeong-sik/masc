@@ -903,7 +903,7 @@ let prepare_agent_setup
   (* Official clients invoke the host with no chat approval callback.
      A chat gate on Agent Core runs first and settles its own question.
      Only a call that has not been held can reach this durable path. *)
-  let pre_tool_use = Keeper_outside_text.before_call outside_text
+  let pre_tool_use = Keeper_outside_text.before_call ?clock:(Eio_context.get_clock_opt ()) outside_text
     ~identity_tool_index:setup.Keeper_run_tools_hooks.identity_tool_index
     ~on_review:gate_outside_text in
   let outer = { Agent_core.Hooks.empty with pre_tool_use = Some pre_tool_use } in

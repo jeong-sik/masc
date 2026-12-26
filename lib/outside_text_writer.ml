@@ -163,6 +163,26 @@ let observation_current facts ~keeper route =
   | Snapshot { trusted; _ } -> Slack_sender_access.observation_current trusted ~keeper route
 ;;
 
+let owner_delivery facts (route : Keeper_continuation_channel.t) =
+  match facts, route with
+  | Snapshot { trusted; keeper = Some engine; _ },
+    Slack { registration = Some reference; sender_team_id; user_id; team_id;
+            direct_messages_team_id; _ } ->
+    let state = state_of trusted in
+    (match Authz_slack_link_state.owner_at_registration state.slack_links engine ~reference with
+     | None -> false
+     | Some account ->
+       String.equal user_id (Authz_types.Slack_user_id.to_string account.slack_user_id)
+       && Slack_sender_access.same_workspace
+            ~workspace:(Authz_types.Slack_team_id.to_string account.team_id)
+            ~sender_team_id ~direct_messages_team_id ~team_id
+       && manages state ~keeper:(Authz_types.Engine_name.to_string engine) account.owner)
+  | (Accounts_off | Unread | Uncertain _ | Snapshot { keeper = None; _ }), Slack _
+  | Snapshot { keeper = Some _; _ }, Slack { registration = None; _ }
+  | _, (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _) ->
+    false
+;;
+
 let slack_admission facts ~keeper route =
   match facts with
   | Accounts_off | Unread -> Slack_sender_access.No_access_environment

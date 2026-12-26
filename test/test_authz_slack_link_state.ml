@@ -217,8 +217,9 @@ let an_unlink_is_refused () =
 
 let first_manager_owns_this_keeper () =
   let luna = get (Engine_name.of_string "luna") and sol = get (Engine_name.of_string "sol") in
-  let register ?(allowed = true) t author user_id link_id slack_user_id engine_name =
-    S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active ~manager:(fun _ _ -> allowed)
+  let register ?(allowed = true) ?(record_hash = Authz_record.Hash.genesis)
+      t author user_id link_id slack_user_id engine_name =
+    S.apply t ~record_hash ~author ~is_active ~manager:(fun _ _ -> allowed)
       (E.Registered
          { engine_name; app_id = get (Slack_app_id.of_string "A1"); user_id; link_id
          ; team_id = team; slack_user_id })
@@ -227,13 +228,25 @@ let first_manager_owns_this_keeper () =
     Alcotest.(check bool) label true (result = Error S.Owner_registration_refused)
   in
   refused "not a manager" (register ~allowed:false S.empty alice alice_id first slack_alice luna);
-  let state = get (register S.empty alice alice_id first slack_alice luna) in
+  let first_receipt = String.make 64 'a' in
+  let record_hash = Option.get (Authz_record.Hash.of_hex first_receipt) in
+  let state = get (register ~record_hash S.empty alice alice_id first slack_alice luna) in
   refused "second manager" (register state bob bob_id second slack_bob luna);
   refused "another Slack identity" (register state alice alice_id second slack_bob luna);
   let state = get (register state bob bob_id second slack_bob sol) in
   let state = apply_ok state (unlinked ()) in
   refused "unlink never transfers ownership" (register state bob bob_id second slack_bob luna);
   let state = get (register state alice alice_id third slack_alice luna) in
+  let issued keeper =
+    Option.map (fun (link : S.link) -> User_id.to_string link.owner)
+      (S.owner_at_registration state keeper ~reference:first_receipt)
+  in
+  Alcotest.(check (option string)) "a relink preserves the original issuer"
+    (Some (User_id.to_string alice_id)) (issued luna);
+  Alcotest.(check (option string)) "another Keeper never issued that reference" None (issued sol);
+  Alcotest.(check bool) "the superseded registration is no longer active" false
+    (Option.exists (fun ((binding : S.binding), _) ->
+       Authz_record.Hash.equal binding.owner_link record_hash) (S.registration state luna));
   let owner engine =
     Option.map (fun ((b : S.binding), _) -> Slack_link_id.to_string b.link_id) (S.registration state engine)
   in

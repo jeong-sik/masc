@@ -45,6 +45,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -417,6 +425,24 @@ let combine_effect outer inner =
      | Uncertain -> Uncertain
      | Committed -> Committed)
   | Committed -> Committed
+
+type tool_origin =
+| Sender_required
+| Owner_schedules
+
+(** val tool_origin_of : ('a1 -> bool) -> 'a1 list -> tool_origin **)
+
+let tool_origin_of owner_schedule rows = match rows with
+| [] -> Sender_required
+| _ :: _ ->
+  if forallb owner_schedule rows then Owner_schedules else Sender_required
+
+(** val recheck_sender : tool_origin -> bool -> bool **)
+
+let recheck_sender origin review =
+  match origin with
+  | Sender_required -> true
+  | Owner_schedules -> review
 
 (** val all_issues : issue list **)
 

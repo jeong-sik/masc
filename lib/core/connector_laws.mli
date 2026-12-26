@@ -11,6 +11,8 @@ val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type socket_identity =
 | No_socket_app
 | Wrong_socket_app
@@ -194,6 +196,14 @@ type issue =
 val notice : reason -> effect_evidence -> issue
 
 val combine_effect : effect_evidence -> effect_evidence -> effect_evidence
+
+type tool_origin =
+| Sender_required
+| Owner_schedules
+
+val tool_origin_of : ('a1 -> bool) -> 'a1 list -> tool_origin
+
+val recheck_sender : tool_origin -> bool -> bool
 
 val all_issues : issue list
 

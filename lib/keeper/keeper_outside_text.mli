@@ -8,12 +8,14 @@ val create :
   config:Workspace.config ->
   config_root:string ->
   meta:Keeper_meta_contract.keeper_meta ->
+  stimuli:Keeper_event_queue.stimulus list ->
   continuation:Keeper_continuation_channel.t option ->
   chat_writer:Keeper_chat_writer.t Lazy.t ->
   principal:Outside_text_writer.principal ->
   asked_for:(Keeper_approval_origin.t -> Outside_text_writer.principal) ->
   t
-(** [principal] is whom this turn works for. [asked_for] is whom an earlier
+(** [stimuli] are the rows that opened this turn, empty for a direct message.
+    [principal] is whom this turn works for. [asked_for] is whom an earlier
     question was asked for ({!Keeper_turn_principal.of_question}). Only
     {!gate} asks it, for an approval this turn holds. *)
 
@@ -28,10 +30,15 @@ val check :
   input:Yojson.Safe.t ->
   decision
 (** [Run] means the ordinary tool policy still decides the call.
-    [before_review] may wait once for a selected outgoing effect whose
-    original Slack app is being verified. If verification overlapped turn
-    setup, match the saved route to the writer admitted at turn start.
-    Capture that concrete sender before calculating the review scope.
+    A direct Slack request must retain its original sender and registration
+    even when no rule selects the call. On a batch made entirely of owner
+    schedules with a proven original registration, a Slack result address
+    does not bind an unselected call. A schedule missing that registration
+    must be recreated, even if the same account is linked now.
+    The address still authorizes neither a post nor an approval on its own.
+    [before_review] may wait once
+    while the app is being verified. After waiting, read the rules and
+    resolve the target again before checking the saved route.
     [approval_requested] captures a Slack review when ordinary policy has
     already asked for a decision even if no Patchbay rule selected it.
     A call that must ask while the accounts cannot be read is [Reject]:
@@ -67,5 +74,9 @@ val gate :
   Agent_core.Hooks.hook_decision
 
 val before_call :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   t -> identity_tool_index:Keeper_identity_tool_index.t ->
   on_review:(review -> Agent_core.Hooks.hook_decision) -> Agent_core.Hooks.hook
+(** With a clock, a host tool may wait for a Slack hello once, within the
+    existing app verification deadline. Without a clock it cannot proceed
+    while the registration is unverified. *)

@@ -14,6 +14,7 @@ Print Assumptions invitation_scope_stable.
 Print Assumptions invitation_scope_renewed.
 Print Assumptions same_installation_exact.
 Print Assumptions same_registration_exact.
+Print Assumptions only_owner_schedules_skip_recheck.
 Print Assumptions a_writer_is_let_in_only_by_the_stored_registration.
 Print Assumptions no_takeover.
 Print Assumptions invitation_exact.
@@ -27,6 +28,7 @@ Print Assumptions stopping_grants_no_controls.
 Print Assumptions stop_iff.
 Print Assumptions exact_grant.
 Print Assumptions Composition.guest_writer.
+Print Assumptions Composition.StoredMessage.guest_recheck_exact.
 Print Assumptions Composition.StoredMessage.a_guests_message_names_no_person.
 Print Assumptions Composition.StoredMessage.a_guests_message_acts_for_nobody.
 Print Assumptions no_partial_multi.

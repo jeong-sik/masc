@@ -44,6 +44,12 @@ type binding =
     Check the live link and the principal before granting any access. *)
 val registration : t -> Authz_types.Engine_name.t -> (binding * link) option
 
+val owner_at_registration :
+  t -> Authz_types.Engine_name.t -> reference:string -> link option
+(** Recognize a receipt issued to the reserved owner by this Keeper, even
+    after relinking or replacing the app. Used to identify the origin of a
+    scheduled result. Provides no authority to post, read or approve. *)
+
 (** The receiving app and its workspace, independent of a guest's home team. *)
 val matches_installation : binding * link -> app_id:string -> team_id:string -> bool
 

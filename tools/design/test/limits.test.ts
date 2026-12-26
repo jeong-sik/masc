@@ -26,6 +26,9 @@ test('a drawing that takes too much of anything ends with its browser and says o
   await assert.rejects(within(late, () => waiting(late), { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
   await assert.rejects(within(large, () => waiting(large), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
   await assert.rejects(within(hard, () => busy(hard), { ...NONE, work: 0.2 }), heavy(/processor's time/))
+  // Work that asks nothing of the browser, such as cutting fonts, is told in another way.
+  const cutting = (over: AbortSignal) => new Promise((_, end) => { over.addEventListener('abort', end) })
+  await assert.rejects(within(browser(), cutting, { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
 })
 
 test('a drawing within its limits keeps its browser, and a fault of its own stays that', async () => {

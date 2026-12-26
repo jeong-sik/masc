@@ -31,9 +31,11 @@ async function weigh(programs: readonly number[]) {
   return { megabytes: rows.reduce((sum, [, kilobytes]) => sum + Number(kilobytes), 0) / 1024, worked: new Map(rows.map(([program, , time]) => [program!, secondsIn(time!)])) }
 }
 
-export async function within<T>(browser: Browser, work: () => Promise<T>, limits: Limits = DRAWING): Promise<T> {
+/** What the work does beside its browser, such as cutting fonts, is to end when `over` says so. */
+export async function within<T>(browser: Browser, work: (over: AbortSignal) => Promise<T>, limits: Limits = DRAWING): Promise<T> {
   let working = true, told = false, stopped: string | undefined
-  const stop = (why: string) => { if (working && !stopped) { stopped = why; void browser.close() } }
+  const over = new AbortController()
+  const stop = (why: string) => { if (working && !stopped) { stopped = why; over.abort(); void browser.close() } }
   const clock = setTimeout(() => stop(`the page was not drawn within ${limits.seconds} s`), limits.seconds * 1000)
   const watch = async () => {
     // The browser drew other pages before this one.
@@ -54,7 +56,7 @@ export async function within<T>(browser: Browser, work: () => Promise<T>, limits
   }
   // Its browser can end while it is being weighed. Then the drawing tells of that.
   watch().catch(() => undefined)
-  try { return await work() }
+  try { return await work(over.signal) }
   catch (problem) { throw stopped ? new Refused('too_heavy', [stopped]) : problem }
   finally { working = false; clearTimeout(clock) }
 }

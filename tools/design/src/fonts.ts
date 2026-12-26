@@ -33,9 +33,12 @@ export interface Lacking { readonly family: string; readonly letters: string }
 /** `unfetched` names the families that Google Fonts serves and the folder does not hold. */
 export interface Worn { readonly cuts: readonly Cut[]; readonly unfetched: readonly Unfetched[]; readonly lacking: readonly Lacking[] }
 
+/** A font with the letters of one drawing alone, and those of them that it does not have. */
+interface Trimmed { readonly data: Buffer; readonly lacks: ReadonlySet<string> }
+
 export interface FontStore {
-  /** The fonts that draw these words, cut down to these letters. A family that is not served is passed over. */
-  wear(used: Used, letters: ReadonlySet<string>, axes: readonly string[]): Promise<Worn>
+  /** The fonts that draw these words, cut down to these letters, unless the drawing is `over`. A family that is not served is passed over. */
+  wear(used: Used, letters: ReadonlySet<string>, axes: readonly string[], over?: AbortSignal): Promise<Worn>
 }
 
 /** The folder, for the one who fills it. */
@@ -100,6 +103,20 @@ export function openFonts(folder: string): FontFolder {
     return data && kept.file === `${digest(data)}.ttf` ? data : undefined
   }
 
+  // A sheet is set in many weights that come from one file. The letters are
+  // those of one drawing, and what was cut for it goes when they do.
+  const trimmed = new WeakMap<ReadonlySet<string>, Map<string, Promise<Trimmed | undefined>>>()
+  const trim = (family: Family, style: Style, letters: ReadonlySet<string>, axes: readonly string[]): Promise<Trimmed | undefined> => {
+    const done = trimmed.get(letters) ?? new Map<string, Promise<Trimmed | undefined>>(), key = [family.family, style.weight, style.italic, ...axes].join('|')
+    const one = done.get(key) ?? find(family, style).then(async whole => {
+      if (!whole) return undefined
+      const font = openFont(whole)
+      return { data: await cutFont(whole, letters, axes), lacks: new Set([...letters].filter(letter => !glyphOf(font, letter))) }
+    })
+    trimmed.set(letters, done.set(key, one))
+    return one
+  }
+
   return {
     find,
     async add(family, style, data, licence) {
@@ -110,7 +127,7 @@ export function openFonts(folder: string): FontFolder {
       await enter(family.family, { ...style, file })
     },
     miss(family, why) { missed.set(family.family, why) },
-    async wear(used, letters, axes) {
+    async wear(used, letters, axes, over) {
       const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
       let left = [...used.letters]
       for (const name of used.stack) {
@@ -118,11 +135,11 @@ export function openFonts(folder: string): FontFolder {
         // A later family is needed only for letters that no earlier one has.
         if (!left.length) break
         if (!family) continue
-        const style = styleFor(family, used), whole = await find(family, style)
-        if (!whole) { unfetched.push({ family: family.family, why: missed.get(family.family) ?? NOT_HERE }); continue }
-        const font = openFont(whole)
-        cuts.push({ family: family.family, ...style, stretch: family.axes.wdth?.map(w => `${w}%`).join(' '), level: family.level, data: await cutFont(whole, letters, axes) })
-        left = left.filter(letter => !glyphOf(font, letter))
+        over?.throwIfAborted()
+        const style = styleFor(family, used), one = await trim(family, style, letters, axes)
+        if (!one) { unfetched.push({ family: family.family, why: missed.get(family.family) ?? NOT_HERE }); continue }
+        cuts.push({ family: family.family, ...style, stretch: family.axes.wdth?.map(w => `${w}%`).join(' '), level: family.level, data: one.data })
+        left = left.filter(letter => one.lacks.has(letter))
         const hangul = family.korean ? left.filter(letter => HANGUL.test(letter)).join('') : ''
         if (hangul) lacking.push({ family: family.family, letters: hangul })
       }

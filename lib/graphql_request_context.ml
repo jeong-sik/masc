@@ -294,10 +294,7 @@ let load_task_goal_map_memoized (live : live_ctx) :
     (string list Workspace_goal_index.Task_id_map.t, string) result =
   memoize "task_goal_map" live.task_goal_map_cache (fun () ->
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Result.map
-            (fun goal_task_links ->
-              Workspace_goal_index.build_task_goal_map ~goal_task_links ())
-            (Workspace_goal_index.read_goal_task_links_r live.workspace_config)))
+          Workspace_goal_index.read_task_goal_map_r live.workspace_config))
 
 let load_verification_runs_memoized (live : live_ctx) :
     memoized_verification_runs =

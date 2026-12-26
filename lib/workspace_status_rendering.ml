@@ -138,7 +138,7 @@ let status_summary_string
     ~(binding : current_binding)
     ~(attention_items : string list)
     ~(state : Masc_domain.workspace_state)
-    ~(task_goal_index : (string, string list) Hashtbl.t)
+    ~goals_by_task
     ~(backlog : Masc_domain.backlog) =
   let max_agents_display = 40 in
   let max_active_tasks_display = 30 in
@@ -217,7 +217,7 @@ let status_summary_string
       let status_icon, status_label = task_status_badge task.task_status in
       let assignee = task_assignee task.task_status in
       let goal_ids =
-        Workspace_goal_index.goals_for_task task_goal_index ~task_id:task.id
+        Workspace_goal_index.goals_for_task goals_by_task ~task_id:task.id
       in
       let goal_suffix =
         match goal_ids with

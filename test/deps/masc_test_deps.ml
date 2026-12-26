@@ -214,6 +214,26 @@ let add_task ?contract ?goal_id ?created_by config ~title ~priority ~description
       (Masc.Workspace.add_task_error_to_string error)
 ;;
 
+(* The Goal–Task links of a workspace, and a registry to start a test from. *)
+let goal_links config =
+  match Workspace_goal_index.read_goal_task_links_r config with
+  | Ok links -> links
+  | Error detail -> Alcotest.failf "Goal links were not read: %s" detail
+;;
+
+let write_goal_links config links =
+  match Workspace_goal_index.write_goal_task_links_result config links with
+  | Ok () -> ()
+  | Error detail -> Alcotest.failf "Goal links were not written: %s" detail
+;;
+
+let link_task_to_goal config ~goal_id ~task_id =
+  let links = goal_links config in
+  let task_ids = Option.value (List.assoc_opt goal_id links) ~default:[] in
+  write_goal_links config
+    ((goal_id, task_ids @ [ task_id ]) :: List.remove_assoc goal_id links)
+;;
+
 (* Standalone probes can also exercise code that reads the process workspace
    or filesystem. Run one such scope at a time per process. Use
    [Workspace.with_scratch_config] directly for independent parallel work. *)

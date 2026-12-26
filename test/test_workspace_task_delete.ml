@@ -64,8 +64,7 @@ let make_task config title =
 ;;
 
 let link config goal_id task_id =
-  match Workspace_goal_index.link_task_to_goal_result config ~goal_id ~task_id with
-  | Ok () -> () | Error message -> Alcotest.fail message
+  Masc_test_deps.link_task_to_goal config ~goal_id ~task_id
 ;;
 
 let pending_rejection task_id verification_id : Masc_domain.pending_completion_rejection =
@@ -150,7 +149,7 @@ let test_deletion_prunes_only_its_references () =
      | Ok Workspace.Task_deleted -> () | _ -> Alcotest.fail "delete failed");
     Alcotest.(check (list (pair string (list string)))) "other links preserved"
       ["goal-a",[other]; "goal-c",[other]]
-      (Workspace_goal_index.read_goal_task_links config))
+      (Masc_test_deps.goal_links config))
 ;;
 
 let test_cleanup_failure_and_idempotent_retry () =
@@ -172,7 +171,7 @@ let test_cleanup_failure_and_idempotent_retry () =
      | Ok Workspace.Task_already_absent -> () | _ -> Alcotest.fail "retry did not settle");
     Alcotest.(check int) "retry acknowledges completed cleanup" (backlog.version + 1) (Workspace.read_backlog config).version;
     Alcotest.(check (list (pair string (list string)))) "retry removed remaining links" []
-      (Workspace_goal_index.read_goal_task_links config))
+      (Masc_test_deps.goal_links config))
 ;;
 
 let test_backlog_failure_does_not_touch_links () =

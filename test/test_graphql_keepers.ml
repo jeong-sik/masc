@@ -1268,12 +1268,8 @@ let seed_held_tasks ~base_path ~config =
   in
   let backlog = Workspace_backlog.read_backlog config in
   Workspace_backlog.write_backlog config { backlog with tasks };
-  List.iter
-    (fun (task : Masc_domain.task) ->
-      ok_or_fail ("link " ^ task.id)
-        (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-held"
-           ~task_id:task.id))
-    tasks
+  Masc_test_deps.write_goal_links config
+    [ "goal-held", List.map (fun (task : Masc_domain.task) -> task.id) tasks ]
 
 let held_tasks_query ~keeper_fields =
   Printf.sprintf

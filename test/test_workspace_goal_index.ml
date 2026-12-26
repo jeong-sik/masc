@@ -1,11 +1,5 @@
-(** Unit tests for [Workspace_goal_index].
-
-    Covers: empty task list, tasks with no goal_id, multiple tasks per goal,
-    different goals correctly separated, open-task counting.
-
-    After the task↔goal boundary refactor, goal-task links are no longer
-    stored on task records. The index is built from explicit
-    [goal_task_links] mappings. *)
+(** The Goal–Task link registry: what a reader is told about a damaged file, and
+    what is left on disk when a change to it fails halfway. *)
 
 open Masc_domain
 open Masc
@@ -44,14 +38,6 @@ let make_task ~id ~status =
   ; flaw_rejections = []
   ; execution_links = Masc_domain.no_execution_links
   }
-;;
-
-let done_status =
-  Done { assignee = "bot"; completed_at = "2026-06-03T01:00:00Z"; notes = None }
-;;
-
-let cancelled_status =
-  Cancelled { cancelled_by = "bot"; cancelled_at = "2026-06-03T01:00:00Z"; reason = None }
 ;;
 
 let check_int label expected actual =
@@ -179,115 +165,6 @@ let check_no_goal_link_files config ~goal_id ~task_id =
     (goal_link_exists_in_primary_or_recovery config ~goal_id ~task_id)
 ;;
 
-let check_list_len label expected tasks =
-  check_int label expected (List.length tasks)
-;;
-
-(* ── build_goal_task_index ──────────────────────────────────────────── *)
-
-let test_empty_task_list () =
-  let index = Workspace_goal_index.build_goal_task_index [] in
-  check_bool "empty index has no bindings" true (Hashtbl.length index = 0)
-;;
-
-let test_tasks_with_no_goal_id () =
-  let tasks =
-    [ make_task ~id:"t1" ~status:Todo
-    ; make_task ~id:"t2" ~status:(Claimed { assignee = "a"; claimed_at = "" })
-    ]
-  in
-  let index = Workspace_goal_index.build_goal_task_index tasks in
-  check_bool "no-goal tasks produce empty index" true (Hashtbl.length index = 0)
-;;
-
-let test_multiple_tasks_same_goal () =
-  let tasks =
-    [ make_task ~id:"t1" ~status:Todo
-    ; make_task ~id:"t2" ~status:done_status
-    ; make_task ~id:"t3" ~status:Todo
-    ]
-  in
-  let index = Workspace_goal_index.build_goal_task_index tasks ~goal_task_links:[("g1", ["t1"; "t2"; "t3"])] in
-  let found = Workspace_goal_index.tasks_for_goal index ~goal_id:"g1" in
-  check_list_len "all 3 tasks found for g1" 3 found
-;;
-
-let test_different_goals_separated () =
-  let tasks =
-    [ make_task ~id:"t1" ~status:Todo
-    ; make_task ~id:"t2" ~status:Todo
-    ; make_task ~id:"t3" ~status:Todo
-    ; make_task ~id:"t4" ~status:Todo
-    ; make_task ~id:"t5" ~status:Todo
-    ]
-  in
-  let index = Workspace_goal_index.build_goal_task_index tasks
-    ~goal_task_links:[("g1", ["t1"; "t3"]); ("g2", ["t2"; "t4"])]
-  in
-  let g1_tasks = Workspace_goal_index.tasks_for_goal index ~goal_id:"g1" in
-  let g2_tasks = Workspace_goal_index.tasks_for_goal index ~goal_id:"g2" in
-  let g3_tasks = Workspace_goal_index.tasks_for_goal index ~goal_id:"g3" in
-  check_list_len "g1 has 2 tasks" 2 g1_tasks;
-  check_list_len "g2 has 2 tasks" 2 g2_tasks;
-  check_list_len "g3 has 0 tasks (not found)" 0 g3_tasks;
-  check_int "index has 2 goals" 2 (Hashtbl.length index)
-;;
-
-let test_tasks_for_goal_missing_key () =
-  let index = Workspace_goal_index.build_goal_task_index [] in
-  let found = Workspace_goal_index.tasks_for_goal index ~goal_id:"nonexistent" in
-  check_list_len "missing key returns []" 0 found
-;;
-
-(* ── open_task_count_for_goal_indexed ───────────────────────────────── *)
-
-let test_open_count_only_non_terminal () =
-  let tasks =
-    [ make_task ~id:"t1" ~status:Todo
-    ; make_task ~id:"t2" ~status:done_status
-    ; make_task ~id:"t3" ~status:cancelled_status
-    ; make_task ~id:"t4" ~status:(Claimed { assignee = "a"; claimed_at = "" })
-    ; make_task ~id:"t5" ~status:(InProgress { assignee = "a"; started_at = "" })
-    ; make_task ~id:"t6"
-        ~status:
-          (AwaitingVerification
-             { assignee = "a"
-             ; started_at = "2026-07-13T00:00:00Z"
-             ; submitted_at = ""
-             ; verification_id = ""
-             })
-    ]
-  in
-  let index = Workspace_goal_index.build_goal_task_index tasks
-    ~goal_task_links:[("g1", ["t1"; "t2"; "t3"; "t4"; "t5"; "t6"])]
-  in
-  let count = Workspace_goal_index.open_task_count_for_goal_indexed index ~goal_id:"g1" in
-  (* open: Todo, Claimed, InProgress, AwaitingVerification = 4
-     terminal: Done, Cancelled = 2 *)
-  check_int "open task count excludes Done and Cancelled" 4 count
-;;
-
-let test_open_count_empty () =
-  let index = Workspace_goal_index.build_goal_task_index [] in
-  let count = Workspace_goal_index.open_task_count_for_goal_indexed index ~goal_id:"g1" in
-  check_int "empty index has 0 open tasks" 0 count
-;;
-
-let test_open_count_all_terminal () =
-  let tasks =
-    [ make_task ~id:"t1" ~status:done_status
-    ; make_task ~id:"t2" ~status:cancelled_status
-    ]
-  in
-  let index = Workspace_goal_index.build_goal_task_index tasks
-    ~goal_task_links:[("g1", ["t1"; "t2"])]
-  in
-  let count = Workspace_goal_index.open_task_count_for_goal_indexed index ~goal_id:"g1" in
-  check_int "all terminal -> 0 open tasks" 0 count
-;;
-
-(* ── persistent goal-task registry ──────────────────────────────────── *)
-
 let test_add_task_persists_goal_link () =
   with_test_env (fun config ->
     with_mutation_counter (fun mutation_count ->
@@ -301,31 +178,14 @@ let test_add_task_persists_goal_link () =
       in
       Alcotest.(check string) "the first task" "task-001" created.task_id;
       check_int "committed task mutation observed once" 1 (mutation_count ());
-      let links = Workspace_goal_index.read_goal_task_links config in
-      check_bool
-        "registry records goal link"
-        true
-        (List.exists
-           (fun (goal_id, task_ids) ->
-              String.equal goal_id "goal-a" && List.mem "task-001" task_ids)
-           links);
-      let tasks = Workspace.get_tasks_safe config in
-      let index = Workspace_goal_index.build_goal_task_index_for_config config tasks in
-      check_list_len
-        "config-aware index sees linked task"
-        1
-        (Workspace_goal_index.tasks_for_goal index ~goal_id:"goal-a");
-      let task_goal_map =
-        Workspace_goal_index.build_task_goal_map_for_config config
-      in
-      check_bool
-        "immutable reverse map sees linked goal"
-        true
-        (List.mem
-           "goal-a"
-           (Workspace_goal_index.goals_for_task_in_map
-              task_goal_map
-              ~task_id:"task-001"))))
+      Alcotest.(check (list (pair string (list string)))) "the Goal holds the Task"
+        [ "goal-a", [ "task-001" ] ]
+        (Masc_test_deps.goal_links config);
+      match Workspace_goal_index.read_task_goal_map_r config with
+      | Error detail -> Alcotest.fail detail
+      | Ok goals_by_task ->
+        Alcotest.(check (list string)) "the Task names the Goal" [ "goal-a" ]
+          (Workspace_goal_index.goals_for_task goals_by_task ~task_id:"task-001")))
 ;;
 
 let test_creation_observer_can_read_under_index_lock () =
@@ -334,7 +194,7 @@ let test_creation_observer_can_read_under_index_lock () =
     let observe ~base_path:_ =
       let path = Workspace_goal_membership.goal_task_links_lock_path config in
       match Workspace_utils_ops.try_with_file_lock config path (fun () ->
-              Workspace_goal_index.read_goal_task_links config) with
+              Masc_test_deps.goal_links config) with
       | Lock_acquired links -> observed := Some links
       | Lock_contended | Lock_unavailable _ -> ()
     in
@@ -354,9 +214,7 @@ let test_creation_observer_can_read_under_index_lock () =
 let test_link_rollback_failure_reports_both_writes () =
   with_test_env (fun config ->
     let previous = ["prior", ["task-005"]] in
-    (match Workspace_goal_index.write_goal_task_links_result config previous with
-     | Error msg -> Alcotest.fail msg
-     | Ok () -> ());
+    Masc_test_deps.write_goal_links config previous;
     make_goal_task_links_recovery_path_unwritable config;
     (match Workspace.add_task_with_result config ~goal_id:"new" ~title:"work"
        ~priority:1 ~description:"" with
@@ -367,16 +225,14 @@ let test_link_rollback_failure_reports_both_writes () =
      | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
      | Ok _ -> Alcotest.fail "link was not fully persisted");
     Alcotest.(check (list (pair string (list string)))) "prior primary restored"
-      previous (Workspace_goal_index.read_goal_task_links config);
+      previous (Masc_test_deps.goal_links config);
     check_int "no Task committed" 0 (List.length (Workspace.read_backlog config).tasks))
 ;;
 
 let test_rollback_preserves_prior_membership () =
   with_test_env (fun config ->
     let previous = ["goal-a", ["task-001"; "task-099"]; "goal-b", ["task-003"]] in
-    (match Workspace_goal_index.write_goal_task_links_result config previous with
-     | Ok () -> ()
-     | Error msg -> Alcotest.fail msg);
+    Masc_test_deps.write_goal_links config previous;
     exhaust_backlog_revision config;
     (match Workspace.batch_add_tasks_with_contracts_result config
         ["same", 1, "", None, Some "goal-a"; "new", 1, "", None, Some "goal-b"] with
@@ -384,7 +240,7 @@ let test_rollback_preserves_prior_membership () =
      | Error error -> Alcotest.fail (Workspace.batch_add_tasks_error_to_string error)
      | Ok _ -> Alcotest.fail "unexpected commit");
     Alcotest.(check (list (pair string (list string)))) "restore prior registry"
-      previous (Workspace_goal_index.read_goal_task_links config);
+      previous (Masc_test_deps.goal_links config);
     let primary = Workspace_goal_index.goal_task_links_path config in
     check_bool "prior membership also restored in recovery" true
       (Yojson.Safe.equal (Yojson.Safe.from_file primary)
@@ -394,9 +250,7 @@ let test_rollback_preserves_prior_membership () =
 let test_orphan_links_reserve_task_ids batch () =
   with_test_env (fun config ->
     let previous = ["retired", ["task-001"; "task-2"; "task-0008"]] in
-    (match Workspace_goal_index.write_goal_task_links_result config previous with
-     | Error msg -> Alcotest.fail msg
-     | Ok () -> ());
+    Masc_test_deps.write_goal_links config previous;
     let ids =
       if batch then
         match Workspace.batch_add_tasks_with_contracts_result config
@@ -409,11 +263,9 @@ let test_orphan_links_reserve_task_ids batch () =
         | Ok created -> [created.task_id]
         | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
     in
-    let links = Workspace_goal_index.read_goal_task_links config in
-    let index = Workspace_goal_index.build_goal_task_index ~goal_task_links:links
-        (Workspace.get_tasks_safe config) in
-    check_int "retired Goal did not inherit new work" 0
-      (Workspace_goal_index.open_task_count_for_goal_indexed index ~goal_id:"retired");
+    let links = Masc_test_deps.goal_links config in
+    Alcotest.(check (option (list string))) "retired Goal did not inherit new work"
+      (List.assoc_opt "retired" previous) (List.assoc_opt "retired" links);
     Alcotest.(check (list string)) "reserve numeric aliases too"
       (if batch then ["task-009"; "task-010"] else ["task-009"]) ids;
     Alcotest.(check (list string)) "only requested links"
@@ -436,9 +288,7 @@ let test_membership_changed_after_allocation ~batch ~alias () =
         else if batch then Printf.sprintf "task-%04d" target
         else Printf.sprintf "task-%d" target
       in
-      (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"retired" ~task_id with
-       | Ok () -> ()
-       | Error msg -> Alcotest.fail msg);
+      Masc_test_deps.write_goal_links config [ "retired", [ task_id ] ];
       let planned =
         if batch then [canonical first, Some "new"; canonical target, None]
         else [canonical target, None] in
@@ -450,7 +300,7 @@ let test_membership_changed_after_allocation ~batch ~alias () =
        | Ok _ -> Alcotest.fail "the late link already reserves this number");
       check_int "no Task published" 0 (List.length (Workspace.read_backlog config).tasks);
       Alcotest.(check (list (pair string (list string)))) "no provisional links"
-        ["retired", [task_id]] (Workspace_goal_index.read_goal_task_links config)))
+        ["retired", [task_id]] (Masc_test_deps.goal_links config)))
 ;;
 
 let test_unknown_link_ids_are_not_vacancy () =
@@ -468,13 +318,13 @@ let test_unknown_link_ids_are_not_vacancy () =
 
 let test_prune_goal_links_preserves_other_goals () =
   with_test_env (fun config ->
-    Workspace_goal_index.write_goal_task_links
+    Masc_test_deps.write_goal_links
       config
       [ "goal-a", [ "task-001"; "task-002" ]; "goal-b", [ "task-003" ] ];
     (match Workspace_goal_index.prune_links_for_goal_result config ~goal_id:"goal-a" with
      | Ok () -> ()
      | Error msg -> Alcotest.fail msg);
-    let links = Workspace_goal_index.read_goal_task_links config in
+    let links = Masc_test_deps.goal_links config in
     check_bool
       "deleted goal links removed"
       false
@@ -632,12 +482,13 @@ let test_add_task_backlog_write_failure_surfaces_rollback_failure () =
       with_mutation_counter (fun mutation_count ->
         let message_count_before = message_count config in
         exhaust_backlog_revision config;
-        Workspace_goal_index.For_testing.with_before_unlink_task_from_goal
-          (fun hook_config ~goal_id ~task_id ->
-             check_bool "provisional link exists before rollback injection" true
-               (goal_link_exists_in_file (Workspace_goal_index.goal_task_links_path hook_config)
-                  ~goal_id ~task_id);
-             make_goal_task_links_recovery_path_unwritable hook_config)
+        Workspace_goal_index.For_testing.with_before_link_rollback
+          (fun () ->
+             Alcotest.(check (list (pair string (list string))))
+               "provisional links exist before rollback injection"
+               [ "goal-a", [ "task-001" ] ]
+               (Masc_test_deps.goal_links config);
+             make_goal_task_links_recovery_path_unwritable config)
           (fun () ->
              match
                Workspace.add_task_with_result
@@ -677,12 +528,13 @@ let test_batch_add_task_backlog_write_failure_surfaces_rollback_failure () =
       with_mutation_counter (fun mutation_count ->
         let message_count_before = message_count config in
         exhaust_backlog_revision config;
-        Workspace_goal_index.For_testing.with_before_unlink_task_from_goal
-          (fun hook_config ~goal_id ~task_id ->
-             check_bool "provisional link exists before rollback injection" true
-               (goal_link_exists_in_file (Workspace_goal_index.goal_task_links_path hook_config)
-                  ~goal_id ~task_id);
-             make_goal_task_links_recovery_path_unwritable hook_config)
+        Workspace_goal_index.For_testing.with_before_link_rollback
+          (fun () ->
+             Alcotest.(check (list (pair string (list string))))
+               "provisional links exist before rollback injection"
+               [ "goal-a", [ "task-001" ]; "goal-b", [ "task-002" ] ]
+               (Masc_test_deps.goal_links config);
+             make_goal_task_links_recovery_path_unwritable config)
           (fun () ->
              match
                Workspace.batch_add_tasks_with_contracts_result
@@ -715,8 +567,6 @@ let test_batch_add_task_backlog_write_failure_surfaces_rollback_failure () =
           activity_count
           mutation_count)))
 ;;
-
-(* ── test suite ─────────────────────────────────────────────────────── *)
 
 (* A link row the writer never produces is damage, not an answer. Folding a
    missing or non-list "task_ids" to [] made a corrupt registry read as "this
@@ -751,27 +601,20 @@ let test_a_link_row_without_task_ids_is_not_an_empty_goal () =
 ;;
 
 let test_link_mutations_require_intact_primary () =
+  let assign config =
+    match Workspace_goal_index.link_goalless_task_to_goal config
+      ~goal_id:"goal-new" ~task_id:"task-new" with
+    | Ok () -> Ok ()
+    | Error (Workspace_goal_index.Link_write_failed detail) -> Error detail
+    | Error (Workspace_goal_index.Already_linked_to_goals _) ->
+      Alcotest.fail "task-new has no Goal to be refused for"
+  in
   let mutations =
-    [ "link", (fun config ->
-        Workspace_goal_index.link_task_to_goal_result config
-          ~goal_id:"goal-new" ~task_id:"task-new")
-    ; "batch", (fun config ->
-        Workspace_goal_index.link_tasks_to_goals_result config
-          [ "task-new", Some "goal-new" ])
-    ; "unlink", (fun config ->
-        Workspace_goal_index.unlink_task_from_goal_result config
-          ~goal_id:"goal-old" ~task_id:"task-old")
-    ; "prune", (fun config ->
+    [ "prune", (fun config ->
         Workspace_goal_index.prune_links_for_goal_result config ~goal_id:"goal-old")
     ; "prune task", (fun config ->
         Workspace_goal_index.prune_links_for_task_result config ~task_id:"task-old")
-    ; "assign", (fun config ->
-        match Workspace_goal_index.link_goalless_task_to_goal config
-          ~goal_id:"goal-new" ~task_id:"task-new" with
-        | Ok () -> Ok ()
-        | Error (Workspace_goal_index.Link_write_failed detail) -> Error detail
-        | Error (Workspace_goal_index.Already_linked_to_goals _) ->
-          Alcotest.fail "source failure must not be classified as already assigned")
+    ; "assign", assign
     ]
   in
   let good = {|{"links":[{"goal_id":"goal-old","task_ids":["task-old"]}]}|} in
@@ -801,7 +644,7 @@ let test_link_mutations_require_intact_primary () =
        | Some contents -> write path contents
        | None -> if Sys.file_exists path then Sys.remove path);
       write mirror recovery;
-      (* A general read may fill the shared content-addressed cache first. *)
+      (* A reader for showing links may have read the same file first. *)
       ignore (Workspace_goal_index.read_goal_task_links_r config);
       List.iter (fun (name, mutate) ->
         (match mutate config with
@@ -815,8 +658,7 @@ let test_link_mutations_require_intact_primary () =
         Alcotest.(check string) (scenario ^ ": recovery unchanged") recovery
           (In_channel.with_open_bin mirror In_channel.input_all)) mutations)) cases;
   with_test_env (fun config ->
-    (match Workspace_goal_index.link_task_to_goal_result config
-       ~goal_id:"goal-new" ~task_id:"task-new" with
+    (match assign config with
      | Ok () -> ()
      | Error detail -> Alcotest.failf "fresh registry must accept links: %s" detail);
     match Workspace_goal_index.read_goal_task_links_authoritative_r config with
@@ -827,7 +669,7 @@ let test_link_mutations_require_intact_primary () =
     let path = Workspace_goal_index.goal_task_links_path config in
     let document = `Assoc ["links", `List [`Assoc ["goal_id", `String id; "task_ids", `List [`String "task-old"]]]] in
     Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc (Yojson.Safe.to_string document));
-    (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-new" ~task_id:"task-new" with
+    (match assign config with
      | Ok () -> () | Error detail -> Alcotest.failf "non-breaking-space Goal ID is not padding: %s" detail);
     match Workspace_goal_index.read_goal_task_links_authoritative_r config with
     | Ok links when List.assoc_opt id links = Some ["task-old"] -> ()
@@ -887,9 +729,7 @@ let test_link_goalless_same_goal_is_idempotent () =
     (match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id:"goal-b" ~task_id:"task-1" with
      | Error (Workspace_goal_index.Already_linked_to_goals [ "goal-a" ]) -> ()
      | Ok () | Error _ -> Alcotest.fail "different goal must return Already_linked_to_goals [goal-a]");
-    (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-b" ~task_id:"task-1" with
-     | Ok () -> ()
-     | Error detail -> Alcotest.fail detail);
+    Masc_test_deps.link_task_to_goal config ~goal_id:"goal-b" ~task_id:"task-1";
     match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id:"goal-a" ~task_id:"task-1" with
     | Error (Workspace_goal_index.Already_linked_to_goals [ "goal-a"; "goal-b" ]) -> ()
     | Ok () | Error _ -> Alcotest.fail "multi-goal link must return Already_linked_to_goals")
@@ -897,19 +737,7 @@ let test_link_goalless_same_goal_is_idempotent () =
 
 let () =
   Alcotest.run "workspace_goal_index"
-    [ ( "build_goal_task_index"
-      , Alcotest.[ test_case "empty task list" `Quick test_empty_task_list
-                 ; test_case "tasks with no goal_id" `Quick test_tasks_with_no_goal_id
-                 ; test_case "multiple tasks same goal" `Quick test_multiple_tasks_same_goal
-                 ; test_case "different goals separated" `Quick test_different_goals_separated
-                 ; test_case "missing key returns []" `Quick test_tasks_for_goal_missing_key
-                 ] )
-    ; ( "open_task_count_for_goal_indexed"
-      , Alcotest.[ test_case "counts only non-terminal" `Quick test_open_count_only_non_terminal
-                 ; test_case "empty index has 0" `Quick test_open_count_empty
-                 ; test_case "all terminal has 0" `Quick test_open_count_all_terminal
-                 ] )
-    ; ( "persistent registry"
+    [ ( "persistent registry"
       , Alcotest.
           [ test_case
               "unreadable registry directory is not absence"

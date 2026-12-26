@@ -287,9 +287,8 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     match task_id with
     | None -> Ok []
     | Some task_id ->
-      let* links=Workspace_goal_index.read_goal_task_links_authoritative_r config in
-      Ok (List.filter_map (fun (goal_id,tasks) ->
-        if List.mem (Keeper_id.Task_id.to_string task_id) tasks then Some goal_id else None) links) in
+      let+ goals_by_task=Workspace_goal_index.read_task_goal_map_authoritative_r config in
+      Workspace_goal_index.goals_for_task goals_by_task ~task_id:(Keeper_id.Task_id.to_string task_id) in
   Browser_addon_tools.handle ~initial_goal_ids ?upload_paths ~config ~access:(Lane_addon_sources.Keeper meta.name)
     ~principal:(Lane_addon_call_context.Keeper meta.name)
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)

@@ -65,7 +65,7 @@ let make_verdict ?(recorded_at = "2026-09-28T06:32:00Z") () : Goal_verification.
   }
 ;;
 
-let write_links config links = Workspace_goal_index.write_goal_task_links config links
+let write_links config links = Masc_test_deps.write_goal_links config links
 let links_path config = Workspace_goal_index.goal_task_links_path config
 let base_path_of (config : Workspace.config) = config.base_path
 

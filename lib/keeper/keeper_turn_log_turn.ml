@@ -65,8 +65,8 @@ type exit = Laws.Settlement.exit =
 let ending = Laws.Settlement.ending
 
 (* The same two values the Librarian question shows for a Goal. *)
-let goal_shown ~goal_id (goal : Goal_store.goal) : Turn_log.goal_shown =
-  { goal = goal_id
+let goal_shown (goal : Goal_store.goal) : Turn_log.goal_shown =
+  { goal = goal.id
   ; shown =
       Yojson.Safe.to_string
         (`Assoc
@@ -82,31 +82,8 @@ let task_evidence ~config : (Keeper_id.Task_id.t option, string) result -> Turn_
   | Ok None -> No_task
   | Ok (Some task_id) ->
     let goals =
-      let open Result.Syntax in
-      let* links = Workspace_goal_index.read_goal_task_links_authoritative_r config in
-      let task_goal_map =
-        Workspace_goal_index.build_task_goal_map ~goal_task_links:links ()
-      in
-      let ids =
-        Workspace_goal_index.goals_for_task_in_map
-          task_goal_map
-          ~task_id:(Keeper_id.Task_id.to_string task_id)
-      in
-      if ids = []
-      then Ok []
-      else
-        let* goals_by_id =
-          Goal_store.load_goals_by_id_result config
-          |> Result.map_error Goal_store.unavailable_to_string
-        in
-        let rec resolve acc = function
-          | [] -> Ok (List.rev acc)
-          | goal_id :: rest ->
-            (match Goal_store.Goal_id_map.find_opt goal_id goals_by_id with
-             | None -> Error ("linked Goal is missing: " ^ goal_id)
-             | Some goal -> resolve (goal_shown ~goal_id goal :: acc) rest)
-        in
-        resolve [] ids
+      Goal_store.goals_of_task_result config ~task_id:(Keeper_id.Task_id.to_string task_id)
+      |> Result.map (List.map goal_shown)
     in
     Task { task = task_id; goals = Result.to_option goals }
 ;;

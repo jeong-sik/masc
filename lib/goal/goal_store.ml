@@ -720,6 +720,24 @@ let load_goals_by_id_result config : (goal Goal_id_map.t, unavailable) result =
   | `Uninitialized -> Ok Goal_id_map.empty
   | `Available prepared -> Ok prepared.goals_by_id
 
+let goals_of_task_result config ~task_id =
+  let open Result.Syntax in
+  let* goals_by_task = Workspace_goal_index.read_task_goal_map_authoritative_r config in
+  match Workspace_goal_index.goals_for_task goals_by_task ~task_id with
+  | [] -> Ok []
+  | _ :: _ as goal_ids ->
+    let* goals_by_id =
+      Result.map_error unavailable_to_string (load_goals_by_id_result config)
+    in
+    let rec find found = function
+      | [] -> Ok (List.rev found)
+      | goal_id :: rest ->
+        (match Goal_id_map.find_opt goal_id goals_by_id with
+         | Some goal -> find (goal :: found) rest
+         | None -> Error ("linked Goal is missing: " ^ goal_id))
+    in
+    find [] goal_ids
+
 let blank_opt = function
   | None -> true
   | Some raw -> String.trim raw = ""

@@ -113,20 +113,10 @@ let active_goals_by_task ~(config : Workspace.config) ~active_goals =
      | [] -> Ok (fun ~task_id:(_ : string) -> [])
      | active_goal_ids ->
        Result.map
-         (fun links ->
-            let by_task =
-              Workspace_goal_index.build_task_goal_map
-                ~goal_task_links:
-                  (List.filter
-                     (fun (goal_id, (_ : string list)) ->
-                        List.exists (String.equal goal_id) active_goal_ids)
-                     links)
-                ()
-            in
-            fun ~task_id ->
-              Workspace_goal_index.goals_for_task_in_map by_task ~task_id
-              |> List.sort_uniq String.compare)
-         (Workspace_goal_index.read_goal_task_links_authoritative_r config))
+         (fun goals_by_task ~task_id ->
+            Workspace_goal_index.goals_for_task goals_by_task ~task_id
+            |> List.filter (fun goal_id -> List.exists (String.equal goal_id) active_goal_ids))
+         (Workspace_goal_index.read_task_goal_map_authoritative_r config))
 ;;
 
 let seconds_per_day = 86_400.0

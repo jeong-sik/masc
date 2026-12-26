@@ -96,7 +96,8 @@ PR과 이슈에 리뷰·코멘트·assignee·reviewer·라벨을 남기거나, P
 링크이고, `active_task_ids`와 `linked_goal_ids`는 판정 시점의 권위 backlog에서
 옵니다. `request_link_missing`이나 `request_link_stale` 상태는 그 불일치를
 가리키는 것이니, 대화 기록 쪽 버전을 조용히 고르지 않습니다. 불일치는
-rationale에 적고, 판정은 요청의 효과로 합니다. `execution`은
+rationale에 적고, 판정은 요청의 효과로 합니다. `goal_links_unread`가 있으면
+Goal 연결을 읽지 못한 것이지 연결이 없는 것이 아닙니다. `execution`은
 이미 해석된 cwd와 sandbox 경계를 말합니다. 구조화된 argv에서는
 `repository_references.items[].catalog_match`가 정규화된 원격 인자를
 workspace 저장소 카탈로그와 비교합니다. `registered`는 저장소 신원을

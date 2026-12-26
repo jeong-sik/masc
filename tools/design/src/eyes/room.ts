@@ -1,7 +1,8 @@
 // The largest place of a picture with nothing on it: one colour from side to
 // side. A page can keep every promise and leave half of a wide screen empty.
 // Only places count that are wide and high enough, since the margin beside a
-// long page can take more room than any of them.
+// long page can take more room than any of them. The margins of something that
+// stands in the middle do not, however wide they are.
 import type { Pixels } from './png.ts'
 
 /** A picture is looked at in squares of so many pixels. */
@@ -20,6 +21,15 @@ export function largestRoom({ width, height, channels, data }: Pixels, least: Pi
   }
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) colours[row * columns + column] = only(column, row)
 
+  /** The same place on the other side is as empty. What stands between the two can begin within a square, so the inner one is passed over. */
+  const isMargin = (from: number, to: number, top: number, bottom: number): boolean => {
+    const isLeft = to * 2 <= columns, colour = colours[bottom * columns + from]
+    if (!isLeft && from * 2 < columns) return false
+    const first = columns - to + (isLeft ? 1 : 0), last = columns - from - (isLeft ? 0 : 1)
+    for (let row = top; row <= bottom; row++) for (let column = first; column < last; column++) if (colours[row * columns + column] !== colour) return false
+    return true
+  }
+
   let best = { x: 0, y: 0, width: 0, height: 0 }
   /** How many squares, from this row upwards, have the colour of the one in it. */
   const tall = new Int32Array(columns)
@@ -32,8 +42,8 @@ export function largestRoom({ width, height, channels, data }: Pixels, least: Pi
       let from = column
       for (let last = open.at(-1); last && (other || last.tall >= high); last = open.at(-1)) {
         open.pop()
-        const wide = column - last.from, isEnough = wide * SQUARE >= least.width && last.tall * SQUARE >= least.height
-        if (isEnough && last.tall * wide > best.width * best.height) best = { x: last.from, y: row + 1 - last.tall, width: wide, height: last.tall }
+        const wide = column - last.from, top = row + 1 - last.tall, isEnough = wide * SQUARE >= least.width && last.tall * SQUARE >= least.height
+        if (isEnough && last.tall * wide > best.width * best.height && !isMargin(last.from, column, top, row)) best = { x: last.from, y: top, width: wide, height: last.tall }
         if (!other) from = last.from
       }
       if (high) open.push({ from, tall: high })

@@ -26,7 +26,7 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 
 interface Performance {
   ticks: number
-  notes: { id: string; port: number; channel: number; pitch: number }[]
+  notes: { id: string; port: number; channel: number; pitch: number; velocity: number }[]
   events: { id?: string; kind: string; port: number; bytes: number[] }[]
 }
 
@@ -340,6 +340,37 @@ it('reloads tuning before applying a capo when a remote save arrived with the se
   field('save').click()
   await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
     op: 'save', revision: 'r2', sheet: { ...drop.sheet, staves: [{ id: part.id, positions: [], instrument: { ...instrument, capo: 2 } }] },
+  })))
+})
+
+it('plays a constant dynamic and a diminuendo from the same selection, with undo between them', async () => {
+  const [name] = track(0, 'Lead', 64)
+  const midi = midiSourceFromTracks([[name, ...[0, 480, 960].flatMap(tick => [
+    { tick, kind: 'channel', bytes: [0x90, 64, 90] },
+    { tick: tick + 240, kind: 'channel', bytes: [0x80, 64, 0] },
+  ]), { tick: 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const saved = savedSong(midi)
+  const { host, field, files, command } = await studio(saved.open(), 'Lead', saved.reply)
+  field('scoreView').click()
+  const menu = host.querySelector<HTMLDetailsElement>('[data-tool=transform]')!
+  menu.open = true
+  menu.querySelector<HTMLButtonElement>('[data-dynamic=pp]')!.click()
+  field('play').click()
+  const velocities = () => files.at(-1)?.notes.map(n => n.velocity)
+  await vi.waitFor(() => expect(velocities()).toEqual([31, 31, 31]))
+  field('stop').click()
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  menu.open = true
+  menu.querySelector<HTMLSelectElement>('[data-tool=dynamicStart]')!.value = 'fff'
+  menu.querySelector<HTMLSelectElement>('[data-tool=dynamicEnd]')!.value = 'ppp'
+  menu.querySelector<HTMLFormElement>('[data-tool=dynamicForm]')!.requestSubmit()
+  field('play').click()
+  await vi.waitFor(() => expect(velocities()).toEqual([127, 71, 15]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', edits: [127, 71, 15].map(velocity => expect.objectContaining({ kind: 'change', velocity })),
   })))
 })
 

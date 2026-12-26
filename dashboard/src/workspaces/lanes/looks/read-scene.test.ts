@@ -117,6 +117,21 @@ describe('a Keeper', () => {
     expect(one).toMatchObject({ backlog: 5, scheduled: 3 })
   })
 
+  it.each(['schedule_runner_dispatch', 'await_schedule_completion'])('keeps a due schedule in the queue for %s', next_action => {
+    const same = '예약 실행 · read_error'
+    const example = { source: 'schedule_waiting', what: same, next_action, due_at: null }
+    const summary = waiting(6, 5, {
+      heads: [example, { ...example, source: 'read_error', next_action: 'repair' }],
+      diagnostics: { read_error: 1, observation_unavailable: 0, runtime_quota_spent: 0 },
+    })
+    const facts = onlyKeeper({ keepers: [keeper('ember', { waiting_summary: summary })] })
+    expect(facts).toMatchObject({ backlog: 4, scheduled: 1, queued: [same] })
+    // No change to the words, just the scheduled action and the server's counts.
+    const reservation = waiting(1, 0, { heads: [{ ...example, next_action: 'wait_until_due' }] })
+    expect(onlyKeeper({ keepers: [keeper('ember', { waiting_summary: reservation })] }))
+      .toMatchObject({ backlog: 0, scheduled: 1, queued: [] })
+  })
+
   it.each([
     ['a queue that could not be read', { unavailable: true, reason: null }],
     ['a queue nobody read', null],

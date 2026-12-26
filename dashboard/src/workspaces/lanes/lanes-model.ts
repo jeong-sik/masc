@@ -157,8 +157,7 @@ export interface KeeperFacts extends ActivityFields {
   readonly turnTaskId: string | null
   readonly turnTextTail: string | null
   readonly blockerText: string | null
-  readonly queuedHoldingCount: number
-  readonly waitingParts: readonly string[]
+  readonly waiting: ReturnType<typeof waitingBreakdown> | null
   readonly waitingReason: string | null
   readonly assignedTasks: readonly TaskItem[]
   readonly activeTaskCount: number
@@ -198,19 +197,19 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
 function summarizeWaiting(roster: KeeperRosterItem) {
   const ws = roster.waiting_summary
   if (!ws || isWaitingUnavailable(ws)) {
-    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingParts: [], waitingReason: null }
+    return { waiting: null, needsOperatorStart: false, waitingReason: null }
   }
   // A failed read still deserves a card. Only the shared summary can say
   // how much of the inventory is work, a diagnostic or a future schedule.
-  const { holding, parts, diagnostic } = waitingBreakdown(ws, '건')
-  const starter = ws.heads.find(head => head.next_action === 'operator_start_keeper')
+  const waiting = waitingBreakdown(ws, '건')
+  const { diagnostic, workHeads } = waiting
+  const starter = workHeads.find(head => head.next_action === 'operator_start_keeper')
   // A queue message can precede its read error. Do not pair an error badge
   // with that message when the matching example is absent.
-  const head = starter ?? ws.heads.find(h => diagnostic ? h.source === diagnostic : h.next_action !== 'wait_until_due')
+  const head = starter ?? (diagnostic ? ws.heads.find(h => h.source === diagnostic) : workHeads[0])
   return {
-    queuedHoldingCount: holding,
+    waiting,
     needsOperatorStart: starter !== undefined,
-    waitingParts: parts,
     waitingReason: head?.what ?? null,
   }
 }
@@ -311,12 +310,14 @@ export function keeperTaskText(k: KeeperFacts, taskById: ReadonlyMap<string, Tas
 /** The status of a Keeper that runs no turn and is not blocked, in the order the cards rank it. */
 function restingStatus(k: KeeperFacts): 'awaiting_verification' | 'queued' | 'working' | null {
   if (k.awaitingVerificationCount > 0) return 'awaiting_verification'
-  if (k.queuedHoldingCount > 0) return 'queued'
+  if ((k.waiting?.holding ?? 0) > 0) return 'queued'
   if (k.activeTaskCount > 0) return 'working'
   return null
 }
 
 function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): SpotlightActor | null {
+  const waitingParts = k.waiting?.parts ?? []
+  const queuedHoldingCount = k.waiting?.holding ?? 0
   let statusKind: SpotlightStatusKind
   let statusLabel: string
   let tone: SpotlightActor['tone']
@@ -343,7 +344,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): Spotli
         tone = 'warn'
         break
       case 'queued':
-        statusLabel = k.waitingParts[0] ?? '대기 목록'
+        statusLabel = waitingParts[0] ?? '대기 목록'
         tone = 'warn'
         break
       case 'working': {
@@ -395,10 +396,10 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): Spotli
   let noteText: string | null = null
   if (statusKind === 'queued') {
     // The badge already shows the first count. Keep the others with the card.
-    noteText = k.waitingParts.slice(1).join(' · ') || null
-  } else if (k.queuedHoldingCount > 0 || k.needsOperatorStart) {
+    noteText = waitingParts.slice(1).join(' · ') || null
+  } else if (queuedHoldingCount > 0 || k.needsOperatorStart) {
     const reason = statusKind === 'needs_start' ? null : k.waitingReason
-    noteText = [...k.waitingParts, reason].filter(Boolean).join(' · ') || null
+    noteText = [...waitingParts, reason].filter(Boolean).join(' · ') || null
   }
   const startReasonsText = k.turnStartReasons.length > 0 ? k.turnStartReasons.join(' · ') : null
   const context = startReasonsText ?? lastWordsText
@@ -425,7 +426,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): Spotli
     faultText: k.blockerText,
     activeTaskCount: k.activeTaskCount,
     awaitingVerificationCount: k.awaitingVerificationCount,
-    queuedHoldingCount: k.queuedHoldingCount,
+    queuedHoldingCount,
   }
 }
 

@@ -204,9 +204,18 @@ export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건'
   const errors = summary.diagnostics?.read_error ?? 0
   const unavailable = summary.diagnostics?.observation_unavailable ?? 0
   const restricted = summary.diagnostics?.runtime_quota_spent ?? 0
-  const unread = !errors && summary.heads.some(head => head.source === 'read_error')
-  const unobserved = !unavailable && summary.heads.some(head => head.source === 'observation_unavailable')
-  const limitHead = !restricted && summary.heads.some(head => head.source === 'runtime_quota_spent')
+  // Heads are examples, never a count. A schedule remains schedule_waiting
+  // when due or running. Only wait_until_due still describes a reservation.
+  const workHeads: KeeperWaitingHead[] = []
+  let unread = false, unobserved = false, limitHead = false
+  for (const head of summary.heads) {
+    switch (head.source) {
+      case 'read_error': unread = !errors; break
+      case 'observation_unavailable': unobserved = !unavailable; break
+      case 'runtime_quota_spent': limitHead = !restricted; break
+      default: if (head.next_action !== 'wait_until_due') workHeads.push(head)
+    }
+  }
   const pending = summary.diagnostics === null || unread || unobserved || limitHead
     ? null
     : holding - errors - unavailable - restricted
@@ -224,7 +233,7 @@ export function waitingBreakdown(summary: KeeperWaitingSummary, unit: '' | '건'
   const diagnostic = errors || unread ? 'read_error'
     : unavailable || unobserved ? 'observation_unavailable'
       : restricted || limitHead ? 'runtime_quota_spent' : null
-  return { holding, pending, scheduled, parts: words, diagnostic }
+  return { holding, pending, scheduled, parts: words, diagnostic, workHeads }
 }
 
 export function waitingCountParts(summary: KeeperWaitingSummary): readonly string[] {

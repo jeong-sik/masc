@@ -624,6 +624,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
 const SHELL_SOURCES_READ: HitlSourceStatusMap = {
   approvals: { kind: 'ok' },
   asks: { kind: 'ok' },
+  addon_asks: { kind: 'ok' },
   gate: { kind: 'ok' },
   planning: { kind: 'ok' },
   verification: { kind: 'ok' },
@@ -1244,7 +1245,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(rows()).toHaveLength(10))
   })
 
-  // Pulse's own sources, and the five lists the shell reads.
+  // Pulse's own sources, and the lists the shell reads.
   const queueFetch = (own: {
     readonly pending?: readonly KeeperToolApprovalWaitFields[]
     readonly asks?: readonly unknown[]
@@ -1646,14 +1647,14 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
-    // Once the shell has read all five, the queue shows a concise empty message.
+    // Once the shell has read them all, the queue shows a concise empty message.
     act(() => { hitlSourceStatus.value = SHELL_SOURCES_READ })
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
         .toBe('처리가 필요한 대기 항목이 없습니다.'))
   })
 
-  it('reads none of the shell lists on screen, reads all five again from its refresh button, and lists what came', async () => {
+  it('reads none of the shell lists on screen, reads all of them again from its refresh button, and lists what came', async () => {
     hitlSourceStatus.value = { ...SHELL_SOURCES_READ, gate: { kind: 'failed', message: 'HTTP 503' } }
     const nowSec = Date.now() / 1000
     const question = (questionId: string, prompt: string) => ({
@@ -1683,7 +1684,7 @@ describe('PulseWorkspace DOM Integration', () => {
     const alerts = (): string =>
       [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
     const shellReads = [
-      'KeeperToolApprovalsQuery', 'KeeperAsksOpenQuery', 'DashboardGateQueueQuery',
+      'KeeperToolApprovalsQuery', 'KeeperAsksOpenQuery', '/api/v1/lane-addons/asks', 'DashboardGateQueueQuery',
       'ShellPlanningAwaitingGoalsQuery', 'ShellVerificationRequestsQuery',
     ]
     const asked = (): readonly number[] =>
@@ -1692,12 +1693,12 @@ describe('PulseWorkspace DOM Integration', () => {
       [...view.container.querySelectorAll('.pulse-attn-row .pulse-attn-title')].map((el) => el.textContent?.trim() ?? '')
     await waitFor(() => expect(alerts()).toContain('채널 Gate 조회 실패: HTTP 503'))
     // Coming on screen reads Pulse's own sources and leaves the shell's alone.
-    expect(asked()).toEqual([0, 0, 0, 0, 0])
+    expect(asked()).toEqual([0, 0, 0, 0, 0, 0])
     expect(titles()).toEqual([])
 
     fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(titles()).toEqual(['⚠ 도구 승인 요청 · bash', 'Keeper 질문 (2)']))
-    expect(asked()).toEqual([1, 1, 1, 1, 1])
+    expect(asked()).toEqual([1, 1, 1, 1, 1, 1])
     // The held call says when it lapses.
     expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
     await waitFor(() => expect(alerts()).not.toContain('채널 Gate 조회 실패'))

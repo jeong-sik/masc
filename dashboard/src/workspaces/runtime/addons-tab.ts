@@ -707,6 +707,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && props.entityId === selectedInstance?.instance_id
   const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
     || (addressedDeclared && selectedModule?.installationId === props.entityId)))
+  // A question stays open when its installation is switched off or removed. The address of that installation then leads to
+  // a past record or to another module, and its questions stand beside that until the reader picks something here.
+  const asksOfAddress = !selectionMatches && addonsObs.kind === 'value' && props.entityId !== undefined
+    && explicitTarget === null && selectedId === null && pastOverride === null
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
+    ? { kind: 'rack' }
+    : { kind: 'module', installationId: (asksOfAddress ? props.entityId : selectedModule?.installationId) ?? null })
+  const shownAsks = selectionMatches || asksOfAddress ? scopedAsks.visible : []
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
     && (explicitTarget !== null || props.entityId === undefined || exactWorker
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
@@ -993,8 +1001,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess() || !selectionMatches || rackError || !isEpochCurrent(epoch)) return
-    if (selectedModule?.installationId && selectedModule.installationId !== ask.declaration_id) return
+    if (!hasAdminAddonAccess() || rackError || !isEpochCurrent(epoch) || !shownAsks.includes(ask)) return
     const startEpoch = currentSessionEpoch()
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
@@ -1208,8 +1215,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
-  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
-    ? { kind: 'rack' } : { kind: 'module', installationId: selectedModule?.installationId ?? null })
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1565,6 +1570,35 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
+  `
+  const asksPanel = shownAsks.length > 0 && html`
+    <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
+      <div className="wka-h">
+        <h2>열린 Add-on 질문 (${shownAsks.length})</h2>
+      </div>
+      ${shownAsks.map((ask) => {
+        const key = addonAskKey(ask)
+        return html`
+          <${AddonAskCard}
+            key=${key}
+            ask=${ask}
+            draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
+            isAdmin=${isAdmin}
+            canAnswer=${canAdminAddons}
+            sending=${sendingAsks.has(key)}
+            ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
+            onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+              setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
+            onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+          />
+        `
+      })}
+      ${scopedAsks.otherCount > 0 && html`
+        <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+          다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
+        </div>
+      `}
+    </div>
   `
   const detailPane = html`
     <div className="la-detail">
@@ -1953,6 +1987,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
+      ${asksOfAddress && asksPanel}
       ${!selectionMatches && !showPast && selectedModule && html`
         <p className="la-notice" role="status">원래 선택한 대상을 찾지 못해 아래 항목은 미리보기만 가능합니다. 작업하려면 목록에서 대상을 선택하세요.</p>
       `}
@@ -2009,35 +2044,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
-      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
-        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
-          <div className="wka-h">
-            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
-          </div>
-          ${scopedAsks.visible.map((ask) => {
-            const key = addonAskKey(ask)
-            return html`
-              <${AddonAskCard}
-                key=${key}
-                ask=${ask}
-                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
-                isAdmin=${isAdmin}
-                canAnswer=${canAdminAddons}
-                sending=${sendingAsks.has(key)}
-                ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
-                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
-              />
-            `
-          })}
-          ${scopedAsks.otherCount > 0 && html`
-            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
-            </div>
-          `}
-        </div>
-      `}
+      ${!asksOfAddress && asksPanel}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
@@ -2228,7 +2235,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="상세"
                 defaultMasterWidth=${416}
                 maxMasterWidth=${1100}
-                selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
+                selectionKey=${(asksOfAddress && shownAsks.length > 0 ? props.entityId : selectedModule?.id ?? selectedPastKey) ?? WHOLE_RACK_KEY}
                 detailWithoutPick=${true}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}

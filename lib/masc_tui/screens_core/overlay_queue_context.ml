@@ -954,7 +954,12 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Say.make
                            ~ko:("예약 조회 실패: " ^ reason)
                            ~en:("Schedules fetch failed: " ^ reason)) )
-                | Observed.Value _ | Observed.Absent | Observed.Unreported ->
+                | Observed.Absent | Observed.Unreported ->
+                    ( whisper_st
+                    , Say.resolve lang
+                        (Say.make ~ko:"예약을 아직 불러오지 않았습니다."
+                           ~en:"Schedules not read yet.") )
+                | Observed.Value _ ->
                     ( whisper_st
                     , Say.resolve lang
                         (Say.make ~ko:"등록된 예약이 없습니다."

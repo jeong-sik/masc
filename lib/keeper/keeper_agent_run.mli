@@ -151,7 +151,7 @@ val run_turn
   -> ?on_gate_evidence_admitted:(Agent_core.Checkpoint.t -> (unit, string) result)
   -> ?model_choice:Keeper_model_choice.t
   -> ?deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane
-  -> ?runtime_retry_deferral:Keeper_lane_walk.runtime_retry_deferral
+  -> ?runtime_retry_deferral:Keeper_walk_deferral.t
   -> ?on_runtime_attempt_failed:
        (runtime_id:string
         -> dispatch:Keeper_attempt_dispatch.t

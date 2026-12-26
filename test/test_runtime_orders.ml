@@ -76,6 +76,14 @@ let order ?(id = "main") ?head steps = listing ?head ("runtime.orders." ^ id) st
 let librarian = "runtime.exact_output_lanes.librarian_exact"
 let reads_images step = Printf.sprintf "[runtime.media]\nvision_reader = { %s }\n" step
 
+let codex_account name =
+  Printf.sprintf
+    "[providers.%s]\ndisplay-name = \"%s\"\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\n\n"
+    name
+    name
+;;
+
+let sol = {|service = "codex", model = "gpt-6.2-sol", effort = "medium"|}
 let opus = {|service = "claude-code", model = "claude-opus-5-6", effort = "high"|}
 let own = {|service = "own", model = "big/model:1"|}
 
@@ -319,6 +327,47 @@ let test_a_step_says_how_the_model_reasons () =
     (Option.map Llm_provider.Reasoning_effort.to_string (spec low).reasoning_effort);
   check string "and is a word on reasoning" (says As_supported) (asks "own.big-model-1-low");
   check string "the switch is off" (says (Switched false)) (asks "own.big-model-1-thinking-false")
+;;
+
+(* A faster answer uses more of the plan, so a step gets one only by saying so. *)
+let test_a_codex_step_may_ask_for_a_speed () =
+  let config =
+    loaded (codex_account "codex" ^ order [ sol; sol ^ {|, speed = "ultrafast"|} ])
+  in
+  let asked id =
+    match Runtime_instance.of_binding config (binding config id) with
+    | Ok { Runtime_instance.execution = Runtime_execution.Codex_app_server client; _ } ->
+      Option.map Runtime_speed.to_string client.speed
+    | Ok _ -> failf "%s does not run on Codex" id
+    | Error reason ->
+      failf "the runtime of a step was not made: %s" (Runtime_config_error.string_of_drop_reason reason)
+  in
+  check (option string) "a step that says nothing asks for none" None (asked "codex.gpt-6.2-sol-medium");
+  check
+    (option string)
+    "a step that says one asks Codex for it"
+    (Some "ultrafast")
+    (asked "codex.gpt-6.2-sol-medium-speed-ultrafast")
+;;
+
+let test_only_codex_is_asked_for_a_speed () =
+  let accounts = three_accounts ^ used ^ codex_account "codex" in
+  let fast step = step ^ {|, speed = "fast"|} in
+  let refuse label ~saying step =
+    refused_at
+      label
+      ~path:"runtime.orders.main.steps.1.speed"
+      ~saying
+      (accounts ^ order [ step ])
+  in
+  refuse "Claude Code" ~saying:"takes no speed" (fast opus);
+  refuse "a service called over its API" ~saying:"own takes no speed" (fast own);
+  refuse "a word that is no speed" ~saying:"fast, ultrafast" (sol ^ {|, speed = "warp"|});
+  refused_at
+    "an internal job"
+    ~path:(librarian ^ ".steps.1.speed")
+    ~saying:"carries no speed"
+    (accounts ^ listing librarian [ fast sol ])
 ;;
 
 (* The table of a model says whether it can reason, and the step says whether
@@ -729,6 +778,8 @@ let () =
         ; test_case "a walk calls a runtime once" `Quick test_a_walk_calls_a_runtime_once
         ; test_case "a step waits for its account" `Quick test_a_step_waits_for_its_account
         ; test_case "a step says how the model reasons" `Quick test_a_step_says_how_the_model_reasons
+        ; test_case "a Codex step may ask for a speed" `Quick test_a_codex_step_may_ask_for_a_speed
+        ; test_case "only Codex is asked for a speed" `Quick test_only_codex_is_asked_for_a_speed
         ; test_case "a step decides whether a model reasons" `Quick
             test_a_step_decides_whether_a_model_reasons
         ; test_case "a switch goes out or is refused" `Quick test_a_switch_goes_out_or_is_refused

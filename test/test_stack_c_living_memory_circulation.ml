@@ -1462,14 +1462,14 @@ let test_world_provenance_keeps_one_proposal_per_keeper () =
     (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-beta"; "keeper-alpha" ])));
   check bool "one Keeper twice is refused" true
     (Result.is_error (WM_types.provenance_of_json (keepers_json [ "keeper-alpha"; "keeper-alpha" ])));
-  check (list (pair string (list string))) "a workspace reader sees every Keeper and no source id"
+  check (list (pair string (list string))) "a reader of no Keeper sees every Keeper and no source id"
     [ "keeper-alpha", []; "keeper-beta", [] ]
-    (pairs (WM_types.scrub_provenance ~reader:Workspace_reader again));
-  check (list (pair string (list string))) "a Keeper sees its own source ids"
+    (pairs (WM_types.scrub_provenance ~reads_keeper:(Fun.const false) again));
+  check (list (pair string (list string))) "a reader of one Keeper sees its source ids"
     [ "keeper-alpha", [ "sha256:a1"; "sha256:a2" ]; "keeper-beta", [] ]
-    (pairs (WM_types.scrub_provenance ~reader:(Keeper_reader "keeper-alpha") again));
-  check (list (pair string (list string))) "an operator sees every source id" (pairs again)
-    (pairs (WM_types.scrub_provenance ~reader:Operator_reader again))
+    (pairs (WM_types.scrub_provenance ~reads_keeper:(String.equal "keeper-alpha") again));
+  check (list (pair string (list string))) "a reader of both sees every source id" (pairs again)
+    (pairs (WM_types.scrub_provenance ~reads_keeper:(Fun.const true) again))
 ;;
 
 let test_world_reader_selection () =

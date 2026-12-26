@@ -457,7 +457,8 @@ max_reply_bytes=4194304
     let reconcile () =
       require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
       Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-        ~access:Lane_addon_sources.Operator_configuration in
+        ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+          keeper_caller = Keeper_access.Unresolved_turn } in
     let inspect () = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn
       ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
       |> Result.map_error Lane_addon_operation.error_to_string |> require in

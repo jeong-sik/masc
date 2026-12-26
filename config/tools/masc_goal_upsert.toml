@@ -66,3 +66,31 @@ required = true
 name = "if_absent"
 type = "boolean"
 description = "When true, refuse if the Goal ID or a trimmed alias already exists; never update an existing Goal."
+
+[[params]]
+name = "expected_goal"
+type = "object"
+description = """
+Update the existing id only if these fields still match the Goal you read. \
+Copy criterion_revision, priority, due_date (null if unset) and phase. \
+Include resume_phase for a paused or blocked Goal. Cannot accompany if_absent=true."""
+[[params.params]]
+name = "criterion_revision"
+type = "string"
+required = true
+[[params.params]]
+name = "priority"
+type = "integer"
+required = true
+[[params.params]]
+name = "due_date"
+type = "string"
+nullable = true
+required = true
+[[params.params]]
+name = "phase"
+type = "string"
+required = true
+[[params.params]]
+name = "resume_phase"
+type = "string"

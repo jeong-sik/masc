@@ -196,6 +196,9 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
                   (Patchbay_drop_board.Refuse_output_only_target
                      (Printf.sprintf "template '%s' is output-only"
                         (Patchbay_drop_board.module_template_to_string tpl)))
+              else if Patchbay_port_candidate.requires_same_keeper cable.BL.from_jack then
+                Error (Patchbay_drop_board.Refuse_no_compatible_ports
+                         (FC.out_jack_to_string cable.BL.from_jack))
               else if FC.requires_keeper_inbox cable.BL.from_jack && tpl <> Patchbay_drop_board.Tpl_keeper then
                 Error Patchbay_port_candidate.keeper_inbox_required
               else (
@@ -261,7 +264,7 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
                               (FC.out_jack_to_string out_j)
                               (FC.in_jack_to_string in_j)))
                     else
-                      match Patchbay_port_candidate.check_payload_refs out_j in_j with
+                      match Patchbay_port_candidate.check_pair out_j in_j with
                       | Error reason -> Error reason
                       | Ok () ->
                           let edges =

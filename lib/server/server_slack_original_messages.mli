@@ -14,6 +14,7 @@ val metadata_opt : string -> string option -> (string * string) list
 val metadata_bool : string -> bool -> (string * string) list
 
 val resolve_channel_name :
+  writer:Server_slack_keeper_queue_entry.writer ->
   clock:_ Eio.Time.clock -> base_dir:string -> app:Server_slack_gateway_app.gateway_app ->
   channel_id:string -> string option
 

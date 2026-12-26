@@ -394,7 +394,17 @@ let write_channel_binding { agent = actor_name; _ } { name; text; here } =
   settled (store ())
 ;;
 
-let write_schedule { config; _ } { name = id; text; here = _ } =
+(* Accounts do not move, so the id of an operator there is nobody here. A
+   schedule's Lane act runs as its scheduler, and an operator's schedule is the
+   one of the administrator who brings it. *)
+let operator_here ~agent (actor : Schedule_domain.actor) =
+  match actor.kind with
+  | Schedule_domain.Human_operator ->
+    { actor with Schedule_domain.id = agent; display_name = None }
+  | Schedule_domain.Automated_actor | Schedule_domain.System -> actor
+;;
+
+let write_schedule { config; agent; _ } { name = id; text; here = _ } =
   let store () =
     let* request = Settings_arrival.schedule_of_text ~id text |> refuse in
     let passes_per_run =
@@ -412,8 +422,8 @@ let write_schedule { config; _ } { name = id; text; here = _ } =
         ~schedule_id:id
         ~requested_at:request.requested_at
         ?expires_at:request.expires_at
-        ~requested_by:request.requested_by
-        ~scheduled_by:request.scheduled_by
+        ~requested_by:(operator_here ~agent request.requested_by)
+        ~scheduled_by:(operator_here ~agent request.scheduled_by)
         ~due_at:request.due_at
         ~payload:(Schedule_domain.payload_to_yojson request.payload)
         ~source:request.source

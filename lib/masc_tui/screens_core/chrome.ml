@@ -2107,23 +2107,45 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
           incr y
         end
       in
-      let queue_line =
+      let queue_st, queue_line =
         if attn_count > 0 then
-          Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "%s 확인 대기 %d건 (J: 이동)"
-                      (Glyph.to_utf8 Glyph.Action_required) attn_count)
-               ~en:(Printf.sprintf "%s Action Queue: %d pending (J: jump)"
-                      (Glyph.to_utf8 Glyph.Action_required) attn_count))
+          ( attn_st
+          , Say.make
+              ~ko:(Printf.sprintf "%s 확인 대기 %d건 (J: 이동)"
+                     (Glyph.to_utf8 Glyph.Action_required) attn_count)
+              ~en:(Printf.sprintf "%s Action Queue: %d pending (J: jump)"
+                     (Glyph.to_utf8 Glyph.Action_required) attn_count) )
         else
-          Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "%s 확인 대기 없음 (0건)"
-                      (Glyph.to_utf8 Glyph.Live_healthy))
-               ~en:(Printf.sprintf "%s Action Queue: 0 pending"
-                      (Glyph.to_utf8 Glyph.Live_healthy)))
+          (* An empty queue is good news only when every list behind it was
+             read. *)
+          match
+            Attention_reads.weight
+              (Work_store.attention_queue_reads ~epoch:model.epoch
+                 ~now:model.freshness.last_mono model.work)
+          with
+          | Attention_reads.Quiet ->
+              ( ok_st
+              , Say.make
+                  ~ko:(Printf.sprintf "%s 확인 대기 없음 (0건)"
+                         (Glyph.to_utf8 Glyph.Live_healthy))
+                  ~en:(Printf.sprintf "%s Action Queue: 0 pending"
+                         (Glyph.to_utf8 Glyph.Live_healthy)) )
+          | Attention_reads.Noted ->
+              ( sec
+              , Say.make
+                  ~ko:(Printf.sprintf "%s 확인 대기 수를 아직 확인하지 못함"
+                         (Glyph.to_utf8 Glyph.Missing_unreported))
+                  ~en:(Printf.sprintf "%s Action Queue: not confirmed yet"
+                         (Glyph.to_utf8 Glyph.Missing_unreported)) )
+          | Attention_reads.Alarming ->
+              ( attn_st
+              , Say.make
+                  ~ko:(Printf.sprintf "%s 확인 대기 조회 실패"
+                         (Glyph.to_utf8 Glyph.Live_failing))
+                  ~en:(Printf.sprintf "%s Action Queue: read failed"
+                         (Glyph.to_utf8 Glyph.Live_failing)) )
       in
-      put_line (if attn_count > 0 then attn_st else ok_st) queue_line;
+      put_line queue_st (Say.resolve lang queue_line);
       (match Attention.top_fast_path model.attention with
        | Some top ->
            let tag = Say.resolve lang (Render_util.attention_kind_tag top.kind) in

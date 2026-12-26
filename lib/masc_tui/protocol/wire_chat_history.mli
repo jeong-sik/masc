@@ -92,8 +92,12 @@ type retained_image = {
   kind : Wire_attachment.kind;
 }
 
-val retained_image_of_attachment :
-  ?caption:string -> Wire_attachment.t -> retained_image
+val retained_image_of_attachment : Wire_attachment.t -> retained_image
+
+val retained_file : retained_image -> string
+(** Which file a picture shows: the id of the stored attachment, given or read
+    from its path, or else the path. Two pictures with the same answer show
+    one file. *)
 
 type trace_tool_status =
   | Trace_tool_pending

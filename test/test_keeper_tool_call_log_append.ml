@@ -344,7 +344,7 @@ let test_commit_callback_fails_closed_without_store () =
   in
   Alcotest.(check bool) "required commit fails closed" true raised
 
-let test_failed_flush_keeps_the_row_and_frontier env =
+let test_failed_flush_keeps_the_row env =
   with_tmp_corrupt_tool_call_store (fun ~dir:_ ~masc_root ->
     Eio.Switch.run (fun sw ->
       Keeper_tool_call_log.start_flush_fiber ~sw ~clock:(Eio.Stdenv.clock env);
@@ -356,9 +356,6 @@ let test_failed_flush_keeps_the_row_and_frontier env =
         | exception _ -> true in
       Alcotest.(check bool) "write failure is not reported as a successful flush" true failed;
       Alcotest.(check int) "failed row remains queued" 1 (Keeper_tool_call_log.queued_count_for_testing ());
-      (match Keeper_tool_call_log.current_frontier ~keeper_name:"alice" with
-       | Error _ -> ()
-       | Ok _ -> Alcotest.fail "unreadable ledger supplied a successful frontier");
       Unix.unlink (Filename.concat masc_root "tool_calls");
       Fs_compat.mkdir_p (Filename.concat masc_root "tool_calls");
       Keeper_tool_call_log.flush_now ();
@@ -380,8 +377,8 @@ let suites =
             test_async_append_defers_until_flush
       ; eio_env_test "Board MCP fact commits before background flush"
             test_board_fact_commits_before_async_mcp_return
-      ; eio_env_test "failed flush retains its row and publishes no frontier"
-            test_failed_flush_keeps_the_row_and_frontier
+        ; eio_env_test "failed flush retains its row"
+            test_failed_flush_keeps_the_row
       ; eio_env_test "commit callback runs after synchronous readable append"
             (test_commit_callback_bypasses_async_queue ~success:true)
       ; eio_env_test "failed tool row commits before publication"

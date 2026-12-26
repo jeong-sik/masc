@@ -801,6 +801,9 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Some h -> "[h] #" ^ h
     | None -> Say.resolve lang (Say.make ~ko:"[h] 전체 하스" ~en:"[h] All Hearths")
   in
+  let counted label n =
+    Format_val.title_with_count label (Observed.map (fun _ -> n) k.board)
+  in
   let pills =
     [
       {
@@ -811,8 +814,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       };
       {
         H.label =
-          (match lang with Say.Lang_ko -> "전체 (" | Say.Lang_en -> "All (")
-          ^ Int.to_string all_posts_len ^ ")";
+          counted (Say.resolve lang (Say.make ~ko:"전체" ~en:"All")) all_posts_len;
         active = not k.board_signal_only;
         tone = None;
         glyph = None;
@@ -833,15 +835,14 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         glyph = None;
       };
       {
-        H.label = "Verify (" ^ Int.to_string verify_count ^ ")";
+        H.label = counted "Verify" verify_count;
         active = false;
         tone = Some Theme.Status_historical;
         glyph = None;
       };
       {
         H.label =
-          (match lang with Say.Lang_ko -> "직접 (" | Say.Lang_en -> "Direct (")
-          ^ Int.to_string direct_count ^ ")";
+          counted (Say.resolve lang (Say.make ~ko:"직접" ~en:"Direct")) direct_count;
         active = false;
         tone = Some Theme.Status_active;
         glyph = None;

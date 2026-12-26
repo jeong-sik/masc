@@ -20,7 +20,6 @@ PASS=0
 FAIL=0
 GOAL_ID=""
 CLEANUP_TASK_FINALIZED=0
-START_PATH="${BASE_PATH:-$PWD}"
 
 # shellcheck disable=SC2329 # invoked by EXIT trap
 cleanup_contract_task() {
@@ -58,7 +57,7 @@ step_fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
 
 # ── Step 1/9: start / bind producer session ──
 echo "[1/9] masc_start (producer)"
-r1="$(call_tool 1001 "masc_start" "$(jq -cn --arg path "$START_PATH" '{path:$path}')")"
+r1="$(call_tool 1001 "masc_start" '{}')"
 if require_ok "$r1"; then
   step_pass
 else

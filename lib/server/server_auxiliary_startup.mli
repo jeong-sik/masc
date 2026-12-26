@@ -12,7 +12,6 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Task_history_prewarm
 
 type starts =
   { ready_notification : unit -> unit
@@ -24,7 +23,6 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; task_history_prewarm : unit -> unit
   }
 
 type failure = private

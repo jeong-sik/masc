@@ -1,5 +1,5 @@
-(** Resources and prompts: what masc reads of them from somebody else's MCP
-    server. Every case runs against recorded answers. *)
+(** Resources: what masc reads of them from somebody else's MCP server. Every
+    case runs against recorded answers. *)
 
 let check = Alcotest.check
 let str = Alcotest.string
@@ -43,17 +43,17 @@ let connect post =
   | Ok client -> client
   | Error error -> Alcotest.failf "connect failed: %s" (Mcp_client.error_to_string error)
 
-let both = {|{"tools":{},"resources":{"subscribe":false},"prompts":{}}|}
+let with_resources = {|{"tools":{},"resources":{"subscribe":false}}|}
 
 let test_declared_features_are_read_from_initialize () =
-  let post, _ = legacy_server ~capabilities:both (fun _ -> response "{}") in
-  let offers = Mcp_client.offers (connect post) in
-  check Alcotest.bool "resources" true offers.Mcp_client_offer.resources;
-  check Alcotest.bool "prompts" true offers.prompts;
-  let post, _ = legacy_server ~capabilities:{|{"tools":{},"prompts":true}|} (fun _ -> response "{}") in
-  let offers = Mcp_client.offers (connect post) in
-  check Alcotest.bool "no resources member" false offers.resources;
-  check Alcotest.bool "a non-object prompts member is not a declaration" false offers.prompts
+  let offers_resources capabilities =
+    let post, _ = legacy_server ~capabilities (fun _ -> response "{}") in
+    (Mcp_client.offers (connect post)).Mcp_client_offer.resources
+  in
+  check Alcotest.bool "resources" true (offers_resources with_resources);
+  check Alcotest.bool "no resources member" false (offers_resources {|{"tools":{},"prompts":{}}|});
+  check Alcotest.bool "a non-object resources member is not a declaration" false
+    (offers_resources {|{"tools":{},"resources":true}|})
 
 let test_modern_discovery_declares_features () =
   let send ~deadline:_ ~url:_ ~headers:_ ~body =
@@ -66,14 +66,13 @@ let test_modern_discovery_declares_features () =
   in
   let post = { Mcp_client.deadline_s = 60.; send } in
   let offers = Mcp_client.offers (connect post) in
-  check Alcotest.bool "resources" true offers.Mcp_client_offer.resources;
-  check Alcotest.bool "prompts" false offers.prompts
+  check Alcotest.bool "resources" true offers.Mcp_client_offer.resources
 
 (* Members the specification allows and masc does not read stay out of the
    way; every page is read. *)
 let test_resources_are_listed_across_pages () =
   let post, sent =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       match field (Yojson.Safe.to_string (params_of body)) "cursor" with
       | None ->
         result body
@@ -93,9 +92,9 @@ let test_resources_are_listed_across_pages () =
 
 let test_opaque_continuations_share_deadline () =
   let pages = ref [ None; Some ""; Some ""; Some "opaque/?=" ] in
-  let post, _ = legacy_server ~capabilities:both (fun body ->
+  let post, _ = legacy_server ~capabilities:with_resources (fun body ->
     match !pages with
-    | [] -> Alcotest.fail "sent a prompt request after the terminal page"
+    | [] -> Alcotest.fail "sent a listing request after the terminal page"
     | expected :: rest ->
       pages := rest;
       let cursor = field (Yojson.Safe.to_string (params_of body)) "cursor" in
@@ -106,9 +105,10 @@ let test_opaque_continuations_share_deadline () =
         | Some cursor :: _ -> Yojson.Safe.to_string (`String cursor)
         | None :: _ -> Alcotest.fail "unexpected initial page"
       in
+      let row side = Printf.sprintf {|{"uri":"x://%s%d","name":"%s%d"}|}
+        side (List.length rest) side (List.length rest) in
       result body (Printf.sprintf
-        {|"prompts":[{"name":"a%d"},{"name":"b%d"}],"nextCursor":%s|}
-        (List.length rest) (List.length rest) next))
+        {|"resources":[%s,%s],"nextCursor":%s|} (row "a") (row "b") next))
   in
   let client = connect post in
   let seen = ref [] in
@@ -116,19 +116,19 @@ let test_opaque_continuations_share_deadline () =
     seen := (deadline, id_of body) :: !seen;
     post.send ~deadline ~url ~headers ~body
   in
-  match Mcp_client.list_prompts ~post:{ post with send } client with
+  match Mcp_client.list_resources ~post:{ post with send } client with
   | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
   | Ok rows ->
-    check (Alcotest.list str) "every prompt in page order"
+    check (Alcotest.list str) "every resource in page order"
       ["a3"; "b3"; "a2"; "b2"; "a1"; "b1"; "a0"; "b0"]
-      (List.map (fun (p : Mcp_client_offer.prompt) -> p.name) rows);
+      (List.map (fun (r : Mcp_client_offer.resource) -> r.name) rows);
     let deadlines, ids = List.split !seen in
     check Alcotest.int "one operation deadline" 1
       (List.length (List.sort_uniq Stdlib.compare deadlines));
     check Alcotest.int "distinct RPC ids" 4 (List.length (List.sort_uniq Int.compare ids))
 
 let test_ambiguous_next_page_is_not_a_complete_list () =
-  let post, _ = legacy_server ~capabilities:both (fun body ->
+  let post, _ = legacy_server ~capabilities:with_resources (fun body ->
     match field (Yojson.Safe.to_string (params_of body)) "cursor" with
     | None -> result body {|"resources":[{"uri":"a://1","name":"one"}],"nextCursor":"last"|}
     | Some _ -> result body {|"resources":[],"nextCursor":null,"nextCursor":null|})
@@ -140,7 +140,7 @@ let test_ambiguous_next_page_is_not_a_complete_list () =
 
 let test_a_row_that_does_not_read_refuses_the_list () =
   let post, _ =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       result body {|"resources":[{"uri":"a://1","name":"one"},{"name":"no uri"}]|})
   in
   match Mcp_client.list_resources ~post (connect post) with
@@ -152,7 +152,7 @@ let test_a_row_that_does_not_read_refuses_the_list () =
 
 let test_a_resource_reads_as_text_or_blob () =
   let post, sent =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       result body
         {|"contents":[{"uri":"a://1","mimeType":"text/plain","text":"hello"},{"uri":"a://1","blob":"AAEC","_meta":{}}]|})
   in
@@ -168,7 +168,7 @@ let test_a_resource_reads_as_text_or_blob () =
 
 let test_a_content_entry_with_text_and_blob_is_refused () =
   let post, _ =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       result body {|"contents":[{"uri":"a://1","text":"x","blob":"AA=="}]|})
   in
   match Mcp_client.read_resource ~post (connect post) ~uri:"a://1" with
@@ -181,7 +181,7 @@ let test_a_content_entry_with_text_and_blob_is_refused () =
    is refused, like any member masc reads in the wrong shape. *)
 let test_a_documents_annotations_travel_with_it () =
   let post, _ =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       result body
         {|"contents":[{"uri":"a://1","text":"private","annotations":{"audience":["assistant"],"priority":0.5}},{"uri":"a://2","blob":"AAEC","annotations":null}]|})
   in
@@ -193,50 +193,13 @@ let test_a_documents_annotations_travel_with_it () =
    | Ok _ -> Alcotest.fail "wrong contents"
    | Error error -> Alcotest.failf "read failed: %s" (Mcp_client.error_to_string error));
   let post, _ =
-    legacy_server ~capabilities:both (fun body ->
+    legacy_server ~capabilities:with_resources (fun body ->
       result body {|"contents":[{"uri":"a://1","text":"x","annotations":"assistant"}]|})
   in
   (match Mcp_client.read_resource ~post (connect post) ~uri:"a://1" with
    | Error (Mcp_client.Malformed _) -> ()
    | Error error -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "annotations that are not an object were read")
-
-let test_prompts_list_and_get () =
-  let post, sent =
-    legacy_server ~capabilities:both (fun body ->
-      match method_of body with
-      | "prompts/list" ->
-        result body
-          {|"prompts":[{"name":"summarize","description":"Sum up","arguments":[{"name":"channel","required":true},{"name":"since"}],"_meta":{}}]|}
-      | "prompts/get" ->
-        result body
-          {|"description":"d","messages":[{"role":"user","content":{"type":"text","text":"hi"}},{"role":"assistant","content":{"type":"audio","data":"AA==","mimeType":"audio/wav"}}]|}
-      | _ -> response "{}")
-  in
-  let client = connect post in
-  (match Mcp_client.list_prompts ~post client with
-   | Ok [ { Mcp_client_offer.name = "summarize"; arguments = [ channel; since ]; _ } ] ->
-     check Alcotest.bool "channel required" true channel.Mcp_client_offer.required;
-     check Alcotest.bool "an absent required is not required" false since.required
-   | Ok _ -> Alcotest.fail "wrong prompts"
-   | Error error -> Alcotest.failf "list failed: %s" (Mcp_client.error_to_string error));
-  let arguments = Mcp_client_offer.Prompt_arguments.(empty |> add "channel" "general") in
-  (match Mcp_client.get_prompt ~post client ~name:"summarize" ~arguments with
-   | Ok { Mcp_client_offer.messages = [ first; second ]; _ } ->
-     check Alcotest.bool "user first" true (first.Mcp_client_offer.role = Mcp_client_offer.User);
-     check Alcotest.bool "an audio block is kept" true
-       (field (Yojson.Safe.to_string second.content) "type" = Some (`String "audio"))
-   | Ok _ -> Alcotest.fail "wrong messages"
-   | Error error -> Alcotest.failf "get failed: %s" (Mcp_client.error_to_string error));
-  let get = List.find (fun body -> method_of body = "prompts/get") !sent in
-  check str "arguments sent" {|{"name":"summarize","arguments":{"channel":"general"}}|}
-    (Yojson.Safe.to_string (params_of get));
-  ignore
-    (Mcp_client.get_prompt ~post client ~name:"summarize"
-       ~arguments:Mcp_client_offer.Prompt_arguments.empty);
-  let get = List.hd (List.filter (fun body -> method_of body = "prompts/get") !sent) in
-  check str "no arguments member when empty" {|{"name":"summarize"}|}
-    (Yojson.Safe.to_string (params_of get))
 
 let test_a_modern_result_without_result_type_is_refused () =
   let send ~deadline:_ ~url:_ ~headers:_ ~body =
@@ -277,9 +240,7 @@ let () =
             test_a_documents_annotations_travel_with_it
         ; Alcotest.test_case "a modern result without resultType is refused" `Quick
             test_a_modern_result_without_result_type_is_refused
-        ] )
-    ; ( "prompts"
-      , [ Alcotest.test_case "prompts list and get" `Quick test_prompts_list_and_get
         ; Alcotest.test_case "opaque cursors, fresh ids and a shared deadline" `Quick
-            test_opaque_continuations_share_deadline ] )
+            test_opaque_continuations_share_deadline
+        ] )
     ]

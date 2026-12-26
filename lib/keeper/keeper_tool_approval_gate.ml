@@ -25,8 +25,8 @@ let origin_of_channel ~keeper_name (channel : Keeper_continuation_channel.t) =
   | Slack { registration; _ } ->
     let authorize () =
       (* A guest's tool request goes to the dashboard for review. Whether
-         Slack receives buttons or accepts a press is a separate decision
-         (RFC connector-requests-and-human-approval §3.4). Recheck the original grant on every use. *)
+         Slack receives buttons or accepts a press is a separate decision.
+         Recheck the original grant on every use. *)
       (* A pending hello is not a mismatched installation. *)
       Option.is_some (Slack_apps.open_keeper_bot ~keeper_name)
       && match Keeper_chat_writer.of_route ~keeper_name (Some channel) with

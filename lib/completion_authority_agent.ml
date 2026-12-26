@@ -1477,9 +1477,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                 ~detail:(Verifier_review_authority_change.to_string change)
             | Ok (attempt,original,result) ->
             (* Every verdict lands in the calibration ledger the Harness
-               surface reads — which evaluator judged, and whether a fallback
-               answered for the intended one. A non-verdict is a no-op
-               inside. *)
+               surface reads, with the evaluator that judged. A result
+               without a verdict is a no-op inside; its reason goes to the
+               verification run below. *)
             let reviewed_request = Verifier_review_original.review_request original in
             (* The retained original freezes the generator runtime, not the
                submitting response identity. The current wake cannot bind that

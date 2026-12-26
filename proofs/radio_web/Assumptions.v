@@ -1,0 +1,22 @@
+From MascRadioWeb Require Import RadioWebLaws.
+
+Print Assumptions only_our_own_names_are_answered.
+Print Assumptions another_site_changes_nothing.
+Print Assumptions the_proxy_is_known.
+Print Assumptions a_closed_station_takes_no_listener.
+Print Assumptions nobody_asks_too_often.
+Print Assumptions a_quiet_listener_may_ask_again.
+Print Assumptions the_seats_never_run_over.
+Print Assumptions a_slow_listener_misses_only_the_oldest.
+Print Assumptions a_slow_listener_takes_a_bounded_space.
+Print Assumptions who_keeps_up_hears_everything.
+Print Assumptions a_part_lies_in_the_recording.
+Print Assumptions the_end_of_a_recording_has_the_asked_length.
+Print Assumptions an_asked_part_is_sent_as_asked.
+Print Assumptions every_byte_is_sent_once.
+Print Assumptions blank_words_require_no_search.
+Print Assumptions offers_stay_in_bounds.
+Print Assumptions the_selected_video_only_precedes_a_video.
+Print Assumptions a_named_song_is_not_searched_for_by_words.
+Print Assumptions only_an_empty_request_asks_for_nothing.
+Print Assumptions another_programme_gets_no_praise.

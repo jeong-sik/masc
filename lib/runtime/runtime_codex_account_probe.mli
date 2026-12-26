@@ -31,10 +31,34 @@ val parse_subscription : Yojson.Safe.t -> (Runtime_codex_config.subscription, Ru
 type listed_model = {
   id : string; model : string; is_default : bool;
   supported_reasoning_efforts : string list;
+  service_tiers : string list;
+  (* The ids of the speeds this account lists for the model. *)
 }
+
+val service_tier : Runtime_speed.t -> string
+(** The id Codex lists and takes a speed under. *)
 
 val read_model_pages : Runtime_codex_wire.io -> request_id:int -> (listed_model list * int, Runtime_codex_error.error) result
 
 val resolve_reasoning_effort : listed_model -> Llm_provider.Reasoning_effort.t -> (Llm_provider.Reasoning_effort.t, Runtime_codex_error.error) result
 
-val admit_reasoning_effort : Runtime_codex_wire.io -> model:String.t -> requested:Llm_provider.Reasoning_effort.t option -> request_id:int -> (Llm_provider.Reasoning_effort.t option * int, Runtime_codex_error.error) result
+val offered_speed : listed_model -> Runtime_speed.t -> Runtime_speed.t option
+(** The fastest speed the account lists for the model that is not above the one
+    asked for. [None] when it lists none of them. *)
+
+type admitted =
+  { effort : Llm_provider.Reasoning_effort.t option
+  ; speed : Runtime_speed.t option
+  }
+
+val admit :
+  Runtime_codex_wire.io ->
+  model:string ->
+  effort:Llm_provider.Reasoning_effort.t option ->
+  speed:Runtime_speed.t option ->
+  request_id:int ->
+  (admitted * int, Runtime_codex_error.error) result
+(** What the account lets the turn have of the effort and the speed asked for,
+    and the next free request id. Asking for neither sends no request. An effort
+    the account lists no level for is an error; a speed it does not list is
+    left out. *)

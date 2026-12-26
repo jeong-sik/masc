@@ -66,9 +66,14 @@ export function wirePlayerCredential(id: string, fields: Fields = {}): Fields {
   }
 }
 
+export function wirePerson(id: string, fields: Fields = {}): Fields {
+  return { user_id: id, identity: { provider: 'google', sub: `sub-of-${id}` }, role: 'member', ...fields }
+}
+
 export function wireCredentials(fields: Fields = {}): Fields {
   return {
     recorded_since_ms: RECORDED_SINCE_MS,
+    people: [],
     sessions: [],
     pats: [],
     service_credentials: [],

@@ -141,6 +141,8 @@ type server_identity = {
   mismatch_state : mismatch_state;
   last_mismatch_epoch : Epoch.t option;
   autostart_attempted : bool;
+  start_failure : string option;
+      (** Why the last start of a local server failed, until one answers. *)
 }
 
 type discord_source = {

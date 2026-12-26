@@ -95,7 +95,7 @@ let cmd =
         `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
       else
         match Workspace_root.resolve_current ~flag:base_path with
-        | Ok workspace ->
+        | Ok workspace | Error (Workspace_root.Not_created workspace) ->
           Workspace_root.adopt workspace;
           let path = workspace.Workspace_root.root in
           (match Masc_cli_workspace.resolve_connection_port (Some path) requested_port, connect with
@@ -106,7 +106,7 @@ let cmd =
              `Ok (Masc_cli_onboarding.run ~base_path:(Some path)
                     ~port:(Some (Workspace_connection.to_int port)) (Connect service))
            | Error error, (Some _ | None) -> `Error (false, Workspace_connection.error_message error))
-        | Error error ->
+        | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _ as error) ->
           `Error (false, Workspace_root.error_message error
                          ^ "\nOr run masc setup in a terminal to choose one.")
   in
@@ -119,12 +119,12 @@ let cmd =
 let preflight_cmd =
   let info = Cmd.info "setup-preflight"
     ~doc:"Read existing Keeper and Goal state without initialization or writes." in
-  Cmd.v info Term.(const Masc_cli_setup.preflight_cmd_exit $ Masc_cli_workspace.base_path)
+  Cmd.v info Term.(const Masc_cli_setup.preflight_cmd_exit $ Masc_cli_workspace.base_path_or_new)
 
 let server_cmd =
   let inspect base_path port = Masc_cli_owner_upgrade.inspect ~base_path ~port in
   Cmd.v (Cmd.info "setup-server" ~doc:"Inspect this setup port and offer an unused port without changing any server.")
-    Term.(const inspect $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port)
+    Term.(const inspect $ Masc_cli_workspace.base_path_or_new $ Masc_cli_workspace.port)
 
 let stop_owner_cmd =
   let expected_version = Arg.(required & opt (some string) None & info ["expected-version"] ~docv:"VERSION") in

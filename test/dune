@@ -372,7 +372,7 @@
 (test
  (name test_keeper_efficiency)
  (modules test_keeper_efficiency)
- (libraries masc_test_deps masc.agent_core.os_mutex eio_posix))
+ (libraries masc_test_deps masc.agent_core.os_mutex eio_posix threads.posix))
 
 (test
  (name test_keeper_verdict_readership)
@@ -673,7 +673,6 @@
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log
@@ -1039,7 +1038,6 @@
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log
@@ -2649,7 +2647,6 @@
 (include stanzas/test_keeper_microvm_boot_plan.inc)
 (include stanzas/test_keeper_microvm_agent_socket.inc)
 (include stanzas/test_keeper_microvm_github_identity.inc)
-(include stanzas/test_keeper_paste_delivery.inc)
 (include stanzas/test_keeper_registry_admission_no_suspend.inc)
 
 (include stanzas/test_exec_policy_shell_ir_paths.inc)
@@ -3822,7 +3819,14 @@
 (test
  (name test_egress_lane_config_pinning)
  (modules test_egress_lane_config_pinning)
- (libraries alcotest masc masc.config_dir_resolver masc.egress_host masc.fs_compat unix))
+ (libraries
+  alcotest
+  masc
+  masc.config
+  masc.config_dir_resolver
+  masc.egress_host
+  masc.fs_compat
+  unix))
 
 (test
  (name test_egress_allowlist_toml)
@@ -5540,6 +5544,7 @@
 (include stanzas/test_authz_browser_session.inc)
 (include stanzas/test_authz_browser_request.inc)
 (include stanzas/test_authz_credential_token.inc)
+(include stanzas/test_committed_secret_check.inc)
 (include stanzas/test_authz_scope_body.inc)
 (include stanzas/test_authz_pat_event.inc)
 (include stanzas/test_authz_permission_set_event.inc)
@@ -5598,7 +5603,6 @@
 
 (include stanzas/test_forked_map.inc)
 
-(include stanzas/test_task_history_page_cursor.inc)
 
 (include stanzas/test_list_util.inc)
 
@@ -5736,7 +5740,8 @@
 (test
  (name test_patchbay_dock)
  (modules test_patchbay_dock)
- (libraries alcotest masc.patchbay masc.patchbay_stage))
+ (libraries alcotest masc.patchbay masc.patchbay_stage masc.patch_walk_laws
+  masc.outside_text_laws masc.tool_cable_laws))
 
 (test
  (name test_patchbay_example_patches)
@@ -5780,8 +5785,7 @@
  (modules test_external_activity)
  (libraries masc_test_deps))
 
-; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
-; §3.5). Links only the standalone store and its deps.
+; The walk receipt and answer test links only the store and its dependencies.
 (test
  (name test_patch_walk_store)
  (modules

@@ -588,14 +588,11 @@ let test_ephemeral_lru_and_promotion () =
     let m1 = put_eph ~now:100.0 p1 in
     let m2 = put_eph ~now:200.0 p2 in
     (* Promote m1 to Durable BEFORE p3 triggers LRU eviction *)
-    (match A.promote_to_durable store ~id:m1.id with
-     | Ok (Some promoted) ->
-       Alcotest.(check string)
-         "promoted to durable"
-         "durable"
-         (A.retention_to_wire_string promoted.retention)
-     | Ok None -> Alcotest.fail "promote missing"
-     | Error err -> Alcotest.fail (A.get_error_to_string err));
+    (match A.promote_to_durable store ~readers:[ "alpha" ] ~id:Fun.id [ m1.id ] with
+     | Ok () -> ()
+     | Error (A.Not_readable id) -> Alcotest.fail ("its holder may not promote " ^ id)
+     | Error (A.Promote_failed { error; item = _ }) ->
+       Alcotest.fail (A.get_error_to_string error));
     let m3 = put_eph ~now:300.0 p3 in
     (* p1's ephemeral pin was evicted, BUT its blob MUST survive because it is Durable! *)
     (match A.get_bytes store ~id:m1.id with
@@ -771,6 +768,60 @@ let test_ephemeral_lru_and_promotion () =
        Alcotest.(check string) "blob preserved fail-closed when sibling keeper dir is unreadable" p1 b
      | Ok None -> Alcotest.fail "blob was wrongly deleted when sibling keeper dir was unreadable"
      | Error err -> Alcotest.fail (A.get_error_to_string err)))
+;;
+
+let test_promotion_asks_who_reads () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let held ~keeper ~seed =
+      A.put
+        ~origin:A.Tool_capture
+        ~created_by:keeper
+        ~retention:(A.Ephemeral { keeper })
+        store
+        ~bytes:(make_png ~width:4 ~height:4 ~seed)
+      |> Result.get_ok
+    in
+    let own = held ~keeper:"alpha" ~seed:10 in
+    let other = held ~keeper:"beta" ~seed:20 in
+    let promote readers ids =
+      match A.promote_to_durable store ~readers ~id:Fun.id ids with
+      | Ok () -> None
+      | Error (A.Not_readable id) -> Some id
+      | Error (A.Promote_failed { error; item = _ }) ->
+        Alcotest.fail (A.get_error_to_string error)
+    in
+    let retentions label expected =
+      Alcotest.(check (list string))
+        label
+        expected
+        (List.map
+           (fun (meta : A.meta) ->
+              match A.get_meta store ~id:meta.id with
+              | Ok (Some meta) -> A.retention_to_wire_string meta.retention
+              | Ok None -> Alcotest.fail "the file is gone"
+              | Error error -> Alcotest.fail (A.get_error_to_string error))
+           [ own; other ])
+    in
+    let absent = A.id_prefix ^ String.make 64 '0' in
+    Alcotest.(check (option string))
+      "another keeper's file is refused"
+      (Some other.id)
+      (promote [ "alpha" ] [ own.id; other.id ]);
+    Alcotest.(check (option string))
+      "an absent file is refused"
+      (Some absent)
+      (promote [ "alpha" ] [ own.id; absent ]);
+    retentions "a refusal keeps none of the files" [ "ephemeral"; "ephemeral" ];
+    Alcotest.(check (option string))
+      "a reader of both keeps both"
+      None
+      (promote [ "alpha"; "beta" ] [ own.id; other.id ]);
+    retentions "both are durable" [ "durable"; "durable" ];
+    Alcotest.(check (option string))
+      "a durable file is open to a caller without a name"
+      None
+      (promote [] [ own.id ]))
 ;;
 
 let test_put_opaque_and_fail_closed_pins () =
@@ -1636,6 +1687,7 @@ let () =
         ; Alcotest.test_case "documents by structure, encrypted refusal" `Quick test_documents_by_structure
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion
+        ; Alcotest.test_case "promotion asks who reads each file first" `Quick test_promotion_asks_who_reads
         ; Alcotest.test_case "put_opaque binary preservation and fail-closed pin scan" `Quick test_put_opaque_and_fail_closed_pins
         ; Alcotest.test_case "reference scan keeps only boundary-checked att ids" `Quick test_reference_scan_boundaries
         ; Alcotest.test_case "image derivatives and non-image refusal" `Quick test_derivatives

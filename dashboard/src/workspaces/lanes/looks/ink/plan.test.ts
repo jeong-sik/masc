@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { flow, keeper, NOW, scene, working } from '../kit/scenes.test-fixture'
+import { flow, keeper, mixedQueues, NOW, scene, working } from '../kit/scenes.test-fixture'
 import type { Measure } from '../kit/words'
 import { FLOW_TINTS, type LanesScene } from '../scene'
 import type { Area } from './easel'
 import { timeAt } from './marks'
+import { springsOf } from './shore'
 import { moodOf } from './picture'
 import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
 
@@ -154,4 +155,18 @@ it('does not count who works while no turn could be read', () => {
   const works = (...activities: ('unobserved' | 'down' | 'idle')[]) => plan(scene(activities.map((activity, i) => keeper(`k${i}`, { activity })), [])).plan.head.works
   expect(works('unobserved', 'down')).toBe('?')
   expect(works('idle', 'down')).toBe('0')
+})
+
+it.each([
+  { members: ['ada'], sent: 2000 },
+  { members: ['ada', 'bo'], sent: 2000 },
+  { members: ['ada', 'bo'], sent: 0 },
+])('uses the nearest member only for drawing water, never as the group queue owner (%j)', ({ members, sent }) => {
+  const of = mixedQueues(members, sent)
+  const { plan: p } = plan(of)
+  expect(p.streams.find(s => s.end === 'group:team')).toMatchObject({ waiting: null, keepers: members })
+  expect(p.left).toMatchObject([{ keeper: 'ada', count: 1, oldestAt: NOW - 30 }])
+  const springs = springsOf(of.flows ?? [], p.peaks)
+  expect(springs.get('ada')?.n).toBe(1)
+  if (members.length > 1 && sent > 0) expect(springs.get('bo')?.n).toBeNull()
 })

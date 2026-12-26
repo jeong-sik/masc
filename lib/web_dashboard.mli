@@ -25,13 +25,11 @@ val log_bundle_freshness_warning : unit -> unit
     bundle declares one. *)
 val surface_status_json : unit -> Yojson.Safe.t
 
-(** Validate user-provided dashboard asset subpaths.
-    Rejects absolute paths, parent traversal, and empty segments. *)
-val is_safe_asset_relative_path : string -> bool
-
-(** Validate a public dashboard asset path. The report-snapshot namespace is
-    rejected case-insensitively; its access is decided by the live artifact
-    API. Unbound asset reads also reject symbolic and hard-link aliases. *)
+(** Validate a public dashboard asset path. A path that could leave the asset
+    directory is rejected ({!Executable_provenance.is_asset_path}), and so is
+    the report-snapshot namespace, case-insensitively; its access is decided by
+    the live artifact API. Unbound asset reads also reject symbolic and
+    hard-link aliases. *)
 val is_public_asset_relative_path : string -> bool
 
 type asset_load_error =

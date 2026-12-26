@@ -12,7 +12,7 @@ val viewport_to_json : viewport -> Yojson.Safe.t
 val viewport_pixels : viewport -> point -> int * int
 
 (** The mouse button of a click. [Primary] is the one a plain click uses. *)
-type button = Primary | Middle | Secondary
+type button = Primary | Middle | Secondary [@@deriving enumerate]
 
 val button_of_string : string -> button option
 val button_to_string : button -> string

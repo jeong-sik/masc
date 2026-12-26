@@ -27,10 +27,14 @@ val lane_executable :
     incarnation in this exact workspace and was built from the same revision.
     With [selected = None] the caller requested the workspace Lane via [/music]. *)
 
-val args : base_path:string -> launch -> string list
+val args :
+  base_path:(string, Workspace_root.error) result ->
+  launch ->
+  (string list, string) result
 (** The viewer's command-line arguments. Projects and recorded takes live
     under the workspace's [.masc/music] directory, so one workspace always
-    reopens the same library. *)
+    reopens the same library. Without a workspace only a {!Score}, which keeps
+    nothing, can be opened. *)
 
 val midi_audio_args : midi_path:string -> wav_path:string -> string list
 (** Read-only MIDI synthesis arguments ([--midi-file] and [--audio]) with no

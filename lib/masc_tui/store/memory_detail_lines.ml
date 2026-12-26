@@ -17,9 +17,12 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_state.t) :
   | Knowledge_state.Mem_diff_flow -> []
   | Knowledge_state.Mem_health_ledger ->
       push ~tone:Detail_text.Line_section "Fleet Keeper Memory Health";
-      (match Observed.to_option k.keeper_memory_health with
-      | None -> push "  (loading /api/v1/dashboard/keeper-memory-health...)"
-      | Some fl ->
+      (match k.keeper_memory_health with
+      | Observed.Failed { reason; _ } ->
+          push ~tone:Detail_text.Line_error ("  [error] " ^ reason)
+      | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+          push "  (loading /api/v1/dashboard/keeper-memory-health...)"
+      | Observed.Value { data = fl; _ } ->
           let total_facts, total_invalidations, total_alerts, warn_alerts, error_alerts =
             Wire_keeper_memory_health.memory_health_fleet_totals fl
           in

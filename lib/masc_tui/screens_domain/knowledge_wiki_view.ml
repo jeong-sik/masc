@@ -550,11 +550,6 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
   let lang = model.lang in
   let k = model.knowledge in
   let now_unix = model.freshness.last_wall_unix in
-  let wiki_n =
-    match Observed.to_option k.wiki_index with
-    | Some idx -> idx.pages_total
-    | None -> 0
-  in
   let lint = Knowledge_documents_store.wiki_lint k in
   let frame = Knowledge_panes.wiki ~bp rect model in
   let bar_rect = frame.bar in
@@ -606,10 +601,11 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     [
       {
         H.label =
-          Printf.sprintf "%s (%d)%s"
+          Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"Wiki 페이지" ~en:"Wiki Pages"))
-            wiki_n
-            (Option.value ~default:"" wiki_search_label);
+            (Observed.map (fun (idx : Wire_wiki.wiki_index) -> idx.pages_total)
+               k.wiki_index)
+          ^ Option.value ~default:"" wiki_search_label;
         active = true;
         tone = Some Theme.Status_active;
         glyph = Some Glyph.Live_healthy;

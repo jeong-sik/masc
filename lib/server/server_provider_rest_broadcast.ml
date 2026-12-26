@@ -137,6 +137,12 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
   (* A commit can move a Keeper to another assignment, name a spare lane or
      change an account's key, and the alerts read all three. *)
   Runtime_config_commit.install_config_commit_observer (fun ~runtime_config_path:_ -> signal ());
+  (* The first publication of a boot is no commit, and it is what tells whether
+     anybody can check finished work. *)
+  Eio.Switch.on_release sw
+    (Runtime_exact_output_registry.subscribe_lane_changes
+       ~lane_id:(Standalone_lane.to_id Standalone_lane.Verifier)
+       signal);
   let read ~before =
     match recompute ~config ~now:(Eio.Time.now clock) with
     | result -> result
@@ -154,6 +160,8 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
     | Error Server_runtime_alerts.Authorization_unreadable ->
       Log.Server.warn "provider rest broadcast: runtime alerts unread: authorization zone unreadable";
       None
+    (* The end of the write wakes this fiber again. *)
+    | Error Server_runtime_alerts.Lane_registry_being_replaced -> None
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn ->
       Log.Server.warn "provider rest broadcast: runtime alerts failed: %s" (Printexc.to_string exn);

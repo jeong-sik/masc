@@ -2,7 +2,7 @@
 
 import { useCallback, useState, type RefObject } from 'react'
 import { pushShellToast } from '../../shell/shell-state'
-import { validatePatchSlug } from './patchbay-address'
+import { validatePatchSlug } from '../../lib/patchbay-slug'
 import type { CableFocus } from './patchbay-cable-focus'
 import {
   createEmptyPatch,

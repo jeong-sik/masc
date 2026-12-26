@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { approvalRuleLabel } from './patchbay-approval-labels'
+import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import './patchbay-connector-filter.css'
 import { EFFECT_FILTER_PREFIX, effectFilterLabel, parseEffectFilter } from './patchbay-effect-filter'
 

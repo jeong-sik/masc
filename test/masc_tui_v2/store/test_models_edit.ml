@@ -681,6 +681,49 @@ let test_an_order_that_answers_for_another () =
   Alcotest.(check bool) "it calls nobody" true
     (comes_to Stuck passed_on { last with next = None })
 
+(* Of the line on top, about an order nobody is on, which is neither the default nor the
+   spare one, and which gets the turns of the others all the same. *)
+let test_an_order_that_only_others_come_to_is_told () =
+  let settings = Fixture.settings in
+  let main = order_named settings "main" in
+  match main.answers_now with
+  | None -> Alcotest.fail "a later model answers in the fixture's order"
+  | Some { step; account; runtime_id } ->
+      let comes (k : keeper) =
+        let next : keeper_position option =
+          Some { order = "main"; step; account; runtime_id }
+        in
+        { k with order = Some "spare"; follows_default = false; next; next_after = [] }
+      in
+      let keepers = List.map comes settings.keepers in
+      let main = { main with fusion_seats = [] } in
+      let direct = { main with name = "spare" } in
+      let named (o : order) view =
+        let prefix = (Models_words.owner (In_order o.name)).ko in
+        Models_headline.everybody view
+        |> List.exists (fun (line : Models_sentence.t) ->
+               String.starts_with ~prefix line.says.ko)
+      in
+      let by_the_first = { main with answers_now = Some { step = 0; account; runtime_id } } in
+      let view =
+        { settings with orders = [ main; direct ]; keepers; default_order = None; spare_order = None }
+      in
+      Alcotest.(check bool) "a turn arriving from another order is named" true
+        (named main { view with orders = [ main; order_named settings "spare" ] });
+      Alcotest.(check bool) "the first step can answer again" false
+        (named main { view with orders = [ by_the_first; direct ] });
+      let check_first label view (first : order) (last : order) =
+        Alcotest.(check (list string)) label [ first.name; last.name ]
+          (List.map (fun (o : order) -> o.name) (Models_rows.in_shown_order view));
+        Alcotest.(check bool) label true (named first view);
+        Alcotest.(check bool) label false (named last view)
+      in
+      check_first "file order wins over direct assignment" view main direct;
+      check_first "reversing the file changes the headline"
+        { view with orders = [ direct; main ] } direct main;
+      check_first "default first" { view with default_order = Some direct.name } direct main;
+      check_first "spare last" { view with spare_order = Some main.name } direct main
+
 let () =
   Alcotest.run "models edit"
     [
@@ -714,6 +757,8 @@ let () =
             test_the_users_of_a_removed_order_move_first;
           Alcotest.test_case "on the spare order" `Quick
             test_an_order_that_answers_for_another;
+          Alcotest.test_case "that only others come to" `Quick
+            test_an_order_that_only_others_come_to_is_told;
         ] );
       ( "what a step says",
         [

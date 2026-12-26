@@ -23,7 +23,7 @@ type declared_lane_failure =
    become [turn_state.deferred_runtime_lane] below and start the next cycle on
    that path again. Read by a test,
    because the only caller of [run] is production.  *)
-let lane_retry_continuation = Keeper_lane_walk.Restart_cycle
+let lane_retry_continuation = Keeper_walk_deferral.Restart_cycle
 
 (* The paused agent's question is logged cut to this many bytes. *)
 let input_required_question_log_max_bytes = 80
@@ -321,7 +321,7 @@ let run (ctx : ctx)
                     the lane from here and decides for itself. *)
                  ?deferred_runtime_lane
                  ~runtime_retry_deferral:
-                   { Keeper_lane_walk.continuation = lane_retry_continuation
+                   { Keeper_walk_deferral.continuation = lane_retry_continuation
                    ; on_deferred = (fun hint -> deferred_runtime_lane_ref := Some hint)
                    }
                  ~on_runtime_attempt_failed:

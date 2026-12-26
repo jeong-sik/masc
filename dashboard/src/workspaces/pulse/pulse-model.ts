@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { keeperOperatorAction, NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP } from '../../api/keeper-diagnostics'
+import { isKeeperPathResting, keeperOperatorAction, NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -96,34 +96,8 @@ export function observeKeeperContextPct(keeper: PulseKeeperRow): Observed<number
   return observedAbsent()
 }
 
-export function isKeeperPathResting(keeper: PulseKeeperRow): boolean {
-  if (keeper.runtime_path_rest?.status !== 'resting') return false
-  if (keeper.paused || !keeper.keepalive_running) return false
-  const h = keeper.health.toLowerCase()
-  const p = keeper.phase.toLowerCase()
-  return h !== 'offline' && p !== 'offline' && p !== 'stopped' && p !== 'paused'
-}
-
 export function isKeeperActive(keeper: PulseKeeperRow): boolean {
-  if (keeper.paused || isKeeperFailing(keeper) || isKeeperPathResting(keeper)) return false
-  const h = keeper.health.toLowerCase()
-  const p = keeper.phase.toLowerCase()
-  const s = keeper.status.toLowerCase()
-  if (
-    h === 'offline'
-    || p === 'stopped'
-    || p === 'paused'
-    || p === 'offline'
-    || p === 'crashed'
-  ) {
-    return false
-  }
-  return keeper.keepalive_running
-    || h === 'healthy'
-    || h === 'working'
-    || h === 'idle'
-    || s === 'running'
-    || s === 'active'
+  return keeper.keepalive_running && !keeper.paused && !isKeeperFailing(keeper) && !isKeeperPathResting(keeper)
 }
 
 /** A Keeper a person has to look at. One whose next attempt clears its

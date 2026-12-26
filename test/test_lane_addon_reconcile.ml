@@ -254,7 +254,8 @@ let stops state = List.filter_map (function Stopped id -> Some id | _ -> None) !
 let reconcile config directory =
   unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
   Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-    ~access:Lane_addon_sources.Operator_configuration
+    ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+      keeper_caller = Keeper_access.Unresolved_turn }
 let application config id =
   let declaration = inspect config |> member "configuration" |> values "declarations"
     |> List.find (fun item -> text "id" item = id) in

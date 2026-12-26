@@ -181,11 +181,6 @@ let test_artifact_route_enforces_admin_token () =
         let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
         let admin = Masc_test_rbac_fixture.admin_headers fx in
         let store = B.create ~base_path in
-        let payload = "operator-only exact artifact bytes" in
-        let sha256 =
-          match B.put store ~bytes:payload ~mime:"text/plain" with
-          | O.Stored { sha256; _ } -> sha256
-        in
         let saved_state = Server_auth.For_testing.snapshot_server_state () in
         Fun.protect
           ~finally:(fun () -> Server_auth.For_testing.restore_server_state @@ saved_state)
@@ -193,25 +188,6 @@ let test_artifact_route_enforces_admin_token () =
              let state = Masc.Mcp_server.For_testing.create_state ~base_path in
              Server_auth.For_testing.restore_server_state (Some state);
              let router = A.add_routes (Http.Router.create ()) in
-             let path = "/api/v1/artifacts/" ^ sha256 in
-             let anonymous = dispatch router (http_request ~path ()) in
-             let worker_response =
-               dispatch router (http_request ~path ~headers:worker ())
-             in
-             let admin_pat_response =
-               dispatch router (http_request ~path ~headers:admin_pat ())
-             in
-             let admin_response =
-               dispatch router (http_request ~path ~headers:admin ())
-             in
-             Alcotest.(check int) "anonymous denied" 401 (status_of_response anonymous);
-             Alcotest.(check int) "Worker denied" 403 (status_of_response worker_response);
-             Alcotest.(check int) "Admin PAT denied CanAdmin" 403 (status_of_response admin_pat_response);
-             Alcotest.(check int) "Admin session allowed" 200 (status_of_response admin_response);
-             Alcotest.(check bool)
-               "Admin receives exact bytes"
-               true
-               (Astring.String.is_infix ~affix:payload admin_response);
              let binary = "\000\255board\128attachment" in
              let binary_sha =
                match B.put store ~bytes:binary ~mime:"application/octet-stream" with
@@ -220,10 +196,22 @@ let test_artifact_route_enforces_admin_token () =
              let raw_path = "/api/v1/artifact-bytes/" ^ binary_sha in
              let anonymous_raw = dispatch router (http_request ~path:raw_path ()) in
              let worker_raw = dispatch router (http_request ~path:raw_path ~headers:worker ()) in
+             let admin_pat_raw =
+               dispatch router (http_request ~path:raw_path ~headers:admin_pat ())
+             in
              let admin_raw = dispatch router (http_request ~path:raw_path ~headers:admin ()) in
+             let absent_raw =
+               dispatch router
+                 (http_request ~path:("/api/v1/artifact-bytes/" ^ String.make 64 'a')
+                    ~headers:admin ())
+             in
              Alcotest.(check int) "raw anonymous denied" 401 (status_of_response anonymous_raw);
              Alcotest.(check int) "raw Worker denied" 403 (status_of_response worker_raw);
+             Alcotest.(check int) "raw Admin PAT denied CanAdmin" 403
+               (status_of_response admin_pat_raw);
              Alcotest.(check int) "raw Admin allowed" 200 (status_of_response admin_raw);
+             Alcotest.(check int) "a digest the store lacks is not found" 404
+               (status_of_response absent_raw);
              Alcotest.(check bool) "raw response keeps binary bytes" true
                (Astring.String.is_infix ~affix:binary admin_raw);
              Alcotest.(check bool) "raw response is a download" true
@@ -397,38 +385,10 @@ let test_generated_media_cors_and_read_authority () =
               ]))))
 ;;
 
-(* --- blob_response shape --- *)
-
 let assert_json_field key expected json =
   match Yojson.Safe.Util.member key json with
   | `String s -> Alcotest.(check string) key expected s
   | _ -> Alcotest.failf "%s missing or wrong type" key
-
-let test_not_found () =
-  with_temp_base_path (fun dir ->
-      let json, status =
-        A.blob_response ~base_path:dir ~sha256:(String.make 64 'a')
-      in
-      Alcotest.(check bool) "404 not found" true (status = `Not_found);
-      assert_json_field "error" "not found" json)
-
-let test_hit_returns_envelope () =
-  with_temp_base_path (fun dir ->
-      let store = B.create ~base_path:dir in
-      let payload = "the actual blob bytes" in
-      let stored = B.put store ~bytes:payload ~mime:"text/plain" in
-      match stored with
-      | O.Stored { sha256; _ } ->
-          let json, status = A.blob_response ~base_path:dir ~sha256 in
-          Alcotest.(check bool) "200 OK" true (status = `OK);
-          assert_json_field "sha256" sha256 json;
-          assert_json_field "mime" "text/plain" json;
-          assert_json_field "content" payload json;
-          (match Yojson.Safe.Util.member "bytes" json with
-           | `Int n ->
-               Alcotest.(check int) "byte count"
-                 (String.length payload) n
-           | _ -> Alcotest.fail "bytes field missing"))
 
 let test_corporation_farm_http () =
   let module Farm = Server_routes_http_routes_corp_farm in
@@ -523,10 +483,4 @@ let () =
       ( "corporation farm HTTP",
         [ Alcotest.test_case "role admission and journal round trip" `Quick
             test_corporation_farm_http ] );
-      ( "blob_response",
-        [
-          Alcotest.test_case "not found" `Quick test_not_found;
-          Alcotest.test_case "hit returns envelope" `Quick
-            test_hit_returns_envelope;
-        ] );
     ]

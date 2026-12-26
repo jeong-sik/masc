@@ -4,7 +4,7 @@ import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, spanOf, type Measure } from '../kit/words'
-import { DAY_SLOTS, type DayCounts, type SceneFlow } from '../scene'
+import { DAY_SLOTS, directKeeper, type DayCounts, type SceneFlow } from '../scene'
 import type { Module, ModuleSize, Rack } from './rack'
 import { UNLIT, hueOf, type Hue } from './tints'
 import { clamp, figureFont, flowFont, keeperFont, textFont } from './type'
@@ -83,7 +83,7 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
   const plates = keyed<Module>(layer, ({ flow }) => flow.id, () => el('div', 'mod'), (module, plate) => {
     const { flow, size, x, y, w, h, jack, lever } = module, hue = flow.on ? hueOf(flow.tint) : UNLIT, others = flow.owner === 'other'
     const figure = figureOf(flow, size)
-    const made = JSON.stringify([size, w, h, flow.name, flow.on, flow.tint, flow.canChange, others, flow.lost === null, size === 'plate' ? figure : figure.length, dpr, flow.lines[0]?.from.title])
+    const made = JSON.stringify([size, w, h, flow.name, flow.on, flow.tint, flow.canChange, others, flow.lost === null, size === 'plate' ? figure : figure.length, dpr, flow.lines[0]?.from])
     if (plate.dataset.made !== made) {
       plate.dataset.made = made
       plate.className = ['mod', size, flow.on ? '' : 'dead', others ? 'others' : '', flow.canChange ? '' : 'locked', flow.lost === null ? '' : 'torn'].join(' ')
@@ -111,11 +111,14 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       // Use the real edges of both controls. Never crop a number to a prefix.
       const left = lever.x + lever.w + 3, right = jack.x - jack.r - 2, room = right - left
       const fonts = text === UNKNOWN ? [textFont(12.5)] : [figureFont(15), keeperFont(14), keeperFont(12)]
-      const font = fonts.find(f => measure(text, f) <= room)
-      const wide = text === '' || font === undefined ? 0 : measure(text, font)
-      if (font === undefined) number.hidden = true
+      const plain = flow.delivered === null || text === '' ? text : String(flow.delivered)
+      const fittedNumber = [text, plain].flatMap(content => fonts.map(font => ({ content, font })))
+        .find(({ content, font }) => measure(content, font) <= room)
+      const wide = fittedNumber === undefined ? 0 : measure(fittedNumber.content, fittedNumber.font)
+      if (fittedNumber === undefined) number.hidden = true
       else {
-        number.style.font = font
+        number.textContent = fittedNumber.content
+        number.style.font = fittedNumber.font
         number.style.right = `${x + w - right}px`
       }
       const free = room - (wide > 0 ? wide + 3 : 0)
@@ -127,9 +130,9 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       }
       return [name, number, ...tools]
     }
-    const [from] = flow.lines.map((l) => l.from), senders = from?.keepers ?? []
+    const from = flow.lines[0]?.from, sender = from === undefined ? undefined : directKeeper(from)
     if (size === 'half') {
-      const figure = text === UNKNOWN ? 13 : clamp(18, h * look.figure, 26), wide = measure(text, text === UNKNOWN ? textFont(figure) : figureFont(figure)) + 8, left = 7, face = senders[0] === undefined ? null : faces.make(senders[0], 25), start = left + (face === null ? 2 : 30)
+      const figure = text === UNKNOWN ? 13 : clamp(18, h * look.figure, 26), wide = measure(text, text === UNKNOWN ? textFont(figure) : figureFont(figure)) + 8, left = 7, face = sender === undefined ? null : faces.make(sender, 25), start = left + (face === null ? 2 : 30)
       const room = lever.x - x - start - wide - 6, fitted = fitLines(flow.name, room, { from: look.name, to: 12 }, 1, flowFont, measure)
       name.textContent = fitted.lines[0] ?? ''
       name.style.cssText = `left:${start}px;top:${h * 0.14}px;font-size:${fitted.size}px`
@@ -141,13 +144,14 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       return [...face === null ? [] : [face], name, number, flow.lost === null ? meterOf(start, h * 0.6, under, h * 0.27, 3) : owed, ...tools]
     }
     const high = clamp(20, Math.min(h * look.figure, (lever.y - module.y - look.head - 5) / 0.92), 104), figure = text === UNKNOWN ? 17 : Math.min(high, high * w * 0.42 / Math.max(1, measure(text, figureFont(high)))), wide = measure(text, text === UNKNOWN ? textFont(figure) : figureFont(figure)), left = 14, room = w - left - wide - (size === 'xl' ? 34 : 62)
-    const faceSize = size === 'xl' ? 30 : 23, shown = senders.slice(0, 2), titled = shown.length === 0 && from !== undefined && from.title !== flow.name, space = shown.length > 0 ? faceSize * (shown.length === 2 ? 1.6 : 1) + 8 : 0
+    const faceSize = size === 'xl' ? 30 : 23, titled = sender === undefined && from !== undefined && from.title !== flow.name, space = sender === undefined ? 0 : faceSize + 8
     const fitted = fitLines(flow.name, room - space, { from: look.name, to: 13 }, 1, flowFont, measure), wideName = measure(fitted.lines[0] ?? '', flowFont(fitted.size))
     const head = el('header', '')
     head.style.cssText = `left:${left}px;top:${look.head}px;width:${room}px;height:${size === 'xl' ? 32 : 24}px`
     name.textContent = fitted.lines[0] ?? ''
     name.style.fontSize = `${fitted.size}px`
-    head.append(...shown.map((keeper) => faces.make(keeper, faceSize)), name)
+    if (sender !== undefined) head.append(faces.make(sender, faceSize))
+    head.append(name)
     if (titled && from !== undefined) {
       const free = room - wideName - 10, small = size === 'xl' ? 15 : 13
       if (free > 34) { const words = fitLines(from.title, free, { from: small, to: 12 }, 1, textFont, measure), said = el('small', '', words.lines[0] ?? ''); said.style.fontSize = `${words.size}px`; head.append(said) }

@@ -395,7 +395,7 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
          let reviewer ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
              ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
              ~attempt_continuation:_ ~on_runtime_attempt_error () =
-           Keeper_turn_driver.For_testing.attempt_runtime_candidates
+           Lane_walk_fixture.walk
              ~walk_owner:Keeper_walk_owner.One_shot_walk
              ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
              ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -925,7 +925,9 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
 (* The declared slots that cannot judge, of a lane where another one can. *)
 let rejections_beside_a_judge () =
   match Runtime_verifier_lane.verifier_exact_lane_resolution () with
-  | Error detail -> Alcotest.failf "the lane does not resolve: %s" detail
+  | Error error ->
+    Alcotest.failf "the lane does not resolve: %s"
+      (Runtime_verifier_lane.verifier_exact_lane_error_to_string error)
   | Ok { Runtime_verifier_lane.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
   | Ok { Runtime_verifier_lane.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
 ;;

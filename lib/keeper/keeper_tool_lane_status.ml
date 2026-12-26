@@ -42,7 +42,8 @@ let action_of_failure = function
   | Keeper_sandbox_remote.Shim_refused ->
     "The shim reported an error instead of a payload result. It can name a \
      cwd outside its jail, a config it cannot read, a box it could not build, \
-     or an unavailable child acknowledgement. This report does not say whether \
+     an unavailable child acknowledgement, or a run whose output did not all \
+     arrive. This report does not say whether \
      the command started; the call's own result does. When that says the effect \
      is unknown, inspect it before retrying. A path error is yours to fix; a \
      config or box error is the operator's."

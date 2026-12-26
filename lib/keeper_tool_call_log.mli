@@ -501,10 +501,6 @@ type index_error = Index_unavailable of string
     rather than an empty list, so a caller can tell a ledger with no rows from
     a ledger it could not read. *)
 
-val current_frontier :
-  keeper_name:string -> (Keeper_tool_call_index.frontier, index_error) result
-(** Capture committed append positions. This does not flush queued rows. *)
-
 val read_addressed :
   base_path:string -> codebase:string -> ?keeper_name:string ->
   limit:int -> offset:int -> unit -> (Yojson.Safe.t list, index_error) result

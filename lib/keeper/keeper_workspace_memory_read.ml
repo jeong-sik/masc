@@ -18,7 +18,9 @@ let search_limit = 5
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
 
 let handle_mvcc ~keeper_name ~base_path selection =
-  let scrub_fact = World_memory_types.(scrub_fact ~reader:(Keeper_reader keeper_name)) in
+  let scrub_fact =
+    World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name)
+  in
   let ok_data json =
     Keeper_tool_execution.success_data
       (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])

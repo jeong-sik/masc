@@ -81,7 +81,8 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       Card.draw ~cache grid ~rect ~theme
         {
           (Card.default_spec ~title) with
-          badge = Some badge;
+          badge =
+            (if Observed.is_value model.knowledge.board then Some badge else None);
           hotkey = (if pane_focused then Some hotkey else None);
           focused = pane_focused;
         }
@@ -108,7 +109,30 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        ~ko:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " 신호 스레드 불러오는 중...")
                        ~en:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " Loading signal threads..."))));
             incr y
-        | Observed.Absent | Observed.Unreported | Observed.Failed _ | Observed.Value _ ->
+        | Observed.Failed failure ->
+            let line =
+              match Observed.refusal_notice failure with
+              | Some notice -> Say.resolve lang notice
+              | None ->
+                  Glyph.to_utf8 Glyph.Live_failing ^ " "
+                  ^ Chat_secrets.scrub_secrets_in_text failure.reason
+            in
+            ignore
+              (Cell_grid.put_text ~clip:content grid ~x:content.x ~y:!y
+                 ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
+                 (Grapheme.truncate_to_width ~max_width:content.w line));
+            incr y
+        | Observed.Absent | Observed.Unreported ->
+            ignore
+              (Cell_grid.put_text ~clip:content grid ~x:content.x ~y:!y
+                 ~style:whisper_st
+                 (Grapheme.truncate_to_width ~max_width:content.w
+                    (Say.resolve lang
+                       (Say.make
+                          ~ko:(Glyph.to_utf8 Glyph.Live_idle ^ " Board 글 대기 중")
+                          ~en:(Glyph.to_utf8 Glyph.Live_idle ^ " Awaiting Board posts")))));
+            incr y
+        | Observed.Value _ ->
             if threads = [] then begin
               ignore
                 (Cell_grid.put_text ~clip:content grid ~x:content.x ~y:!y

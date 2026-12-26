@@ -5,14 +5,9 @@
     "policy"] and this reads what that mode permits it to reach. *)
 
 val resolve_config_path : base_path:string -> keeper_name:string -> (string, string) result
-(** Which runtime.toml governs this keeper.
-
-    Answered once, when the lane starts, and never again: the workspace file
-    or the global one is a fact about the deployment, not about a request.
-    Deciding it per read put the choice inside the window an editor opens
-    when it saves by temp-and-rename, so a request landing in that window was
-    answered by a different file and then cached as though it were the
-    keeper's own rules. *)
+(** The workspace's runtime.toml, or why a policy lane cannot start: the
+    workspace holds none. Asked once, when the lane starts; every request
+    after that reads the file at this path. *)
 
 val read_allowlist
   :  config_path:string

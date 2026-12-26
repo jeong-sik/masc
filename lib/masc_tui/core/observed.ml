@@ -207,6 +207,10 @@ let is_failed = function
   | Failed _ -> true
   | Loading _ | Value _ | Absent | Unreported -> false
 
+let read_failure = function
+  | Failed failure | Value { reading = Read_failed failure; _ } -> Some failure
+  | Value { reading = (Idle | Reading _); _ } | Loading _ | Absent | Unreported -> None
+
 let invalidate = function
   | Value v ->
       let reading =

@@ -37,7 +37,7 @@ import {
 } from './account-keyboard'
 import { credentialsEndedBefore, endMemberCredentials } from './credentials-wire'
 import { MemberAccessPanel } from './member-access'
-import { CAUSE_WORDS, ROLE_WORDS, endedWords } from './words'
+import { CAUSE_WORDS, ROLE_WORDS, THIS_BROWSER_ENDS_WORDS, endedWords } from './words'
 import {
   REVOKE_ADMIN_CAUSES,
   attachMemberPermissionSet,
@@ -484,7 +484,7 @@ export function MembersTab(): ReactElement {
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 비활성화합니다. 로그인과 토큰이 모두 끝나고, 다시 켜도 돌아오지 않습니다. 다시 켤 때까지 로그인할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
-                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
+                            ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                           </span>
                           <div className="ap-acct-actions">
                             <button
@@ -507,7 +507,7 @@ export function MembersTab(): ReactElement {
                         <div className="ap-inline-panel ap-inline-panel--err">
                           <span>
                             <code className="mono">${member.userId}</code> 계정의 로그인과 토큰을 모두 끝냅니다. 구성원으로 남고 다시 로그인할 수 있습니다. 이 계정이 낸 초대와 연결한 Slack 계정은 그대로 남습니다. 들어오지 못하게 하려면 비활성화하세요.
-                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
+                            ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                           </span>
                           <div className="ap-acct-actions">
                             <button
@@ -577,6 +577,7 @@ export function MembersTab(): ReactElement {
                           ${revokeCause === 'security_incident' && html`
                             <span data-testid="revoke-admin-ends-credentials">
                               이 구성원의 로그인과 토큰도 모두 끝나고 돌아오지 않습니다. 일반 구성원으로 다시 로그인할 수 있습니다.
+                              ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                             </span>
                           `}
                           <div className="ap-acct-actions">
@@ -599,7 +600,7 @@ export function MembersTab(): ReactElement {
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 삭제합니다. 로그인과 토큰도 모두 끝납니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
-                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
+                            ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                           </span>
                           <div className="ap-acct-actions">
                             <button

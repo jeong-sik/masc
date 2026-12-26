@@ -333,6 +333,17 @@ let apply_thinking b ~operation_id ~owner ~thought ~update =
         retry_notice = None;
         active = true }
 
+(* A file the buffer already holds is not added again. *)
+let add_attachment (img : Wire_chat_history.retained_image)
+    (b : Fleet_state.chat_stream_buffer) =
+  let file = Wire_chat_history.retained_file img in
+  if
+    List.exists
+      (fun seen -> String.equal (Wire_chat_history.retained_file seen) file)
+      b.attachments
+  then b
+  else { b with attachments = b.attachments @ [ img ] }
+
 let protocol_warning kind = function
   | Some reason -> kind ^ ": " ^ reason
   | None -> kind
@@ -462,20 +473,8 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
         (fun b -> { b with Fleet_state.tool_only_settled = true })
         t
   | Wire_chat_stream.Chunk_attachment { operation_id; attachment; _ } ->
-      let img = Wire_chat_history.retained_image_of_attachment attachment in
-      let append_unique (b : Fleet_state.chat_stream_buffer) =
-        let exists =
-          List.exists
-            (fun (x : Wire_chat_history.retained_image) ->
-              String.equal x.media_path img.media_path
-              || (Option.is_some x.attachment_id
-                 && Option.equal String.equal x.attachment_id img.attachment_id))
-            b.Fleet_state.attachments
-        in
-        if exists then b else { b with Fleet_state.attachments = b.Fleet_state.attachments @ [ img ] }
-      in
       update_live_stream ~from_observer ~keeper ~request_id ~operation_id
-        append_unique t
+        (add_attachment (Wire_chat_history.retained_image_of_attachment attachment)) t
   | Wire_chat_stream.Chunk_media_delta { operation_id; mime_type; url; attachment_id; _ } ->
       let path_opt =
         match url, attachment_id with
@@ -500,19 +499,8 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
               kind = Wire_attachment.kind_of_mime mime_type;
             }
           in
-          let append_unique (b : Fleet_state.chat_stream_buffer) =
-            let exists =
-              List.exists
-                (fun (x : Wire_chat_history.retained_image) ->
-                  String.equal x.media_path img.media_path
-                  || (Option.is_some x.attachment_id
-                     && Option.equal String.equal x.attachment_id img.attachment_id))
-                b.Fleet_state.attachments
-            in
-            if exists then b else { b with Fleet_state.attachments = b.Fleet_state.attachments @ [ img ] }
-          in
           update_live_stream ~from_observer ~keeper ~request_id ~operation_id
-            append_unique t)
+            (add_attachment img) t)
   | ( Wire_chat_stream.Chunk_accepted _
     | Wire_chat_stream.Chunk_run_started _
     | Wire_chat_stream.Chunk_runtime_attempt_started _

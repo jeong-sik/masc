@@ -451,13 +451,8 @@ let test_cli_workspace ?(linked_worktree = false) () =
   let base_path =
     if not linked_worktree then owner_root
     else
-      let main_root = Filename.concat owner_root "main" in
       let worktree_root = Filename.concat owner_root "worktree" in
-      Unix.mkdir main_root 0o700;
-      Unix.mkdir (Filename.concat main_root ".git") 0o700;
       Unix.mkdir worktree_root 0o700;
-      Out_channel.with_open_text (Filename.concat worktree_root ".git") (fun output ->
-        Printf.fprintf output "gitdir: %s/.git/worktrees/checkpoint-purge\n" main_root);
       worktree_root
   in
   Fun.protect
@@ -470,6 +465,17 @@ let test_cli_workspace ?(linked_worktree = false) () =
       let checkpoint = checkpoint_fixture () in
       let session_dir = Masc.Keeper_fs.keeper_session_dir config checkpoint.session_id in
       let runtime_root = Masc.Workspace.masc_dir config in
+      Fs_compat.mkdir_p (Filename.concat runtime_root "config");
+      if linked_worktree then
+        Out_channel.with_open_text (Filename.concat base_path ".git") (fun output ->
+          Printf.fprintf output "gitdir: %s/main/.git/worktrees/checkpoint-purge\n" owner_root);
+      (* The recorded default names another workspace: a run inside this one is
+         about this one, as for every masc command. *)
+      let recorded = Filename.concat owner_root "recorded" in
+      Fs_compat.mkdir_p (Filename.concat recorded ".masc/config");
+      Fs_compat.mkdir_p (Filename.concat owner_root "masc");
+      Out_channel.with_open_text (Filename.concat owner_root "masc/default-base-path")
+        (fun output -> output_string output (recorded ^ "\n"));
       let checkpoint_path =
         Masc.Keeper_checkpoint_store.agent_core_checkpoint_path
           ~session_dir ~session_id:checkpoint.session_id
@@ -519,9 +525,12 @@ let test_cli_workspace ?(linked_worktree = false) () =
             (Eio.Stdenv.process_mgr env) Eio.Buf_read.take_all
             ([ executable ] @ identity @ [ "--keep-recent"; "0" ] @ args)
         in
-        Alcotest.(check bool) "CLI reports the producer checkpoint" reports_checkpoint
-          (List.mem ("checkpoint: " ^ checkpoint_path)
-             (String.split_on_char '\n' output));
+        let lines = String.split_on_char '\n' output in
+        Alcotest.(check bool)
+          "CLI reports the workspace and the producer checkpoint"
+          reports_checkpoint
+          (List.mem ("workspace: " ^ base_path) lines
+           && List.mem ("checkpoint: " ^ checkpoint_path) lines);
         print_string output;
         output
       in
@@ -548,7 +557,7 @@ let test_cli_workspace ?(linked_worktree = false) () =
         before (workspace_contents owner_root);
       run_cli [];
       Alcotest.(check (list (pair string (option string))))
-        "no base or recorded default uses current workspace without writes"
+        "without --base the current workspace is read, without writes"
         before (workspace_contents owner_root);
       (* An archive entry of the checkpoint before the purge names the
          content the purge removes; the apply deletes it. *)
@@ -870,49 +879,10 @@ let test_recovery_protects_the_tail_of_what_it_returns () =
       report.Purge.reasoning_blocks_stripped
 ;;
 
-let test_purge_rebases_repetition_history_on_resume () =
-  let module Judged = Masc.Keeper_repetition_judged in
-  let checkpoint = checkpoint_fixture () in
-  let checkpoint = { checkpoint with
-    messages = [text_message Types.User "first"] @ cycle "kept"
-      @ [text_message Types.User "broken"] @ overlapping_cycles () } in
-  let original : Judged.t =
-    { history_generation = Judged.Initial; history_pairs = 3
-    ; ledger_frontier = Keeper_tool_call_index.empty_frontier } in
-  Judged.record checkpoint.context original;
-  let live = Agent_core.Context.copy checkpoint.context in
-  let purged = match purge_checkpoint ~config:no_tail_config checkpoint with
-    | Ok (purged, report) ->
-      Alcotest.(check bool) "recovery actually shortened history" true
-        (report.messages_dropped_at_structural_break > 0);
-      purged
-    | Error error -> Alcotest.fail (Purge.purge_error_to_string error) in
-  let restored = match Agent_core.Checkpoint.of_string (Agent_core.Checkpoint.to_string purged) with
-    | Ok checkpoint -> checkpoint
-    | Error error -> Alcotest.fail (Agent_core.Error.to_string error) in
-  let boundary = match Judged.restore ~source:restored.context ~target:live with
-    | Ok boundary -> boundary
-    | Error error -> Alcotest.fail (Judged.error_to_string error) in
-  Alcotest.(check int) "old live count cannot hide rewritten pairs" 0 boundary.history_pairs;
-  Alcotest.(check bool) "rewrite generation survives serialization" true
-    (match boundary.history_generation with Judged.Rewritten _ -> true | Initial -> false);
-  Alcotest.(check bool) "preview never changed the source context" true
-    (Judged.read checkpoint.context = Ok original);
-  (* History rewrite coordinates still round-trip for explicit history-clear
-     and checkpoint-purge ownership; they no longer gate provider dispatch. *)
-  Judged.record live { boundary with history_pairs = 2 };
-  let next = match Judged.restore ~source:restored.context ~target:live with
-    | Ok boundary -> boundary
-    | Error error -> Alcotest.fail (Judged.error_to_string error) in
-  Alcotest.(check int) "same generation preserves live judged progress" 2 next.history_pairs
-;;
-
 let () =
   Alcotest.run
     "keeper checkpoint purge"
-    [ ( "repetition resume", [ Alcotest.test_case "purge carries the new history generation"
-          `Quick test_purge_rebases_repetition_history_on_resume ] )
-    ; ( "atoms"
+    [ ( "atoms"
       , [ Alcotest.test_case
             "repeated messages all survive"
             `Quick
@@ -993,7 +963,7 @@ let () =
     ; ( "cli"
       , [ Alcotest.test_case "workspace dry-run and apply" `Quick
             (fun () -> test_cli_workspace ())
-        ; Alcotest.test_case "linked worktree: shared runtime dry-run and apply" `Quick
+        ; Alcotest.test_case "a linked worktree is its own workspace" `Quick
             (fun () -> test_cli_workspace ~linked_worktree:true ())
         ; Alcotest.test_case "a recovery writes the turn log line" `Quick
             test_cli_recovery_writes_the_turn_log_line

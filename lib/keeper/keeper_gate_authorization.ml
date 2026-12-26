@@ -13,7 +13,6 @@ let completion_rejection_operator_detail = Keeper_gate_projection.completion_rej
 let status_label = Keeper_gate_projection.status_label
 let authorization_source_to_string = Keeper_gate_projection.authorization_source_to_string
 let unavailable_reason_to_string = Keeper_gate_projection.unavailable_reason_to_string
-let authorization_subject_id = Keeper_gate_projection.authorization_subject_id
 let decision_to_yojson = Keeper_gate_projection.decision_to_yojson
 let authorization_metadata = Keeper_gate_projection.authorization_metadata
 
@@ -289,62 +288,6 @@ let carry_committed_cycle_grant
                           Keeper_approval_request_fingerprint.request_fingerprint input
                       })
              }))
-;;
-
-let approval_sse_audit_event = "approval:audit"
-
-(* Authorization is already committed when these receipts exist.  A failed
-   audit append therefore cannot turn [Allow] into an error or invite the tool
-   caller to retry the external effect.  Publish only the failed receipts as
-   observation; the append boundary has already recorded the same failure in
-   logs and metrics if no Dashboard SSE client is connected. *)
-let broadcast_failed_authorization_audits ~keeper_name ~source receipts =
-  let id = authorization_subject_id source in
-  List.iter
-    (fun (receipt : Keeper_approval.Audit.receipt) ->
-       match receipt.write_result with
-       | Ok () -> ()
-       | Error _ ->
-         (try
-            (* An approval event goes to the Keeper's readers (RFC
-               keeper-events-reach-their-readers §6-3). *)
-            Option.iter
-              (fun about ->
-                Sse.broadcast ~about
-                  (`Assoc
-                      [ "type", `String approval_sse_audit_event
-                      ; ( "payload"
-                        , `Assoc
-                            [ "id", Json_encode.string_opt id
-                            ; "audit", Keeper_approval.Audit.receipt_to_yojson receipt
-                            ] )
-                      ]))
-              (Keeper_event_topic.of_keeper_name keeper_name)
-          with
-          | Eio.Cancel.Cancelled _ as exn ->
-            (* Authorization is already committed.  This observation lane must
-               not turn cancellation into a lost [Allow] or consume a one-shot
-               grant without giving the caller its authorization. *)
-            Log.Keeper.warn
-              ~keeper_name
-              "approval audit failure SSE publish cancelled event=%s err=%s"
-              (Keeper_approval.Audit.event_to_string receipt.event_type)
-              (Printexc.to_string exn)
-          | exn ->
-            Log.Keeper.warn
-              ~keeper_name
-              "approval audit failure SSE publish failed event=%s err=%s"
-              (Keeper_approval.Audit.event_to_string receipt.event_type)
-              (Printexc.to_string exn)))
-    receipts
-;;
-
-let allow request source audit_receipts =
-  broadcast_failed_authorization_audits
-    ~keeper_name:request.keeper_name
-    ~source
-    audit_receipts;
-  Allow { source; audit_receipts }
 ;;
 
 let observe_authorization_of_failed_result authorization =

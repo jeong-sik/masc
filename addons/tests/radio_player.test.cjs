@@ -5,9 +5,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
-const listening = new vm.Script(fs.readFileSync(require.resolve("../radio/site/listening.js"), "utf8"));
-const mixerScript = new vm.Script(fs.readFileSync(require.resolve("../radio/site/mixer.js"), "utf8"));
-const player = new vm.Script(fs.readFileSync(require.resolve("../radio/site/player.js"), "utf8"));
+// In the order of the page.
+const scripts = ["listening", "mixer", "provider_apis", "apple_music", "mini", "player"].map(name =>
+  new vm.Script(fs.readFileSync(require.resolve(`../radio/site/${name}.js`), "utf8")));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function media() {
@@ -63,6 +63,7 @@ function receiver(overrides = {}, options = {}) {
     // A song still loading when its test ends must not hold the run open until
     // the player gives up on it.
     setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+    setInterval() { return 0; }, clearInterval() {},
     requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {
@@ -102,9 +103,7 @@ function receiver(overrides = {}, options = {}) {
   };
   Object.assign(browser, overrides);
   browser.window = browser;
-  listening.runInNewContext(browser);
-  mixerScript.runInNewContext(browser);
-  player.runInNewContext(browser);
+  for (const script of scripts) script.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   if (options.tune !== false) radio.toggleTune();
   function readMeter(value) {
@@ -12004,7 +12003,7 @@ test("a confirmed stall after the report can reopen the recording once at the li
         change(-1);
       }
     } else change(-1);
-    const expire = r.until(r.radio.providerReadyMs);
+    const expire = r.until(r.browser.RadioProviders.readyMs);
     if (outcome === "resume") change(1);
     if (outcome === "pause") change(2);
     if (outcome === "stop") r.radio.toggleTune();
@@ -12020,7 +12019,7 @@ test("a confirmed stall after the report can reopen the recording once at the li
     if (outcome === "late end") change(0);
     else change(1);
     change(-1);
-    await r.until(r.radio.providerReadyMs)();
+    await r.until(r.browser.RadioProviders.readyMs)();
     assert.equal(reads, 1);
     assert.equal(r.elements.hear.hidden, false);
   }
@@ -12062,7 +12061,7 @@ test("a transferred player pairs a warning with its own pause or early end in ei
       else if (order === "recovered") change(1);
       else change(0);
     }
-    await r.until(r.radio.providerReadyMs)();
+    await r.until(r.browser.RadioProviders.readyMs)();
     assert.equal(reads, ["last tick", "buffer then error", "error then buffer"].includes(order) ? 1 : 0, order);
     assert.equal(r.elements.hear.hidden, !blocked, order);
   }

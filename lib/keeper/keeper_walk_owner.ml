@@ -25,8 +25,7 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
-(* A person's Keeper turn that a Slack guest of its owner opened (RFC
-   connector-requests-and-human-approval §3.4). It is that Keeper's
+(* A Slack guest opens a turn of a person's Keeper. It is that Keeper's
    turn in every way but three: it asks for its accounts as the guest's turn,
    a reading it makes asks the same way, and its principal is nobody. *)
 type person_guest_turn =
@@ -68,13 +67,18 @@ type walk_start = Runtime_candidate_standing.walk_start =
   | Fresh_walk_by of Runtime_candidate_backpressure.recorder
   | Every_mark_demotes
 
-let fresh_walk_of = function
+let recorder = function
   | Fleet_keeper_turn { keeper_name } ->
-    Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name)
+    Some (Runtime_candidate_backpressure.keeper_recorder ~keeper_name)
   | Person_keeper_turn { engine_name; _ }
   | Person_keeper_guest_turn { engine_name; owner = _; keeper_id = _ } ->
-    Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
-  | Fork_walk _ | Patch_walk _ | One_shot_walk -> Every_mark_demotes
+    Some (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
+  | Fork_walk _ | Patch_walk _ | One_shot_walk -> None
+
+let fresh_walk_of walk_owner =
+  match recorder walk_owner with
+  | Some recorder -> Fresh_walk_by recorder
+  | None -> Every_mark_demotes
 
 let keeper_name_of_walk_start = function
   | Fresh_walk_by recorder ->

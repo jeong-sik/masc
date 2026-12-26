@@ -4,6 +4,8 @@
 
 ## 올리는 순서
 
+**Keeper에서 Muse를 쓰면 첫 시작 전에 보관할 옛 세션을 확인합니다.** 새 Muse를 띄울 때 MASC의 연결 기록이 가리키지 않는 옛 세션을 정리합니다. 지운 세션은 복구할 수 없고, 옛 백업을 되돌려도 해당 세션이 없을 수 있습니다. 계속 보관할 Muse 세션은 올리기 전에 별도로 백업합니다. (#63091)
+
 **이 안내는 0.91.0에서 올릴 때만 씁니다.** 0.90.0을 쓴다면
 [0.90.0에서 0.91.0으로 올리기](upgrade-0.90-to-0.91.ko.md)대로 0.91.0을 먼저 설치하고, 켜지는 것을 본 뒤에 여기로
 돌아옵니다. 0.89.0이나 그보다 옛 버전은 0.90.0까지 먼저 올립니다. 바로 올리면 아래의 백업 이름과 되돌릴 버전이
@@ -86,6 +88,24 @@ masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 �
 | `MASC_TCP_LISTEN_BACKLOG` | `[transport]` `tcp_listen_backlog` |
 | `MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH` | `[transport]` `channel_gate_max_content_bytes` |
 | `MASC_BOARD_FLUSHER_INBOX_CAPACITY` | `[board]` `flusher_inbox_capacity` |
+
+## 예약한 Add-on 동작과 Add-on 기록
+
+**예약한 Add-on 동작은, 예약한 사람이 그때 할 수 있는 일만 합니다.** 모두가 쓰는 Add-on의 예약은 전처럼 돕니다.
+운영자만 쓰는 Add-on이나 Keeper 하나만 쓰는 Add-on이면, 아래 예약은 `scheduler_not_allowed`로 거절됩니다. 반복
+예약은 회차마다 거절됩니다.
+
+- 예약한 사람의 계정이 꺼졌습니다.
+- 운영자만 쓰는 Add-on인데, 예약한 사람이 이제 관리자가 아닙니다.
+- 그 Add-on을 다른 사람의 Keeper가 씁니다.
+- 계정이 없는 이름으로 예약했습니다.
+
+올리기 전에 `masc_schedule_list`로 예약을 봅니다. `scheduled_by`가 예약한 사람입니다. 거절될 예약은 그 Add-on을 쓸 수
+있는 사람이 `masc_schedule_lane_act_create`로 새로 만들고, 옛 예약은 취소합니다. 예약을 고쳐도 예약한 사람은 바뀌지
+않습니다.
+
+**공유 풀에 있는 Keeper가 쓰는 Add-on은 모든 회원에게 보입니다.** 0.91.0 때 쌓인 기록도 함께 보입니다. 모두에게 보일
+기록이 아니면 올리기 전에 그 Keeper를 공유 풀에서 뺍니다.
 
 ## 더 받지 않는 Keeper 이름
 
@@ -252,13 +272,25 @@ python3 scripts/radio-ctl.py --base-path "$BASE" --masc-port "$PORT" agent-reque
 - `radio_search`로 YouTube와 SoundCloud 링크를 등록하려면 `yt-dlp`가 있어야 합니다. YouTube 링크는 `radio_media`에
   `duration`을 적어도 등록됩니다.
 
+## Docker에서 폴더를 바꾸는 명령
+
+**앞에서 한 일이 남을 수 있습니다.** 전에는 명령줄에 아직 없는 폴더로 가는 `cd`가 있으면, 앞에서 `mkdir`로 만드는
+경우 등을 빼고 줄 전체를 실행 전에 거절했습니다. 이제 허용한 경로 안에서 폴더가 실제로 있는지는 셸이 `cd`를 실행할
+때 확인합니다 (#62886). `git clone URL r && cd r && ls`처럼 앞 명령이 만든 폴더로 들어갈 수 있습니다.
+
+폴더를 옮긴 뒤에만 해야 하는 일은 `cd r && ls`처럼 잇습니다. `cd r; ls`로 이으면 이동에 실패해도 원래 폴더에서
+`ls`가 실행될 수 있습니다. 호출의 `cwd` 검사와 허용 경로 제한은 그대로입니다.
+
+`exec_policy.cwd_existing_siblings_hint`에 저장해 둔 글은 더 쓰지 않습니다. 남아 있으면 서버가 켜질 때마다 로그에
+알립니다. 관리자가 대시보드의 **공유 프롬프트** 위쪽에서 이 이름을 확인하고 지울 수 있습니다.
+
 ## Docker와 microVM에서 바로 실행되지 않게 된 명령
 
 승인 방식이 Auto Judge이고 Docker나 microVM에서 도는 Keeper에게만 해당합니다. SSH에서 도는 Keeper와, Manual이나
 Always Allow인 Keeper는 그대로입니다.
 
 아래 명령은 전에는 묻지 않고 바로 실행됐습니다. 이제 `git status`, `git diff`와 같은 기준으로 판단합니다
-(#62968, #62978, #62989, #63009).
+(#62968, #62978, #62989, #63009, #62886).
 
 - `git ls-files`, `ls-tree`, `describe`, `merge-base`, `cherry`, `name-rev`
 - `git branch`와 `git tag`의 목록 보기
@@ -267,9 +299,12 @@ Always Allow인 Keeper는 그대로입니다.
 - `hostname`에서 이름이나 주소를 찍는 꼴이 아닌 것
 - `printf`의 형식에 보통 글자, `%s`, `%%`, `\n`, `\t`, `\r`, `\\` 말고 다른 것이 있을 때. `printf '%d'`,
   `printf '\033[1m'`, `printf -- '---\n'`이 그렇습니다
-- 따옴표 밖에 `\`나 `[`가 있거나 `#`으로 시작하는 낱말이 있는 줄. `cat app/[id]/page.tsx`, `ls a\ b`, 줄 끝에
-  `\`를 써서 이은 명령이 그렇습니다
-- 리다이렉트를 `>&1x`, `02>&1`, `12>/dev/null`처럼 쓴 줄
+- 홈 폴더의 시작 파일을 먼저 실행할 수 있는 셸 호출. `bash -lc`, `sh -ic`, `zsh -c`가 그렇습니다. Execute에서
+  `shell`을 `zsh`로 고르면 `command`에 `ls`만 적어도 `zsh -c`로 실행하므로 여기에 해당합니다
+- 다른 서버를 지정할 수 있는 `gh` 조회. `gh api --hostname ghe.example user`가 그렇습니다.
+  `gh pr view user/topic/sub`처럼 브랜치 이름을 넘겨도 `호스트/소유자/저장소`와 모양이 같으면 여기에 해당합니다
+- 셸이 파일 이름을 펼쳐야 하는 `ls [a]b`나 리다이렉트를 `>&1x`, `02>&1`, `12>/dev/null`처럼 쓴 줄.
+  이 항목은 셸을 거치지 않고 인자 목록으로 보낸 명령에는 해당하지 않습니다
 
 **microVM**에서는 관측 상자에서 바로 실행되고 심판을 기다리지 않습니다. Keeper 설정에
 `observation_run = "guest_local"`이 있으면 상자를 쓰지 않아 심판의 답을 기다립니다. 그 줄을 지우거나 `"observe"`로
@@ -279,8 +314,10 @@ Always Allow인 Keeper는 그대로입니다.
 호출도 늘어납니다. 얼마나 늘어나는지는 재지 않았습니다.
 
 `git rev-parse HEAD`, `git rev-parse --show-toplevel`, `git branch --show-current`, `git remote -v`는 전처럼 바로
-실행됩니다. `date +%F`, `date -u`, `hostname -f`, `printf '%s\n'`도 그렇습니다. `grep '[a-z]' f`처럼 그 글자를
-따옴표로 감싼 줄과 `ls 2>&1`도 그렇습니다. argv로 보낸 명령은 위 목록의 마지막 두 줄에 해당하지 않습니다.
+실행됩니다. `date +%F`, `date -u`, `hostname -f`, `printf '%s\n'`, `grep '[a-z]' f`, `ls 2>&1`도 그렇습니다.
+
+공백 앞의 `\`, 줄 이음, 주석만으로 심판을 부르지는 않습니다. `ls a\ b`, `ls -la # list`, `jq .[].name pr.json`은
+바로 실행됩니다. 셸마다 다르게 읽힐 수 있는 줄은 위와 같이 관측 상자나 심판을 거칩니다.
 
 ## 승인과 심판
 

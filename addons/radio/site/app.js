@@ -216,8 +216,8 @@
   const report = window.RadioReport && window.RadioPlayer && reportDialog
     ? window.RadioReport.create({
         dialog: reportDialog, frame: $("report-frame"), heading: $("report-heading"),
-        back: $("report-back"), replay: $("report-replay"), message: $("report-message"), load: window.RadioPlayer.loadYouTubeAPI,
-        readyMs: window.RadioPlayer.providerReadyMs, level: window.RadioPlayer.reportLevel,
+        back: $("report-back"), replay: $("report-replay"), message: $("report-message"), load: window.RadioProviders.youTube,
+        readyMs: window.RadioProviders.readyMs, level: window.RadioPlayer.reportLevel,
         frameVisible: window.RadioPlayer.frameVisible, loaded: window.RadioPlayer.youtubeLoadedFraction,
         suspend() {
           window.RadioListening?.closePanel();

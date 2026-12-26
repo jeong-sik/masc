@@ -1,8 +1,10 @@
-(* The part of radio-store-driver that addons/tests/test_radio_audience_in_ocaml.py
+(* The part of radio-store-driver that addons/tests/test_radio_{audience,listener_hours}_in_ocaml.py
    asks. *)
 
 module Audience = Radio_store.Audience
 module Config = Radio_station.Config
+module Hours = Radio_store.Listener_hours
+module Json = Addon_records.Json
 
 open Result.Syntax
 
@@ -20,7 +22,40 @@ let hour (hour : Audience.hour) =
 
 let hours of_one = `List (List.map hour of_one)
 
+(* The production caller owns the envelope. These fixtures measure the full
+   Python MCP frame, including the second, escaped copy and the final LF. *)
+let encode value =
+  match Json.dumps ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false value with
+  | Ok text -> text
+  | Error why -> failwith (Json.describe why)
+
+let fits bytes wrap page =
+  let content = match wrap with
+    | None -> page
+    | Some fields -> `Assoc (("result", page) :: fields) in
+  let message = `Assoc [ "type", `String "text"; "text", `String (encode content) ] in
+  let result = `Assoc [ "structuredContent", content; "isError", `Bool false; "content", `List [ message ] ] in
+  let frame = `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 1; "result", result ] in
+  String.length (encode frame) + 1 <= bytes
+
+let room = function
+  | `Null -> Ok (fun _ -> true)
+  | `List [ `Int bytes; `Null ] -> Ok (fits bytes None)
+  | `List [ `Int bytes; `Assoc fields ] -> Ok (fits bytes (Some fields))
+  | _ -> Error "no frame measurement"
+
+let reply db audience path asked now budget =
+  let* station = Config.load path in
+  let* fits = room budget in
+  let answer = Result.bind (Hours.request asked) (Hours.answer db station audience ~now ~fits) in
+  match answer with
+  | Ok page -> Ok (audience, page)
+  | Error (Hours.Refused { code; _ }) -> Ok (audience, `Assoc [ "code", `String code ])
+  | Error (Hours.Failed why) -> Error why
+
 let step db audience = function
+  | `List [ `String "listener hours"; `String path; asked; `Float now; budget ] ->
+    reply db audience path asked now budget
   | `List [ `String "report"; body; `List enabled; `Int period; `Int tabs; `Float now ] ->
     let* enabled = texts enabled in
     let channel name = if List.mem name enabled then Ok name else Error ("no such channel: " ^ name) in

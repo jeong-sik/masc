@@ -32,9 +32,6 @@ let remake ?eyes ?mouth (b : body) =
     ~mouth:(Option.value mouth ~default:b.mouth)
     ~blush:b.blush ~backdrop_hue:b.backdrop_hue ()
 
-let pose ~flicker ~blink ~bob =
-  match D.pose ~flicker ~blink ~bob with Some p -> p | None -> Alcotest.fail "a fixture pose is outside [-1, 1]"
-
 let distinct images =
   let seen = Hashtbl.create 16 in
   List.iter (fun img -> Hashtbl.replace seen img ()) images;
@@ -167,24 +164,17 @@ let test_every_item_shows () =
   Alcotest.(check int) "each catalog item has a distinct portrait"
     (1 + List.length Item.all) (distinct (bare_image :: images))
 
-let test_styles_keep_the_outfit_and_pose () =
+let test_styles_keep_the_outfit () =
   let module Style = Keeper_portrait_style in
   let styles = [Style.Classic; Style.Gothic; Style.Gore] in
   let n = size 48 in
   let named = equipment_of_name "atelier" in
   let wearing = { named with back = Moth_wings } in
-  let blink = pose ~flicker:0.0 ~blink:true ~bob:0.0 in
-  let outputs render = List.map (fun style -> (render style).D.rgba) styles in
-  let portraits = outputs (fun style -> D.render ~style base_body named n) in
-  let icons = outputs (fun style -> D.render_icon ~style base_body named n) in
-  let mosaics = outputs (fun style -> D.render_compact_posed ~style base_body named D.still n) in
-  List.iter (fun images -> Alcotest.(check int) "three illustrations" 3 (distinct images))
-    [portraits; icons; mosaics];
+  let portraits = List.map (fun style -> (D.render ~style base_body named n).D.rgba) styles in
+  Alcotest.(check int) "three illustrations" 3 (distinct portraits);
   List.iter (fun style ->
     let current = D.render ~style base_body named n in
-    Alcotest.(check bool) "still image" true (current = D.render_posed ~style base_body named D.still n);
     Alcotest.(check bool) "outfit visible" false (current = D.render ~style base_body wearing n);
-    Alcotest.(check bool) "blink visible" false (current = D.render_posed ~style base_body named blink n);
     Alcotest.(check int) "transparent margin" 0 (snd (D.pixel current ~x:0 ~y:0))) styles
 
 let test_landscape_projection () =
@@ -357,7 +347,7 @@ let test_neck_item_leaves_the_mouth () =
             List.iter
               (fun body ->
                 let equipment = { bare with neck } in
-                let plain = D.For_testing.render_in_frame_of body bare ~frame_of:equipment D.still (size n) in
+                let plain = D.For_testing.render_in_frame_of body bare ~frame_of:equipment (size n) in
                 let worn = D.render body equipment (size n) in
                 let marked = [ D.For_testing.mouth_rgb body; D.For_testing.tooth_rgb body ] in
                 let kept = ref 0 in
@@ -459,20 +449,15 @@ let extreme_cases () =
   |> fun cases -> cases
   @ [ (make ~half_width:(hi half_width_range) ~half_height:(lo half_height_range) (), bare) ]
 
-let stretched_poses = [ pose ~flicker:1.0 ~blink:false ~bob:1.0; pose ~flicker:(-1.0) ~blink:true ~bob:(-1.0) ]
-
 let test_culling_changes_nothing () =
   List.iter
     (fun (body, equipment) ->
       List.iter
-        (fun p ->
-          List.iter
-            (fun n ->
-              let culled = D.render_posed body equipment p (size n) in
-              let full = D.For_testing.render_unculled body equipment p (size n) in
-              Alcotest.(check bool) (Printf.sprintf "same bytes at %d px" n) true (String.equal culled.D.rgba full.D.rgba))
-            [ 16; 64; 128 ])
-        (D.still :: stretched_poses))
+        (fun n ->
+          let culled = D.render body equipment (size n) in
+          let full = D.For_testing.render_unculled body equipment (size n) in
+          Alcotest.(check bool) (Printf.sprintf "same bytes at %d px" n) true (String.equal culled.D.rgba full.D.rgba))
+        [ 16; 64; 128 ])
     (extreme_cases ())
 
 let check_empty_border img =
@@ -489,11 +474,8 @@ let test_nothing_reaches_the_border () =
   List.iter
     (fun (body, equipment) ->
       List.iter
-        (fun p ->
-          List.iter
-            (fun n -> D.render_posed body equipment p (size n) |> check_empty_border)
-            [ D.min_size; 128 ])
-        (D.still :: stretched_poses))
+        (fun n -> D.render body equipment (size n) |> check_empty_border)
+        [ D.min_size; 128 ])
     (extreme_cases ())
 
 (* This valid name receives a medal and a short, wide body. Its disc used to
@@ -505,130 +487,18 @@ let test_name_derived_medal_is_whole () =
   Alcotest.(check bool) "the name wears a medal" true (equipment.neck = Medal);
   List.iter
     (fun n ->
-      List.iter
-        (fun p ->
-          let shown = D.render_posed body equipment p (size n) in
-          check_empty_border shown;
-          let without_medal =
-            D.For_testing.render_in_frame_of body { equipment with neck = Bare_neck }
-              ~frame_of:equipment p (size n)
-          in
-          Alcotest.(check bool) "the medal is drawn in the frame" false
-            (String.equal shown.D.rgba without_medal.D.rgba))
-        (D.still :: stretched_poses))
+      let shown = D.render body equipment (size n) in
+      check_empty_border shown;
+      let without_medal =
+        D.For_testing.render_in_frame_of body { equipment with neck = Bare_neck }
+          ~frame_of:equipment (size n)
+      in
+      Alcotest.(check bool) "the medal is drawn in the frame" false
+        (String.equal shown.D.rgba without_medal.D.rgba))
     [ D.min_size; 48; 160; D.max_size ]
 
-(* ---- motion ---------------------------------------------------------------- *)
-
-let posed ?(body = base_body) p n = (D.render_posed body bare p (size n)).D.rgba
-
-(* Pixels (x, y) where two renders of the same size differ. *)
-let changed_pixels n a b =
-  let out = ref [] in
-  for y = 0 to n - 1 do
-    for x = 0 to n - 1 do
-      let k = ((y * n) + x) * 4 in
-      if String.sub a k 4 <> String.sub b k 4 then out := (x, y) :: !out
-    done
-  done;
-  !out
-
-let inside_boxes n boxes (x, y) =
-  List.exists
-    (fun (l, t, r, b) ->
-      let x0, y0 = D.For_testing.pixel_of_point (size n) (l, t) in
-      let x1, y1 = D.For_testing.pixel_of_point (size n) (r, b) in
-      x >= x0 && x <= x1 && y >= y0 && y <= y1)
-    boxes
-
-let test_still_pose_is_the_portrait () =
-  Alcotest.(check bool) "render = render_posed still" true
-    (String.equal (draw base_body 96) (posed D.still 96))
-
-let test_flicker_moves_only_the_flame () =
-  let n = 160 in
-  List.iter
-    (fun (label, body) ->
-      let changed = changed_pixels n (posed ~body D.still n) (posed ~body (pose ~flicker:1.0 ~blink:false ~bob:0.0) n) in
-      Alcotest.(check bool) (label ^ ": the flame moved") true (changed <> []);
-      Alcotest.(check (list (pair int int))) (label ^ ": nothing outside the flame moved") []
-        (List.filter (fun px -> not (inside_boxes n [ D.For_testing.flame_box body ] px)) changed))
-    [ ("one wick", base_body); ("twin wicks", make ~twin_flame:true ()) ]
-
-let test_blink_closes_only_the_eyes () =
-  let n = 160 in
-  let changed = changed_pixels n (posed D.still n) (posed (pose ~flicker:0.0 ~blink:true ~bob:0.0) n) in
-  Alcotest.(check bool) "the eyes closed" true (changed <> []);
-  Alcotest.(check (list (pair int int))) "nothing outside the eyes changed" []
-    (List.filter (fun px -> not (inside_boxes n (D.For_testing.eye_boxes base_body) px)) changed)
-
-let test_bob_moves_the_candle_not_the_backdrop () =
-  let n = 160 in
-  let still = D.render_posed base_body bare D.still (size n) in
-  let risen = D.render_posed base_body bare (pose ~flicker:0.0 ~blink:false ~bob:1.0) (size n) in
-  let settled = D.render_posed base_body bare (pose ~flicker:0.0 ~blink:false ~bob:(-1.0)) (size n) in
-  Alcotest.(check bool) "the candle moved" false (String.equal still.D.rgba risen.D.rgba);
-  (* on the backdrop disc, well clear of every part at every pose *)
-  List.iter
-    (fun point ->
-      let x, y = D.For_testing.pixel_of_point (size n) point in
-      let painted = D.pixel still ~x ~y in
-      Alcotest.(check int) "painted backdrop" 255 (snd painted);
-      Alcotest.(check bool) "unchanged when risen" true (D.pixel risen ~x ~y = painted);
-      Alcotest.(check bool) "unchanged when settled" true (D.pixel settled ~x ~y = painted))
-    [ (-0.75, 0.02); (0.75, 0.02); (-0.6, -0.6); (0.6, 0.6) ]
-
-let test_pose_rejects_out_of_range () =
-  let rejected ~flicker ~bob = D.pose ~flicker ~blink:false ~bob = None in
-  List.iter
-    (fun v ->
-      Alcotest.(check bool) "flicker rejected" true (rejected ~flicker:v ~bob:0.0);
-      Alcotest.(check bool) "bob rejected" true (rejected ~flicker:0.0 ~bob:v))
-    [ Float.nan; Float.infinity; Float.neg_infinity; 1.5; -1.5 ];
-  List.iter
-    (fun v -> Alcotest.(check bool) "the ends accepted" false (rejected ~flicker:v ~bob:v))
-    [ -1.0; 0.0; 1.0 ]
-
-let test_pose_at_is_a_pure_loop () =
-  let times = List.init 400 (fun i -> i * 50) in
-  List.iter
-    (fun milliseconds ->
-      let p = D.pose_at ~milliseconds in
-      Alcotest.(check bool) "same moment, same pose" true (p = D.pose_at ~milliseconds);
-      Alcotest.(check bool) "flicker in range" true (p.D.flicker >= -1.0 && p.D.flicker <= 1.0);
-      Alcotest.(check bool) "bob in range" true (p.D.bob >= -1.0 && p.D.bob <= 1.0))
-    (times @ [ -1; -123_456; min_int; max_int ]);
-  Alcotest.(check bool) "a loop opens on open eyes" false (D.pose_at ~milliseconds:0).D.blink;
-  let blinks = List.length (List.filter (fun milliseconds -> (D.pose_at ~milliseconds).D.blink) times) in
-  Alcotest.(check bool) "blinks now and then, not most of the time" true (blinks > 0 && blinks * 10 < List.length times)
-
-(* The mascot is drawn by the same code as any keeper, puts its drips on the
-   wax, and is not any live keeper's portrait. *)
-let test_mascot_is_a_drawable_candle () =
-  let body, equipment = mascot in
-  Alcotest.(check bool) "inside the ranges" true (remake body = body);
-  List.iter
-    (fun d ->
-      Alcotest.(check bool) "drip on the wax" true (Float.abs d.drip_x < body.half_width))
-    body.drips;
-  let img = D.render body equipment (size 96) in
-  let lit = ref 0 in
-  for i = 0 to (String.length img.D.rgba / 4) - 1 do
-    if Char.code img.D.rgba.[(i * 4) + 3] = 255 then incr lit
-  done;
-  Alcotest.(check bool) "draws a picture" true (!lit > 96 * 96 / 4);
-  let mascot_px = img.D.rgba in
-  List.iter
-    (fun n ->
-      Alcotest.(check bool) ("differs from " ^ n) false
-        (String.equal mascot_px (draw ~equipment:(equipment_of_name n) (body_of_name n) 96)))
-    live_keepers
-
-
-let alpha_at (image : D.image) ~x ~y = snd (D.pixel image ~x ~y)
-
 let test_palette_is_the_paint_table () =
-  let body = fst mascot in
+  let body = base_body in
   let p = D.palette body in
   Alcotest.(check bool) "wax" true (p.D.wax_rgb = D.For_testing.wax_rgb body);
   Alcotest.(check bool) "flame" true (p.D.flame_rgb = D.For_testing.flame_rgb body);
@@ -636,18 +506,6 @@ let test_palette_is_the_paint_table () =
   Alcotest.(check bool) "mouth" true (p.D.mouth_rgb = D.For_testing.mouth_rgb body);
   Alcotest.(check bool) "ink" true (p.D.ink_rgb = D.For_testing.ink body);
   Alcotest.(check bool) "backdrop" true (p.D.backdrop_rgb = D.For_testing.backdrop_rgb body)
-
-let test_image_init_places_each_pixel () =
-  let image =
-    D.image_init (size 16) (fun ~x ~y -> ({ D.red = x; green = y; blue = 300 }, if x = y then 255 else 0))
-  in
-  Alcotest.(check int) "edge" 16 image.D.edge;
-  Alcotest.(check int) "four bytes a pixel" (16 * 16 * 4) (String.length image.D.rgba);
-  let colour, alpha = D.pixel image ~x:3 ~y:5 in
-  Alcotest.(check (list int)) "the pixel's own colour, clamped" [ 3; 5; 255 ]
-    [ colour.D.red; colour.D.green; colour.D.blue ];
-  Alcotest.(check int) "and alpha" 0 alpha;
-  Alcotest.(check int) "on the diagonal, opaque" 255 (alpha_at image ~x:7 ~y:7)
 
 let () =
   Alcotest.run "keeper portrait"
@@ -661,13 +519,12 @@ let () =
           Alcotest.test_case "same name, same bytes" `Quick test_same_name_same_bytes;
           Alcotest.test_case "pinned name" `Quick test_pinned_name;
           Alcotest.test_case "live keepers all differ" `Quick test_live_keepers_differ;
-          Alcotest.test_case "mascot is a drawable candle" `Quick test_mascot_is_a_drawable_candle;
         ] );
       ( "draw",
         [
           Alcotest.test_case "every body variant shows" `Quick test_every_body_variant_shows;
           Alcotest.test_case "every item shows" `Quick test_every_item_shows;
-          Alcotest.test_case "illustrated Keeper outfits" `Quick test_styles_keep_the_outfit_and_pose;
+          Alcotest.test_case "illustrated Keeper outfits" `Quick test_styles_keep_the_outfit;
           Alcotest.test_case "size and alpha" `Quick test_size_and_alpha;
           Alcotest.test_case "outline rings the silhouette" `Quick test_outline_rings_the_silhouette;
           Alcotest.test_case "ink line is one width" `Quick test_ink_line_is_one_width;
@@ -681,16 +538,6 @@ let () =
           Alcotest.test_case "nothing reaches the border" `Quick test_nothing_reaches_the_border;
           Alcotest.test_case "name-derived medal is whole" `Quick test_name_derived_medal_is_whole;
           Alcotest.test_case "palette is the paint table" `Quick test_palette_is_the_paint_table;
-          Alcotest.test_case "image_init places each pixel" `Quick test_image_init_places_each_pixel;
         ] );
       ( "scene", [Alcotest.test_case "landscape projection" `Quick test_landscape_projection] );
-      ( "motion",
-        [
-          Alcotest.test_case "still pose is the portrait" `Quick test_still_pose_is_the_portrait;
-          Alcotest.test_case "flicker moves only the flame" `Quick test_flicker_moves_only_the_flame;
-          Alcotest.test_case "blink closes only the eyes" `Quick test_blink_closes_only_the_eyes;
-          Alcotest.test_case "bob moves the candle, not the backdrop" `Quick test_bob_moves_the_candle_not_the_backdrop;
-          Alcotest.test_case "pose rejects out of range" `Quick test_pose_rejects_out_of_range;
-          Alcotest.test_case "pose_at is a pure loop" `Quick test_pose_at_is_a_pure_loop;
-        ] );
     ]

@@ -8,7 +8,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering, writes } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
-import { endedWords } from './words'
+import { THIS_BROWSER_ENDS_WORDS, endedWords } from './words'
 
 const ME = 'u-admin'
 const MEMBER = 'u-member'
@@ -151,18 +151,15 @@ describe('Account → 구성원: what ends the sign-ins and tokens of a person',
     await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('the log takes no records'))
   })
 
-  it('warns that disabling or deleting own account also signs out this browser', async () => {
+  it('says that this browser is signed out too only before an Admin stops their own account', async () => {
     await openWith()
-    await press(ME, 'open-disable')
-    expect(container.querySelector(`[data-member-id="${ME}"]`)?.textContent).toContain('이 브라우저에서도 로그아웃됩니다.')
-    await press(ME, 'open-delete')
-    expect(container.querySelector(`[data-member-id="${ME}"] [data-testid="delete-member-confirm"]`)?.textContent)
-      .toContain('이 브라우저에서도 로그아웃됩니다.')
-    await press(MEMBER, 'open-disable')
-    expect(container.querySelector(`[data-member-id="${MEMBER}"]`)?.textContent).not.toContain('이 브라우저에서도 로그아웃됩니다.')
-    await press(MEMBER, 'open-delete')
-    expect(container.querySelector(`[data-member-id="${MEMBER}"] [data-testid="delete-member-confirm"]`)?.textContent)
-      .not.toContain('이 브라우저에서도 로그아웃됩니다.')
+    for (const question of ['open-disable', 'open-end-credentials', 'open-delete']) {
+      for (const [id, own] of [[ME, true], [MEMBER, false]] as const) {
+        await press(id, question)
+        const row = container.querySelector(`[data-member-id="${id}"]`)
+        expect(row?.textContent?.includes(THIS_BROWSER_ENDS_WORDS), `${question} ${id}`).toBe(own)
+      }
+    }
   })
 
   it('warns that taking an Admin down ends their sign-ins only when the cause does that', async () => {

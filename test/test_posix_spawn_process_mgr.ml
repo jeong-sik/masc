@@ -268,24 +268,6 @@ let manager_child_runs_to_its_end sw =
   | `Signaled signal -> failf "signaled %d" signal
 ;;
 
-let detached_child_runs_to_its_end sw =
-  let output = Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0 in
-  let child =
-    Fun.protect
-      ~finally:(fun () -> Unix.close output)
-      (fun () ->
-         Posix_spawn_detached.spawn ~sw ~argv:[ "/bin/echo"; "hi" ] ~env:[||] ~output)
-  in
-  match child with
-  | Error reason -> fail reason
-  | Ok child ->
-    (match Eio.Promise.await child.exited with
-     | Some (Unix.WEXITED code) -> check int "exit code" 0 code
-     | Some (Unix.WSIGNALED signal) -> failf "signaled %d" signal
-     | Some (Unix.WSTOPPED signal) -> failf "stopped %d" signal
-     | None -> fail "another waiter reaped the child")
-;;
-
 (* This spawn closes a descriptor it was not given. eio_posix does not, and
    that difference is deliberate.
 
@@ -726,73 +708,12 @@ let test_turn_stop_reason_decides_the_grace ~spawn ~reason ~keeps_grace () =
     | None -> fail "the turn child never became ready")
 ;;
 
-(* A restart's readiness check reads which process holds the server as its
-   child (RFC #52396 §4.2). Darwin answers from the kernel's process table;
-   Linux, which CI runs, from /proc. *)
-let parent =
-  testable
-    (fun ppf -> function
-       | Posix_spawn_detached.Parent pid -> Format.fprintf ppf "Parent %d" pid
-       | Posix_spawn_detached.No_process -> Format.pp_print_string ppf "No_process"
-       | Posix_spawn_detached.Unreadable -> Format.pp_print_string ppf "Unreadable")
-    ( = )
-
-external exited_without_reaping : int -> bool = "masc_process_exited_without_reaping"
-
-let test_parent_of_a_held_and_a_reaped_child () =
-  Eio_main.run @@ fun env ->
-  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. @@ fun () ->
-  check parent "this process's own parent"
-    (Posix_spawn_detached.Parent (Unix.getppid ())) (Posix_spawn_detached.parent_pid (Unix.getpid ()));
-  Eio.Switch.run @@ fun sw ->
-  let input, release = Eio_unix.pipe sw in
-  let proc = Eio.Process.spawn ~sw Posix_spawn_process_mgr.mgr ~stdin:input
-      [ "/bin/sh"; "-c"; "read release; exit 0" ] in
-  let pid = Eio.Process.pid proc in
-  check parent "a child still running names this process"
-    (Posix_spawn_detached.Parent (Unix.getpid ())) (Posix_spawn_detached.parent_pid pid);
-  Eio.Flow.copy_string "exit\n" release;
-  (match Eio.Process.await proc with
-   | `Exited code -> check int "the child exits" 0 code
-   | `Signaled _ -> fail "the child was signalled");
-  check parent "a reaped child is no longer in the table" Posix_spawn_detached.No_process
-    (Posix_spawn_detached.parent_pid pid)
-;;
-
-(* A server that dies is a zombie until its parent reaps it, and the kernel
-   still names that parent. The child here is started outside every reaper,
-   so it stays a zombie until this test reaps it. *)
-let test_a_zombie_still_names_its_parent () =
-  let pid =
-    Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "exit 0" |] Unix.stdin Unix.stdout Unix.stderr
-  in
-  let deadline = Unix.gettimeofday () +. 10. in
-  let rec until_exited () =
-    if not (exited_without_reaping pid) then
-      if Unix.gettimeofday () > deadline then fail "the child did not exit"
-      else (
-        (try Unix.sleepf 0.01 with Unix.Unix_error (Unix.EINTR, _, _) -> ());
-        until_exited ())
-  in
-  until_exited ();
-  check parent "an exited child not yet reaped" (Posix_spawn_detached.Parent (Unix.getpid ()))
-    (Posix_spawn_detached.parent_pid pid);
-  let rec reap () =
-    match Unix.waitpid [] pid with
-    | _ -> ()
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap ()
-  in
-  reap ();
-  check parent "the same child once reaped" Posix_spawn_detached.No_process (Posix_spawn_detached.parent_pid pid)
-;;
-
-(* A number outside pid_t is answered before either platform is asked.
-   Otherwise Darwin would cast it and read the row of the pid it wraps to,
-   and a Linux without /proc would read it Unreadable. *)
-let test_a_number_that_is_no_pid_reads_no_process () =
+(* A number that is no pid names no process. The last one, cast to pid_t,
+   would name this process. *)
+let test_a_number_that_is_no_pid_has_no_start () =
   List.iter
     (fun (label, number) ->
-      check parent label Posix_spawn_detached.No_process (Posix_spawn_detached.parent_pid number))
+      check (option string) label None (Posix_spawn_detached.process_start number))
     [ "zero", 0
     ; "negative", -1
     ; "this pid past 32 bits", Unix.getpid () + (1 lsl 32)
@@ -913,14 +834,9 @@ let () =
             test_a_running_group_has_a_live_member ])
     ; ( "original process identity",
         [ test_case "birth observation survives original child reap" `Quick
-            test_original_birth_survives_reap ])
-    ; ( "the parent the kernel records",
-        [ test_case "a held child names this process, a reaped one nobody" `Quick
-            test_parent_of_a_held_and_a_reaped_child
-        ; test_case "a zombie still names its parent" `Quick
-            test_a_zombie_still_names_its_parent
-        ; test_case "a number that is no pid reads no process" `Quick
-            test_a_number_that_is_no_pid_reads_no_process
+            test_original_birth_survives_reap
+        ; test_case "a number that is no pid has no start" `Quick
+            test_a_number_that_is_no_pid_has_no_start
         ; test_case "/proc stat fields start after the last ')'" `Quick
             test_proc_stat_fields_start_after_the_last_parenthesis ])
     ; ( "foreground group ownership",
@@ -974,9 +890,6 @@ let () =
         ; test_case "a spawn keeps the SIGCHLD handler it finds" `Quick
             (spawn_keeps_the_installed_sigchld_handler
                ~spawn_and_wait:manager_child_runs_to_its_end)
-        ; test_case "a detached spawn keeps the SIGCHLD handler it finds" `Quick
-            (spawn_keeps_the_installed_sigchld_handler
-               ~spawn_and_wait:detached_child_runs_to_its_end)
         ] )
     ; ( "stricter than eio_posix"
       , [ test_case "closes a descriptor it was not given" `Quick

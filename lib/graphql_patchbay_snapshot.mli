@@ -72,4 +72,4 @@ type snapshot_view = {
   passage_record : passage_record_view;
 }
 
-val load_snapshot : config:Workspace_utils.config -> access:Lane_addon_sources.access -> reader:Keeper_access.caller -> guest_keepers:string list -> snapshot_view
+val load_snapshot : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> guest_keepers:string list -> snapshot_view

@@ -119,13 +119,21 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           , p95_s )
       | None -> (Glyph.to_utf8 Glyph.Missing_absent, "")
     in
+    let count_or_dash = function
+      | Some n -> Int.to_string n
+      | None -> Glyph.to_utf8 Glyph.Missing_absent
+    in
     let models_n =
-      match Observed.to_option rt.models_metrics with
-      | Some m -> List.length m.models
-      | None -> (
-          match Observed.to_option rt.runtime_metrics with
-          | Some r -> List.length r.runtimes
-          | None -> List.length (Runtime_accounts_store.runtime_options rt))
+      count_or_dash
+        (match Observed.to_option rt.models_metrics with
+         | Some m -> Some (List.length m.models)
+         | None -> (
+             match Observed.to_option rt.runtime_metrics with
+             | Some r -> Some (List.length r.runtimes)
+             | None ->
+                 Option.map
+                   (fun _ -> List.length (Runtime_accounts_store.runtime_options rt))
+                   (Observed.to_option rt.runtime_resolved)))
     in
     let active_roster =
       match Observed.to_option model.fleet.keepers with
@@ -152,12 +160,12 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (Say.resolve lang (Say.make ~ko:"활성" ~en:"act"))
               retired_n
               (Say.resolve lang (Say.make ~ko:"이력" ~en:"hist"))
-          , Printf.sprintf "%d %s · %d %s" models_n
+          , Printf.sprintf "%s %s · %d %s" models_n
               (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
               orgs
               (Say.resolve lang (Say.make ~ko:"조직" ~en:"org")) )
         else
-          ( Printf.sprintf "%d %s · %d %s" models_n
+          ( Printf.sprintf "%s %s · %d %s" models_n
               (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
               active_n
               (Say.resolve lang (Say.make ~ko:"활성" ~en:"act"))
@@ -167,9 +175,14 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    ~en:(Printf.sprintf "%d orgs" orgs))
             else "" )
       else
-        let keepers_n = List.length spend_rows in
+        (* No row of spending and no roster read: nobody said how many. *)
+        let keepers_n =
+          count_or_dash
+            (if spend_rows = [] && not (Observed.is_value model.fleet.keepers) then None
+             else Some (List.length spend_rows))
+        in
         let cos = List.length (Runtime_spend_store.company_spend_rollups rt) in
-        ( Printf.sprintf "%d %s · %d %s" models_n
+        ( Printf.sprintf "%s %s · %s %s" models_n
             (Say.resolve lang (Say.make ~ko:"모델" ~en:"mdl"))
             keepers_n
             (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"kp"))

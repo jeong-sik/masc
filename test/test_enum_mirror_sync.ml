@@ -485,6 +485,18 @@ let test_interact_arguments_match_the_schema () =
     (List.sort_uniq String.compare properties)
 ;;
 
+(* The schema writes the actions by hand, too. [workflow] is read by its own
+   parser. *)
+let test_interact_actions_match_the_schema () =
+  check
+    (list string)
+    "masc_browser_interact offers the actions that the parser reads"
+    (List.sort String.compare ("workflow" :: Masc.Browser_interaction_arguments.actions))
+    (advertised_values_for_schemas
+       [ Tool_schemas_misc.browser_interact_schema ]
+       ~property:"action")
+;;
+
 (* Two operations may name the same tool call only when one call really does
    both jobs. A pattern that lists several operations before one arm, with the
    arm's body written for only the last of them, makes every listed operation
@@ -766,6 +778,7 @@ let () =
         ; test_case "capability table names advertised values" `Quick test_capability_table_names_advertised_values
         ; test_case "capability table sharing is listed" `Quick test_capability_table_sharing_is_listed
         ; test_case "interact arguments match the schema" `Quick test_interact_arguments_match_the_schema
+        ; test_case "interact actions match the schema" `Quick test_interact_actions_match_the_schema
         ; test_case "sub_board access values decode" `Quick
             test_sub_board_access_advertised_values_decode
         ; test_case "board visibility values decode" `Quick

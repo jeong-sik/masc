@@ -24,7 +24,6 @@ let directories (t : t) = t.directories
 open Result.Syntax
 external open_directory_descriptor : string -> Unix.file_descr = "masc_native_lease_directory"
 external open_file_descriptor : Unix.file_descr -> string -> bool -> Unix.file_descr = "masc_native_lease_file"
-external holder : Unix.file_descr -> int = "masc_native_lease_holder"
 external leads_process_group : unit -> bool = "masc_native_lease_group_leader"
 external replace_private_file : Unix.file_descr -> string -> string -> unit = "masc_native_lease_replace"
 type slot = { path : string; directory : Unix.file_descr;
@@ -160,10 +159,17 @@ let original_alive process =
 let cleared process =
   let* alive = original_alive process in
   Ok (not alive && not (Posix_spawn_detached.group_id_has_members process.pid))
+(* The other process that holds the lease, [None] when no other does. *)
+let lease_holder slot =
+  match Owner_process_identity.lease_holder ~lease_fd:slot.lease with
+  | Ok pid -> Ok (Some pid)
+  | Error Owner_process_identity.No_owner -> Ok None
+  | Error (Owner_changed | Unsupported | Unavailable | Closed) -> Error Identity_unavailable
 let predecessor_clear slot =
-  let pid = holder slot.lease in
-  if pid <> 0 then Error (Busy (Printf.sprintf "native claim %s has kernel lease holder pid %d" slot.path pid))
-  else let* previous = read_owner slot in
+  let* holder = lease_holder slot in
+  match holder with
+  | Some pid -> Error (Busy (Printf.sprintf "native claim %s has kernel lease holder pid %d" slot.path pid))
+  | None -> let* previous = read_owner slot in
     match previous with
     | None -> Ok ()
     | Some previous -> let* gone = cleared previous in
@@ -414,13 +420,13 @@ let retire t = with_slots t.directories (fun slots ->
 let slot_status t slot =
   let* retired = check_current t slot in
   let* owner = read_owner slot in
-  let pid = holder slot.lease in
+  let* holder = lease_holder slot in
   match owner with
   | Some owner when owner.instance_id=t.instance_id ->
-      if pid=owner.pid then
+      if holder=Some owner.pid then
         let* alive = original_alive owner in
         if alive then Ok (Live owner) else Error (State_invalid "kernel lease holder has a different process incarnation")
-      else if pid<>0 then Error (State_invalid "native receipt differs from kernel lease holder")
+      else if Option.is_some holder then Error (State_invalid "native receipt differs from kernel lease holder")
       else let* gone = cleared owner in
         if gone then Ok (if retired then Settled else Cleanup_pending owner)
         else Ok (Cleanup_pending owner)
@@ -457,7 +463,7 @@ let request_termination t =
           let* identity = Owner_process_identity.capture ~lease_fd:slot.lease
             |> Result.map_error (fun error -> Termination_refused error) in
           captured := identity :: !captured;
-          let current = holder slot.lease in
+          let current = Owner_process_identity.pid identity in
           if current=process.pid then Ok ()
           else Error (Stale_claim (Printf.sprintf
             "native claim %s lease holder is pid %d, not the recorded owner pid %d of instance %s"

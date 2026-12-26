@@ -79,15 +79,28 @@ val request_sender_of_source :
 
 (** {1 Parsing} *)
 
+type stored_files =
+  { base_path : string
+  ; readers : string list
+  }
+(** The workspace whose stored attachments a body may name by id, and the names
+    the sender goes by there ({!Attachment_store.readable_by}). *)
+
+val keeper_name_of_request : Yojson.Safe.t -> (string, string) result
+(** The Keeper a body names, as {!parse_keeper_chat_stream_request} reads it. *)
+
 val parse_keeper_chat_stream_request :
-  ?base_path:string ->
+  ?stored_files:stored_files ->
   media_store:Agent_core.History.media_store ->
   string -> (keeper_chat_stream_request, string) result
 (** Parses the HTTP body string into a
     {!keeper_chat_stream_request}.  Returns
     [Error reason] on JSON shape mismatches, missing
     [name] / content, unknown or duplicate fields, wrong field types,
-    malformed [user_blocks] / [attachments], or partial connector context. *)
+    malformed [user_blocks] / [attachments], or partial connector context.
+    With [stored_files] it also makes the attachments the body names durable
+    ({!Keeper_multimodal_input.hydrate_attachments}), so a route asks who may
+    use the Keeper of {!keeper_name_of_request} before it parses. *)
 
 (** {1 Error envelope} *)
 

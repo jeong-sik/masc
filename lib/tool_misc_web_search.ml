@@ -1074,33 +1074,47 @@ let failure_result ~tool_name ~start_time failure =
       Tool_result.error ~failure_class:Tool_result.Policy_rejection ~tool_name ~start_time
         message
 
-(* The served envelope, after [on_rows] has read the rows it was rendered
-   from. A grounded answer has no rows and is served as it is. *)
+(* Read sources from the same payload on both cache hits and fresh answers.
+   A grounded answer supplies its own excerpts and never fetches pages. *)
 let served_data ~on_rows answer =
+  let sources engine = function
+    | [] -> []
+    | urls -> engine :: urls
+  in
   match answer.payload with
-  | Hits response -> on_rows response.hits answer.data
-  | Grounded _ -> answer.data
+  | Hits response ->
+    let pages : Yojson.Safe.t Tool_misc_web_fetch.prepared = on_rows response.hits answer.data in
+    let cited = List.map (fun (hit : normalized_hit) -> hit.url) response.hits in
+    { pages with source_urls = sources response.search_url (cited @ pages.source_urls) }
+  | Grounded context ->
+    let cited = List.map (fun item -> item.source_url) context.items in
+    Tool_misc_web_fetch.ready ~source_urls:(sources context.context_search_url cited) answer.data
 
-let handle_with_rows ~host ~on_rows ~tool_name ~start_time args : Tool_result.result =
+let prepare ?(on_rows = fun _ data -> Tool_misc_web_fetch.ready data) ~host ~tool_name ~start_time args =
+  let serve ?save answer =
+    served_data ~on_rows answer
+    |> Tool_misc_web_fetch.map_prepared (fun data ->
+      Option.iter (fun save -> save ()) save;
+      data_ok ~tool_name ~start_time data)
+  in
   let query = get_string args "query" "" in
   match validate_query query with
-  | Error message -> workflow_err ~tool_name ~start_time message
+  | Error message -> Tool_misc_web_fetch.ready (workflow_err ~tool_name ~start_time message)
   | Ok query ->
       let limit = max 1 (min 10 (get_int args "limit" 5)) in
       let now = Unix.gettimeofday () in
       let key = cache_key ~host ~query ~limit in
       match cache_lookup key now with
-      | Some cached -> data_ok ~tool_name ~start_time (served_data ~on_rows cached)
+      | Some cached -> serve cached
       | None ->
         (match (current_search_impl ()) ~host ~query ~limit with
          | Ok response ->
            let answer = answer_of ~query response in
-           cache_store key answer now;
-           data_ok ~tool_name ~start_time (served_data ~on_rows answer)
-         | Error failure -> failure_result ~tool_name ~start_time failure)
+           serve ~save:(fun () -> cache_store key answer now) answer
+         | Error failure -> Tool_misc_web_fetch.ready (failure_result ~tool_name ~start_time failure))
 
 let handle ~host ~tool_name ~start_time args =
-  handle_with_rows ~host ~on_rows:(fun _rows data -> data) ~tool_name ~start_time args
+  (prepare ~host ~tool_name ~start_time args).publish ()
 
 (* Lane Add-on web-search port (task-2527 E11): the secret-free projection of
    the same chain the tool dispatches. Validation, cache identity/window and

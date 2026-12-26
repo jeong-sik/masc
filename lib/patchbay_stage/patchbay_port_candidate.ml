@@ -10,20 +10,28 @@ type cable_place =
       (** A cable is drawn between the card and this module, the one at the
           cable's other end. *)
 
-(* A Keeper's connector path: its connector messages to its own connector turn, and the
-   turn's answers to its own guests (RFC
-   connector-requests-and-human-approval §3.1, §3.2). So a guest
-   jack is offered only on a cable from a Keeper card back to the same card.
-   Both inputs are operator ports here ([is_operator_port]), so a patch the
-   caller cannot give operator authority is offered none of the four jacks.
-   A connector path opens no turn that a splice could pass on. Which of the four
-   a cable pairs is judged when the patch is saved. *)
+(* A Keeper's request and reply cables both return to the same Keeper.
+   Offer connector jacks only between a Keeper card and itself.
+   The dock uses [Patchbay_drop_board.can_use_operator_ports] because
+   it does not know who owns each card. Saving checks the actual pair
+   of ports and the patch's authority for that Keeper. *)
 let offers_connector_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (keeper_card : FC.module_addr) =
   match place with
   | In_a_splice -> false
   | At_an_end_facing other ->
       FC.equal_module_addr other keeper_card && Patchbay_drop_board.can_use_operator_ports ctx
+
+let named_port key name =
+  { Patchbay_drop_intake.key; label = Printf.sprintf "%s (%s)" name key }
+
+(* The choices on a card and the concrete jacks used to evaluate that card
+   must describe the same inputs. The cable's writer filter is independent. *)
+let keeper_inputs ~place ctx card =
+  let inbox = FC.In_keeper_inbox, "받은함" in
+  if offers_connector_path ~place ctx card then
+    [ inbox; FC.In_connector_turn, "채널 턴"; FC.In_connector_reply, "채널로 답장" ]
+  else [ inbox ]
 
 let default_wake_of_in_port = function
   | FC.In_group_broadcast -> FC.Wake_at_tick
@@ -77,11 +85,16 @@ let check_cycles_with_edges (ctx : Patchbay_drop_board.patch_context) candidate_
   | Ok () -> Ok ()
   | Error errs -> Error (Patchbay_drop_board.Refuse_turnless_cycle errs)
 
-let check_payload_refs (from_j : FC.out_jack) (to_j : FC.in_jack) =
-  match FC.validate_cable_payload_refs from_j to_j with
-  | Ok () -> Ok ()
-  | Error err ->
-      Error (Patchbay_drop_board.Refuse_incompatible_payload_refs (FC.jack_error_to_string err))
+let check_pair (from_j : FC.out_jack) (to_j : FC.in_jack) =
+  if Patchbay_path_jacks.compatible from_j to_j then
+    Result.map_error
+      (fun err -> Patchbay_drop_board.Refuse_incompatible_payload_refs (FC.jack_error_to_string err))
+      (FC.validate_cable_payload_refs from_j to_j)
+  else
+    Error (Patchbay_drop_board.Refuse_no_compatible_ports
+             (Printf.sprintf
+                "%s -> %s: choose the matching input on the same Keeper"
+                (FC.out_jack_to_string from_j) (FC.in_jack_to_string to_j)))
 
 let validate_cable_jacks ~utilities ~walks (from_j : FC.out_jack)
     (to_j : FC.in_jack) =
@@ -96,7 +109,7 @@ let validate_cable_jacks ~utilities ~walks (from_j : FC.out_jack)
           Error
             (Patchbay_drop_board.Refuse_no_compatible_ports
                (String.concat "; " (List.map FC.jack_error_to_string errs)))
-      | Ok () -> check_payload_refs from_j to_j)
+      | Ok () -> check_pair from_j to_j)
 
 let module_edges_of_cables (cables : BL.cable_edge list) =
   List.map
@@ -202,9 +215,9 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
         @
         if offers_connector_path ~place ctx addr then
           [
-            opt FC.Out_connector_message "손님 메시지 (connector_message)";
-            opt FC.Out_owner_mention "주인을 부른 채널 글 (owner_mention)";
-            opt (FC.Out_connector_answer { review = None }) "손님 답 (connector_answer)";
+            named_port (FC.out_port_to_string FC.Out_connector_message) "채널 메시지";
+            named_port (FC.out_port_to_string FC.Out_owner_mention) "주인을 부른 채널 글";
+            named_port (FC.out_port_to_string (FC.Out_connector_answer { review = None })) "채널 답변";
           ]
         else [])
   | FC.Mod_group _ -> group_out_options
@@ -307,22 +320,14 @@ type in_candidates_result =
 
 let candidate_in_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (addr : FC.module_addr) =
-  let in_opt p label = { Patchbay_drop_intake.key = FC.in_port_to_string p; label } in
   match addr with
   | FC.Mod_keeper (_ : string) ->
-      let connector_path =
-        if offers_connector_path ~place ctx addr then
-          [
-            in_opt FC.In_connector_turn "손님 턴 (connector_turn)";
-            in_opt FC.In_connector_reply "손님에게 답장 (connector_reply)";
-          ]
-        else []
-      in
+      let inputs = keeper_inputs ~place ctx addr in
       In_available
         {
-          options = { Patchbay_drop_intake.key = "inbox"; label = "받은함 (inbox)" } :: connector_path;
-          default_key = Some "inbox";
-          has_operator_option = not (List.is_empty connector_path);
+          options = List.map (fun (port, label) -> named_port (FC.in_port_to_string port) label) inputs;
+          default_key = Some (FC.in_port_to_string FC.In_keeper_inbox);
+          has_operator_option = List.exists (fun (port, _) -> Patchbay_drop_board.is_operator_port port) inputs;
           is_group = false;
         }
   | FC.Mod_group _ ->
@@ -404,7 +409,7 @@ let candidate_in_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch
       else if Patchbay_drop_board.can_use_operator_ports ctx then
         In_available
           {
-            options = [ in_opt FC.In_walk_run "실행 (run)" ];
+            options = [ named_port (FC.in_port_to_string FC.In_walk_run) "실행" ];
             default_key = Some (FC.in_port_to_string FC.In_walk_run);
             has_operator_option = true;
             is_group = false;
@@ -443,16 +448,9 @@ let concrete_card_in_jacks ~(place : cable_place) (ctx : Patchbay_drop_board.pat
   match dst_addr with
   | FC.Mod_group _ -> Card_in_polyphonic_group
   | FC.Mod_keeper (_ : string) ->
-      let connector_path =
-        if offers_connector_path ~place ctx dst_addr then
-          [
-            { FC.target = dst_addr; FC.port = FC.In_connector_turn };
-            { FC.target = dst_addr; FC.port = FC.In_connector_reply };
-          ]
-        else []
-      in
       Card_in_finite
-        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: connector_path)
+        (List.map (fun (port, _) -> { FC.target = dst_addr; port })
+           (keeper_inputs ~place ctx dst_addr))
   | FC.Mod_fusion _ ->
       if Patchbay_drop_board.can_use_operator_ports ctx then
         Card_in_finite
@@ -505,6 +503,15 @@ let concrete_card_in_jacks ~(place : cable_place) (ctx : Patchbay_drop_board.pat
 let keeper_inbox_required =
   Patchbay_drop_board.Refuse_no_compatible_ports "connect a schedule output directly to its Keeper's inbox"
 
+(* A group with a variable quorum or a template to splice in has no
+   concrete input yet. A host path cannot go through either. *)
+let requires_same_keeper (jack : FC.out_jack) =
+  Option.is_some (FC.path_source_of_port jack.port)
+  || FC.equal_out_port jack.port FC.Out_owner_mention
+
+let can_reach_group jack =
+  not (requires_same_keeper jack || FC.requires_keeper_inbox jack)
+
 let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
     ~(out_jacks : FC.out_jack list) ~(card_ins : card_in_jacks) :
     (unit, Patchbay_drop_board.refusal_reason) result =
@@ -513,6 +520,8 @@ let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
       match out_jacks with
       | [] -> Error (Patchbay_drop_board.Refuse_no_compatible_ports "no output ports")
       | outputs when List.for_all FC.requires_keeper_inbox outputs -> Error keeper_inbox_required
+      | outputs when not (List.exists can_reach_group outputs) ->
+          Error (Patchbay_drop_board.Refuse_no_compatible_ports "a host path stays on one Keeper")
       | _ :: _ -> Ok ())
   | Card_in_finite in_jacks -> (
       let pairs =
@@ -525,12 +534,12 @@ let check_candidate_cable_pairs ~(cables : BL.cable_edge list)
       | (first_out, first_in) :: _ -> (
           let payload_ok =
             List.filter
-              (fun (o, i) -> Result.is_ok (FC.validate_cable_payload_refs o i))
+              (fun (o, i) -> Result.is_ok (check_pair o i))
               pairs
           in
           match payload_ok with
           | [] -> (
-              match check_payload_refs first_out first_in with
+              match check_pair first_out first_in with
               | Error r -> Error r
               | Ok () ->
                   Error
@@ -566,7 +575,7 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
     (options : Patchbay_drop_intake.intake_option list) (default_key : string option) =
   let keep (o : Patchbay_drop_intake.intake_option) =
     if String.equal o.Patchbay_drop_intake.key "quorum" then
-      true
+      can_reach_group out_j
     else
       let raw =
         Printf.sprintf "%s.in.%s" (FC.module_addr_to_string dst_addr) o.Patchbay_drop_intake.key
@@ -574,7 +583,7 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
       match FC.parse_in_jack raw with
       | Error _ -> false
       | Ok in_j ->
-          Result.is_ok (FC.validate_cable_payload_refs out_j in_j)
+          Result.is_ok (check_pair out_j in_j)
           && not (cable_exists cables out_j in_j)
   in
   let filtered = List.filter keep options in
@@ -592,6 +601,35 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
   in
   (filtered, next_default)
 
+(* When an output determines its input, show that connection as a single
+   choice. Never guess between two possible inputs. On commit the actual
+   output is passed to [filter_in_options_for_out] again. *)
+let paired_outputs ~(ctx : Patchbay_drop_board.patch_context) ~src ~dst =
+  match src with
+  | FC.Mod_keeper _ when offers_connector_path ~place:(At_an_end_facing dst) ctx src ->
+      let inputs =
+        keeper_inputs ~place:(At_an_end_facing src) ctx dst
+        |> List.map (fun (port, name) -> named_port (FC.in_port_to_string port) name)
+      in
+      let rec pair seen = function
+        | [] -> Some (List.rev seen)
+        | (opt : Patchbay_drop_intake.intake_option) :: rest ->
+            let from = Printf.sprintf "%s.out.%s" (FC.module_addr_to_string src) opt.key in
+            (match FC.parse_out_jack from with
+             | Error _ -> None
+             | Ok jack ->
+                 match fst (filter_in_options_for_out ~cables:ctx.cables jack dst inputs None) with
+                 | [] -> pair seen rest
+                 | [ input ] ->
+                     let label = Printf.sprintf "%s → %s" opt.label input.label in
+                     pair ({ opt with label } :: seen) rest
+                 | _ :: _ :: _ -> None)
+      in
+      pair [] (candidate_out_options ~place:(At_an_end_facing dst) ctx src)
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ -> None
+
 let filter_out_options_for_in ~(cables : BL.cable_edge list)
     (src_addr : FC.module_addr) (in_j : FC.in_jack)
     (options : Patchbay_drop_intake.intake_option list) =
@@ -602,7 +640,7 @@ let filter_out_options_for_in ~(cables : BL.cable_edge list)
     match FC.parse_out_jack raw with
     | Error _ -> false
     | Ok out_j ->
-        Result.is_ok (FC.validate_cable_payload_refs out_j in_j)
+        Result.is_ok (check_pair out_j in_j)
         && not (cable_exists cables out_j in_j)
   in
   List.filter keep options

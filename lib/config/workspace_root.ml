@@ -17,6 +17,7 @@ type observation =
   { flag : string option
   ; cwd : string option
   ; recorded : recorded
+  ; is_folder : string -> bool
   ; is_workspace : string -> bool
   ; realpath : string -> string option
   }
@@ -27,6 +28,7 @@ type error =
       ; stale_record : (string * string) option
       }
   | Unanchored of { source : source; requested : string }
+  | Not_created of t
 
 let absolute ~cwd path =
   if not (Filename.is_relative path) then Some path
@@ -38,18 +40,30 @@ let expand_tilde raw =
   then Env_config_core.normalize_masc_base_path_input raw
   else raw
 
+(* A reader further in normalizes the root once more, and has to get the same
+   folder. So no root ends in [.masc], also when a link led to one. *)
+let rec outside_masc path =
+  let normalized = Env_config_core.normalize_masc_base_path_input path in
+  if String.equal normalized path then path else outside_masc normalized
+
+(* A folder that is not there yet is named by where it will be, below the
+   nearest folder that is. Making it does not change its name then. *)
+let rec canonical realpath path =
+  match realpath path with
+  | Some canonical -> canonical
+  | None ->
+    let parent = Filename.dirname path in
+    if String.equal parent path then path
+    else Filename.concat (canonical realpath parent) (Filename.basename path)
+
 let chosen observation source raw =
   let expanded = expand_tilde raw in
   match absolute ~cwd:observation.cwd expanded with
   | None -> Error (Unanchored { source; requested = raw })
   | Some path ->
-    let normalized = Env_config_core.normalize_masc_base_path_input path in
-    let root =
-      match observation.realpath normalized with
-      | Some canonical -> canonical
-      | None -> normalized
-    in
-    Ok { root; requested = raw; source }
+    let root = outside_masc (canonical observation.realpath (outside_masc path)) in
+    let workspace = { root; requested = raw; source } in
+    if observation.is_folder root then Ok workspace else Error (Not_created workspace)
 
 let inferred_recorded observation =
   match observation.recorded with
@@ -81,9 +95,36 @@ let holds_config dir =
   directory_exists
     (Filename.concat (Filename.concat dir Common.masc_dirname) "config")
 
+(* macOS shows a folder of its data volume under two names, [/Users/x] and
+   [/System/Volumes/Data/Users/x], and [Unix.realpath] answers either one as it
+   was asked. The short one is what a link to the folder resolves to and what a
+   process inside it gets as its current directory. [/home] is no such pair: it
+   is a link into the volume, so its realpath is already the long name. *)
+let data_volume = "/System/Volumes/Data"
+
+let has_two_names short =
+  match Unix.realpath short, Unix.stat short, Unix.stat (data_volume ^ short) with
+  | canonical, short_stat, long_stat ->
+    String.equal canonical short
+    && Int.equal short_stat.Unix.st_dev long_stat.Unix.st_dev
+    && Int.equal short_stat.Unix.st_ino long_stat.Unix.st_ino
+  | exception Unix.Unix_error _ -> false
+
+let without_data_volume path =
+  if not (String.starts_with ~prefix:(data_volume ^ "/") path)
+  then path
+  else (
+    let prefix = String.length data_volume in
+    let short = String.sub path prefix (String.length path - prefix) in
+    if has_two_names short then short else path)
+
+let data_volume_name path =
+  if has_two_names path then Some (data_volume ^ path) else None
+
 let realpath path =
-  try Some (Unix.realpath path) with
-  | Unix.Unix_error _ -> None
+  match Unix.realpath path with
+  | canonical -> Some (without_data_volume canonical)
+  | exception Unix.Unix_error _ -> None
 
 let recorded_now () =
   match Env_config_core.persisted_default_base_path () with
@@ -95,6 +136,7 @@ let observe ~flag () =
   { flag
   ; cwd = (try Some (Sys.getcwd ()) with Sys_error _ -> None)
   ; recorded = recorded_now ()
+  ; is_folder = directory_exists
   ; is_workspace = holds_config
   ; realpath
   }
@@ -126,6 +168,11 @@ let choices config =
   ]
 
 let error_message = function
+  | Not_created { root; _ } ->
+    Printf.sprintf
+      "No folder was found at %s. Check the path, or make a workspace there with \
+       `masc init --base-path %s`."
+      root (Filename.quote root)
   | Unanchored { source; requested } ->
     let config = Filename.concat Common.masc_dirname "config" in
     let named =

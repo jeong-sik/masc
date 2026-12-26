@@ -16,8 +16,7 @@ status: reference
 
 Candle은 Keeper가 Goal의 기여에 대해 받는 화폐다. 원장에 남은 사실로 잔액·소유권·
 착용·공급량을 계산하고, 화폐는 초상화 장신구 구매에 쓴다. 운영자 지급과 Keeper 간
-선물도 현재 구현에 포함된다. Candle 마스코트·/about 애니메이션 자체는 화폐 기능과
-별개다. Board Karma 역시 별도 도메인이다.
+선물도 현재 구현에 포함된다. Board Karma는 별도 도메인이다.
 
 권위 순서는 명시적 운영자 결정과 [헌법](../constitution.xml), 채택된 정책, 현재
 인터페이스·구현이다. [초기 RFC](../rfc/RFC-goal-candle-ledger.md)는 Draft이며 과거

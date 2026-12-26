@@ -556,7 +556,7 @@ let test_a_spliced_template_asks_its_output () =
         (Drop.rejection_to_string rejection)
 
 (* A Keeper spliced into a cable is woken by it: the splice asks for no
-   input jack, and offers no guest jack. *)
+   input jack and offers no connector jack. *)
 let test_a_spliced_keeper_takes_its_inbox () =
   let ctx =
     empty_ctx ~operator_authority:true
@@ -653,7 +653,7 @@ let test_a_schedule_comes_from_the_visible_catalog () =
   | Ok _ | Error _ -> Alcotest.fail "the schedule is not in the pinned bay"
 
 (* ------------------------------------------------------------------------- *)
-(* Walk cards and a Keeper's guest jacks                                     *)
+(* Walk cards and a Keeper's connector jacks                                 *)
 (* ------------------------------------------------------------------------- *)
 
 let walk_card = FC.Mod_walk (slug_exn "guest")
@@ -701,26 +701,25 @@ let test_a_walk_is_wired_on_the_stages () =
   Alcotest.(check bool) "a declared walk" true (Result.is_ok (jack_to_jack walks));
   refused "a walk the patch does not declare" ~expected:no_ports (jack_to_jack [])
 
-(* The guest path of RFC connector-requests-and-human-approval
-   §3.1, drawn on the stages one cable at a time: a Keeper's guest messages
-   to its own guest turn, and the turn's answers to its own guests. *)
+(* Draw the two connector cables on the stages. Each one starts
+   and ends on the same Keeper. *)
 let test_a_guest_path_is_wired_on_the_stages () =
-  let draw ctx ~out_port ~in_port =
+  let draw ctx out_port =
     let drop ?answers () = drop ~ctx ?answers (from_card keeper_a) (on_card keeper_a) in
     let questions = asked "a Keeper to itself" (drop ()) in
-    Alcotest.(check bool) "the Keeper offers its guests' words and its answers" true
-      (List.for_all
-         (fun key -> List.mem key (option_keys questions "out_port"))
-         [ "connector_message"; "connector_answer" ]);
-    Alcotest.(check (list string)) "the Keeper's inbox or its guest path"
-      [ "inbox"; "connector_turn"; "connector_reply" ]
-      (option_keys questions "in_port");
-    drop ~answers:[ ("out_port", text out_port); ("in_port", text in_port) ] ()
+    let outputs = option_keys questions "out_port" in
+    Alcotest.(check bool) "the remaining cable is offered" true (List.mem out_port outputs);
+    Alcotest.(check bool) "the input is determined by the chosen output" false
+      (List.mem "in_port" (question_ids questions));
+    List.iter (fun (edge : BL.cable_edge) ->
+      Alcotest.(check bool) "an already connected pair is unavailable" false
+        (List.mem (FC.out_port_to_string edge.from_jack.port) outputs))
+      ctx.cables;
+    drop ~answers:[ ("out_port", text out_port) ] ()
     |> committed out_port
   in
   let to_turn =
-    draw (empty_ctx ~operator_authority:true ()) ~out_port:"connector_message"
-      ~in_port:"connector_turn"
+    draw (empty_ctx ~operator_authority:true ()) "connector_message"
   in
   Alcotest.(check (list string)) "the guests' words open the guest turn"
     [ "keeper:a.out.connector_message -> keeper:a.in.connector_turn" ]
@@ -728,7 +727,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
   let both =
     draw
       (empty_ctx ~operator_authority:true ~cables:to_turn.cables ())
-      ~out_port:"connector_answer" ~in_port:"connector_reply"
+      "connector_answer"
   in
   Alcotest.(check (list string)) "the turn's answer goes to the guests"
     [
@@ -764,7 +763,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
   refused "a caller who cannot give operator authority" ~expected:needs_operator
     (jack_to_jack (empty_ctx ~is_admin:false ()))
 
-(* A guest jack is offered only on a cable from a Keeper back to itself, and
+(* A connector jack is offered only on a cable from a Keeper back to itself, and
    only to a caller who can give the patch operator authority: a cable
    between two Keepers asks for no input, as before the guest path. *)
 let test_guest_jacks_are_offered_on_the_keepers_own_cable () =
@@ -787,6 +786,46 @@ let test_guest_jacks_are_offered_on_the_keepers_own_cable () =
     (guest_outputs not_admin);
   Alcotest.(check bool) "no guest input without operator authority" false
     (asks_input not_admin)
+
+let test_a_host_path_checks_both_ends_before_landing () =
+  let ctx = empty_ctx ~operator_authority:true () in
+  let paths =
+    [ (FC.Out_connector_message, FC.In_connector_turn)
+    ; (FC.Out_connector_answer { review = None }, FC.In_connector_reply)
+    ; (FC.Out_tool_input { judge = None }, FC.In_tool_run) ]
+  in
+  let settles owner port target input =
+    let source = Board.Drag_cable_from_jack { FC.owner; port } in
+    let destination = Board.Snap_in_jack { FC.target; port = input } in
+    Result.is_ok (lands ~ctx source destination)
+  in
+  List.iter
+    (fun (out, accepted) ->
+      Alcotest.(check bool) "pair on the same Keeper" true
+        (settles keeper_a out keeper_a accepted);
+      Alcotest.(check bool) "same ports on different Keepers" false
+        (settles keeper_a out (keeper "b") accepted);
+      Alcotest.(check bool) "no host output into the inbox" false
+        (settles keeper_a out keeper_a FC.In_keeper_inbox);
+      Alcotest.(check bool) "no ordinary event into a host input" false
+        (settles keeper_a FC.Out_task_created keeper_a accepted);
+      List.iter
+        (fun (_, input) ->
+          if not (FC.equal_in_port accepted input) then
+            Alcotest.(check bool) "different path on the same Keeper" false
+              (settles keeper_a out keeper_a input))
+        paths)
+    paths;
+  let request = from_jack "keeper:a.out.connector_message" in
+  refused "a group with a choice of quorum is no connector turn"
+    ~expected:no_ports (lands ~ctx request (on_card (group "builders")));
+  let original = cable "request" "keeper:a.out.connector_message" "keeper:a.in.connector_turn" in
+  let ctx = { ctx with cables = [ original ] } in
+  List.iter
+    (fun subject ->
+      refused "no intermediate module on a request" ~expected:no_ports
+        (lands ~ctx subject (on_cable original.id)))
+    [ bound (group "builders"); template Board.Tpl_utility_gate ]
 
 let () =
   let case name test = Alcotest.test_case name `Quick test in
@@ -824,8 +863,10 @@ let () =
           case "a template asks its output" test_a_spliced_template_asks_its_output;
           case "a Keeper takes its inbox" test_a_spliced_keeper_takes_its_inbox;
         ] );
-      ( "walks and guest jacks",
+      ( "walks and host paths",
         [
+          case "a host path checks both ends before landing"
+            test_a_host_path_checks_both_ends_before_landing;
           case "a walk is wired on the stages" test_a_walk_is_wired_on_the_stages;
           case "a guest path is wired on the stages"
             test_a_guest_path_is_wired_on_the_stages;

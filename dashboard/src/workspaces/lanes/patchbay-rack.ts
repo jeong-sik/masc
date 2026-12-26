@@ -399,7 +399,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   const gateChoices = { groups, goalFilterIds, goalTitleById }
   const slackChannels = useSlackAppChannels(cables)
-  const channelNames = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
+  const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
@@ -980,7 +980,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
           slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
-          channelNames=${channelNames}
+          channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
           utilById=${utilById}
@@ -1007,7 +1007,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         chips=${flowChips}
         cables=${cables}
         states=${cableStates}
-        channelNames=${channelNames}
+        channelNamesFor=${channelNamesFor}
         status=${statusInput}
         nowSec=${nowSec}
         focus=${focus}

@@ -48,8 +48,19 @@ export function useSlackAppChannels(cables: readonly Pick<PatchbayCable, 'fromJa
   return read.epoch === epoch && read.keepers === keepers ? read.byKeeper : NOT_READ
 }
 
-/** Every name the lists hold, by channel id. An id names one channel in any workspace. */
-export function slackChannelNames(byKeeper: SlackChannelsByKeeper): ChannelNames {
-  return new Map([...byKeeper.values()].flatMap((list) =>
-    list.kind === 'ready' ? list.channels.map(({ id, name }): [string, string] => [id, name]) : []))
+export type ChannelNamesForCable = (cable: Pick<PatchbayCable, 'fromJack'>) => ChannelNames
+
+const NO_NAMES: ChannelNames = new Map()
+
+/** A channel id identifies a conversation within one Slack team. The cable's
+ *  Keeper determines the app whose channel list can name that conversation. */
+export function slackChannelNames(byKeeper: SlackChannelsByKeeper): ChannelNamesForCable {
+  const names = new Map<string, ChannelNames>()
+  for (const [keeper, list] of byKeeper) {
+    if (list.kind === 'ready') names.set(keeper, new Map(list.channels.map(({ id, name }) => [id, name] as const)))
+  }
+  return (cable) => {
+    const keeper = ownerMentionKeeper(cable)
+    return keeper === null ? NO_NAMES : names.get(keeper) ?? NO_NAMES
+  }
 }

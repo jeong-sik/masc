@@ -162,7 +162,9 @@ let compare_route_keeper (route_a, keeper_a) (route_b, keeper_b) =
   | order -> order
 ;;
 
-type unread = Authorization_unreadable
+type unread =
+  | Authorization_unreadable
+  | Lane_registry_being_replaced
 
 (* A running Keeper whose walk spills: the admission {!Runtime.spill_of_keeper}
    reads, with the zone that cannot say kept apart from a Keeper that is not
@@ -276,15 +278,23 @@ let slot_block_release ~accounts ~now runtime_id =
 let verifier_lane_alerts ~accounts ~now =
   let lane_id = Standalone_lane.to_id Standalone_lane.Verifier in
   match Runtime_verifier_lane.verifier_exact_lane_resolution () with
-  | Error (_ : string) -> []
-  | Ok { admitted_slots = []; slot_rejections = [] } -> []
+  | Error (Runtime_verifier_lane.Verifier_registry_unread Being_replaced) ->
+    Error Lane_registry_being_replaced
+  (* With no registry no internal job runs, not this one alone, and the boot or
+     the save that could not publish one says why. *)
+  | Error (Verifier_registry_unread Not_published)
+  | Error (Verifier_lane_unresolved { error = Exact_lane_unconfigured _ | Exact_lane_off _; _ })
+  | Ok { admitted_slots = []; slot_rejections = [] } -> Ok []
+  | Error (Verifier_lane_unresolved { error = No_admitted_lane_slots _; declared_slot_ids }) ->
+    let slot_ids = List.sort_uniq String.compare declared_slot_ids in
+    Ok [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]
   | Ok { admitted_slots = []; slot_rejections = (_ :: _ as rejections) } ->
     let slot_ids =
       rejections
       |> List.map (fun (r : Runtime_verifier_lane.verifier_slot_rejection) -> r.slot_id)
       |> List.sort_uniq String.compare
     in
-    [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]
+    Ok [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]
   | Ok { admitted_slots = (_ :: _ as admitted); slot_rejections = _ } ->
     let slot_ids =
       admitted |> List.map fst |> List.sort_uniq String.compare
@@ -307,17 +317,18 @@ let verifier_lane_alerts ~accounts ~now =
         | Some (id, at) -> Some id, Some at
         | None -> None, None
       in
-      [ Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ])
-    else []
+      Ok [ Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ])
+    else Ok []
 ;;
 
 let current ~config ~now =
   let open Result.Syntax in
-  let+ assignments = assignment_alerts ~config ~now in
+  let* assignments = assignment_alerts ~config ~now in
   let accounts = (Runtime_accounts_view.load ~now).accounts in
+  let+ verifier_lane = verifier_lane_alerts ~accounts ~now in
   accounts_needing_a_person ~mac_login:Mac_login_session.standing ~accounts ~now
   @ assignments
-  @ verifier_lane_alerts ~accounts ~now
+  @ verifier_lane
 
 let equal_account_cause a b =
   match a, b with
@@ -545,15 +556,24 @@ let describe = function
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
     Printf.sprintf "Order %s (%s): every account it calls rests; %s is back at %s" assignment_id
       (name_list keepers) (model_name release_runtime_id) (clock_text release_at)
-  | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
+  | Verifier_lane_blocked
+      { lane_id
+      ; slot_ids = []
+      ; release_at = (_ : float option)
+      ; release_runtime_id = (_ : string option)
+      } ->
+    Printf.sprintf "Job %s: no account can do it; turn one on or connect one that can" lane_id
+  | Verifier_lane_blocked
+      { lane_id; slot_ids = (_ :: _ as slot_ids); release_at; release_runtime_id } ->
     (match release_at, release_runtime_id with
      | Some at, Some id ->
        Printf.sprintf "Job %s (%s): every account it calls is blocked; %s is back at %s" lane_id
          (name_list (model_names slot_ids)) (model_name id) (clock_text at)
      | (Some _ | None), None | None, Some _ ->
        Printf.sprintf
-         "Job %s (%s): every account it calls is blocked; check their logins and limits, whether \
-          the model takes tools, and whether an official client needs an update"
+         "Job %s (%s): every account it calls is blocked; check that they are on, their logins \
+          and limits, whether the model takes tools, and whether an official client needs an \
+          update"
          lane_id
          (name_list (model_names slot_ids)))
   | Outside_mac_login { accounts; runtime_ids = (_ : string list) } ->

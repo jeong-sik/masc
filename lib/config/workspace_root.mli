@@ -5,7 +5,8 @@
     default when it still holds [.masc/config].
 
     A named value ([Flag]) is not required to be a workspace yet: [init],
-    [setup] and [start] create one. Inferred values
+    [setup] and [start] create one. When its folder is not there either, the
+    answer is {!Not_created}. Inferred values
     ([Current_directory], [Recorded]) are used only when [.masc/config] is a
     directory, because [<home>/.masc] also exists as a user skill location. The
     current directory is not searched upward. *)
@@ -17,8 +18,10 @@ type source =
 
 type t = private
   { root : string
-        (** Absolute. The realpath when the directory exists; a named root that
-            does not exist yet keeps its normalized absolute spelling. *)
+        (** Absolute, and the same for every way to name one directory: its
+            realpath, without the [/System/Volumes/Data] that macOS can put
+            before it, and never ending in [.masc]. A named root that does not
+            exist yet has the path it will get when it is made. *)
   ; requested : string  (** What the flag, cwd or record said. *)
   ; source : source
   }
@@ -33,6 +36,7 @@ type observation =
   { flag : string option
   ; cwd : string option
   ; recorded : recorded
+  ; is_folder : string -> bool
   ; is_workspace : string -> bool
   ; realpath : string -> string option
   }
@@ -47,9 +51,14 @@ type error =
   | Unanchored of { source : source; requested : string }
       (** A relative flag while the current directory cannot be read, so no
           absolute root exists to name. *)
+  | Not_created of t
+      (** No folder is at the root. A command that makes a workspace goes on
+          with it. Any other command refuses: an answer about an empty
+          workspace, or a new one, is not what a mistyped name asked for. *)
 
 val resolve : observation -> (t, error) result
-(** Pure. A blank flag counts as absent. *)
+(** Pure. A blank flag counts as absent. The root of an [Ok] is a folder that
+    is there. *)
 
 val observe : flag:string option -> unit -> observation
 (** Reads the process cwd and the default-base-path record. A test executable
@@ -69,5 +78,15 @@ val adopted_source : unit -> source option
 
 val source_label : source -> string
 (** Observational label for the health and startup diagnostics. *)
+
+val without_data_volume : string -> string
+(** macOS shows a folder of its data volume under two names, [/Users/x] and
+    [/System/Volumes/Data/Users/x], and [Unix.realpath] answers either one as it
+    was asked. This gives the shorter name of a realpath that has both, and any
+    other path as it is. *)
+
+val data_volume_name : string -> string option
+(** The longer name of a folder that has both, given by the shorter one. A file
+    outside the folder that is named after its path can still carry it. *)
 
 val error_message : error -> string

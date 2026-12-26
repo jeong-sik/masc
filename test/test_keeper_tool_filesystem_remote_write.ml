@@ -229,9 +229,17 @@ remote_endpoint = "build-box"
   { config; meta; endpoint; frame_path }
 ;;
 
+(* For the calls that name no declared path. The Gate is asked about none of
+   them. *)
+let no_declared_path =
+  Keeper_tool_filesystem_remote_write.Authorize_declared_roots
+    (fun ~endpoint:_ ~requested_target ~mode:_ ~content_source:_ ~content:_ ~patch:_ ->
+      failf "the Gate was asked about %s" requested_target)
+;;
+
 let handle ?named f args =
   Keeper_tool_filesystem_remote_write.handle_with_endpoint
-    ~declared_root_writes:Keeper_tool_filesystem_remote_write.Refuse_declared_roots
+    ~declared_root_writes:no_declared_path
     ~named ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
 ;;
 
@@ -749,16 +757,6 @@ let test_undeclared_path_is_refused_without_asking () =
   in
   check bool "the caller's path is refused" true (failed_as Tool_result.Policy_rejection result);
   check int "the Gate is not asked" 0 (List.length asked);
-  check bool "nothing written" true (nothing_written f)
-;;
-
-let test_refused_declared_roots_keep_the_playground_jail () =
-  with_eio @@ fun () ->
-  let f = declared_fixture ~mode:"ok" in
-  let result =
-    handle f [ "path", `String "/app/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
-  in
-  check bool "refused" true (failed_as Tool_result.Policy_rejection result);
   check bool "nothing written" true (nothing_written f)
 ;;
 
@@ -1504,9 +1502,7 @@ let infix affix text = Astring.String.is_infix ~affix text
    nothing writes on the Keeper's own endpoint. *)
 let test_edit_and_write_reach_the_endpoint_the_call_names () =
   with_registered_endpoints @@ fun fx ->
-  let call ?(meta = fx.meta) ?(declared = Keeper_tool_filesystem_remote_write.Refuse_declared_roots)
-        fields
-    =
+  let call ?(meta = fx.meta) ?(declared = no_declared_path) fields =
     Keeper_tool_filesystem_remote_write.handle ~declared_root_writes:declared
       ~turn_sandbox_factory:None ~config:fx.config ~meta ~args:(`Assoc fields)
   in
@@ -1706,8 +1702,6 @@ let () =
               test_a_tool_cable_decides_a_declared_root_write
           ; test_case "undeclared path is refused without asking" `Quick
               test_undeclared_path_is_refused_without_asking
-          ; test_case "refused declared roots keep the playground jail" `Quick
-              test_refused_declared_roots_keep_the_playground_jail
           ; test_case "declared root patch asks with the patched body" `Quick
               test_declared_root_patch_asks_with_the_patched_body
           ; test_case "a declared root patch is not written over a later change" `Quick

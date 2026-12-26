@@ -99,7 +99,24 @@ describe('places', () => {
 describe('a hand', () => {
   const members = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
   const base = flow('g', 0, [['x', 70]])
-  const group = { ...base, receivers: base.receivers.map((r) => ({ ...r, end: { ...r.end, key: 'group', title: 'the-whole-group', keepers: members } })) }
+  const group = { ...base, receivers: base.receivers.map((r) => ({ ...r, end: { ...r.end, kind: 'group' as const, key: 'group', title: 'the-whole-group', keepers: members } })) }
+
+  it('keeps the address and its queue on the group when everyone but one leaves', () => {
+    const address = { ...group, receivers: group.receivers.map(r => ({
+      ...r, end: { ...r.end, keepers: ['a'] }, waiting: { count: 7, oldestAt: NOW - 60, takenBy: [] },
+    })) }
+    const first = plan(scene(members.map(k => working(k)), [group]))
+    const facts = scene([working('a', 1)], [address])
+    const { plan: p } = plan(facts, undefined, first.held)
+    const stand = p.light.sleepers.find(s => s.receiver.end.key === 'group')
+    if (!stand) throw new Error('lost the group when it shrank')
+    expect(p.light.left).toHaveLength(0)
+    expect(keeperAt(p, stand.x + 4, stand.y)).toBe('a')
+    const x = stand.x + stand.width - 5
+    expect(keeperAt(p, x, stand.y)).toBeNull()
+    expect(thingAt(p, x, stand.y)).toEqual({ kind: 'flow', id: 'g' })
+    expect(groundOf(p, facts).gripAt(x, stand.y)).toEqual({ kind: 'end', flow: 'g', end: 'group' })
+  })
 
   it('finds a member of a group under its face, and nobody under the name of the group', () => {
     const { plan: p } = plan(scene([...members, ...OTHERS].map((n) => keeper(n)), [group]), SIZES[1])

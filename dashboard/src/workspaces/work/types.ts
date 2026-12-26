@@ -462,7 +462,7 @@ export function decodeGoalPhaseStrict(
   }
 }
 
-export function validateNewGoalInput(input: {
+export interface GoalFormFields {
   title: string
   measureKind: 'done_when' | 'count' | 'quantity'
   condition: string
@@ -473,12 +473,16 @@ export function validateNewGoalInput(input: {
   target: string
   procedure: string
   priority: number
-}): Result<{ title: string; measure: GoalMeasure; procedure: string; priority: number }, string> {
+}
+
+export function validateGoalInput(input: GoalFormFields): Result<{
+  title: string; measure: GoalMeasure; procedure: string; priority: number
+}, string> {
   const title = input.title.trim()
   if (!title) return err('목표 제목을 입력하세요.')
   const procedure = input.procedure.trim()
   if (!procedure) {
-    return err('constitution.xml 규약상 비어 있지 않은 측정 절차(procedure)가 필수입니다.')
+    return err('목표를 달성했는지 확인할 방법을 적어 주세요.')
   }
   let measure: GoalMeasure
   if (input.measureKind === 'done_when') {
@@ -497,10 +501,13 @@ export function validateNewGoalInput(input: {
     const unit = input.unit.trim()
     const target = Number(input.target)
     if (!unit || unit.includes('\n')) return err('수량 단위(unit)를 한 줄로 입력하세요.')
-    if (!Number.isFinite(target)) return err('목표 수치(target)는 유한한 숫자여야 합니다.')
+    if (!input.target.trim() || !Number.isFinite(target)) return err('목표 수치를 숫자로 입력하세요.')
     measure = { kind: 'quantity', unit, direction: input.direction, target }
   }
-  const priority = Number.isSafeInteger(input.priority) ? input.priority : 2
+  const priority = input.priority
+  if (!Number.isSafeInteger(priority) || priority < 1 || priority > 5) {
+    return err('우선순위는 1부터 5까지의 정수로 입력하세요.')
+  }
   return ok({ title, measure, procedure, priority })
 }
 

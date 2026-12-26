@@ -42,7 +42,7 @@ val release_answer :
   message:string ->
   route:Keeper_continuation_channel.t ->
   tell:(string -> unit) ->
-  (Keeper_chat_slack.outgoing_reply -> (unit, string) result) option
+  (Keeper_chat_slack_release.reply -> (unit, string) result) option
 (** Hold a selected Slack answer and its media until release. A refused
     answer never reaches the channel. A fixed notice may be sent only to a
     writer whose admission is still current. *)

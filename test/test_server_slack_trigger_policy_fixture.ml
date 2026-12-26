@@ -1,8 +1,6 @@
 open Alcotest
 open Masc
 
-module State = Channel_gate_slack_state
-
 (* A call that does not test viewing contexts gets a cache of its own, so no
    test sees another's. *)
 let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
@@ -110,8 +108,7 @@ let test_channel_names =
   ; ("C999", "lobby"); ("D777", "dm-operator"); ("D888", "dm-guest") ]
 
 let remember_test_channels ~base_dir =
-  Keeper_connector_names.remember_many ~base_dir ~connector:State.channel
-    ~scope:Keeper_connector_names.Channel test_channel_names
+  Keeper_connector_names.remember_slack_channels ~base_dir ~team_id:luna_app.team_id test_channel_names
 
 module Gw = Slack_gateway_state
 

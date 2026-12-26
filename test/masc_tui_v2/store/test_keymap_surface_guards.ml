@@ -36,8 +36,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = Some 1795253900.0;
       calibration =
         {
@@ -48,11 +46,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 2;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts =
@@ -62,11 +58,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_id = "task-valid";
             task_title = "Valid hash verdict";
             agent_name = "alpha";
-            gate = "completion";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
-            fallback_reason = None;
             notes_hash = valid_hash;
           };
           {
@@ -74,11 +68,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_id = "task-bad";
             task_title = "Bad hash verdict";
             agent_name = "beta";
-            gate = "completion";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
-            fallback_reason = None;
             notes_hash = "not-a-valid-64-hex";
           };
         ];

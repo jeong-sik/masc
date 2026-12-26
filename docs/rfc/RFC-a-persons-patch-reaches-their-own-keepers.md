@@ -260,7 +260,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 - 입구 판정은 GraphQL 과 같다. `Auth_preview.patch_reader` 는 `CanReadState` 를, `patch_writer` 는 `CanBroadcast` 를 본다.
   서비스 계정도 GraphQL 처럼 통과한다. 서비스의 새 패치는 `Shared` 다.
-- 쓰는 사람과 접근 값은 `Patchbay_caller.writer`·`read_access` 가 정한다. GraphQL 도 이 둘을 부른다.
+- 쓰는 사람은 `Patchbay_caller.writer` 가, 읽는 사람은 `Lane_addon_visibility.reader_of_request` 가 정한다. GraphQL 도 이 둘을 부른다.
   PAT 는 `CanAdmin` 을 갖지 못하므로 Admin 의 PAT 도 `Person` 으로 저장한다.
 - 저장과 지우기는 `Patchbay_patch_store.save`·`delete` 를 부른다. GraphQL `savePatch`·`deletePatch` 도 이 두 함수를 부른다.
   성공하면 MCP 길이 `Patchbay` 데이터셋을 알린다. 화면이 패치를 다시 읽는다.
@@ -278,7 +278,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   변경분을 따로 복사하고 초안을 버린 뒤 새로 읽은 패치에 적용한다. 규칙을 읽을 수 없는 파일은 복구할 때도 규칙을 명시한다.
 - `with_body` 는 글자 인자만 받는다. `create_only` 는 bool 해석을 따로 둔다(`with_flag`). 빠지면 거짓이다.
 - 잭 목록은 `Patchbay_offered_jacks.load` 가 정한다. GraphQL `patchbay` 스냅샷도 이 함수를 부른다.
-  둘 다 `Patchbay_caller.read_access` 의 접근 값과 부른 사람으로 부른다. 그래서 둘이 같으면 같은 out 잭을 읽는다.
+  둘 다 `Lane_addon_visibility.reader_of_request` 가 정한 읽는 사람으로 부른다. 그래서 같은 사람은 어느 쪽에서나 같은 out 잭을 읽는다.
   Admin 의 브라우저는 운영자로 읽고, PAT 는 운영자로 읽지 못한다.
   그래서 Admin 의 화면에는 Fusion 과 운영자만 보는 Add-on 이 더 나온다.
   MCP 길은 `load` 를 IO 풀에서 부른다(`Domain_pool_ref.submit_io_or_inline`). 패치 읽기·저장·지우기와 같다.

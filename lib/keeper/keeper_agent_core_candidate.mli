@@ -81,7 +81,7 @@ type finished =
   ; effect_disposition : Keeper_provider_attempt_effect.t
   ; dispatch : Keeper_attempt_dispatch.t
   ; returned_at : float option  (** When the provider answered, if it did. *)
-  ; composed : Keeper_lane_walk.composed_request
+  ; composed : Keeper_composed_request.t
         (** The last request this candidate composed. *)
   }
 

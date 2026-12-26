@@ -887,6 +887,26 @@ let test_slack_native_figures_use_the_chat_codec () =
   | _ -> Alcotest.failf "unusable block content %s" source
 ;;
 
+(* The other names of the format are written both ways ([xLabel], [x_label]), so
+   the type is too, and a number is a label. *)
+let test_chart_type_and_number_labels_as_keepers_write_them () =
+  let read ~kind ~labels =
+    B.parse_text_to_blocks
+      (Printf.sprintf
+         "```chart\n{%s\"title\":\"Orders\",\"labels\":%s,\"series\":[{\"label\":\"all\",\"values\":[3,5]}]}\n```"
+         kind labels)
+  in
+  List.iter
+    (fun kind ->
+      match read ~kind ~labels:"[2025,0.5]" with
+      | [ B.Chart { chart_type = Some B.Chart_bar; labels = Some [ "2025"; "0.5" ]; _ } ] -> ()
+      | _ -> Alcotest.failf "not the bar chart with its two labels: %s" kind)
+    [ {|"type":"bar",|}; {|"chart_type":"bar",|}; {|"chartType":"bar",|} ];
+  match read ~kind:"" ~labels:"[2025,null]" with
+  | [ B.Code _ ] -> ()
+  | _ -> Alcotest.fail "a missing label must leave the source"
+;;
+
 let test_chart_fence_parse_and_roundtrip () =
   let md =
     String.concat "\n"
@@ -1051,6 +1071,8 @@ let () =
             test_slack_native_figures_use_the_chat_codec;
           Alcotest.test_case "chart fence parses and roundtrips" `Quick
             test_chart_fence_parse_and_roundtrip;
+          Alcotest.test_case "chart type and number labels as Keepers write them" `Quick
+            test_chart_type_and_number_labels_as_keepers_write_them;
           Alcotest.test_case "invalid chart fence falls back to code block" `Quick
             test_chart_fence_invalid_falls_back_to_code;
           Alcotest.test_case "pele diagram fences become mermaid while alphatex stays code" `Quick

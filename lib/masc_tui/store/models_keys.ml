@@ -18,29 +18,28 @@ let order_of (row : Models_rows.t option) =
 
 (* While a person is asked whether the last save still goes back, only the answer
    does it. Once it went back, another press does nothing until the settings are
-   read. A press waits for a change that is on its way, and takes that one back. *)
-let undo (store : Models_store.t) =
-  let back = Models_store.ask Take_back in
-  let undoes = [ on "u" ~ko:"되돌리기" ~en:"Undo" back ] in
-  match store.save.undo, store.save.progress with
-  | None, _
-  | ( Some _
-    , ( Settling { action = Take_back; _ }
-      | Stopped { action = Take_back; _ }
-      | Unanswered { sent = { action = Take_back; _ }; _ } ) ) ->
+   read. A press waits for a change that is on its way, and takes that one back.
+   Making a save again has a letter of its own: a Korean keyboard has no other one
+   for Shift and u. *)
+let ways (store : Models_store.t) =
+  let back = on "u" ~ko:"되돌리기" ~en:"Undo" (Models_store.ask (Go Back)) in
+  let again = on "y" ~ko:"다시 적용" ~en:"Redo" (Models_store.ask (Go Again)) in
+  let goes way = not (List.is_empty (Models_save.ahead way store.save)) in
+  match store.save.progress with
+  | Settling { action = Go _; _ }
+  | Stopped { action = Go _; _ }
+  | Unanswered { sent = { action = Go _; _ }; _ } ->
       []
-  | ( Some _
-    , ( Sending { action = Change _ | Connect _; _ }
-      | Rereading { action = Change _ | Connect _; _ } ) ) ->
-      undoes
-  | ( Some { again; _ }
-    , ( Quiet
-      | Sending { action = Take_back | Read_file; _ }
-      | Rereading { action = Take_back | Read_file; _ }
-      | Settling { action = Change _ | Connect _ | Read_file; _ }
-      | Stopped { action = Change _ | Connect _ | Read_file; _ }
-      | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ) ) ->
-      if again then [ on "u" ~ko:"다시 적용" ~en:"Redo" back ] else undoes
+  | Sending { action = Change _ | Connect _; _ }
+  | Rereading { action = Change _ | Connect _; _ } ->
+      if goes Back || goes Again then [ back ] else []
+  | Quiet
+  | Sending { action = Go _ | Read_file; _ }
+  | Rereading { action = Go _ | Read_file; _ }
+  | Settling { action = Change _ | Connect _ | Read_file; _ }
+  | Stopped { action = Change _ | Connect _ | Read_file; _ }
+  | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ->
+      (if goes Back then [ back ] else []) @ if goes Again then [ again ] else []
 
 let read_in = on "r" ~ko:"다시 불러오기" ~en:"Reload" Models_store.read_in
 
@@ -57,7 +56,8 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
     match action with
     | Read_file -> or_not "r" ~ko:"다시 불러오기" ~en:"Reload"
     | Change _ -> or_not "s" ~ko:"다시 저장" ~en:"Save again"
-    | Take_back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Undo again"
+    | Go Back -> or_not "s" ~ko:"다시 되돌리기" ~en:"Undo again"
+    | Go Again -> or_not "s" ~ko:"다시 적용" ~en:"Redo"
     (* The window it was sent from is where it is sent again. *)
     | Connect _ -> [ close ]
   in
@@ -65,19 +65,20 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   | Unanswered { sent = { action; _ }; since } -> (
       match action, since with
       (* The settings are on their way, and say what became of it. *)
-      | (Change _ | Take_back | Read_file), Not_read ->
+      | (Change _ | Go _ | Read_file), Not_read ->
           if Models_store.could_not_read store then
             [ on "r" ~ko:"다시 불러오기" ~en:"Reload" Models_store.go_on; close ]
           else [ close ]
       | Connect _, Not_read
-      | (Change _ | Connect _ | Take_back | Read_file), (As_before | Moved_on) ->
+      | (Change _ | Connect _ | Go _ | Read_file), (As_before | Moved_on) ->
           again action)
   | Stopped { action; why } -> (
       match action, why with
-      | (Change _ | Take_back), (Refused _ | Obstacle _) -> [ close ]
+      | (Change _ | Go _), (Refused _ | Obstacle _) -> [ close ]
       | Change _, (Overtaken | File_changed) -> or_not "s" ~ko:"저장" ~en:"Save"
-      | Take_back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Undo"
-      | (Change _ | Take_back), Not_saved _
+      | Go Back, (Overtaken | File_changed) -> or_not "s" ~ko:"되돌리기" ~en:"Undo"
+      | Go Again, (Overtaken | File_changed) -> or_not "s" ~ko:"다시 적용" ~en:"Redo"
+      | (Change _ | Go _), Not_saved _
       | ( (Read_file | Connect _)
         , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
           again action)
@@ -141,7 +142,7 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   in
   (* A narrow screen has no room for the last ones, so first comes how to get
      about. *)
-  lines @ (part :: by_name :: asked_for) @ undo store @ (connect :: new_order :: keepers)
+  lines @ (part :: by_name :: asked_for) @ ways store @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

@@ -3,7 +3,7 @@
 
     GraphQL [patchbay] ({!Graphql_patchbay}) and the person's MCP tool
     [masc_my_patch_jacks] ({!Server_person_patches}) both call {!load} with the
-    reader's access, so both name the same out jacks. The in jacks are named
+    same reader, so both name the same out jacks. The in jacks are named
     from the load by {!Patchbay_offered_in_jacks}. Each jack is built and
     checked by the grammar a save uses ({!Patchbay_first_class}), so a jack
     the grammar refuses is not offered. *)
@@ -128,7 +128,7 @@ val offered_in_jack :
     declared). *)
 
 type visible_declarations
-(** The add-on declarations a reader's access lets it read. *)
+(** The add-on declarations a reader may read. *)
 
 val load_addon_config :
   base_path:string -> config_root:string -> Lane_addon_config.snapshot
@@ -137,7 +137,7 @@ val load_addon_config :
     lacks may still be installed. *)
 
 val visible_declarations :
-  access:Lane_addon_sources.access ->
+  reader:Lane_addon_visibility.reader ->
   Lane_addon_config.declaration list ->
   visible_declarations
 
@@ -211,14 +211,12 @@ type t = {
 
 val load :
   config:Workspace_utils.config ->
-  access:Lane_addon_sources.access ->
-  reader:Keeper_access.caller ->
+  reader:Lane_addon_visibility.reader ->
   t
 (** Reads the add-on declarations, the Keeper profiles, the groups, the Goal
     store, the sub-boards, the schedules and, for the operator, the Fusion
     policy, once each, and offers their jacks. The add-ons, and so their jacks
-    and tools, are those [access] may see; the schedules are those [reader]
-    may read. *)
+    and tools, and the schedules are those [reader] may read. *)
 
 (** A file the reading refused, by its id or file name. [detail] can name
     host paths. *)

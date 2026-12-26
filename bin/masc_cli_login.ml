@@ -7,20 +7,6 @@ open Result.Syntax
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 let whoami_path = "/api/v1/auth/whoami"
 
-let resolve_workspace_base_path base_path =
-  let normalized = Env_config.normalize_masc_base_path_input base_path in
-  (try Fs_compat.mkdir_p normalized with
-   | Sys_error _ | Unix.Unix_error _ -> ());
-  match Unix.realpath normalized with
-  | resolved -> Ok resolved
-  | exception Unix.Unix_error (error, _, _) ->
-    Error
-      (Printf.sprintf
-         "the workspace path %s is not reachable: %s"
-         normalized
-         (Unix.error_message error))
-;;
-
 let with_lease ~base_path f =
   match Takeover.acquire_owner_lease (Host_config.host ()).base_path_lease_root base_path with
   | Takeover.Base_path_already_owned { owner; lock_path } ->
@@ -161,7 +147,6 @@ let login_urls ~port =
     refusal. *)
 let login ~base_path ~port ~as_json =
   let result =
-    let* base_path = resolve_workspace_base_path base_path in
     let root = (Host_config.host ()).base_path_lease_root in
     let* owner =
       Upgrade.owner_without_making root ~base_path ~port
@@ -349,10 +334,11 @@ let issue_pat_offline ~base_path ~name ~expires_at_ms =
 ;;
 
 (** [mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client]
-    issues a Multi-Account scoped PAT for the local operator, saves it to
-    [<base_path>/.masc/auth/local-operator.pat], and prints the requested client
-    configuration block ([env], [codex], or [claude-desktop]). Returns [0] on
-    success, [2] for an unknown [client], and [1] on refusal. *)
+    issues a Multi-Account scoped PAT for the local operator, named after
+    [client], saves it to [<base_path>/.masc/auth/local-operator.pat], and prints
+    the requested client configuration block ([env], [codex], or
+    [claude-desktop]). Returns [0] on success, [2] for an unknown [client], and
+    [1] on refusal. *)
 let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client =
   match Authz_local_operator.mcp_client_of_string client with
   | None ->
@@ -369,7 +355,6 @@ let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~clien
              client_env)
       else
         let* expires_at_ms = resolve_pat_expiry_ms ~expiring ~expiry_hours in
-        let* base_path = resolve_workspace_base_path base_path in
         let root = (Host_config.host ()).base_path_lease_root in
         let* owner =
           Upgrade.owner_without_making root ~base_path ~port

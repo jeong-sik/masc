@@ -1,5 +1,5 @@
-(** The path a Keeper's connector users take through the patches (RFC
-    connector-requests-and-human-approval §3.1).
+(** The path a Keeper's connector users take through the patches.
+    See [config/patch-templates/connector-path.toml] for the two cables.
 
     The engine routes no event through the connector jacks. For each connector message,
     and for each answer to one, the host reads the patches and follows the one

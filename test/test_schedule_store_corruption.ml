@@ -257,11 +257,14 @@ let test_mutations_refuse_stale_mirror () =
       (cancel_request config ~schedule_id:request.schedule_id));
     ignore (insert_ok config (make_request ~schedule_id:"primary-only" ()));
     let authoritative = Workspace_core.read_text config (schedules_path config) in
+    let finished = Workspace_core.read_text config (finished_schedules_path config) in
     Workspace_core.write_text config (recovery_path config) stale_mirror;
-    let broken = "{unreadable primary" in
+    let broken = "{unreadable file" in
     (match cause with
      | Primary_missing -> delete_primary config
-     | Primary_unusable -> Workspace_core.write_text config (schedules_path config) broken);
+     | Primary_unusable -> Workspace_core.write_text config (schedules_path config) broken
+     | Finished_unusable ->
+       Workspace_core.write_text config (finished_schedules_path config) broken);
     let check_preserved () =
       check string "stale mirror remains evidence" stale_mirror
         (Workspace_core.read_text config (recovery_path config));
@@ -271,6 +274,11 @@ let test_mutations_refuse_stale_mirror () =
       | Primary_missing -> check bool "missing primary is not recreated" false
           (Workspace_utils.path_exists config (schedules_path config))
       | Primary_unusable -> check string "unreadable primary is not replaced" broken
+          (Workspace_core.read_text config (schedules_path config))
+      | Finished_unusable ->
+        check string "unreadable finished file is not replaced" broken
+          (Workspace_core.read_text config (finished_schedules_path config));
+        check string "the primary beside it is not written" authoritative
           (Workspace_core.read_text config (schedules_path config))
     in
     let operations =
@@ -308,11 +316,12 @@ let test_mutations_refuse_stale_mirror () =
     check_preserved ();
     (* Restoring the known authoritative bytes permits subsequent mutations. *)
     Workspace_core.write_text config (schedules_path config) authoritative;
+    Workspace_core.write_text config (finished_schedules_path config) finished;
     ignore (insert_ok config (make_request ~schedule_id:"after-authority-restored" ()));
     match get_schedule config ~schedule_id:request.schedule_id with
     | Some stored -> check_status "cancelled schedule stays cancelled" Cancelled stored.status
     | None -> fail "cancelled schedule disappeared")
-    [Primary_missing; Primary_unusable]
+    [Primary_missing; Primary_unusable; Finished_unusable]
 ;;
 
 let test_startup_recovery_refuses_stale_running_mirror () =

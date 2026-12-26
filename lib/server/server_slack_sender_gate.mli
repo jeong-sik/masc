@@ -5,9 +5,8 @@
 
     The registered owner can reach the Keeper through a turn or the
     ambient lane. Opening the app's Messages tab keeps the viewing context
-    of the owner only. A code guest (RFC
-    connector-requests-and-human-approval §3.1) reaches it on the
-    turn path only, as a turn of the Keeper's chat queue. Writing a direct
+    of the owner only. Someone admitted by invitation reaches the Keeper
+    through the chat queue alone. Writing a direct
     message in the Messages tab is a turn. Opening the tab and the
     ambient lane admit no guest. A writer
     turned away on the turn path is told why in an ephemeral only they see;

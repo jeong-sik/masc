@@ -35,19 +35,25 @@ let role_of state user_id =
   else Authz_invite_event.Member
 ;;
 
-let member state (user_id, (principal : P.principal)) =
-  match Authz_external_identity.to_body principal.identity with
-  | Error error -> Error error
-  | Ok identity ->
-    let role = role_of state user_id in
-    Ok
-      (`Assoc
-          [ "user_id", `String (Authz_types.User_id.to_string user_id)
-          ; "identity", Authz_body.to_yojson identity
-          ; "role", `String (Authz_invite_event.role_label role)
-          ; "status", `String (status_name principal.status)
-          ; "held", `List (List.map (fun label -> `String label) (held state user_id))
-          ])
+let named state (user_id, (principal : P.principal)) =
+  Result.map
+    (fun identity ->
+      [ "user_id", `String (Authz_types.User_id.to_string user_id)
+      ; "identity", Authz_body.to_yojson identity
+      ; "role", `String (Authz_invite_event.role_label (role_of state user_id))
+      ])
+    (Authz_external_identity.to_body principal.identity)
+;;
+
+let member state ((user_id, (principal : P.principal)) as person) =
+  Result.map
+    (fun fields ->
+      `Assoc
+        (fields
+         @ [ "status", `String (status_name principal.status)
+           ; "held", `List (List.map (fun label -> `String label) (held state user_id))
+           ]))
+    (named state person)
 ;;
 
 let list (t : R.t) request =

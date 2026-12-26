@@ -55,19 +55,6 @@ CAMLprim value masc_native_lease_file(value directory, value name, value create)
   if (fd < 0) { errno = saved; caml_uerror("native lease openat", name); }
   CAMLreturn(Val_int(fd));
 }
-CAMLprim value masc_native_lease_holder(value descriptor) {
-  CAMLparam1(descriptor);
-  int fd = Int_val(descriptor);
-  struct flock lock;
-  memset(&lock, 0, sizeof(lock));
-  lock.l_type = F_WRLCK; lock.l_whence = SEEK_SET;
-  caml_enter_blocking_section();
-  int code = fcntl(fd, F_GETLK, &lock);
-  int saved = code < 0 ? errno : 0;
-  caml_leave_blocking_section();
-  if (code < 0) { errno = saved; caml_uerror("native lease F_GETLK", Nothing); }
-  CAMLreturn(Val_int(lock.l_type == F_UNLCK ? 0 : lock.l_pid));
-}
 CAMLprim value masc_native_lease_replace(value directory, value name, value bytes) {
   CAMLparam3(directory, name, bytes);
   static _Atomic unsigned long sequence = 0;

@@ -693,7 +693,7 @@ let codex_error_to_core_error ~runtime_id = function
          })
   (* Provider- and transport-side failures carry typed constructors so the
      lane rotation chain ([core_error_to_runtime_outcome] returns [None] for
-     [Internal _], which short-circuits [lane_should_retry]) can judge them.
+     [Internal _], which ends [Keeper_lane_walk.another_may_serve]) can judge them.
      Mirrors [claude_error_to_core_error] / [runtime_error_to_core_error]
      (antigravity). No catch-all: a new client error variant must decide
      its rotation class at compile time. *)
@@ -1134,6 +1134,16 @@ let note_admitted_effort ~keeper_name ~raw_trace_run ~model ~requested ~effectiv
     raw_trace_run
 ;;
 
+(* A faster answer uses more of the plan, so a turn whose step asks for one says
+   what was sent for it. Codex does not say at which speed it answered. *)
+let note_admitted_speed ~keeper_name ~model ~asked ~admitted =
+  Log.Keeper.info ~keeper_name
+    "Codex speed: model=%s asked=%s sent=%s"
+    model
+    (Runtime_speed.to_string asked)
+    (Option.fold ~none:"none" ~some:Runtime_speed.to_string admitted)
+;;
+
 (* The receipt is committed even if this cannot commit: startup and the
    maintenance pulse find it again. *)
 let wake_for_retained_result ~base_path ~keeper_name =
@@ -1499,6 +1509,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       { Runtime_codex_config.cli_path = config.cli_path
       ; isolated_home = None
       ; model = config.model
+      ; speed = config.speed
       ; context_window
       ; native = native_posture
       ; developer_instructions
@@ -1772,6 +1783,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~dynamic_tools
          ?reasoning_effort:requested_reasoning_effort
          ~on_reasoning_effort_resolved:(note_admitted_effort ~keeper_name ~raw_trace_run)
+         ~on_speed_resolved:(note_admitted_speed ~keeper_name)
          ~thread
          ~history
          ~developer_context

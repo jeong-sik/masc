@@ -78,7 +78,7 @@ let history_item (message : Runtime_codex_turn.history_message) =
 let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
     ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
     ~on_terminal_http_failure
-    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved =
+    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved ~on_speed_resolved =
   Runtime_codex_wire.send_control_request io ~id:1 ~method_:"initialize"
     ~params:
       (`Assoc
@@ -143,7 +143,11 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
             | [row] -> Ok row
             | [] | _ :: _ -> Runtime_codex_error.protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
           let* effective = Runtime_codex_account_probe.resolve_reasoning_effort row effort in
-          Ok (Some (row.Runtime_codex_account_probe.model, effective, next_request_id)))
+          let speed =
+            Option.bind config.Runtime_codex_config.speed (Runtime_codex_account_probe.offered_speed row) in
+          Ok (Some ( row.Runtime_codex_account_probe.model
+                   , { Runtime_codex_account_probe.effort = Some effective; speed }
+                   , next_request_id )))
     | (Runtime_codex_config.Ephemeral | Runtime_codex_config.Persistent Runtime_codex_config.Start), None | Runtime_codex_config.Persistent (Runtime_codex_config.Resume _), _ -> Ok None in
   let selected_model = match start_admission with
     | Some (model,_,_) -> Some model | None -> config.Runtime_codex_config.model in
@@ -226,16 +230,28 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     invoke_state_callback ~stage:"thread ready callback" (fun () ->
       on_thread_ready ~thread_id)
   in
-  let* reasoning_effort, next_request_id = match start_admission with
-    | Some (admitted_model,effective,next_request_id) when String.equal admitted_model model ->
-        Ok (Some effective,next_request_id)
+  let* admitted, next_request_id = match start_admission with
+    | Some (admitted_model,admitted,next_request_id) when String.equal admitted_model model ->
+        Ok (admitted,next_request_id)
     | Some _ -> Runtime_codex_error.protocol_error thread_method "created thread model differs from admitted account model"
     | None ->
-      admission ~model (fun () ->
-        Runtime_codex_account_probe.admit_reasoning_effort io ~model ~requested ~request_id:first_free_request_id) in
+      let admit () =
+        Runtime_codex_account_probe.admit io ~model ~effort:requested
+          ~speed:config.Runtime_codex_config.speed ~request_id:first_free_request_id in
+      (match requested with
+       | Some _ -> admission ~model admit
+       (* A speed refuses no turn, so an error here is the exchange's own. *)
+       | None -> admit ()) in
+  let { Runtime_codex_account_probe.effort = reasoning_effort; speed } = admitted in
   let* () = invoke_state_callback ~stage:"reasoning effort callback" (fun () ->
     on_reasoning_effort_resolved ~model ~requested ~effective:reasoning_effort;
     Ok ()) in
+  let* () = match config.Runtime_codex_config.speed with
+    | None -> Ok ()
+    | Some asked ->
+      invoke_state_callback ~stage:"speed callback" (fun () ->
+        on_speed_resolved ~model ~asked ~admitted:speed;
+        Ok ()) in
   let messages_to_inject =
     (match thread with Runtime_codex_config.Ephemeral | Runtime_codex_config.Persistent Runtime_codex_config.Start -> history | Runtime_codex_config.Persistent (Runtime_codex_config.Resume _) -> [])
     @ List.map (fun text -> { Runtime_codex_turn.role = Runtime_codex_turn.Developer; text }) developer_context
@@ -274,6 +290,12 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
               @ optional_field
                   "effort"
                   (Option.map Llm_provider.Reasoning_effort.to_string reasoning_effort)
+              (* For this turn alone. [serviceTier] would change the thread, and
+                 a step that stops saying a speed would go on being answered at
+                 it. *)
+              @ optional_field
+                  "serviceTierForTurn"
+                  (Option.map Runtime_codex_account_probe.service_tier speed)
               @ (match config.Runtime_codex_config.output_schema with
                  | None -> []
                  (* v2 TurnStartParams.outputSchema: "Optional JSON Schema used to
@@ -368,7 +390,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
-    ~on_reasoning_effort_resolved =
+    ~on_reasoning_effort_resolved ~on_speed_resolved =
   Runtime_codex_process.with_spawned_client ~on_context_submission
     ~mgr
     ~clock
@@ -388,6 +410,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
       ~dynamic_tools
       ~reasoning_effort
       ~on_reasoning_effort_resolved
+      ~on_speed_resolved
       ~thread
       ~history
       ~developer_context
@@ -490,6 +513,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_prompt_sent = fun () -> ())
     ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
+    ?(on_speed_resolved = fun ~model:_ ~asked:_ ~admitted:_ -> ())
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
@@ -579,6 +603,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_context_submission
               ~reasoning_effort
               ~on_reasoning_effort_resolved
+              ~on_speed_resolved
               ~thread
               ~history
               ~developer_context

@@ -108,6 +108,12 @@ let is_attachment_store_path path =
       not (String.equal id_seg "")
   | Some (Media_token _) | None -> false
 
+let attachment_id_of_path path =
+  match served_path (strip_query (String.trim path)) with
+  | Some (Attachment_id id) when not (String.equal id "" || String.contains id '/') ->
+      Some id
+  | Some (Attachment_id _ | Media_token _) | None -> None
+
 let attachment_path id = attachment_path_prefix ^ percent_encode (String.trim id)
 
 let canonical_attachment_base_path raw =

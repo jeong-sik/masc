@@ -1,8 +1,6 @@
 open Test_patchbay_core_fixture
 
-(* --- Walk declarations (RFC a-patch-cable-runs-a-named-keeper-walk §6
-   layer 1): a patch declares walks, and a save runs the walk laws on them.
-   --- *)
+(* Saving a patch checks its declared walks against the walk laws. *)
 
 let walk_slug raw =
   match Patchbay_first_class.validate_slug raw with
@@ -417,7 +415,7 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a peer's walk of the same id is another walk" true
         (save ~id:"second" (walk "imp") = []);
       (* A walk that reads its host's memory holds no tool that sends text
-         outside masc, and answers only into its host's inbox (§3.10). *)
+         outside masc, and answers only into its host's inbox. *)
       let recalls = walk "imp" ^ "memory = \"digest\"\n" in
       let answers_to keeper =
         Printf.sprintf
@@ -440,7 +438,7 @@ let test_saving_runs_the_walk_laws () =
               to = \"keeper:ana.in.inbox\"\n")
         = []);
       (* A reviewer is a walk of the same patch that runs only as a step of
-         the walks it reviews (§3.7). *)
+         the walks it reviews. *)
       let reviewed = walk "imp" ^ "review = \"check\"\n" in
       let checker extra =
         "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n" ^ extra
@@ -488,12 +486,9 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a peer's refused walk does not refuse this save" true
         (save ~id:"third" (walk "imp") = []))
 
-(* The guest path of RFC connector-requests-and-human-approval
-   §3.2, saved as an operator saves it. A Keeper's guest messages go to its
-   own guest turn, and its answers to its own guests, straight or through a
-   reviewer that borrows the same Keeper. Each rule refuses the save that
-   breaks it and names the Keeper and the patch; this is what an operator
-   reads. *)
+(* Save a connector path as an operator. A guest's message goes to the
+   same Keeper's turn. Its answer can pass through a reviewer that borrows
+   that Keeper. A refused save identifies both the Keeper and the patch. *)
 let test_saving_holds_the_guest_path_to_its_laws () =
   let save ~config_root ~id text =
     let doc =
@@ -580,8 +575,7 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   check_save "a guest path straight to the guests" [] (asks ^ replies);
   check_save "a guest path through a reviewer" []
     (walk "check" "imp" ^ asks ^ reviewed_by "check");
-  (* A walk that washes a guest's words before the turn is the next RFC's.
-     Until then the patch is not saved, so none is saved that does not run. *)
+  (* A message cable must reach the turn directly. *)
   check_save "a walk between the guest message and the guest turn"
     [ message_elsewhere; turn_other_input () ]
     (walk "wash" "imp"
@@ -1276,7 +1270,7 @@ let test_scanning_runs_the_walk_laws () =
                row.detail ))
            scan.refused_patches))
 
-(* A walk runs a Keeper's persona and runtime (RFC §3.10), so a patch that
+(* A walk runs a Keeper's persona and runtime, so a patch that
    declares one is written and deleted with Operator authority, as a patch
    with an in.act cable is. *)
 let guard_header = "[patch]\nname = \"Approval\"\noperator_authority = true\n"
@@ -1670,7 +1664,7 @@ let test_a_cable_as_the_walk_law_reads_it () =
        ~from_port:Patchbay_first_class.Out_turn_closed
        ~to_target:(Patchbay_first_class.Mod_keeper "imp")
        ~to_port:Patchbay_first_class.In_keeper_inbox);
-  (* A guest jack is read with its Keeper and patch, and an answer cable
+  (* A connector jack is read with its Keeper and patch, and an answer cable
      with the walk it names as its reviewer. *)
   let imp_guests = { Patchbay_walks.connector_keeper = "imp"; patch_id = "p" } in
   let keeper_imp = Patchbay_first_class.Mod_keeper "imp" in

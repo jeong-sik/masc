@@ -253,7 +253,8 @@ module KeeperVision : sig
   val candidate_backoff_max_sec_env : string
   val candidate_backoff_max_sec_toml_key : string
 
-  (** Max inter-candidate backoff, clamped to [base, 30] seconds. *)
+  (** Max inter-candidate backoff, clamped to [0, 30] seconds. The base
+      delay waits no longer than this either. *)
   val candidate_backoff_max_sec : unit -> float
 
   val max_dimension_env : string
@@ -307,8 +308,7 @@ end
 
 (** {1 Patch walks} *)
 
-(** How many patch walks run at once and how long their answers stay (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.4, §3.5). Each value comes from
+(** How many patch walks run at once and how long their answers stay. Each value comes from
     the runtime file alone: the [*_env_key] names are the keys the boot store
     keeps the file's values under. *)
 module KeeperPatchWalks : sig

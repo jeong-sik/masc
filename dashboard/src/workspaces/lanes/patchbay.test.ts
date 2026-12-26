@@ -45,7 +45,8 @@ import {
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
-import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
+import { validatePatchSlug } from '../../lib/patchbay-slug'
+import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -1234,7 +1235,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
   })
 
-  it('names the channels of an owner-mention cable without opening its settings', async () => {
+  it('keeps channel labels and settings with their own app when two teams use the same channel id', async () => {
     resetRelayEnvironmentForTest()
     onTestFinished(resetAuthStateForTests)
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1243,16 +1244,23 @@ describe('PatchbayRack DOM integration', () => {
       const request = parseGraphqlRequest(String(input))
       if (request?.op !== 'GateSlackAppChannelsReadQuery') return new Response('{}', { status: 503 })
       asked.push(request.vars)
+      const name = request.vars['keeper'] === 'imp' ? 'general' : 'builds'
       return new Response(JSON.stringify({
-        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name: 'general' }] },
+        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name }] },
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     })
     const calls = connectorCable('calls', 'keeper:imp.out.owner_mention', 'keeper:imp.in.inbox')
+    const other = connectorCable('other', 'keeper:b-1.out.owner_mention', 'keeper:b-1.in.inbox')
     const rack = await mountConnectorPatch({
-      walks: [], cables: [{ ...calls, whenFilter: 'channel:C0123456789,G0987' }],
+      walks: [], cables: [
+        { ...calls, whenFilter: 'channel:C0123456789,G0987' },
+        { ...other, whenFilter: 'channel:C0123456789' },
+      ],
     })
     await waitFor(() => expect(rack.getByTestId('pb-flow-chip-1').textContent).toContain('채널 #general, G0987'))
-    expect(asked).toEqual([{ keeper: 'imp' }])
+    expect(rack.getByTestId('pb-flow-chip-2').textContent).toContain('채널 #builds')
+    expect(asked).toHaveLength(2)
+    expect(asked).toEqual(expect.arrayContaining([{ keeper: 'imp' }, { keeper: 'b-1' }]))
     await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
     const settings = rack.getByTestId('pb-cable-channels')
     expect(settings.textContent).toContain('채널 #general, G0987')

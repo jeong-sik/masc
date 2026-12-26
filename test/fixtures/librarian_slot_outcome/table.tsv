@@ -180,7 +180,7 @@ runtime_acp_error.mli	error	Host_turn_failed	refusal = Some signal	> retry.mli s
 runtime_acp_error.mli	error	Client_closed	-	Silent Lost	masc closed the client
 runtime_acp_error.mli	error	Message_over_client_limit	-	Refused (Sized Input_too_large)	masc measured the message and did not send it
 retry.mli	signal_refusal	Signal_context_overflow	the host did not run the request	Refused (Sized Input_too_large)	JSON-RPC's own refusal of the request, so nothing was generated
-retry.mli	signal_refusal	Signal_context_overflow	a turn failed	Refused (Sized Window_reached)	the error does not say whether the answer had begun
+retry.mli	signal_refusal	Signal_context_overflow	a turn failed	Refused (Sized Window_reached)	the answer may have begun before the error
 retry.mli	signal_refusal	Signal_request_body_too_large	-	Refused (Sized Input_too_large)	HTTP 413
 retry.mli	signal_refusal	Signal_hard_quota	-	Silent Busy	the account's quota
 retry.mli	signal_refusal	Signal_rate_limited	-	Silent Busy	the account's rate

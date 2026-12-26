@@ -95,7 +95,8 @@ let test_cli_workspace_ignores_the_environment () =
     (fun () ->
        match Cli_args.parse ~env ~cwd [] with
        | Cli_args.Run cfg ->
-         Alcotest.(check string) "the current workspace names the session" cwd cfg.base_path;
+         Alcotest.(check (option string)) "the current workspace names the session"
+           (Some cwd) (Result.to_option cfg.base_path);
          Alcotest.(check int) "the port saved for the workspace" 9000 cfg.port;
          Alcotest.(check string) "workspace" (Filename.basename cwd) cfg.workspace
        | Cli_args.Info _ | Cli_args.Parse_error _ ->
@@ -105,7 +106,8 @@ let test_cli_named_workspace_root () =
   let cwd = Unix.realpath (Filename.get_temp_dir_name ()) in
   match Cli_args.parse ~env:empty_env ~cwd [ "--base-path"; "./.masc" ] with
   | Cli_args.Run cfg ->
-      Alcotest.(check string) "workspace root above .masc" cwd cfg.base_path;
+      Alcotest.(check (option string)) "workspace root above .masc" (Some cwd)
+        (Result.to_option cfg.base_path);
       Alcotest.(check bool) "named workspace" true cfg.base_path_explicit
   | Cli_args.Info _ | Cli_args.Parse_error _ ->
       Alcotest.fail "expected valid Run config"
@@ -133,8 +135,9 @@ let test_cli_flags_and_urls () =
       Alcotest.(check string) "scheme" "http" cfg.scheme;
       Alcotest.(check string) "host" "127.0.0.1" cfg.host;
       Alcotest.(check int) "port" 9123 cfg.port;
-      Alcotest.(check string) "base_path" "/tmp/fake-home/my-workspace"
-        cfg.base_path;
+      Alcotest.(check (option string)) "base_path"
+        (Some (Filename.concat (Unix.realpath "/tmp") "fake-home/my-workspace"))
+        (Result.to_option cfg.base_path);
       Alcotest.(check string) "workspace" "my-workspace" cfg.workspace;
       Alcotest.(check bool) "theme" true
         (Theme.equal_preset cfg.theme Theme.Arcade_hi);

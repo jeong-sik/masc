@@ -2359,7 +2359,7 @@ let test_discord_attachments_held_before_approval () =
         | Error detail -> fail detail);
        check bool "a passed check changes no file" true (retention () = ephemeral);
        let promoted files =
-         Masc.Keeper_discord_post_files.promoted ~base_path
+         Masc.Keeper_discord_post_files.promoted ~base_path ~keeper:"alice"
            files
        in
        (match promoted (SP.Files (ephemeral_id, [])) with
@@ -3055,7 +3055,7 @@ let test_slack_files_args_and_replay () =
          (retention_of ephemeral_id = ephemeral);
        (match
           Masc.Keeper_surface_slack_post.slack_files_promoted
-            ~base_path (SP.Slack_files (ephemeral_id, []))
+            ~base_path ~keeper:"alice" (SP.Slack_files (ephemeral_id, []))
         with
         | Ok () -> ()
         | Error detail -> fail detail);

@@ -170,18 +170,26 @@ Create one with `masc_schedule_lane_act_create` and change it with
 `masc_schedule_create` and `masc_schedule_update` wake a Keeper and take
 neither field. The recurrence and due-time fields are the same in both pairs.
 
-`installation_id` is the declaration id. Creation checks only that it is not
-blank and that `action` is an object. Whether the action fits the package's
-schema is checked when the action is handed to a worker, against that worker.
+`installation_id` is the declaration id. Creation and change check that it is
+not blank, that `action` is an object, and that the caller could request the
+action directly. A change keeps the schedule's scheduler, so it also checks that
+they could request the action. An installation id that no declaration or saved
+instance has yet is accepted. Whether the action fits the package's schema is
+checked when the action is handed to a worker, against that worker.
 
 Each due occurrence is queued through the same path as a direct action
 request:
 
 - The request id is the occurrence id. The requester is
   `schedule:<schedule_id>:<scheduler id>`. The occurrence is checked with the
-  access a direct action request of the scheduler would have: an operator's
-  schedule as the operator, a Keeper's as that Keeper. Removing a Keeper
-  cancels the Lane action schedules it created.
+  access a direct action request of the scheduler would have at that time: a
+  person's schedule as that person, an administrator's as the operator, a
+  Keeper's as that Keeper. On an installation that not everyone may read, the
+  schedule of a person whose account was disabled, or who is no longer an
+  administrator where only the operator may act, is refused with
+  `scheduler_not_allowed`. While the server cannot read its authorization records, an
+  occurrence for such an installation stays due. Removing a Keeper cancels the
+  Lane action schedules it created.
 - The occurrence stays due until its action has started. Then it succeeds, and
   its schedule history names the receipt (`installation_id`, `instance_id`,
   `request_id`). What came of the action is the receipt's to say.
@@ -216,8 +224,9 @@ request:
 An occurrence fails with a reason, and a later recurrence tries again, when the
 declaration is missing (`declaration_missing`) or disabled
 (`declaration_disabled`), when the worker could not record the start
-(`start_not_recorded`), or when the worker's action port, its schema or the
-scheduler's access refuses the action (`action_refused`).
+(`start_not_recorded`), when the scheduler may not use the Add-on now
+(`scheduler_not_allowed`), or when the worker's action port or its schema
+refuses the action (`action_refused`).
 
 ## Artifact output
 

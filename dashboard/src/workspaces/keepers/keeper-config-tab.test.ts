@@ -1227,6 +1227,24 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
 
+  it('does not save a microVM that cannot hold the Keeper to its list of hosts', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container', 'microsandbox', 'nerdctl_kata'] }
+    const image = keeperField('sandbox_image', 'string', 'base')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm, image])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(microvm)), { target: { value: 'nerdctl_kata' } })
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.change(view.getByLabelText(nameOf(network)), { target: { value: 'inherit' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
+  })
+
   it('saves another setting of a Keeper whose stored network does not go with its environment', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
     const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }

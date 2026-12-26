@@ -123,3 +123,59 @@ let counts_from gone now = function
 
 let due =
   (<=)
+
+type ('limits, 'query) access =
+| Counting_off
+| Invalid_values of string
+| Unknown_channel of 'query
+| Show of 'limits * 'query
+
+(** val report :
+    'a1 option -> (unit -> ('a2, string) result) -> ('a2 -> bool) -> ('a1,
+    'a2) access **)
+
+let report counting read known =
+  match counting with
+  | Some settings ->
+    (match read () with
+     | Ok asked ->
+       if known asked then Show (settings, asked) else Unknown_channel asked
+     | Error why -> Invalid_values why)
+  | None -> Counting_off
+
+(** val includes : string option -> string -> bool **)
+
+let includes requested channel =
+  match requested with
+  | Some named -> (=) named channel
+  | None -> true
+
+(** val first_hour : int -> int -> int -> int **)
+
+let first_hour width current hours =
+  (fun a b -> if a <= b then 0 else a - b) current
+    (( * )
+      ((fun a b -> if a <= b then 0 else a - b) hours (Stdlib.Int.succ 0))
+      width)
+
+(** val complete : int -> int -> int -> bool **)
+
+let complete width start now =
+  (<=) ((+) start width) now
+
+(** val newest :
+    (int -> 'a1 list -> bool) -> int -> 'a1 list -> (int * 'a1 list) option **)
+
+let rec newest fits omitted rows = match rows with
+| [] -> None
+| _ :: later ->
+  if fits omitted rows
+  then Some (omitted, rows)
+  else newest fits (Stdlib.Int.succ omitted) later
+
+(** val page : (int -> 'a1 list -> bool) -> 'a1 list -> int * 'a1 list **)
+
+let page fits rows =
+  match newest fits 0 rows with
+  | Some result -> result
+  | None -> (0, rows)

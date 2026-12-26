@@ -51,6 +51,11 @@ val supporting_keepers : World_memory_types.world_fact -> string list
 (** The number of recorded proposers in the validated provenance. *)
 val support_count : World_memory_types.world_fact -> int
 
+(** Shared, active facts and the number of contradictions between them in
+    a snapshot the caller already read. Does not read the change log. *)
+val shared_facts_and_conflict_count :
+  World_memory_store.consistent_snapshot -> World_memory_types.world_fact list * int
+
 (** [Missing] when {!World_memory_store.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at
     all or at its file. *)

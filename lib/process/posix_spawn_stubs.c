@@ -533,24 +533,19 @@ CAMLprim value masc_process_group_members(value v_pgid)
 }
 
 #if defined(__APPLE__)
-/* The kernel's process table row for the process numbered [number]. A
-   number that is no pid (0 or less, or past pid_t) has no row; without this
-   check the cast would read another process's row. For a pid nobody holds
-   the sysctl still answers 0, with no row (size 0). Any other answer is a
-   table that did not say. */
-enum masc_process_row_answer { MASC_ROW_FOUND, MASC_ROW_ABSENT, MASC_ROW_UNREADABLE };
-
-static enum masc_process_row_answer masc_process_row(intnat number, struct kinfo_proc *info)
+/* Whether the kernel's process table gave the row of the process numbered
+   [number], read into [info]. A number that is no pid (0 or less, or past
+   pid_t) has no row; without this check the cast would read another
+   process's row. */
+static int masc_process_row(intnat number, struct kinfo_proc *info)
 {
   pid_t pid = (pid_t)number;
-  if (number <= 0 || (intnat)pid != number) return MASC_ROW_ABSENT;
+  if (number <= 0 || (intnat)pid != number) return 0;
   size_t size = sizeof(*info);
   int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid };
   memset(info, 0, sizeof(*info));
-  if (sysctl(mib, 4, info, &size, NULL, 0) != 0) return MASC_ROW_UNREADABLE;
-  if (size == 0) return MASC_ROW_ABSENT;
-  if (size == sizeof(*info) && info->kp_proc.p_pid == pid) return MASC_ROW_FOUND;
-  return MASC_ROW_UNREADABLE;
+  return sysctl(mib, 4, info, &size, NULL, 0) == 0
+    && size == sizeof(*info) && info->kp_proc.p_pid == pid;
 }
 #endif
 
@@ -568,46 +563,14 @@ CAMLprim value masc_process_start_time(value v_pid)
   intnat number = Long_val(v_pid);
   struct kinfo_proc info;
   caml_enter_blocking_section();
-  enum masc_process_row_answer ans = masc_process_row(number, &info);
+  int found = masc_process_row(number, &info);
   caml_leave_blocking_section();
-  if (ans == MASC_ROW_FOUND) {
+  if (found) {
     char buffer[64];
     snprintf(buffer, sizeof(buffer), "darwin:%ld.%06ld",
              (long)info.kp_proc.p_starttime.tv_sec, (long)info.kp_proc.p_starttime.tv_usec);
     text = caml_copy_string(buffer);
     result = caml_alloc_some(text);
-  }
-#endif
-  CAMLreturn(result);
-}
-
-/* Observe only: the parent the kernel records for process [pid], from the
-   kernel's process table, without starting another process. A zombie is
-   still in the table, so a child not yet reaped reads too. On Darwin,
-   Some (Some ppid) for a row, and Some None when the table holds no such
-   process. None when the table did not answer, and on every other
-   platform. */
-CAMLprim value masc_process_parent_pid(value v_pid)
-{
-  CAMLparam1(v_pid);
-  CAMLlocal2(result, parent);
-  result = Val_none;
-#if defined(__APPLE__)
-  intnat number = Long_val(v_pid);
-  struct kinfo_proc info;
-  caml_enter_blocking_section();
-  enum masc_process_row_answer ans = masc_process_row(number, &info);
-  caml_leave_blocking_section();
-  switch (ans) {
-  case MASC_ROW_FOUND:
-    parent = caml_alloc_some(Val_int(info.kp_eproc.e_ppid));
-    result = caml_alloc_some(parent);
-    break;
-  case MASC_ROW_ABSENT:
-    result = caml_alloc_some(Val_none);
-    break;
-  case MASC_ROW_UNREADABLE:
-    break;
   }
 #endif
   CAMLreturn(result);

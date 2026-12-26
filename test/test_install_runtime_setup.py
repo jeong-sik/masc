@@ -790,12 +790,17 @@ base_url = "https://voice.fixture.invalid/v1"
             self.assertEqual(standalone.read_text(), 'unused invalid JSON')
 
     def test_an_endpoint_name_collision_does_not_replace_a_provider(self):
-        with self.workspace(self.REMOTE_TTS.replace('remote-tts', 'macos-say')) as (base, runtime):
-            before = runtime.read_bytes()
-            result = self.configure(base, '--voice', 'Yuna')
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('already names another provider', result.stderr)
-            self.assertEqual(runtime.read_bytes(), before)
+        for endpoint_id, provider, arguments in (
+                ('macos-say', self.REMOTE_TTS.replace('remote-tts', 'macos-say'),
+                 ('--voice', 'Yuna')),
+                ('whisper-local', self.REMOTE_STT.replace('remote-stt', 'whisper-local'),
+                 ('--model', '/fixture/ggml.bin'))):
+            with self.subTest(arguments=arguments), self.workspace(provider) as (base, runtime):
+                before = runtime.read_bytes()
+                result = self.configure(base, *arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(endpoint_id, result.stderr)
+                self.assertEqual(runtime.read_bytes(), before)
 
 
 if __name__ == '__main__':

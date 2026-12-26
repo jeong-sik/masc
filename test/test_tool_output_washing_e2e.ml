@@ -9,8 +9,8 @@
         \u2193 provider-bound message keeps marker
       [Keeper_artifact_read.handle]
         \u2193 one bounded typed page
-      [Server_routes_http_routes_artifacts.blob_response]
-        \u2193 JSON envelope with full content
+      [Server_routes_http_routes_artifacts.artifact_bytes]
+        \u2193 the stored bytes
 
     Marker projection, explicit model retrieval, and dashboard retrieval must
     all resolve the same Workspace base path without putting full bytes back
@@ -296,24 +296,12 @@ let test_full_flow_externalize_reference_serve () =
        | Tool_result.Failed _ | Tool_result.Deferred () ->
          Alcotest.fail "public-read artifact capability was rejected");
 
-      (* Step 7: The HTTP endpoint helper receives the same explicit Workspace
-         base path as the producer and returns the same bytes. *)
-      let json, status = A.blob_response ~base_path:dir ~sha256 in
-      Alcotest.(check bool) "endpoint returns 200" true (status = `OK);
-      let envelope_content =
-        Yojson.Safe.Util.(json |> member "content" |> to_string)
-      in
-      Alcotest.(check string) "endpoint payload matches"
-        payload envelope_content;
-      let envelope_bytes =
-        Yojson.Safe.Util.(json |> member "bytes" |> to_int)
-      in
-      Alcotest.(check int) "endpoint bytes count"
-        (String.length payload) envelope_bytes;
-      let envelope_sha =
-        Yojson.Safe.Util.(json |> member "sha256" |> to_string)
-      in
-      Alcotest.(check string) "endpoint sha matches" sha256 envelope_sha)
+      (* Step 7: The HTTP download receives the same explicit Workspace base
+         path as the producer and returns the same bytes. *)
+      match A.artifact_bytes ~base_path:dir ~sha256 with
+      | Ok (Some bytes) -> Alcotest.(check string) "download matches" payload bytes
+      | Ok None -> Alcotest.fail "the HTTP download did not find the artifact"
+      | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
 
 (* --- Endpoint validation rejects bad shas --- *)
 

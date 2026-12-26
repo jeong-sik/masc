@@ -4,6 +4,7 @@ module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 module Keeper_turn_input_limit = Masc.Keeper_turn_input_limit
@@ -137,10 +138,10 @@ let test_an_effect_fence_holds_the_walk_before_the_spare () =
     in
     let attempts = ref [] and deferred = ref [] in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
-        ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+        ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
         ~runtime_id:"mine" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -367,7 +368,7 @@ max-context = 200000
         ~raw_trace:None ~walk_owner ~runtime_id:order ~keeper_name ~base_path
         ?official_client_continuation ?on_request_execution_ready
         ~runtime_retry_deferral:
-          { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle
+          { Keeper_walk_deferral.continuation = Keeper_walk_deferral.Restart_cycle
           ; on_deferred = (fun _ -> Alcotest.fail "this turn cannot defer another candidate") }
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~system_prompt:"Test candidate admission." ~goal:"Answer from an admitted candidate."
@@ -656,7 +657,7 @@ let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () 
     let err = rate_limit_error_from_a_429
         ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
     let terminal = ref None and mark = ref None in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    let result = Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:assignment_id ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1021,7 +1022,7 @@ let test_past_input_limit_of_deferral () =
     | Error detail -> Alcotest.fail detail
   in
   let check_policy label expected deferral =
-    let actual = Keeper_turn_driver.For_testing.past_input_limit_of_deferral deferral in
+    let actual = Keeper_walk_deferral.past_input_limit deferral in
     match expected, actual with
     | Keeper_turn_input_limit.Rolls_over, Keeper_turn_input_limit.Rolls_over
     | Keeper_turn_input_limit.Runs_to_size_refusal, Keeper_turn_input_limit.Runs_to_size_refusal -> ()
@@ -1031,21 +1032,21 @@ let test_past_input_limit_of_deferral () =
       Alcotest.failf "%s: expected Runs_to_size_refusal, got Rolls_over" label
   in
   check_policy "heartbeat lane rolls over" Keeper_turn_input_limit.Rolls_over
-    (Some { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle; on_deferred = ignore });
+    (Some { Keeper_walk_deferral.continuation = Keeper_walk_deferral.Restart_cycle; on_deferred = ignore });
   check_policy "message op (admitted input) rolls over" Keeper_turn_input_limit.Rolls_over
-    (Some { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore });
+    (Some { Keeper_walk_deferral.continuation = resume_chat_operation; on_deferred = ignore });
   check_policy "message op (runtime retry) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
-       { Keeper_lane_walk.continuation =
-           Keeper_lane_walk.Resume_operation_checkpoint
-             { operation_id; start = Keeper_lane_walk.From_runtime_retry }
+       { Keeper_walk_deferral.continuation =
+           Keeper_walk_deferral.Resume_operation_checkpoint
+             { operation_id; start = Keeper_walk_deferral.From_runtime_retry }
        ; on_deferred = ignore
        });
   check_policy "message op (other continuation) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
-       { Keeper_lane_walk.continuation =
-           Keeper_lane_walk.Resume_operation_checkpoint
-             { operation_id; start = Keeper_lane_walk.From_other_continuation }
+       { Keeper_walk_deferral.continuation =
+           Keeper_walk_deferral.Resume_operation_checkpoint
+             { operation_id; start = Keeper_walk_deferral.From_other_continuation }
        ; on_deferred = ignore
        });
   check_policy "run without lane continuation runs to size refusal"
@@ -1305,7 +1306,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
                ~checkpoint_progress:(Checkpoints.progress checkpoints)
                ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
                ~runtime_retry_deferral:
-                 { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
+                 { Keeper_walk_deferral.continuation = resume_chat_operation; on_deferred = ignore }
                ~on_model_input_window_observation:(fun ~measurement:_ obs ->
                  turn1_window := Some obs)
                ~sw ~net ()
@@ -1381,7 +1382,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
         ~hooks:(turn_context_hooks ())
         ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
         ~runtime_retry_deferral:
-          { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
+          { Keeper_walk_deferral.continuation = resume_chat_operation; on_deferred = ignore }
         ~on_model_input_window_observation:(fun ~measurement:_ obs ->
           turn2_window := Some obs)
         ~sw ~net ()
@@ -1442,10 +1443,10 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
       result, List.length !requests, !tool_calls
     in
     let msg_deferral =
-      { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
+      { Keeper_walk_deferral.continuation = resume_chat_operation; on_deferred = ignore }
     in
     let hb_deferral =
-      { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle; on_deferred = ignore }
+      { Keeper_walk_deferral.continuation = Keeper_walk_deferral.Restart_cycle; on_deferred = ignore }
     in
     (match
        run_case ~keeper_name:"msg-op-mid-turn" ~runtime_retry_deferral:msg_deferral

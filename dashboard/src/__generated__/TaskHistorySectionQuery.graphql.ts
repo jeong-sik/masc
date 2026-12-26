@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6b41f656d32724a068ca6abc1288438b>>
- * @relayHash e55a78e6a1be594a11128c627b77d141
+ * @generated SignedSource<<37169c84c533ffe954cac7ba7a6919ab>>
+ * @relayHash 5907da33ae70b98778905d5bed1f9bd3
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7f1a85b204f1cead0de80eab02bfb08115b1500b68c3aa62a23bd4ef8161de4f
+// @relayRequestID e8beb60c97b5c35ec9fb9590ec00224ea163078518674264bd4c3b129643d368
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -110,21 +110,7 @@ v5 = [
     "value": 20
   }
 ],
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "file",
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "offset",
-  "storageKey": null
-},
-v8 = [
+v6 = [
   {
     "alias": null,
     "args": null,
@@ -159,6 +145,13 @@ v8 = [
               {
                 "alias": null,
                 "args": null,
+                "kind": "ScalarField",
+                "name": "cursor",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
                 "concreteType": "TaskHistoryEvent",
                 "kind": "LinkedField",
                 "name": "node",
@@ -168,27 +161,11 @@ v8 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
-                    "name": "source",
-                    "storageKey": null
-                  },
-                  (v6/*:: as any*/),
-                  (v7/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
                     "name": "eventJson",
                     "storageKey": null
                   },
                   (v2/*:: as any*/)
                 ],
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "cursor",
                 "storageKey": null
               }
             ],
@@ -222,36 +199,8 @@ v8 = [
           {
             "alias": null,
             "args": null,
-            "concreteType": null,
-            "kind": "LinkedField",
-            "name": "problem",
-            "plural": false,
-            "selections": [
-              (v2/*:: as any*/),
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  (v6/*:: as any*/),
-                  (v7/*:: as any*/)
-                ],
-                "type": "TaskHistoryInvalidEvent",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "entry",
-                    "storageKey": null
-                  }
-                ],
-                "type": "TaskHistoryInvalidLayout",
-                "abstractKey": null
-              }
-            ],
+            "kind": "ScalarField",
+            "name": "unreadableRows",
             "storageKey": null
           }
         ],
@@ -323,13 +272,13 @@ return {
           (v2/*:: as any*/),
           {
             "kind": "InlineFragment",
-            "selections": (v8/*:: as any*/),
+            "selections": (v6/*:: as any*/),
             "type": "TaskInspectionBacklog",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": (v8/*:: as any*/),
+            "selections": (v6/*:: as any*/),
             "type": "TaskInspectionArchive",
             "abstractKey": null
           },
@@ -340,12 +289,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "e55a78e6a1be594a11128c627b77d141",
-    "id": "7f1a85b204f1cead0de80eab02bfb08115b1500b68c3aa62a23bd4ef8161de4f",
+    "cacheID": "5907da33ae70b98778905d5bed1f9bd3",
+    "id": "e8beb60c97b5c35ec9fb9590ec00224ea163078518674264bd4c3b129643d368",
     "metadata": {},
     "name": "TaskHistorySectionQuery",
     "operationKind": "query",
-    "text": "query TaskHistorySectionQuery(\n  $taskId: String!\n) {\n  taskInspection(taskId: $taskId) {\n    __typename\n    ... on TaskInspectionBacklog {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionArchive {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionDeletionRecorded {\n      __typename\n    }\n    ... on TaskInspectionInvalidRequest {\n      detail\n    }\n    ... on TaskInspectionNotObserved {\n      __typename\n    }\n    ... on TaskInspectionUnavailable {\n      __typename\n    }\n  }\n}\n\nfragment TaskHistorySectionList_task on Task {\n  id\n  history(first: 20) {\n    edges {\n      node {\n        source\n        file\n        offset\n        eventJson\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    problem {\n      __typename\n      ... on TaskHistoryInvalidEvent {\n        file\n        offset\n      }\n      ... on TaskHistoryInvalidLayout {\n        entry\n      }\n      ... on TaskHistorySourceChanged {\n        __typename\n      }\n      ... on TaskHistoryUnavailable {\n        __typename\n      }\n    }\n  }\n}\n"
+    "text": "query TaskHistorySectionQuery(\n  $taskId: String!\n) {\n  taskInspection(taskId: $taskId) {\n    __typename\n    ... on TaskInspectionBacklog {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionArchive {\n      task {\n        ...TaskHistorySectionList_task\n        id\n      }\n    }\n    ... on TaskInspectionDeletionRecorded {\n      __typename\n    }\n    ... on TaskInspectionInvalidRequest {\n      detail\n    }\n    ... on TaskInspectionNotObserved {\n      __typename\n    }\n    ... on TaskInspectionUnavailable {\n      __typename\n    }\n  }\n}\n\nfragment TaskHistorySectionList_task on Task {\n  id\n  history(first: 20) {\n    edges {\n      cursor\n      node {\n        eventJson\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableRows\n  }\n}\n"
   }
 };
 })();

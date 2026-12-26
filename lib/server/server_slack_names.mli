@@ -41,7 +41,8 @@ val user_directory_of :
   Slack_user_directory.t
 
 val learn_channel_names :
-  sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> keeper_name:string -> bot_token:string -> unit
+  sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> keeper_name:string -> team_id:string ->
+  bot_token:string -> unit
 
 val learn_usergroup_names :
   sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string ->

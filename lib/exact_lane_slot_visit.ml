@@ -230,8 +230,8 @@ let acp (error : Runtime_acp_error.error) : 'rejection Outcome.unanswered =
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
   | Rpc_error { code; refusal = Some signal; _ } when acp_request_not_run code ->
     acp_refusal ~overflow:Input_too_large signal
-  (* The error of a turn the host ran does not say whether the answer had
-     begun, so its overflow is not read as one before generation. *)
+  (* A turn the host ran can fail after its answer began, so its overflow is
+     not read as one before generation. *)
   | Rpc_error { refusal = Some signal; _ } | Host_turn_failed { refusal = Some signal; _ } ->
     acp_refusal ~overflow:Window_reached signal
   | Invalid_config _ | Login_missing | Spawn_refused _ -> Silent Unavailable

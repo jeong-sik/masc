@@ -23,7 +23,7 @@
     as it was: the ledger is append-only. A row read back must still have the
     length, Keeper, ts and execution id its index entry names. A missed edit
     is found when a later process reads the whole prefix, and every row of the
-    file then counts as new. Storage ownership optimization is separate.
+    file is then indexed again. Storage ownership optimization is separate.
 
     There is no gate. Each read advances the index to the ledger's
     current end before it queries, so "is the index current" is not a
@@ -36,44 +36,6 @@
 
 val database_path : ledger_dir:string -> string
 (** Where the index for the ledger rooted at [ledger_dir] lives. *)
-
-type position
-type frontier
-(** A set of append positions, one per dated file identity. Positions come
-    from the authoritative ledger, not row counts or observation timestamps. *)
-
-val empty_frontier : frontier
-val merge_frontiers : frontier -> frontier -> frontier
-val equal_frontiers : frontier -> frontier -> bool
-val covers : frontier -> position -> bool
-val frontier_to_json : frontier -> Yojson.Safe.t
-val frontier_of_json : Yojson.Safe.t -> (frontier, string) result
-
-type 'a positioned = { position : position; value : 'a }
-type 'a batch =
-  { frontier : frontier; retained : frontier; rows : 'a positioned list }
-
-val rows_after :
-  store:Dated_jsonl.t -> keeper_name:string -> after:frontier ->
-  project:(Yojson.Safe.t -> 'a option) -> ('a batch, string) result
-(** Read every row beyond [after], with no tail-size cutoff. Each row is read
-    back from the ledger and handed to [project], which keeps what the caller
-    needs (or [None] to skip the row); the parsed body is dropped before the
-    next row is read, so a first read over a large ledger holds only the
-    projections. Rows come back in descending file/append-offset order. This
-    order does not infer chronology from provider or host timestamps. The
-    returned frontier is the exact indexed snapshot queried, including files
-    with no new rows. [retained] names the prior file positions still present;
-    callers discard cached rows outside it after replacement, shrink or
-    retention. A file gets a new generation when the index finds it replaced,
-    shrunk or rewritten, so a position from the old generation covers none of
-    its rows and the file is read from its beginning. Removed files disappear
-    from the returned frontier. *)
-
-val current_frontier :
-  store:Dated_jsonl.t -> keeper_name:string -> (frontier, string) result
-(** The current committed append positions, without reading row bodies.
-    Pending appends must be flushed by the caller before recording a boundary. *)
 
 val latest_by_keeper :
   store:Dated_jsonl.t ->

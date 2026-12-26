@@ -57,6 +57,8 @@
   masc.runtime
   masc.server
   masc.fs_compat
+  masc.skill_config
+  masc.skill_snapshot
   masc_workspace
   masc_tui_core
   masc_tui_protocol

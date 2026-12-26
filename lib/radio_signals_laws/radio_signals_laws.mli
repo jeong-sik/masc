@@ -141,3 +141,12 @@ val stands : bool -> kind -> bool
 val paused : signal -> stop -> bool
 
 val watched : bool -> signal -> watch
+
+type notice =
+| From_wire
+| From_listener
+
+val using_line : ('a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+
+val presenter_line :
+  ('a1 -> bool) -> notice -> 'a1 option -> 'a1 -> 'a1 -> 'a1

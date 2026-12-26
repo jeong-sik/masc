@@ -3,7 +3,7 @@
 import type { Grip, Ground } from '../kit/hand'
 import { askOnPile, placeOnPile } from '../kit/pile'
 import type { Measure } from '../kit/words'
-import type { Box, LookHand, StageSize, Thing } from '../look'
+import type { Box, StageSize, Thing } from '../look'
 import type { LanesScene } from '../scene'
 import { boardOf, type Board, type HeldBoard } from './board'
 import { awayFrom, cablesOf, tagRoom, thicknessFor, trunkPath, type Cables, type Point } from './cables'
@@ -62,6 +62,9 @@ export function planOf(scene: LanesScene, { width, height }: Pick<StageSize, 'wi
 }
 
 export function keeperAt(plan: Plan, x: number, y: number): string | null {
+  // A neighbouring key's padding must never steal a point on the painted key.
+  const exact = plan.board.cells.find(c => within(c, x, y)) ?? plan.board.studs.find(s => within(s, x, y))
+  if (exact !== undefined) return exact.keeper
   const cell = plan.board.cells.find((c) => within({ x: c.x - 3, y: c.y - 3, w: c.w + 6, h: c.h + 6 }, x, y))
   if (cell !== undefined) return cell.keeper
   return plan.board.studs.find((s) => within({ x: s.x - 2, y: s.y - 2, w: s.w + 4, h: s.h + 3 }, x, y))?.keeper ?? null
@@ -95,7 +98,7 @@ function flowAt(plan: Plan, x: number, y: number): string | null {
   return best
 }
 
-export function groundOf(plan: Plan, scene: LanesScene, seats: Seats, hand: LookHand): Ground {
+export function groundOf(plan: Plan, scene: LanesScene, seats: Seats): Ground {
   const askAt = (x: number, y: number): Thing | null => {
     const { slips, more, body } = plan.paper
     const id = slips.find((s) => within(s, x, y))?.ask.id ?? (more === null ? null : askOnPile(more, x, y)) ?? (within(body, x, y) ? slips[0]?.ask.id ?? null : null)
@@ -122,9 +125,9 @@ export function groundOf(plan: Plan, scene: LanesScene, seats: Seats, hand: Look
     },
     gripAt: grip,
     keeperAt: (x, y) => keeperAt(plan, x, y),
-    pressAt(x, y) {
+    switchAt(x, y) {
       const module = leverAt(x, y)
-      return module === undefined || !module.flow.canChange ? null : () => { hand.switchFlow(module.flow.id, !module.flow.on) }
+      return module === undefined || !module.flow.canChange ? null : { id: module.flow.id, on: !module.flow.on }
     },
     keepers: scene.keepers.map((k) => k.name),
   }

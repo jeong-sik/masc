@@ -168,7 +168,7 @@ type tool_bundle =
   ; turn_sandbox_factory : Keeper_sandbox_factory.t option
         (** The factory the bundle's tools resolve through, handed back so
             turn setup can reach the same endpoint the turn's own calls will
-            — paste delivery is the consumer: a microvm guest may only be
+            — media reading is the consumer: a microvm guest may only be
             started by the turn that owns its lifecycle
             ([microvm_remote_requires_turn_sandbox_factory]). *)
   }

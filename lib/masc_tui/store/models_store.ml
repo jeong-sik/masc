@@ -121,7 +121,7 @@ let line_refused (settings : Wire_models.t) (action : Models_save.action) ~on re
   match action with
   | (Change _ | Connect _) when String.equal settings.revision on ->
       Models_rows.of_refusal settings refusal
-  | Change _ | Connect _ | Take_back | Read_file -> None
+  | Change _ | Connect _ | Go _ | Read_file -> None
 
 (* What a panel that opens by itself has to ask for. *)
 let fills : Models_panel.t -> Models_request.t list = function
@@ -194,7 +194,7 @@ let ask_from chosen_in (action : Models_save.action) t =
   let t =
     match action with
     | Connect joining -> show (Joining joining) t
-    | Change _ | Take_back | Read_file -> close t
+    | Change _ | Go _ | Read_file -> close t
   in
   sent chosen_in action t
 
@@ -280,7 +280,7 @@ let connected (save : Models_save.t) =
       } ->
       Some { account; since = Connected { suggested; places; put; saved_as } }
   | Settling { action = Connect _; joined = None; _ }
-  | Settling { action = Change _ | Take_back | Read_file; _ }
+  | Settling { action = Change _ | Go _ | Read_file; _ }
   | Quiet | Sending _ | Rereading _ | Stopped _ | Unanswered _ ->
       None
 
@@ -323,7 +323,7 @@ let arrived ~now ~observed_at settings t =
   | Some (Change edit as action), None, _ when Models_asked.follows action asked ->
       let spot = Models_rows.of_edit settings edit in
       (Option.fold ~none:t ~some:(fun spot -> stand_on spot t) spot, requests)
-  | Some (Change _ | Connect _ | Take_back | Read_file), None, _ | None, _, None ->
+  | Some (Change _ | Connect _ | Go _ | Read_file), None, _ | None, _, None ->
       (t, requests)
 
 (* Nothing was asked for since, so the account waits for the next read. *)

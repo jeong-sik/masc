@@ -121,6 +121,12 @@ let task_exn config =
   | [ task ] -> task
   | tasks -> failf "expected one synthetic task, got %d" (List.length tasks)
 
+(* A server initialises its workspace before it answers a request. *)
+let started_state ~base_path =
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+  state
+
 let test_session_task_lifecycle () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -132,7 +138,7 @@ let test_session_task_lifecycle () =
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
-      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      let state = started_state ~base_path in
       let session_id = "session-task-smoke" in
       let call request =
         Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw ~mcp_session_id:session_id state (Mcp_request_body.parse request)
@@ -149,8 +155,7 @@ let test_session_task_lifecycle () =
       call
         (tool_request ~id:2 ~name:"masc_start"
            (`Assoc
-             [ ("path", `String base_path)
-             ; ("task_title", `String "Synthetic MCP Task lifecycle")
+             [ ("task_title", `String "Synthetic MCP Task lifecycle")
              ; ("_agent_name", `String "session-task-smoke")
              ]))
       |> check_tool_success "masc_start";
@@ -221,7 +226,7 @@ let test_current_task_isolation () =
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
-      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      let state = started_state ~base_path in
       let session agent =
         let call request =
           Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw
@@ -235,8 +240,7 @@ let test_current_task_isolation () =
           response
         in
         ignore (tool ~id:2 "masc_start"
-          [ ("path", `String base_path)
-          ; ("_agent_name", `String agent)
+          [ ("_agent_name", `String agent)
           ; ("task_title", `String ("Task for " ^ agent))
           ]);
         tool
@@ -301,7 +305,7 @@ let test_task_creation_failure_remains_typed_error () =
   Fun.protect
     ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
-      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      let state = started_state ~base_path in
       let call request =
         Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal
           ~clock
@@ -319,10 +323,7 @@ let test_task_creation_failure_remains_typed_error () =
            (Yojson.Safe.to_string response));
       call
         (tool_request ~id:2 ~name:"masc_start"
-           (`Assoc
-             [ ("path", `String base_path)
-             ; ("_agent_name", `String "session-task-failure")
-             ]))
+           (`Assoc [ ("_agent_name", `String "session-task-failure") ]))
       |> check_tool_success "masc_start bootstrap";
       let config = Mcp_server.workspace_config state in
       let backlog_path = Masc.Workspace.backlog_path config in
@@ -332,8 +333,7 @@ let test_task_creation_failure_remains_typed_error () =
         call
           (tool_request ~id:3 ~name:"masc_start"
              (`Assoc
-               [ ("path", `String base_path)
-               ; ("task_title", `String "must not become partial success")
+               [ ("task_title", `String "must not become partial success")
                ; ("_agent_name", `String "session-task-failure")
                ]))
       in

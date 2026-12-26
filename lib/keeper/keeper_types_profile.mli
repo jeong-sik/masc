@@ -56,8 +56,6 @@ val validate_keeper_instructions : string option -> (unit, string) result
 (** Creation and boot require the same instructions. The text itself, including
     line breaks and indentation, stays as the operator wrote it. *)
 
-val detect_unknown_keeper_toml_keys : Keeper_toml_loader.toml_doc -> string list
-
 type keeper_toml_error_kind =
   Keeper_types_profile_toml.keeper_toml_error_kind =
   | Read_error
@@ -210,6 +208,12 @@ type declarative_materialization_defaults =
   ; manifest_snapshot : declarative_manifest_snapshot
   }
 
+(** What [bytes] declare as the file at [path], judged as every load judges
+    it: the keys, their types, the Keeper's name and that it is the file's
+    name. The instructions are not judged. *)
+val declared_profile_of_content :
+  path:string -> string -> (keeper_profile_defaults, keeper_toml_load_error) result
+
 (** Validate the complete materialization contract from already captured bytes,
     without re-reading the manifest or mutating workspace state. *)
 val materialization_defaults_of_content :
@@ -280,23 +284,14 @@ type keeper_config_probe_error =
   ; detail : string
   }
 
-type keeper_toml_unknown_keys =
-  { keeper_name : string
-  ; path : string
-  ; unknown_keys : string list
-  }
-
 val keeper_toml_config_error_to_json : keeper_toml_config_error -> Yojson.Safe.t
 val keeper_config_probe_error_to_json : keeper_config_probe_error -> Yojson.Safe.t
 val keeper_toml_config_error_of_load_error :
   keeper_name:string -> keeper_toml_load_error -> keeper_toml_config_error
-val keeper_toml_unknown_keys_to_json : keeper_toml_unknown_keys -> Yojson.Safe.t
 val keeper_toml_config_errors_in_dir_result :
   string -> (keeper_toml_config_error list, keeper_config_probe_error) result
-val keeper_toml_unknown_keys_in_dir : string -> keeper_toml_unknown_keys list
 val keeper_toml_config_errors_result :
   unit -> (keeper_toml_config_error list, keeper_config_probe_error) result
-val keeper_toml_unknown_keys : unit -> keeper_toml_unknown_keys list
 
 type keeper_default_source_snapshot =
   { source_kind : string option

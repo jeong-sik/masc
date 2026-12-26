@@ -398,12 +398,12 @@ let full_shell_boundary_of_posture = function
   | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> None
 ;;
 
-let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
+let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?speed ?reasoning_effort
     ?(thread = Runtime_codex_config.Persistent Runtime_codex_config.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(admission_timeout_s = 2.0)
     ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
-    ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
+    ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_speed_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
     ?(full_shell_boundary = full_shell_boundary_of_posture native)
     ?(git_author_environment = []) path =
@@ -430,6 +430,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
       { (Runtime_codex_config.default_config ()) with
         cli_path = path
       ; model
+      ; speed
       ; isolated_home
       ; context_window
       ; native
@@ -471,6 +472,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
         Option.iter (Eio.Time.sleep clock) on_context_submission_delay_s;
         Option.iter (fun callback -> callback event) on_context_submission)
       ?on_reasoning_effort_resolved
+      ?on_speed_resolved
       ~account:(fixture_account ?account_home ())
       config
       ~prompt

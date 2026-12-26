@@ -30,7 +30,7 @@ import { RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
 import { html, lazy } from '../../lib/html'
 import { compareKeeperGroupNames, type KeeperGroupName } from '../../lib/keeper-group'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { ROUTE } from '../../routes/paths'
@@ -323,6 +323,20 @@ export function KeeperRoster(props: KeeperRosterProps) {
     </button>
   `
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    const first = isSearching && isUnmodifiedKeyDown(e) ? lines.findIndex(({ kind }) => kind === 'keeper') : -1
+    const hit = lines[first]
+    if (hit !== undefined && e.key === 'Enter') {
+      e.preventDefault()
+      // What is typed next is for the Keeper that opens, and not for the search.
+      e.currentTarget.blur()
+      onSelectKeeper(hit.key)
+      return
+    }
+    if (hit !== undefined && e.key === 'ArrowDown') {
+      e.preventDefault()
+      rosterListRef.current?.focusIndex(first)
+      return
+    }
     if (!isDismissEscape(e)) return
     if (query !== '') {
       e.preventDefault()

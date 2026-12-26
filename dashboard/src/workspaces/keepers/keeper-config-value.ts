@@ -6,6 +6,11 @@ export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
 const NETWORK_FIELD = 'keeper.network_mode'
+const MICROVM_FIELD = 'keeper.microvm_backend'
+/** The network that is held to the operator's list, and the one microVM that can hold it, as `network_modes` in
+ *  `sandbox_readiness.ml` has it. The server picks that one where none is chosen, or asks for a choice. */
+const HELD_TO_A_LIST = 'policy'
+const HOLDS_TO_A_LIST = 'apple_container'
 
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
@@ -72,8 +77,20 @@ export function choiceFits(
   field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
 ): boolean {
   if (field.full_key !== NETWORK_FIELD) return true
-  const profile = fields.find(({ full_key }) => full_key === PROFILE_FIELD)
-  return NETWORK_OF[(profile && keeperValue(profile, drafts[PROFILE_FIELD])) ?? '']?.includes(choice) ?? true
+  const chosen = (key: string) => {
+    const other = fields.find(({ full_key }) => full_key === key)
+    return (other && keeperValue(other, drafts[key])) ?? ''
+  }
+  const profile = chosen(PROFILE_FIELD)
+  const microvm = chosen(MICROVM_FIELD)
+  if (choice === HELD_TO_A_LIST && profile === 'microvm' && microvm !== '' && microvm !== HOLDS_TO_A_LIST) return false
+  return NETWORK_OF[profile]?.includes(choice) ?? true
+}
+
+/** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */
+export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>): boolean {
+  const network = fields.find(({ full_key }) => full_key === NETWORK_FIELD)
+  return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === HELD_TO_A_LIST
 }
 
 export interface KeeperFieldProblem {
@@ -90,11 +107,14 @@ export function keeperBootProblems(
   const profileField = fields.find((f) => f.full_key === PROFILE_FIELD)
   const profile = profileField && keeperValue(profileField, drafts[profileField.full_key])
   const switching = profileField && changedKeeperField(profileField, drafts[profileField.full_key])
+  const microvmField = fields.find((f) => f.full_key === MICROVM_FIELD)
+  const microvm = microvmField && keeperValue(microvmField, drafts[MICROVM_FIELD])
+  const switchingMicrovm = microvmField && changedKeeperField(microvmField, drafts[MICROVM_FIELD])
   const problems: KeeperFieldProblem[] = []
   for (const field of fields) {
     const draft = drafts[field.full_key]
     const edited = changedKeeperField(field, draft)
-    if (!edited && !switching) continue
+    if (!edited && !switching && !(switchingMicrovm && field.full_key === NETWORK_FIELD)) continue
     const chosen = keeperValue(field, draft)
     const empty = !chosen?.trim()
     if (field.full_key === 'keeper.instructions' && edited && empty) {
@@ -104,7 +124,10 @@ export function keeperBootProblems(
       problems.push({ field, message: 'Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.' })
     }
     if (profile && chosen !== null && !choiceFits(field, chosen, fields, drafts)) {
-      problems.push({ field, message: `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」이면 「${configChoiceWord(field.full_key, chosen)}」으로 시작할 수 없습니다.` })
+      const environment = profile === 'microvm' && microvm
+        ? `microVM 백엔드가 「${configChoiceWord(MICROVM_FIELD, microvm)}」`
+        : `실행 환경이 「${configChoiceWord(PROFILE_FIELD, profile)}」`
+      problems.push({ field, message: `${environment}이면 「${configChoiceWord(field.full_key, chosen)}」으로 시작할 수 없습니다.` })
     }
     if (field.full_key === 'keeper.remote_endpoint' && profile === 'remote_ssh') {
       const missing = field.kind.type === 'enum' && chosen !== null && !field.kind.values.includes(chosen)

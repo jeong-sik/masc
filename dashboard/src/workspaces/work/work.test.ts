@@ -1,6 +1,7 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { act, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -72,7 +73,6 @@ import {
   gqlTaskHistoryFirstRead,
   gqlTaskHistoryNextRead,
   gqlTaskHistoryPage,
-  gqlTaskHistoryProblem,
   shownTaskHistory,
   taskGid,
   taskHistoryCursor,
@@ -89,7 +89,7 @@ import {
   formatMilliCandles,
   parseCandleMilli,
   preloadWorkSubroute,
-  validateNewGoalInput,
+  validateGoalInput,
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
@@ -597,7 +597,7 @@ describe('workspaces/work', () => {
   })
 
   it('Goal creation validation enforces measure and non-empty procedure per constitution.xml', () => {
-    const missingProc = validateNewGoalInput({
+    const missingProc = validateGoalInput({
       title: 'Ship renewal',
       measureKind: 'done_when',
       condition: 'All tests pass',
@@ -611,7 +611,7 @@ describe('workspaces/work', () => {
     })
     expect(missingProc.ok).toBe(false)
 
-    const valid = validateNewGoalInput({
+    const valid = validateGoalInput({
       title: 'Keep DOM under 1200',
       measureKind: 'quantity',
       condition: '',
@@ -658,6 +658,54 @@ describe('workspaces/work', () => {
     expect(checkTaskGoalLinkable(tasks[0]!).ok).toBe(true)
     expect(checkTaskGoalLinkable(tasks[1]!)).toEqual({ ok: false, error: 'Already_assigned' })
     expect(checkTaskGoalLinkable(tasks[4]!)).toEqual({ ok: false, error: 'Task_finished' })
+  })
+
+  it('edits the selected Goal through MCP and reads its stored deadline back', async () => {
+    const item = gqlGoal({ id: 'selected', title: 'Check dispatch', priority: 4 })
+    const writes: unknown[] = []
+    let dueDate: string | null = null
+    const workspace = { base_path: '/ws', masc_root: '/ws/.masc' }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([gqlGoal({ id: 'first', title: 'Other' }), { ...item, dueDate }])
+      }
+      if (url.startsWith('/health')) return jsonResponse({ paths: workspace })
+      if (url === '/mcp') {
+        const rpc: unknown = JSON.parse(String(init?.body))
+        if (!isRecord(rpc) || !isRecord(rpc.params) || !isRecord(rpc.params.arguments)) {
+          throw new Error('expected an MCP tool request')
+        }
+        writes.push(rpc.params)
+        const args = rpc.params.arguments
+        if (typeof args.due_date === 'string') dueDate = args.due_date
+        const text = JSON.stringify({
+          status: 'ok', goal_id: args.id, action: 'updated',
+          goal: { id: args.id, title: item.title, due_date: dueDate },
+        })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="selected"
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const view = within(container)
+    fireEvent.click(view.getByRole('button', { name: '목표 수정' }))
+    const editor = within(view.getByRole('dialog'))
+    fireEvent.input(editor.getByLabelText(/마감일/), { target: { value: '2028-02-29' } })
+    fireEvent.click(editor.getByRole('button', { name: '목표 저장' }))
+    await flushUi()
+    expect(writes).toEqual([expect.objectContaining({
+      name: 'masc_goal_upsert',
+      arguments: {
+        id: 'selected', expected_workspace: workspace, due_date: '2028-02-29',
+        expected_goal: { criterion_revision: item.criterionRevision, priority: 4, phase: 'executing', due_date: null },
+      },
+    })])
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.getByText(/2028-02-29/)).toBeTruthy()
   })
 
   it('Goals tab decodes nested proof_proven verdict + /health runtime_instance_id, scopes verifications strictly to linkedTasks, and dispatches confirmation via TargetLockedAction', async () => {
@@ -1693,16 +1741,13 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
   })
 
-  it('Tasks tab reads a Task history once it is opened, pages through it, and starts over after the ledger changed', async () => {
-    const step = (n: number) => ({ offset: n * 100, event: { kind: `step-${n}` } })
+  it('Tasks tab reads a Task history once it is opened, pages through it, and starts over when asked', async () => {
+    const step = (n: number) => ({ older: n, event: { type: `step-${n}` } })
     const firstPages = [
       gqlTaskHistoryPage([step(3), step(2)], { hasNextPage: true }),
       gqlTaskHistoryPage([step(4), step(3)], { hasNextPage: true }),
     ]
-    const laterPages = [
-      gqlTaskHistoryPage([step(1)], { hasNextPage: true }),
-      gqlTaskHistoryProblem({ __typename: 'TaskHistorySourceChanged' }),
-    ]
+    const laterPages = [gqlTaskHistoryPage([step(1)])]
     const historyReads: { op: string; vars: Record<string, unknown> }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -1746,24 +1791,17 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(historyReads[1]).toEqual({
       op: 'TaskHistorySectionNextPageQuery',
-      vars: { count: 20, cursor: taskHistoryCursor(200), id: taskGid('task-99') },
+      vars: { count: 20, cursor: taskHistoryCursor(2), id: taskGid('task-99') },
     })
     expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
     expect(loadedCount()).toBe('3')
 
-    // The ledger changed before the third page: the loaded events stay, and
-    // the notice offers to read from the start.
-    historyButton('이전 이력 더 불러오기')[0]!.click()
-    await flushUi()
-    expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
     expect(historyButton('이전 이력 더 불러오기')).toEqual([])
-    const reread = taskHistoryDisclosure(container).querySelector<HTMLButtonElement>('[role="alert"] button')!
 
-    reread.click()
+    historyButton('처음부터 다시 읽기')[0]!.click()
     await flushUi()
-    expect(historyReads[3]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
+    expect(historyReads[2]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
     expect(shownTaskHistory(container)).toEqual(['step-4', 'step-3'])
-    expect(taskHistoryDisclosure(container).querySelector('[role="alert"]')).toBeNull()
     expect(historyButton('이전 이력 더 불러오기')).toHaveLength(1)
 
     // Another Task starts closed and unread.
@@ -1772,7 +1810,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(taskHistoryDisclosure(container).open).toBe(false)
     expect(shownTaskHistory(container)).toEqual([])
-    expect(historyReads).toHaveLength(4)
+    expect(historyReads).toHaveLength(3)
   })
 
   it('Tasks tab keeps a late history answer out of the Task picked after it', async () => {
@@ -1789,7 +1827,7 @@ describe('workspaces/work', () => {
       if (asked?.op === 'TaskHistorySectionQuery') {
         return asked.vars.taskId === 'task-99'
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
-          : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-100' } }])))
+          : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-100' } }])))
       }
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
@@ -1809,7 +1847,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(shownTaskHistory(container)).toEqual(['step-100'])
 
-    answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-99' } }]))))
+    answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-99' } }]))))
     await flushUi()
     expect(shownTaskHistory(container)).toEqual(['step-100'])
   })
@@ -5270,7 +5308,7 @@ describe('workspaces/work', () => {
         task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: viewer.accountId, priority: 2, goalId: null }),
       }),
       (url) => parseGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
-        ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
+        ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-1' } }]), 'TaskInspectionArchive'))
         : undefined,
     )
     globalThis.fetch = fetchMock as typeof fetch

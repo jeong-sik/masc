@@ -3,12 +3,12 @@ module View = Masc.Workspace_memory_ledger_view
 
 let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 
-let ledger claims =
+let ledger ?(classify = fun claim -> Ledger.Create_claim claim) claims =
   let selected : Ledger.pending_fact list = List.map (fun claim ->
     { Ledger.fact = Ledger.Ordinary { keeper_id = "writer";
         claim_sha256 = Agent_core_sha256.hex claim }; claim }) claims in
   let assignments : Ledger.assignment list = List.map (fun (row : Ledger.pending_fact) ->
-    { Ledger.fact = row.fact; decision = Ledger.Create_claim row.claim }) selected in
+    { Ledger.fact = row.fact; decision = classify row.claim }) selected in
   match Ledger.apply Ledger.empty ~selected assignments with
   | Ok value -> value
   | Error error -> Alcotest.fail (Ledger.apply_error_to_string error)
@@ -658,6 +658,73 @@ let publish ~base_path ?(scope = "workspace") now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
   world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" claim
 
+let memory_for_turn config =
+  (Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"writer" ()).workspace_memory
+
+let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_path ->
+  let module V = Masc.World_memory_view in
+  let curator = ledger ~classify:(fun _ -> Ledger.Create_conflict "unrelated disagreement")
+      ["Open on Fridays"; "Closed on Fridays"] in
+  Ledger.save ~base_path curator |> require;
+  let config = Masc.Workspace.default_config base_path in
+  let check_counts label ~claims ~conflicts =
+    (match memory_for_turn config with
+     | Ledger.Available observation ->
+       Alcotest.(check int) (label ^ " in the turn") conflicts observation.conflict_count;
+       Alcotest.(check int) (label ^ " shared claims") claims observation.claim_count
+     | Ledger.Missing -> Alcotest.fail "the turn lost the World database"
+     | Ledger.Unavailable detail -> Alcotest.fail detail);
+    match V.read ~base_path |> require_world with
+    | V.Missing -> Alcotest.fail "the GraphQL view lost the World database"
+    | V.Available view ->
+      Alcotest.(check int) (label ^ " in the GraphQL view") conflicts (List.length view.conflicts)
+  in
+  let edge now (source : World.world_fact) kind (target : World.world_fact) =
+    World_store.add_edge ~base_path ~now ~actor:"writer" ~kind ~reason:"source comparison"
+      ~from_fact_id:source.fact_id ~to_fact_id:target.fact_id
+    |> require_world |> ignore
+  in
+  let retire now (fact : World.world_fact) to_lifecycle =
+    World_store.transition_fact_lifecycle ~base_path ~now ~actor:"writer"
+      ~fact_id:fact.fact_id ~to_lifecycle ~reason:"no longer current"
+    |> require_world |> ignore
+  in
+  let morning = publish ~base_path 1. "Opens at nine" in
+  let afternoon = publish ~base_path 2. "Opens at noon" in
+  let evening = publish ~base_path 3. "Opens at six" in
+  let private_fact = publish ~base_path ~scope:"keeper:writer" 4. "Personal note" in
+  check_counts "the Curator's group is separate" ~claims:3 ~conflicts:0;
+  edge 5. private_fact World.Contradicts morning;
+  edge 6. afternoon World.Contradicts private_fact;
+  edge 7. morning World.Refines afternoon;
+  edge 8. evening World.Supersedes afternoon;
+  check_counts "private endpoints and other edge kinds" ~claims:3 ~conflicts:0;
+  edge 9. morning World.Contradicts afternoon;
+  check_counts "one public contradiction" ~claims:3 ~conflicts:1;
+  edge 10. evening World.Contradicts morning;
+  check_counts "two public contradictions" ~claims:3 ~conflicts:2;
+  retire 11. evening World.Superseded;
+  check_counts "retired source" ~claims:2 ~conflicts:1;
+  retire 12. afternoon World.Molted;
+  check_counts "retired target" ~claims:1 ~conflicts:0;
+  let persisted = Ledger.load ~base_path |> require in
+  Alcotest.(check int) "the Curator retains its own conflict" 1
+    (List.length (Ledger.conflicts persisted))
+
+let test_keeper_distinguishes_no_store_from_unreadable () = with_base @@ fun base_path ->
+  let db = World_store.db_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname db);
+  let config = Masc.Workspace.default_config base_path in
+  (match memory_for_turn config with
+   | Ledger.Missing -> ()
+   | Ledger.Unavailable _ | Ledger.Available _ -> Alcotest.fail "expected missing memory");
+  Ledger.save ~base_path (ledger ["Curator claim"]) |> require;
+  Sys.mkdir db 0o755;
+  match memory_for_turn config with
+  | Ledger.Unavailable _ -> ()
+  | Ledger.Available _ | Ledger.Missing ->
+    Alcotest.fail "a blocked World database became a usable count or an absent store"
+
 let test_world_view_rechecks_other_connections () = with_base @@ fun base_path ->
   let module V = Masc.World_memory_view in
   let read () =
@@ -889,6 +956,10 @@ let () = Alcotest.run "workspace memory ledger view"
         test_world_history_ends_and_writer_are_retained;
       Alcotest.test_case "an unreadable World database is told from an absent one" `Quick
         test_world_database_presence_tells_unreadable_from_absent;
+      Alcotest.test_case "Keeper and World Memory expose the same active conflicts" `Quick
+        test_keeper_sees_only_shared_active_conflicts;
+      Alcotest.test_case "a Keeper distinguishes an absent store from an unreadable one" `Quick
+        test_keeper_distinguishes_no_store_from_unreadable;
       Alcotest.test_case "world cache tracks commits and retries partial history" `Quick
         test_world_view_rechecks_other_connections;
       Alcotest.test_case "the diff route answers by database state" `Quick

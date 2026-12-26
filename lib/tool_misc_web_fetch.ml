@@ -73,14 +73,14 @@ let description_of document =
   | None -> meta_content document "name" "description"
 
 (** URL validation *)
+let web_scheme uri =
+  match Uri.scheme uri |> Option.map String.lowercase_ascii with
+  | Some "http" | Some "https" -> true
+  | Some _ | None -> false
+
 let valid_url url =
   let trimmed = String.trim url in
-  if String.equal trimmed "" then false
-  else
-    let uri = Uri.of_string trimmed in
-    match Uri.scheme uri |> Option.map String.lowercase_ascii with
-    | Some "http" | Some "https" -> true
-    | _ -> false
+  not (String.equal trimmed "") && web_scheme (Uri.of_string trimmed)
 
 (* Boundary: web content decides what gets fetched next, so a request
    must not reach the loopback surface (MASC's own API included), the
@@ -142,33 +142,41 @@ let strip_trailing_dot host =
   let n = String.length host in
   if n > 1 && host.[n - 1] = '.' then String.sub host 0 (n - 1) else host
 
-let blocked_destination_reason url =
-  let uri = Uri.of_string (String.trim url) in
+(* A cited source is a name, not permission to connect to its address. *)
+let parsed_host uri =
   match Uri.userinfo uri with
-  | Some _ -> Some "URL userinfo is not fetchable"
+  | Some _ -> Error "URL userinfo is not fetchable"
   | None -> (
       match Uri.host uri with
-      | None -> Some "URL has no host"
+      | None -> Error "URL has no host"
       | Some host ->
           let path = Uri.path uri in
           let lowered = strip_trailing_dot (String.lowercase_ascii host) in
           if not (String.equal path "" || String.starts_with ~prefix:"/" path)
-          then Some "URL authority was not fully parsed"
+          then Error "URL authority was not fully parsed"
           else if String.equal lowered "" || String.equal lowered "." then
-            Some "URL has no host"
+            Error "URL has no host"
           else if not (host_bytes_are_ascii_name lowered) then
-            Some "host contains bytes outside [A-Za-z0-9.:-]"
-          else if
-            String.equal lowered "localhost"
-            || String.ends_with ~suffix:".localhost" lowered
-          then Some "localhost is not fetchable"
-          else (
-            match Ipaddr.of_string lowered with
-            | Ok ip -> blocked_ip_reason ip
-            | Error _ ->
-                if non_canonical_numeric_host lowered then
-                  Some "numeric host is not a canonical IP literal"
-                else None (* DNS name; admitted by its resolved addresses *)))
+            Error "host contains bytes outside [A-Za-z0-9.:-]"
+          else Ok lowered)
+
+let source_host url =
+  let uri = Uri.of_string (String.trim url) in
+  if web_scheme uri then Result.to_option (parsed_host uri) else None
+
+let blocked_destination_reason url =
+  match parsed_host (Uri.of_string (String.trim url)) with
+  | Error reason -> Some reason
+  | Ok host ->
+    if String.equal host "localhost" || String.ends_with ~suffix:".localhost" host
+    then Some "localhost is not fetchable"
+    else (
+      match Ipaddr.of_string host with
+      | Ok ip -> blocked_ip_reason ip
+      | Error _ ->
+        if non_canonical_numeric_host host then
+          Some "numeric host is not a canonical IP literal"
+        else None (* DNS name; admitted by its resolved addresses *))
 
 let longest_nonempty nodes =
   List.fold_left
@@ -772,10 +780,23 @@ type shown =
 (* The answer about a page but for its text, and how the text is stored. *)
 type fetched =
   { shown : shown
+  ; requested_url : string
+  ; source_url : string
   ; before_text : (string * Yojson.Safe.t) list
   ; after_text : (string * Yojson.Safe.t) list
   ; offload : string -> (string * (unit, string) result, string) result
   }
+
+(* Fetching determines the source. Publication can write a blob, expose
+   its address in the index, and put the answer in the workspace cache.
+   A Keeper must first record all sources, including those of other pages
+   in the same search, before any of those writes. *)
+type 'a prepared = { source_urls : string list; publish : unit -> 'a }
+
+let ready ?(source_urls = []) value = { source_urls; publish = Fun.const value }
+
+let map_prepared f answer =
+  { source_urls = answer.source_urls; publish = (fun () -> f (answer.publish ())) }
 
 let with_full_text_stored fetched =
   match fetched.shown with
@@ -798,7 +819,8 @@ let answer_of fetched ~max_chars =
   in
   Tool_args.ok_assoc
     (List.concat
-       [ fetched.before_text
+       [ [ "url", `String fetched.requested_url; "final_url", `String fetched.source_url ]
+       ; fetched.before_text
        ; [ "text", `String text
          ; "content_chars", `Int (String_util.utf8_length text)
          ; "truncated", `Bool truncated
@@ -1163,7 +1185,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                   offload_full_text ?base_path ~source_url:response.final_url
                     ~title:page.title ~fetched_at_unix
                 in
-                let shown =
+                let show () =
                   if total_chars <= max_chars
                   then Whole { text = page.text; stored = None }
                   else
@@ -1171,7 +1193,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                     on_pool (fun () ->
                       Window (cut (stored_text ~offloaded page.text) ~max_chars))
                 in
-                Ok (response, status, content_kind, page, shown, offload))
+                Ok (response, status, content_kind, page, show, offload))
       | Some status -> Error (Http_status status)
       | None -> Error No_http_status)
 
@@ -1192,7 +1214,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
 let max_chars_of args =
   max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars))
 
-let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result) result =
+let fetch ?base_path ~tool_name ~start_time args : (fetched prepared, Tool_result.result) result =
   let url = String.trim (get_string args "url" "") in
   let timeout = max 1 (min 60 (get_int args "timeout" default_timeout_sec)) in
   let max_chars = max_chars_of args in
@@ -1229,7 +1251,7 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
           [ cache_scope; url; Int.to_string timeout; extract_mode_label; Int.to_string max_chars ]
       in
       match cache_lookup key now with
-      | Some cached -> Ok cached
+      | Some cached -> Ok (ready ~source_urls:[cached.source_url] cached)
       | None ->
         (match fetch_impl ~base_path ~url ~timeout_sec:timeout ~extract_mode ~max_chars
                  ~fetched_at_unix:(Tool_timing.started_at start_time) with
@@ -1238,12 +1260,10 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                         , http_status
                         , content_kind
                         , page
-                        , shown
+                        , show
                         , offload ) ->
                         let before_text =
                           [
-                            ("url", `String url);
-                            ("final_url", `String response.final_url);
                             ("http_status", `Int http_status);
                             ("redirect_count", `Int response.redirect_count);
                             ("extract_mode", `String extract_mode_label);
@@ -1269,9 +1289,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in
-                        let fetched = { shown; before_text; after_text; offload } in
-                        cache_store key fetched now;
-                        Ok fetched
+                        let source_url = response.final_url in
+                        let publish () =
+                          let fetched =
+                            { shown = show (); requested_url = url; source_url
+                            ; before_text; after_text; offload }
+                          in
+                          cache_store key fetched now;
+                          fetched
+                        in
+                        Ok { source_urls = [source_url]; publish }
          | Error failure ->
            let metadata =
              match failure with
@@ -1290,12 +1317,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                 ?metadata
                 (fetch_failure_to_string failure)))
 
-let handle ?base_path ~fits_ceiling ~tool_name ~start_time args : Tool_result.result =
+let prepare ?base_path ~fits_ceiling ~tool_name ~start_time args =
   match fetch ?base_path ~tool_name ~start_time args with
-  | Error failed -> failed
-  | Ok fetched ->
-    let data =
-      widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
-        ~store:with_full_text_stored ~answer:answer_of fetched
-    in
-    Tool_result.make_ok ~tool_name ~start_time ~data ()
+  | Error failed -> ready failed
+  | Ok page ->
+    map_prepared (fun fetched ->
+      let data =
+        widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
+          ~store:with_full_text_stored ~answer:answer_of fetched
+      in
+      Tool_result.make_ok ~tool_name ~start_time ~data ()) page
+
+let handle ?base_path ~fits_ceiling ~tool_name ~start_time args =
+  (prepare ?base_path ~fits_ceiling ~tool_name ~start_time args).publish ()

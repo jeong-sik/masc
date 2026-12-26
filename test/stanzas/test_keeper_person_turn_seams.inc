@@ -12,6 +12,7 @@
   eio
   eio.unix
   eio_main
+  lane_walk_fixture
   masc
   masc.agent_core
   masc.agent_core.llm_provider

@@ -15,6 +15,11 @@ let name = function
   | Named reader -> Some reader.name
   | Workspace_member reader -> Some reader.actor_id
 
+let names = function
+  | Anonymous | Operator -> []
+  | Named reader -> [ reader.name ]
+  | Workspace_member reader -> reader.actor_id :: reader.owned_keeper_ids
+
 let is_operator = function Operator -> true | Anonymous | Named _ | Workspace_member _ -> false
 
 let rec is_strictly_sorted = function

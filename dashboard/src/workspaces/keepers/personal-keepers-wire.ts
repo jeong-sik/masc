@@ -24,6 +24,7 @@ import type {
 } from '../../__generated__/PersonalKeepersWireProviderAccountsQuery.graphql'
 import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
+import type { ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
@@ -74,7 +75,8 @@ const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
 /**
  * Who besides the owner reads a Personal Keeper (`Authz_keeper_event.readers`).
  * `shared_pool`: every credential that can read the workspace state reads its
- * chats, traces, tool results and memory in full while the owner is active.
+ * chats, traces, tool results, memory and the records of its own add-ons in
+ * full while the owner is active.
  */
 export type PersonalKeeperReaders = 'owner_only' | 'shared_pool'
 
@@ -229,10 +231,6 @@ export const MA_KEEPER_OBSERVER_EVENTS = [
   'person_keeper_turn_changed',
   'keeper_tool_call',
   'keeper_tool_approval_waits_changed',
-  'keeper_lifecycle',
-  'keeper_compaction',
-  'keeper_handoff',
-  'keeper_guardrail',
 ] as const
 
 export type MaKeeperObserverEventType = (typeof MA_KEEPER_OBSERVER_EVENTS)[number]
@@ -246,7 +244,6 @@ export interface PersonalKeeperObserverSignal {
   readonly summary: string
   readonly textTail: string | null
   readonly activity: string | null
-  readonly refreshKeepers: boolean
   readonly refreshConversation: boolean
   readonly receivedAtMs: number
 }
@@ -906,10 +903,6 @@ export function decodePersonalKeeperObserverFrame(
     summary,
     textTail,
     activity,
-    refreshKeepers:
-      eventType === 'keeper_lifecycle'
-      || eventType === 'keeper_handoff'
-      || eventType === 'keeper_compaction',
     refreshConversation:
       eventType === 'keeper_chat_appended'
       || eventType === 'keeper_chat_operation_event',
@@ -931,6 +924,9 @@ function requireSignedInMemberSession(): Result<true, ApiError> {
   }
   return { ok: true, value: true }
 }
+
+/** What a screen that shows the person's Keepers follows to read them again. */
+export const PERSONAL_KEEPERS_READS: readonly ServerRead[] = ['personal_keepers']
 
 export async function fetchPersonalKeepersApi(
   signal?: AbortSignal,

@@ -149,6 +149,9 @@ it('restricts practice to the chosen topic and reopens an amended result with it
   expect(view.getByText(/facts only/)).toBeTruthy()
   press('기억났어요')
   expect(progress.value).toBe(1)
+  fireEvent.click(view.getByRole('button', { name: '오답 복습 2', pressed: true }))
+  expect(progress.value).toBe(1)
+  expect(progress.max).toBe(2)
   press('답과 근거 보기')
   expect(view.getByText('Plans', { selector: 'dd' })).toBeTruthy()
   expect(view.getByText('Facts', { selector: 'dd' })).toBeTruthy()
@@ -157,6 +160,10 @@ it('restricts practice to the chosen topic and reopens an amended result with it
   expect(progress.value).toBe(0)
   expect(view.container.querySelector('blockquote')).toBeNull()
   expect(view.getByRole('button', { name: '답과 근거 보기' })).toBeTruthy()
+  press('모든 주제 복습')
+  const all = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
+  expect(all.max).toBe(data.review.length)
+  expect(view.queryByRole('button', { name: '모든 주제 복습' })).toBeNull()
 })
 
 it('opens the cited claim or exact artifact revision and retains the original quote', () => {

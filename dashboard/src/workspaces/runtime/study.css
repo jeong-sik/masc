@@ -182,7 +182,6 @@
   font-weight: 650;
 }
 .study-periods { margin-block: var(--sp-3); }
-.study-periods progress, .study-recall progress { width: 100%; accent-color: var(--ok); }
 .study-options {
   display: grid;
   gap: var(--sp-1);

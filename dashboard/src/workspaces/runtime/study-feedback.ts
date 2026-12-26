@@ -157,7 +157,7 @@ function Recall({ entries, startAt, onLeave }: {
         <span className="study-topic">${card?.topic ?? '복습 끝'}</span>
         <span className="tnum" role="status">기억난 카드 ${done} / ${entries.length}</span>
       </div>
-      <progress aria-label="이번 복습" value=${done} max=${entries.length} />
+      <progress className="wk-gauge" aria-label="이번 복습" value=${done} max=${entries.length} />
       <h3 tabIndex=${-1} ref=${heading} aria-live="polite">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</h3>
       ${card && key ? html`
         ${revealed ? html`
@@ -201,12 +201,12 @@ function Progress({ data, practice }: { data: StudyResults; practice: (topic: st
           <div key=${String(p.days)}>
             <span>${p.days === null ? '전체' : p.days === 1 ? '그날' : `${p.days}일`}</span>
             <strong>${ratio(p.score)}</strong>
-            ${p.score.d > 0 && html`<progress aria-label="정답 비율" value=${p.score.n} max=${p.score.d} />`}
+            ${p.score.d > 0 && html`<progress className="wk-gauge" aria-label="정답 비율" value=${p.score.n} max=${p.score.d} />`}
             <small>건너뜀 ${p.skipped}</small>
           </div>
         `)}</div>
       `}
-      <p>다른 날 다시 맞힘은 놓친 뒤 다음 날 이후에 처음 다시 푼 항목 중 맞힌 수입니다. 분모가 없으면 —로 표시합니다.</p>
+      <p>놓친 문제를 다음 날 이후에 처음 다시 풀었을 때 맞혔는지 셉니다. 아직 다시 푼 문제가 없으면 —로 표시합니다.</p>
       ${data.topics.length > 0 && html`
         <h3>주제별 복습</h3>
         ${data.topics.map((topic) => html`
@@ -240,8 +240,12 @@ export function StudyFeedback({ data, askId, onLeave }: {
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
   const choose = (id: View['kind'], label: string) => html`
-    <button type="button" aria-pressed=${view.kind === id && topic === null}
-      onClick=${() => id === 'recall' ? practice(null) : setView({ kind: id })}>${label}</button>`
+    <button type="button" aria-pressed=${view.kind === id}
+      onClick=${() => {
+        if (view.kind === id) return
+        if (id === 'recall') practice(null)
+        else setView({ kind: id })
+      }}>${label}</button>`
   return html`
     ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
@@ -250,8 +254,10 @@ export function StudyFeedback({ data, askId, onLeave }: {
     <${StudyTotals} data=${data} />
     <div className="study-switch" role="group" aria-label="학습 기록">
       ${askId !== null && choose('round', '이번 풀이')}
-      ${choose('recall', `오답 복습 ${data.review.length}`)}
+      ${choose('recall', `오답 복습 ${deck.length}`)}
       ${choose('history', '전체 기록')}
+      ${topic !== null && deck.length < data.review.length && html`
+        <button type="button" onClick=${() => practice(null)}>모든 주제 복습</button>`}
     </div>
     ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} startAt=${startAt} onLeave=${onLeave} />` : html`
       ${view.kind === 'history' && html`<${Progress} data=${data} practice=${(name: string) => practice({ topic: name })} />`}

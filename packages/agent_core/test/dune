@@ -183,6 +183,12 @@
   test_tool_execution
   test_async_agent
   test_backend_openai_codec
+  test_backend_openai_codec_answers
+  test_backend_openai_codec_caching
+  test_backend_openai_codec_fixture
+  test_backend_openai_codec_messages
+  test_backend_openai_codec_responses
+  test_backend_openai_codec_usage
   test_provider_agnostic_reasoning_replay
   test_outside_context_origin
   test_backend_glm_coverage
@@ -257,6 +263,10 @@
   test_streaming_coverage
   test_streaming_keepalive_idle
   test_streaming_openai
+  test_streaming_openai_chunks
+  test_streaming_openai_events
+  test_streaming_openai_fixture
+  test_streaming_openai_responses
   test_streaming_summary
   test_structured
   test_structured_stream

@@ -2,7 +2,13 @@
 ; assemble their own COM program, so CI carries no game image.
 (test
  (name test_dos_tools)
- (modules test_dos_tools)
+ (modules
+   test_dos_tools
+   test_dos_tools_checkpoints
+   test_dos_tools_controller
+   test_dos_tools_fixture
+   test_dos_tools_inventory
+   test_dos_tools_machine)
  (libraries masc.embedded_config machine_worker_fixture masc.dos_tools
   masc.machine_configuration masc.machine_action_feed
   alcotest yojson unix masc.agent_core.digest eio_main fs_compat masc masc.dos_lane masc.machine_checkpoint

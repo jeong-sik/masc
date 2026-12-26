@@ -103,11 +103,18 @@ let proposed db base request =
   let id, edit = target request in
   let* pop_ups = Command.failed (Channels.pop_ups db) in
   let* station = invalid (Lineup.with_pop_ups base (with_channel request pop_ups)) in
-  let* tables = Command.failed (Channels.timetables db) in
-  let old = List.assoc_opt id tables in
-  if not (Laws.target edit (Option.is_some (find station id)) (Option.is_some old))
+  (* Do not require the rows being retired to decode. A bad row must
+     neither prevent its own repair nor hide problems on other channels. *)
+  let* except, before = match request with
+    | Open _ -> Ok (None, 0)
+    | Set _ -> Ok (Some id, 0)
+    | Clear _ ->
+      let+ count = Command.failed (Channels.timetable_size db id) in
+      Some id, count in
+  if not (Laws.target edit (Option.is_some (find station id)) (before > 0))
   then Command.refused "invalid_input" ("there is no channel " ^ id)
   else
+    let* tables = Command.failed (Channels.timetables ?except db) in
     let changes = match request with
       | Open _ -> tables
       | Set (_, shows) -> Laws.replacing id (Some shows) tables
@@ -117,7 +124,7 @@ let proposed db base request =
       | Set _, Some channel -> invalid (Config.check_editors ~newsroom:after.newsroom channel)
       | Set _, None -> Error (Command.Failed "a channel disappeared while replacing its timetable")
       | (Open _ | Clear _), _ -> Ok () in
-    Ok (Option.fold ~none:0 ~some:List.length old)
+    Ok before
 
 let response ~now ~before = function
   | Open ch -> opened ch now

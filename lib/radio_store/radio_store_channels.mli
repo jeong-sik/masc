@@ -12,8 +12,13 @@ val open_pop_up :
 val close_pop_up : Radio_store_database.writing -> string -> (bool, string) result
 (** Removes the channel with this id and its timetable. [false]: it was not open. *)
 
-val timetables : Radio_store_database.t -> ((string * Radio_station.Lineup.timetable) list, string) result
-(** By channel id. *)
+val timetable_size : Radio_store_database.t -> string -> (int, string) result
+(** Counts the rows even when a programme can no longer be decoded. *)
+
+val timetables :
+  ?except:string -> Radio_store_database.t -> ((string * Radio_station.Lineup.timetable) list, string) result
+(** By channel id. When restoring or replacing a channel, read only the
+    programmes that will remain in the resulting station. *)
 
 val set_timetable :
   Radio_store_database.writing -> string -> Radio_station.Lineup.timetable -> at:float -> (unit, string) result

@@ -30,23 +30,27 @@ let opening_fields =
 
 type opening = Valid of pop_up | Invalid_hours of string
 
-let opening value =
+let read_opening ~stored value =
   let* entry = Table.table "channel" value in
   let* () = Table.only ("id" :: "enabled" :: opening_fields) entry in
+  (* Previously saved rows contain empty placeholders. An explicit
+     operator argument still has to be nonempty. *)
+  let optional read key = if stored then Table.filled read entry key else Table.given read entry key in
+  let words most key = Result.map (Option.value ~default:"") (optional (plain most) key) in
   let* id = Table.required Text.slug entry "id" in
   let* name = Table.required (plain 80) entry "name" in
-  let* frequency = Table.filled (plain 24) entry "frequency" in
+  let* frequency = optional (plain 24) "frequency" in
   let* frequency = match frequency with
     | Some frequency -> Ok frequency
     | None -> Result.map_error (fun reason -> "channel.frequency " ^ reason) (plain 24 (String.uppercase_ascii id)) in
-  let* description = Table.filled_or "" (plain 180) entry "description" in
-  let* host = Table.filled Text.handle entry "host" in
-  let* title = Table.filled_or "" (plain 120) entry "title" in
+  let* description = words 180 "description" in
+  let* host = optional Text.handle "host" in
+  let* title = words 120 "title" in
   let* start_hour = Table.whole ~most:23 ~default:0 entry "start_hour" in
   let* end_hour = Table.whole ~least:1 ~most:24 ~default:24 entry "end_hour" in
-  let* concept = Table.filled_or "" (plain 160) entry "concept" in
-  let* topic = Table.filled_or "" (plain 240) entry "topic" in
-  let* sound = Table.filled_or "" (plain 120) entry "sound" in
+  let* concept = words 160 "concept" in
+  let* topic = words 240 "topic" in
+  let* sound = words 120 "sound" in
   let* panelists = Table.texts Text.handle entry "panelists" in
   let* enabled = Table.flag ~default:true entry "enabled" in
   if start_hour >= end_hour then Ok (Invalid_hours id)
@@ -54,8 +58,10 @@ let opening value =
     Ok (Valid { id; name; frequency; description; host; title; start_hour; end_hour; concept; topic; sound;
                 panelists; enabled })
 
+let opening = read_opening ~stored:false
+
 let pop_up value =
-  let* found = opening value in
+  let* found = read_opening ~stored:true value in
   match found with
   | Valid channel -> Ok channel
   | Invalid_hours id -> Table.error "channel %s ends before it starts" id

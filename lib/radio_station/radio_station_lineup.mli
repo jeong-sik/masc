@@ -25,8 +25,8 @@ val opening_fields : string list
 type opening = Valid of pop_up | Invalid_hours of string
 
 val opening : Otoml.t -> (opening, string) result
-(** The same reader as {!pop_up}. [Invalid_hours] names a channel that
-    would end before or at its opening hour. *)
+(** Operator input must give nonempty text for each property it supplies.
+    [Invalid_hours] names a channel that would end before or at its opening hour. *)
 
 val pop_up : Otoml.t -> (pop_up, string) result
 (** From a table with these fields. Only [id] and [name] must be there. *)

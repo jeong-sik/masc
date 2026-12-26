@@ -16,7 +16,10 @@ import unittest
 from unittest.mock import AsyncMock, patch
 import urllib.error
 
-from aiohttp.test_utils import TestClient, TestServer
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+except ModuleNotFoundError as missing:
+    raise unittest.SkipTest("aiohttp is not installed") from missing
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))

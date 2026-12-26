@@ -3245,23 +3245,23 @@ run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.err
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("SCRIPT_HISTORY_UI_OK", proc.stdout)
 
+    @unittest.skipIf(radio_web is None, "aiohttp is not installed")
     def test_csp_with_apple_allows_musickit_mse_and_workers(self):
-        from web import CSP_WITH_APPLE
-        self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", CSP_WITH_APPLE)
-        self.assertIn("worker-src 'self' blob:", CSP_WITH_APPLE)
+        self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", radio_web.CSP_WITH_APPLE)
+        self.assertIn("worker-src 'self' blob:", radio_web.CSP_WITH_APPLE)
 
+    @unittest.skipIf(radio_web is None, "aiohttp is not installed")
     def test_static_files_have_no_inline_styles_or_scripts(self):
         import re
-        from web import SITE_DIR, STATIC_FILES
         inline_style = re.compile(r"\bstyle\s*=", re.IGNORECASE)
         style_tag = re.compile(r"<\s*style\b", re.IGNORECASE)
         inline_script = re.compile(r"<\s*script\b(?![^>]*\bsrc=)", re.IGNORECASE)
         seen: set[str] = set()
-        for fname, _ctype in STATIC_FILES.values():
+        for fname, _ctype in radio_web.STATIC_FILES.values():
             if fname in seen or fname.endswith(".svg"):
                 continue
             seen.add(fname)
-            content = (SITE_DIR / fname).read_text(encoding="utf-8")
+            content = (radio_web.SITE_DIR / fname).read_text(encoding="utf-8")
             self.assertIsNone(inline_style.search(content), f"inline style= found in {fname}")
             self.assertIsNone(style_tag.search(content), f"<style> tag found in {fname}")
             if fname.endswith(".html"):

@@ -461,7 +461,7 @@ type patches_read = {
   unread : string list;
 }
 
-let read_patches ~config_root =
+let read_patches_for ?panel_patch_id ~config_root () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let scan = Patchbay_toml.scan_dir ~config_root in
   let unread =
@@ -477,7 +477,11 @@ let read_patches ~config_root =
         | Patchbay_toml.Refused_invalid_graph
         | Patchbay_toml.Refused_walk_law
         | Patchbay_toml.Refused_duplicate_id ->
-            None)
+            (* A rejected origin can be repaired after an upgrade. Keep its panel
+               receipt pending. An absent or disabled origin has no routes. *)
+            if panel_patch_id = Some row.id_or_file
+            then Some (row.id_or_file ^ ": " ^ row.detail)
+            else None)
       scan.refused_patches
   in
   {
@@ -487,6 +491,8 @@ let read_patches ~config_root =
         scan.active_patches;
     unread;
   }
+
+let read_patches ~config_root = read_patches_for ~config_root ()
 
 let patches_unread_detail unread =
   "the patches could not be read: " ^ String.concat "; " unread
@@ -734,7 +740,8 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
     match via with
     | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
     | Panel_cables patch_id ->
-        (read_patches ~config_root, Patchbay_engine.step_panel_end ~patch_id)
+        (read_patches_for ~panel_patch_id:patch_id ~config_root (),
+         Patchbay_engine.step_panel_end ~patch_id)
     | Walk_cables { patches; patch_id; cable_ids } ->
         (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
   in

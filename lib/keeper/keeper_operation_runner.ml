@@ -162,38 +162,85 @@ let settleable_batch store =
            } ) -> Ok [])
 ;;
 
-let settle_answered store ~keeper_name ~stored_answer ~now =
+type settleable =
+  { batch : Chat_operation.t list
+  ; send : Keeper_answer_send.t
+  }
+
+let settleable store =
+  let open Result.Syntax in
+  let* batch = settleable_batch store in
+  match batch with
+  | [] -> Ok None
+  | (ran : Chat_operation.t) :: _ ->
+    let+ send = Keeper_chat_answer_send.state store ~operation_id:ran.operation_id in
+    Some { batch; send }
+;;
+
+type told =
+  | Answered of { outcome_ref : string }
+  | Delivery_unknown of Chat_operation.failure
+
+let delivery_unknown ~outcome_ref detail =
+  Some
+    (Delivery_unknown
+       { kind = Chat_operation.Delivery_failed
+       ; detail
+       ; issue = Some Connector_laws.Check_effect
+       ; outcome_ref
+       })
+;;
+
+(* An outside channel cannot be asked whether it has a message, so only the
+   record says how far the send came. *)
+let told ~stored_answer { batch; send } =
+  match send with
+  | Keeper_answer_send.Not_begun ->
+    Option.map (fun outcome_ref -> Answered { outcome_ref }) (stored_answer batch)
+  | Keeper_answer_send.Confirmed { turn_ref = Some outcome_ref } -> Some (Answered { outcome_ref })
+  | Keeper_answer_send.Confirmed { turn_ref = None } ->
+    delivery_unknown ~outcome_ref:None
+      "the channel took the reply, but its record does not name the turn it is from"
+  | Keeper_answer_send.Begun { turn_ref } ->
+    delivery_unknown ~outcome_ref:turn_ref
+      "the reply began to go out and nothing recorded how that ended: it may have \
+       arrived, so it is not sent again; the conversation keeps its text"
+;;
+
+let settle_told store ~keeper_name ~stored_answer ~now =
   let open Result.Syntax in
   let run = Keeper_operation_inventory.run_operation_store in
-  let* batch = run ~label:"read running Keeper chat batch" (fun () -> settleable_batch store) in
-  match batch with
-  | [] -> Ok ()
-  | (ran : Chat_operation.t) :: _ ->
-    (match stored_answer batch with
-     | None -> Ok ()
-     | Some outcome_ref ->
-       (match
-          run ~label:"succeed answered Keeper chat operation" (fun () ->
-            Keeper_chat_operation_settlement.succeed_running store
-              ~now ~operation_id:ran.operation_id ~outcome_ref)
-        with
-        | Ok (_ : Chat_operation.t) ->
-          Log.Keeper.info ~keeper_name "chat operation %s had stored its answer; settled as succeeded"
-            (Operation_id.to_string ran.operation_id);
-          Ok ()
-        | Error (Keeper_chat_operation_store.Store_unavailable _ as fault) -> Error fault
-        (* [Integrity_error] is also how the store refuses a success that the
-           execution's phase does not admit. The settlement that runs next reads
-           the same rows and reports the ones that are damaged. *)
-        | Error
-            (( Keeper_chat_operation_store.Invalid_input _ | Unknown_operation _ | Not_queued _
-             | Not_running _ | Idempotency_conflict _ | Integrity_error _
-             | Native_call_unsettled ) as refusal) ->
-          Log.Keeper.error ~keeper_name
-            "answered chat operation %s cannot be settled as succeeded: %s"
-            (Operation_id.to_string ran.operation_id)
-            (Keeper_chat_operation_store.error_to_string refusal);
-          Ok ()))
+  let settle ~operation_id = function
+    | Answered { outcome_ref } ->
+      Keeper_chat_operation_settlement.succeed_running store ~now ~operation_id ~outcome_ref
+    | Delivery_unknown { kind; detail; outcome_ref; issue } ->
+      Keeper_chat_operation_settlement.fail_running ?issue store ~now ~operation_id ~kind ~detail
+        ~outcome_ref
+  in
+  let* found = run ~label:"read running Keeper chat batch" (fun () -> settleable store) in
+  match Option.bind found (fun found -> Option.map (fun told -> found.batch, told) (told ~stored_answer found)) with
+  | None | Some ([], _) -> Ok []
+  | Some ((ran :: _), told) ->
+    let operation_id = ran.operation_id in
+    (match run ~label:"settle told Keeper chat operation" (fun () -> settle ~operation_id told) with
+     | Ok settled ->
+       Log.Keeper.info ~keeper_name "chat operation %s: %s" (Operation_id.to_string operation_id)
+         (match told with
+          | Answered _ -> "its answer was already given; settled as succeeded"
+          | Delivery_unknown { detail; _ } -> detail);
+       Ok [ settled ]
+     | Error (Keeper_chat_operation_store.Store_unavailable _ as fault) -> Error fault
+     (* [Integrity_error] is also how the store refuses a settlement that the
+        execution's phase does not admit. The settlement that runs next reads
+        the same rows and reports the ones that are damaged. *)
+     | Error
+         (( Keeper_chat_operation_store.Invalid_input _ | Unknown_operation _ | Not_queued _
+          | Not_running _ | Idempotency_conflict _ | Integrity_error _
+          | Native_call_unsettled ) as refusal) ->
+       Log.Keeper.error ~keeper_name "told chat operation %s cannot be settled: %s"
+         (Operation_id.to_string operation_id)
+         (Keeper_chat_operation_store.error_to_string refusal);
+       Ok [])
 ;;
 
 let read_pending_projection store operation_id =

@@ -198,13 +198,25 @@ let settle_failed a ~operation_id ~policy ~ended ~preparation_wait failure =
     | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure
 ;;
 
-(* A stop can reach the child after its turn stored the answer and before the
-   runner returned. No fiber of the child is left here, so the transcript says
-   for good whether the request was answered. *)
-let answer_before_stop (a : Actor.t) = function
+(* The people asking may have the answer already, so neither this process nor
+   the next goes on from here. *)
+let settle_undelivered a ~operation_id ~policy failure =
+  Result.bind (settle_native_call a ~operation_id ~policy) (function
+    | Runner.Native_call_left_for_restart_recovery ->
+      left_for_restart a ~operation_id ~reported:"unknown delivery"
+    | Runner.Native_call_settleable
+    | Runner.Native_call_effect_unknown
+    | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure)
+;;
+
+(* A stop can reach the child after its turn stored the answer, or began to
+   send it, and before the runner returned. No fiber of the child is left
+   here, so the transcript and the operation's record say for good how far the
+   answer came. *)
+let told_before_stop (a : Actor.t) = function
   | Chat_operation.Interrupted_by_restart ->
-    Store.read a ~label:"read interrupted Keeper chat batch" Runner.settleable_batch
-    |> Result.map a.stored_answer
+    Store.read a ~label:"read interrupted Keeper chat batch" Runner.settleable
+    |> Result.map (fun found -> Option.bind found (Runner.told ~stored_answer:a.stored_answer))
   | Chat_operation.Turn_cancelled
   | Chat_operation.Turn_exception
   | Chat_operation.Store_unavailable
@@ -230,10 +242,11 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
     settle_unfailed a ~write:Keeper_chat_operation_settlement.hand_over_running
       ~operation_id ~policy ~outcome_ref
   | Some operation_id, Runner.Operation_failed failure ->
-    Result.bind (answer_before_stop a failure.Chat_operation.kind) (function
-      | Some outcome_ref ->
+    Result.bind (told_before_stop a failure.Chat_operation.kind) (function
+      | Some (Runner.Answered { outcome_ref }) ->
         settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
           ~operation_id ~policy ~outcome_ref
+      | Some (Runner.Delivery_unknown failure) -> settle_undelivered a ~operation_id ~policy failure
       | None -> settle_failed a ~operation_id ~policy ~ended ~preparation_wait failure)
 ;;
 

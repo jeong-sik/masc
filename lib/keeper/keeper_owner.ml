@@ -282,6 +282,16 @@ let terminal_direct_native_call t ~operation_id ~execution_digest ~call_id ~disp
     (Keeper_native_call.Terminal { call_id; disposition })
 ;;
 
+let begin_answer_send t ~operation_id ~turn_ref =
+  Handle.request t
+    (Command.Record_answer_send { operation_id; change = Keeper_answer_send.Begin { turn_ref } })
+;;
+
+let confirm_answer_send t ~operation_id =
+  Handle.request t
+    (Command.Record_answer_send { operation_id; change = Keeper_answer_send.Confirm })
+;;
+
 let current_input_checkpoint t = Handle.request t Command.Current_input_checkpoint
 
 let input_checkpoint t ~trace_id =

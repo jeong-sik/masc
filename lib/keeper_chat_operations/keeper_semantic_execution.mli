@@ -231,6 +231,9 @@ type t = private
           retired before a later call and calls of settled executions.
           Observation only; these references never pin checkpoint payloads
           or authorize continuation. *)
+  ; answer_send : Keeper_answer_send.t
+      (** Whether the answer's send to an outside channel began and ended. It
+          stays on the settled record. *)
   ; input_response_intent : input_response_intent option
   ; input_branch : input_branch option
   ; created_at : float
@@ -388,6 +391,9 @@ val update_native_call : now:float -> expected:Keeper_native_call.state ->
     their receipt. Publishing a distinct call appends its immutable history
     reference in the same transition. A previous call identity or locator
     cannot be published again after retirement. *)
+val record_answer_send : now:float -> Keeper_answer_send.change -> t -> (t, error) result
+(** Direct operations only. The change alone decides whether it is admitted
+    ({!Keeper_answer_send.transition}). *)
 val same_admission : t -> t -> bool
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, error) result

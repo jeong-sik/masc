@@ -78,6 +78,41 @@ let test_the_turns_answer_is_delivered_not_its_responses () =
   check (list string) "buffered delivery sends the turn's answer" ["C"]
     (List.rev !finals)
 
+(* The answer's send is on record before its first write, and the draft that
+   came before it is not the answer. A send that is not admitted leaves
+   nothing in the channel. *)
+let test_the_answer_begins_before_its_first_write () =
+  let turns = ref [] in
+  let reply = "the whole answer is here" in
+  let answered = [said 1 "the whole "; reply_details ~terminal_stream_scope:1 reply; run_finished] in
+  let admits turn = turns := turn :: !turns; Ok () in
+  let sends = ref 0 in
+  let outcomes =
+    run_adapter ~begin_answer:(fun turn ->
+        check int "nothing was sent before the record" 0 !sends;
+        admits turn)
+      answered
+      ~send_plain:(fun ~content:_ -> incr sends; Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> incr sends; Ok ()) in
+  check bool "the answer is delivered" true (outcomes = [Ok ()] && !sends > 0);
+  check (list (option string)) "the record names the turn, once"
+    [Some (Ids.Turn_ref.to_string answer_turn)]
+    (List.map (Option.map Ids.Turn_ref.to_string) !turns);
+  let calls =
+    stream_calls_of_run ~now:(preview_clock ()) ~begins:(fun _ -> Error "already begun")
+      ~settles:(Error (Masc.Keeper_chat_slack_post.Other "already begun")) answered in
+  let rec after_refusal = function
+    | [] -> fail "the send was never asked about"
+    | "refused" :: rest -> rest
+    | _ :: rest -> after_refusal rest in
+  check (list string) "a refused send only takes the draft away"
+    ["stop s1 active: "; "delete: s1"] (after_refusal calls);
+  let silent =
+    run_adapter ~begin_answer:(fun _ -> fail "a silent turn sends nothing")
+      [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""; run_finished]
+      ~send_plain:(fun ~content:_ -> fail "silent") ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "silent") in
+  check bool "a silent turn settles" true (silent = [Ok ()])
+
 let test_protocol_diagnostic_cannot_mask_final_failure () =
   let protocol_error : Masc.Keeper_chat_events.stream_protocol_error =
     { kind = Masc.Keeper_chat_events.Sse_error
@@ -960,6 +995,8 @@ let suites =
             test_runtime_attempt_discards_unfinished_text
       ; test_case "the turn's answer is delivered, not its responses" `Quick
             test_the_turns_answer_is_delivered_not_its_responses
+      ; test_case "the answer begins before its first write" `Quick
+          test_the_answer_begins_before_its_first_write
       ; test_case "protocol diagnostic cannot mask final failure" `Quick
             test_protocol_diagnostic_cannot_mask_final_failure
       ; test_case "private errors never reach channel" `Quick

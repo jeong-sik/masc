@@ -37,7 +37,8 @@ let test_reload_during_session_registration () =
     let authorize () = incr attempts; false in
     Eio.Fiber.both
       (fun () ->
-        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize ~clock:(Eio.Stdenv.clock env)
+        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize
+          ~begin_answer:(fun _ -> Ok ()) ~clock:(Eio.Stdenv.clock env)
           ~keeper_name ~token ~channel:session_channel ~thread_ts:session_root
           ~recipient:Slack_chat_stream.Direct_message ~mentionable:[] ~events
           ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
@@ -83,7 +84,8 @@ let test_an_answer_waits_while_its_app_is_verified () =
     Events.close events;
     Eio.Fiber.both
       (fun () ->
-        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize ~clock:(Eio.Stdenv.clock env)
+        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize
+          ~begin_answer:(fun _ -> Ok ()) ~clock:(Eio.Stdenv.clock env)
           ~keeper_name ~token ~channel:session_channel ~mentionable:[] ~events
           ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
       (fun () ->

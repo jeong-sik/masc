@@ -17,6 +17,7 @@ val hand_over :
     [None] when the transcript holds no answer, and after an error in the log
     when the transcript cannot be read or the asking Keeper cannot be told.
     [None] also when the row is not the delivery: an answer for Discord, Slack,
-    Telegram or iMessage is stored before it is sent and no record says whether
-    it went out, and an unrouted one is never sent. Raises only the cancellation
+    Telegram or iMessage is stored before it is sent, and the operation's own
+    record says how far that send came ({!Keeper_chat_answer_send}); an unrouted
+    one is never sent. Raises only the cancellation
     of the calling fiber. *)

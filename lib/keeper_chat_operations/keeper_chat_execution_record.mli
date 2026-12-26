@@ -60,6 +60,10 @@ val undispatched : Semantic.t option -> Semantic.t option
     memory, asking whether a model answers at all) and runs again when the
     operation does. *)
 
+val keeps_place : Semantic.t option -> bool
+(** Whether a queued operation keeps its place when an interactive request
+    comes in: a restart took the slot from it, and it did not give it up. *)
+
 val undo_claim_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (unit, Keeper_chat_operation_store.error) result
 (** Puts a Running operation whose record is {!undispatched} back in the queue
     at the place it had, and drops the record. A frozen batch keeps its [Ready]

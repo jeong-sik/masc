@@ -353,6 +353,22 @@ let undispatched = function
   | None -> None
 ;;
 
+(* Whether a queued operation keeps its place when an interactive request comes
+   in: it does when a restart took the slot from it, before its request was sent
+   ([Ready]) or while its call ran ([Cut_call]). It gave nothing up. The others
+   have not run yet or gave the slot up for a wait of their own. *)
+let keeps_place = function
+  | Some {Semantic.phase = (Semantic.Ready | Semantic.Recovering {origin = Semantic.Cut_call _; _}); _} -> true
+  | Some {Semantic.phase = (Semantic.Preparing | Semantic.Running | Semantic.Preparing_checkpoint _
+      | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _
+      | Semantic.Suspended _ | Semantic.Settled _
+      | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
+          | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _
+          | Semantic.Input_restart _); _}); _}
+  | None -> false
+;;
+
 (* The claim changed nothing but the row's state and wrote the record, so taking
    both back makes the row the queued message it was, in the place it had. A
    frozen batch cannot be taken apart: it keeps its record, which is what holds

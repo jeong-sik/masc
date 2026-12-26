@@ -149,3 +149,11 @@ let update_native_call (a : Actor.t) ~operation_id ~execution_digest change =
   | Keeper_native_call.Reopen _ ->
     Actor.refuse "only a restart settlement opens an ended native call again"
 ;;
+
+let record_answer_send (a : Actor.t) ~operation_id change =
+  let persist () = Store.write a ~label:"record the answer's send" (fun store ->
+    Keeper_chat_answer_send.record store ~now:(a.now ()) ~operation_id change) in
+  match change with
+  | Keeper_answer_send.Begin _ -> Actor.unless_stopping a persist
+  | Keeper_answer_send.Confirm -> persist ()
+;;

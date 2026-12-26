@@ -298,6 +298,7 @@ type t =
   ; phase : phase
   ; native_call : Keeper_native_call.state
   ; native_calls : Keeper_native_call.history_ref list
+  ; answer_send : Keeper_answer_send.t
   ; input_response_intent : input_response_intent option
   ; input_branch : input_branch option
   ; created_at : float
@@ -464,7 +465,7 @@ let create ~id ~input ~sources ~now =
     let* input, input_sha256 = canonical_input input |> Result.map_error (fun detail -> Invalid_record detail) in
     let* frame = Snapshot.admit Snapshot.empty (Snapshot.Fresh id)
       |> Result.map_error (fun error -> Invalid_record (Snapshot.error_to_string error)) in
-    Ok { id; revision = 0L; input = Some input; input_sha256; gate_obligations=[]; receipt_obligations=[]; sources; current_sources = sources; frame; phase = Preparing; native_call = Keeper_native_call.No_native_call; native_calls=[]; input_response_intent=None; input_branch=None; created_at = now; updated_at = now }
+    Ok { id; revision = 0L; input = Some input; input_sha256; gate_obligations=[]; receipt_obligations=[]; sources; current_sources = sources; frame; phase = Preparing; native_call = Keeper_native_call.No_native_call; native_calls=[]; answer_send=Keeper_answer_send.not_begun; input_response_intent=None; input_branch=None; created_at = now; updated_at = now }
 
 let same_admission left right =
   Scope_id.equal left.id right.id && left.sources = right.sources
@@ -647,6 +648,17 @@ let update_native_call ~now ~expected ~replacement current =
     if equal_state expected replacement then Ok current
     else if current.revision = Int64.max_int then Error Revision_exhausted
     else Ok {current with native_call=replacement; native_calls; revision=Int64.succ current.revision; updated_at=now}
+
+let record_answer_send ~now change current =
+  if not (valid_time now) then Error (Invalid_transition "invalid answer send time")
+  else if Option.is_none (Scope_id.direct_operation_id current.id) then
+    Error (Invalid_transition "only a direct operation sends an answer")
+  else if current.revision = Int64.max_int then Error Revision_exhausted
+  else
+    Keeper_answer_send.transition current.answer_send change
+    |> Result.map_error (fun detail -> Invalid_transition detail)
+    |> Result.map (fun answer_send ->
+      {current with answer_send; revision=Int64.succ current.revision; updated_at=now})
 
 (* A queued timer is placed by the first committed revision at or
    after the deadline. A move must not rewrite the live retry witness:
@@ -1216,7 +1228,7 @@ let receipt_obligation_json (value : receipt_obligation) = `Assoc
       | Arrived Source_lost -> `Assoc ["kind", `String "arrived"; "resolution", `String "source_lost"]) ]
 
 let to_json execution =
-  `Assoc [ "schema", `String "masc.keeper_semantic_execution.v4"
+  `Assoc ([ "schema", `String "masc.keeper_semantic_execution.v4"
          ; "id", Scope_id.to_json execution.id
          ; "revision", `Intlit (Int64.to_string execution.revision)
          ; "input", (match execution.input with None -> `Null | Some payload -> `Assoc ["payload", payload])
@@ -1236,6 +1248,9 @@ let to_json execution =
                  "checkpoint",checkpoint_json branch.checkpoint])
          ; "created_at", `Float execution.created_at
          ; "updated_at", `Float execution.updated_at ]
+         @ (match Keeper_answer_send.to_json execution.answer_send with
+            | None -> []
+            | Some value -> [ "answer_send", value ]))
 
 let exact ?optional required json =
   Json_decode_fields.object_fields ~context:"semantic execution" ~required ?optional json
@@ -1573,7 +1588,7 @@ let input_branch_of_json json =
 
 let of_json json =
   let decode () =
-    let* fields = exact ["schema";"id";"revision";"input";"input_sha256";"gate_obligations";"receipt_obligations";"sources";"current_sources";"frame";"phase";"native_call";"native_calls";"input_response_intent";"input_branch";"created_at";"updated_at"] json in
+    let* fields = exact ~optional:["answer_send"] ["schema";"id";"revision";"input";"input_sha256";"gate_obligations";"receipt_obligations";"sources";"current_sources";"frame";"phase";"native_call";"native_calls";"input_response_intent";"input_branch";"created_at";"updated_at"] json in
     let* input_branch = match field "input_branch" fields with
       | `Null -> Ok None
       | value -> input_branch_of_json value |> Result.map Option.some in
@@ -1581,6 +1596,9 @@ let of_json json =
       | `Null -> Ok None
       | value -> input_response_intent_of_json value |> Result.map Option.some in
     let* native_call = Keeper_native_call.state_of_json (field "native_call" fields) in
+    let* answer_send = match List.assoc_opt "answer_send" fields with
+      | None -> Ok Keeper_answer_send.not_begun
+      | Some value -> Keeper_answer_send.of_json value in
     let* gate_obligations = match field "gate_obligations" fields with
       | `List rows -> decode_list gate_obligation_of_json rows
       | _ -> Error "Gate obligations must be a list" in
@@ -1702,5 +1720,5 @@ let of_json json =
       else Error "execution phase, revision and initial frame are incoherent" in
     let* created_at = time "created_at" fields in
     let* updated_at = time "updated_at" fields in
-    Ok { id; revision; input; input_sha256; gate_obligations; receipt_obligations; sources; current_sources; frame; phase; native_call; native_calls; input_response_intent; input_branch; created_at; updated_at }
+    Ok { id; revision; input; input_sha256; gate_obligations; receipt_obligations; sources; current_sources; frame; phase; native_call; native_calls; answer_send; input_response_intent; input_branch; created_at; updated_at }
   in decode () |> Result.map_error (fun detail -> Invalid_record detail)

@@ -286,6 +286,13 @@ val checkpoint_direct_native_call : base_path:string -> keeper_name:string -> op
   call_id:string -> observed:Keeper_checkpoint_ref.t -> checkpoint:Keeper_checkpoint_ref.t -> (unit, command_error) result
 val terminal_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
   call_id:string -> disposition:Agent_core.Agent.execution_terminal_disposition -> (unit, command_error) result
+val begin_answer_send : base_path:string -> keeper_name:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> turn_ref:string option -> (unit, command_error) result
+(** {!Keeper_owner.begin_answer_send}. Refused with [Inventory_stopping] once
+    [begin_stopping_all] has fenced the inventory. *)
+val confirm_answer_send : base_path:string -> keeper_name:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> (unit, command_error) result
+(** {!Keeper_owner.confirm_answer_send}. It still reaches a stopping Owner. *)
 val defer_direct_checkpoint : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
   checkpoint:Keeper_semantic_execution.gate_checkpoint ->
   receipt_waits:Keeper_semantic_execution.receipt_obligation list -> (Keeper_owner.Chat_operation.t, command_error) result

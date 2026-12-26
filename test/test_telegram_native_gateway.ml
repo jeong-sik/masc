@@ -192,7 +192,7 @@ let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Visible_reply "canonical terminal");
   Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   let sent=ref [] in
-  let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text @ !sent;Error "send refused") in
+  let result=Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text @ !sent;Error "send refused") in
   check (list string) "only canonical terminal sent" ["canonical terminal"] !sent;
   check bool "failed send stays failed" true (Result.is_error result);
   let bus=Keeper_chat_events.create () in
@@ -200,25 +200,31 @@ let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   let sent=ref [] in
   check bool "words before an approval are delivered" true
-    (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text;Ok ())));
+    (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> Ok None) ~send:(fun text -> sent:=text;Ok ())));
   check (list string) "the words are the message" ["the image waits for approval"] !sent;
+  let bus=Keeper_chat_events.create () in
+  Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Visible_reply "already sent");
+  Keeper_chat_events.publish bus (Run_finished{run_id="r"});
+  check bool "a send that is not admitted sends nothing" true
+    (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Error "already begun")
+       ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "the answer went out")));
   let bus=Keeper_chat_events.create () in Keeper_chat_events.publish bus (Run_finished{run_id="r"});
   check bool "missing terminal details not completed" true
-    (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "uncommitted send"))))
+    (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "uncommitted send"))))
 let test_input_restart_is_silent_and_failure_is_sent () = Eio_main.run(fun _ ->
   List.iter (fun (outcome, what) ->
     let bus=Keeper_chat_events.create () in
     Keeper_chat_events.publish bus (terminal outcome "");
     Keeper_chat_events.publish bus (Run_finished{run_id="r"});
     check bool (what ^ " is delivered by sending nothing") true
-      (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail ("no blocks for " ^ what))
+      (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> fail ("no blocks for " ^ what))
          ~send:(fun _ -> fail (what ^ " sends nothing")))))
     [ Keeper_turn_outcome.Input_restart, "an input restart attempt"
     ; Keeper_turn_outcome.Handed_to_next_turn, "a handed-over request" ];
   let bus=Keeper_chat_events.create () in
   Keeper_chat_events.publish bus (Keeper_chat_events.event_error "restarts ran out");
   let sent=ref [] in
-  let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a failure")
+  let result=Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> fail "no blocks for a failure")
     ~send:(fun messages -> sent:=messages;Ok ()) in
   check bool "the failure notice is the delivery" true (Result.is_ok result);
   check (list string) "the asker gets the run's failure" [Keeper_chat_run_signal.failure_notice Keeper_chat_notice.unspecified] !sent)
@@ -230,7 +236,7 @@ let test_committed_blocks_and_html () = Eio_main.run(fun _ ->
   let sent=ref [] in
   let blocks=[Keeper_chat_blocks.Image{src="https://example.com/image?a=1&b=2";cap=Some "<photo>";mime_type=None};
     Heading{html="A &amp; B"};Thinking{content="private reasoning";redacted=false}] in
-  let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok(Some blocks))
+  let result=Keeper_chat_telegram.deliver ~events:bus ~begin_answer:(fun _ -> Ok ()) ~load_blocks:(fun _ -> Ok(Some blocks))
     ~send:(fun messages -> sent:=messages;Ok ()) in
   check bool "media-only committed reply delivered" true (Result.is_ok result);
   check (list string) "only committed public blocks rendered safely"

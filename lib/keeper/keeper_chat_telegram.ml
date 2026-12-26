@@ -1,4 +1,4 @@
-let deliver ~events ~load_blocks ~send =
+let deliver ~events ~load_blocks ~begin_answer ~send =
   let open Result.Syntax in
   let rec loop terminal =
     match Keeper_chat_run_signal.read events with
@@ -17,6 +17,10 @@ let deliver ~events ~load_blocks ~send =
       (match terminal with
        | None -> Error "Telegram run completed without terminal reply details"
        | Some details ->
+         let send messages =
+           let* () = begin_answer details.Keeper_chat_events.turn_ref in
+           send messages
+         in
          let send_row () =
            let* blocks = load_blocks details.Keeper_chat_events.turn_ref in
            let* messages = Keeper_telegram_render.render ~reply:details.reply ~blocks in

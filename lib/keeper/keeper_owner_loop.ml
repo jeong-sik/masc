@@ -40,6 +40,8 @@ let step (type answer) (a : Actor.t) (command : answer Command.command)
   | Command.Native_call_writer call_id -> answered (Ok (Checkpoints.native_call_writer a call_id))
   | Command.Update_direct_native_call { operation_id; execution_digest; change } ->
     answered (Checkpoints.update_native_call a ~operation_id ~execution_digest change)
+  | Command.Record_answer_send { operation_id; change } ->
+    answered (Checkpoints.record_answer_send a ~operation_id change)
   | Command.Current_input_checkpoint -> answered (Checkpoints.current_input a)
   | Command.Begin_history_clear caller -> answered (Checkpoints.begin_history_clear a caller)
   | Command.Commit_history_clear (writer, receipt) ->

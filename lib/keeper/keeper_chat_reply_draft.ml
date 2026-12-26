@@ -29,6 +29,7 @@ type delivery =
   { projection : Keeper_chat_blocks.connector_projection option
   ; selected_response : Keeper_chat_events.text_response option
   ; prefix_response : Keeper_chat_events.text_response option
+  ; turn : Ids.Turn_ref.t option
   ; answer_turn : Ids.Turn_ref.t option
   ; media : Connector_laws.media_disposition
   }
@@ -127,7 +128,7 @@ let delivery t =
       | Prefix_candidate response -> None, Some response
       | No_selection -> None, None
     in
-    { projection = Some projection; selected_response; prefix_response; answer_turn; media }
+    { projection = Some projection; selected_response; prefix_response; turn = Some turn; answer_turn; media }
   | None, preview ->
     (* A server-written reconciliation can be terminal without a provider
        settlement. Never select an empty server stream. Materialize it only
@@ -142,7 +143,7 @@ let delivery t =
         None, None
     in
     { projection; selected_response; prefix_response = selected_response
-    ; answer_turn = None; media = Connector_laws.Omit_media }
+    ; turn = None; answer_turn = None; media = Connector_laws.Omit_media }
 
 let selected_response t = (delivery t).selected_response
 let final t = (delivery t).projection

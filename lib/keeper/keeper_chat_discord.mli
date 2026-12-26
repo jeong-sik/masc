@@ -32,6 +32,12 @@ type error = Discord_rest_client.error
 
 val pp_error : Format.formatter -> error -> unit
 
+type nonce_use =
+  | First_use
+  | Used_before_restart
+      (** A process that was cut may have posted with this nonce: what a POST
+          returns may hold its text, so a PATCH writes this run's over it. *)
+
 val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
@@ -41,6 +47,9 @@ val adapter_loop :
   base_path:string ->
   keeper_name:string ->
   ?reply_to_message_id:string ->
+  nonce:Discord_rest_client.nonce ->
+  nonce_use:nonce_use ->
+  begin_answer:(Ids.Turn_ref.t option -> (unit, string) result) ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
   ?release_reply:(draft:string -> (unit, string) result) ->
@@ -51,6 +60,16 @@ val adapter_loop :
   unit
 (** [adapter_loop ~token ~channel_id ~events ?base_url ?release_reply ?on_send_result ()]
     consumes one run and delivers its reply.
+
+    [nonce] is the key of the one message that holds the reply's draft and
+    then its head. A caller that runs the same reply again after a restart
+    gives the same nonce, and Discord returns the message made with it for a
+    few minutes ("in the past few minutes", Create Message).
+
+    [begin_answer] is called once, with the settled turn, right before the
+    first write of what [Run_finished] leaves here; not for a notice of a
+    failure, and not when nothing is left. An [Error] sends nothing and
+    settles the delivery with it.
 
     With [release_reply], no preview, typing activity, tool trail or public
     status is sent. At the end of the run, the selected answer and the
@@ -190,9 +209,11 @@ module For_testing : sig
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->
     ?release_reply:(draft:string -> (unit, string) result) ->
+    ?begin_answer:(Ids.Turn_ref.t option -> (unit, string) result) ->
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
-    ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
+    nonce:Discord_rest_client.nonce ->
+    nonce_use:nonce_use ->
     ?on_upload:(Connector_upload.t -> unit) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
@@ -205,6 +226,6 @@ module For_testing : sig
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
       [sleep] defaults to the clock's. Without either, a required write
-      during a provider pause returns the refusal. [fresh_nonce] makes the per-reply
-      create-message nonce deterministic. *)
+      during a provider pause returns the refusal. [begin_answer] admits every send
+      by default. *)
 end

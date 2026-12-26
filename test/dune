@@ -3771,6 +3771,7 @@
  (libraries
   alcotest
   masc
+  masc.gate
   masc.runtime
   masc.agent_core
   masc.masc_types

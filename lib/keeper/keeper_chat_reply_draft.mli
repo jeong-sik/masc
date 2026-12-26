@@ -60,6 +60,8 @@ type delivery = private
   { projection : Keeper_chat_blocks.connector_projection option
   ; selected_response : Keeper_chat_events.text_response option
   ; prefix_response : Keeper_chat_events.text_response option
+  ; turn : Ids.Turn_ref.t option
+      (** The settled turn, whatever it leaves here. *)
   ; answer_turn : Ids.Turn_ref.t option
   ; media : Connector_laws.media_disposition
   }

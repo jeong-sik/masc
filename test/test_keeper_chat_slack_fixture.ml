@@ -27,7 +27,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
-let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transport ?set_activity_status
+let run_adapter ?release_reply ?begin_answer ?post_approval ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
@@ -37,7 +37,7 @@ let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transpor
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_turn ?now
-    ?release_reply ?post_approval ?on_visible_reply
+    ?release_reply ?begin_answer ?post_approval ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
@@ -133,12 +133,16 @@ let stream_calls_of_run
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
     ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
-    ?(settles = Ok ()) ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
+    ?(settles = Ok ()) ?(begins = fun _ -> Ok ()) ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
+    run_adapter
+      ~begin_answer:(fun turn ->
+        if Result.is_error (begins turn) then note "refused";
+        begins turn)
+      ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->

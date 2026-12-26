@@ -221,6 +221,9 @@ let nonce_random_bytes = 12
 
 let fresh_nonce () = Nonce (Random_id.hex ~bytes:nonce_random_bytes)
 
+let nonce_of_key key =
+  Nonce (String.sub (Digest.BLAKE256.to_hex (Digest.BLAKE256.string key)) 0 (2 * nonce_random_bytes))
+
 (* Discord text-message content limit, in Unicode scalar units.
    Messages longer than this must be split into multiple payloads. *)
 let message_content_limit = 2000

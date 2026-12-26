@@ -248,8 +248,8 @@ let settle_reopened_store (a : Actor.t) =
      unknown, while a durable continuation may return to the queue. *)
   let* running = run a ~label:"read operation before store recovery" Keeper_chat_operation_store.running_operation_id in
   remember_projection a running;
-  let* () =
-    Keeper_operation_runner.settle_answered store ~keeper_name:(Actor.keeper_name a)
+  let* (_ : Chat_operation.t list) =
+    Keeper_operation_runner.settle_told store ~keeper_name:(Actor.keeper_name a)
       ~stored_answer:a.stored_answer ~now:(a.now ())
   in
   let* settled =

@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?release_reply ?on_upload ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?on_upload ?authorize ?destination ?send_files ?prepare_files ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?(nonce = Discord_rest_client.fresh_nonce ()) ?(nonce_use = Masc.Keeper_chat_discord.First_use) ?begin_answer ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -32,7 +32,7 @@ let run_adapter ?release_reply ?on_upload ?authorize ?destination ?send_files ?p
     ~send_message:(fun ~reply_to_message_id ~content ->
       note_target reply_to_message_id;
       send_message ~content)
-    ?show_activity ?clock ?now ?sleep ?fresh_nonce
+    ?show_activity ?clock ?now ?sleep ~nonce ~nonce_use ?begin_answer
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
   List.rev !outcomes
@@ -361,6 +361,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     `Stop_daemon);
   let outcomes = ref [] in
   D.adapter_loop
+    ~nonce:(Discord_rest_client.fresh_nonce ()) ~nonce_use:Masc.Keeper_chat_discord.First_use
     ~events:stream
     ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content:_ -> Ok "stream-message")
     ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
@@ -774,22 +775,14 @@ let test_checkpoint_outcome_delivers_its_status () =
    attempt created, and a PATCH writes the intended text over the partial text
    that message may hold. The fixture answers the create-message requests
    with [post_results] in order and fails a reply posted as a fresh message. *)
-let run_reply_with_unanswered_posts ?now ?reply_to_message_id ?note_target ?delete_message
+let run_reply_with_unanswered_posts ?nonce_use ?now ?reply_to_message_id ?note_target ?delete_message
     ~post_results events =
-  let nonces_made = ref 0 in
-  let fresh_nonce () =
-    incr nonces_made;
-    match
-      Discord_rest_client.nonce_of_string (Printf.sprintf "reply-%d" !nonces_made)
-    with
-    | Ok nonce -> nonce
-    | Error message -> failf "invalid test nonce: %s" message
-  in
+  let nonce = Discord_rest_client.nonce_of_key "reply" in
   let post_results = ref post_results in
   let posts = ref [] in
   let edits = ref [] in
   let outcomes =
-    run_adapter ~fresh_nonce ?now ?reply_to_message_id ?note_target ?delete_message
+    run_adapter ~nonce ?nonce_use ?now ?reply_to_message_id ?note_target ?delete_message
       ~post_message:(fun ~nonce ~content ->
         posts := (Discord_rest_client.nonce_to_string nonce, content) :: !posts;
         match !post_results with
@@ -847,6 +840,49 @@ let test_unanswered_post_is_asked_again_with_the_reply_nonce () =
   check (list (pair string string))
     "the complete reply is written over the returned message"
     [ ("discord-landed", "a b c") ] edits
+
+(* The process that goes on with a cut reply gives its nonce again, so Discord
+   answers the POST with the message the first process made, whose text only a
+   PATCH replaces. *)
+let test_a_resumed_reply_writes_over_the_message_of_the_cut_one () =
+  let events text = [ reply_started; reply_text text; reply_finished ] in
+  let resume text =
+    run_reply_with_unanswered_posts ~nonce_use:Masc.Keeper_chat_discord.Used_before_restart
+      ~post_results:[ Ok "discord-of-the-cut-run" ] (events text) in
+  List.iter (fun text ->
+    let outcomes, posts, edits = resume text in
+    check_single_ok "the reply settles" outcomes;
+    check int "one create request" 1 (List.length posts);
+    match List.rev edits with
+    | (message, written) :: _ ->
+      check string "the cut run's message" "discord-of-the-cut-run" message;
+      check string "holds the whole answer" text written
+    | [] -> fail "the message keeps the cut run's text")
+    [ "one"; "several words of an answer" ];
+  let key = Discord_rest_client.(fun key -> nonce_to_string (nonce_of_key key)) in
+  check string "another process derives the same nonce" (key "operation/0") (key "operation/0");
+  check bool "a later reply of the operation has its own" false
+    (String.equal (key "operation/0") (key "operation/1"))
+
+let test_the_answer_begins_before_its_first_write () =
+  let sends = ref 0 in
+  let run begin_answer =
+    run_adapter ~begin_answer ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content:_ -> incr sends; Ok ())
+      [ reply_started; reply_text "hello"; reply_details "hello"; reply_finished ] in
+  let turn = Ids.Turn_ref.(make ~trace_id:"discord-reply" ~absolute_turn:1 |> to_string) in
+  check_single_ok "the reply settles"
+    (run (fun named ->
+       check (option string) "the record names the turn" (Some turn)
+         (Option.map Ids.Turn_ref.to_string named);
+       check int "nothing was sent before the record" 0 !sends;
+       Ok ()));
+  check int "one send" 1 !sends;
+  (match run (fun _ -> Error "already begun") with
+   | [ Error (Discord_rest_client.Request_refused reason) ] -> check string "the reason" "already begun" reason
+   | _ -> fail "a refused send settles once, as an error");
+  check int "a refused send posts nothing" 1 !sends
 
 let test_single_post_preserves_the_reply_target () =
   let sent = ref [] in
@@ -3383,6 +3419,10 @@ let () =
             test_checkpoint_outcome_delivers_its_status
         ; test_case "unanswered POST is asked again with the reply nonce" `Quick
             test_unanswered_post_is_asked_again_with_the_reply_nonce
+        ; test_case "a resumed reply writes over the message of the cut one" `Quick
+            test_a_resumed_reply_writes_over_the_message_of_the_cut_one
+        ; test_case "the answer begins before its first write" `Quick
+            test_the_answer_begins_before_its_first_write
         ; test_case "one-shot POST keeps the reply target" `Quick
             test_single_post_preserves_the_reply_target
         ; test_case "a failed turn accounts for queued media without publishing it" `Quick

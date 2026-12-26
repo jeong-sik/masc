@@ -54,6 +54,7 @@ let adapter_loop_with_transport
     ?(prepare_media = Reply_media.prepare)
     ?base_url
     ?release_reply
+    ?(begin_answer = fun _ -> Ok ())
     ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   (* Patchbay sees the complete public answer once. No draft, session
      metadata, tool prompt or progress can precede that decision. *)
@@ -1603,6 +1604,33 @@ let adapter_loop_with_transport
                 ; unavailable_files = List.length refusals + unprepared
                 }
         in
+        let sends = match projection with
+          | Some (Keeper_chat_blocks.Connector_text _ | Connector_waiting_text _ | Connector_status _) -> true
+          | Some Connector_no_visible_reply | None ->
+            (match selected_blocks, final.media with
+             | _ :: _, _ -> true
+             | [], Connector_laws.Omit_media -> false
+             | [], Include_media -> Reply_media.count !acc_media > 0)
+        in
+        let admitted =
+          match release with
+          | Error _ ->
+            drop_pending_media ~because:"the answer was not released";
+            release
+          | Ok () when not sends -> Ok ()
+          | Ok () ->
+            let begun = begin_answer final.turn in
+            (* Nothing of the answer goes out, so its draft goes too: the
+               process that sends the answer cannot find it. *)
+            Result.iter_error (fun (_ : string) ->
+              drop_pending_media ~because:"the send was not admitted";
+              Result.iter_error (fun error ->
+                Log.Keeper.warn "keeper_chat_slack: stream cleanup after a refused send failed: %s"
+                  (Format.asprintf "%a" Keeper_chat_slack_post.pp_error error))
+                (discard_streams ()))
+              begun;
+            begun
+        in
         let event_blocks = List.map (fun block -> block.Keeper_chat_slack_blocks.wire) selected_blocks in
         let upload preview =
           (match projection, event_blocks with
@@ -1618,9 +1646,8 @@ let adapter_loop_with_transport
             flush_pending_media ~prepared ~refusals ~required ~preview ~before_send
         in
         let result, receipt =
-          match release, projection with
+          match admitted, projection with
           | Error detail, _ ->
-            drop_pending_media ~because:"the answer was not released";
             Error (Keeper_chat_slack_post.Other detail), `Silent
           | Ok (), Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
@@ -1991,7 +2018,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false)
     ?approval_ingress ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
-    ?base_url ~release_reply ?on_upload ?on_visible_reply ?on_send_result () =
+    ?base_url ~release_reply ~begin_answer ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
     Keeper_chat_slack_post.merge_mentionable mentionable (extra_mentionable ())
   in
@@ -2121,7 +2148,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~approval_context:{ Keeper_chat_slack_approval.channel_id = channel; thread_ts; registration = approval_registration }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ?session_turn
-      ?base_path ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
+      ?base_path ?upload_files ?base_url ?release_reply ~begin_answer ?on_upload ?on_visible_reply ?on_send_result ()
   in
   match release_reply with
   | Some _ -> run None
@@ -2168,7 +2195,7 @@ module For_testing = struct
       ~send_blocks ?post_approval ?update_approval ?approval_registry
       ?approval_channel_id ?approval_registration
       ?set_activity_status ?session_turn ?now ?base_path ?upload_files ?file_snapshot
-      ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result () =
+      ?base_url ?release_reply ?begin_answer ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
         (fun channel_id -> { channel_id; Keeper_chat_slack_approval.thread_ts = None; Keeper_chat_slack_approval.registration = approval_registration })
@@ -2199,5 +2226,5 @@ module For_testing = struct
       ~send_plain ~send_blocks
       ~post_approval:(fun ~pending -> if pending () then post_approval else None)
       ?update_approval ?approval_context ?set_activity_status ?session_turn ?now ?base_path
-      ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
+      ?upload_files ?base_url ?release_reply ?begin_answer ?on_upload ?on_visible_reply ?on_send_result ()
 end

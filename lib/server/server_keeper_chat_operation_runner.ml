@@ -198,6 +198,25 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
   in
   Keeper_chat_events.create ~first_seq ?now ~recorder:{ sw; record } ()
 
+(* The key of the message that holds this run's reply. The run of a restarted
+   process takes the same one, so Discord gives it the message the cut run
+   made. A reply that this operation already left in the channel, the line of
+   a wait or the notice of a failure, keeps its message: the next run counts
+   it and gets another key. *)
+let discord_nonce ~base_path ~keeper_name ~operation_id =
+  let left_in_channel count (entry : Keeper_chat_event_log.journaled_event) =
+    match Keeper_chat_run_signal.of_event entry.event with
+    | Reply details when Keeper_turn_outcome.answer_comes_later details.turn_outcome -> count + 1
+    | Failed _ -> count + 1
+    | Reply _ | Closed | Finished | Progress -> count
+  in
+  let replies =
+    from_journal ~base_path ~keeper_name ~operation_id ~reader:"connector message key" ~none:0
+      (List.fold_left left_in_channel 0)
+  in
+  Discord_rest_client.nonce_of_key (Printf.sprintf "%s/%d" operation_id replies)
+;;
+
 let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
@@ -344,6 +363,35 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                 | Possibly_visible -> External_activity.Unconfirmed)
             in
             let settle_delivery = Server_keeper_chat_handover.settle handover in
+            (* An outside channel cannot take a message back or be asked about
+               it. The record that the answer's send begins is on disk before
+               the send, and the record that it arrived follows it, so a
+               restart in between does not send the answer again. *)
+            let answer_send_began = ref false in
+            let begin_answer turn_ref =
+              Keeper_owner_registry.begin_answer_send ~base_path ~keeper_name
+                ~operation_id:operation.operation_id
+                ~turn_ref:(Option.map Ids.Turn_ref.to_string turn_ref)
+              |> Result.map (fun () -> answer_send_began := true)
+              |> Result.map_error Keeper_owner_registry.command_error_to_string
+            in
+            let settle_send = function
+              | Error _ as failed -> settle_delivery failed
+              | Ok () when not !answer_send_began -> settle_delivery (Ok ())
+              | Ok () ->
+                Server_keeper_chat_handover.commit handover (fun () ->
+                  (* The channel has the answer whether or not this is written. *)
+                  (match
+                     Keeper_owner_registry.confirm_answer_send ~base_path ~keeper_name
+                       ~operation_id:operation.operation_id
+                   with
+                   | Ok () -> ()
+                   | Error error ->
+                     Log.Keeper.error ~keeper_name
+                       "operation %s: the arrival of its answer was not recorded: %s" operation_id
+                       (Keeper_owner_registry.command_error_to_string error));
+                  Ok ())
+            in
             let no_terminal_before_close =
               "Keeper turn closed its event bus without a terminal event"
             in
@@ -410,9 +458,14 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                       ~token
                       ~channel_id
                       ?reply_to_message_id
+                      ~nonce:(discord_nonce ~base_path ~keeper_name ~operation_id)
+                      ~nonce_use:
+                        (if first_seq = 0 then Keeper_chat_discord.First_use
+                         else Keeper_chat_discord.Used_before_restart)
+                      ~begin_answer
                       ~events
                       ~on_send_result:(fun result ->
-                        settle_delivery
+                        settle_send
                           (Result.map_error
                              (fun error ->
                                 Format.asprintf "%a" Keeper_chat_discord.pp_error error)
@@ -475,7 +528,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
-                      ~authorize ~release_reply
+                      ~authorize ~release_reply ~begin_answer
                       ~on_upload ~on_visible_reply:(observe_connector_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.Server_keeper_chat_operation_input.source.continuation_channel)))
@@ -509,7 +562,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                       ~events
                       ~base_path
                       ~on_send_result:(fun result ->
-                        settle_delivery
+                        settle_send
                           (Result.map_error
                              (fun error ->
                                 Format.asprintf "%a" Keeper_chat_slack_post.pp_error error)
@@ -551,7 +604,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                      | [_] -> Error "Telegram terminal assistant destination differs from operation"
                      | [] -> Error "Telegram terminal assistant row is not persisted"
                      | _::_ -> Error "Telegram terminal assistant row is ambiguous") in
-                 settle_delivery (Keeper_chat_telegram.deliver ~events ~load_blocks ~send:(fun messages ->
+                 settle_send (Keeper_chat_telegram.deliver ~events ~load_blocks
+                   ~begin_answer:(fun turn_ref -> begin_answer (Some turn_ref)) ~send:(fun messages ->
                    let sent = Channel_gate_telegram_state.send_message ~clock ~bot_user_id ~chat_id
                      ~message_thread_id ~direct_messages_topic_id ~reply_to_message_id ~html:true ~messages ()
                      |> Result.map_error (Format.asprintf "%a" Channel_gate_telegram_state.pp_send_error) in
@@ -570,15 +624,19 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                       | Keeper_chat_run_signal.Closed ->
                         settle_delivery (Error no_terminal_before_close)
                       | Keeper_chat_run_signal.Reply details ->
-                        loop (Keeper_chat_run_signal.visible_text details)
+                        loop
+                          (Option.map (fun text -> details.turn_ref, text)
+                             (Keeper_chat_run_signal.visible_text details))
                       | Keeper_chat_run_signal.Finished ->
-                        settle_delivery
+                        settle_send
                           (match reply with
                            (* A run that produced no visible reply has been
                               delivered in full; sending an empty iMessage
                               would be worse than sending none. *)
                            | None -> Ok ()
-                           | Some reply ->
+                           | Some (turn_ref, reply) ->
+                             let open Result.Syntax in
+                             let* () = begin_answer (Some turn_ref) in
                              let sent = Channel_gate_imessage_state.send_message
                                ~chat_guid:target_chat_guid ~content:reply ()
                                |> Result.map_error Imessage_applescript.error_to_string in

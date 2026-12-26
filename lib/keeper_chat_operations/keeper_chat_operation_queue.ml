@@ -71,15 +71,15 @@ let prioritize_admission db select (incoming : Operation.t) =
     then Ok () else Error (Keeper_chat_operation_store.Invalid_input "interactive cohort must include the new request in existing queue order") in
   (* Keep the compatible cohort's accepted order, moving outsiders behind it.
      Insertion and every queue position commit together; a replay does neither.
-     A frozen batch that a restart cut before it was sent did not have its turn
-     yet and cannot join the cohort, so it stays where it was. *)
+     A row whose turn a restart took away cannot join the cohort and stays where
+     it was ({!Keeper_chat_execution_record.keeps_place}). *)
   let rec move = function
     | [] -> Ok ()
     | (row : Operation.t) :: rest when List.exists (Id.equal row.operation_id) members -> move rest
     | row :: rest ->
       let* execution = Keeper_chat_operation_store.semantic_get_with_db db
           (Keeper_execution_scope_id.direct_operation row.operation_id) in
-      if Option.is_some (Keeper_chat_execution_record.undispatched execution) then move rest else
+      if Keeper_chat_execution_record.keeps_place execution then move rest else
       let* sequence = Keeper_chat_operation_store.next_sequence db in
       let* () = with_statement db ~operation:"prioritize admitted cohort"
         "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"

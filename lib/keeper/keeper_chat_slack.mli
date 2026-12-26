@@ -86,6 +86,7 @@ val adapter_loop :
   ?base_path:string ->
   ?base_url:string ->
   release_reply:(outgoing_reply -> (unit, string) result) option ->
+  begin_answer:(Ids.Turn_ref.t option -> (unit, string) result) ->
   ?on_upload:(Connector_upload.t -> unit) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
@@ -162,6 +163,12 @@ val adapter_loop :
     files never post a local URL. After a text that arrived, one message
     reports the number of missing files ({!Keeper_chat_left_out}). A missing
     file fails a media-only reply and any reply where this notice fails.
+
+    [begin_answer] is called once, with the settled turn, right before the
+    first write of what [Run_finished] leaves here; not for a notice of a
+    failure, and not when nothing is left. The text streamed until then is a
+    draft. An [Error] takes the draft away, sends nothing and settles
+    [on_send_result] with [Other detail].
 
     With [Some release] as [release_reply], the channel receives only the
     settled public answer and its selected attachments, once [release]
@@ -335,6 +342,7 @@ module For_testing : sig
     ?file_snapshot:(unit -> Keeper_secret_redaction.t) ->
     ?base_url:string ->
     ?release_reply:(outgoing_reply -> (unit, string) result) ->
+    ?begin_answer:(Ids.Turn_ref.t option -> (unit, string) result) ->
     ?on_upload:(Connector_upload.t -> unit) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->

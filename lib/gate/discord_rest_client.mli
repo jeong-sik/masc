@@ -104,6 +104,10 @@ val fresh_nonce : unit -> nonce
 (** A random nonce (24 hex characters) from the process cryptographic
     random source. *)
 
+val nonce_of_key : string -> nonce
+(** The same nonce for the same key, in any process: 24 hex characters of the
+    key's hash. *)
+
 val pp_error : Format.formatter -> error -> unit
 
 val rejected_before_effect : error -> bool

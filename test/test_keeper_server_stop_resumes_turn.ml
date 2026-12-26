@@ -7,8 +7,10 @@
    counted in files of the workspace. An operation cut after its claim and
    before anything was sent is kept as well, after a stop and after a crash. One
    whose official client was entered is not: that client may have run tools
-   nobody here can read. A turn whose Owner command the stop refuses tells
-   nobody that it failed. Assertions are on typed states. *)
+   nobody here can read. An answer whose send to an outside channel began is
+   never sent again, and its operation says what is known of its arrival. A turn
+   whose Owner command the stop refuses tells nobody that it failed. Assertions
+   are on typed states. *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
@@ -24,6 +26,8 @@ type point =
   | Provider_streams
   | Tool_runs
   | Answer_unused
+  | Answer_sent
+  | Answer_confirmed
 
 type ending =
   | Server_stop
@@ -44,6 +48,8 @@ let point_name = function
   | Provider_streams -> "provider-streams"
   | Tool_runs -> "tool-runs"
   | Answer_unused -> "answer-unused"
+  | Answer_sent -> "answer-sent"
+  | Answer_confirmed -> "answer-confirmed"
 
 let ending_name = function
   | Server_stop -> "server-stop"
@@ -57,7 +63,7 @@ let cuts =
       List.concat_map
         (fun ending -> List.map (fun waiting -> {point; ending; waiting}) waiting_counts)
         [Server_stop; Process_death; Operator_interrupt])
-    [Nothing_sent; Command_refused; Client_entered; Provider_streams; Tool_runs; Answer_unused]
+    [Nothing_sent; Command_refused; Client_entered; Provider_streams; Tool_runs; Answer_unused; Answer_sent; Answer_confirmed]
 
 let cut_name {point; ending; waiting} =
   Printf.sprintf "%s/%s/%d-waiting" (point_name point) (ending_name ending) waiting
@@ -104,14 +110,22 @@ let submitted_input () =
     ~turn_instructions:None ~surface_context:None ~attachments:[]
   |> Operation.canonical_json |> require "canonical input"
 
-let submitted_source () =
+let submitted_source point =
   let thread_id = "keeper:" ^ keeper_name in
+  let continuation_channel, surface, channel, channel_user_id, workspace_id = match point with
+    | Nothing_sent | Command_refused | Client_entered | Provider_streams | Tool_runs ->
+      ( Keeper_continuation_channel.dashboard ~thread_id |> require "continuation channel"
+      , Surface_ref.Dashboard {session_id=None}, "", "", None )
+    | Answer_unused | Answer_sent | Answer_confirmed ->
+      let team_id = "T0TEST" and channel_id = "C0TEST" and user_id = "U0TEST" in
+      ( Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some team_id)
+          ~channel_id ~thread_ts:None ~user_id |> require "continuation channel"
+      , Surface_ref.Slack {team_id=Some team_id; channel_id; channel_name=None; thread_ts=None}
+      , "slack", user_id, Some team_id ) in
   Keeper_chat_operation_payload.source_to_json ~submitted_by:"operator" ~thread_id
-    ~continuation_channel:
-      (Keeper_continuation_channel.dashboard ~thread_id |> require "continuation channel")
-    ~surface:(Surface_ref.Dashboard {session_id=None})
-    ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
-    ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+    ~continuation_channel ~surface ~channel ~channel_user_id ~channel_user_name:""
+    ~channel_workspace_id:(Option.value ~default:"" workspace_id)
+    ~conversation_id:None ~external_message_id:None ~workspace_id ~extra_mentions:[]
     ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
   |> require "operation source"
 
@@ -144,7 +158,9 @@ let provider_behavior ~root phase =
   match phase with
   | First_process {point=Provider_streams; ending=(Server_stop | Process_death | Operator_interrupt); _} ->
     streams ()
-  | First_process {point=Answer_unused; ending=(Server_stop | Process_death | Operator_interrupt); _} ->
+  | First_process
+      { point=(Answer_unused | Answer_sent | Answer_confirmed)
+      ; ending=(Server_stop | Process_death | Operator_interrupt); _ } ->
     replies final_reply
   | First_process
       { point=(Nothing_sent | Command_refused | Client_entered | Tool_runs)
@@ -228,6 +244,28 @@ let run_server_turn env ~root ~reached ~sw (operation : Operation.t) =
       ; issue=None; outcome_ref=None }
   | Delivered _ | Handed_over _ -> fail "a turn without a model was answered"
 
+(* The connector's part of a turn: the answer's row in the conversation, then a
+   channel that keeps what it gets and has no key to know a repeat by. *)
+let send_answer ~root ~phase ~reached (operation : Operation.t) =
+  let turn_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
+  let operation_id = operation.operation_id in
+  let cut_at point = match phase with
+    | First_process cut when cut.point = point -> reached (); Eio.Fiber.await_cancel ()
+    | First_process _ | Next_process _ -> () in
+  cut_at Answer_unused;
+  Keeper_chat_store.append_assistant_message_once ~base_dir:root ~keeper_name
+    ~delivery_key:(Keeper_chat_delivery_identity.Operation
+      (Keeper_chat_delivery_identity.Request_id.of_string
+         (Operation.Operation_id.to_string operation_id) |> require "request id"))
+    ~content:"finished after the restart" ~turn_ref () |> require "answer row" |> ignore;
+  Registry.begin_answer_send ~base_path:root ~keeper_name ~operation_id
+    ~turn_ref:(Some (Ids.Turn_ref.to_string turn_ref)) |> require "begin the send";
+  record root "sent" (Operation.Operation_id.to_string operation_id);
+  cut_at Answer_sent;
+  Registry.confirm_answer_send ~base_path:root ~keeper_name ~operation_id |> require "confirm the send";
+  cut_at Answer_confirmed;
+  Keeper_operation_runner.Operation_succeeded {outcome_ref=Ids.Turn_ref.to_string turn_ref}
+
 (* The claimed operation's turn: load what an earlier process left, then run or
    continue the native call. *)
 let run_native_turn env ~root ~session_dir ~provider_cfg ~phase ~reached ~sw
@@ -239,7 +277,9 @@ let run_native_turn env ~root ~session_dir ~provider_cfg ~phase ~reached ~sw
    | First_process {point=Nothing_sent; _} -> reached (); Eio.Fiber.await_cancel ()
    | First_process {point=Client_entered; _} ->
      ask_silent_codex env ~root ~binding ~reached ~sw
-   | First_process {point=(Command_refused | Provider_streams | Tool_runs | Answer_unused); _}
+   | First_process
+       { point=(Command_refused | Provider_streams | Tool_runs | Answer_unused | Answer_sent
+               | Answer_confirmed); _ }
    | Next_process _ -> ());
   let context, checkpoint, input =
     match Native.load ~binding |> require "load native admission" with
@@ -278,11 +318,8 @@ let run_native_turn env ~root ~session_dir ~provider_cfg ~phase ~reached ~sw
     | Native.Continue_from_checkpoint ->
       Runtime_agent.continue_from_checkpoint ~sw ~net:env#net ~config ~agent_ref ~on_event
         ~checkpoint:(Option.get checkpoint) ~execution_capture ()) in
-  (match phase, ran with
-   | First_process {point=Answer_unused; _}, Ok _ -> reached (); Eio.Fiber.await_cancel ()
-   | First_process _, (Ok _ | Error _) | Next_process _, (Ok _ | Error _) -> ());
   match ran with
-  | Ok _ -> Keeper_operation_runner.Operation_succeeded {outcome_ref="turn-answered"}
+  | Ok _ -> send_answer ~root ~phase ~reached operation
   | Error failure ->
     Keeper_operation_runner.Operation_failed
       { kind=Operation.Turn_exception
@@ -295,7 +332,8 @@ let run_turn env ~root ~session_dir ~provider_cfg ~phase ~reached ~sw ~claim =
   match phase with
   | First_process {point=Command_refused; _} -> run_server_turn env ~root ~reached ~sw operation
   | First_process
-      {point=(Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused); _}
+      { point=(Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused
+              | Answer_sent | Answer_confirmed); _ }
   | Next_process _ -> run_native_turn env ~root ~session_dir ~provider_cfg ~phase ~reached ~sw operation
 
 let told_failures root =
@@ -345,7 +383,7 @@ let stop_while_the_owner_is_busy env ~sw ~root ~owner ~release_transcript stop =
   Eio.Fiber.fork ~sw (fun () ->
     Keeper_owner.submit_operation owner
       ~operation_id:(Operation.Operation_id.of_string "server-stop-later" |> require "operation ID")
-      ~source:(submitted_source ()) ~input:(submitted_input ())
+      ~source:(submitted_source Command_refused) ~input:(submitted_input ())
     |> require "submit the later operation" |> ignore);
   Eio.Fiber.fork ~sw stop;
   release_transcript ();
@@ -401,14 +439,15 @@ let run_phase phase root =
     let owner = Registry.get ~base_path:root ~keeper_name |> require "Owner handle" in
     let release_transcript = match cut.point with
       | Command_refused -> hold_transcript ~sw ~root
-      | Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused -> Fun.id in
+      | Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused | Answer_sent
+      | Answer_confirmed -> Fun.id in
     Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
-      ~source:(submitted_source ()) ~input:(submitted_input ())
+      ~source:(submitted_source cut.point) ~input:(submitted_input ())
     |> require "submit operation" |> ignore;
     within (fun () -> Eio.Promise.await at_cut);
     List.iter (fun operation_id ->
       Registry.submit_operation ~base_path:root ~keeper_name ~operation_id
-        ~source:(submitted_source ()) ~input:(submitted_input ())
+        ~source:(submitted_source cut.point) ~input:(submitted_input ())
       |> require "submit waiting operation" |> ignore) (waiting_ids cut.waiting);
     (match ending with
      | Server_stop ->
@@ -416,7 +455,8 @@ let run_phase phase root =
          within (fun () -> Registry.begin_stopping_all ~base_path:root)
          |> require "stop the inventory" |> List.iter (require "stop the Owner") in
        (match cut.point with
-        | Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused -> stop ()
+        | Nothing_sent | Client_entered | Provider_streams | Tool_runs | Answer_unused | Answer_sent
+        | Answer_confirmed -> stop ()
         | Command_refused ->
           stop_while_the_owner_is_busy env ~sw ~root ~owner ~release_transcript stop)
      | Process_death -> Unix.kill (Unix.getpid ()) Sys.sigkill
@@ -519,7 +559,33 @@ let test_cut_before_the_answer_is_used ending () =
       check string "the cut leaves the operation running" "running" (state_name left);
       check int "the first process sent one request" 1 posts_before;
       check string "the next process finishes it" "succeeded" (state_name final);
-      check int "the request is not sent again" 1 (List.length (recorded root "posts")))
+      check int "the request is not sent again" 1 (List.length (recorded root "posts"));
+      check int "the channel gets the answer once" 1 (List.length (recorded root "sent")))
+
+let sent_turn = Ids.Turn_ref.(make ~trace_id:session_id ~absolute_turn:1 |> to_string)
+(* The channel may or may not have the message: only its send is known to have
+   begun. *)
+let test_cut_after_the_answer_was_sent ending () =
+  with_cut {point=Answer_sent; ending; waiting=0}
+    (fun ~root ~left:_ ~posts_before:_ ~final ->
+      (match final.state with
+       | Operation.Failed {failure={kind=Delivery_failed; issue=Some Connector_laws.Check_effect; outcome_ref; _}; _} ->
+         check (option string) "it names the answer's turn" (Some sent_turn) outcome_ref
+       | _ -> fail ("the delivery is not told as unknown: " ^ state_name final));
+      check int "the answer stays in the conversation" 1
+        (List.length (List.filter (fun (row : Keeper_chat_store.chat_message) ->
+           Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Assistant)
+           (Keeper_chat_store.load ~base_dir:root ~keeper_name)));
+      check int "the channel gets the answer once" 1
+        (List.length (recorded root "sent")))
+
+let test_cut_after_the_answer_was_confirmed ending () =
+  with_cut {point=Answer_confirmed; ending; waiting=0}
+    (fun ~root ~left:_ ~posts_before:_ ~final ->
+      (match final.state with
+       | Operation.Succeeded {outcome_ref; _} -> check string "it names the answer's turn" sent_turn outcome_ref
+       | _ -> fail (state_name final));
+      check int "the channel gets the answer once" 1 (List.length (recorded root "sent")))
 
 let test_cut_before_the_request ending () =
   with_cut {point=Nothing_sent; ending; waiting=0}
@@ -560,7 +626,7 @@ let test_requests_waiting_behind_the_cut_one () =
       match point with
       | Nothing_sent -> run ~turns:[operation_id]
       | Provider_streams | Tool_runs | Answer_unused -> run ~turns:[operation_id; List.hd (waiting_ids waiting)]
-      | Command_refused | Client_entered -> ()) cuts
+      | Command_refused | Client_entered | Answer_sent | Answer_confirmed -> ()) cuts
 
 let test_cut_in_an_official_client ending () =
   with_cut {point=Client_entered; ending; waiting=0}
@@ -592,6 +658,9 @@ let () = match Array.to_list Sys.argv with
         ; test_case "before anything was sent" `Quick (test_cut_before_the_request Server_stop)
         ; test_case "before the answer is used" `Quick
             (test_cut_before_the_answer_is_used Server_stop)
+        ; test_case "after the answer was sent" `Quick (test_cut_after_the_answer_was_sent Server_stop)
+        ; test_case "after the answer was confirmed" `Quick
+            (test_cut_after_the_answer_was_confirmed Server_stop)
         ; test_case "while the Owner refuses the turn" `Quick test_a_refused_command_tells_no_failure
         ; test_case "in an official client" `Quick (test_cut_in_an_official_client Server_stop) ]
       ; "waiting requests",
@@ -600,6 +669,9 @@ let () = match Array.to_list Sys.argv with
         [ test_case "before anything was sent" `Quick (test_cut_before_the_request Process_death)
         ; test_case "before the answer is used" `Quick
             (test_cut_before_the_answer_is_used Process_death)
+        ; test_case "after the answer was sent" `Quick (test_cut_after_the_answer_was_sent Process_death)
+        ; test_case "after the answer was confirmed" `Quick
+            (test_cut_after_the_answer_was_confirmed Process_death)
         ; test_case "in an official client" `Quick (test_cut_in_an_official_client Process_death) ]
       ; "operator interrupt",
         [ test_case "before anything was sent" `Quick (test_operator_interrupt Nothing_sent)

@@ -72,9 +72,10 @@ type operation_runner =
     turns it cut off: at {!start} for those it fails at once, and in
     {!complete_restart_settlement} for those whose native-call journal it
     read. No child ran, so [on_execution_settled] never sees them.
-    [operations] is every batch that settlement failed, read back from this
-    Owner's store, one after another: every row is Failed, none Running. It
-    is never an older Failed row: those are in {!failed_operations_at_start}.
+    [operations] is every batch that settlement ended, read back from this
+    Owner's store, one after another: every row is Failed, or Succeeded when
+    its answer was already given, and none Running. It is never an older
+    Failed row: those are in {!failed_operations_at_start}.
     At {!start} the hook runs before the Owner is returned or registered.
     The same rules hold. *)
 
@@ -104,23 +105,37 @@ val project_interrupted_at_start : operation_runner:operation_runner option -> k
 
 val accepted_execution : Chat_operation.t -> operation_execution option
 
-val settleable_batch :
-  Keeper_chat_operation_store.t -> (Chat_operation.t list, Keeper_chat_operation_store.error) result
-(** The Running batch, the operation that ran first. Empty when nothing runs,
-    and when its native call is still open or of unknown effect: an operation
-    cannot succeed over either. *)
+type settleable
+(** The Running batch and what its record says about sending its answer. *)
 
-val settle_answered :
+val settleable :
+  Keeper_chat_operation_store.t -> (settleable option, Keeper_chat_operation_store.error) result
+(** [None] when nothing runs, and when the native call of what runs is still
+    open or of unknown effect: an operation cannot succeed over either. *)
+
+type told =
+  | Answered of { outcome_ref : string }
+  | Delivery_unknown of Chat_operation.failure
+      (** The answer began to go out to its channel and nothing says how that
+          ended. [Delivery_failed] with the answer's turn as its outcome
+          reference and [Check_effect] as its issue. *)
+
+val told : stored_answer:(Chat_operation.t list -> string option) -> settleable -> told option
+(** Whether the people asking have the answer of a batch whose turn is gone.
+    The record of the send decides once a send began. Before that,
+    [stored_answer] does ({!Keeper_owner.start_supervised}). *)
+
+val settle_told :
   Keeper_chat_operation_store.t ->
   keeper_name:string ->
   stored_answer:(Chat_operation.t list -> string option) ->
   now:float ->
-  (unit, Keeper_chat_operation_store.error) result
-(** Settles the {!settleable_batch} as succeeded when [stored_answer] knows its
-    answer ({!Keeper_owner.start_supervised}). For a store in which no child
-    runs, before what is still Running there is failed. A batch without an
-    answer stays as it is, and so does one whose success the store refuses,
-    which is logged. A store that cannot be read or written is an error. *)
+  (Chat_operation.t list, Keeper_chat_operation_store.error) result
+(** Settles the {!settleable} batch by what {!told} says, and returns the
+    operation it settled. For a store in which no child runs, before what is
+    still Running there is requeued or failed. A batch that told nobody stays
+    as it is, and so does one whose settlement the store refuses, which is
+    logged. A store that cannot be read or written is an error. *)
 
 val settled_execution : reported:operation_execution -> Chat_operation.t -> operation_execution option
 (** {!accepted_execution} of a row that this settlement has just written.

@@ -16,7 +16,7 @@ type opened =
 let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
   let open Result.Syntax in
   let run = Keeper_operation_inventory.run_operation_store in
-  let* () = Keeper_operation_runner.settle_answered store ~keeper_name ~stored_answer ~now in
+  let* told = Keeper_operation_runner.settle_told store ~keeper_name ~stored_answer ~now in
   let* interrupted =
     run ~label:"settle Keeper chat operations after restart" (fun () ->
       Settlement.settle_running_without_executor_with_journal_terminal
@@ -40,7 +40,7 @@ let settle_opened store ~keeper_name ~base_path ~meta ~stored_answer ~now =
       let+ inherited_calls = Settlement.active_native_calls store in
       failed, pending_calls, inherited_calls)
   in
-  { store; inventory; failed; pending_calls; inherited_calls }, interrupted
+  { store; inventory; failed; pending_calls; inherited_calls }, told @ interrupted
 ;;
 
 let open_store ~path ~keeper_name ~base_path ~meta ~operation_runner ~stored_answer ~now =
@@ -55,8 +55,8 @@ let open_store ~path ~keeper_name ~base_path ~meta ~operation_runner ~stored_ans
        (* Preserve the original error; close is best-effort. *)
        ignore (Keeper_chat_operation_store.close store : (unit, _) result);
        error
-     | Ok (opened, interrupted) ->
-       Keeper_operation_runner.project_interrupted_at_start ~operation_runner ~keeper_name store interrupted;
+     | Ok (opened, settled) ->
+       Keeper_operation_runner.project_interrupted_at_start ~operation_runner ~keeper_name store settled;
        Ok opened)
 ;;
 

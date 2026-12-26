@@ -27,6 +27,8 @@
   keeper_chat_preparation_wait
   keeper_chat_gate_wait
   keeper_chat_native_call
+  keeper_chat_answer_send
+  keeper_answer_send
   keeper_chat_operation_settlement
   keeper_chat_request_history
   keeper_chat_operation_inspection

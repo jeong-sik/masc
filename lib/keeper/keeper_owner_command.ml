@@ -149,6 +149,8 @@ type _ command =
       input_checkpoint_writer command
   | Update_direct_native_call :
       {operation_id:Operation_id.t; execution_digest:string; change:Keeper_native_call.change} -> unit command
+  | Record_answer_send :
+      { operation_id : Operation_id.t; change : Keeper_answer_send.change } -> unit command
   | Receipt_arrived :
       { request_id : string; resolution : Keeper_semantic_execution.receipt_resolution } ->
       Keeper_chat_receipts.receipt_resolution_outcome command
@@ -270,6 +272,7 @@ let answer : type a. a command -> answer = function
   | Advance_input_checkpoint _
   | Bind_retired_input_cut _
   | Update_direct_native_call _
+  | Record_answer_send _
   | Receipt_arrived _
   | Settle_lost_receipt _
   | Defer_direct_runtime_retry _

@@ -1,3 +1,11 @@
+### Upgrade notes
+
+- Going back to an older build: a build before this one refuses to open the
+  store of a Keeper that has a cut request waiting in its queue, or a request
+  whose answer went out to Slack, Discord, Telegram or iMessage under this
+  build. Let the waiting requests finish before going back; the record of a
+  sent answer stays in the store.
+
 ### Fixed
 
 - A planned server restart (`masc restart`, SIGTERM) no longer ends the chat
@@ -17,3 +25,9 @@
 - An answer the model had finished when the server ended, and that was not
   saved yet, is read back from the call's journal and delivered without asking
   the model again. Before, the request failed as interrupted.
+- An answer to Slack, Discord, Telegram or iMessage is not sent twice around a
+  restart. The Keeper's store records that the send begins before it begins,
+  and that the channel took the answer. A request cut in between ends as a
+  failed delivery whose arrival is unknown, and the answer stays in the
+  Keeper's conversation. A Slack message that was still streaming when the
+  server was killed stays in the channel beside the answer.

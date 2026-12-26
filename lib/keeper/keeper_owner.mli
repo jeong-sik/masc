@@ -336,6 +336,16 @@ val checkpoint_direct_native_call : t -> operation_id:Chat_operation.Operation_i
 val terminal_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
   call_id:string -> disposition:Agent_core.Agent.execution_terminal_disposition -> (unit, Keeper_owner_error.error) result
 
+val begin_answer_send : t -> operation_id:Chat_operation.Operation_id.t -> turn_ref:string option ->
+  (unit, Keeper_owner_error.error) result
+(** On disk before this returns: the answer of this turn is about to leave for
+    an outside channel. An error means that it must not be sent, because a send
+    already began, the Owner is stopping, or the store did not take the record. *)
+
+val confirm_answer_send : t -> operation_id:Chat_operation.Operation_id.t ->
+  (unit, Keeper_owner_error.error) result
+(** The channel took the whole answer. *)
+
 val defer_direct_checkpoint : ?receipt_waits:Keeper_semantic_execution.receipt_obligation list -> t ->
   operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
   checkpoint:Keeper_semantic_execution.gate_checkpoint -> (Chat_operation.t, Keeper_owner_error.error) result

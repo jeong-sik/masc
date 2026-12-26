@@ -35,3 +35,11 @@ val update_native_call :
   execution_digest:string ->
   Keeper_native_call.change ->
   (unit, Keeper_owner_error.error) result
+
+val record_answer_send :
+  Keeper_owner_actor.t ->
+  operation_id:Keeper_chat_operation.Operation_id.t ->
+  Keeper_answer_send.change ->
+  (unit, Keeper_owner_error.error) result
+(** A stopping Owner refuses [Begin], so the next process sends the answer, and
+    still records [Confirm] for a send that is already out. *)

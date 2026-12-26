@@ -177,8 +177,18 @@ let rich_embeds_of_text text =
    created, and a repeat after it creates a second message. A long tool call
    between a failed POST and the next request can outlast the window. *)
 type create_retry =
-  | Retry_available of Keeper_chat_events.text_response
-  | Retry_spent of Keeper_chat_events.text_response * Keeper_chat_events.text_response option
+  | Retry_available of poster
+  | Retry_spent of poster * poster option
+
+(* Whose text a POST with the reply's nonce may have left in the channel. *)
+and poster =
+  | This_run of Keeper_chat_events.text_response
+  | Earlier_process
+    (* A process that ran this reply before and was cut. *)
+
+type nonce_use =
+  | First_use
+  | Used_before_restart
 
 type reply_message =
   | Not_requested
@@ -232,11 +242,10 @@ let review_parts writes =
 let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
     ?destination ?prepare_files ?show_activity ?clock ?base_url ?release_reply
+    ?(begin_answer = fun _ -> Ok ())
     ?now
     ?sleep
-    (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
-       its value. Tests inject [fresh_nonce]. *)
-    ?(fresh_nonce = Discord_rest_client.fresh_nonce)
+    ~nonce ~nonce_use
     ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   (* Each closure checks at invocation, including after a provider wait.
      Keep prior receipts intact if authorization changes between parts. *)
@@ -327,9 +336,12 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
       Log.Keeper.warn "keeper_chat_discord: deletion of the withdrawn draft was not confirmed";
       false
   in
-  let deliver ~message ~nonce ~selected ~text ~trail =
+  let deliver ~message ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
-    let from_selected response = Some response = selected in
+    let from_selected = function
+      | This_run response -> Some response = selected
+      | Earlier_process -> true
+    in
     let required ~may_exist request =
       match request () with
       | result -> result
@@ -357,7 +369,9 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
       match message with
       | Not_requested | Preview_refused -> send_part content
       | Created { id; held_response; _ } ->
-        patch ~may_exist:(Option.fold ~none:false ~some:from_selected held_response) id
+        patch
+          ~may_exist:(Option.fold ~none:false ~some:(fun response -> Some response = selected) held_response)
+          id
       | Unanswered retry ->
         (* The nonce can return a shorter draft or a new message containing
            the full text. Only a successful PATCH confirms the head. *)
@@ -387,8 +401,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
   in
   (* A failure notice has its own visible receipt and no answer turn. The
      public projection never includes a draft, a diagnostic or a tool trail. *)
-  let withhold ~message ~nonce ~text reason =
-    let notice = deliver ~message ~nonce ~selected:None ~text ~trail:None in
+  let withhold ~message ~text reason =
+    let notice = deliver ~message ~selected:None ~text ~trail:None in
     on_send_result (combine_delivery_results notice (Error reason));
     finish_receipt ~answer:None
   in
@@ -567,7 +581,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
                (Format.asprintf "%a" Discord_rest_client.pp_error err)
          | Error _ -> ())
   in
-  let rec loop ~draft ~message ~nonce ~ownership =
+  let rec loop ~draft ~message ~ownership =
     let held_narration =
       match message with
       | Created { held_response; _ } -> Option.is_some held_response
@@ -575,7 +589,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     in
     let continue ?(draft = draft) ?(message = message)
         ?(ownership = ownership) () =
-      loop ~draft ~message ~nonce ~ownership
+      loop ~draft ~message ~ownership
     in
     (* Only render a growing preview once a write is possible. A tool or
        failover retires any visible narration even with no trail to show. *)
@@ -630,12 +644,12 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
           (match post_reply ~nonce ~content with
            | Ok mid -> created mid
            | Error err ->
-             post_failed err ~refused:Preview_refused ~uncertain:(Retry_available owner))
+             post_failed err ~refused:Preview_refused ~uncertain:(Retry_available (This_run owner)))
         | Unanswered (Retry_available first), Some owner ->
           (match post_reply ~nonce ~content with
            | Error err ->
              post_failed err ~refused:(Unanswered (Retry_spent (first, None)))
-               ~uncertain:(Retry_spent (first, Some owner))
+               ~uncertain:(Retry_spent (first, Some (This_run owner)))
            | Ok mid ->
              (* A nonce can return the previously landed, shorter draft. *)
              (match edit_message ~message_id:mid ~content with
@@ -733,7 +747,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
           | None, _ | Some _, Some _ -> delivery.projection
         in
         let deliver text () =
-          deliver ~message ~nonce ~selected:delivery.selected_response ~text ~trail
+          deliver ~message ~selected:delivery.selected_response ~text ~trail
         in
         let terminal_step, reply_text, media_only =
           match projection with
@@ -804,12 +818,24 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             ~body_complete:(text_complete ()) ~untold_error:!untold_error
             ~tell:tell_left_out (combine_delivery_results text_result rich_delivery)
         in
+        let sends = match projection with
+          | Some (Keeper_chat_blocks.Connector_text _ | Connector_waiting_text _ | Connector_status _) -> true
+          | Some Connector_no_visible_reply | None ->
+            (match delivery.media with
+             | Connector_laws.Omit_media -> false
+             | Include_media -> Lazy.force writes <> [])
+        in
         (match released with
-         | Ok () -> on_send_result (send_released ())
+         | Ok () ->
+           on_send_result
+             (match if sends then begin_answer delivery.turn else Ok () with
+              | Ok () -> send_released ()
+              (* The draft stays: a next process finds it by its nonce. *)
+              | Error detail -> Error (Rest.Request_refused detail))
          | Error err when withdrawn err -> on_send_result (Error err)
          | Error err ->
            let stage = Keeper_chat_run_signal.reply_stage delivery.projection in
-           withhold ~message ~nonce ~text:(Keeper_chat_run_signal.withheld_notice stage) err);
+           withhold ~message ~text:(Keeper_chat_run_signal.withheld_notice stage) err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left
@@ -818,13 +844,13 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         continue ()
     | Event_error { issue; _ } when reviewing ->
         ignore (abandon_payload `Error);
-        withhold ~message ~nonce ~text:(Keeper_chat_notice.message issue)
+        withhold ~message ~text:(Keeper_chat_notice.message issue)
           (Rest.Request_refused "Discord run failed before review");
         Keeper_chat_events.reader_gone events
     | Event_error { issue; _ } ->
         let withheld = abandon_payload `Error in
         let text = Keeper_chat_run_signal.failure_notice issue in
-        let result = deliver ~message ~nonce ~selected:None ~text ~trail:None in
+        let result = deliver ~message ~selected:None ~text ~trail:None in
         on_send_result (combine_delivery_results result withheld);
         finish_receipt ~answer:None;
         Keeper_chat_events.reader_gone events
@@ -835,8 +861,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         (* A new run's work is its own; the previous run's trail was delivered
            with the previous run's reply. *)
         tool_trail := Keeper_chat_tool_trail.for_channel ();
-        loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-          ~nonce:(fresh_nonce ())
+        loop ~draft:Keeper_chat_reply_draft.empty ~message
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
         reset_payload ();
@@ -927,8 +952,11 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         continue ()
   in
   let run () =
-    loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-      ~nonce:(fresh_nonce ())
+    loop ~draft:Keeper_chat_reply_draft.empty
+      ~message:
+        (match nonce_use with
+         | First_use -> Not_requested
+         | Used_before_restart -> Unanswered (Retry_available Earlier_process))
       ~ownership:(Keeper_chat_response_ownership.create ())
   in
   match clock, show_activity with
@@ -945,7 +973,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
   | _ -> run ()
 
 let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_path ~keeper_name
-    ?reply_to_message_id ~events ?base_url ?release_reply
+    ?reply_to_message_id ~nonce ~nonce_use ~begin_answer ~events ?base_url ?release_reply
     ?on_upload ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   let installed () =
     Rest.permission (Channel_gate_discord_state.current_installation ~base_path ~token) in
@@ -978,7 +1006,7 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
       fun () -> Rest.post_prepared_files ~clock ~token document)
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
-    ~clock ?base_url ?release_reply ?on_upload ?on_visible_reply ~on_send_result ()
+    ~clock ?base_url ?release_reply ~nonce ~nonce_use ~begin_answer ?on_upload ?on_visible_reply ~on_send_result ()
 
 module For_testing = struct
   let streaming_patch_content = streaming_patch_content

@@ -749,6 +749,22 @@ let test_cancel_closes_the_active_call_of_a_requeued_operation () = with_store @
 (* The release reads only the rows SQL lets through. On a store holding every
    kind of row, that selection is exactly what the startup sweep's inspection
    keeps after decoding everything. *)
+(* "Do X" is running when a restart cuts its call. An interactive "cancel that"
+   that comes in after the restart runs after it. *)
+let test_a_requeued_call_keeps_its_place () = with_store @@ fun path store operation ->
+  bind store operation (make_call operation);
+  with_reopened path store @@ fun reopened ->
+  ignore (Keeper_chat_operation_settlement.settle_running_without_executor
+    ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:4. |> ok : Operation.t list);
+  let input = `Assoc ["text", `String "cancel that"] in
+  let alone (incoming : Operation.t) _ =
+    Ok (Some {Keeper_chat_operation_queue.members=[incoming.operation_id]; input}) in
+  ignore (Keeper_chat_operation_queue.submit ~priority:alone reopened ~now:5.
+    ~operation_id:(Operation.Operation_id.of_string "cancel-that" |> value)
+    ~source:(`Assoc ["kind", `String "fixture"]) ~input |> ok);
+  check string "the cut request is claimed first" (Operation.Operation_id.to_string operation_id)
+    (Operation.Operation_id.to_string (claim reopened).operation_id)
+
 let test_the_release_selection_matches_the_sweep () =
   let directory = Filename.temp_dir "native-call-owner" "" in
   let path = Filename.concat directory Keeper_chat_operation_store.For_testing.database_file in
@@ -1131,6 +1147,8 @@ let () = run "native-call-owner-store" ["input ownership", [
   test_case "unknown-effect receipt lets the operation fail but not complete" `Quick test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete;
   test_case "cancelling a requeued operation closes its Active call" `Quick
     test_cancel_closes_the_active_call_of_a_requeued_operation;
+  test_case "a requeued call keeps its place against an interactive request" `Quick
+    test_a_requeued_call_keeps_its_place;
   test_case "retired call replacement and Owner acknowledgement" `Quick test_retired_replacement_is_atomic_and_normal_receipt_acknowledges;
   test_case "checkpoint deferral acknowledges only committed retirement" `Quick test_checkpoint_deferral_acknowledges_only_committed_retirement;
   test_case "checkpoint CAS, digest and commit readback" `Quick test_stale_checkpoint_digest_and_commit_readback];

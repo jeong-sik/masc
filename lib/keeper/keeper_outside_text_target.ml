@@ -85,7 +85,7 @@ let place_in_input ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~contin
     (match channel with
      | Ok channel_id -> Keeper_call_destination.discord ~base_path ~channel_id
      | Error () -> Keeper_call_destination.nowhere)
-  | Some Effect.Speakers -> Keeper_call_destination.speakers
+  | Some Effect.Speech -> Keeper_call_destination.speech ~keeper_name:meta.name
 ;;
 
 let place ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation ~tool_name ~input target

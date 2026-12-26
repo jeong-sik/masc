@@ -94,7 +94,36 @@ let registered_owner ~keeper_name () =
 let nowhere () = None
 let told it = Some (to_yojson it)
 let masc () = told Masc
-let speakers () = told Speakers
+
+(* The operator lets speech be heard in one of two ways: [voice.local_playback]
+   opens the host's own speakers to the Keeper, or a voice server plays what it is
+   sent. Any other speech is a clip in the conversation that a reader starts. *)
+let speech ~keeper_name () =
+  match Voice_config.load_detailed () with
+  | Error why ->
+    Log.Keeper.warn
+      ~keeper_name
+      "a judge is not told whether speech is heard: %s"
+      (Voice_config.load_error_to_string why);
+    None
+  | Ok settings ->
+    let plays_it_itself (endpoint : Voice_config.endpoint) =
+      endpoint.enabled
+      &&
+      match Voice_runtime_overlay.speaker_of_endpoint endpoint with
+      | By_mcp_tool -> true
+      | Over_http | By_command | Does_not_speak -> false
+    in
+    let endpoints =
+      match settings.tts with
+      | Some tts -> tts.endpoints
+      | None -> []
+    in
+    if Voice_config.local_playback_enabled_for_agent settings keeper_name
+       || List.exists plays_it_itself endpoints
+    then told Speakers
+    else told Masc
+;;
 
 (* A judge that read why Slack could not say asked a person about calls that it
    lets run when it reads nothing (6 of 24, measured on 2026-12-26). An app that

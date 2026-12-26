@@ -249,8 +249,8 @@ Return exactly one JSON object matching this canonical JSON Schema. Do not add f
 `destination`은 호출이 글을 남기는 곳을 호스트가 확인한 것입니다. `place`는
 다음 중 하나입니다.
 - `masc`: 이 MASC 안의 대화나 질문 목록입니다. 이 MASC에 로그인한 사람만 봅니다.
-- `speakers`: 이 MASC가 도는 컴퓨터의 스피커입니다. 곁에 있는 사람이 듣고, 같은
-  글이 이 MASC 안의 대화에도 남습니다.
+- `speakers`: 운영자가 설정한 스피커입니다. 곁에 있는 사람이 듣고, 같은 글이 이
+  MASC 안의 대화에도 남습니다.
 - `document`: 발행한 문서입니다. `open_link`가 `true`이면 링크를 가진 사람은
   로그인하지 않아도 새 판까지 봅니다. `false`이면 이 MASC에 로그인한 사람만
   봅니다.

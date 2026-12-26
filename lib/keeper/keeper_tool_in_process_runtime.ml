@@ -406,7 +406,7 @@ let handle_voice_with_outcome
       ?gate_grant
       ~operation
       ~effect_kind:Keeper_tool_effect_vocabulary.(kind (voice name))
-      ~destination:Keeper_call_destination.speakers
+      ~destination:(Keeper_call_destination.speech ~keeper_name:meta.name)
       ~input
       ~call_summary
       (fun _ -> continue ())

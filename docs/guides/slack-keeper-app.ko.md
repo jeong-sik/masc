@@ -42,7 +42,7 @@ Slack 앱 하나가 Keeper 하나가 됩니다. 앱에 DM을 보내거나 채널
 | `files:read`, `files:write` | 받은 파일을 읽고 파일을 올립니다 |
 
 `im:read`, `channels:read`, `groups:read`, `mpim:read`는 글이 가는 대화를 누가 읽는지 승인 심판에게 알려 줄 때도
-씁니다. 권한이 없으면 심판은 채널 ID만 보고 정하고, Slack이 거절한 까닭은 서버 로그에 남습니다.
+씁니다. 권한이 없으면 심판은 호출에 적힌 것만 보고 정하고, Slack이 거절한 까닭은 서버 로그에 남습니다.
 
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.

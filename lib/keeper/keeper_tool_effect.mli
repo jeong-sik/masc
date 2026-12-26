@@ -67,7 +67,7 @@ type place =
   | Draft
       (** The draft of a published document. Only the action [publish] of
           [keeper_artifact_draft] leaves words that others read. *)
-  | Speakers  (** What [keeper_voice_speak] says aloud. *)
+  | Speech  (** What [keeper_voice_speak] says. *)
 
 val place : Keeper_tool_descriptor.t -> Yojson.Safe.t -> place option
 

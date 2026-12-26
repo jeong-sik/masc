@@ -36,9 +36,10 @@ val question :
 val document : base_path:string -> keeper_name:string -> string option -> look
 (** The published document that gets a new version, or a new one. *)
 
-val speakers : look
-(** Words said aloud play on the computer that runs the server, and the same
-    text stays in the Keeper's own conversation. *)
+val speech : keeper_name:string -> look
+(** A text that is spoken. It is told as [Speakers] if the voice settings let
+    anybody hear it, and as [Masc] if only the clip in the Keeper's own
+    conversation is left. *)
 
 (** {1 What is told} *)
 
@@ -53,6 +54,8 @@ type slack_conversation =
 type t =
   | Masc  (** A dashboard conversation, or the list of questions. *)
   | Speakers
+      (** Of this host, or of the voice server that the operator named. The same
+          text stays in the Keeper's own conversation. *)
   | Document of { open_link : bool option }
       (** Whether its link opens for somebody who has no account here. *)
   | Slack of slack_conversation

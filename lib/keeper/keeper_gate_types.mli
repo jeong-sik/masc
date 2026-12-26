@@ -38,9 +38,9 @@ type request =
 
 type destination_look = unit -> Yojson.Safe.t option
 (** Where a call leaves its words, for the judge that decides on it. [None]: it
-    leaves none, or nobody can say where. The host may have to ask a service,
-    so the Gate looks once, when it asks a judge. It hands the answer on without
-    reading it ({!Keeper_call_destination} writes it). *)
+    leaves none, or the host cannot say who gets them there. The host may have to
+    ask a service, so the Gate looks once, when it asks a judge. It hands the
+    answer on without reading it ({!Keeper_call_destination} writes it). *)
 
 val destination_key : string
 (** The field that holds the answer: of the turn, in the row of a waiting call,

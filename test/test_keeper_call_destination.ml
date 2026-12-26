@@ -250,12 +250,42 @@ let test_a_question_goes_where_its_answer_comes_back () =
     is "a call that leaves no words" ~continuation:discord None "keeper_context_status" [])
 ;;
 
-let test_only_words_said_aloud_are_heard () =
+let test_speech_is_heard_where_the_settings_let_it_play () =
   with_keeper (fun config meta ->
-    let is label = check_place config meta label in
     let words = [ "message", `String "Good morning." ] in
-    is "said aloud" (Some (at "speakers" [])) "keeper_voice_speak" words;
-    is "a clip that nobody plays" None "keeper_voice_clip" words)
+    let with_settings label expected lines =
+      let base_path = config.Workspace.base_path in
+      let folder = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
+      Fs_compat.mkdir_p folder;
+      Fs_compat.save_file
+        (Filename.concat folder Config_dir_resolver.runtime_toml_filename)
+        (String.concat "\n" (List.concat lines));
+      Config_dir_resolver.reset ();
+      check_place config meta label expected "keeper_voice_speak" words
+    in
+    let heard = Some (at "speakers" []) and kept = Some (at "masc" []) in
+    let speech = [ "[voice.tts]"; {|default_model = "m"|}; {|default_voice = "v"|} ] in
+    let endpoint kind address =
+      [ "[[voice.tts.endpoints]]"; Printf.sprintf "id = %S" kind; Printf.sprintf "kind = %S" kind
+      ; address
+      ]
+    in
+    let makes_a_clip = endpoint "openai_compat" {|base_url = "http://127.0.0.1:1/v1"|} in
+    let voice_server = endpoint "voice_mcp" {|mcp_url = "http://127.0.0.1:1/mcp"|} in
+    let plays_for keepers =
+      [ "[voice.local_playback]"; "enabled = true"; Printf.sprintf "agents = [%s]" keepers ]
+    in
+    with_settings "nobody lets it play" kept [ speech; makes_a_clip ];
+    with_settings "the host plays every Keeper" heard [ speech; makes_a_clip; plays_for "" ];
+    with_settings "the host plays this Keeper" heard
+      [ speech; makes_a_clip; plays_for (Printf.sprintf "%S" keeper_name) ];
+    with_settings "the host plays another Keeper" kept
+      [ speech; makes_a_clip; plays_for {|"somebody-else"|} ];
+    with_settings "a voice server may play it" heard [ speech; makes_a_clip; voice_server ];
+    with_settings "the voice server is off" kept
+      [ speech; makes_a_clip; voice_server; [ "enabled = false" ] ];
+    with_settings "settings that cannot be read" None [ [ "[voice]"; "tts = 1" ] ];
+    check_place config meta "a clip that is not played" None "keeper_voice_clip" words)
 ;;
 
 (* The judge decides as for any place that the host knows nothing about. The warning
@@ -363,8 +393,8 @@ let () =
             test_discord_says_the_names_that_the_host_saw
         ; test_case "a question goes where its answer comes back" `Quick
             test_a_question_goes_where_its_answer_comes_back
-        ; test_case "only words said aloud are heard" `Quick
-            test_only_words_said_aloud_are_heard
+        ; test_case "speech is heard where the settings let it play" `Quick
+            test_speech_is_heard_where_the_settings_let_it_play
         ; test_case "Slack that cannot be asked tells no place" `Quick
             test_slack_that_cannot_be_asked_tells_no_place
         ] )

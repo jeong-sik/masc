@@ -21,7 +21,7 @@ let workspace = Before_call [ L.Workspace ]
 
 type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
 
-type place = Discord_thread | Document | Draft | Speakers
+type place = Discord_thread | Document | Draft | Speech
 
 type handling =
   | Fixed of t
@@ -76,7 +76,7 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_voice_dispatch ->
     let module Voice = Keeper_tool_voice_runtime in
     (match Voice.command_of_string name with
-     | Some Voice.Speak -> Placed (V.voice name, Speakers)
+     | Some Voice.Speak -> Placed (V.voice name, Speech)
      | Some (Voice.Clip | Voice.Listen | Voice.Agent) | None -> Fixed (V.voice name))
   | D.Tool_task_dispatch -> Fixed (V.task name)
   | D.Tool_board_dispatch -> Fixed (V.board name)

@@ -45,11 +45,15 @@ let tui_preferences ~now
           | None -> m.theme_preset
       in
       let knowledge =
-        match
-          Option.bind prefs.board_sort Wire_board.board_sort_of_string
-        with
-        | Some sort_by -> Knowledge_board_store.set_board_sort sort_by m.knowledge
-        | None -> m.knowledge
+        match config.saved_board_sort with
+        (* Hearing the same saved order again changes nothing. The one the
+           reader chose since then stays, and so does their row. *)
+        | Some sort_by
+          when not
+                 (Option.equal Wire_board.equal_board_sort (Some sort_by)
+                    m.config.saved_board_sort) ->
+            Knowledge_board_store.set_board_sort sort_by m.knowledge
+        | Some _ | None -> m.knowledge
       in
       let next = { m with config; lang; theme_preset; knowledge } in
       (next, View_fetches.board_reads_for_new_filter ~before:m next)

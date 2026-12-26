@@ -120,4 +120,4 @@ val is_typing_text : Model.t -> bool
 
 val focused_artifact : Model.t -> Wire_artifacts.artifact_entry option
 (** Authoritative artifact for [Nav.Media_viewer] rendering, scrolling, and
-    actions: returns [Knowledge_documents_store.selected_artifact m.knowledge]. *)
+    actions: returns [Knowledge_documents_store.shown_artifact m.knowledge]. *)

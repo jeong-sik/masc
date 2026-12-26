@@ -1877,13 +1877,25 @@ let mark_stale_all t =
     late_approval_attempts = Observed.invalidate t.late_approval_attempts;
     late_approval_absent = false;
     late_approval_auth_denied = false;
+    wardrobe =
+      Option.map (fun (target, items) -> (target, Observed.invalidate items)) t.wardrobe;
+    receipt_book =
+      Option.map
+        (fun (book : receipt_book) ->
+          { book with receipts = Observed.invalidate book.receipts })
+        t.receipt_book;
+    candle_ledger = Observed.invalidate t.candle_ledger;
+  }
+
+let close_opened t =
+  {
+    t with
     wardrobe = None;
     preview_item = None;
     portrait_style = None;
     memory_scene = None;
     wardrobe_scene = None;
     receipt_book = None;
-    candle_ledger = Observed.invalidate t.candle_ledger;
   }
 
 let verification_dive_tab_rank = function

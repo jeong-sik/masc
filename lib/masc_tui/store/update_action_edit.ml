@@ -7,16 +7,13 @@ open Update_action_steps
 
 let info ~now say m = Model.with_toast ~now ~level:Model.Toast_info say m
 
-let export ~now (m : Model.t) (listed : Wire_artifacts.artifact_entry) =
-  let detail = Knowledge_documents_store.artifact_detail_for_entry listed m.knowledge in
-  let artifact =
-    match detail with Some detail -> detail.artifact | None -> listed
-  in
+let export ~now (m : Model.t) (artifact : Wire_artifacts.artifact_entry) =
   let ext =
     Wire_artifacts.artifact_extension (Wire_artifacts.artifact_format_of_entry artifact)
   in
   let content_opt =
-    Option.map (fun (d : Wire_artifacts.published_artifact_detail) -> d.content) detail
+    Option.map (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
+      (Knowledge_documents_store.artifact_detail_for_entry artifact m.knowledge)
   in
   ( info ~now
       (Say.make
@@ -28,7 +25,7 @@ let export ~now (m : Model.t) (listed : Wire_artifacts.artifact_entry) =
         {
           epoch = m.epoch;
           id = artifact.id;
-          revision = Some artifact.revision;
+          revision = Knowledge_documents_store.artifact_revision_to_read artifact m.knowledge;
           filename_stem =
             (if String.trim artifact.title <> "" then artifact.title else artifact.id);
           ext;
@@ -165,7 +162,7 @@ let in_infra (m : Model.t) =
 
 let edit_or_export ~now (m : Model.t) =
   match active_artifact_target m with
-  | Some listed -> export ~now m listed
+  | Some artifact -> export ~now m artifact
   | None when Option.is_some m.nav.overlay -> (m, [])
   | None -> (
       match Model.active_inspector m with

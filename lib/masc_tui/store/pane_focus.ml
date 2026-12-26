@@ -662,4 +662,4 @@ let is_artifact_dive_search_active m =
   && (not (Sidebar_layout.sidebar_has_focus m))
   && not (String.equal (String.trim m.Model.knowledge.artifact_search_query) "")
 
-let focused_artifact m = Knowledge_documents_store.selected_artifact m.Model.knowledge
+let focused_artifact m = Knowledge_documents_store.shown_artifact m.Model.knowledge

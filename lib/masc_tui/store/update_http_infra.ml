@@ -212,12 +212,17 @@ let repository_activity ~now
         ~source:Health.Source_client_http ~ko:"파일 변경 조회"
         ~en:"File changes fetch" err m
 
-let system_logs ~now
+let system_logs ~now ~level
     (result : (Wire_infra.system_log_entry list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok entries ->
-      ({ m with infra = Infra_store.apply_log_snapshot entries m.infra }, [])
+      let apply =
+        match level with
+        | None -> Infra_store.apply_log_snapshot
+        | Some level -> Infra_store.apply_level_logs ~level
+      in
+      ({ m with infra = apply entries m.infra }, [])
   | Error err ->
       Update_reply_failure.err_reply ~now
         (* The log list has no observation state; the incident carries the failure. *)

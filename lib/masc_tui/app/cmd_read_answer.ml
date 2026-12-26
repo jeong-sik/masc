@@ -464,7 +464,9 @@ let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request)
   | Get_repository_activity { repo_id } ->
       let result = read (Wire_infra.decode_repository_activity ~repo_id) in
       reply (Reply_repository_activity { repo_id; result })
-  | Get_system_logs _ -> reply (Reply_system_logs (read Wire_infra.decode_system_log_snapshot))
+  | Get_system_logs { level; limit = _ } ->
+      let result = read Wire_infra.decode_system_log_snapshot in
+      reply (Reply_system_logs { level; result })
   | Get_tui_preferences ->
       reply (Reply_tui_preferences (read Wire_config.decode_tui_preferences))
   | Get_config_schema target ->

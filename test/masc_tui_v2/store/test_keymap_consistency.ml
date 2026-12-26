@@ -1737,12 +1737,12 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
     (Option.map Knowledge_state.doc_tab_id
        (Knowledge_documents_store.active_doc_tab_for Nav.Knowledge_artifacts
           m_art_prev.knowledge));
-  Alcotest.(check bool) "'(' emits Get_artifact_detail for art-1 rev 1" true
+  Alcotest.(check bool) "'(' asks for art-1's newest revision" true
     (has_cmd
        (function
          | Cmd.Http_get
              {
-               req = Cmd.Get_artifact_detail { id = "art-1"; revision = Some 1 };
+               req = Cmd.Get_artifact_detail { id = "art-1"; revision = None };
                _;
              } ->
              true
@@ -1756,13 +1756,12 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
     (List.map Knowledge_state.doc_tab_id
        (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_artifacts
           m_art_closed.knowledge));
-  Alcotest.(check bool) "'Ctrl+W' fallback emits Get_artifact_detail for art-2"
-    true
+  Alcotest.(check bool) "'Ctrl+W' falls back to art-2's newest revision" true
     (has_cmd
        (function
          | Cmd.Http_get
              {
-               req = Cmd.Get_artifact_detail { id = "art-2"; revision = Some 2 };
+               req = Cmd.Get_artifact_detail { id = "art-2"; revision = None };
                _;
              } ->
              true

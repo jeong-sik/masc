@@ -162,6 +162,21 @@ val artifact_detail_for_entry :
 (** Look up the observed detail for the same publication ID. Revisions of
     that publication may share content with other publications. *)
 
+val shown_artifact : Knowledge_state.t -> Wire_artifacts.artifact_entry option
+(** {!selected_artifact} at the revision on the screen: the one that was read, and
+    the listed one until then. *)
+
+val artifact_revision_to_read :
+  Wire_artifacts.artifact_entry -> Knowledge_state.t -> int option
+(** The revision a new read of the entry asks for: the one the reader stepped
+    to, on its way or on screen, else [None], which the server answers with the
+    newest.
+
+    An answer names every revision there was, and one that names a newer revision
+    than its own is taken for one the reader stepped to. So no other read names a
+    revision, not even the list's: from an old list the answer would hold the
+    reader to an old revision. *)
+
 val artifact_detail_failure_for_entry :
   Wire_artifacts.artifact_entry -> Knowledge_state.t -> string option
 val select_wiki_slug : slug:string -> Knowledge_state.t -> Knowledge_state.t

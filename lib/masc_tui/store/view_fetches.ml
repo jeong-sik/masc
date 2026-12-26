@@ -581,6 +581,14 @@ let chat_status_requests ~queue_view ~keeper (m : Model.t) =
            Option.map (fun operation_id -> Cmd.Get_chat_status { keeper; operation_id })
              operation_id)
 
+(* How each message stands that was sent and has no stream of its own to say. *)
+let unsettled_message_reads (m : Model.t) =
+  m.drafts.pending_txs
+  |> List.map (fun (tx : Drafts.pending_message) -> tx.keeper)
+  |> List.sort_uniq String.compare
+  |> List.concat_map (fun keeper ->
+         chat_status_requests ~queue_view:false ~keeper m)
+
 let chat_status_fetches ~keeper (m : Model.t) =
   chat_status_requests ~queue_view:false ~keeper m
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
@@ -962,6 +970,24 @@ let fetches_for_inspector ~force (m : Model.t) =
            (Cmd.Get_workspace_file
               { scope = Wire_infra.Ws_keeper peek.keeper; path = peek.path })
 
+let system_logs_req level =
+  Cmd.Get_system_logs { limit = Some Infra_store.max_logs; level }
+
+let level_logs_reqs (m : Model.t) =
+  List.map
+    (fun level -> system_logs_req (Some level))
+    (Option.to_list (Infra_store.log_level m.infra))
+
+let level_logs_fetches (m : Model.t) =
+  List.map
+    (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+    (level_logs_reqs m)
+
+let artifact_detail_req (a : Wire_artifacts.artifact_entry) (m : Model.t) =
+  Cmd.Get_artifact_detail
+    { id = a.id;
+      revision = Knowledge_documents_store.artifact_revision_to_read a m.knowledge }
+
 (* The Wiki tab shows the selected page's body, so it needs that page unless
    the slot already holds it fresh. A page that names an artifact by its title
    needs the artifact list too. An inspector covers the tab, so nothing is
@@ -1275,12 +1301,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   | Observed.Failed { retryable = true; _ } ->
                       false
                 in
-                if detail_matches then []
-                else
-                  [
-                    Cmd.Get_artifact_detail
-                      { id = a.id; revision = Some a.revision };
-                  ]
+                if detail_matches then [] else [ artifact_detail_req a m ]
           in
           ([]
           |> add_if (needs_fetch ~force m.knowledge.artifacts)
@@ -1670,9 +1691,15 @@ let fetches_for_workspace ~force (m : Model.t) =
           in
           let mode_reqs =
             match m.infra.code.right_mode with
-            | Infra_store.Code_file | Infra_store.Code_search_results
-            | Infra_store.Code_lsp_results ->
-                []
+            | Infra_store.Code_file -> (
+                (* A file is first read when the person opens it. *)
+                match
+                  Infra_store.code_file_answer m.infra m.infra.code.open_file
+                with
+                | Some (path, _) when needs_read ~force m m.infra.code.open_file ->
+                    [ Cmd.Get_workspace_file { scope = sc; path } ]
+                | Some _ | None -> [])
+            | Infra_store.Code_search_results | Infra_store.Code_lsp_results -> []
             | Infra_store.Code_git_status -> git_status_reqs
             | Infra_store.Code_git_branches ->
                 let needed =
@@ -1776,11 +1803,9 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_workspace_children { scope = sc; dir = "" }))
           @ mode_reqs
       | Nav.Infra_activity_logs ->
-          []
-          |> add_if
-               (force || not m.infra.logs_loaded)
-               (Cmd.Get_system_logs
-                  { limit = Some 200; level = m.infra.log_level_filter })
+          (if force || not m.infra.logs_loaded then
+             system_logs_req None :: level_logs_reqs m
+           else [])
           |> add_if
                (force || not m.infra.activity_events_loaded)
                Cmd.Get_activity_events
@@ -1914,6 +1939,15 @@ let board_reads_for_new_filter ~(before : Model.t) (m : Model.t) =
       (fetches_for_current_view m)
 
 let fetches_for_whole_screen m = plan_view ~force:true ~also:attention_reads m
+
+(* The sidebar's Keepers, the rail's disk warning and the project's name are on
+   every screen too. *)
+let fetches_after_lost_notices m =
+  plan_view ~force:true
+    ~also:
+      (Cmd.Get_dashboard_shell :: Cmd.Get_keepers_roster :: Cmd.Get_sandboxes
+       :: (attention_reads @ unsettled_message_reads m))
+    m
 
 let overlay_fetches (m : Model.t) =
   List.map

@@ -353,7 +353,7 @@ let active_artifact_target (m : Model.t) =
             Nav.equal_workspace m.nav.workspace Nav.Knowledge
             && Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_artifacts
-          then Knowledge_documents_store.selected_artifact m.knowledge
+          then Knowledge_documents_store.shown_artifact m.knowledge
           else None)
 
 let active_keeper_for_context (m : Model.t) =

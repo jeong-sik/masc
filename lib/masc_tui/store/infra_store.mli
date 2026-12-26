@@ -9,6 +9,10 @@ open Masc_tui_protocol
 
 module String_map : Map.S with type key = string
 
+val max_logs : int
+(** The newest lines a log list keeps. A read asks for as many, so it takes away no
+    line that still fits. *)
+
 val max_activity : int
 
 type activity_kind =
@@ -42,6 +46,14 @@ type timeline_entry =
   | Entry_log of Wire_infra.system_log_entry
   | Entry_event of activity_row
 module String_set : Set.S with type elt = string
+
+type level_logs = {
+  level : Wire_infra.log_level;
+  lines : Wire_infra.system_log_entry list;
+      (** The newest lines at [level] and up, newest first. *)
+}
+(** A level filter of the log. It keeps lines of its own: most lines are [Log_info],
+    so the newest of every level hold few of the ones a filter is for. *)
 
 type code_right_mode =
   | Code_file
@@ -168,13 +180,15 @@ type t = {
   repository_details : Wire_infra.repository_observation Observed.t String_map.t;
   repo_activity : repo_activity option;
   logs : Wire_infra.system_log_entry list;
+      (** The newest lines of every level, newest first, whatever the filter. The
+          Sandbox tab and the incident drawer show them too. *)
   logs_loaded : bool;
   activity_events_loaded : bool;
   activity_seen_seqs : String_set.t;
   activity_seen_entries : (string * float) list;
   last_log_seq : int option;
   stream_gap_count : int;
-  log_level_filter : Wire_infra.log_level option;
+  log_level_filter : level_logs option;
   log_keeper_filter : string option;
   source_filter : activity_source_filter;
   activity_events : activity_row list;
@@ -298,14 +312,24 @@ val fail_repo_activity :
     repository; a failure for any other repository is dropped. *)
 
 val apply_log_snapshot : Wire_infra.system_log_entry list -> t -> t
+(** The answer to a read of every level. *)
+
+val apply_level_logs :
+  level:Wire_infra.log_level -> Wire_infra.system_log_entry list -> t -> t
+(** The answer to a read of [level] and up. It is the filter's when the filter is at
+    that level, and is left out otherwise. *)
+
+val forget_logs : t -> t
+(** Hold no log line, and no filter with lines of its own. *)
 
 val forget_log_cursor : t -> t
 (** Drop [last_log_seq], reset log/activity backfill flags, and clear
     [activity_seen_seqs], so the next log stream and activity backfill start
     cleanly on a new server process whose sequence numbers restart from zero. *)
 val apply_log_frame : Wire_infra.system_log_frame -> t -> t
-(** A reset frame replaces the list and [last_log_seq]; any other frame
-    appends its entries oldest first. *)
+(** A reset frame replaces [logs] and [last_log_seq], and the lines of a level filter
+    then need a read of their own. Any other frame puts its entries on top of [logs],
+    and on top of the filter's lines the ones that it lets through. *)
 val push_activity : activity_row -> t -> t
 val record_stream_gap : int -> t -> t
 
@@ -322,6 +346,9 @@ val timeline_of_source :
 val visible_timeline : t -> timeline_entry list
 val set_source_filter : activity_source_filter -> t -> t
 val cycle_source_filter : t -> t
+val log_level : t -> Wire_infra.log_level option
+(** The level the log is filtered to. *)
+
 val cycle_log_level_filter : t -> t
 val log_filter_text : t -> string
 

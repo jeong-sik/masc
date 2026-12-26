@@ -72,8 +72,12 @@ let install ~sw ~clock =
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec send_after_each_wake () =
       Eio.Stream.take wake;
+      (* A turn of its own for each Keeper: with many of them running, every
+         interval has one to send for most of them. *)
       List.iter
-        (fun (base_path, keeper_name) -> announce ~base_path ~keeper_name)
+        (fun (base_path, keeper_name) ->
+           announce ~base_path ~keeper_name;
+           Eio.Fiber.yield ())
         (take_recorded ());
       Eio.Time.sleep clock post_interval_s;
       send_after_each_wake ()

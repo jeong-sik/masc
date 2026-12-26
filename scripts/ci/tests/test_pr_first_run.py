@@ -1,4 +1,4 @@
-"""Which run of one merge commit runs the pull request's OCaml suites."""
+"""Which run of a PR merge commit does each optional check."""
 
 from contextlib import redirect_stdout
 from io import StringIO
@@ -14,44 +14,95 @@ MERGE = "a" * 40
 OTHER_MERGE = "b" * 40
 SINCE = "c" * 40
 REPO = "owner/repository"
+REF = "refs/pull/42/merge"
 
 
 def run(number: int, status: str = "in_progress", conclusion: str | None = None,
-        merge: str | None = MERGE, workflow: str = "test.yml") -> dict[str, object]:
+        merge: str | None = MERGE, workflow: str = "test.yml", *,
+        attempt: int = 1, ref: str = REF) -> dict[str, object]:
     return {
         "id": 100 + number,
         "run_number": number,
+        "run_attempt": attempt,
         "status": status,
         "conclusion": conclusion,
         "html_url": f"https://example.test/runs/{number}",
         "referenced_workflows": [
-            {"path": f"{REPO}/.github/workflows/{workflow}@{merge}", "sha": merge}
+            {"path": f"{REPO}/.github/workflows/{workflow}@{merge}", "sha": merge, "ref": ref}
         ] if merge else [],
     }
 
 
 def job(status: str = "completed", conclusion: str | None = "success",
-        since: str = SINCE) -> dict[str, object]:
-    return {"name": f"targeted-ocaml {since} / test suite", "status": status, "conclusion": conclusion}
+        since: str = SINCE, *, name: str | None = None, attempt: int = 1) -> dict[str, object]:
+    return {"name": name or f"targeted-ocaml {since} / test suite",
+            "run_attempt": attempt, "status": status, "conclusion": conclusion}
 
 
-def answer(runs: list[dict[str, object]], run_number: int,
-           jobs: list[dict[str, object]] | None = None, *, incomplete: bool = False) -> str:
+def coverage(runs: list[dict[str, object]], run_number: int, jobs: list[dict[str, object]],
+             *, incomplete: bool = False, more_runs: bool = False) -> dict[str, str | None]:
     args = [str(SCRIPT), "--merge", MERGE, "--run-number", str(run_number),
-            "--repo", REPO, "--since", SINCE]
-    records = [job()] if jobs is None else jobs
-    response = json.dumps({"jobs": records, "total_count": len(records) + int(incomplete)})
+            "--repo", REPO, "--ref", REF, "--since", SINCE]
+    page = json.dumps({"workflow_runs": runs, "total_count": len(runs) + int(more_runs)})
+    response = json.dumps({"jobs": jobs, "total_count": len(jobs) + int(incomplete)})
     output = StringIO()
-    with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(json.dumps({"workflow_runs": runs}))),
+    with (patch.object(sys, "argv", args), patch.object(sys, "stdin", StringIO(page)),
           patch("subprocess.check_output", return_value=response) as read, redirect_stdout(output)):
         runpy.run_path(str(SCRIPT), run_name="__main__")
     if read.called:
         read.assert_called_once_with(
             ["gh", "api", f"repos/{REPO}/actions/runs/107/jobs?filter=latest&per_page=100"], text=True)
-    return output.getvalue().strip()
+    return json.loads(output.getvalue())
+
+
+def answer(runs: list[dict[str, object]], run_number: int,
+           jobs: list[dict[str, object]] | None = None, *, incomplete: bool = False) -> str:
+    result = coverage(runs, run_number, [job()] if jobs is None else jobs, incomplete=incomplete)
+    return result["ocaml"] or ""
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_dashboard_without_dune_suites_still_has_a_comparison_base(self) -> None:
+        caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
+        for state in ("queued", "in_progress", "completed"):
+            with self.subTest(state=state):
+                dashboard = job(state, "success" if state == "completed" else None, name="dashboard")
+                self.assertEqual(coverage([run(8), run(7)], 8, [caller, dashboard]),
+                                 {"ocaml": None, "dashboard": run(7)["html_url"]})
+
+    def test_ocaml_and_dashboard_have_independent_results(self) -> None:
+        url = run(7)["html_url"]
+        for conclusion in ("cancelled", "failure", "skipped", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard", conclusion=conclusion)]),
+                                 {"ocaml": url, "dashboard": None})
+                self.assertEqual(coverage([run(7)], 8, [job(conclusion=conclusion), job(name="dashboard")]),
+                                 {"ocaml": None, "dashboard": url})
+        self.assertEqual(coverage([run(7)], 8, [job(), job(name="dashboard")]),
+                         {"ocaml": url, "dashboard": url})
+
+    def test_dashboard_needs_one_actual_job_and_an_unambiguous_base(self) -> None:
+        dashboard = job(name="dashboard")
+        for rows in ([dashboard], [job(since=OTHER_MERGE), dashboard], [job(), dashboard, dashboard],
+                     [job(), job(), dashboard], [job(), job(name="dashboard (duplicate)")],
+                     [job(), job(name="dashboard", attempt=2)], [job(attempt=2), dashboard],
+                     [job(), job("unknown", None, name="dashboard")]):
+            with self.subTest(rows=rows):
+                self.assertIsNone(coverage([run(7)], 8, rows)["dashboard"])
+
+    def test_reruns_other_refs_incomplete_pages_and_failed_runs_do_not_cover_either_job(self) -> None:
+        jobs = [job(), job(name="dashboard")]
+        neither = {"ocaml": None, "dashboard": None}
+        for candidate in (run(7, attempt=2), run(7, ref="refs/pull/43/merge"), run(7, merge=OTHER_MERGE),
+                          run(7, "completed", "failure"), run(7, "completed", "cancelled"),
+                          run(7, "unknown"), run(7, "queued", "cancelled"), run(8)):
+            with self.subTest(candidate=candidate):
+                self.assertEqual(coverage([candidate], 8, jobs), neither)
+        self.assertEqual(coverage([run(7)], 8, jobs, more_runs=True), neither)
+        self.assertEqual(coverage([run(7)], 8, jobs, incomplete=True), neither)
+        self.assertEqual(coverage([run(7, "completed", "success")], 8,
+                                  [job("queued", None), job("in_progress", None, name="dashboard")]), neither)
+
     def test_requires_an_actual_job_with_the_same_stack_base(self) -> None:
         for jobs in ([], [job(since=OTHER_MERGE)], [job(conclusion="skipped")],
                      [job(conclusion="failure")], [job(conclusion="cancelled")]):

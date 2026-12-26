@@ -46,6 +46,9 @@ type stream_protocol_error_kind =
   | Tool_replay_mismatch
   | Tool_delta_invalid_kind
   | Tool_attempt_superseded
+  | Tool_call_incomplete
+      (** The provider left one function call unfinished. Its siblings
+          can still complete in the same response. *)
   | Tool_message_start_conflict
   | Stream_event_after_terminal
   | Tool_occurrence_mapping_invalid

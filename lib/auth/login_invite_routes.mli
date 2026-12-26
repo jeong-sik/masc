@@ -19,8 +19,8 @@
     [<path>/<invite_id>]. *)
 val path : string
 
-(** [body] is [{"role":"member"}] or [{"role":"admin"}], with no other
-    member; anything else is a 400. The answer is a 200
+(** [body] is [{"role": ...}] with ["member"], ["admin"] or ["player"], and no
+    other member; anything else is a 400. The answer is a 200
     [{"invite_id": ..., "role": ..., "expires_at_ms": ..., "link": ...}].
     [link] is [/accounts/invite#<token>], a reference on this server: the
     page that asked puts its own origin in front of it, and the server names
@@ -31,13 +31,16 @@ val issue : Login_routes.t -> Authz_browser_request.request -> body:string -> Lo
 
 (** The invitations for an Admin's browser: a 200 [{"invites": [...]}], one
     object per invitation in the order of the ids, revoked and spent ones
-    included. An invitation has [invite_id], [role] (["member"] or
-    ["admin"]), [issuer] ([{"kind": "local_operator"}] or
+    included. An invitation has [invite_id], [role] (["member"], ["admin"] or
+    ["player"]), [issuer] ([{"kind": "local_operator"}] or
     [{"kind": "admin", "user_id": ...}]), [expires_at_ms], [status] and, when
     spent, the [user_id] of the principal that the admission made. [status]
     is ["open"], ["expired"], ["revocation_pending"] (open, but its revocation
     was not recorded and the external store holds it: no one joins through
-    it, and a revoke retries it, design 8.3), ["revoked"] or ["consumed"].
+    it, and a revoke retries it, design 8.3), ["issuer_ended"] (open, but its
+    issuer is no longer an Admin that acts, so no one joins through it:
+    {!Authz_state.issuer_acts}; it opens again if the issuer acts as an Admin
+    again, and a revoke closes it for good), ["revoked"] or ["consumed"].
     ["expired"] is an open invitation whose [expires_at_ms] is not after the
     earliest time an admission can be judged at: the clock of [t.now], or
     the latest time of the log when that is later, as {!Authz_state} refuses

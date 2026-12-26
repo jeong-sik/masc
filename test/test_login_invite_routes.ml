@@ -494,6 +494,42 @@ let a_held_revocation_is_not_listed_as_open () =
     Alcotest.(check string) "revoked" "revoked" (status_of held.invite_id (listed (I.list routes (read admin)))))
 ;;
 
+(* An Admin issued a link and was demoted. The other Admins see that the link
+   lets no one in, and can still close it for good. *)
+let the_link_of_a_demoted_admin_is_not_listed_as_open () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let spent = issued ~role:"admin" (I.issue t.routes (request admin) ~body:(body "admin")) in
+    let second =
+      match joins t.zone ~token:spent.token (github 7) with
+      | Some (user_id, (_ : E.role)) -> user_id
+      | None -> Alcotest.fail "the second Admin did not join"
+    in
+    let kept =
+      issued ~role:"admin" (I.issue t.routes (request (Some (session_for t.zone second))) ~body:(body "admin"))
+    in
+    (match
+       Z.commit
+         t.zone
+         { Z.author = Author.Authenticated (Principal.Human t.admin_id)
+         ; kind = Authz_record.Kind.Admin_assignment
+         ; body =
+             get_ok
+               (Authz_admin_event.to_body
+                  (Authz_admin_event.Revoked { user_id = second; cause = Authz_admin_event.Operational }))
+         }
+     with
+     | Ok (_ : Z.committed) -> ()
+     | Error error -> Alcotest.failf "the demotion was refused: %s" (Z.error_detail error));
+    Alcotest.(check string)
+      "not open"
+      "issuer_ended"
+      (status_of kept.invite_id (listed (I.list t.routes (read admin))));
+    Alcotest.(check bool) "its link lets no one in" true (Option.is_none (joins t.zone ~token:kept.token (github 31)));
+    Alcotest.(check int) "revoked" 204 (code (I.revoke t.routes (request admin) ~invite_id:kept.invite_id));
+    Alcotest.(check string) "closed" "revoked" (status_of kept.invite_id (listed (I.list t.routes (read admin)))))
+;;
+
 let () =
   Alcotest.run
     "login_invite_routes"
@@ -505,6 +541,7 @@ let () =
         ; Alcotest.test_case "a Member does not list" `Quick a_member_does_not_list_invitations
         ; Alcotest.test_case "a held revocation is not open" `Quick a_held_revocation_is_not_listed_as_open
         ; Alcotest.test_case "a clock set back" `Quick a_clock_set_back_does_not_reopen_an_invitation
+        ; Alcotest.test_case "the link of a demoted Admin" `Quick the_link_of_a_demoted_admin_is_not_listed_as_open
         ] )
     ]
 ;;

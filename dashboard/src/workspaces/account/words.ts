@@ -9,7 +9,6 @@ import {
   type ChangeMode,
   type ChangeSubject,
   type ChangeThrough,
-  type InviteRole,
   type InviteStatus,
   type MemberRole,
   type PatStatus,
@@ -25,7 +24,7 @@ export const ROLE_WORDS: Readonly<Record<MemberRole, string>> = Object.freeze({
   unrecognised: '알 수 없는 역할',
 })
 
-export function inviteRoleWords(role: InviteRole): string {
+export function inviteRoleWords(role: MemberRole): string {
   return ROLE_WORDS[role]
 }
 
@@ -49,6 +48,7 @@ export function inviteStatusWords(status: InviteStatus): string {
     case 'open': return '사용 가능'
     case 'expired': return '만료됨'
     case 'revocation_pending': return '해지 대기'
+    case 'issuer_ended': return '발급자 권한 끝남'
     case 'revoked': return '해지됨'
     case 'consumed': return '사용됨'
     case 'unrecognised': return '알 수 없는 상태'

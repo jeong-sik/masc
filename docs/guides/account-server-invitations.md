@@ -14,7 +14,7 @@ invitations only and revoke none. The steps are in
 
 | Request | Answer |
 | --- | --- |
-| `POST /api/v1/auth/invites` with `{"role":"member"}` or `{"role":"admin"}` | 200 with the invitation. |
+| `POST /api/v1/auth/invites` with `{"role":"member"}`, `{"role":"admin"}` or `{"role":"player"}` | 200 with the invitation. |
 | `GET /api/v1/auth/invites` | 200 with every invitation, and no token. |
 | `DELETE /api/v1/auth/invites/<invite_id>` | 204 with no body. |
 
@@ -32,6 +32,10 @@ An issued invitation is answered as
   be read again. Revoke the invitation and issue another.
 - The invitation stays open for 24 hours, until one person joins through
   it, or until it is revoked.
+- It lets a person in only while the Admin who issued it still is an Admin.
+  When that Admin is demoted, disabled or deleted, their open links stop
+  working. An allowlist entry stays: it names one identity, and the other
+  Admins see it and can remove it.
 - Whoever opens the link and signs in joins with the role of the
   invitation. An `admin` invitation makes an Admin.
 
@@ -40,8 +44,9 @@ ones included: `invite_id`, `role`, `issuer` (`{"kind":"local_operator"}` or
 `{"kind":"admin","user_id":…}`), `expires_at_ms`, `status` and, for one a
 person joined through, that person's `user_id`. `status` is `open`,
 `expired`, `revocation_pending` (a revocation the log did not record: no one
-joins through it, and revoking it again closes it), `revoked` or
-`consumed`.
+joins through it, and revoking it again closes it), `issuer_ended` (the
+Admin who issued it is no Admin now: no one joins through it, and revoking
+it closes it for good), `revoked` or `consumed`.
 
 ## Who may call them
 
@@ -54,7 +59,7 @@ invitations.
 
 | Status | When |
 | --- | --- |
-| 400 | The body is not one `role` of `member` or `admin`, or the id of the path is not an id. |
+| 400 | The body is not one `role` of `member`, `admin` or `player`, or the id of the path is not an id. |
 | 401 | No session. |
 | 403 | No CSRF token on an issue or a revoke, another origin, or a person who is not an Admin. |
 | 404 | No invitation has the id. |

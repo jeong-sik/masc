@@ -190,6 +190,10 @@ let principal_event t ~admin event =
   commit t ~by:admin Authz_record.Kind.Principal (get (Authz_principal_event.to_body event))
 ;;
 
+let admin_event t ~by event =
+  commit t ~by Authz_record.Kind.Admin_assignment (get (Authz_admin_event.to_body event))
+;;
+
 let the_first_admin_joins_and_then_signs_in () =
   with_installation (fun t ->
     let admin = sign_in t ~identity:(google "111") ~invite:(digest t.admin_token) ~draw:(drawing [ String.make 32 'a' ]) in
@@ -258,6 +262,79 @@ let an_expired_invitation_is_refused () =
        Alcotest.(check bool) "not a conflict" false (Login.is_conflict refusal)
      | Ok _ | Error _ -> Alcotest.failf "expected the expiry: %s" (outcome refused));
     Alcotest.(check int) "nothing written" before (next_seq t))
+;;
+
+(* A second Admin issued an invitation and kept its link. *)
+let kept_token = String.make 64 'd'
+
+let with_a_kept_link f =
+  with_installation (fun t ->
+    let admin = admitted_id (sign_in t ~identity:(google "111") ~invite:(digest t.admin_token)) in
+    issue t ~admin ~invite_id:"invite-2" ~token:(String.make 64 'b');
+    let issuer = admitted_id (sign_in t ~identity:(google "222") ~invite:(digest (String.make 64 'b'))) in
+    admin_event t ~by:admin (Authz_admin_event.Granted { user_id = issuer });
+    issue t ~admin:issuer ~invite_id:"invite-kept" ~token:kept_token;
+    f t ~admin ~issuer)
+;;
+
+let demote t ~admin ~issuer =
+  admin_event
+    t
+    ~by:admin
+    (Authz_admin_event.Revoked { user_id = issuer; cause = Authz_admin_event.Security_incident })
+;;
+
+let lets_nobody_in label t ~now_ms =
+  let result =
+    Login.sign_in
+      t.zone
+      ~now_ms
+      ~draw:(drawing [ String.make 32 'e'; String.make 32 'f' ])
+      ~identity:(google "333")
+      ~invite:(digest kept_token)
+  in
+  (match result with
+   | Error (Login.Issuer_ended (_ : Invite_id.t)) -> ()
+   | Ok _ | Error _ -> Alcotest.failf "%s: the kept link was not refused for its issuer: %s" label (outcome result));
+  Alcotest.(check bool)
+    (label ^ ": the holder of the link has no principal")
+    true
+    (Option.is_none (P.find_identity (Z.snapshot t.zone).state.principals (google "333")))
+;;
+
+(* An Admin who lost the role must not come back, or bring another, through a
+   link they kept, whichever way they lost it. *)
+let a_kept_link_ends_with_its_issuer () =
+  List.iter
+    (fun (label, stop) ->
+      with_a_kept_link (fun t ~admin ~issuer ->
+        stop t ~admin ~issuer;
+        lets_nobody_in label t ~now_ms:(now_ms t.clock)))
+    [ "demoted", demote
+    ; ( "disabled"
+      , fun t ~admin ~issuer -> principal_event t ~admin (Authz_principal_event.Disabled { user_id = issuer }) )
+    ; ( "deleted"
+      , fun t ~admin ~issuer ->
+          principal_event
+            t
+            ~admin
+            (Authz_principal_event.Deleted { user_id = issuer; identity = google "222" }) )
+    ]
+;;
+
+(* The clock that the check before the commit reads demotes the issuer, so the
+   admission passed that check and meets the demotion inside the zone. *)
+let an_issuer_demoted_during_the_sign_in_lets_nobody_in () =
+  with_a_kept_link (fun t ~admin ~issuer ->
+    let demoted = ref false in
+    let now_ms () =
+      if not !demoted
+      then (
+        demoted := true;
+        demote t ~admin ~issuer);
+      !(t.clock)
+    in
+    lets_nobody_in "demoted meanwhile" t ~now_ms)
 ;;
 
 let a_disabled_principal_does_not_sign_in () =
@@ -605,6 +682,7 @@ let conflicts_are_the_writer_races () =
       , Login.Admission_refused (P.Registration (Authz_registration_state.Identity_differs registration)) )
     ; "revoked", false, Login.Admission_refused (P.Invitation (Authz_invite_state.Invitation_revoked invite))
     ; "not issued", false, Login.Admission_refused (P.Invitation (Authz_invite_state.Invitation_not_issued invite))
+    ; "its issuer ended", false, Login.Issuer_ended invite
     ; "not invited", false, Login.Not_invited
     ; "disabled", false, Login.Disabled user
     ; "uncertain", false, Login.Uncertain
@@ -634,6 +712,7 @@ let a_refusal_is_named_without_its_values () =
     ; "uncertain", Login.Uncertain, []
     ; "already_joined", Login.Already_joined user, [ "user-sentinel" ]
     ; "invitation_unknown", Login.Invitation_unknown, []
+    ; "issuer_ended", Login.Issuer_ended invite, [ "invite-sentinel" ]
     ; ( "admission_refused/author_is_not_the_person"
       , admission (P.Author_is_not_the_person { author; user_id = user })
       , [ "author-sentinel"; "user-sentinel" ] )
@@ -703,6 +782,8 @@ let () =
         ; Alcotest.test_case "spent once" `Quick an_invitation_is_spent_once
         ; Alcotest.test_case "a bound identity" `Quick a_bound_identity_with_an_invitation_leaves_it_open
         ; Alcotest.test_case "expired" `Quick an_expired_invitation_is_refused
+        ; Alcotest.test_case "a kept link" `Quick a_kept_link_ends_with_its_issuer
+        ; Alcotest.test_case "demoted during the sign-in" `Quick an_issuer_demoted_during_the_sign_in_lets_nobody_in
         ; Alcotest.test_case "disabled" `Quick a_disabled_principal_does_not_sign_in
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "deleted, then again" `Quick a_deleted_identity_joins_again_as_someone_new

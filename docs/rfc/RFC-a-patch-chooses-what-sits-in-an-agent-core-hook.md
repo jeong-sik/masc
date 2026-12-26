@@ -154,7 +154,7 @@ judge = "tool-check"
 - 호출: 도구 이름, 일 종류, 인자. 따로 저장된 긴 입력과 올린 파일은 전부가 아니라 이름, 크기, 앞부분처럼 호스트가 적어 둔 것만 보인다.
 - 글이 가는 곳: Slack 이나 Discord 에 글을 남기거나 소리 내어 말하는 호출이면, 호스트가 아는 그 자리. Slack 이면 누가 읽을 수 있는지도 보인다. Slack 이 답하지 않거나 앱에 그 대화를 읽을 권한이 없으면 자리를 아예 보이지 않는다. 그래서 「다른 조직 사람이 보면 사람에게 묻는다」 같은 지시는 앱에 권한이 있어야 지켜진다. `Auto_judge` 가 듣는 것과 같다([남의 글 RFC](RFC-a-turn-that-read-others-text-asks-before-acting-outward.md) §3.7.1). 대시보드 글과 산출물 공개는 Gate 에 오지 않아서 이 심판이 볼 일이 없다.
 - 사람이 똑같은 호출을 거절한 적이 있으면 그 사실과 사람이 적은 까닭. 그 뒤에 사람이 다시 승인했으면 보이지 않는다. Keeper 가 이미 들은 거절은 서버를 다시 켜면 지워져서, 그 뒤에는 심판도 모른다.
-- 그 턴의 기록: 턴을 연 메시지와 보낸 사람, 그 앞의 대화와 보낸 사람, 턴을 시작할 때 Keeper 가 본 작업 공간, 이 턴에서 끝난 호출의 이름과 인자. 끝난 호출이 돌려준 글은 운영자가 `[approval]` 의 `judge_reads_instructions_and_results` 를 켠 곳에서만 보인다. 그때 비밀값을 가리고 길면 줄인다. `Auto_judge` 가 보는 자료와 같다([남의 글 RFC](RFC-a-turn-that-read-others-text-asks-before-acting-outward.md) §3.7.1). Keeper 의 생각도 `Auto_judge` 와 똑같이 `[approval]` 의 `judge_thinking_blocks` 만큼만 들어가고, 기본값 0 이면 모두 빠진다.
+- 그 턴을 연 메시지와 앞선 대화, 보낸 사람, Keeper 가 본 작업 공간과 이 턴에서 끝난 내장 도구와 Add-on 호출의 이름과 인자를 보낸다. 운영자가 `[approval]` 의 `judge_reads_instructions_and_results` 를 켜면 도구 결과와 Skill 읽기, 도구 찾기, 연결한 서비스 호출의 입력도 보낸다. 비밀값은 가리고 긴 결과는 줄인다([남의 글 RFC](RFC-a-turn-that-read-others-text-asks-before-acting-outward.md) §3.7.1). Keeper 의 생각은 `Auto_judge` 와 같이 `[approval]` 의 `judge_thinking_blocks` 만큼만 들어간다. 기본값 0 이면 모두 빠진다.
 - 둘 다 비밀값을 가리고, 이스케이프해서 사용자 메시지로만 넣는다. 안에 든 글이 덩어리를 닫지 못한다.
 
 패치와 다른 규칙:

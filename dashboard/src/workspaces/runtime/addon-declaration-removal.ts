@@ -7,10 +7,10 @@
  * that revision only: the server deletes nothing when the file has changed.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { RefreshButton } from '../../components/primitives'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
 import { html } from '../../lib/html'
-import { err, type Result } from '../../lib/result'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   DECLARATION_PATH,
@@ -20,14 +20,15 @@ import {
   type DeclarationReceipt,
 } from './addon-declaration'
 import { failureOutcome } from './write-outcome'
-import type { AddonImpact, ImpactTarget } from './addon-impact'
-import { ImpactChanges, readInstallationImpact } from './addon-impact-view'
+import type { ImpactTarget } from './addon-impact'
+import { ImpactChanges, useInstallationImpact } from './addon-impact-view'
 
 export interface AddonDeclarationRemovalProps {
   readonly sourcePath: string
   /** The installation the list shows for this file; null when the server read none from it. */
   readonly installationId: string | null
   readonly impactTarget?: ImpactTarget | null
+  readonly impactKey?: string | null
   readonly disabled: boolean
   /** Called when the server deleted the file. The list still shows it. */
   readonly onRemoved: () => void
@@ -36,7 +37,7 @@ export interface AddonDeclarationRemovalProps {
 type Step =
   | { readonly kind: 'idle' }
   | { readonly kind: 'busy' }
-  | { readonly kind: 'asking'; readonly file: DeclarationDocument; readonly impact: Result<AddonImpact, string> }
+  | { readonly kind: 'asking'; readonly file: DeclarationDocument; readonly target: ImpactTarget | null }
   | { readonly kind: 'stopped'; readonly reason: string }
 
 /** The row that holds the button wraps, so a message or the confirmation takes the line under it. */
@@ -52,6 +53,25 @@ function failureText(error: ApiError): string {
 function removedText(receipt: DeclarationReceipt): string {
   const removed = `${receipt.document.fileName} 등록을 해제했습니다.`
   return receipt.unconfirmed === null ? removed : `${removed} 디스크에 반영됐는지는 확인하지 못했습니다: ${receipt.unconfirmed}`
+}
+
+// Wiring changes independently of the declaration. Refresh the consequences,
+// but never replace the file revision the operator agreed to remove.
+function RemovalImpact({ target, controls }: {
+  readonly target: ImpactTarget
+  readonly controls: (checking: boolean) => ReactNode
+}) {
+  const read = useInstallationImpact(target)
+  const checking = !read.received && read.error === null
+  return html`
+    <div className="la-topline">
+      ${checking && html`<span role="status">현재 연결을 확인하고 있습니다.</span>`}
+      <${RefreshButton} targetLabel="등록 해제 영향" reading=${checking} onRefresh=${read.refresh} />
+    </div>
+    ${read.error !== null && html`<p className="la-notice" role="status">등록 해제의 영향을 확인하지 못했습니다. ${read.error}</p>`}
+    ${read.received && read.data && html`<${ImpactChanges} impact=${read.data} mode="remove" />`}
+    ${controls(checking)}
+  `
 }
 
 export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
@@ -85,11 +105,9 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
     // A broken file can still be removed. Never borrow an older installation's impact for it.
     const target = props.impactTarget
     if (!target || target.source_revision !== file.sourceRevision || target.installation_id !== named) {
-      return { kind: 'asking', file, impact: err('목록에서 이 파일과 일치하는 설치 버전을 확인할 수 없습니다.') }
+      return { kind: 'asking', file, target: null }
     }
-    const impact = await readInstallationImpact(target, signal)
-    if (!isEpochCurrent(startEpoch) || signal.aborted) return { kind: 'idle' }
-    return { kind: 'asking', file, impact: impact.ok ? impact : err(impact.error.message) }
+    return { kind: 'asking', file, target }
   }
 
   const remove = async (file: DeclarationDocument): Promise<Step> => {
@@ -114,6 +132,14 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
     trigger.current?.focus()
   }
 
+  const controls = (checking: boolean) => step.kind === 'asking' && html`
+    <div className="la-toolbar">
+      <button type="button" className="btn-ghost" autoFocus=${true} onClick=${cancel}>취소</button>
+      <button type="button" className="btn-primary ap-danger-solid" data-testid="addon-declaration-remove-go"
+        disabled=${props.disabled || checking} onClick=${() => void take(remove(step.file))}>파일 삭제 및 등록 해제</button>
+    </div>
+  `
+
   return html`
     <button ref=${trigger} type="button" className="btn-ghost ap-danger-btn" data-testid="addon-declaration-remove"
       disabled=${props.disabled || step.kind === 'busy'} onClick=${() => void take(read())}>등록 해제</button>
@@ -124,14 +150,12 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
           <span className="mono">${step.file.fileName}</span> 파일을 지웁니다. 되돌릴 수 없습니다.
           실행 중인 워커는 서버가 설정 폴더를 빠짐없이 읽은 뒤에 멈춥니다. 「끄기」는 설정을 남기고 실행만 멈춥니다.
         </span>
-        ${step.impact.ok
-          ? html`<${ImpactChanges} impact=${step.impact.value} mode="remove" />`
-          : html`<p className="la-notice" role="status">등록 해제의 영향을 확인하지 못했습니다. ${step.impact.error}</p>`}
-        <div className="la-toolbar">
-          <button type="button" className="btn-ghost" autoFocus=${true} onClick=${cancel}>취소</button>
-          <button type="button" className="btn-primary ap-danger-solid" data-testid="addon-declaration-remove-go" disabled=${props.disabled}
-            onClick=${() => void take(remove(step.file))}>파일 삭제 및 등록 해제</button>
-        </div>
+        ${step.target
+          ? html`<${RemovalImpact} key=${props.impactKey} target=${step.target} controls=${controls} />`
+          : html`
+            <p className="la-notice" role="status">목록에서 이 파일과 일치하는 설치 버전을 확인할 수 없습니다.</p>
+            ${controls(false)}
+          `}
       </div>
     `}
   `

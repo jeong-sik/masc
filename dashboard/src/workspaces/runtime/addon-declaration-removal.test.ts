@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -94,6 +95,7 @@ describe('removing a declaration', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resourceCache.clearAll()
     resetShellStateForTests()
@@ -114,7 +116,9 @@ describe('removing a declaration', () => {
   type Place = Awaited<ReturnType<typeof shown>>
   const press = async (place: Place) => {
     fireEvent.click(place.getByTestId('addon-declaration-remove'))
-    return within(await place.findByRole('alertdialog'))
+    const dialog = within(await place.findByRole('alertdialog'))
+    await waitFor(() => expect(dialog.getByTestId<HTMLButtonElement>('addon-declaration-remove-go').disabled).toBe(false))
+    return dialog
   }
 
   it('reads current connections before removal and keeps the file if the operator cancels', async () => {
@@ -129,6 +133,44 @@ describe('removing a declaration', () => {
     expect(dialog.getByRole('status')).toBeTruthy()
     fireEvent.click(dialog.getByText('취소'))
     expect(sent).toEqual([])
+    expect(files.has(off)).toBe(true)
+  })
+
+  it.each(['patchbay', 'scheduled_automation'])('updates an open confirmation on %s without accepting a new file', async topic => {
+    const listeners = new Set<observer.ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    open()
+    const place = await shown(places['a module that is off'].find)
+    const dialog = await press(place)
+    const previous = patchId
+    expect(dialog.getByRole('link', { name: previous })).toBeTruthy()
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const serve = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith('/api/v1/lane-addons/impact?')) await waiting
+      return serve(input, init)
+    }
+    patchId = 'rewired'
+    const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic }
+    act(() => {
+      for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
+    })
+    const confirm = () => dialog.getByTestId<HTMLButtonElement>('addon-declaration-remove-go')
+    await waitFor(() => expect(confirm().disabled).toBe(true))
+    expect(dialog.queryByRole('link', { name: previous })).toBeNull()
+    fireEvent.click(confirm())
+    expect(sent).toEqual([])
+    await act(async () => release())
+    await dialog.findByRole('link', { name: patchId })
+    expect(confirm().disabled).toBe(false)
+    files.set(off, { revision: 'quiz-2', installationId: 'quiz' })
+    fireEvent.click(confirm())
+    await place.findByRole('alert')
+    expect(sent.map(body => body.expected_source_revision)).toEqual(['quiz-1'])
     expect(files.has(off)).toBe(true)
   })
 

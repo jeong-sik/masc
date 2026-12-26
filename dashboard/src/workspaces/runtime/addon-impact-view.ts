@@ -79,10 +79,14 @@ export function ImpactChanges({ impact, mode, pages = [] }: {
 
 const IMPACT_READS = ['lane_addon_impact'] as const
 
-export function readInstallationImpact(target: ImpactTarget, signal?: AbortSignal) {
-  return apiGet<AddonImpact>(`/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(target.installation_id)}`, {
-    signal, decode: raw => decodeInstallationImpact(raw, target),
-  })
+export function useInstallationImpact({ installation_id, source_revision, desired_revision }: ImpactTarget) {
+  const fetcher = useCallback((signal: AbortSignal) =>
+    apiGet<AddonImpact>(`/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(installation_id)}`, {
+      signal, decode: raw => decodeInstallationImpact(raw, { installation_id, source_revision, desired_revision }),
+    }), [installation_id, source_revision, desired_revision])
+  const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
+  useFollowedReads(IMPACT_READS, () => void read.refresh())
+  return read
 }
 
 interface InstalledProps {
@@ -92,22 +96,17 @@ interface InstalledProps {
 }
 
 export function InstalledChanges({ target, serving, pages }: InstalledProps) {
-  const { installation_id, source_revision, desired_revision } = target
-  const fetcher = useCallback((signal: AbortSignal) =>
-    readInstallationImpact({ installation_id, source_revision, desired_revision }, signal),
-  [installation_id, source_revision, desired_revision])
-  const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
-  useFollowedReads(IMPACT_READS, () => void read.refresh())
+  const read = useInstallationImpact(target)
   return html`
     <section className="la-impact" data-testid="addon-impact">
       <div className="la-topline">
-        <h3>기능과 연결 · <bdi>${installation_id}</bdi></h3>
+        <h3>기능과 연결 · <bdi>${target.installation_id}</bdi></h3>
         <${RefreshButton} targetLabel="기능과 연결" reading=${read.loading} onRefresh=${read.refresh} />
       </div>
       ${!serving && html`<p>저장된 설정 기준입니다. 현재 실행 중인 기능은 확인되지 않았습니다.</p>`}
       ${read.error !== null
         ? html`<p role="status" className="la-notice">기능과 연결을 읽지 못했습니다. ${read.error}</p>`
-        : read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} pages=${serving ? pages : []} />`}
+        : read.received && read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} pages=${serving ? pages : []} />`}
     </section>
   `
 }

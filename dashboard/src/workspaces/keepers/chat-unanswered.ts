@@ -56,13 +56,14 @@ export function keepWordsSoFar(read: Entries, shown: Entries): Entries {
   return read.map((row) => {
     if (!isUnanswered(row)) return row
     const operationId = endedOperationId(row)
-    const drawn = shown.find((entry) => entry.id === row.id)
-    if (drawn || operationId === undefined || told.has(operationId)) return drawn ?? row
+    const drawn = shown.find((entry) => entry.id === row.id) ?? row
+    if (operationId === undefined || told.has(operationId)) return drawn
     told.add(operationId)
+    if (drawn.hasLastWords) return drawn
     // One run can answer several requests. Its words go with the request it ran as.
     const reply = shown.find((entry) => entry.role === 'assistant' && entry.deliveryProvenance === undefined
       && (entry.replyOperationId ?? entry.operationId) === operationId)
-    return reply?.content.trim() ? { ...withWords(row, reply), areWordsSettled: isHeardWhole(reply) } : row
+    return reply?.content.trim() ? { ...withWords(row, reply), areWordsSettled: isHeardWhole(reply) } : drawn
   })
 }
 

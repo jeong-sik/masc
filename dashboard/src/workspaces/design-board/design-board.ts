@@ -14,6 +14,7 @@ import { readLaneAddons } from '../runtime/addon-address'
 import { askOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DesignChoose } from './design-choose'
+import { DesignDraft } from './design-draft'
 import { openCounter, type Counter } from './design-hand-in'
 import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
@@ -115,14 +116,17 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
   }
 }
 
+const numberIn = (text: string | undefined) => (text !== undefined && /^[1-9]\d{0,8}$/.test(text) ? Number(text) : undefined)
+
 function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
-  const { ask, design, round } = query
+  const { ask, design } = query
   if (ask !== undefined) return html`<${DesignAsked} key=${ask} board=${board} ask=${ask} />`
-  if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
-    return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
-  }
-  if (design !== undefined) return html`<${DesignStory} key=${design} board=${board} design=${design} />`
-  return html`<${DesignWaiting} board=${board} />`
+  if (design === undefined) return html`<${DesignWaiting} board=${board} />`
+  const round = numberIn(query.round)
+  if (round !== undefined) return html`<${DesignChoose} key=${`${design}:${round}`} board=${board} design=${design} round=${round} />`
+  const draft = numberIn(query.draft)
+  if (draft !== undefined) return html`<${DesignDraft} key=${`${design}/${draft}`} board=${board} design=${design} draft=${draft} />`
+  return html`<${DesignStory} key=${design} board=${board} design=${design} />`
 }
 
 export interface DesignBoardProps {

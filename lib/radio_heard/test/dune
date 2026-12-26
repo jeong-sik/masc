@@ -1,0 +1,4 @@
+(test
+ (name test_radio_heard)
+ (modules test_radio_heard)
+ (libraries alcotest sqlite3 unix masc.radio_heard masc.radio_heard_laws))

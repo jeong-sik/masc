@@ -361,6 +361,7 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
   let hooks = Window.hooks window candidate.hooks in
   let call () =
     Keeper_turn_account.with_call_slot
+      ~request:(account_request turn candidate)
       ~has_remaining_candidates:candidate.has_remaining_candidates
       ~runtime
       ~on_busy:refused
@@ -540,6 +541,7 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
   let hooks = Window.hooks window candidate.hooks in
   let call () =
     Keeper_turn_account.with_call_slot
+      ~request:(account_request turn candidate)
       ~has_remaining_candidates:candidate.has_remaining_candidates
       ~runtime
       ~on_busy:refused

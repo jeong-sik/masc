@@ -456,6 +456,7 @@ let run sealed turn (candidate : candidate) =
   let runtime = candidate.runtime in
   let refuse = refuse turn candidate in
   Keeper_turn_account.with_call_slot
+    ~request:(Keeper_attempt_admission.account_request turn.admission runtime)
     ~has_remaining_candidates:candidate.has_remaining_candidates
     ~runtime
     ~on_busy:refuse

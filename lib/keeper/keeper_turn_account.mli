@@ -20,10 +20,12 @@ val authorize_api :
   (Llm_provider.Provider_config.t, Agent_core.Error.t) result
 
 val with_call_slot :
+  request:Runtime_account_access.request ->
   has_remaining_candidates:bool -> runtime:Runtime_instance.t ->
   on_busy:(Agent_core.Error.t -> 'a) -> (unit -> 'a) -> 'a
 (** A walk with a fallback tries the account immediately. A final candidate in
-    an Eio turn waits up to the Keeper lane admission budget. *)
+    an Eio turn waits up to the Keeper lane admission budget. [on_busy] also
+    gets the refusal of a server that does not lend [request] the account. *)
 
 val with_account_seat :
   has_remaining_candidates:bool -> runtime:Runtime_instance.t ->

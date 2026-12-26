@@ -860,18 +860,15 @@ let sync_runtime_connector_hot_reload ~base_path ~ops ~commit_order committed_te
       | errs -> Error (String.concat "; " errs))
 ;;
 
-(* A Keeper made here starts on its first boot: a create is refused for any
-   sandbox fact boot refuses it for, in boot's words
-   ([Keeper_meta_contract.sandbox_profile_admission]). An edit of an existing
-   Keeper still saves a profile staged over several patches; boot and keeper
-   up judge it later. *)
-let create_boot_sandbox_error ~target ~keeper_name defaults =
+(* Check the declaration before a preview or a write can accept a new Keeper.
+   An existing Keeper can still be configured over several edits. *)
+let validate_create ~target ~keeper_name (defaults : Keeper_types_profile.keeper_profile_defaults) =
   match target with
-  | Target_runtime | Target_keeper _ | Target_group _ -> None
+  | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
   | Target_keeper_create ->
-    (match Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults with
-     | Ok (_ : Keeper_types_profile.sandbox_profile) -> None
-     | Error reason -> Some reason)
+    let open Result.Syntax in
+    let* () = Keeper_types_profile.validate_keeper_instructions defaults.instructions in
+    Result.map ignore (Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults)
 ;;
 
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
@@ -966,9 +963,8 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
               (match Keeper_types_profile.profile_defaults_of_toml doc with
                | Error msg -> Error ("keeper profile validation failed: " ^ msg)
                | Ok defaults ->
-                 match create_boot_sandbox_error ~target ~keeper_name defaults with
-                 | Some msg -> Error msg
-                 | None ->
+                 let open Result.Syntax in
+                 let* () = validate_create ~target ~keeper_name defaults in
                  (* A [keeper.group] this patch stores has to name a group
                     file that exists and reads, like one stored by any other
                     Keeper write. *)

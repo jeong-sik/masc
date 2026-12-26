@@ -170,7 +170,22 @@ let declared_server_tools server =
   Printf.sprintf "mcp__%s__*" (Runtime_external_mcp_server.name server)
 ;;
 
-(* The levels of [--effort]: https://code.claude.com/docs/en/cli-reference#cli-flags *)
+
+(* Claude Code's CLI ladder is low/medium/high/xhigh/max. The canonical
+   vocabulary also serves other runtimes, so its unsupported endpoints must
+   be admitted here even when the selected model has no catalog row.
+   https://code.claude.com/docs/en/cli-reference#cli-flags *)
+let cli_admitted_reasoning_effort = function
+  | Llm_provider.Reasoning_effort.Minimal -> Llm_provider.Reasoning_effort.Low
+  | Llm_provider.Reasoning_effort.Ultra -> Llm_provider.Reasoning_effort.Max
+  | (Llm_provider.Reasoning_effort.None_
+    | Llm_provider.Reasoning_effort.Low
+    | Llm_provider.Reasoning_effort.Medium
+    | Llm_provider.Reasoning_effort.High
+    | Llm_provider.Reasoning_effort.XHigh
+    | Llm_provider.Reasoning_effort.Max) as effort -> effort
+;;
+
 let reasoning_args = function
   | None -> Ok []
   | Some Llm_provider.Reasoning_effort.None_ ->
@@ -192,12 +207,6 @@ let reasoning_args = function
 ;;
 
 let takes_effort effort = Result.is_ok (reasoning_args (Some effort))
-
-let cli_admitted_reasoning_effort : Llm_provider.Reasoning_effort.t -> Llm_provider.Reasoning_effort.t = function
-  | Minimal -> Low
-  | Ultra -> Max
-  | effort -> effort
-;;
 
 let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id =
   let* reasoning_args = reasoning_args reasoning_effort in

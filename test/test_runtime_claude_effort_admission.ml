@@ -18,7 +18,7 @@ let test_unadmitted_tiers_are_rejected () =
 
 let test_native_admission_preserves_explicit_intent () =
   List.iter (fun (requested, expected_effort, expected_thinking) ->
-    let argv = match command requested with
+    let argv = match command (Option.map Runtime_claude_command.cli_admitted_reasoning_effort requested) with
       | Ok argv -> argv | Error error -> fail (Runtime_claude_error.error_to_string error) in
     let rec flag name = function
       | key :: value :: _ when String.equal name key -> Some value
@@ -28,24 +28,17 @@ let test_native_admission_preserves_explicit_intent () =
     check (option string) "omission differs from disabled thinking" expected_thinking (flag "--thinking" argv))
     [None, None, None;
      Some Effort.None_, None, Some "disabled";
+     Some Minimal, Some "low", None;
      Some Low, Some "low", None;
      Some Medium, Some "medium", None;
      Some High, Some "high", None;
      Some XHigh, Some "xhigh", None;
-     Some Max, Some "max", None]
-;;
-
-let test_legacy_keeper_efforts_use_native_tiers () =
-  let admitted effort =
-    Runtime_claude_command.cli_admitted_reasoning_effort effort |> Effort.to_string
-  in
-  check string "minimal maps to low" "low" (admitted Effort.Minimal);
-  check string "ultra maps to max" "max" (admitted Effort.Ultra)
+     Some Max, Some "max", None;
+     Some Ultra, Some "max", None]
 ;;
 
 let () = run "Claude native effort admission"
   ["native vocabulary",[
-    test_case "legacy Keeper efforts use native tiers" `Quick test_legacy_keeper_efforts_use_native_tiers;
     test_case "unsupported raw tiers never reach argv" `Quick test_unadmitted_tiers_are_rejected;
     test_case "admitted argv preserves all explicit intent" `Quick test_native_admission_preserves_explicit_intent]]
 ;;

@@ -87,8 +87,9 @@ type prompt_notations =
 
 val cli_admitted_reasoning_effort :
   Llm_provider.Reasoning_effort.t -> Llm_provider.Reasoning_effort.t
-(** Compatibility for existing Keeper turns and previews: [Minimal] becomes [Low]
-    and [Ultra] becomes [Max]. The native command still requires a native tier. *)
+(** Admit the canonical effort to Claude Code's CLI vocabulary: [Minimal]
+    becomes [Low] and [Ultra] becomes [Max]. Other declared values stay exact.
+    [command] rejects either unsupported value if a caller skips admission. *)
 
 val takes_effort : Llm_provider.Reasoning_effort.t -> bool
 (** Whether the client has a flag for the effort. The model behind it may take

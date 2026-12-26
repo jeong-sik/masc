@@ -269,6 +269,104 @@ it('auditions the next note with its lead-in before committing it at the next ba
   })))
 })
 
+function recordRulerInk(container: HTMLElement) {
+  const ruler = container.querySelector('canvas')!
+  const labels: string[] = []
+  Object.defineProperty(ruler, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 800, 30) })
+  Object.defineProperty(ruler, 'getContext', { value: () => ({
+    fillStyle: '', setTransform() {}, clearRect() {}, fillRect() {},
+    fillText(this: { fillStyle: string }) { labels.push(this.fillStyle) },
+  }) })
+  return labels
+}
+
+it('repaints for a local palette, replacement of its colours and return to the same base theme', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Lead', 60)], { ppq: 480 })
+  const { host, field, command } = await studio(savedSong(midi).open(), 'Lead')
+  const root = document.documentElement
+  const style = document.createElement('style')
+  const previous = { preset: root.dataset.themePreset, palette: root.dataset.localPalette, style: root.getAttribute('style') }
+  style.textContent = `
+    :root[data-local-palette] { --local-ink: var(--palette-text); }
+    .studio-host { --fg-2: var(--local-ink, silver); }
+  `
+  host.classList.add('studio-host')
+  document.head.append(style)
+  try {
+    root.dataset.themePreset = 'dark'
+    root.style.setProperty('--palette-text', 'lavender')
+    await Promise.resolve()
+    const labels = recordRulerInk(field('ruler'))
+    // Selecting a palette can change only the ID. Installing another
+    // one writes its ID first and its colours in the same turn.
+    root.dataset.localPalette = 'a'
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('lavender'))
+    root.dataset.localPalette = 'b'
+    root.style.setProperty('--palette-text', 'wheat')
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('wheat'))
+    root.style.setProperty('--palette-text', 'ivory')
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('ivory'))
+    const painted = labels.length
+    root.style.setProperty('--chat-font-size', '17px')
+    await Promise.resolve()
+    expect(labels).toHaveLength(painted)
+    delete root.dataset.localPalette
+    root.style.removeProperty('--palette-text')
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('silver'))
+    expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(false)
+  } finally {
+    style.remove()
+    if (previous.preset === undefined) delete root.dataset.themePreset
+    else root.dataset.themePreset = previous.preset
+    if (previous.palette === undefined) delete root.dataset.localPalette
+    else root.dataset.localPalette = previous.palette
+    if (previous.style === null) root.removeAttribute('style')
+    else root.setAttribute('style', previous.style)
+  }
+})
+
+it('repaints the ruler when only a Dashboard picture changes without restarting playback or losing a picked note', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Lead', 60)], { ppq: 480 })
+  const { host, field, asked, moveTo, command } = await studio(savedSong(midi).open(), 'Lead')
+  field('scoreView').click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=pick]')!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(field('play').dataset.mode).toBe('playing'))
+  moveTo(120)
+  const paper = field('paper')
+  const picked = paper.querySelector('[data-part=staff].is-picked')
+  expect(picked).toBeTruthy()
+  const labels = recordRulerInk(field('ruler'))
+  const root = document.documentElement
+  const previous = root.dataset.dashboardLook
+  const style = document.createElement('style')
+  style.textContent = `
+    :root[data-dashboard-look="ink"] { --picture-ink: indigo; }
+    .studio-host { --fg-2: var(--picture-ink, black); }
+  `
+  host.classList.add('studio-host')
+  document.head.append(style)
+  try {
+    root.dataset.dashboardLook = 'ink'
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('indigo'))
+    // High contrast hides the picture while the saved preset stays the same.
+    delete root.dataset.dashboardLook
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('black'))
+    root.dataset.dashboardLook = 'ink'
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('indigo'))
+    expect(paper.querySelector('[data-part=staff].is-picked')).toBe(picked)
+    expect(field('seek').valueAsNumber).toBe(120)
+    expect(field('play').dataset.mode).toBe('playing')
+    expect(asked.map(order => order.how)).toEqual(['play'])
+    expect(field('save').disabled).toBe(true)
+    expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(false)
+  } finally {
+    style.remove()
+    if (previous === undefined) delete root.dataset.dashboardLook
+    else root.dataset.dashboardLook = previous
+  }
+})
+
 it('extends a loop in either direction through a page and a meter change, then shortens it from the moving end', async () => {
   const ppq = 480
   const bar12 = 11 * 4 * ppq, bar13 = bar12 + 4 * ppq, bar14 = bar13 + 3 * ppq, bar15 = bar14 + 3 * ppq

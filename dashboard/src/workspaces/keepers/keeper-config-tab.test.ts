@@ -5,6 +5,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
@@ -403,13 +404,16 @@ describe('Keeper connections', () => {
       // The delete worked. Another value the server cannot read does not turn it into a failure.
       return json({ ok: true, ...answer('another value is not read', [reference, own]) })
     })
-    const rows = within(await view.findByRole('list', { name: '저장된 시크릿' }))
+    const list = await view.findByRole('list', { name: '저장된 시크릿' })
+    const rows = within(list)
     expect(view.getByText(/TOKEN is both a file and a reference/).getAttribute('role')).toBe('alert')
     // The reference has no delete: only refs.toml takes it away.
     expect(rows.getAllByRole('listitem')).toHaveLength(3)
     expect(rows.getAllByRole('button')).toHaveLength(2)
 
     fireEvent.click(rows.getByRole('button', { name: 'TOKEN 삭제 (모든 Keeper)' }))
+    expect(writes).toEqual([])
+    await sayYes(list, '삭제')
     await waitFor(() => expect(rows.getAllByRole('listitem')).toHaveLength(2))
     expect(writes).toEqual([{ action: 'delete_env', scope: 'shared', name: 'TOKEN' }])
     expect(rows.getByRole('button', { name: 'TOKEN 삭제 (이 Keeper만)' })).toBeTruthy()

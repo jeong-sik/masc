@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import { routed } from '../../test-support/routed-screen'
 import { answer, answering, RECORDED_SINCE_MS, wirePat, writes } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
@@ -89,13 +90,15 @@ describe('Account → 액세스 토큰 (PatsTab)', () => {
 
   it('takes a token that an Admin ended meanwhile as gone, not as a failure', async () => {
     const left = { now: [wirePat('p-1'), wirePat('p-2')] as readonly unknown[] }
-    await openWith(left, {
+    const sent = await openWith(left, {
       'DELETE /api/v1/auth/pats/p-1': () => {
         left.now = [wirePat('p-1', { status: 'revoked' }), wirePat('p-2')]
         return answer({ error: 'this PAT is revoked already' }, 409)
       },
     })
     await act(async () => { fireEvent.click(rowButton('p-1')!) })
+    expect(writes(sent)).toEqual([])
+    await sayYes(container, '해지')
     await waitFor(() => expect(rowButton('p-1')).toBeUndefined())
     expect(rowButton('p-2')).toBeDefined()
     expect(container.querySelector('[role="alert"]')).toBeNull()

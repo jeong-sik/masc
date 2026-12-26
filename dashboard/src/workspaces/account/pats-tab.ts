@@ -14,6 +14,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
@@ -235,14 +236,13 @@ export function PatsTab(): ReactElement {
                     <li key=${pat.id} className="ap-acct-row" data-pat-id=${pat.id}>
                       <${PatFacts} pat=${pat} recordedSinceMs=${recordedSinceMs} />
                       ${(pat.status === 'open' || pat.status === 'revocation_pending') && html`
-                        <button
-                          type="button"
+                        <${ConfirmButton}
+                          label=${`${pat.name ?? '이름 없는 토큰'} 해지`}
+                          question="이 토큰을 쓰는 프로그램이 바로 멈추고, 되살릴 수 없습니다."
                           className="btn-ghost"
-                          disabled=${revokingId === pat.id}
-                          onClick=${() => { void handleRevoke(pat.id) }}
-                        >
-                          ${revokingId === pat.id ? '해지하는 중…' : '해지'}
-                        </button>
+                          isWaiting=${revokingId === pat.id}
+                          onConfirm=${() => { void handleRevoke(pat.id) }}
+                        >${revokingId === pat.id ? '해지하는 중…' : '해지'}<//>
                       `}
                     </li>
                   `)}

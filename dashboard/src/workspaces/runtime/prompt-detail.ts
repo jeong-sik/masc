@@ -17,6 +17,7 @@ import { html } from '../../lib/html'
 import { useState, type SyntheticEvent } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { Chip, SourceChip } from './prompt-chip'
 import { writeEndText, type PromptWrite } from './prompt-edits'
 import type { NamedPrompt } from './prompt-names'
@@ -113,9 +114,14 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
             고친 것 버리기
           </button>
           ${entry.source === 'override' && html`
-            <button type="button" className="btn-ghost" data-testid="prompt-clear" disabled=${busy} onClick=${() => void onSend({ action: 'clear', key: entry.key })}>
-              기본 글로 되돌리기
-            </button>
+            <${ConfirmButton}
+              label=${`${name ?? entry.key} 기본 글로 되돌리기`}
+              question="저장한 글을 지우고 기본 글을 씁니다. 지운 글은 되찾을 수 없습니다."
+              className="btn-ghost"
+              testId="prompt-clear"
+              isWaiting=${busy}
+              onConfirm=${() => void onSend({ action: 'clear', key: entry.key })}
+            >기본 글로 되돌리기<//>
           `}
         </div>
       `}

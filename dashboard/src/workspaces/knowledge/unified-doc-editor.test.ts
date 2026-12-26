@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateUuidV7 } from '../../api/artifact-drafts'
 import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, SlashCommandMenu, type DraftDirtyBlockMap } from './unified-doc-editor'
 
@@ -2497,6 +2498,63 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         },
       ])
     })
+  })
+
+  it('asks before a paragraph with words goes, and not before an empty one', async () => {
+    const written = generateUuidV7()
+    const empty = generateUuidV7()
+    const paragraph = (id: string, text: string) => ({
+      id,
+      parent: null,
+      body: { kind: 'paragraph', text: text === '' ? [] : [{ kind: 'text', text }] },
+      rev: 1,
+      edited_by: 'operator',
+      edited_at: '2026-12-01T10:00:00Z',
+    })
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    let blocks = [paragraph(written, 'the only copy'), paragraph(empty, '')]
+    let rev = 1
+    const deleted: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/saves')) {
+        const { ops } = JSON.parse(String(init?.body)) as { ops: { op: string; id: string }[] }
+        for (const { op, id } of ops) {
+          expect(op).toBe('delete')
+          deleted.push(id)
+          blocks = blocks.filter((block) => block.id !== id)
+        }
+        rev += 1
+        return jsonResponse({ status: 'saved', rev, blocks: [], merged: [], next_request_id: generateUuidV7() })
+      }
+      if (!url.includes('/api/v1/artifact-drafts')) return new Response(null, { status: 404 })
+      return jsonResponse({
+        mode: 'full',
+        target,
+        base_publication: 1,
+        base_sha256: 'a'.repeat(64),
+        rev,
+        blocks,
+        content: 'the only copy',
+        threads: [],
+        next_request_id: generateUuidV7(),
+      })
+    }))
+    const view = render(html`
+      <${ArtifactDraftEditor} artifactId=${ART_ID} artifactTitle="Notes" artifactRevision=${1} onClose=${vi.fn()} onNavigate=${vi.fn()} />
+    `)
+    const deleteOf = async (id: string) =>
+      within(await view.findByTestId(`draft-block-${id}`)).getByRole('button', { name: '블록 삭제' })
+
+    fireEvent.click(await deleteOf(empty))
+    await waitFor(() => expect(view.queryByTestId(`draft-block-${empty}`)).toBeNull())
+    expect(deleted).toEqual([empty])
+
+    fireEvent.click(await deleteOf(written))
+    expect(deleted).toEqual([empty])
+    await sayYes(view.container, '삭제')
+    await waitFor(() => expect(view.queryByTestId(`draft-block-${written}`)).toBeNull())
+    expect(deleted).toEqual([empty, written])
   })
 
   describe('a save answered after its editor was left', () => {

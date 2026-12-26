@@ -50,6 +50,8 @@ export interface PopoverMenuProps {
   readonly triggerData?: Readonly<Record<`data-${string}`, string | undefined>>
   readonly triggerPressed?: boolean
   readonly triggerDisabled?: boolean
+  /** The trigger takes no press for now, and keeps the focus. */
+  readonly triggerWaits?: boolean
   readonly popoverClassName?: string
   readonly popoverTestId?: string
   readonly align?: 'left' | 'right'
@@ -158,7 +160,7 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
   }, [isOpen])
 
   const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
-    if (props.triggerDisabled) return
+    if (props.triggerDisabled || props.triggerWaits) return
     if (event.key === 'Enter' && event.repeat && !isImeComposing(event)) {
       event.preventDefault()
       return
@@ -257,12 +259,14 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
         aria-haspopup=${menuRole === 'dialog' ? 'dialog' : 'menu'}
         aria-pressed=${props.triggerPressed}
         disabled=${props.triggerDisabled}
+        aria-disabled=${props.triggerWaits ? 'true' : undefined}
         aria-expanded=${isOpen ? 'true' : 'false'}
         aria-controls=${isOpen ? popoverId : undefined}
         aria-label=${props.ariaLabel}
         title=${props.triggerTitle ?? props.ariaLabel}
         data-testid=${props.triggerTestId}
         onClick=${() => {
+          if (props.triggerWaits) return
           pendingFocusRef.current = isOpen ? null : 'first'
           setOpen(!isOpen)
         }}

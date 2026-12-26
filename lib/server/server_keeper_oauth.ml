@@ -444,6 +444,14 @@ let declarations_json ?request_authority ~base_path () =
        (Declarations.all ()))
 ;;
 
+(* Whether masc makes the login in the browser and keeps its tokens. Only such
+   a login uses an app. *)
+let login_kept_here (provider : Provider.t) =
+  match provider.credential_source with
+  | Provider.Oauth_exchange -> true
+  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false
+;;
+
 (* An app an operator made themselves, for a provider that registers none or
    whose granted scopes the operator wants to decide. One per client group and
    account name for this install, not one per Keeper. A secret is optional --
@@ -460,7 +468,15 @@ let declarations_json ?request_authority ~base_path () =
 let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scopes =
   let* provider = provider_of_id provider_id in
   let trimmed = String.trim client_id in
-  if String.equal trimmed ""
+  if not (login_kept_here provider)
+  then
+    (* Saved, it would be answered as on file and never be used. *)
+    Error
+      (Printf.sprintf
+         "%s signs in without an app (credential_source in its declaration), so nothing was \
+          saved; connect it without one"
+         provider.Provider.label)
+  else if String.equal trimmed ""
   then Error "a client id is required"
   else
     let dir = identity_dir ~base_path in
@@ -676,12 +692,6 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~acco
 
 let keywords_json (provider : Provider.t) =
   `List (List.map (fun word -> `String word) provider.Provider.keywords)
-;;
-
-let login_kept_here (provider : Provider.t) =
-  match provider.credential_source with
-  | Provider.Oauth_exchange -> true
-  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false
 ;;
 
 (* Every login of the service that Keepers can share, also one that this

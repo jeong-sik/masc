@@ -1690,6 +1690,37 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
     (authorizing_client "default")
 ;;
 
+(* Only a browser login reads an app. A save for a service that signs in
+   another way answered that the app was on file, and nobody ever read it. *)
+let test_an_app_is_refused_for_a_service_that_signs_in_without_one () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  List.iter
+    (fun provider_id ->
+      let provider = provider_or_fail provider_id in
+      let status, answer =
+        dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/client"
+          ~body:
+            (Yojson.Safe.to_string
+               (`Assoc [ "provider", `String provider_id; "client_id", `String "an-app" ]))
+          ()
+      in
+      check int (provider_id ^ ": the save is refused") 400 status;
+      check bool (provider_id ^ ": by the service's name") true
+        (match member answer "error" with
+         | Some (`String sentence) ->
+           String.starts_with ~prefix:provider.Keeper_oauth_provider.label sentence
+         | Some _ | None -> false);
+      check bool (provider_id ^ ": no app is on file") true
+        (Store.load_app
+           ~identity_dir:(Masc.Keeper_identity_tools.identity_dir ~base_path)
+           ~provider ~account:Keeper_oauth_account.default
+         = Ok None))
+    [ "figmadesktop"; "github"; operator_bearer_id ]
+;;
+
 let test_google_drive_quota_route_and_cache () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers ->
@@ -2305,6 +2336,8 @@ let () =
             test_an_ended_login_says_who_shares_it;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick
             test_a_login_starts_with_the_app_filed_for_its_account;
+          Alcotest.test_case "an app is refused for a service that signs in without one" `Quick
+            test_an_app_is_refused_for_a_service_that_signs_in_without_one;
           Alcotest.test_case "disconnecting one account leaves the other" `Quick
             test_disconnecting_one_account_leaves_the_other;
           Alcotest.test_case "a malformed account is refused" `Quick

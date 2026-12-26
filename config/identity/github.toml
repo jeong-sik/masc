@@ -1,16 +1,19 @@
 # GitHub's remote MCP server.
 #
-# GitHub publishes no registration endpoint, so this needs an OAuth app or
+# As shipped it signs in with the Keeper's gh login (credential_source below)
+# and takes no app. To sign in with an app of your own, put a copy of this file
+# with credential_source = "oauth_exchange" into .masc/config/identity-overrides/.
+# GitHub publishes no registration endpoint, so that needs an OAuth app or
 # GitHub App made by hand: create one with its callback set to this install's
-# <base URL>/api/v1/keepers/oauth/callback, then POST its client id and secret
-# to /api/v1/keepers/oauth/client.
+# <base URL>/api/v1/keepers/oauth/callback, then save its client id and secret
+# in the dashboard's app form or POST them to /api/v1/keepers/oauth/client.
 #
 # Measured 2026-08-27: the MCP endpoint refuses an initialize with 401 and
 # names its metadata, and the authorization server offers S256.
 #
 # Measured 2026-08-29: a GitHub token already on the host reaches this MCP
-# endpoint directly -- initialize answered 200 with the tool list -- so the
-# app below buys per-Keeper attachment and renewal, not reachability.
+# endpoint directly -- initialize answered 200 with the tool list -- so an
+# app of your own buys per-Keeper attachment and renewal, not reachability.
 #
 # Not measured: a completed exchange, so what GitHub returns for each app
 # setting is unverified here. Either answer attaches. One carrying no expiry

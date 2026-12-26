@@ -86,6 +86,10 @@ val set_client :
     {!start} uses the filed app unless the operator explicitly chooses a
     dynamic registration name for this login.
 
+    Only an {!Keeper_oauth_provider.Oauth_exchange} login reads an app. For a
+    provider that signs in another way the answer is an [Error] that names it,
+    and nothing is written.
+
     The answer says whether a secret is on file and never what it is. It does
     say the scopes, which are not a credential and are the thing an operator
     most needs to check. *)

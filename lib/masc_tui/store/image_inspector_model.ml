@@ -125,12 +125,7 @@ let inspector_canvas_rect_of_modal (modal_r : Rect.t) =
 let image_inspector_viewport_rect ~(model : Model.t) =
   match model.Model.nav.Model.overlay, model.Model.image_inspector with
   | Some (Nav.System_gate Nav.Media_viewer), Some _ ->
-      let cols = model.Model.viewport.Model.cols in
-      let rows = model.Model.viewport.Model.rows in
-      let overlay_rect =
-        Rect.make ~x:0 ~y:1 ~w:cols ~h:(Int.max 0 (rows - 2))
-      in
-      let modal_r = inspector_modal_rect ~outer:overlay_rect in
+      let modal_r = inspector_modal_rect ~outer:(Surface_frame.overlay_rect model) in
       let r = inspector_canvas_rect_of_modal modal_r in
       if Rect.is_empty r then None else Some r
   | Some (Nav.System_gate Nav.Media_viewer), None

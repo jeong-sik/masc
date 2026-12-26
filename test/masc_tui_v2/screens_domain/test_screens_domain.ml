@@ -3393,23 +3393,22 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check (list string))
     "empty entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
-    (col_ids (Infra_sandboxes_view.sandbox_table_columns_for ~entries:[]));
+    (col_ids (Infra_table_columns.sandboxes []));
   Alcotest.(check (list string))
     "declared entries keep core columns only"
     [ "keeper"; "backend"; "status" ]
     (col_ids
-       (Infra_sandboxes_view.sandbox_table_columns_for
-          ~entries:
-            [
-              Infra_store.Declared
-                { keeper = "decl-k"; profile = Wire_keepers_roster.Profile_microvm };
-            ]));
+       (Infra_table_columns.sandboxes
+          [
+            Infra_store.Declared
+              { keeper = "decl-k"; profile = Wire_keepers_roster.Profile_microvm };
+          ]));
   Alcotest.(check (list string))
     "microvm with zero metrics drops rtt and fail24"
     [ "keeper"; "backend"; "status"; "host_pool"; "network"; "shim_acct" ]
     (col_ids
-       (Infra_sandboxes_view.sandbox_table_columns_for
-          ~entries:[ Infra_store.Reported (Wire_infra.Sandbox_microvm guest) ]));
+       (Infra_table_columns.sandboxes
+          [ Infra_store.Reported (Wire_infra.Sandbox_microvm guest) ]));
   let ssh_pool : Wire_infra.ssh_pool =
     {
       pool_name = "pool-a";
@@ -3439,13 +3438,11 @@ let test_sandbox_d5_progressive_disclosure () =
     "reachable ssh with metrics keeps rtt and fail24, drops network"
     [ "keeper"; "backend"; "status"; "rtt"; "host_pool"; "shim_acct"; "fail24" ]
     (col_ids
-       (Infra_sandboxes_view.sandbox_table_columns_for
-          ~entries:
-            [
-              Infra_store.Reported
-                (Wire_infra.Sandbox_ssh_keeper
-                   { session = ssh_session; pool = ssh_pool });
-            ]))
+       (Infra_table_columns.sandboxes
+          [
+            Infra_store.Reported
+              (Wire_infra.Sandbox_ssh_keeper { session = ssh_session; pool = ssh_pool });
+          ]))
 
 let test_studio_navigation_renders_workbench () =
   let initial =

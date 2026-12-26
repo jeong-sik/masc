@@ -77,6 +77,16 @@ type state = {
   editing : bool;
 }
 
+type footer = {
+  note : Say.t;
+      (** What a person can do here. It gives way to the change they made. *)
+  sample : (Rect.t -> unit) option;
+      (** Draws what the value of the focused field looks like, in one row, where
+          its help would be. *)
+}
+(** The rows under the fields tell of the focused one: its key; its error, sample or
+    help; and its change. *)
+
 val int_val : int -> field_value
 val int_val_of_raw : string -> field_value
 val float_val : float -> field_value
@@ -131,7 +141,7 @@ val draw :
   ?label_width:int ->
   ?section_header:section_header ->
   ?show_row_badges:bool ->
-  ?show_help_footer:bool ->
+  ?footer:footer ->
   ?focused:bool ->
   ?elevated:bool ->
   ?edit_cursor:int ->
@@ -149,6 +159,6 @@ val draw :
     - [?label_width] defaults to a width-derived value (see [draw]).
     - [?show_row_badges] defaults to true without [section_header] and
       false with it.
-    - [?show_help_footer] defaults to true only when [section_header] is
-      present and the rectangle is at least 10 rows tall.
+    - [?footer] is left out of a rectangle under 10 rows tall. Without it the help
+      of the focused field stands under that field.
     - [?focused] defaults to true and [?elevated] to false. *)

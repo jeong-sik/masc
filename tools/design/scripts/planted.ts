@@ -100,7 +100,8 @@ const told = (seen: Seen): Told[] => [
   ...emptyIn(seen).map((say): Told => ({ check: 'room', say })),
 ]
 const MARK = /(?<!#)\be(\d+)\b/g   // Not a colour.
-const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? ''}`
+/** What the same check says of another element is another thing, and so is what it says in other words where it names none. */
+const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? say}`
 
 interface Shot { readonly seen: Seen; readonly picture: Buffer }
 

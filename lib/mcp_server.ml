@@ -348,11 +348,6 @@ let parse_masc_resource_uri uri_str =
       (id, uri)
   | _ -> (uri_str, uri)
 
-let int_query_param uri key ~default =
-  match Uri.get_query_param uri key with
-  | None -> default
-  | Some s -> Safe_ops.int_of_string_with_default ~default s
-
 type owner_identity_projection =
   | Owner_identity_projection_pending
   | Owner_identity_projection_complete of int

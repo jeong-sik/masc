@@ -11,14 +11,6 @@ val positive_float_param
   -> string option
   -> (float, string) Result.t
 
-val signed_int_param
-  :  name:string
-  -> default:int
-  -> string option
-  -> (int, string) Result.t
-(** Read an absent value as [default], otherwise require decimal digits with
-    an optional leading [-]. *)
-
 val tool_series_max_tool_name_bytes : int
 (** The longest [tool] filter a read takes. *)
 

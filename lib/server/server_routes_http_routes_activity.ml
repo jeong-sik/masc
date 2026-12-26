@@ -344,7 +344,13 @@ let encode_activity_events (window : Activity_graph.newest) ~limit =
 ;;
 
 let respond_activity_events ~state req reqd =
-  let limit = int_query_param req "limit" ~default:200 |> Server_utils.clamp ~min_v:1 ~max_v:1000 in
+  match int_query_param req "limit" ~default:200 with
+  | Error detail ->
+    Http.Response.json_value ~status:`Bad_request ~request:req
+      (`Assoc [ "error", `String detail ])
+      reqd
+  | Ok limit ->
+  let limit = Server_utils.clamp ~min_v:1 ~max_v:1000 limit in
   let config = Mcp_server.workspace_config state in
   let window =
     match Public_activity_window.kept config with
@@ -369,9 +375,8 @@ let respond_activity_events ~state req reqd =
     Http.Response.json_lazy ~compress:false ~request:req ~etag:answer.etag
       ~extra_headers:enc_headers (fun () -> body) reqd
 
-let board_karma_ledger_json ~reader req =
-  let agent = query_param req "agent" in
-  let limit = int_query_param req "limit" ~default:500 |> clamp ~min_v:1 ~max_v:5000 in
+let board_karma_ledger_json ~reader ~agent ~limit =
+  let limit = clamp ~min_v:1 ~max_v:5000 limit in
   let events = Board_dispatch.get_karma_ledger ~reader ?agent ~limit () in
   let totals =
     Board_dispatch.get_all_karma ~reader ()
@@ -397,8 +402,13 @@ let add_routes router =
        )
 
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun _state req reqd ->
+         match int_query_param req "limit" ~default:500 with
+         | Error detail ->
+           Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+         | Ok limit ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
-         Http.Response.json_value (board_karma_ledger_json ~reader req) reqd))
+         Http.Response.json_value
+           (board_karma_ledger_json ~reader ~agent:(query_param req "agent") ~limit) reqd))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->

@@ -156,10 +156,12 @@ let handle_gate_connector_status _state request reqd =
           respond_public_read_json_value ~status:`Not_found request reqd
             (Channel_gate.error_json ("unknown connector: " ^ name))
       | Some connector ->
-          let audit_limit =
-            int_query_param request "audit_limit" ~default:10
-            |> fun value -> max 1 (min 50 value)
-          in
+          match int_query_param request "audit_limit" ~default:10 with
+          | Error detail ->
+              respond_public_read_json_value ~status:`Bad_request request reqd
+                (Channel_gate.error_json detail)
+          | Ok audit_limit ->
+          let audit_limit = clamp ~min_v:1 ~max_v:50 audit_limit in
           respond_public_read_json_value ~status:`OK request reqd
             (Channel_gate_connector.reading_status_json
                (Channel_gate_connector.read_connector ~audit_limit connector)))
@@ -361,7 +363,8 @@ let keeper_list_max_limit = 200
     narrows: it is clamped to [1, keeper_list_max_limit] and defaults to the
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
-    [limit]. A [name] that is not one Keeper name answers 400.
+    [limit]. A [name] that is not one Keeper name answers 400, and so does a
+    [limit] that is not an integer.
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle state request reqd =
@@ -418,10 +421,12 @@ let handle_gate_keepers ~read_candle state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json detail)
   | Ok named ->
-  let limit =
-    int_query_param request "limit" ~default:keeper_list_max_limit
-    |> fun value -> max 1 (min keeper_list_max_limit value)
-  in
+  match int_query_param request "limit" ~default:keeper_list_max_limit with
+  | Error detail ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json detail)
+  | Ok limit ->
+  let limit = clamp ~min_v:1 ~max_v:keeper_list_max_limit limit in
   let detailed = bool_query_param request "detailed" ~default:true in
   let offset =
     Keeper_roster_page.parse_offset ~detailed ~named:(Option.is_some named)
@@ -541,7 +546,9 @@ let handle_gate_keeper_sandbox_logs state request reqd =
       ~keeper:keeper_name
       (fun () ->
     let config = Mcp_server.workspace_config state in
-    let tail = int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail in
+    match int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail with
+    | Error detail -> respond ~status:`Bad_request (Channel_gate.error_json detail)
+    | Ok tail ->
     let timeout_sec =
       Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()
     in

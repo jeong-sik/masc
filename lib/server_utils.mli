@@ -23,10 +23,15 @@ val query_param : Httpun.Request.t -> string -> string option
     Empty values render as [Some ""] — callers must trim if they
     want empty-as-absent semantics. *)
 
+val int_param : name:string -> string option -> (int option, string) result
+(** [int_param ~name raw] reads a query value as decimal digits with an
+    optional leading [-]. An absent value is [Ok None]; one that does not
+    read is an [Error] that names the parameter. *)
+
 val int_query_param :
-  Httpun.Request.t -> string -> default:int -> int
-(** [int_query_param request key ~default] returns the parsed
-    integer or [default] when the param is absent or non-integer.
+  Httpun.Request.t -> string -> default:int -> (int, string) result
+(** [int_query_param request key ~default] is {!int_param} on the named
+    parameter of [request], with [default] for an absent one.
     No range checking — callers compose with {!clamp}. *)
 
 val unix_window : Httpun.Request.t -> (float * float, string) result

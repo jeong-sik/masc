@@ -13,12 +13,10 @@ type t =
 let default_limit = 200
 let max_limit = 3000
 
+(* A cursor below zero is no cursor. *)
 let seq_param req key =
-  match Server_utils.query_param req key with
-  | None -> None
-  | Some _ ->
-    let seq = Server_utils.int_query_param req key ~default:(-1) in
-    if seq < 0 then None else Some seq
+  Server_utils.int_query_param req key ~default:(-1)
+  |> Result.map (fun seq -> if seq < 0 then None else Some seq)
 ;;
 
 let category_selectors_param req key =
@@ -48,10 +46,19 @@ let invalid_category_json ~param name =
     ]
 ;;
 
+let numbers_of_request req =
+  let open Result.Syntax in
+  let* limit = Server_utils.int_query_param req "limit" ~default:default_limit in
+  let* since_seq = seq_param req "since_seq" in
+  let+ before_seq = seq_param req "before_seq" in
+  limit |> max 1 |> min max_limit, since_seq, before_seq
+;;
+
 let of_request req =
-  let limit =
-    Server_utils.int_query_param req "limit" ~default:default_limit |> max 1 |> min max_limit
-  in
+  match numbers_of_request req with
+  | Error message ->
+    Error (`Assoc [ "error", `String "invalid_log_number"; "message", `String message ])
+  | Ok (limit, since_seq, before_seq) ->
   let level_filter =
     match Server_utils.query_param req "level" with
     | Some v -> v
@@ -79,8 +86,8 @@ let of_request req =
          ; applied_level
          ; min_level = Log.level_to_int applied_level
          ; module_filter = Option.value ~default:"" (Server_utils.query_param req "module")
-         ; since_seq = seq_param req "since_seq"
-         ; before_seq = seq_param req "before_seq"
+         ; since_seq
+         ; before_seq
          ; categories
          ; exclude_categories
          })

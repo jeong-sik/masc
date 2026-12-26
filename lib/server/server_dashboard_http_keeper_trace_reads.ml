@@ -12,14 +12,19 @@ let respond_read ~name req reqd read =
   Http.Response.json_value_of_work ~request:req (Pool_work.cpu ~name read) reqd
 ;;
 
+let refuse_query detail reqd =
+  Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+;;
+
 let handle_raw_traces_get state req reqd name =
   (* The turn record already carries a raw_trace_run_ref naming this file;
      until now nothing served it, so the pointer reached the dashboard type
      and the content had no route. Listing is separate from reading because a
      turn file runs to hundreds of records and an operator picks one first. *)
-  let limit =
-    Server_utils.int_query_param req "limit" ~default:25 |> max 1 |> min 200
-  in
+  match Server_utils.int_query_param req "limit" ~default:25 with
+  | Error detail -> refuse_query detail reqd
+  | Ok limit ->
+  let limit = limit |> max 1 |> min 200 in
   let config = Mcp_server.workspace_config state in
   respond_read ~name:__FUNCTION__ req reqd (fun () ->
     match Keeper_raw_trace_reader.list_turns ~config ~keeper:name ~limit with
@@ -39,10 +44,15 @@ let handle_raw_trace_get state req reqd name =
   (* One turn's records. [file] is a handle from the listing, never a path;
      the reader rejects anything that could leave the keeper's directory
      rather than normalizing it. *)
-  let offset = Server_utils.int_query_param req "offset" ~default:0 |> max 0 in
-  let limit =
-    Server_utils.int_query_param req "limit" ~default:200 |> max 1 |> min 2000
+  let page =
+    let open Result.Syntax in
+    let* offset = Server_utils.int_query_param req "offset" ~default:0 in
+    let+ limit = Server_utils.int_query_param req "limit" ~default:200 in
+    max 0 offset, limit |> max 1 |> min 2000
   in
+  match page with
+  | Error detail -> refuse_query detail reqd
+  | Ok (offset, limit) ->
   (* A missing [file] is a caller that named no turn. Defaulting it to the
      empty string would route that request into the reader's file-name
      validation and report it as an invalid name, which describes a different

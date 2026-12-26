@@ -45,22 +45,6 @@ let positive_float_param ~name ~default = function
      | Some _ | None -> Error (name ^ " must be a positive number"))
 ;;
 
-(* [utc_offset_min] is signed, unlike the other numeric query values here: a
-   viewer west of Greenwich sends a negative one. *)
-let signed_int_param ~name ~default = function
-  | None -> Ok default
-  | Some raw ->
-    let negative = String.length raw > 0 && Char.equal raw.[0] '-' in
-    let digits = if negative then String.sub raw 1 (String.length raw - 1) else raw in
-    (match
-       if String.length digits > 0 && String.for_all is_ascii_digit digits
-       then int_of_string_opt digits
-       else None
-     with
-     | Some value -> Ok (if negative then -value else value)
-     | None -> Error (name ^ " must be an integer"))
-;;
-
 let tool_series_max_tool_name_bytes = 128
 
 let tool_name_param = function
@@ -119,12 +103,7 @@ let tool_series_request req =
     | None -> Ok Tool_metrics_series.Hour
     | Some raw -> Tool_metrics_series.width_of_string raw
   in
-  let* utc_offset_min =
-    signed_int_param
-      ~name:"utc_offset_min"
-      ~default:0
-      (Server_utils.query_param req "utc_offset_min")
-  in
+  let* utc_offset_min = Server_utils.int_query_param req "utc_offset_min" ~default:0 in
   let* tool_name = series_tool_filter (Server_utils.query_param req "tool") in
   let request = { since_hours; width; utc_offset_min; tool_name } in
   let* (_ : Tool_metrics_series.window) =

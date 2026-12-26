@@ -139,13 +139,16 @@ let handle_stats_get state req reqd name =
          [("error", `String (Printf.sprintf "invalid keeper name: %s" name))])
       reqd
   else
-    let config = (Mcp_server.workspace_config state) in
-    let masc_root = Workspace.masc_dir config in
-    let window_hours =
+    match
       Server_utils.int_query_param req "window_hours"
         ~default:Keeper_tool_stats.default_window_hours
-      |> Keeper_tool_stats.clamp_window_hours
-    in
+    with
+    | Error detail ->
+      Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+    | Ok window_hours ->
+    let config = (Mcp_server.workspace_config state) in
+    let masc_root = Workspace.masc_dir config in
+    let window_hours = Keeper_tool_stats.clamp_window_hours window_hours in
     Http.Response.json_value_of_work ~request:req
       (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
          ( `OK
@@ -176,11 +179,13 @@ let handle_calls_get state req reqd name =
     | Some (status, json) ->
       Http.Response.json_value ~status ~compress:true ~request:req json reqd
     | None ->
-    let limit =
-      Server_utils.int_query_param req "limit"
-        ~default:Keeper_tool_call_view.default_limit
-      |> max 1 |> min Keeper_tool_call_view.max_limit
-    in
+    match
+      Server_utils.int_query_param req "limit" ~default:Keeper_tool_call_view.default_limit
+    with
+    | Error detail ->
+      Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+    | Ok limit ->
+    let limit = limit |> max 1 |> min Keeper_tool_call_view.max_limit in
     match Server_keeper_call_window.parse req with
     | Error detail ->
       let code = Server_refusal.Code.(Keeper_read Invalid_activity_window) in

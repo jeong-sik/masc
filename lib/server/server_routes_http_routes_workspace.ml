@@ -259,64 +259,11 @@ let tree_noise_dirs =
 let default_tree_node_limit = 750
 let max_tree_node_limit = 2000
 
-(* Strict numeric validator.  OCaml's [int_of_string] accepts forms
-   that we want to reject ("1_" -> 1, "1__2" -> 12) because they let
-   malformed inputs request meaningful tree sizes.  This validator
-   mirrors what an operator would reasonably expect of a [limit=]
-   query parameter: optional sign, at least one decimal digit,
-   underscores only between digits.  When this returns [false] we
-   fall back to the default regardless of what [int_of_string_opt]
-   would have produced. *)
-let is_strict_decimal_int_string s =
-  let len = String.length s in
-  if len = 0 then false
-  else
-    let start = if s.[0] = '-' || s.[0] = '+' then 1 else 0 in
-    if start >= len then false
-    else if Char.equal s.[start] '_' || Char.equal s.[len - 1] '_' then false
-    else
-      let ok = ref true in
-      let has_digit = ref false in
-      let prev_was_underscore = ref false in
-      for i = start to len - 1 do
-        let c = s.[i] in
-        if c >= '0' && c <= '9' then begin
-          has_digit := true;
-          prev_was_underscore := false
-        end else if c = '_' then begin
-          if !prev_was_underscore then ok := false;
-          prev_was_underscore := true
-        end else begin
-          ok := false;
-          prev_was_underscore := false
-        end
-      done;
-      !ok && !has_digit
-
-let tree_node_limit_of_query = function
-  | Some raw ->
-      (* Reject malformed numerics up front so that "1_" / "1__2" /
-         "_1" are treated as junk and fall back to default, even
-         though [int_of_string_opt] would otherwise accept them. *)
-      if not (is_strict_decimal_int_string raw) then default_tree_node_limit
-      else (
-        match int_of_string_opt raw with
-        | Some n -> max 1 (min max_tree_node_limit n)
-        | None ->
-            (* Issue #13191 follow-up: parse failure on a strict
-               numeric input means the value overflowed [int].  A
-               request like [?limit=99999999999999999999] used to fall
-               back to [default_tree_node_limit] (750) instead of
-               clamping to [max_tree_node_limit] (2000), so clients
-               asking for "very large" got fewer nodes than a
-               smaller-but-valid request would.  Positive overflow
-               clamps to the maximum; negative overflow mirrors the
-               existing in-range "clamps low" behaviour and pins to 1. *)
-            let is_negative =
-              String.length raw > 0 && Char.equal raw.[0] '-'
-            in
-            if is_negative then 1 else max_tree_node_limit)
-  | None -> default_tree_node_limit
+let tree_node_limit_of_query raw =
+  Server_utils.int_param ~name:"limit" raw
+  |> Result.map (fun limit ->
+    Server_utils.clamp ~min_v:1 ~max_v:max_tree_node_limit
+      (Option.value limit ~default:default_tree_node_limit))
 
 (* Resolve symlinks in [path], tolerating a non-existent final component
    so a deleted file (still shown by [git diff]) and a missing file
@@ -2108,9 +2055,9 @@ let handle_workspace_children_get
        json_response ~status:`Bad_request request reqd
          (json_error "Invalid path")
      | Ok file ->
-       let max_nodes =
-         tree_node_limit_of_query (Uri.get_query_param uri "limit")
-       in
+       match tree_node_limit_of_query (Uri.get_query_param uri "limit") with
+       | Error detail -> json_response ~status:`Bad_request request reqd (json_error detail)
+       | Ok max_nodes ->
        (* A rel path with N non-empty segments sits at depth N-1, so
           its children are at depth N. *)
        let child_depth =
@@ -2346,13 +2293,10 @@ let handle_git_log_get
       (json_error "The selected workspace is unavailable")
   | `Playground _ -> refuse_keeper_git ~source request reqd
   | (`Project | `Repository _ | `Sandbox _) as source ->
-  let limit =
-    match
-      Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
-    with
-    | Some n when n >= 1 -> min n 200
-    | Some _ | None -> 50
-  in
+  match Server_utils.int_query_param request "limit" ~default:50 with
+  | Error detail -> json_response ~status:`Bad_request request reqd (json_error detail)
+  | Ok limit ->
+  let limit = Server_utils.clamp ~min_v:1 ~max_v:200 limit in
   match Uri.get_query_param uri "path" with
   | None | Some "" ->
     json_response ~status:`Bad_request request reqd

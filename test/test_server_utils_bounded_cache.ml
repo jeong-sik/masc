@@ -79,9 +79,11 @@ let test_query_param_target () =
 
 let test_typed_query_params () =
   let req = make_req "/api?limit=50&bad_int=foo&enabled=true&disabled=0&unknown=maybe&word=on&detailed=n&download=y" in
-  check int "int param valid" 50 (Masc.Server_utils.int_query_param req "limit" ~default:10);
-  check int "int param invalid" 10 (Masc.Server_utils.int_query_param req "bad_int" ~default:10);
-  check int "int param missing" 10 (Masc.Server_utils.int_query_param req "missing" ~default:10);
+  let int_param key = Masc.Server_utils.int_query_param req key ~default:10 in
+  check (result int string) "int param valid" (Ok 50) (int_param "limit");
+  check (result int string) "int param missing" (Ok 10) (int_param "missing");
+  check (result int string) "int param invalid" (Error "bad_int must be an integer")
+    (int_param "bad_int");
 
   check bool "bool param true" true (Masc.Server_utils.bool_query_param req "enabled" ~default:false);
   check bool "bool param false" false (Masc.Server_utils.bool_query_param req "disabled" ~default:true);
@@ -89,6 +91,21 @@ let test_typed_query_params () =
   check bool "bool param n" false (Masc.Server_utils.bool_query_param req "detailed" ~default:true);
   check bool "bool param y" true (Masc.Server_utils.bool_query_param req "download" ~default:false);
   check bool "bool param fallback" true (Masc.Server_utils.bool_query_param req "unknown" ~default:true)
+
+(* A viewer west of Greenwich sends a negative offset; every other number the
+   parser rejects must stay rejected, or a typo would read as a different
+   offset. *)
+let test_int_param_reads_both_signs_and_rejects_the_rest () =
+  let read raw = Masc.Server_utils.int_param ~name:"utc_offset_min" raw in
+  let check_read = check (result (option int) string) in
+  check_read "absent" (Ok None) (read None);
+  check_read "east" (Ok (Some 540)) (read (Some "540"));
+  check_read "west" (Ok (Some (-300))) (read (Some "-300"));
+  check_read "zero" (Ok (Some 0)) (read (Some "0"));
+  List.iter
+    (fun raw ->
+       check_read raw (Error "utc_offset_min must be an integer") (read (Some raw)))
+    [ "abc"; ""; "-"; "--3"; "+5"; "3.5"; "0x10"; "1_000"; " 5 "; "99999999999999999999" ]
 
 let () =
   run "server_utils_bounded_cache"
@@ -102,5 +119,7 @@ let () =
     ; ( "query_param"
       , [ test_case "query param target extraction" `Quick test_query_param_target
         ; test_case "typed query params" `Quick test_typed_query_params
+        ; test_case "integers read both signs and reject the rest" `Quick
+            test_int_param_reads_both_signs_and_rejects_the_rest
         ] )
     ]

@@ -106,11 +106,13 @@ let handle_records_get state req reqd name =
     | Some ((`Bad_request | `Not_found | `Service_unavailable) as status, json) ->
       Http.Response.json_value ~status json reqd
     | None ->
-    let limit =
-      Server_utils.int_query_param req "limit"
-        ~default:Server_keeper_turn_records.default_limit
-      |> max 1 |> min Limits.trajectory_max_limit
-    in
+    match
+      Server_utils.int_query_param req "limit" ~default:Server_keeper_turn_records.default_limit
+    with
+    | Error detail ->
+      Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+    | Ok limit ->
+    let limit = limit |> max 1 |> min Limits.trajectory_max_limit in
     let config = Mcp_server.workspace_config state in
     let turn_record_freshness_slo_s =
       Env_config_keeper.KeeperKeepalive.interval_sec ()

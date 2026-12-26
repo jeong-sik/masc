@@ -96,7 +96,9 @@ val write_argv : mode:content_mode -> root:string -> remote_path:string -> strin
     from it elsewhere, nothing is under it. A symbolic link at the target is
     replaced by [Replace_whole] and followed by the other two. An append to a
     file with a second hard link is made in a copy that takes the target's
-    name, so the other name keeps its bytes. A new file is checked and renamed
+    name, so the other name keeps its bytes. When the file loses its name in the
+    folder before the payload has counted its links, the append writes nothing
+    and exits {!declared_root_changed_exit}. A new file is checked and renamed
     as {!declared_root_write_argv} does it, with the same exits. An append in
     place that stops on the way exits {!append_in_place_failed_exit}: a part of
     the text may be in the file. *)

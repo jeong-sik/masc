@@ -1490,6 +1490,46 @@ let test_an_append_in_the_keepers_folder_stays_in_place () =
   check (array string) "no other file is left" [| "log.txt" |] (Sys.readdir root)
 ;;
 
+(* How many names a file has does not say which. Here the name in the folder
+   goes away after the payload opened the file and before it counts, so a file
+   with a second name outside is counted with one. The text goes neither there
+   nor over the file that took the name. *)
+let test_an_append_asks_for_the_name_again_after_the_count () =
+  skip_on_macos_without_the_payload_forms ();
+  let base = Unix.realpath (temp_dir ()) in
+  let root = Filename.concat base "keeper-a" in
+  let outside = Filename.concat base "outside.txt" in
+  let file = Filename.concat root "log.txt" in
+  let newer = Filename.concat root "newer.txt" in
+  Unix.mkdir root 0o700;
+  save outside "original";
+  let check_append what ~before_the_count ~left =
+    let env =
+      env_with_shim ~command:"stat"
+        ~swap:(Printf.sprintf "case \"$*\" in *%%h*) %s;; esac" before_the_count)
+    in
+    check bool (what ^ " ends the append") true
+      (run_payload ~env ~stdin:"+text"
+         (Keeper_tool_filesystem_remote_write.write_argv ~mode:Append_tail ~root ~remote_path:file)
+       = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_changed_exit);
+    check string "the file outside keeps its bytes" "original" (read_file outside);
+    check (list (pair string string)) "the folder holds what the other command left" left
+      (Array.to_list (Sys.readdir root)
+       |> List.map (fun name -> name, read_file (Filename.concat root name)))
+  in
+  let remove = Printf.sprintf "rm -f %s" (Filename.quote file) in
+  let replace = Printf.sprintf "mv -f %s %s" (Filename.quote newer) (Filename.quote file) in
+  Unix.link outside file;
+  check_append "a name that is taken away" ~before_the_count:remove ~left:[];
+  Unix.link outside file;
+  save newer "newer";
+  check_append "a name that another file takes" ~before_the_count:replace
+    ~left:[ "log.txt", "newer" ];
+  save newer "newest";
+  check_append "the only name of a file, taken by another," ~before_the_count:replace
+    ~left:[ "log.txt", "newest" ]
+;;
+
 (* Two writes at once into one new folder: the other write may make it between
    this payload's look at the tree and its own [mkdir]. *)
 let test_a_folder_that_another_write_makes_first_is_written_in () =
@@ -1920,6 +1960,8 @@ let () =
               test_declared_payload_does_not_follow_a_linked_root_below_tmp
           ; test_case "an append in the Keeper's folder stays in place" `Quick
               test_an_append_in_the_keepers_folder_stays_in_place
+          ; test_case "an append asks for the name again after the count" `Quick
+              test_an_append_asks_for_the_name_again_after_the_count
           ; test_case "a folder that another write makes first is written in" `Quick
               test_a_folder_that_another_write_makes_first_is_written_in
           ; test_case "patch without a source is a workflow rejection" `Quick

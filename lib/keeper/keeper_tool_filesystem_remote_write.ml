@@ -224,12 +224,18 @@ let append_to_a_copy =
    opened again for appending, so the text goes to that very file. A file with a
    second hard link is appended to as under a declared root: the other name may
    be outside the folder, and no Gate was asked about that file. So is one that
-   is not there yet, for which the descriptor holds [/dev/null]. *)
+   is not there yet, for which the descriptor holds [/dev/null].
+
+   The count says how many names a file has, and not which. The name here can go
+   away before the count, and a single name is then the one outside. So the
+   kernel is asked for the name again after the count, and a file that lost it
+   gets no text. *)
 let append_in_place =
-  "\nif [ -f /proc/self/fd/4 ] && [ \"$(stat -L -c %h /proc/self/fd/4)\" = 1 ]; then \
-   exec 5>> /proc/self/fd/4; cat >&5 || exit "
+  "\nif [ -f /proc/self/fd/4 ]; then n=$(stat -L -c %h /proc/self/fd/4); \
+   is_here 4 \"$b\" || changed target_replaced; \
+   if [ \"$n\" = 1 ]; then exec 5>> /proc/self/fd/4; cat >&5 || exit "
   ^ string_of_int append_in_place_failed_exit
-  ^ "; exit 0; fi"
+  ^ "; exit 0; fi; fi"
 ;;
 
 (* A patch writes back a whole file made from the bytes this host received, so

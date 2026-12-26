@@ -16,6 +16,15 @@ describe('수신 조건 편집', () => {
     expect(conditionFields(edited.value)).toEqual(wire)
   })
 
+  it('경로의 줄바꿈과 끝 공백은 JSON 문자열로 직접 지정해야 한다', () => {
+    for (const pointer of ['/amount ', '/amount\n', '/amount\t', '/amount\r\n/id']) {
+      expect(readConditionRows([{ ...amount, pointer }]).ok).toBe(false)
+      expect(readConditionRows([{ ...amount, pointer: JSON.stringify(pointer) }])).toEqual({
+        ok: true, value: { [pointer]: { operator: 'gte', threshold: 50000 } },
+      })
+    }
+  })
+
   it('비교 방법으로 정수와 문자열을 구분한다', () => {
     expect(readConditionRows([amount])).toEqual({
       ok: true, value: { '/amount': { operator: 'gte', threshold: 50000 } },

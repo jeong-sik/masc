@@ -53,6 +53,9 @@ export function WebhookConditionEditor({ rows, disabled, onChange }: Props) {
         ${rows.length === 0
           ? '조건 없이 받은 알림을 모두 전달합니다.'
           : '모든 조건이 맞을 때만 전달합니다. 맞지 않아도 수신 기록은 남습니다.'}
+        ${rows.map((row, index) => row.comparison === 'exact' && row.value.endsWith('\n')
+          ? html`<div key=${index}>전달 조건 ${index + 1}은 문자열 끝의 줄바꿈까지 비교합니다.</div>`
+          : null)}
       </div>
       ${rows.map((row, index) => {
         const field = valueField(row.comparison)

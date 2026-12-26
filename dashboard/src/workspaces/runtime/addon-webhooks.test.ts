@@ -1217,6 +1217,23 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     } } }])
   })
 
+  it('사건 번호가 없어도 붙여 넣은 경로 끝을 확인하고 비교 값의 줄바꿈은 유지한다', async () => {
+    const { form, saves, submit } = editShop({ eventKey: [] })
+    const path = form.getByLabelText('본문 경로')
+    fireEvent.input(form.getByLabelText('비교할 문자열'), { target: { value: 'paid\n' } })
+    expect(form.getByText(/문자열 끝의 줄바꿈/)).toBeTruthy()
+    for (const value of ['/amount\n', '/amount ']) {
+      fireEvent.input(path, { target: { value } })
+      await submit()
+      expect(saves).toEqual([])
+      expect(form.getByRole('alert').textContent).toContain('JSON 문자열')
+      expect(path).toHaveProperty('value', value)
+    }
+    fireEvent.input(path, { target: { value: '"/amount "' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { fields: { deliver_when: { '/amount ': 'paid\n' } } } }])
+  })
+
   it('새 수신 연결을 만들 때 숫자 모양의 문자열을 그대로 지정한다', async () => {
     const { view, form, saves, submit } = editShop()
     fireEvent.click(view.getByTestId('webhook-preset-github-in'))

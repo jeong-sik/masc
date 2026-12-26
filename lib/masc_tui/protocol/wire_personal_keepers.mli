@@ -27,6 +27,8 @@ val delete_timeout_sec : float
 
 (** {1 Client-side Validators Matching Server Contracts} *)
 
+module Instructions = Shared_types.Personal_keeper_instructions
+
 val validate_authz_id : field:string -> string -> (string, string) result
 
 type turn_message_error =

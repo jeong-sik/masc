@@ -4,6 +4,8 @@ open Wire_common
 
 open Result.Syntax
 
+module Instructions = Shared_types.Personal_keeper_instructions
+
 let keepers_path = "/api/v1/auth/keepers"
 let keepers_list_path = Personal_keepers_graphql_query.get_path
 let assign_path = "/api/v1/auth/keepers/assign"

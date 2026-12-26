@@ -787,19 +787,20 @@ let tool tool_name =
 let test_panel_templates_run_their_own_questions () =
   let module W = Patchbay_fusion_wiring in
   let patches = List.map preset ["fusion-trio"; "fusion-quorum"; "fusion-council"] in
-  let route event =
-    Patchbay_engine.step_trigger ~patches ~rosters:[]
+  let route (step : Patchbay_engine.step) event =
+    step ~patches ~rosters:[]
       ~eval_gate:(fun ~assuming:_ _ -> Patchbay_engine.Gate_opens)
       ~owner_of_subject:(fun ~subject_key:_ -> None) (P.envelope event)
   in
+  let trigger = route Patchbay_engine.step_trigger in
   let ask board move =
-    route (P.Board_moved { event_id = "asked"; board = Some (slug board);
+    trigger (P.Board_moved { event_id = "asked"; board = Some (slug board);
       post_id = "question"; move; actor = Some "writer" })
   in
   let check_delivery id preset ending =
     let event = P.Fusion_finished { event_id = "ended"; preset; subject_key = "question";
       ending; run_id = "run-1"; evidence_digest = "digest-1" } in
-    match route event with
+    match route (Patchbay_engine.step_panel_end ~patch_id:id) event with
     | [Patchbay_engine.Wake_keeper { patch_id; keeper_name; also_via = []; _ }] ->
         Alcotest.(check (pair string string)) "only the original panel tells the asker"
           (id, "asker") (patch_id, keeper_name)
@@ -821,14 +822,14 @@ let test_panel_templates_run_their_own_questions () =
           (Result.is_error (W.plan ~default_order:None wiring));
         Alcotest.(check bool) "a comment asks no question" true
           (List.is_empty (ask doc.id (P.Comment_published {comment_id = "reply"})));
-        check_delivery doc.id (W.preset wiring) P.Settled;
-        check_delivery doc.id (W.preset wiring) P.Degraded
+        check_delivery patch_id (W.preset wiring) P.Settled;
+        check_delivery patch_id (W.preset wiring) P.Degraded
     | _ -> Alcotest.failf "the post must start just the panel of %s" doc.id)
     patches;
   Alcotest.(check bool) "other boards do not ask a panel" true
     (List.is_empty (ask "elsewhere" P.Post_published));
   Alcotest.(check bool) "a task submission does not start a panel" true
-    (List.is_empty (route (task ~actor:"writer" "task-1" P.Submitted)))
+    (List.is_empty (trigger (task ~actor:"writer" "task-1" P.Submitted)))
 
 let test_starter_returns_the_producers_verdict () =
   let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in

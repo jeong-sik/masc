@@ -61,6 +61,9 @@ export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick =
       continue
     }
     const release = byId.get(note.off)
+    // The old key can come up after a new strike at the very same tick.
+    // Its attack is outside the clip, so its release must stay out too.
+    if (note.start < startTick && release.tick === startTick) omitted.add(note.off)
     if (note.start >= endTick || release.tick <= startTick) continue
     if (note.start < startTick) entering.add(note.id)
     if (release.tick >= endTick) closing.push(release)
@@ -69,7 +72,7 @@ export async function auditionMidi(bytes, { startTick, endTick, lastAttackTick =
   // performance. Keep the attack when its voice overlaps the selection.
   for (const diagnostic of performance.diagnostics) {
     if (diagnostic.kind === 'unclosed-note') {
-      if (byId.get(diagnostic.event).tick > lastAttackTick) omitted.add(diagnostic.event)
+      if (performance.ticks <= startTick || byId.get(diagnostic.event).tick > lastAttackTick) omitted.add(diagnostic.event)
       else entering.add(diagnostic.event)
     }
   }

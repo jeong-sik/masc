@@ -1335,6 +1335,31 @@ describe('workspaces/infra', () => {
       expect(status()).toContain('SNAPSHOT')
       expect(container.textContent).toContain(liveLog.message)
     })
+
+    it('says which line it cannot read and keeps the lines it has, and does not say so of a lost connection', async () => {
+      const timeline = openTimeline(Promise.resolve(jsonResponse(logsReadFromLegacy({ entries: [] }))))
+      const alerts = () => Array.from(container.querySelectorAll('[role="alert"]'), alert => alert.textContent)
+      const retry = () => container.querySelector<HTMLButtonElement>('[data-testid="logs-reconnect-btn"]')
+
+      timeline.send(true, [liveLog])
+      await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
+      timeline.send(false, [{ ...line(12, 'unreadable fixture row'), level: 'TRACE' }])
+
+      await vi.waitFor(() => expect(retry()).not.toBeNull())
+      expect(alerts()).toEqual([expect.stringMatching(/12.*TRACE/)])
+      expect(container.textContent).toContain(liveLog.message)
+      expect(container.textContent).not.toContain('unreadable fixture row')
+      const unreadable = retry()!.getAttribute('aria-label')
+
+      retry()!.click()
+      await vi.waitFor(() => expect(timeline.streamRequests()).toBe(2))
+      timeline.send(true, [liveLog])
+      timeline.close()
+
+      await vi.waitFor(() => expect(retry()).not.toBeNull())
+      expect(alerts()).toEqual([])
+      expect(retry()!.getAttribute('aria-label')).not.toBe(unreadable)
+    })
   })
 
   it('stabilizes Logs pause button width with tnum and tolerates omitted repository activity arrays', async () => {

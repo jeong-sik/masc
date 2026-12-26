@@ -7,10 +7,10 @@
     is the same rule; [test/fixtures/secret-display.json] holds both to it. *)
 
 val is_secret : string -> bool
-(** Trims and recognizes word boundaries in camel case, acronyms and dotted
-    names. A count of LLM tokens ([input_tokens], [max_tokens]) and a
-    name that points at a secret ([api_key_env], [token_file], [secret_path]) are
-    no secrets. *)
+(** Any case, trimmed. The words of a name can stand apart as in [access_token],
+    [access-token], [access.token] or [accessToken]. A count of LLM tokens ([input_tokens],
+    [maxTokens]) and a name that points at a secret ([api_key_env], [token_file],
+    [secret_path]) are no secrets. *)
 
 val mask_json : Yojson.Safe.t -> Yojson.Safe.t
 (** For an approval. Every string, number, boolean and null at or below such a name as
@@ -42,7 +42,7 @@ val mask_read_text : redact:(string -> string) -> string -> string
     YAML, in another field ([{"name":"DB_PASSWORD","value":"x"}]) or cell of a table
     ([| password | x |]), or with no sign between them ([password x],
     [<password>x</password>]). So is one whose name a cut took away, or whose name is none
-    of {!is_secret} ([accessToken: x], [API key: x]).
+    of {!is_secret} ([API key: x]).
 
     JSON nested too deep to read is masked whole, and so is JSON that holds a secret and a
     NaN or an infinity, for that cannot be printed again. *)

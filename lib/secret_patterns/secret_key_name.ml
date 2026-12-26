@@ -35,30 +35,31 @@ let case_boundaries =
   ; compile (seq [ group (alt [ lower; digit ]); group upper ])
   ]
 
-let split_case key =
+(* [accessToken] and [service.access.token] as [access_token] is written. *)
+let snake_case key =
   List.fold_left
     (fun text pattern ->
       Re.replace pattern text ~f:(fun groups ->
         Re.Group.get groups 1 ^ "_" ^ Re.Group.get groups 2))
     key case_boundaries
+  |> String.lowercase_ascii
+  |> String.map (function '-' | '.' -> '_' | c -> c)
 
+let names_a_secret key =
+  let ends_with suffix = String.ends_with ~suffix key in
+  (not (List.mem key exact_non_secret_keys))
+  && (not (List.exists ends_with safe_metadata_suffixes))
+  && (Secret_patterns.is_sensitive_key key
+      || Re.execp secret_word_re key
+      || ends_with "_token"
+      || ends_with "-token"
+      || List.mem "pat" (Re.split segment_end_re key))
+
+(* As it is spelled too, so that finding the words of a name never shows what was hidden
+   without them: [passwordHash] ends like a name that points at something else. *)
 let is_secret key =
   let key = String.trim key in
-  let lower = String.lowercase_ascii key in
-  let canonical =
-    split_case key
-    |> String.lowercase_ascii
-    |> String.map (function '-' | '.' -> '_' | c -> c)
-  in
-  let ends_with suffix = String.ends_with ~suffix canonical in
-  (not (List.mem canonical exact_non_secret_keys))
-  && (not (List.exists ends_with safe_metadata_suffixes))
-  && (Secret_patterns.is_sensitive_key lower
-      || Secret_patterns.is_sensitive_key canonical
-      || Re.execp secret_word_re lower
-      || Re.execp secret_word_re canonical
-      || ends_with "_token"
-      || List.mem "pat" (Re.split segment_end_re canonical))
+  names_a_secret (String.lowercase_ascii key) || names_a_secret (snake_case key)
 
 let mask_json json = Command_secret_mask.mask_values ~names_secret:is_secret json
 

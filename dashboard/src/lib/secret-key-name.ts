@@ -33,18 +33,26 @@ const SECRET_KEY_NEEDLES = [
   'encryption_key', 'encryption-key', 'authorization', 'bearer',
 ] as const
 
-/** Matches Secret_key_name.is_secret. Both consumers read test/fixtures/secret-display.json. */
-export function isSecretJsonKey(key: string): boolean {
-  const name = key.trim()
-  const lower = name.toLowerCase()
-  const canonical = name
+/** `accessToken` and `service.access.token` as `access_token` is written. */
+function snakeCase(name: string): string {
+  return name
     .replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[.-]/g, '_')
     .toLowerCase()
-  if (!canonical || EXACT_NON_SECRET_KEYS.has(canonical)) return false
-  if (SAFE_METADATA_SUFFIXES.some(suffix => canonical.endsWith(suffix))) return false
-  if (EXACT_SENSITIVE_KEYS.has(lower) || EXACT_SENSITIVE_KEYS.has(canonical)) return true
-  if (SECRET_KEY_NEEDLES.some(word => lower.includes(word) || canonical.includes(word))) return true
-  return canonical.endsWith('_token') || canonical.split(/[_\s/:]+/).includes('pat')
+}
+
+function namesASecret(name: string): boolean {
+  if (EXACT_NON_SECRET_KEYS.has(name)) return false
+  if (SAFE_METADATA_SUFFIXES.some(suffix => name.endsWith(suffix))) return false
+  if (EXACT_SENSITIVE_KEYS.has(name)) return true
+  if (SECRET_KEY_NEEDLES.some(word => name.includes(word))) return true
+  if (name.endsWith('_token') || name.endsWith('-token')) return true
+  return name.split(/[_\-.\s/:]+/).includes('pat')
+}
+
+/** Matches Secret_key_name.is_secret. Both consumers read test/fixtures/secret-display.json. */
+export function isSecretJsonKey(key: string): boolean {
+  const name = key.trim()
+  return namesASecret(name.toLowerCase()) || namesASecret(snakeCase(name))
 }

@@ -72,10 +72,11 @@ let still_free now previous current =
     | Some a -> (match current with
                  | Some b -> (=) a b
                  | None -> false)
-    | None -> (match now with
-               | Blocked -> false
-               | Fresh -> true
-               | Resting -> false)
+    | None ->
+      (match now with
+       | Blocked -> false
+       | Fresh -> true
+       | Resting -> false)
   in
   (match now with
    | Blocked -> false

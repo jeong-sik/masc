@@ -308,21 +308,20 @@ let recall ~base_dir ~connector ~scope ~(id : string) =
       directory_for_path file_path |> fun directory -> Hashtbl.find_opt directory id)
 ;;
 
-(* Slack channel IDs are unique within a team. Bind a name to the
-   installation workspace, including on a Slack Connect message where
-   the writer can belong to another team. A bare ID has no such binding.
-   Encode the pair in the existing directory, as for Slack guest keys. *)
-let slack_channel_key ~team_id ~channel_id =
+(* Slack ids are workspace-local. A channel uses the installation team,
+   a person their own team, which may differ on Slack Connect. Keep the
+   same pair encoding in the two separate directories and their cursors. *)
+let slack_key ~team_id id =
   let present id = not (String.equal id "") && String.equal id (String.trim id) in
-  if present team_id && present channel_id then
-    Some (Yojson.Safe.to_string (`List [ `String team_id; `String channel_id ]))
+  if present team_id && present id then
+    Some (Yojson.Safe.to_string (`List [ `String team_id; `String id ]))
   else None
 ;;
 
 let remember_slack_channels ~base_dir ~team_id channels =
   List.filter_map
     (fun (channel_id, name) ->
-      Option.bind (slack_channel_key ~team_id ~channel_id) (fun key ->
+      Option.bind (slack_key ~team_id channel_id) (fun key ->
         Option.map (fun name -> key, name) (sanitize_display_name name)))
     channels
   |> remember_many ~base_dir ~connector:Gate_connector_announce.slack ~scope:Channel
@@ -330,9 +329,21 @@ let remember_slack_channels ~base_dir ~team_id channels =
 
 let recall_slack_channel ~base_dir ~team_id ~channel_id =
   Option.bind team_id (fun team_id ->
-    Option.bind (slack_channel_key ~team_id ~channel_id) (fun id ->
+    Option.bind (slack_key ~team_id channel_id) (fun id ->
       Option.bind (recall ~base_dir ~connector:Gate_connector_announce.slack ~scope:Channel ~id)
         sanitize_display_name))
+;;
+
+let slack_person_name ~base_dir ~team_id ~user_id live =
+  let connector = Gate_connector_announce.slack in
+  let live = Option.bind live sanitize_display_name in
+  match Option.bind team_id (fun team_id -> slack_key ~team_id user_id), live with
+  | None, _ -> live
+  | Some id, Some name ->
+    remember ~base_dir ~connector ~scope:Person ~id ~name ();
+    live
+  | Some id, None ->
+    Option.bind (recall ~base_dir ~connector ~scope:Person ~id) sanitize_display_name
 ;;
 
 let entries ~base_dir ~connector ~scope =

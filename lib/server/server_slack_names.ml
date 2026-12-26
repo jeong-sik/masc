@@ -1,4 +1,3 @@
-module State = Channel_gate_slack_state
 module Gw = Slack_gateway_state
 open Result.Syntax
 
@@ -9,19 +8,19 @@ open Result.Syntax
    speaker_id, continuation channels). Mentions in the text are rendered
    later, by [render_text], once the channel's Keeper is known. Without
    a directory (no bot token) events pass through unchanged. *)
-let resolved_user_name ?user_directory ~user_id user_name =
+let resolved_user_name ?user_directory ~team_id ~user_id user_name =
   match user_name, user_directory with
   | Some _, (Some _ | None) | None, None -> user_name
-  | None, Some directory -> Slack_user_directory.display_label directory ~user_id
+  | None, Some directory -> Slack_user_directory.display_label ?team_id directory ~user_id
 
 let map_event_name resolve (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create ({ user_id; user_name; _ } as message) ->
     Gw.Message_create
-      { message with user_name = resolve ~user_id user_name }
+      { message with user_name = resolve ~team_id:message.sender_team_id ~user_id user_name }
   | Gw.App_mention ({ user_id; user_name; _ } as mention) ->
     Gw.App_mention
-      { mention with user_name = resolve ~user_id user_name }
+      { mention with user_name = resolve ~team_id:mention.sender_team_id ~user_id user_name }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
@@ -30,37 +29,14 @@ let map_event_name resolve (ev : Gw.slack_event) =
 let resolve_event_identity ?user_directory ev =
   map_event_name (resolved_user_name ?user_directory) ev
 
-(* What the directory found, written down, and what it did not find, read back.
-
-   [Slack_user_directory] caches in memory: an hour for a name, five minutes
-   for a failure, and nothing at all across a restart. So the same person
-   arrives named on one message and id-shaped on the next -- one channel had
-   twelve of each from one human.
-
-   A live answer always wins and is remembered. Recall speaks only where there
-   is no live answer and there was one before: a name we have seen, not a name
-   we are asserting. Kept out of [resolve_event_identity] because that one is
-   rendering-only by contract and this reaches the disk. *)
-let remembered_user_name ~base_dir ~user_id user_name =
-  match user_name with
-  | Some name ->
-    Keeper_connector_names.remember ~base_dir ~connector:State.channel
-      ~scope:Keeper_connector_names.Person ~id:user_id ~name ();
-    user_name
-  | None ->
-    Keeper_connector_names.recall ~base_dir ~connector:State.channel
-      ~scope:Keeper_connector_names.Person ~id:user_id
-
 (* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
    person reads in Slack before it reaches keeper prompts and durable
    transcripts: [<@U…>] becomes [@label], links become Markdown links, and
    [&lt;] becomes [<] ({!Slack_wire_text.render}). The bot's own mention is
    written as the name of the Keeper whose app it is. Runs after
    [decode_event], so [mentions_bot] was already detected on the raw wire
-   text. A mention [users.info] does not name reads by the name seen before,
-   as the author's does, because what is written here is what the transcript
-   keeps. On a guest's account nobody is asked, and the names on record are
-   the ones that stand. *)
+   text. Only the mentioned account's own workspace can recall a stored
+   name. A guest's message does not initiate a lookup. *)
 let render_text ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer ?user_directory ?bot_user_id text =
   let keeper_name = app.Server_slack_gateway_app.keeper_name in
   let directory =
@@ -88,10 +64,10 @@ let render_text ~(app : Server_slack_gateway_app.gateway_app) ~base_dir ~writer 
   in
   Slack_user_directory.render_text directory ~self
     ~known_keeper_of_bot:(fun user_id -> Slack_apps.keeper_name_of_bot_user_id ~user_id)
-    ~remembered:(remembered_user_name ~base_dir) ~usergroup ~channel text
+    ~remembered:(Keeper_connector_names.slack_person_name ~base_dir) ~usergroup ~channel text
 
 let remember_resolved_names ~base_dir ev =
-  map_event_name (remembered_user_name ~base_dir) ev
+  map_event_name (Keeper_connector_names.slack_person_name ~base_dir) ev
 
 (* The writer's own workspace, asked of Slack when a person's message or
    mention names none ({!Slack_writer_team.of_message}). A message that shares a file

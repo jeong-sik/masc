@@ -165,31 +165,42 @@ let test_mention_rewrite_other_keeper_app_bot () =
    name to write. *)
 let test_mention_reads_by_what_the_host_remembers () =
   let now_ref = ref 0.0 in
-  let t, _calls = directory ~now_ref [ ("U1", Ok (info ~display_name:"Vincent" "U1")) ] in
+  let t, _calls = directory ~now_ref
+    [ ("U1", Ok (info ~display_name:"Vincent" "U1")); ("U2", Ok (info "U2")) ] in
   let told = ref [] in
-  let remembered ~user_id looked_up =
-    told := (user_id, looked_up) :: !told;
+  let remembered ~team_id ~user_id looked_up =
+    told := (team_id, user_id, looked_up) :: !told;
     match looked_up with
     | Some _ -> looked_up
-    | None -> if String.equal user_id "U2" then Some "Ada" else None
+    | None -> if team_id = Some "T1" && String.equal user_id "U2" then Some "Ada" else None
   in
   check string "looked up, stored, or left as written"
     "@Vincent @Ada <@U3>"
     (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown ~remembered
        "<@U1> <@U2> <@U3>");
-  check (list (pair string (option string))) "each lookup is told, a failure as none"
-    [ ("U1", Some "Vincent"); ("U2", None); ("U3", None) ]
+  check (list (triple (option string) string (option string))) "an unnamed profile and a failed lookup are distinct"
+    [ (Some "T1", "U1", Some "Vincent"); (Some "T1", "U2", None); (None, "U3", None) ]
     (List.rev !told)
 
-(* With no directory there is nobody to ask, and what is known without asking
-   still names a mention. *)
+let test_display_requires_matching_profile () =
+  let t, calls = directory ~now_ref:(ref 0.)
+    [ "U1", Ok (info ~display_name:"Alice" "U1")
+    ; "U2", Ok (info ~display_name:"Alice" "U1") ] in
+  check (option string) "live lookup on the right team" (Some "Alice")
+    (D.display_label ~team_id:"T1" t ~user_id:"U1");
+  check (option string) "cached profile of the wrong team" None
+    (D.display_label ~team_id:"T2" t ~user_id:"U1");
+  check int "one profile fetch" 1 !calls;
+  check string "a mismatched profile cannot label a mention" "<@U2>"
+    (D.render_text (Some t) ~channel:no_channels ~self:D.Bot_user_id_unknown "<@U2>")
+
 let test_mentions_without_a_directory () =
-  let remembered ~user_id = function
+  let remembered ~team_id ~user_id:_ = function
     | Some _ -> fail "nobody was looked up"
-    | None -> if String.equal user_id "U2" then Some "Ada" else None
+    | None -> check (option string) "a mention does not infer a workspace" None team_id; None
   in
-  check string "itself, another Keeper, a stored name, Slack's label, and an id"
-    "@sol @luna @Ada @alice <@U4>"
+  check string "itself, another Keeper, Slack's label, and unbound ids"
+    "@sol @luna <@U2> @alice <@U4>"
     (D.render_text None ~channel:no_channels
        ~self:(D.Bound_keeper { bot_user_id = "USELFBOT"; keeper_name = "sol" })
        ~known_keeper_of_bot:(fun id -> if String.equal id "UOTHERBOT" then Some "luna" else None)
@@ -212,6 +223,8 @@ let () =
           test_case "rewrite" `Quick test_mention_rewrite;
           test_case "host remembers names" `Quick
             test_mention_reads_by_what_the_host_remembers;
+          test_case "display profile matches user and workspace" `Quick
+            test_display_requires_matching_profile;
           test_case "no directory" `Quick test_mentions_without_a_directory;
           test_case "rewrite other keeper app bot" `Quick
             test_mention_rewrite_other_keeper_app_bot;

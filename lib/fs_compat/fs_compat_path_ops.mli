@@ -56,4 +56,6 @@ val realpath_lenient : string -> string
 
 val same_path : string -> string -> bool
 
-val mkdir_p : string -> unit
+val mkdir_p : ?perm:int -> string -> unit
+
+val keep_removed : string -> unit

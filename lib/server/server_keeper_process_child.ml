@@ -367,8 +367,8 @@ let await_end_request request =
 
 (* The lease keeps others out only while it is the file at its path, and the
    server finds the process only by the socket at its own. Somebody who removed
-   them, the workspace with them perhaps, leaves nothing to end or save for, and
-   saving would put a removed directory back. So the process is gone at once. *)
+   them, the workspace with them perhaps, leaves nothing to end or save for. So
+   the process is gone at once. *)
 let end_if_removed ~lease ~base_path ~keeper_name =
   let path = Server_keeper_process_paths.lease ~base_path ~keeper_name in
   let socket = Server_keeper_process_paths.socket ~base_path ~keeper_name in
@@ -495,6 +495,7 @@ let run ~env ~base_path ~keeper_name =
     (Sys.Signal_handle (fun (_ : int) -> ask_to_end end_request Asked_to_stop));
   Log.init_from_env ();
   Adopted_workspace.adopt base_path;
+  Fs_compat.keep_removed (Common.masc_dir_from_base_path ~base_path);
   Crypto_rng.ensure_default ();
   Eio_guard.enable ();
   Time_compat.set_clock (Eio.Stdenv.clock env);

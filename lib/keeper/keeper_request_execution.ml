@@ -57,12 +57,11 @@ let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_mes
   let* t = reopen ~base_path ~keeper_name ~call_id:(Random_id.uuid_v7 ()) in
   let* () =
     try
-      Eio.Path.mkdirs ~exists_ok:true ~perm:0o700
-        Eio.Path.(t.fs / Filename.dirname t.directory);
+      Fs_compat.mkdir_p ~perm:0o700 (Filename.dirname t.directory);
       Eio.Path.mkdir ~perm:0o700 Eio.Path.(t.fs / t.directory);
       Eio.Path.mkdir ~perm:0o700 (journal_dir t);
       Ok ()
-    with Eio.Io _ as exn -> Error (Format.asprintf "%a" Eio.Exn.pp exn) in
+    with (Eio.Io _ | Sys_error _) as exn -> Error (Format.asprintf "%a" Eio.Exn.pp exn) in
   let on_scope_ready locator =
     let* () = Agent.execution_locator_to_yojson locator
     |> Keeper_fs.save_json_durable_atomic ~ownership_root:base_path ~pretty:false (locator_path t)

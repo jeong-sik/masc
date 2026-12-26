@@ -326,32 +326,7 @@ let append_lines_locked_unix ~write path lines =
   let io = {Fd_append_whole.unix_io with write} in
   append_lines_unix_with ~with_writer ~append ~io path lines
 
-let mkdir_p_unix (path : string) : unit =
-  let require_directory p =
-    match Unix.stat p with
-    | { Unix.st_kind = Unix.S_DIR; _ } -> ()
-    | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      raise (Unix.Unix_error (Unix.ENOTDIR, "mkdir", p))
-  in
-  let rec ensure_dir (p : string) : unit =
-    if String.equal p "" || String.equal p "." || String.equal p "/"
-    then ()
-    else (
-      match Unix.stat p with
-      | { Unix.st_kind = Unix.S_DIR; _ } -> ()
-      | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-        raise (Unix.Unix_error (Unix.ENOTDIR, "mkdir", p))
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-        let parent = Stdlib.Filename.dirname p in
-        if not (String.equal parent p) then ensure_dir parent;
-        (try Unix.mkdir p 0o755 with
-         | Unix.Unix_error (Unix.EEXIST, _, _) -> require_directory p)
-      | exception Unix.Unix_error (Unix.ENOTDIR, _, _) ->
-        raise (Unix.Unix_error (Unix.ENOTDIR, "mkdir", p)))
-  in
-  ensure_dir path
-;;
+let mkdir_p_unix ?(perm = 0o755) path = Fs_compat_internal.Directory_chain.make ~perm path
 
 (* Whole-file reads, writes and appends of regular files block in the
    kernel for as long as the disk takes, and eio_posix runs them on the

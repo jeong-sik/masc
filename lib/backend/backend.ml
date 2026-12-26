@@ -91,11 +91,16 @@ module FileSystem = struct
           Fun.protect ~finally:(fun () ->
             acquired := Some (wait, Monotonic_deadline.elapsed_seconds holding)) f))
 
+  let make_directory path =
+    let path = Eio.Path.native_exn path in
+    Fs_compat_internal.Systhread_host.run ~label:"backend-make-directory" (fun () ->
+      Fs_compat_internal.Directory_chain.make ~perm:0o700 path)
+
   (** Create a new FileSystem backend *)
   let create ~fs ?clock config =
     let path = Eio.Path.(fs / config.base_path) in
     (* Ensure base directory exists *)
-    (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 path
+    (try make_directory path
      with Eio.Cancel.Cancelled _ as e -> raise e
         | e ->
             Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"
@@ -164,7 +169,7 @@ module FileSystem = struct
   let _ensure_parent_dir ?(log_errors = false) path =
     match Eio.Path.split path with
     | Some (parent, _) ->
-        (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent
+        (try make_directory parent
          with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
               if log_errors then
@@ -414,7 +419,7 @@ module FileSystem = struct
     match Eio.Path.open_dir ~sw parent with
     | directory -> directory
     | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
-        Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent;
+        make_directory parent;
         Eio.Path.open_dir ~sw parent
 
   let with_destination ~access ~mode t key f =

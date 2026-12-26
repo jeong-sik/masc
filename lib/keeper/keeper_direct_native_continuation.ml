@@ -603,8 +603,12 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
   let* () = match dispatch with
     | Reopen_call _ -> Ok ()
     | Open_call _ ->
-      (try Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir; Ok () with
-       | Eio.Io _ as exn -> Error (Format.asprintf "%a" Eio.Exn.pp exn)) in
+      (try
+         Fs_compat.mkdir_p ~perm:0o700 (Filename.dirname (Eio.Path.native_exn dir));
+         Eio.Path.mkdir ~perm:0o700 dir;
+         Ok ()
+       with
+       | (Eio.Io _ | Sys_error _) as exn -> Error (Format.asprintf "%a" Eio.Exn.pp exn)) in
   let current_call = ref initial_call in
   let advance checkpoint =
     match !current_call with

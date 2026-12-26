@@ -91,7 +91,7 @@ val append_lines_unix_with_io_for_testing
   -> string
   -> unit
 
-val mkdir_p_unix : string -> unit
+val mkdir_p_unix : ?perm:int -> string -> unit
 
 val labelled : string -> string -> string
 

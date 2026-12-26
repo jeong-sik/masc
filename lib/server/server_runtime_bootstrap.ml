@@ -999,6 +999,7 @@ let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) 
         (Log.Keeper.error ~keeper_name "its owner did not start after its process ended: %s")
         (Keeper_owner_registry.open_here ~base_path ~keeper_name))
   in
+  Fs_compat.keep_removed (Common.masc_dir_from_base_path ~base_path);
   Server_keeper_process_host.install ~clock ~net ~executable ~lending ~end_all_but;
   end_all_but ~keep:(fun keeper_name ->
     Option.is_some (Keeper_own_process.host_for ~keeper_name)

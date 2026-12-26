@@ -353,11 +353,13 @@ let same_path left right =
 
 (** Create directory recursively if not exists.
     @raises Sys_error on all I/O failures. Eio.Io is normalized internally. *)
-let mkdir_p (path : string) : unit =
+let keep_removed = Fs_compat_internal.Directory_chain.keep_removed
+
+let mkdir_p ?perm (path : string) : unit =
   test_exec_home_guard ~op:"mkdir_p" path;
   with_fs_or_fallback
     ~path
-    ~fallback:(fun () -> mkdir_p_unix path)
+    ~fallback:(fun () -> mkdir_p_unix ?perm path)
     (fun _fs ->
        (* One job. [Eio.Path.mkdirs] makes three for a directory that is
           already there, the usual case: a store makes its directory before
@@ -369,7 +371,7 @@ let mkdir_p (path : string) : unit =
        match
          Fs_compat_internal.Systhread_host.run
            ~label:(labelled "fs-compat-mkdir" path)
-           (fun () -> mkdir_p_unix path)
+           (fun () -> mkdir_p_unix ?perm path)
        with
        | () -> ()
        | exception Unix.Unix_error (error, call, at) ->

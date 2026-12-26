@@ -1347,8 +1347,20 @@ val realpath_lenient : string -> string
     working directory. *)
 val same_path : string -> string -> bool
 
-(** Create directory recursively. *)
-val mkdir_p : string -> unit
+(** Create directory recursively. [perm] is of the directories it makes, 0o755
+    without it. *)
+val mkdir_p : ?perm:int -> string -> unit
+
+(** From now on {!mkdir_p} and every write that makes its own directories fail in
+    this process when this directory is not there, instead of making it. For a
+    workspace: only its boot makes it, and a write after somebody removed it does
+    not put an empty one back. *)
+val keep_removed : string -> unit
+
+(** Put on the disk which names this directory has: what was made in it is there
+    after a power cut. It blocks for as long as the disk takes.
+    @raise Unix.Unix_error when the directory cannot be opened or synced. *)
+val fsync_parent_directory : string -> unit
 
 (** Load JSONL file as list of JSON values.
     Malformed lines are logged and dropped. *)

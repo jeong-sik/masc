@@ -176,7 +176,7 @@ max_output_tokens = 2048
 
 ### 4. 시간 정하기
 
-`masc_schedule_lane_act_create` 로 Lane action Schedule 을 만든다. 운영자 자격으로 만들려면 같은 JSON 을 `POST /api/v1/tools/masc_schedule_lane_act_create` 로 보낸다.
+운영자로 로그인해 설치 화면의 **정기 출제 → 출제 예약하기**에서 예약한다. API를 사용할 때도 운영자 자격으로 아래 JSON을 `POST /api/v1/tools/masc_schedule_lane_act_create`에 보낸다.
 
 ```json
 {"installation_id": "operator-quiz",
@@ -213,7 +213,10 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 ## 설치본 갱신과 출제 복구
 
 `0.8.0`은 서버의 내장 패키지와 워커 실행 파일을 함께 갱신한다.
-기존 예약과 답안은 같은 설치 ID로 유지한다.
+기존 답안과 운영자가 만든 예약은 같은 설치 ID로 이어진다.
+기록 권한(`records`)을 가진 설치는 운영자 자격으로 출제해야 한다.
+Keeper가 만든 기존 예약은 운영자로 다시 만들고, 이전 예약을 취소한다.
+Keeper 소유 출처와 `records`를 함께 쓰는 선언은 거절된다. 갱신 전에 선언의 출처와 기록 권한을 확인한다.
 출제 때의 권한이 기록되지 않은 답안도 통계와 풀이에는 남는다.
 이 문항은 모델 입력이나 재출제, 이의 제기에 쓰지 않는다.
 출제 때 읽었던 자료의 권한을 빼면 해당 채점 요청을 보류한다.

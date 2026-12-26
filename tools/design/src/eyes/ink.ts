@@ -54,6 +54,7 @@ const BLUR = 1          // Pixels by which a letter can reach out of its box.
 const VEILED = 0.5      // Of 7,996 lines with nothing over them, on 51 pages, none came out by less than 0.60.
 const STRETCH = 2       // In em. Whoever cannot read two letters loses the word.
 const SPARSE = 0.4      // A stretch with fewer letters than that is mostly the space between two words.
+const LOST = 0.25       // A word is gone with a quarter of its strokes, as where it stands half on a bar of its own colour.
 
 type Spot = readonly [column: number, row: number]
 const isOn = ([column, row]: Spot, { width, height }: Pixels) => column >= 0 && row >= 0 && column < width && row < height
@@ -112,7 +113,7 @@ function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thr
   return came / (line.area * scale ** 2 * (1 - covered) * written)
 }
 
-/** What is behind the letters in the stretch of a line that is hardest to read: the middle one of its colours there. */
+/** What is behind the letters in the stretch of a line that is hardest to read. */
 function hardest({ colour, strength }: Line, spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): { readonly under: string; readonly shows: string } {
   const ink = toRgb(fromHex(colour)!), known = new Map<string, { under: string; shows: string; reads: number }>()
   const behind = (spot: Spot) => {
@@ -127,13 +128,13 @@ function hardest({ colour, strength }: Line, spots: readonly Spot[], bare: Pixel
   }
   const all = spots.map(s => ({ at: s[along], ...behind(s) })).sort((a, b) => a.at - b.at), first = all[0], last = all.at(-1)
   if (!first || !last) return { under: colour, shows: colour }
-  const middle = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[some.length >> 1]!
+  const weak = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[Math.floor(some.length * LOST)]!
   const least = Math.max(FEWEST, (all.length * wide * SPARSE) / (last.at - first.at + 1))
-  let worst = middle(all)
+  let worst = weak(all)
   for (let from = first.at; from <= last.at - wide / 2; from += Math.max(1, wide / 4)) {
     const here = all.filter(s => s.at >= from && s.at < from + wide)
     if (here.length < least) continue
-    const one = middle(here)
+    const one = weak(here)
     if (one.reads < worst.reads) worst = one
   }
   return worst

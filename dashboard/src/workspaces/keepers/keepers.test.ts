@@ -289,7 +289,9 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'answer', owner: { kind: 'observed_response', contentGeneration: 1, streamScope: 0 } },
       { kind: 'run_finished' },
     ])
-    expect(recovered).toEqual({ text: 'final answer', finished: true, error: null, executionId: null })
+    expect(recovered).toEqual({
+      text: 'final answer', finished: true, lastRunFinished: true, error: null, executionId: null,
+    })
 
     // Server journal tag `event_error` must decode as error and fail recovery
     const errPage = decodeChatJournalPage(
@@ -307,6 +309,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(reconstructJournalReply(errPage.events)).toEqual({
       text: '',
       finished: false,
+      lastRunFinished: false,
       error: 'provider_timeout',
       executionId: 'op-batch-leader',
     })
@@ -348,7 +351,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'partial continuation', owner },
       { kind: 'error', detail: 'continuation failed' },
     ])).toEqual({
-      text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
+      text: 'partial continuation', finished: false, lastRunFinished: false, error: 'continuation failed', executionId: null,
     })
   })
 
@@ -6195,7 +6198,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(seenThinking).toEqual([])
 
     // 4. Truncated enqueue stream without ACCEPTED is unconfirmed (rejected: false),
-    //    whereas explicit HTTP 500 rejection is confirmed (rejected: true).
+    //    whereas explicit HTTP rejection is confirmed (rejected: true).
     const trunc = await enqueueKeeperChat({
       keeper: 'alpha',
       message: 'queued',
@@ -6212,7 +6215,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       message: 'queued-rej',
       operationId: 'op-rej',
       mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => new Response('queue full', { status: 503 })),
+      fetchImpl: vi.fn(async () => Response.json({ error: 'queue full' }, { status: 429 })),
     })
     expect(httpRej.accepted).toBe(false)
     expect(httpRej.rejected).toBe(true)
@@ -6451,7 +6454,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           })
         }
         // Confirmed HTTP 503 rejection on third submit
-        return new Response('queue limit reached', { status: 503 })
+        return Response.json({ error: 'queue limit reached' }, { status: 429 })
       }
       return json({ rows: [] })
     })
@@ -6475,12 +6478,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(chat.container.textContent).not.toContain('전송 실패')
 
-    // 3. Submit another queued follow-up explicitly rejected with HTTP 503 -> Failed
+    // 3. Another queued follow-up explicitly rejected with HTTP 429 goes back to the box
     fireEvent.input(input, { target: { value: 'Follow-up rejected' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
-      expect(chat.container.textContent).toContain('Follow-up rejected')
-      expect(chat.container.textContent).toContain('전송 실패')
+      expect(chat.container.textContent).toContain('queue limit reached')
+      expect(input.value).toBe('Follow-up rejected')
     })
 
     releaseMain()
@@ -6618,7 +6621,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(chat.container.textContent).toContain('전송 대기')
       expect(chat.container.textContent).not.toContain('전송 확인 중')
 
-      // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and clears cleanly to Failed
+      // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and goes back to the box
       fireEvent.input(input, { target: { value: 'Rejected slow follow-up' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(followUp2OpId).toBeTruthy())
@@ -6637,11 +6640,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       expect(exactOpLookups).not.toContain(followUp2OpId)
 
-      resolveFollowUp2(new Response('queue limit reached', { status: 503 }))
+      resolveFollowUp2(Response.json({ error: 'queue limit reached' }, { status: 429 }))
       await waitFor(() => {
-        expect(chat!.container.textContent).toContain('Rejected slow follow-up')
-        expect(chat!.container.textContent).toContain('전송 실패')
         expect(chat!.container.textContent).toContain('queue limit reached')
+        expect(input.value).toBe('Rejected slow follow-up')
       })
       expect(exactOpLookups).not.toContain(followUp2OpId)
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)

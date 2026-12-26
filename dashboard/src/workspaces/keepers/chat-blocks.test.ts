@@ -18,7 +18,6 @@ import {
   formatTurnLaneLabel,
   formatWaitingSourceLabel,
   groupTranscriptEntries,
-  hasSettledOperation,
   mergeLatestHistoryPage,
   parseChatMessageBlocks,
   shouldRenderChatEntry,
@@ -27,6 +26,7 @@ import {
   upsertStreamToolCall,
 } from './chat-blocks'
 import { createAssistantStream } from './chat-assistant-stream'
+import { hasSettledOperation } from './chat-receipts'
 import { decodeHistoryRow, fetchKeeperChatHistoryPageApi } from './chat-history-api'
 import { streamKeeperChat } from './chat-stream'
 import { createChatStreamFrameDispatcher } from './chat-stream-frames'

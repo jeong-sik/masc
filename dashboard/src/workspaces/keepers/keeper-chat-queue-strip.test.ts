@@ -17,6 +17,10 @@ function makeOp(idx: number, overrides: Partial<QueuedChatOperation> = {}): Queu
     sequence: String(idx),
     createdAt: 1_800_000_000 - (10 - idx) * 60,
     message: `리뷰 요청 #${idx}: PR #5639${idx} 확인 부탁드립니다`,
+    written: `리뷰 요청 #${idx}: PR #5639${idx} 확인 부탁드립니다`,
+    isSideQuestion: false,
+    attachments: [],
+    writer: null,
     state: 'Queued',
     ...overrides,
   }
@@ -76,7 +80,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     expect(onMoveToEnd).toHaveBeenCalledWith(ops[0]!.operationId)
 
     fireEvent.click(view.getAllByRole('button', { name: '취소' })[1]!)
-    expect(onCancel).toHaveBeenCalledWith(ops[1]!.operationId)
+    expect(onCancel).toHaveBeenCalledWith(ops[1])
 
     fireEvent.click(view.getByRole('button', { name: '대기열 새로고침' }))
     expect(onRefresh).toHaveBeenCalledTimes(1)

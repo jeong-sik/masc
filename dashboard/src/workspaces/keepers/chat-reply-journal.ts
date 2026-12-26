@@ -100,14 +100,17 @@ export function decodeChatJournalPage(raw: unknown, operationId: string): ChatJo
  */
 export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
   readonly text: string
+  /** The last run came to its end, and nothing failed since. */
   readonly finished: boolean
+  /** The last run came to its end, whatever became of the request since. */
+  readonly lastRunFinished: boolean
   readonly error: string | null
   readonly executionId: string | null
 } {
   let pieces: string[] = []
   let ownership: CutReplyOwnership = FRESH_OWNERSHIP
   let executionId: string | null = null
-  let finished = false
+  let lastRunFinished = false
   let error: string | null = null
 
   for (const ev of events) {
@@ -115,7 +118,7 @@ export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
       case 'run_started':
         pieces = []
         ownership = FRESH_OWNERSHIP
-        finished = false
+        lastRunFinished = false
         error = null
         break
       case 'batch_bound':
@@ -134,18 +137,17 @@ export function reconstructJournalReply(events: readonly ChatJournalEvent[]): {
         break
       }
       case 'run_finished':
-        finished = true
+        lastRunFinished = true
         error = null
         break
       case 'error':
-        finished = false
         error = ev.detail
         break
       case 'other':
         break
     }
   }
-  return { text: pieces.join(''), finished, error, executionId }
+  return { text: pieces.join(''), finished: lastRunFinished && error === null, lastRunFinished, error, executionId }
 }
 
 export type RecoveredChatOperationState = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled'
@@ -185,7 +187,10 @@ export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
   options?: { readonly signal?: AbortSignal; readonly statusFirst?: boolean; readonly ownership?: KeeperOwnership },
-): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation, ApiError>> {
+): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation & {
+  /** Why the reply may be missing words: the state of the operation was read, and its journal was not to the end. */
+  readonly journalProblem: ApiError | null
+}, ApiError>> {
   const curSession = authSession.peek()
   if (!canAccessKeeperPrivateContent(options?.ownership, curSession)) {
     const person = options?.ownership?.kind === 'person'
@@ -211,11 +216,11 @@ export async function recoverCutReplyFromJournal(
   )
   if (!operation.ok) return operation
   if (options?.statusFirst && (operation.value.state === 'Queued' || operation.value.state === 'Running')) {
-    return ok({ ...reconstructJournalReply([]), ...operation.value })
+    return ok({ ...reconstructJournalReply([]), ...operation.value, journalProblem: null })
   }
   const allEvents: ChatJournalEvent[] = []
   let cursor: ChatJournalCursor | null = null
-  let journalComplete = true
+  let journalProblem: ApiError | null = null
 
   while (true) {
     const params = new URLSearchParams({
@@ -233,7 +238,7 @@ export async function recoverCutReplyFromJournal(
     if (!res.ok) {
       if (res.error.kind === 'epoch_stale' || res.error.kind === 'aborted') return res
       if (options?.statusFirst || operation.value.state === 'Failed' || operation.value.state === 'Cancelled') {
-        journalComplete = false
+        journalProblem = res.error
         break
       }
       return res
@@ -242,14 +247,15 @@ export async function recoverCutReplyFromJournal(
     const next = res.value.next
     if (!next) break
     if (cursor && (next.lastSeq <= cursor.lastSeq || next.nextOffset <= cursor.nextOffset)) {
-      if (options?.statusFirst) {
-        journalComplete = false
-        break
-      }
-      return err({
+      const stalled: ApiError = {
         kind: 'decode', status: null, code: 'chat_journal_cursor_stalled',
         message: 'Keeper chat journal did not advance', retryable: false,
-      })
+      }
+      if (options?.statusFirst) {
+        journalProblem = stalled
+        break
+      }
+      return err(stalled)
     }
     cursor = next
   }
@@ -257,7 +263,8 @@ export async function recoverCutReplyFromJournal(
   const reply = reconstructJournalReply(allEvents)
   return ok({
     ...reply,
-    finished: journalComplete && reply.finished,
+    finished: journalProblem === null && reply.finished,
+    journalProblem,
     ...operation.value,
     executionId: operation.value.executionId ?? reply.executionId,
   })

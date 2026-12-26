@@ -152,11 +152,13 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
   const id = asNonEmptyString(raw.id)
   if (!id) return null
   const roleRaw = asNonEmptyString(raw.role)
-  const role: ChatTranscriptEntry['role'] =
-    roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'system' || roleRaw === 'tool' || roleRaw === 'request_failure'
+  const stoppedTurn = roleRaw === 'request_failure' && raw.failure_kind === 'cancelled'
+  const role: ChatTranscriptEntry['role'] = stoppedTurn ? 'assistant'
+    : roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'system' || roleRaw === 'tool' || roleRaw === 'request_failure'
       ? roleRaw
       : 'assistant'
-  const content = typeof raw.content === 'string' ? raw.content : ''
+  // The row of a stopped turn holds a sentence about the stop, not words of the Keeper.
+  const content = typeof raw.content === 'string' && !stoppedTurn ? raw.content : ''
   const retainedImages = Array.isArray(raw.blocks) ? raw.blocks.flatMap((block) =>
     isRecord(block) && block.t === 'image' && isWorkspaceMediaPath(block.src)
       ? [{ path: block.src, caption: asNonEmptyString(block.cap) ?? undefined, workspaceEpoch: currentSessionEpoch() }] : [],
@@ -257,6 +259,7 @@ export function decodeHistoryRow(raw: unknown): ChatTranscriptEntry | null {
     memoryItems: memoryItems && memoryItems.length > 0 ? memoryItems : undefined,
     autonomousTurn: autonomousTurn || undefined,
     deliveryState: 'Delivered',
+    stoppedTurn: stoppedTurn || undefined,
     speakerAuthority,
     speakerName,
     speakerId,

@@ -357,6 +357,12 @@ function httpFailure(status: number, body: unknown): ApiError {
   }
 }
 
+/** Why the server turned a request down whose success would have been a stream. */
+export async function streamRefusal(response: Response): Promise<ApiError> {
+  const body: unknown = await response.json().catch(() => null)
+  return httpFailure(response.status, body)
+}
+
 export function unwrapV2Envelope<T>(raw: unknown): Result<T, ApiError> {
   if (!isRecord(raw)) {
     return err(decodeFailed('Expected V2 JSON object', 'invalid_envelope'))

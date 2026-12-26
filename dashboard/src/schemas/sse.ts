@@ -301,7 +301,7 @@ export function decodeKeeperChatEvent(frame: Fields): KeeperChatStreamEvent | nu
     case 'RUN_FINISHED':
       return { type, outcome: word(fieldsOf(frame.outcome), 'type', ['success', 'cancelled'], type) }
     case 'RUN_ERROR':
-      return { type, message: text(frame, 'message', type) }
+      return { type, message: text(frame, 'message', type), code: optionalText(frame, 'code', type) }
     case 'TEXT_MESSAGE_CONTENT':
       return {
         type,

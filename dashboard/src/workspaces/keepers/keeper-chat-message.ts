@@ -57,7 +57,7 @@ function hasReplyEvidence({ msg, blocks }: ParsedTranscriptEntry): boolean {
     && msg.deliveryProvenance?.delivery_key.kind !== 'operator_reply'
     && (msg.kind === undefined || msg.kind === 'chat' || msg.kind === 'autonomous')
     && (msg.deliveryState === undefined || msg.deliveryState === 'Delivered' || msg.deliveryState === 'Cut_recovered')
-    && !msg.errorDetail
+    && !msg.errorDetail && !msg.stoppedTurn
 }
 
 function CacheHitButton({ metric, onOpen }: { readonly metric: TurnCacheHitMetric; readonly onOpen: () => void }) {
@@ -301,6 +301,7 @@ export function KeeperChatMessage(props: MessageProps) {
           <strong>${streamNoticePrefix(notice.kind)}</strong> ${notice.text}
         </div>
       `)}
+      ${msg.stoppedTurn && html`<div className="kp-stream-notice" role="status">여기서 멈췄습니다.</div>`}
       ${msg.errorDetail && html`<div className="ap-error">${msg.errorDetail}</div>`}
       ${discord.authority && msg.discordReplyOrigin && discord.openEntryId === msg.id && html`
         <${DiscordReplyPanel}

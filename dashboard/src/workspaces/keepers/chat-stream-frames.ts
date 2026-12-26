@@ -15,6 +15,7 @@ import type {
 } from '../../lib/keeper-chat-stream-contract'
 import type { ChatProviderRetry, ChatRuntimeAttempt, RetainedChatImage } from './types'
 import { admitOwner, FRESH_OWNERSHIP, retireAttempt } from './chat-reply-owner'
+import { isMessageRefused } from './chat-submit'
 
 interface StreamAttachmentEvent {
   readonly attachment: AttachmentRef
@@ -89,8 +90,15 @@ export interface StreamKeeperChatCallbacks {
   /** The run ended cancelled: the operation was cancelled while queued,
    *  before its first turn or between a continuation's turns. */
   readonly onCancelled?: () => void
+  /** The server did not take the message. Without this callback it is an error like any other. */
+  readonly onRefused?: (reason: string) => void
+  /** A person stopped the turn. Without this callback it is an error like any other. */
+  readonly onStopped?: () => void
   readonly onError?: (message: string) => void
 }
+
+/** `Keeper_chat_operation.failure_kind` of a request whose turn a person stopped. */
+const TURN_CANCELLED = 'Turn_cancelled'
 
 /** The operator-facing problem of an interrupt-and-send, or `null` when the
  *  interrupt went through or none was asked for. */
@@ -153,6 +161,7 @@ export function createChatStreamFrameDispatcher(params: {
 }): ChatStreamFrameDispatcher {
   const { callbacks } = params
   let terminal = false
+  let isOpened = false
   let mediaOwnership = FRESH_OWNERSHIP
   const completedMedia = new Map<string, RetainedChatImage>()
   const emittedAttachments = new Set<string>()
@@ -171,7 +180,7 @@ export function createChatStreamFrameDispatcher(params: {
     callbacks.onAttemptStarted?.(attempt)
   }
 
-  const apply = (event: KeeperChatStreamEvent): void => {
+  const apply = (event: KeeperChatStreamEvent, isOpening: boolean): void => {
     switch (event.type) {
       case 'RUN_STARTED': {
         // The response head: how the server took the request. Only a direct
@@ -189,10 +198,17 @@ export function createChatStreamFrameDispatcher(params: {
         if (event.outcome === 'cancelled') callbacks.onCancelled?.()
         else callbacks.onFinished?.()
         return
-      case 'RUN_ERROR':
+      case 'RUN_ERROR': {
+        const { onRefused, onStopped, onError } = callbacks
+        // A response that opens with an error is for a message no run was started for. Unless the code says that the
+        // server does not have it, the response ends as a cut one does and the request is looked up.
+        const isRefusal = isOpening && onRefused !== undefined
+        if (isRefusal && !isMessageRefused(event.code)) return
         terminal = true
-        callbacks.onError?.(event.message)
+        if (event.code === TURN_CANCELLED && onStopped) onStopped()
+        else (isRefusal ? onRefused : onError)?.(event.message)
         return
+      }
       case 'TEXT_MESSAGE_CONTENT':
         if (admits(event.response)) callbacks.onTextDelta?.(event.delta)
         return
@@ -313,6 +329,8 @@ export function createChatStreamFrameDispatcher(params: {
 
   const dispatch = (frame: Record<string, unknown>): { readonly terminal: boolean } => {
     if (terminal) return { terminal }
+    const isOpening = !isOpened
+    isOpened = true
     let event: KeeperChatStreamEvent | null
     try {
       event = decodeKeeperChatEvent(frame)
@@ -320,7 +338,7 @@ export function createChatStreamFrameDispatcher(params: {
       reportUnreadable(frame, error instanceof Error ? error.message : String(error))
       return { terminal }
     }
-    if (event !== null) apply(event)
+    if (event !== null) apply(event, isOpening)
     return { terminal }
   }
 

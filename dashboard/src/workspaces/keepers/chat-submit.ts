@@ -8,6 +8,8 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
+import { type ApiError, streamRefusal } from '../../core/transport'
 import { type AttachmentRef, toAttachmentWirePayload } from '../../api/attachments'
 import { decodeKeeperChatEvent } from '../../schemas/sse'
 import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
@@ -69,6 +71,23 @@ export function buildChatStreamRequestBody(params: {
     body.attachments = params.attachments.map(toAttachmentWirePayload)
   }
   return body
+}
+
+// What the server answers before it has written anything (`Keeper_chat_public_error.pre_acceptance`).
+const NOTHING_WRITTEN: ReadonlySet<unknown> = new Set([
+  'invalid_input', 'unknown_operation', 'not_queued', 'owner_stopping', 'owner_unavailable', 'store_fenced',
+  'store_unreadable', 'keeper_not_started', 'keeper_no_runtime', 'turn_not_allowed', 'access_unreadable',
+])
+
+/** Whether a response that opens with a run error of this code says that the server does not have the message. With
+ *  any other code it may have it, and only a look at the request's id tells. */
+export function isMessageRefused(code: unknown): boolean {
+  return NOTHING_WRITTEN.has(code)
+}
+
+/** The same for an answer that is not a success. One of 500 and above can come after the message was stored. */
+export function isRequestRefused({ status, code }: ApiError): boolean {
+  return (status !== null && status < 500) || code === SERVER_BOOTING_CODE
 }
 
 export function buildChatStreamHeaders(): Record<string, string> {
@@ -142,8 +161,14 @@ export async function enqueueKeeperChat(params: {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'session_epoch_changed' }
     }
     if (!res.ok) {
-      const txt = await res.text().catch(() => `HTTP ${res.status}`)
-      return { accepted: false, rejected: true, state: null, controlToken: null, error: txt.trim() || `HTTP ${res.status}` }
+      const failure = await streamRefusal(res)
+      return {
+        accepted: false,
+        rejected: isRequestRefused(failure),
+        state: null,
+        controlToken: null,
+        error: failure.message,
+      }
     }
     if (!isSseResponse(res)) {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'SSE 스트림을 받을 수 없습니다.' }
@@ -166,7 +191,7 @@ export async function enqueueKeeperChat(params: {
       if (head?.type === 'RUN_ERROR') {
         result = {
           accepted: false,
-          rejected: true,
+          rejected: isMessageRefused(head.code),
           state: null,
           controlToken: null,
           error: head.message,

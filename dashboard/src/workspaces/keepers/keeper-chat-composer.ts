@@ -1,10 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
-import {
-  AttachmentComposer,
-  hasFailedAttachments,
-  hasUploadingAttachments,
-  type ComposerAttachmentItem,
-} from '../../components/attachments'
+import { AttachmentComposer, type ComposerAttachmentItem } from '../../components/attachments'
 import { VoiceInput } from '../../components/common/voice-input'
 import { authSession, canAccessAdmin, isSharedWorkspaceReadOnly, sessionEpoch } from '../../core/auth'
 import { formatObserved } from '../../core/resource-cache'
@@ -15,7 +10,7 @@ import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
 import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
-import type { KeeperChatDraft } from './keeper-chat-draft'
+import { discardUnsent, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
@@ -43,9 +38,8 @@ export function KeeperChatComposer(props: {
   readonly inputRef: RefObject<HTMLTextAreaElement | null>
   readonly approvalsRef: RefObject<KeeperChatApprovalsHandle | null>
   readonly onSubmit: (intent: SendIntent) => Promise<void>
-  readonly onProblem: (problem: string) => void
 }) {
-  const { keeper, draft, draftScope, turn, inputRef } = props
+  const { keeper, draft, draftScope, turn, inputRef, isQueueing } = props
   // A phone composes like a message thread: iOS dictation replaces the
   // server-side microphone, and the debug tools stay on a keyboard device.
   const mobile = isMobileViewport.value
@@ -53,7 +47,8 @@ export function KeeperChatComposer(props: {
   const canAttach = !isSharedWorkspaceReadOnly(session)
   const text = draft.text.value
   const items = draft.attachments.value
-  const isDisabled = props.isQueueing || hasUploadingAttachments(items) || hasFailedAttachments(items)
+  const problem = draft.problem.value
+  const unsent = draft.unsent.value
   const openPicker = useRef<(() => void) | null>(null)
 
   useLayoutEffect(() => {
@@ -82,7 +77,9 @@ export function KeeperChatComposer(props: {
       disabled=${!canAttach}
       showTrigger=${false}
       pickerRef=${openPicker}
-      onError=${props.onProblem}
+      onError=${(message: string) => {
+        draft.problem.value = message
+      }}
     >
       <${KeeperChatApprovals}
         key=${`approvals:${sessionEpoch.value}:${keeper.name}`}
@@ -91,6 +88,35 @@ export function KeeperChatComposer(props: {
         handleRef=${props.approvalsRef}
       />
       ${turn.isObserved && html`<${TurnProgressLine} turn=${turn} />`}
+      ${unsent.length > 0 && html`
+        <div className="kp-unsent-list">
+          ${unsent.map((message) => {
+            const wrote = message.text || message.attachments.map((item) => item.filename).join(', ')
+            return html`
+              <div
+                key=${message.operationId}
+                className=${`kp-unsent${message.reason === null ? '' : ' ap-error'}`}
+                role=${message.reason === null ? 'status' : 'alert'}
+              >
+                <div>
+                  <div className="kp-unsent-text" title=${wrote}>${wrote}</div>
+                  ${message.reason ?? '보내기를 취소했습니다.'}
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick=${() => {
+                    writeAgain(draft, message)
+                    inputRef.current?.focus()
+                  }}
+                >입력칸으로 되돌리기</button>
+                <button type="button" className="btn-ghost" onClick=${() => discardUnsent(draft, message)}>지우기</button>
+              </div>
+            `
+          })}
+        </div>
+      `}
+      ${problem !== null && html`<div className="ap-error" role="alert">${problem}</div>`}
 
       <textarea
         ref=${inputRef}
@@ -101,6 +127,7 @@ export function KeeperChatComposer(props: {
         value=${text}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
           draft.text.value = e.currentTarget.value
+          draft.problem.value = null
         }}
         onKeyDown=${onKeyDown}
       />
@@ -133,10 +160,10 @@ export function KeeperChatComposer(props: {
           <button
             type="button"
             className=${mobile ? 'btn-primary btn-icon kp-composer-send' : 'btn-ghost'}
-            disabled=${isDisabled}
+            disabled=${isQueueing}
             title="턴이 돌고 있으면 끝난 뒤 보냅니다."
             aria-label=${mobile ? '보내기' : undefined}
-            aria-keyshortcuts=${isDisabled ? undefined : 'Enter'}
+            aria-keyshortcuts=${isQueueing ? undefined : 'Enter'}
             onClick=${() => void props.onSubmit('queue')}
           >
             ${mobile ? html`<${ShellIcon} name="send" size=${20} />` : '보내기 ↵'}
@@ -145,9 +172,9 @@ export function KeeperChatComposer(props: {
             <button
               type="button"
               className=${mobile ? 'btn-ghost' : 'btn-primary'}
-              disabled=${isDisabled}
+              disabled=${isQueueing}
               title="돌고 있는 턴을 끊어 보고 보냅니다. 끊지 못하면 차례를 기다립니다."
-              aria-keyshortcuts=${isDisabled ? undefined : 'Meta+Enter Control+Enter'}
+              aria-keyshortcuts=${isQueueing ? undefined : 'Meta+Enter Control+Enter'}
               onClick=${() => void props.onSubmit('steer')}
             >
               ${mobile ? '끼어들기' : '끼어들기 ⌘↵'}

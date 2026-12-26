@@ -410,6 +410,12 @@ export interface ChatTranscriptEntry {
   readonly deliveryState?: ChatDeliveryState
   readonly cutStream?: boolean
   readonly errorDetail?: string
+  /** A person stopped the turn, which is no failure. `content` is what it had said by then, when this screen has it. */
+  readonly stoppedTurn?: boolean
+  /** The row ends a request without an answer, and `content` is what the turn had said by then. */
+  readonly hasLastWords?: boolean
+  /** Nothing more can be read of what the turn had said: this screen heard it to its end, or asked the journal. */
+  readonly areWordsSettled?: boolean
   /** The runtime attempt now streaming this reply, from
    *  KEEPER_RUNTIME_ATTEMPT_STARTED. */
   readonly runtimeAttempt?: ChatRuntimeAttempt
@@ -469,6 +475,13 @@ export interface QueuedChatOperation {
   readonly sequence: string
   readonly createdAt: number
   readonly message: string
+  /** What its writer wrote. It is empty for files alone, where the server's `message` names the files. */
+  readonly written: string
+  /** Asked beside the conversation, with `/btw`. */
+  readonly isSideQuestion: boolean
+  readonly attachments: readonly AttachmentRef[]
+  /** The account that wrote it on a dashboard. Null for a message from elsewhere. */
+  readonly writer: string | null
   readonly state: string
 }
 

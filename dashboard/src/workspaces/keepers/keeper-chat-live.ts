@@ -68,12 +68,11 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
   readonly send: ChatSend
   readonly btw: BtwQuery
   readonly follow: ChatRefresh['follow']
-  readonly report: (problem: string | null) => void
   readonly rereadAutonomous: () => void
 }): WaitingRead {
-  const { scope, operations, streamHost, report, rereadAutonomous, follow } = chat
+  const { scope, operations, streamHost, rereadAutonomous, follow } = chat
   const { write, edit, drawn, updateEntry } = chat.messages
-  const { loadLatest, dropEarlierRead, clearCursor, markLoading } = chat.history
+  const { loadLatest, dropEarlierRead, clearCursor, markLoading, forgetProblems } = chat.history
   const { markAsked: markQueueAsked, load: loadQueue, reset: resetQueue } = chat.queue
   const { receivePreview, invalidate: invalidateTurn, reset: resetTurn } = chat.liveTurn
   const { abandon: abandonSend } = chat.send
@@ -90,6 +89,11 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       await Promise.all(released.map(async ([id, candidate]) => {
         const confirmed = await confirmSubmission(id, candidate, ownership, run)
         if (confirmed === null) return
+        if (confirmed === 'never_received') {
+          edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== id))
+          candidate.giveBack('서버가 이 메시지를 받지 못했습니다. 다시 보내세요.')
+          return
+        }
         if (confirmed.terminal) reads.refresh('history', 'queue', 'waiting')
         edit(keeperName, (entries) => projectConfirmedSubmission(entries, id, confirmed.submission))
       }))
@@ -183,7 +187,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       clearCursor()
       setWaiting(NOT_READ)
       resetTurn()
-      report(null)
+      forgetProblems()
       markLoading()
       resetBtw()
       recover()
@@ -193,7 +197,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
     })
 
     markLoading()
-    report(null)
+    forgetProblems()
     const released = releasedSubmissions(keeperName)
     if (released.length > 0) {
       write(keeperName, (entries) => released.reduce(
@@ -219,8 +223,8 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
     }
     // `streamHost` changes with the Keeper's owner, whose rights decide what a reply may read.
   }, [
-    keeperName, scope, operations, streamHost, follow, report, rereadAutonomous, write, edit, drawn, updateEntry,
-    loadLatest, dropEarlierRead, clearCursor, markLoading, markQueueAsked, loadQueue, resetQueue,
+    keeperName, scope, operations, streamHost, follow, rereadAutonomous, write, edit, drawn, updateEntry,
+    loadLatest, dropEarlierRead, clearCursor, markLoading, forgetProblems, markQueueAsked, loadQueue, resetQueue,
     receivePreview, invalidateTurn, resetTurn, abandonSend, abortBtw, resetBtw,
   ])
 

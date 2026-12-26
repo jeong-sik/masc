@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { uploadedItem } from '../../components/attachments'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { dropSubmission } from './chat-pending-submissions'
 import type { ChatRead, ChatReadRun } from './chat-reads'
+import { operationReceiptId } from './chat-receipts'
+import { sessionAccountId } from './keeper-access'
+import type { BtwQuery } from './keeper-chat-btw'
+import { returnMessage, type KeeperChatDraft } from './keeper-chat-draft'
+import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
-import { fetchQueuedChatOperations, type moveQueuedChatOperationToEndApi } from './chat-queue-api'
+import {
+  cancelQueuedChatOperation,
+  fetchQueuedChatOperations,
+  type moveQueuedChatOperationToEndApi,
+} from './chat-queue-api'
 import type { QueuedChatOperation } from './types'
 
 type QueueRead = {
@@ -21,19 +32,25 @@ export interface ChatQueue {
   readonly isChanging: boolean
   readonly changeError: string | null
   readonly clearChangeError: () => void
-  readonly change: (operationId: string, action: typeof moveQueuedChatOperationToEndApi) => Promise<void>
+  /** Whether the server did it. */
+  readonly change: (operationId: string, action: typeof moveQueuedChatOperationToEndApi) => Promise<boolean>
+  /** Takes a message out of the queue. The one who wrote it finds it in the box again, unless the Keeper has read it. */
+  readonly cancel: (operation: QueuedChatOperation) => Promise<void>
   /** Shows that a read was asked for, keeping the rows already read. */
   readonly markAsked: () => void
   readonly load: (run: ChatReadRun, isAskedAgain: () => boolean) => Promise<void>
   readonly reset: () => void
 }
 
-export function useChatQueue(
-  keeperName: string,
-  epoch: number,
-  scope: ChatScope,
-  refresh: (...reads: ChatRead[]) => void,
-): ChatQueue {
+export function useChatQueue(keeperName: string, epoch: number, chat: {
+  readonly scope: ChatScope
+  readonly messages: ChatMessages
+  readonly draft: KeeperChatDraft
+  readonly btw: BtwQuery
+  readonly composerRef: RefObject<HTMLTextAreaElement | null>
+  readonly refresh: (...reads: ChatRead[]) => void
+}): ChatQueue {
+  const { scope, messages, draft, btw, composerRef, refresh } = chat
   const [lastRead, setLastRead] = useState<QueueRead | null>(null)
   const read = lastRead?.keeperName === keeperName && isEpochCurrent(lastRead.epoch) ? lastRead : null
   const [isChanging, setIsChanging] = useState(false)
@@ -87,7 +104,7 @@ export function useChatQueue(
       || read.refreshing === true
       || !isEpochCurrent(read.epoch)
       || !scope.shows(keeperName)
-    ) return
+    ) return false
     const stillShown = scope.hold(keeperName)
     const seq = ++changeSeq.current
     changing.current = true
@@ -95,12 +112,11 @@ export function useChatQueue(
     setChangeError(null)
     try {
       const res = await action(keeperName, operationId)
-      if (!stillShown() || changeSeq.current !== seq) return
-      if (!res.ok) {
-        setChangeError(`대기열 작업 실패: ${res.error.message}`)
-        return
+      if (stillShown() && changeSeq.current === seq) {
+        if (res.ok) refresh('queue', 'waiting')
+        else setChangeError(`대기열 작업 실패: ${res.error.message}`)
       }
-      refresh('queue', 'waiting')
+      return res.ok
     } finally {
       if (changeSeq.current === seq) {
         changing.current = false
@@ -109,12 +125,38 @@ export function useChatQueue(
     }
   }
 
+  const cancel = async (operation: QueuedChatOperation) => {
+    const { operationId, writer, isSideQuestion } = operation
+    const stillShown = scope.hold(keeperName)
+    const pressed = document.activeElement
+    const rows = messages.drawn(keeperName)
+    // The server masks what looks like a secret in its copy.
+    const sent = rows.find((entry) => entry.role === 'user' && entry.operationId === operationId)
+    // A request that stopped for an approval waits here again. The Keeper has read that one, and the conversation keeps it.
+    const isRead = sent?.deliveryState === 'Delivered'
+      || rows.some((entry) => operationReceiptId(entry, 'accepted_user') === operationId)
+    if (!await change(operationId, cancelQueuedChatOperation) || isRead) return
+    dropSubmission(operationId)
+    messages.edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== operationId))
+    if (writer === null || writer !== sessionAccountId(authSession.peek())) return
+    // The answer can take a while, and the person may be writing somewhere else by then.
+    const isFocusFree = stillShown() && (document.activeElement === pressed || document.activeElement === document.body)
+    const text = sent?.content ?? operation.written
+    if (isSideQuestion) {
+      if (!btw.hasAsked(operationId)) btw.takeBack(text, isFocusFree)
+      return
+    }
+    returnMessage(draft, { operationId, text, attachments: operation.attachments.map(uploadedItem), reason: null })
+    if (isFocusFree) composerRef.current?.focus()
+  }
+
   return {
     read,
     isChanging,
     changeError,
     clearChangeError: useCallback(() => setChangeError(null), []),
     change,
+    cancel,
     markAsked,
     load,
     reset: useCallback(() => setLastRead(null), []),

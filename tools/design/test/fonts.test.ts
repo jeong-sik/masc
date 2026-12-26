@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { families } from '../src/faces.ts'
-import { styleOf } from '../src/fetch.ts'
+import { openFetcher, styleOf } from '../src/fetch.ts'
 import { openFonts, styleFor, weightFor } from '../src/fonts.ts'
 import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
@@ -48,6 +48,26 @@ test('concurrent weights of the same family are both stored with their licence',
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+/** The least that is a font: a list of one table, and that table, which knows no letters. */
+function letterless(): Buffer {
+  const HEAD = 12, ROW = 16, EMPTY = 4, font = Buffer.alloc(HEAD + ROW + EMPTY)
+  font.writeUInt16BE(1, 4); font.write('cmap', HEAD, 'latin1')
+  font.writeUInt32BE(HEAD + ROW, HEAD + 8); font.writeUInt32BE(EMPTY, HEAD + 12)
+  return font
+}
+
+test('what comes instead of a font is not kept, so that the font itself comes the next time', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const files = { manifest: { files: [], fileRefs: [{ filename: 'Dongle-Regular.ttf', url: 'https://fonts.gstatic.com/dongle.ttf' }] } }
+  let sent: Buffer = Buffer.from('<!doctype html><title>Busy</title>')
+  t.mock.method(globalThis, 'fetch', async (url: string) => (url.endsWith('.ttf') ? new Response(new Uint8Array(sent)) : Response.json(files)))
+  const fetcher = openFetcher(openFonts(folder)), wanted = [{ stack: ['Dongle'], weights: [400], italic: false, letters: new Set('빵') }]
+  assert.deepEqual((await fetcher.bring(wanted)).map(m => m.family), ['Dongle'])
+  sent = letterless()
+  assert.deepEqual(await fetcher.bring(wanted), [])
 })
 
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {

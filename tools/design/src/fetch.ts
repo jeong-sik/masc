@@ -58,6 +58,8 @@ export function openFetcher(folder: FontFolder): Fetcher {
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
       if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
       const fresh = await get(ref.url)
+      // What came instead of a font would be found in the folder from then on.
+      openFont(fresh)
       await folder.add(family, style, fresh, licence)
       return fresh
     }))

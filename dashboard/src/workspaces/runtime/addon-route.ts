@@ -5,13 +5,13 @@ import { DESIGN_BOARD_SEGMENT, MUSIC_STUDIO_SEGMENT } from '../../routes/paths'
 import type { WorkspaceViewProps } from '../types'
 import { WorkspaceLoading } from '../workspace-loading'
 import type { DesignBoardProps } from '../design-board/design-board'
-import type { MusicStudioProps } from '../runtime/music-studio'
+import type { MusicStudioProps } from './music-studio'
 
 const rack = createPreloadableLazy<WorkspaceViewProps>(
-  async () => (await import('../runtime/addons-tab')).AddonsTab,
+  async () => (await import('./addons-tab')).AddonsTab,
 )
 const studio = createPreloadableLazy<MusicStudioProps>(
-  async () => (await import('../runtime/music-studio')).MusicStudio,
+  async () => (await import('./music-studio')).MusicStudio,
 )
 
 const board = createPreloadableLazy<DesignBoardProps>(

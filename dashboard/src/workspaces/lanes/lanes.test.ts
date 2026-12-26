@@ -28,7 +28,7 @@ import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/type
 import type { GoalItem, TaskItem } from '../work/types'
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import { buildLanesList, keeperActivity, turnViewOf } from './lanes-model'
-import { preloadLanesSubroute } from './index'
+import { workspaceEntry } from '../registry'
 import { addonAct } from './module-lamps'
 import { keeperNowIndex } from './patchbay-keeper-card'
 import type {
@@ -47,6 +47,11 @@ import {
 } from './workflows-tab-reads'
 
 const AUTH_METHODS = { google: false, github: false, local_operator: true } as const
+
+function preloadWorkflows() {
+  const entry = workspaceEntry({ workspace: 'lanes', subroute: 'workflows' })
+  return entry.preloadSubroute?.('workflows', 'navigation')
+}
 
 /** A moment the fixtures read time against, in epoch seconds. */
 const NOW_SEC = 1_797_000_000
@@ -1739,19 +1744,19 @@ describe('WorkflowsTab DOM integration', () => {
     await refreshSettled()
   })
 
-  it('gates preloadLanesSubroute(workflows) on member access and suppresses preload while WorkflowsTab is open', async () => {
+  it('gates Workflows preload on member access and suppresses preload while WorkflowsTab is open', async () => {
     stubServer()
     const workflowsReads = () => graphqlReads('WorkflowsTabQuery')
 
     // Non-member session does not preload `WorkflowsTabQuery`.
     authSession.value = { kind: 'signed_out', authMethods: AUTH_METHODS }
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     expect(workflowsReads()).toBe(0)
     expect(workflowsQueryPreparation.peek().kind).toBe('unprepared')
 
     // Signed-in member preloads `WorkflowsTabQuery` before mount.
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-preload' })
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     await waitFor(() => {
       expect(workflowsQueryPreparation.peek().kind).toBe('answered')
     })
@@ -1760,7 +1765,7 @@ describe('WorkflowsTab DOM integration', () => {
     // Mounting an open tab suppresses subsequent route preload even after cache invalidation.
     await mount()
     resourceCache.invalidateKey(WORKFLOWS_GRAPHQL_KEY)
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     expect(workflowsReads()).toBe(1)
 
     // Advancing `sessionEpoch` disposes preparation cleanly.
@@ -1789,7 +1794,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
 
     // Preload completes with an incomplete HTTP 200, leaving `isAnswered === true` and `isMissing === true`.
-    await preloadLanesSubroute('workflows')
+    await preloadWorkflows()
     await waitFor(() => {
       expect(workflowsQueryPreparation.peek().kind).toBe('answered')
       expect(workflowsQueryCalls).toBe(1)

@@ -4,7 +4,7 @@
  * - Strict capability-gated boot: `bootstrapAuthSession()` -> `startObserverStream()`
  *   (zero speculative 401/403/404 requests; zero hidden `DashboardHealthStrip`; zero `CopilotDock` FAB).
  * - Declarative RBAC guard via `evaluateRouteAccess()` (blocks non-Admin from mounting `/infra/*` or `/settings`).
- * - Lazy workspace loading via `getWorkspaceComponent()` + lazy `CommandPalette`.
+ * - Lazy workspace loading via `workspaceEntry()` + lazy `CommandPalette`.
  * - Single Read-Only `QuickPeekDrawer` host (`inspect | queue_context | incidents`).
  */
 
@@ -59,7 +59,7 @@ import {
 } from './routes/router'
 import { resolveCopy } from './lib/copy'
 import { screenName } from './routes/screen-name'
-import { entryPreloader, getWorkspaceComponent, preloadWorkspace } from './workspaces/registry'
+import { workspaceEntry } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
@@ -458,7 +458,7 @@ function WorkspaceHost(): ReactElement {
     : route
   const mayPreload = decision.allowed || (decision.reason === 'probing' && route.access === 'member')
   // The code and the reads of the next screen start at the move, not when the screen is drawn.
-  const preload = entryPreloader(route)
+  const preload = workspaceEntry(route).preloadSubroute
   useLayoutEffect(() => {
     if (mayPreload) void preload?.(route.subroute, 'navigation').catch(() => {})
   }, [mayPreload, route.workspace, route.subroute, preload])
@@ -495,7 +495,7 @@ function drawWorkspace(
   if (!decision.allowed) {
     if (decision.reason === 'probing') {
       if (route.access === 'member') {
-        preloadWorkspace(route.workspace)
+        void workspaceEntry(route).preloadWorkspace?.().catch(() => {})
       }
       return html`
         <section className="ap-gate" role="status" data-testid="route-gate-probing">
@@ -588,7 +588,7 @@ function drawWorkspace(
   }
 
   const address = routeAddress(shown)
-  const ActiveWorkspace = getWorkspaceComponent(shown.workspace)
+  const ActiveWorkspace = workspaceEntry(shown).Component
   return html`
     <${WorkspaceErrorBoundary} resetKey=${`${epoch}:${address}`} address=${address}>
       <${Suspense} fallback=${html`<${WorkspaceLoading} />`}>

@@ -4,7 +4,8 @@ import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
-import { directKeeper, MUCH_BACKLOG, type FlowScene, type SceneKeeper } from '../scene'
+import { needsQueueSpace } from '../kit/places'
+import { directKeeper, type FlowScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
 import { FIGURE_ROW, LOW_KEY, plugRow, tagRoom } from './cables'
@@ -64,7 +65,7 @@ function dressOf({ cell, plugs, keeper }: Key, measure: Measure): Dress {
     const dial = Math.min(h - from - foot, w * 0.57, 300), room = w - dial - 22, flap = Math.min((room - 3 * (figures - 1)) / figures, h * 0.25, 52)
     return { side: 'side', dial, top: from + (h - from - foot - dial) * 0.5, discs: h - 31 - flap * 1.4 - 30 > 38 ? Math.floor(room / 19) : 0, flap, two: false, aside: false }
   }
-  const works = keeper !== null && (keeper.activity === 'turning' || (keeper.backlog ?? 0) >= MUCH_BACKLOG)
+  const works = keeper !== null && (keeper.activity === 'turning' || needsQueueSpace(keeper))
   const two = h >= HIGH_FOR_TWO && longer(w - 9), foot = name + (two ? 20 : 6)
   if (works && h > w * 1.05 && h - top >= 104) {
     const flap = Math.min(24, (w - (w < 92 ? 16 : 52)) / figures), dial = Math.min(w - 14, h - top - foot - Math.max(36, 14 + flap * 1.4), 120)
@@ -126,7 +127,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
   const caps = keyed<Key>(layer, (k) => `${k.index}`, () => el('div', 'key'), (key, cap) => {
     const { cell, keeper } = key
     cap.style.cssText = `left:${cell.x}px;top:${cell.y}px;width:${cell.w}px;height:${cell.h}px`
-    const dress = dressOf(key, measure), kind = keeper === null ? 'blank' : [dress.side, cell.big ? 'big' : '', keeper.activity, (keeper.backlog ?? 0) >= MUCH_BACKLOG ? 'hot' : '', key.plugs > 0 ? 'fed' : '', cell.h < LOW_KEY ? 'low' : '', key.asks ? 'waits' : ''].join(' ')
+    const dress = dressOf(key, measure), kind = keeper === null ? 'blank' : [dress.side, cell.big ? 'big' : '', keeper.activity, needsQueueSpace(keeper) ? 'hot' : '', key.plugs > 0 ? 'fed' : '', cell.h < LOW_KEY ? 'low' : '', key.asks ? 'waits' : ''].join(' ')
     const made = `${kind}|${keeper?.name}|${Math.round(cell.w)}x${Math.round(cell.h)}|${dress.flap > 0 ? String(keeper?.backlog ?? 0).length : ''}|${cell.big ? Math.round(key.plugs) : ''}|${dress.two}|${dress.aside ? Math.round(key.plugs) : ''}|${dress.side === 'compact' ? dress.dial : ''}`
     if (cap.dataset.made !== made) {
       cap.dataset.made = made
@@ -169,7 +170,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
     else if (cell.big && plugs > 0) name.style.left = `${plugs + 5}px`
     if (beside) name.style.cssText += `;left:${dial + 13}px;top:${wordsTop}px`
     const timeTop = wordsTop + (two ? 30 : 17)
-    const hot = (keeper.backlog ?? 0) >= MUCH_BACKLOG
+    const hot = needsQueueSpace(keeper)
     // From the top of the time to the foot of the figures: see `.stack` in the CSS.
     const stackedRoom = cell.h < LOW_KEY ? (plugs > 0 ? 14 : 5) + 14 + ((keeper.backlog ?? 0) === 0 ? 0 : hot ? flap * 1.4 : 17) + 19 : (plugs > 0 ? 24 : 6) + 58
     // On a small key the figures of the queue come first, and the lamps alone tell the time.
@@ -181,7 +182,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
     }
     if (flap > 0 && hot) { const flaps = el('span', 'flaps'); flaps.style.setProperty('--f', `${flap}px`); parts.push(flaps) } else parts.push(el('b', 'count'))
     parts.push(el('span', 'heap'), el('span', 'left'))
-    if (cell.big && cell.w - dial - 30 > 130 && (keeper.backlog ?? 0) < MUCH_BACKLOG) { const doing = el('p', 'doing'); doing.style.cssText = `left:${dial + 24}px;top:${(keeper.backlog ?? 0) > 0 ? Math.max(100, top + 4) : top + 4}px;font-size:${clamp(16, cell.w * 0.036, 22)}px`; parts.push(doing) }
+    if (cell.big && cell.w - dial - 30 > 130 && !needsQueueSpace(keeper)) { const doing = el('p', 'doing'); doing.style.cssText = `left:${dial + 24}px;top:${(keeper.backlog ?? 0) > 0 ? Math.max(100, top + 4) : top + 4}px;font-size:${clamp(16, cell.w * 0.036, 22)}px`; parts.push(doing) }
     if (asks) face.append(el('span', 'asks', '?'))
     return parts
   }

@@ -1,3 +1,4 @@
 ### Fixed
 
-- The terminal keeps a sender visible even when its name appears in the flow title. The machine shows a single portrait only when all cables share that sender. Personal and group connections stay distinct, including when IDs contain separators.
+- 터미널은 흐름 제목에 발신자가 포함돼도 발신 주소를 표시합니다. 기계는 발신자가 한 명일 때만 단일 초상을 표시합니다. 개인과 그룹은 이름이 같아도 수신 기록을 구분합니다.
+- 전송량을 비교할 때 확인된 건수를 그대로 사용합니다. 같은 건수의 흐름은 순서를 유지하고 전송량을 모르는 흐름은 기존 위치에 남습니다.

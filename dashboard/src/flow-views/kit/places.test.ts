@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { keeper, NOW, working } from './scenes.test-fixture'
-import { hold, placesOf } from './places'
+import { hold, needsQueueSpace, placesOf } from './places'
+import { MUCH_BACKLOG } from '../scene'
+
+it('uses a reported queue for emphasis and releases its space when the report disappears', () => {
+  const almost = keeper('quiet', { backlog: MUCH_BACKLOG - 1 })
+  expect(needsQueueSpace(working('busy'))).toBe(false)
+  expect(needsQueueSpace(keeper('idle', { backlog: MUCH_BACKLOG }))).toBe(true)
+  expect(needsQueueSpace(almost)).toBe(false)
+  expect(needsQueueSpace(almost, true)).toBe(true)
+  expect(needsQueueSpace({ ...almost, backlog: null }, true)).toBe(false)
+  expect(needsQueueSpace(null)).toBe(false)
+})
 
 const five = (names: readonly string[]) => ['a', 'b', 'c', 'd', 'e'].map((name) => names.includes(name) ? working(name) : keeper(name))
 

@@ -5,12 +5,10 @@
  * and end turns all the time stands still. Who comes takes an empty row. Nobody else moves.
  */
 
-import { byWork, whoStays } from '../kit/places'
-import { MUCH_BACKLOG, type SceneKeeper } from '../scene'
+import { byWork, needsQueueSpace, whoStays } from '../kit/places'
+import type { SceneKeeper } from '../scene'
 import type { Rect } from './window'
 
-/** A large row is given at `MUCH_BACKLOG` and taken back under this. */
-const STILL_MUCH = 15
 /** So many are large whatever it costs, and so many more while everybody else still has a row. */
 const SURELY_LARGE = 3
 const MOST_LARGE = 5
@@ -58,17 +56,15 @@ function capacity(large: number, columns: 1 | 2, height: number): number {
 
 /** `fed` are the Keepers that light reaches: they stand in the first column, where it need not pass anybody. */
 export function seat(keepers: readonly SceneKeeper[], fed: ReadonlySet<string>, unix: number, room: Seats['room'], held: Seats | null): Seats {
-  const known = new Map(keepers.map((k) => [k.name, k]))
   const seated = held === null ? [] : [...held.large, ...held.small.filter((name) => name !== null), ...held.choir]
   const { here, ended } = whoStays(keepers, seated, held?.ended ?? new Map(), unix, keepers.length <= EVERYBODY ? () => true : undefined)
   const names = new Set(here.map((k) => k.name))
 
-  const backlog = (name: string) => known.get(name)?.backlog ?? 0
   const wasLarge = new Set(held?.large ?? [])
   // Whoever is large stays so until somebody else has clearly more.
   const weight = (k: SceneKeeper) => (k.backlog ?? 0) / (wasLarge.has(k.name) ? CLEARLY_LESS : 1)
   const much = here
-    .filter((k) => backlog(k.name) >= (wasLarge.has(k.name) ? STILL_MUCH : MUCH_BACKLOG))
+    .filter((k) => needsQueueSpace(k, wasLarge.has(k.name)))
     .sort((a, b) => weight(b) - weight(a) || byWork(a, b))
     .slice(0, MOST_LARGE)
   while (much.length > SURELY_LARGE && here.length - much.length + SPARE > capacity(much.length, 2, room.h)) much.pop()

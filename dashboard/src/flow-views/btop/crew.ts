@@ -5,8 +5,8 @@
  * Each of these is a list of places. A Keeper keeps its place in its list, and one that changes lists moves nobody.
  */
 
-import { byWork, hold, placesOf, type Places } from '../kit/places'
-import { MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
+import { byWork, hold, needsQueueSpace, placesOf, type Places } from '../kit/places'
+import type { SceneFlow, SceneKeeper } from '../scene'
 import type { Reach } from './reach'
 
 type Line = readonly (string | null)[]
@@ -25,8 +25,6 @@ export interface Crew {
 export interface Room { readonly cells: number; readonly first: number; readonly others: number }
 
 const MOST_BIG = 3
-/** A big Keeper stays big until its work falls under this. */
-const STILL_MUCH = 15
 /** Another one takes the place of the least of the big when it has this much more. */
 const FAR_MORE = 1.25
 /** So few at work can all be big. */
@@ -35,9 +33,6 @@ const SPARE_BEDS = 3
 
 const backlogOf = (keeper: SceneKeeper | undefined) => keeper?.backlog ?? 0
 const works = (keeper: SceneKeeper) => keeper.activity === 'turning'
-
-/** What is folded away is what matters least: first by the work that waits, then by what was delivered. */
-const worthOf = (keeper: SceneKeeper | undefined, reached: readonly Reach[] | undefined) => backlogOf(keeper) * 1e6 + Math.max(0, ...(reached ?? []).map((r) => r.count ?? 0))
 
 /** Everybody large, those a flow reaches first. A turn that starts or ends moves nobody. */
 export function crewOfFew(keepers: readonly SceneKeeper[], reach: ReadonlyMap<string, readonly Reach[]>, order: readonly SceneFlow[], unix: number, held: Crew | null): Crew {
@@ -48,10 +43,10 @@ export function crewOfFew(keepers: readonly SceneKeeper[], reach: ReadonlyMap<st
 
 function bigOnes(keepers: readonly SceneKeeper[], known: ReadonlyMap<string, SceneKeeper>, held: Line | null): Line {
   const busy = keepers.filter((k) => works(k) || backlogOf(k) > 0), few = busy.length <= FEW_AT_WORK
-  const least = few ? 0 : MUCH_BACKLOG, stays = busy.length <= 2 * FEW_AT_WORK ? 0 : STILL_MUCH
+  const keepAll = busy.length <= 2 * FEW_AT_WORK
   const place = held === null ? Array.from({ length: MOST_BIG }, () => null) : held
-  const next: (string | null)[] = place.map((name) => busy.some((k) => k.name === name && (backlogOf(k) >= stays)) ? name : null)
-  for (const keeper of busy.filter((k) => backlogOf(k) >= least && !next.includes(k.name)).sort(byWork)) {
+  const next: (string | null)[] = place.map((name) => busy.some((k) => k.name === name && (keepAll || needsQueueSpace(k, true))) ? name : null)
+  for (const keeper of busy.filter((k) => (few || needsQueueSpace(k)) && !next.includes(k.name)).sort(byWork)) {
     let at = next.indexOf(null)
     if (at < 0) {
       const loads = next.map((name) => name === null ? 0 : backlogOf(known.get(name))), lowest = Math.min(...loads)
@@ -106,9 +101,12 @@ export function crewOf(keepers: readonly SceneKeeper[], reach: ReadonlyMap<strin
 /** Cuts the lists to the places the new wall has. Work that waits and many deliveries come before the rest. */
 export function fitCrew(crew: Crew, keepers: readonly SceneKeeper[], reach: ReadonlyMap<string, readonly Reach[]>, room: Room): Crew {
   const known = new Map(keepers.map((k) => [k.name, k]))
-  const worth = (name: string) => worthOf(known.get(name), reach.get(name))
+  const deliveries = (name: string) => (reach.get(name) ?? []).reduce((most, r) => Math.max(most, r.count ?? 0), 0)
+  // A delivery count breaks a tie in waiting work. No amount of past traffic outranks a pending row.
+  const byQueue = (a: string, b: string) =>
+    backlogOf(known.get(b)) - backlogOf(known.get(a)) || deliveries(b) - deliveries(a)
   const cut = (line: Line, most: number): Line => {
-    const names = line.flatMap((name) => name ?? []), kept = new Set([...names].sort((a, b) => worth(b) - worth(a)).slice(0, most))
+    const names = line.flatMap((name) => name ?? []), kept = new Set([...names].sort(byQueue).slice(0, most))
     const stays = names.filter((name) => kept.has(name))
     return [...stays, ...Array.from({ length: Math.max(0, most - stays.length) }, () => null)]
   }

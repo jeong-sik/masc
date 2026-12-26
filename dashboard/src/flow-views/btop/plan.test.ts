@@ -4,6 +4,8 @@ import { flow, keeper, mixedQueues, NOW, scene, working } from '../kit/scenes.te
 import type { Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { DAY_SLOTS, type FlowScene, type SceneKeeper } from '../scene'
+import { fitCrew, type Crew } from './crew'
+import { reachOf } from './reach'
 import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
 import { skylineOf } from './skyline'
 import { shapeOf, wallOf } from './wall'
@@ -48,6 +50,18 @@ describe.each(SIZES)('a picture of $width x $height', (size) => {
     expect(seats.filter((s) => s.kind === 'bed')).toEqual([])
     expect(seats).toHaveLength(59)
   })
+})
+
+it('reserves the last place for work waiting, using delivery counts only to break a tie', () => {
+  const crew: Crew = {
+    first: ['older', 'waiting'], others: [], big: [], asleep: [],
+    cells: { at: [], ended: new Map(), sortedAt: NOW },
+  }
+  const reach = reachOf([flow('news', 0, [['older', 2_000_000], ['waiting', 1]])])
+  const fit = (waiting: number) => fitCrew(crew, [keeper('older'), keeper('waiting', { backlog: waiting })],
+    reach, { first: 1, others: 0, cells: 0 })
+  expect(fit(1)).toMatchObject({ first: ['waiting'], asleep: ['older'] })
+  expect(fit(0)).toMatchObject({ first: ['older'], asleep: ['waiting'] })
 })
 
 describe('a wall that stays', () => {

@@ -781,8 +781,8 @@ let test_workspace_scoped_volumes_reclaim_owned_retired_and_protect_other_worksp
    | Gc.Reclaimed -> ()
    | other -> Alcotest.failf "owned retired scoped volumes must reclaim: %s" (Gc.keeper_outcome_to_string other));
   (match outcome_of "crossws" with
-   | Gc.Reclaimed -> ()
-   | other -> Alcotest.failf "container in another workspace must not block this workspace's scoped volume: %s" (Gc.keeper_outcome_to_string other));
+   | Gc.Kept (Gc.Unverified _) -> ()
+   | other -> Alcotest.failf "a retired work-only volume must be kept: %s" (Gc.keeper_outcome_to_string other));
   (match outcome_of "foreign" with
    | Gc.Kept (Gc.Owned_by_other_workspace h) ->
      Alcotest.(check string) "other workspace hash recorded" other_ws h
@@ -794,11 +794,8 @@ let test_workspace_scoped_volumes_reclaim_owned_retired_and_protect_other_worksp
    | Gc.Kept (Gc.Referenced_by_containers _) -> ()
    | other -> Alcotest.failf "live container volume must be kept: %s" (Gc.keeper_outcome_to_string other));
   Alcotest.(check (list string))
-    "only retired + crossws volumes in my_ws were deleted"
-    [ "masc-keeper-ws-" ^ my_ws ^ "-build-retired"
-    ; "masc-keeper-ws-" ^ my_ws ^ "-work-crossws"
-    ; "masc-keeper-ws-" ^ my_ws ^ "-work-retired"
-    ]
+    "only the retired build volume was deleted; both work volumes remain"
+    [ "masc-keeper-ws-" ^ my_ws ^ "-build-retired" ]
     (List.sort String.compare (deleted_volume_names (List.rev !sent)))
 ;;
 

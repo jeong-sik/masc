@@ -184,15 +184,16 @@ let models t { station; numbers; _ } =
       model_json (Eleven_flash None) "ElevenLabs Flash" ~available:eleven named;
       model_json (Eleven_turbo None) "ElevenLabs Turbo" ~available:eleven named ]
 
-let fits t answer =
+let bounded t ~fits answer =
   let* written =
-    Result.map_error Json.describe (Json.dumps ~sort_keys:false ~separators:Spaced ~allow_nan:false answer) in
-  if String.length written > t.most_bytes then Error "the voices of this station do not fit in one answer"
-  else Ok answer
+    Station.internal
+      (Result.map_error Json.describe (Json.dumps ~sort_keys:false ~separators:Spaced ~allow_nan:false answer)) in
+  if String.length written <= t.most_bytes && fits answer then Ok answer
+  else Error (Station.Invalid "the voices of this station do not fit in one answer")
 
-let status t now =
+let status t ~fits now =
   let live = Option.map (fun choice -> text (Config.route_name (Reading.route_of choice))) t.live in
-  fits t
+  bounded t ~fits
     (`Assoc
       [ "revision", text now.revision; "language", text now.station.language;
         "default_model", Option.value live ~default:`Null;
@@ -226,8 +227,7 @@ let save t writes ~fits ~revision ~speaker profile =
   let* text = Station.internal (Radio_station.Edit.speaker now.text speaker speech) in
   let* after = Station.internal (with_text t now.numbers text) in
   (* An answer that is too large is refused before anything is written. *)
-  let* answer = Station.internal (status t after) in
-  let* () = if fits answer then Ok () else Error (Station.Invalid "the voices of this station do not fit in one answer") in
+  let* answer = status t ~fits after in
   let* numbers = Station.internal (t.voices.numbers ()) in
   if numbers <> now.numbers then Error (Station.Invalid Station.stale)
   else
@@ -299,7 +299,9 @@ let preview_result t id = match t.preview with
   | Some _ | None -> Error "there is no such preview, or not any more"
 
 let perform ~fits t writes = function
-  | Status -> Station.internal (Result.bind (now t) (status t))
+  | Status ->
+    let* before = Station.internal (now t) in
+    status t ~fits before
   | Save { revision; speaker; profile } -> save t writes ~fits ~revision ~speaker profile
   | Preview { revision; speaker; wanted } -> preview t writes ~fits ~revision ~speaker wanted
   | Preview_result id -> Station.input (preview_result t id)

@@ -16,6 +16,7 @@
   masc.lane_addon_tool_result
   masc.lane_worker_reply
   masc.lane_worker_server
+  masc.masc_log
   masc.radio_station
   masc.radio_store
   masc.radio_voices

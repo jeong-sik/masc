@@ -79,7 +79,7 @@ let listeners worker ~by ~fits args =
 (* Only these two pages write files. A failed write or voice launch may
    already have taken effect. Details of the filesystem and service stay
    private, including when the revision could not be read. *)
-let edit worker change run =
+let edit worker ~desk change run =
   let transfer, outcome =
     Addon_records.Writes.observe (fun writes ->
       match run writes with
@@ -92,6 +92,11 @@ let edit worker change run =
   let result = match outcome with
     | Ok result -> result
     | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace in
+  (match result with
+   | Error (Settings.Private why) ->
+     Log.LaneAddon.warn ~category:Tool "radio %s could not complete the request (%S)"
+       desk (Radio_station.Text.beginning ~most:512 why)
+   | Ok _ | Error (Settings.Invalid _) -> ());
   match Lane_action_laws.worker_status transfer (Result.is_ok result), result with
   | Package_confirmed, Ok page -> Ok page
   | Package_failed_before_effect, Error (Settings.Invalid why) -> Command.refused "refused" why
@@ -112,11 +117,11 @@ let respond worker port ?id ~previous_pending args =
   | Settings ->
     let* request = invalid (Settings.request fields) in
     send (Settings.edit request) (fun change ~fits ->
-      edit worker change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
+      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
-      edit worker change (fun writes -> Voices.perform ~fits worker.voices writes request))
+      edit worker ~desk:"voices" change (fun writes -> Voices.perform ~fits worker.voices writes request))
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
   | Shifts ->
     let* request = Rota.request fields in

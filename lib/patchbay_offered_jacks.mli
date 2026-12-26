@@ -202,6 +202,9 @@ type t = {
   installed : Patchbay_jack_rings.installed_addon list;
   keeper_profiles : Keeper_types_profile.keeper_profile_snapshot;
   configured_keepers : string list;
+  schedules : (string * string option) list;
+      (** The readable schedule ids and their recorded wake recipients,
+          from the very same read that supplies the schedule modules. *)
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
       (** The groups of [group_scan] that read, in its order. *)

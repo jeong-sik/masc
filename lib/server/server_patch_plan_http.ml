@@ -54,8 +54,19 @@ let catalog ~config ~current () =
   let* (caller : Runtime.caller) = current () in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let access, offer = Server_person_patches.offered ~config caller.who in
-    let index = `Assoc (Server_person_patches.catalog_fields ~config ~access offer) in
-    Ok {Plan.index; at = Patchbay_offered_in_jacks.jacks_at offer})
+    let at = Patchbay_offered_in_jacks.jacks_at offer in
+    let module F = Patchbay_first_class in
+    let schedule (id, target) =
+      match target with
+      | Some keeper when Option.is_some (at (F.Mod_keeper keeper)) ->
+          Some (`Assoc ["schedule", `String (F.module_addr_to_string (F.Mod_schedule id));
+                        "recipient", `String (F.module_addr_to_string (F.Mod_keeper keeper))])
+      | Some _ | None -> None
+    in
+    let schedules = offer.schedules in
+    let index = `Assoc (("schedule_targets", `List (List.filter_map schedule schedules)) ::
+      Server_person_patches.catalog_fields ~config ~access offer) in
+    Ok {Plan.index; schedules; at; finished_goals = Patchbay_offered_in_jacks.finished_goals offer})
 
 let delivery ~config ~caller ~(base : T.patch_doc) (doc : T.patch_doc) =
   let reading = Runtime_account_access.reading_of_trusted caller.Runtime.trusted in
@@ -99,7 +110,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~pla
     let* answer = result |> Result.map_error (fun reason -> R.Bad_gateway_502, reason) in
     match answer with
     | Plan.Replied message -> Ok ["kind", `String "reply"; "message", `String message]
-    | Plan.Proposed {draft; changes; explanation} ->
+    | Plan.Proposed {proposal = {draft; changes; explanation}; note} ->
         (* Even a disabled edit may not be safe to switch on. Query the same
            storage rules without changing its switch or publishing anything. *)
         let* blocked =
@@ -110,6 +121,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~pla
             | Error failure -> Error failure
         in
         Ok ["kind", `String "proposed"; "explanation", `String explanation;
+            "note", (match note with None -> `Null | Some note -> `String note);
             "toml", `String (submit draft); "added", ids changes.added; "removed", ids changes.removed;
             "activation_blocked", blocked]
   in

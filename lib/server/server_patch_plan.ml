@@ -14,10 +14,12 @@ type proposal = {
   explanation : string;
 }
 
-type answer = Proposed of proposal | Replied of string
+type answer = Proposed of { proposal : proposal; note : string option } | Replied of string
 
 type catalog = {
   index : Yojson.Safe.t;
+  schedules : (string * string option) list;
+  finished_goals : FC.module_addr list;
   at : FC.module_addr -> Inputs.jacks option;
 }
 
@@ -79,11 +81,20 @@ let offered catalog (c : Signal.cable) =
        | In_walk_run | In_connector_turn | In_connector_reply | In_tool_run -> false
   in
   if managed c then Error "Use the dedicated channel or tool editor for this connection."
+  else if List.exists (FC.equal_module_addr from.owner) catalog.finished_goals then
+    Error "A finished goal cannot emit a new change until reopened."
   else if not (List.exists is_source source.out_jacks) then
     Error ("Unavailable or silent source: " ^ FC.out_jack_to_string from)
   else if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
     Error ("Input unavailable: " ^ FC.in_jack_to_string target)
   else
+    let* () = match FC.schedule_id_of_module_addr from.owner with
+      | None -> Ok ()
+      | Some id ->
+          (match List.assoc_opt id catalog.schedules with
+           | Some (Some keeper_name) when Signal.accepts_schedule_tick ~keeper_name target -> Ok ()
+           | Some _ | None -> Error "A schedule only reaches the Keeper it wakes.")
+    in
     let* () = match c.filter with
       | Filter_goal_id id -> Result.map ignore (require_module catalog (FC.Mod_goal (Specific_goal id)))
       | Filter_tool_name name -> Result.map ignore (require_module catalog (FC.Mod_tool name))
@@ -227,6 +238,11 @@ let ask ~read ~check ~turn ~plan (base : Toml.patch_doc) =
   match !accepted with
   | Some proposal ->
       let* final = validate ~read ~check base proposal.draft proposal.explanation in
-      Ok (Proposed final)
+      let text = String.trim reply in
+      let note =
+        if String.equal text "" || String.equal text (String.trim final.explanation) then None
+        else Some text
+      in
+      Ok (Proposed {proposal = final; note})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

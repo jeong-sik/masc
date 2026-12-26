@@ -195,6 +195,15 @@ let record machine =
 
 let context machine = Option.value (open_ask machine).Ask.context ~default:""
 
+let replaces machine previous =
+  Alcotest.(check bool) "a different question is open" false
+    (String.equal previous (open_ask machine).Ask.ask_id);
+  Alcotest.(check bool) "the notice identifies the actual failed request" true
+    (Astring.String.is_infix ~affix:previous (context machine));
+  Alcotest.(check int) "the old answer did not queue a second copy" 0
+    (List.length machine.jobs)
+;;
+
 (* What it says of taking a copy. *)
 let copying_says machine affix =
   let copying =
@@ -280,7 +289,7 @@ let test_a_failed_copy_asks_again () =
     answer machine "copy";
     refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
     run_jobs machine;
-    Alcotest.(check bool) "a new question" false (first = (open_ask machine).Ask.ask_id);
+    replaces machine first;
     Alcotest.(check bool) "it says what went wrong" true
       (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
     waits "until it is answered" machine;
@@ -337,16 +346,24 @@ let test_a_failure_is_told_when_the_marker_cannot_be_read () =
 let test_a_failure_during_the_copy_is_asked_about_once () =
   with_machine (fun machine ->
     waits "shared" machine;
+    let shared = (open_ask machine).Ask.ask_id in
     answer machine "copy";
     refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
     machine.service <- Stops_during_the_copy;
     run_jobs machine;
+    replaces machine shared;
     Alcotest.(check bool) "the question says what went wrong" true
       (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
     let asked = (open_ask machine).Ask.ask_id in
     machine.service <- Up;
     waits "until it is answered" machine;
-    Alcotest.(check string) "the next command asks the same" asked (open_ask machine).Ask.ask_id)
+    Alcotest.(check string) "the next command asks the same" asked (open_ask machine).Ask.ask_id;
+    answer machine "start_empty"
+      ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
+    starts_on "only the new decision is applied" (own ~base_path:machine.base_path) machine;
+    Alcotest.(check int) "the failed copy was not retried" 0 (List.length machine.jobs);
+    Alcotest.(check bool) "the operator kept the unfinished copy" true
+      (List.mem (copy ~base_path:machine.base_path 1) machine.volumes))
 ;;
 
 let test_a_copy_that_stops_again_waits_for_the_operator () =
@@ -546,7 +563,7 @@ let test_a_shared_volume_can_be_copied_later () =
     in
     copy_it "a copy without room";
     starts_on "the Keeper goes on" legacy machine;
-    Alcotest.(check bool) "it is asked again" false (first = (open_ask machine).Ask.ask_id);
+    replaces machine first;
     Alcotest.(check bool) "with what went wrong" true
       (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
     machine.free <- room;

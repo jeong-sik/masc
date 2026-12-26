@@ -1331,8 +1331,7 @@ let test_a_large_payload_is_written_out_on_a_worker () =
     (register ~run_id:"run-small" (`Assoc [ "prompt", `String "short" ]));
   check bool "the large input is read back whole" true
     (match (R.get registry ~run_id:"run-large" |> Option.get).R.input with
-     | R.Exact_input stored -> Yojson.Safe.equal large stored
-     | _ -> false)
+     | R.Exact_input stored -> Yojson.Safe.equal large stored)
 ;;
 
 let test_memory_only_and_disk_null_are_available_values () =

@@ -270,6 +270,12 @@
   used the first one. `masc keeper-github status --keeper <name>` shows the
   account under `stored`. Check that this account may do the Keeper's work. The
   GitHub tools of a `remote_ssh` Keeper used the last login already.
+- An administrator can no longer save a file into the folder of another person's Keeper with `POST /api/v1/workspace/file`. The answer is 403 with the code `workspace_file_save_refused`. Reading it is as before.
+- Nobody saves into the folder of a Keeper that is not registered. `masc auth register-operator-keepers` registers the operator's.
+- A repository registered inside `.masc`, the server's own folder, takes no save either. The checkouts in `.masc/repos` do, as before.
+- The records of deleted Keepers open only to a signed-in administrator. A member and an access token get 403.
+- An access token sees a Keeper in `GET /api/v1/gate/keeper-shims` only with `manage_own_keeper` in its scope. The operator's Keepers also need an administrator's token whose scope names `manage_operator_keeper`, and a scope of `all` effects does not name it. A Keeper the token may not see is missing from the list, and no error says so.
+- GraphQL answers null for `PresetInstruction.text` when the caller may not read the Keeper, and for everybody when the Keeper is not registered. If a client of yours reads this field, let it take null.
 
 ### Fresh state required
 
@@ -353,6 +359,7 @@
 - The OCaml station can read a channel and select the next sound from the
   offers at that instant. The broadcast worker still controls live playback.
 - An inbound `[[webhooks]]` connection that uses `hmac_sha256_v1` or `bearer_v1` can declare `event_key`, a list of JSON Pointers such as `["/orderId", "/status"]`. Deliveries with the same values there are one event, also when the rest of the body differs: the Keeper is told once, and each repeat adds a receipt time. Nothing changes for a connection without `event_key`: a delivery that names no ID is a new event each time. So is one that lacks a declared field. The connection form of the dashboard has a field for it.
+- Keeper can use `masc_batch_add_tasks` to submit up to 20 tasks together. If any item is invalid, none are added. Denying `keeper_task_create` also blocks batches. To allow only individual creates, deny `masc_batch_add_tasks`.
 
 ### Changed
 
@@ -548,6 +555,8 @@
 - A Keeper whose GitHub login file (`hosts.yml`) holds tokens only for accounts
   that are not in use counts as not logged in. Its GitHub tools refuse and say
   how to log in. Until now they acted as one of those accounts.
+- A saved preset shows the instructions of a Keeper only to those who may read the Keeper. The others see its name and the size of the text. With `[keeper_readers] operator_keepers = "everyone"`, every member still reads those of the operator's Keepers.
+- `GET /api/v1/gate/keeper-shims` lists only the Keepers whose sandbox the caller may reach: the operator's for an administrator, and a person's for its owner and a signed-in administrator.
 
 ### Removed
 
@@ -1386,6 +1395,7 @@
 - Dashboard: a chat message that is not sent yet and the edits of a Keeper's settings stay when the screen is left, until they are sent, saved or dropped. The browser asks before the page is closed or loaded again. Both went away without a word.
 - Dashboard: a Keeper's settings name what somebody else changed in the file meanwhile, before a save writes over it. A refused save keeps the edits.
 - Dashboard: the chat of a Keeper that never ran says what starts it.
+- A Keeper subscribed to an add-on output with `wake = true` is woken again only when the rows it subscribed to differ from the ones it last acknowledged. Every new observation used to wake it, so a woken Keeper that called a read tool of the same add-on was woken once more by its own call, as often as it called. An observation that repeats the rows stays unread and can still be read. Rows are compared the way a patch cable compares them, so a change in coverage alone wakes nobody.
 
 ### Performance
 

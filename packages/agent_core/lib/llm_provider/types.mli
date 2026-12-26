@@ -1260,6 +1260,13 @@ type prompt_progress =
     (** The pipeline selected a narrower candidate after the current request
         was refused. Its progress can no longer describe the active request. *)
 
+(** The terminal disposition of streamed blocks. A call that ended early may
+    already have sent a complete JSON object. Its block must be accounted for
+    without putting the call in the answer or the saved replay. *)
+type response_output_item =
+  | Replay_item of Response_replay.kind * int list
+  | Incomplete_function_call of int
+
 type sse_event =
   | MessageStart of
       { id : string
@@ -1286,7 +1293,7 @@ type sse_event =
       establishes that the first output token has arrived. *)
   | InlineContentReplay of { raw_content : string; block_indices : int list }
     (** Terminal raw Chat content and native stream block identities. *)
-  | ResponsesOutputItems of (Response_replay.kind * int list) list
+  | ResponsesOutputItems of response_output_item list
   (** Terminal native item grouping, referencing canonical stream block indices.
       This carries no text, tool arguments or provider response payload. *)
   | MessageStop

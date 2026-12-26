@@ -241,6 +241,49 @@ let test_responses_incomplete_status_wins_over_function_call () =
          response.content)
 ;;
 
+let test_responses_completed_with_unfinished_call () =
+  let message =
+    Yojson.Safe.from_string
+      {|{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking"}]}|}
+  in
+  let call id status arguments =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "call_id", `String id
+      ; "name", `String "lookup"
+      ; "status", `String status
+      ; "arguments", `String arguments
+      ]
+  in
+  let parse output =
+    match Responses.parse_response_result (Yojson.Safe.to_string (responses_with_output output)) with
+    | Ok { response; _ } -> response
+    | Error { detail; _ } -> Alcotest.fail detail
+  in
+  let kept = call "kept" "completed" {|{"q":1}|} in
+  let check_call status arguments =
+    let skipped = call "skipped" status arguments in
+    let alone = parse [ message; skipped ] in
+    check_bool "only the message survives" true (alone.content = [ Text "checking" ]);
+    check_bool "no call to retry" true (alone.unreadable_tool_uses = []);
+    check_bool "the message ends the turn" true (alone.stop_reason = EndTurn);
+    let mixed = parse [ message; skipped; kept ] in
+    check_bool "keep the completed call" true
+      (mixed.content =
+         [ Text "checking"; ToolUse { id = "kept"; name = "lookup"; input = `Assoc [ "q", `Int 1 ] } ]);
+    check_bool "no partial arguments to repair" true (mixed.unreadable_tool_uses = []);
+    check_bool "the completed call needs a result" true (mixed.stop_reason = StopToolUse);
+    check_bool "replay the message phase and the completed call" true
+      (Option.bind mixed.telemetry (fun t -> t.response_replay)
+       = Some
+           [ { Response_replay.kind = Message Commentary; content_count = 1 }
+           ; { Response_replay.kind = Function_call; content_count = 1 }
+           ])
+  in
+  List.iter (check_call "incomplete") [ ""; {|{"q":|}; {|{"q":2}|} ];
+  check_call "in_progress" "{}"
+;;
+
 let test_responses_stop_reason_ssot_status_table () =
   List.iter
     (fun (wire, expected) ->
@@ -1373,6 +1416,10 @@ let suites =
             "incomplete status wins over function_call (#2048)"
             `Quick
             test_responses_incomplete_status_wins_over_function_call
+      ; Alcotest.test_case
+            "completed response discards only the unfinished call"
+            `Quick
+            test_responses_completed_with_unfinished_call
       ; Alcotest.test_case
             "stop reason status table SSOT"
             `Quick

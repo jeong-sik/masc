@@ -11,4 +11,9 @@ type t =
   ; arguments : string
   }
 
+(** For a finished item, before reading its arguments. Providers can omit the
+    item status. An explicit status must say that the call completed, even
+    when the surrounding response completed and the arguments parse. *)
+val is_complete : Yojson.Safe.t -> bool
+
 val decode : Yojson.Safe.t -> (t, string) result

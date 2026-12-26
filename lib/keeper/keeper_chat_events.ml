@@ -47,6 +47,7 @@ type stream_protocol_error_kind =
   | Tool_replay_mismatch
   | Tool_delta_invalid_kind
   | Tool_attempt_superseded
+  | Tool_call_incomplete
   | Tool_message_start_conflict
   | Stream_event_after_terminal
   | Tool_occurrence_mapping_invalid
@@ -303,6 +304,8 @@ let public_protocol_error_message_of_kind = function
       "The live stream timed out waiting for the next event."
   | Sse_stream_incomplete ->
       "The live stream ended before the response completed."
+  | Tool_call_incomplete ->
+      "The provider left this tool call incomplete."
   | Sse_undeclared_reasoning_member ->
       "The provider sent reasoning under a field the runtime's \
        reasoning-streaming-format does not declare."
@@ -735,6 +738,7 @@ let stream_protocol_error_kind_to_string = function
   | Tool_replay_mismatch -> "tool_replay_mismatch"
   | Tool_delta_invalid_kind -> "tool_delta_invalid_kind"
   | Tool_attempt_superseded -> "tool_attempt_superseded"
+  | Tool_call_incomplete -> "tool_call_incomplete"
   | Tool_message_start_conflict -> "tool_message_start_conflict"
   | Stream_event_after_terminal -> "stream_event_after_terminal"
   | Tool_occurrence_mapping_invalid -> "tool_occurrence_mapping_invalid"

@@ -289,6 +289,11 @@ let test_public_protocol_error_uses_kind_specific_safe_messages () =
   in
   check_kind E.Sse_timeout ~expected_distinct_from_default:true;
   check_kind E.Sse_stream_incomplete ~expected_distinct_from_default:true;
+  check_kind E.Tool_call_incomplete ~expected_distinct_from_default:true;
+  check bool "a partial call and a partial response have different messages" false
+    (String.equal
+       (E.public_protocol_error_message_of_kind E.Tool_call_incomplete)
+       (E.public_protocol_error_message_of_kind E.Sse_stream_incomplete));
   check_kind E.Sse_undeclared_reasoning_member ~expected_distinct_from_default:true;
   List.iter
     (fun kind ->

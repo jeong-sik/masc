@@ -15,6 +15,22 @@ let admits_trailing_events = function
   | Message_stopped -> false
 ;;
 
+module Indices = Set.Make (Int)
+
+let unfinished_calls phase items =
+  if not (admits_new_content phase)
+  then None
+  else
+    let indices =
+      List.fold_left
+        (fun indices -> function
+           | Agent_core.Types.Incomplete_function_call index -> Indices.add index indices
+           | Agent_core.Types.Replay_item _ -> indices)
+        Indices.empty items
+    in
+    if Indices.is_empty indices then None else Some (fun index -> Indices.mem index indices)
+;;
+
 type stop_reason_event =
   | Stop_reason_unchanged
   | Stop_reason_first of Agent_core.Types.stop_reason

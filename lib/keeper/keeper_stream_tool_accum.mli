@@ -66,8 +66,9 @@ val seal_turn :
   (Keeper_chat_events.keeper_chat_event list, string) result
 (** Bind the current server stream scope to one Agent Core turn and its exact
     admission mapping. [source_tool_use_ordinal] enumerates the trusted streamed
-    tool blocks in raw block-index order, including calls admission later
-    rejected; [source_tool_use_count] proves the complete trusted stream
+    tool blocks in Responses output-item order when supplied, otherwise in
+    block-index order. This includes calls admission later rejected.
+    [source_tool_use_count] proves the complete trusted stream
     inventory, including the all-rejected case. Neither fact is reconstructed
     from provider ids. Planned indices must be unique and contiguous. The
     resulting mapping is the authority later used by {!record_execution_id}.

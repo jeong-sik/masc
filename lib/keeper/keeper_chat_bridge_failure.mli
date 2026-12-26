@@ -14,6 +14,11 @@ val poison :
     the provider's [MessageStop] nor the end of a Keeper turn. [diagnostic]
     stands in for the error reported when no call lost its row. *)
 
+val cut_calls :
+  Keeper_chat_bridge_state.t -> selected:(int -> bool) -> Keeper_chat_bridge_state.step
+(** Withdraw unfinished calls by block index without ending their siblings
+    or closing the response. A call with a result keeps its row. *)
+
 val cut : Keeper_chat_bridge_state.t -> reason:string -> Keeper_chat_bridge_state.step
 (** The provider stopped early. Only the calls are lost: what it streamed stays,
     and the response may still close. *)

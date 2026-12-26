@@ -215,8 +215,8 @@ let test_responses_stream_reasoning_tool_and_terminal () =
     ; ContentBlockDelta
         { index = 1; delta = InputJsonSnapshot "{\"q\":\"weather\"}" }
     ; ResponsesOutputItems
-        [ (Response_replay.Reasoning, [ 0 ])
-        ; (Response_replay.Function_call, [ 1 ])
+        [ Replay_item (Response_replay.Reasoning, [ 0 ])
+        ; Replay_item (Response_replay.Function_call, [ 1 ])
         ]
     ; MessageDelta { stop_reason = Some StopToolUse; usage = Some usage }
     ; MessageStop
@@ -361,8 +361,8 @@ let test_responses_stream_hidden_reasoning_before_tool () =
      ; ContentBlockDelta
          { index = 0; delta = InputJsonSnapshot "{\"q\":\"weather\"}" }
      ; ResponsesOutputItems
-         [ (Response_replay.Reasoning, [ 1 ])
-         ; (Response_replay.Function_call, [ 0 ])
+         [ Replay_item (Response_replay.Reasoning, [ 1 ])
+         ; Replay_item (Response_replay.Function_call, [ 0 ])
          ]
      ; MessageDelta { stop_reason = Some StopToolUse; usage = Some usage }
      ; MessageStop
@@ -593,8 +593,8 @@ let test_responses_stream_output_item_done_and_content_index_blocks () =
   in
   (match completed with
    | [ ResponsesOutputItems
-         [ (Response_replay.Message Response_replay.Commentary, [ 0 ])
-         ; (Response_replay.Message Response_replay.Final_answer, [ 1; 2 ])
+         [ Replay_item (Response_replay.Message Response_replay.Commentary, [ 0 ])
+         ; Replay_item (Response_replay.Message Response_replay.Final_answer, [ 1; 2 ])
          ]
      ; MessageDelta { stop_reason = Some EndTurn; _ }
      ; MessageStop
@@ -645,7 +645,9 @@ let test_responses_stream_incomplete_item_status_drops_function_call () =
     Alcotest.(check bool)
       "only completed message survives"
       true
-      (response.content = [ Text "partial" ])
+      (response.content = [ Text "partial" ]);
+    Alcotest.(check bool) "no call needs repair" true (response.unreadable_tool_uses = []);
+    Alcotest.(check bool) "no request for a tool result" true (response.stop_reason = EndTurn)
 ;;
 
 let test_responses_stream_conflicting_reasoning_and_phase_fail_closed () =
@@ -754,6 +756,79 @@ let test_responses_stream_reasoning_identity_cases () =
    | Ok _ -> Alcotest.fail "an output index rebound to another identified item")
 ;;
 
+let test_incomplete_call_block_identity () =
+  let tool index id =
+    ContentBlockStart
+      { index; content_type = "tool_use"; tool_id = Some id; tool_name = Some "lookup" }
+  in
+  let finish items =
+    let acc = Acc.create_stream_acc () in
+    List.iter
+      (Acc.accumulate_event acc)
+      [ MessageStart { id = "resp"; model = "gpt-5.5"; usage = None }
+      ; ContentBlockStart
+          { index = 0; content_type = "text"; tool_id = None; tool_name = None }
+      ; ContentBlockDelta { index = 0; delta = TextDelta "checking" }
+      ; tool 1 "cut"
+      ; tool 2 "broken"
+      ; ContentBlockDelta { index = 2; delta = InputJsonDelta "{" }
+      ; ResponsesOutputItems items
+      ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+      ; MessageStop
+      ];
+    Acc.finalize_stream_acc acc
+  in
+  let message = Replay_item (Response_replay.Message Commentary, [ 0 ]) in
+  let cut = Incomplete_function_call 1 in
+  let broken = Replay_item (Response_replay.Function_call, [ 2 ]) in
+  (match finish [ message; cut; broken ] with
+   | Ok { content = [ Text "checking" ]
+        ; unreadable_tool_uses = [ { tool_use_id = "broken"; tool_use_ordinal = 0; _ } ]
+        ; stop_reason = StopToolUse
+        ; _ } -> ()
+   | Ok _ | Error _ -> Alcotest.fail "an unfinished call must not occupy a tool ordinal");
+  let invalid items =
+    match finish items with
+    | Error (Stream_parse_failed { reason = "responses_replay:invalid_block_identity"; _ }) -> ()
+    | Ok _ | Error _ -> Alcotest.fail "only a single existing call may be withdrawn"
+  in
+  invalid [ Incomplete_function_call 0; cut; broken ];
+  invalid [ message; cut; broken; Incomplete_function_call 9 ];
+  invalid [ message; cut; Replay_item (Response_replay.Function_call, [ 1 ]); broken ];
+  (match finish [ message; cut ] with
+   | Error (Stream_parse_failed { reason = "responses_replay:uncovered_content"; _ }) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "an unreadable call still needs an output item")
+;;
+
+let test_responses_unreadable_call_order () =
+  let tool index id =
+    ContentBlockStart
+      { index; content_type = "tool_use"; tool_id = Some id; tool_name = Some "lookup" }
+  in
+  let call index = Replay_item (Response_replay.Function_call, [ index ]) in
+  let acc = Acc.create_stream_acc () in
+  List.iter
+    (Acc.accumulate_event acc)
+    [ MessageStart { id = "resp"; model = "gpt-5.5"; usage = None }
+    ; tool 0 "cut"
+    ; tool 1 "last"
+    ; ContentBlockDelta { index = 1; delta = InputJsonDelta "{" }
+    ; tool 2 "first"
+    ; tool 3 "middle"
+    ; ContentBlockDelta { index = 3; delta = InputJsonDelta "[" }
+    ; ResponsesOutputItems [ Incomplete_function_call 0; call 2; call 3; call 1 ]
+    ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+    ; MessageStop
+    ];
+  match Acc.finalize_stream_acc acc with
+  | Ok { content = [ ToolUse { id = "first"; _ } ]; unreadable_tool_uses; _ } ->
+    Alcotest.(check (list (pair string int)))
+      "repairs follow the finished calls, including readable siblings"
+      [ "middle", 1; "last", 2 ]
+      (List.map (fun call -> call.tool_use_id, call.tool_use_ordinal) unreadable_tool_uses)
+  | Ok _ | Error _ -> Alcotest.fail "a reordered stream lost the readable call"
+;;
+
 let test_responses_stream_uncovered_content_fails_closed () =
   let module Acc = Llm_provider.Complete_stream_acc in
   let acc = Acc.create_stream_acc () in
@@ -767,7 +842,7 @@ let test_responses_stream_uncovered_content_fails_closed () =
         { index = 1; content_type = "text"; tool_id = None; tool_name = None }
     ; ContentBlockDelta { index = 1; delta = TextDelta "uncovered" }
     ; ResponsesOutputItems
-        [ (Response_replay.Message Response_replay.Final_answer, [ 0 ]) ]
+        [ Replay_item (Response_replay.Message Response_replay.Final_answer, [ 0 ]) ]
     ; MessageDelta { stop_reason = Some EndTurn; usage = None }
     ; MessageStop
     ];
@@ -1009,6 +1084,10 @@ let suites =
             "reasoning identity cases (id-less echo, shifted index, distinct ids)"
             `Quick
             test_responses_stream_reasoning_identity_cases
+      ; test_case "an incomplete item can only withdraw its own tool block"
+          `Quick test_incomplete_call_block_identity
+      ; test_case "argument failures follow the output order after an unfinished call"
+          `Quick test_responses_unreadable_call_order
       ; test_case
             "uncovered content fails closed"
             `Quick

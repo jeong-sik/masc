@@ -1791,6 +1791,10 @@ type prompt_progress =
     (** The pipeline selected a narrower candidate after the current request
         was refused. Its progress can no longer describe the active request. *)
 
+type response_output_item =
+  | Replay_item of Response_replay.kind * int list
+  | Incomplete_function_call of int
+
 type sse_event =
   | MessageStart of
       { id : string
@@ -1816,7 +1820,7 @@ type sse_event =
   (** An observation of prompt processing or its scope ending. Neither
       establishes that the first output token has arrived. *)
   | InlineContentReplay of { raw_content : string; block_indices : int list }
-  | ResponsesOutputItems of (Response_replay.kind * int list) list
+  | ResponsesOutputItems of response_output_item list
   (** Terminal native item grouping, referencing canonical stream block indices.
       This carries no text, tool arguments or provider response payload. *)
   | MessageStop

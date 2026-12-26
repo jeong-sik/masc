@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { bindArrangementPort } from '../studio-web/arrangement-port.mjs'
 import { noteTarget, questionBody, readKeeperChat } from '../studio-web/score-chat.mjs'
-import { sectionConversation } from '../studio-web/score-coach.mjs'
+import { questionDrafts, sectionConversation } from '../studio-web/score-conversation.mjs'
 
 const frames = JSON.parse(readFileSync(new URL('../../../apps/fixtures/keeper_chat/agui_frames.json', import.meta.url), 'utf8'))
   .map(row => row.frame)
@@ -158,6 +158,38 @@ test('after a cut response the same operation retrieves the settled reply withou
   await chat.send()
   assert.deepEqual(music.sent[1], music.sent[0])
   assert.deepEqual(chat.rows().map(row => row.reply), [details.value.reply])
+})
+
+test('unsent questions follow the same passage through a save without crossing recipients or projects', () => {
+  const select = questionDrafts()
+  const other = { ...target, start_tick: 192, end_tick: 288 }
+  assert.equal(select(target, '', ''), '')
+  assert.equal(select(target, keeper, '초안'), '초안')
+  assert.equal(select(other, keeper, '첫 질문'), '')
+  assert.equal(select(other, 'another', '둘째 질문'), '')
+  assert.equal(select(target, 'another', '다른 Keeper에게'), '')
+  assert.equal(select({ ...target, revision: 'r2' }, keeper, ''), '첫 질문')
+  assert.equal(select({ ...other, revision: 'r2' }, keeper, ''), '둘째 질문')
+  assert.equal(select({ ...other, revision: 'r2' }, 'another', ''), '다른 Keeper에게')
+  assert.equal(select({ ...target, project_id: 'other' }, 'another', '남은 질문'), '')
+  assert.equal(select(other, 'another', ''), '')
+})
+
+test('a roster read failure hides the answer until the same Keeper is available again', async () => {
+  const arrangements = { question: async () => '의견' }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  chat.select(target, keeper)
+  await chat.send('이 악절은?')
+  chat.select(target, '')
+  assert.deepEqual(chat.rows(), [])
+  await chat.send('명단이 없어요')
+  chat.select(target, 'another')
+  assert.deepEqual(chat.rows(), [])
+  chat.select(target, keeper)
+  assert.deepEqual(chat.rows().map(row => row.reply), ['의견'])
+  chat.select({ ...target, revision: 'new' }, '')
+  chat.select(target, keeper)
+  assert.deepEqual(chat.rows(), [])
 })
 
 test('a follow-up quotes just the chosen answer, bound to its Keeper, saved song and passage', async () => {

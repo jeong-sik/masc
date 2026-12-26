@@ -647,6 +647,39 @@ it('uses the writer’s pre-publication refusal when logging a rejected save', a
 })
 
 
+it('keeps an unfinished question when a prompt is declined and separates drafts by bar and Keeper', async () => {
+  const access = { list: async () => ({ items: ['keys', 'bass'], next_offset: null }) }
+  const question = vi.fn()
+  const { field } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  chat.dispatchEvent(new Event('toggle'))
+  const picker = chat.querySelector('select')!
+  const input = chat.querySelector('textarea')!
+  const choose = (keeper: string) => {
+    picker.value = keeper
+    picker.dispatchEvent(new Event('change'))
+  }
+  await vi.waitFor(() => expect(picker.options).toHaveLength(3))
+  choose('keys')
+  input.value = '첫 마디 반주를 어떻게 할까요?'
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    chat.querySelector<HTMLButtonElement>('[data-coach=prompts] button')!.click()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  } finally { confirm.mockRestore() }
+  const tools = field('scoreTools')
+  tools.querySelector<HTMLButtonElement>('[data-tool=next]')!.click()
+  expect(input.value).toBe('')
+  choose('bass')
+  tools.querySelector<HTMLButtonElement>('[data-tool=prev]')!.click()
+  expect(input.value).toBe('')
+  choose('keys')
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  expect(question).not.toHaveBeenCalled()
+})
+
 it('asks about the selected measures and transfers the answer to a separate, unsent arrangement request', async () => {
   const song = { ...source, ticks: 7680 }
   const answer = '마지막 박의 반주를 비워 후렴으로 연결해 보세요.'

@@ -1,73 +1,5 @@
 import { noteTarget, projectKeepers } from './score-chat.mjs'
-
-// A conversation belongs to one saved passage and one invited Keeper.
-// Changing passage detaches the listener. Returning can reconnect the same
-// operation, even if the first response disappeared before its acceptance.
-export function sectionConversation({ arrangements, access, revision, active }, changed) {
-  const threads = new Map()
-  let selected, key, rows = [], listening
-  function disconnect() {
-    if (!listening) return
-    const { controller, row } = listening
-    listening = null
-    controller.abort()
-    row.state = 'interrupted'
-    row.message = '답변 수신을 멈췄습니다. Keeper는 계속 답할 수 있습니다.'
-  }
-  function select(target, keeper) {
-    const nextKey = target && keeper ? JSON.stringify([target, keeper]) : null
-    if (key === nextKey) return
-    disconnect()
-    if (target?.project_id !== selected?.target.project_id || target?.revision !== selected?.target.revision) threads.clear()
-    key = nextKey
-    selected = key && { target, keeper }
-    rows = threads.get(key) ?? []
-  }
-  async function send(text, parent) {
-    if (!selected || listening || !active()) return
-    let row
-    if (text === undefined) {
-      row = rows.at(-1)
-      if (row?.state !== 'interrupted') return
-    } else {
-      if (!text.trim()) return
-      if (parent && (parent.state !== 'answered' || !rows.includes(parent))) return
-      const previous = parent && { question: parent.request.text, answer: parent.reply }
-      row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim(),
-        ...(previous && { previous }) } }
-      rows.push(row)
-      threads.set(key, rows)
-    }
-    const controller = new AbortController()
-    listening = { controller, row }
-    const current = () => active() && listening?.controller === controller
-    row.state = 'checking'
-    changed()
-    try {
-      const answer = await arrangements.question(row.request, {
-        access, revision, signal: controller.signal,
-        onAccepted() {
-          if (!current()) return
-          row.state = 'waiting'
-          changed()
-        },
-      })
-      if (!current()) return
-      row.state = 'answered'
-      row.reply = answer
-    } catch (error) {
-      if (!current()) return
-      row.state = error.settled ? 'failed' : 'interrupted'
-      row.message = error.message
-    } finally {
-      if (current()) {
-        listening = null
-        changed()
-      }
-    }
-  }
-  return { select, send, disconnect, rows: () => rows, listening: () => !!listening }
-}
+import { questionDrafts, sectionConversation } from './score-conversation.mjs'
 
 const prompts = [
   ['다음 음', '지금 프레이즈에서 다음 마디로 이어질 음을 고르고, 어떤 느낌으로 연결되는지 설명해 줘.'],
@@ -105,7 +37,7 @@ export function scoreCoach(host, bridge) {
   const form = host.querySelector('form')
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
-  const drafts = new Map()
+  const draftFor = questionDrafts()
   let target, project, dirty, busy, read, rosterError, parent, destroyed = false
   const enabled = () => !!(available && target && ui.keeper.value && !dirty && !busy && !read &&
     !conversation.listening() && !destroyed && bridge.active())
@@ -185,6 +117,8 @@ export function scoreCoach(host, bridge) {
   }
 
   function choose() {
+    const draft = draftFor(target, ui.keeper.value, ui.input.value)
+    if (ui.input.value !== draft) ui.input.value = draft
     conversation.select(target, ui.keeper.value)
     draw()
   }
@@ -218,6 +152,7 @@ export function scoreCoach(host, bridge) {
 
   function ask(text) {
     if (destroyed || host.hidden) return
+    if (ui.input.value.trim() && ui.input.value !== text && !window.confirm('작성 중인 질문을 이 초안으로 바꿀까요?')) return
     host.open = true
     ui.input.value = text
     ui.input.focus()
@@ -262,13 +197,6 @@ export function scoreCoach(host, bridge) {
       const newVersion = switched || next?.revision !== target?.revision
       const changed = moved || newVersion || dirty !== edited || busy !== working
       host.hidden = !song || !track
-      if (newVersion) drafts.clear()
-      if (moved) {
-        if (!newVersion && target && ui.input.value) drafts.set(JSON.stringify(target), ui.input.value)
-        const key = JSON.stringify(next)
-        ui.input.value = drafts.get(key) ?? ''
-        drafts.delete(key)
-      }
       if (switched) {
         read?.abort()
         read = null

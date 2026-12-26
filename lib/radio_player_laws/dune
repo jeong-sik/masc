@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name masc_radio_player_laws)
+ (public_name masc.radio_player_laws)
+ (wrapped false))

@@ -9,5 +9,5 @@
 (library
  (name radio_outside)
  (public_name masc.radio_outside)
- (libraries unix eio eio.unix masc.http_client masc.masc_random_id masc.radio_reports masc.radio_search
+ (libraries unix eio eio.unix masc.http_client masc.masc_random_id masc.radio_player_laws masc.radio_reports masc.radio_search
   masc.radio_station))

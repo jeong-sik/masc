@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import os
@@ -152,7 +151,7 @@ class PlayerInOcaml(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(number), 0)
 
-    def alike(self, name: str, steps: list[list[object]]) -> list[tuple[list[object], object]]:
+    def alike(self, name: str, steps: list[list[object]]) -> None:
         """What both stations did, and that they started the same programs."""
         one, other = (paired(self.home / f"{name}-{side}") for side in ("python", "ocaml"))
         done: list[tuple[list[object], object]] = []
@@ -167,23 +166,37 @@ class PlayerInOcaml(unittest.TestCase):
         self.assertEqual(said, {"ok": [answer for _, answer in done]})
         self.assertEqual([told[1:] for told in started(other)], [told[1:] for told in started(one)])
         self.nothing_plays(other)
-        return done
 
     def test_the_same_evening_plays_the_same(self) -> None:
-        seen: Counter[str] = Counter()
         for number in range(EVENINGS):
-            steps = list(evening(random.Random(70_100 + number)))
             with self.subTest(evening=number):
-                for step, answer in self.alike(f"{number}", steps):
-                    match step[0], answer:
-                        case "play", [_, goes_on]:
-                            seen["goes on" if goes_on else "starts"] += 1
-                        case "play", _:
-                            seen["refused"] += 1
-                        case "ended", _:
-                            seen["nothing ended" if answer is None else "one ended"] += 1
-        for kind in ("goes on", "starts", "refused", "nothing ended", "one ended"):
-            self.assertGreater(seen[kind], 3, seen)
+                self.alike(str(number), list(evening(random.Random(70_100 + number))))
+
+    def test_only_a_successful_replacement_supersedes_the_attempt(self) -> None:
+        folder = paired(self.home / "attempts")
+        play = ["play", "seg:1", SONGS[0], False]
+        retry = ["play", "seg:1", SONGS[0], True]
+        steps = [
+            play, IT_RUNS, play, ["play", "seg:1", "apple:12345", False], play,
+            retry, IT_RUNS, ["rename", "soloist", "gone"], retry, ["ended"],
+            ["rename", "gone", "soloist"], play, IT_RUNS, ["stop"], ["ended"],
+        ]
+        result = self.by_ocaml(folder, [in_folder(step, folder) for step in steps])
+        self.assertEqual(result, {"ok": [
+            [0, False], None, [0, True], "refused", [0, True],
+            [1, False], None, None, "refused", 1,
+            None, [2, False], None, None, None,
+        ]})
+        self.nothing_plays(folder)
+
+    def test_a_changed_entry_is_checked_at_launch(self) -> None:
+        folder = paired(self.home / "changed")
+        (folder / "untrusted").symlink_to(folder / "old")
+        steps = [["rename", "soloist", "old"], ["rename", "untrusted", "soloist"],
+                 ["play", "seg:1", SONGS[0], False]]
+        result = self.by_ocaml(folder, [in_folder(step, folder) for step in steps])
+        self.assertEqual(result, {"ok": [None, None, "refused"]})
+        self.assertEqual(started(folder), [])
 
     def test_a_program_that_does_not_listen_is_killed(self) -> None:
         self.alike("deaf", [["play", "seg:1", song("deaf"), False], ["play", "seg:2", SONGS[0], False], ["ended"]])

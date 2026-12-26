@@ -1,13 +1,14 @@
+module Laws = Radio_player_laws
 module Track = Radio_station.Track
 
 open Result.Syntax
 
 type program = {
   key : string;
-  song : Track.t;
+  song : string;
   attempt : string;
-  signal : int -> unit;
-  over : unit Eio.Promise.t;
+  child : Eio_unix.Process.ty Eio.Process.t;
+  mutable exited : bool;
 }
 
 type t = {
@@ -15,119 +16,108 @@ type t = {
   sw : Eio.Switch.t;
   folder : string;
   name : string;
-  turn : Eio.Mutex.t;  (** Held while a song starts or stops. *)
-  mutable program : program option;  (** The last one that started, unless it was stopped. *)
+  turn : Eio.Mutex.t;
+  mutable program : program option;
 }
 
-(* -- The folder. -- *)
+(* [lstat] observes the entry itself, including a dangling symlink. *)
+let inspect path part =
+  let seen, reason =
+    match Unix.lstat path with
+    | { st_kind; st_uid; st_perm; _ } ->
+      let owner = Int.equal st_uid (Unix.geteuid ()) in
+      let writable = st_perm land 0o022 <> 0 in
+      let entry = match st_kind with
+        | S_DIR -> Laws.Directory (owner, st_perm land 0o077 = 0, writable)
+        | S_REG -> Laws.Regular (owner, st_perm land 0o100 <> 0, writable)
+        | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK -> Laws.Other in
+      entry, "not a private player entry"
+    | exception Unix.Unix_error (ENOENT, _, _) -> Laws.Absent, "missing player entry"
+    | exception Unix.Unix_error (e, _, _) -> Laws.Unreadable, Unix.error_message e in
+  if Laws.allowed part seen then Ok () else Error (path ^ ": " ^ reason)
 
-let others_can_look = 0o077
-let others_can_write = 0o022
-let can_run = 0o100
-
-let kept path (kind : Unix.file_kind) ~closed =
-  match Unix.lstat path with
-  | { st_kind; st_uid; st_perm; _ } ->
-    if st_kind = kind && Int.equal st_uid (Unix.geteuid ()) && Int.equal (st_perm land closed) 0 then Ok (Some st_perm)
-    else Error (path ^ " is not only the station's own")
-  | exception Unix.Unix_error (ENOENT, _, _) -> Ok None
-  | exception Unix.Unix_error (reason, _, _) -> Error (path ^ ": " ^ Unix.error_message reason)
-
-let there path kind ~closed =
-  let* mode = kept path kind ~closed in
-  Option.to_result ~none:(path ^ " is not there") mode
+let check_folder folder =
+  let part = Filename.concat folder in
+  let* () = inspect folder Laws.Pairing in
+  let* () = inspect (part "soloist") Laws.Executable in
+  let* () = inspect (part "data") Laws.Data in
+  inspect (part "cache") Laws.Cache
 
 let create env ~sw ~folder ~name =
-  let part = Filename.concat folder in
-  let* (_ : Unix.file_perm) = there folder S_DIR ~closed:others_can_look in
-  let* mode = there (part "soloist") S_REG ~closed:others_can_write in
-  let* () = if Int.equal (mode land can_run) 0 then Error (part "soloist" ^ " cannot run") else Ok () in
-  let* (_ : Unix.file_perm) = there (part "data") S_DIR ~closed:others_can_write in
-  let+ (_ : Unix.file_perm option) = kept (part "cache") S_DIR ~closed:others_can_write in
+  let folder = if Filename.is_relative folder then Filename.concat (Sys.getcwd ()) folder else folder in
+  let+ () = check_folder folder in
   { env; sw; folder; name; turn = Eio.Mutex.create (); program = None }
 
-(* -- One song. -- *)
+let observed t =
+  Option.map (fun (p : program) ->
+    { Laws.process = p; segment = p.key; recording = p.song; attempt = p.attempt; exited = p.exited })
+    t.program
 
-let spawn t ~sw song =
+let await_exit p =
+  ignore (Eio.Process.await p.child : Eio.Process.exit_status);
+  p.exited <- true
+
+(* Only the TERM grace period is bounded. Never forget a process or launch
+   the next one on the strength of a signal that has merely been sent. *)
+let stop_child t p =
+  Eio.Process.signal p.child Sys.sigterm;
+  match Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 3. (fun () -> Ok (await_exit p)) with
+  | Ok () -> ()
+  | Error `Timeout ->
+    Eio.Process.signal p.child Sys.sigkill;
+    await_exit p
+
+let spawn t song =
   let fs = Eio.Stdenv.fs t.env and part = Filename.concat t.folder in
   let nothing = Eio.Path.(fs / "/dev/null") in
-  let stdin = Eio.Path.open_in ~sw nothing and unheard = Eio.Path.open_out ~sw ~create:`Never nothing in
-  Eio.Process.spawn ~sw (Eio.Stdenv.process_mgr t.env) ~cwd:Eio.Path.(fs / t.folder) ~stdin ~stdout:unheard
-    ~stderr:unheard
-    [ part "soloist"; "--device-name"; t.name; "--data-dir"; part "data"; "--cache-dir"; part "cache"; "--single-track";
-      Track.to_string song ]
-
-(* The program outlives the request that starts it. *)
-let start t key song =
-  let started, tell = Eio.Promise.create () in
-  Eio.Switch.check t.sw;
-  Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-    Eio.Switch.run (fun sw ->
-      match spawn t ~sw song with
-      | process ->
-        let over, is_over = Eio.Promise.create () in
-        let program = { key; song; attempt = Random_id.hex ~bytes:16; signal = Eio.Process.signal process; over } in
-        t.program <- Some program;
-        Eio.Promise.resolve_ok tell program;
-        ignore (Eio.Process.await process : Eio.Process.exit_status);
-        Eio.Promise.resolve is_over ()
-      | exception error ->
-        Eio.Promise.resolve_error tell ("Spotify's player did not start: " ^ Printexc.to_string error);
-        (match error with
-         | Eio.Io _ | Failure _ | Sys_error _ | Unix.Unix_error _ -> ()
-         | _ -> raise error));
-    `Stop_daemon);
-  (* Whoever asked cannot give up now: a program that nobody knows would play on
-     beside the next one. *)
-  Eio.Cancel.protect (fun () -> Eio.Promise.await started)
-
-let patience = 3.
-let last_patience = 2.
-
-let ends { signal; over; _ } clock =
-  let within seconds =
-    Result.is_ok (Eio.Time.with_timeout clock seconds (fun () -> Ok (Eio.Promise.await over))) in
-  if not (Eio.Promise.is_resolved over) then begin
-    signal Sys.sigterm;
-    if not (within patience) then begin
-      signal Sys.sigkill;
-      ignore (within last_patience : bool)
-    end
-  end
-
-let end_last t = Option.iter (fun program -> ends program (Eio.Stdenv.clock t.env)) t.program
-
-(* -- What a listener's page asks for. -- *)
+  Eio.Switch.run (fun sw ->
+    let stdin = Eio.Path.open_in ~sw nothing and unheard = Eio.Path.open_out ~sw ~create:`Never nothing in
+    Eio.Process.spawn ~sw:t.sw (Eio.Stdenv.process_mgr t.env) ~cwd:Eio.Path.(fs / t.folder) ~stdin
+      ~stdout:unheard ~stderr:unheard
+      [ part "soloist"; "--device-name"; t.name; "--data-dir"; part "data"; "--cache-dir"; part "cache";
+        "--single-track"; song ])
 
 type playing = { attempt : string; goes_on : bool }
 
-let plays { key; song; over; _ } ~key:wanted_key wanted =
-  String.equal key wanted_key && song = wanted && not (Eio.Promise.is_resolved over)
+let start t key song =
+  let* () = check_folder t.folder in
+  let attempt = Random_id.hex ~bytes:16 in
+  (* Closing the page cannot lose a started child. The station switch owns
+     the process, the daemon only observes its exit for non-blocking polls. *)
+  Eio.Cancel.protect (fun () ->
+    match Eio.Switch.get_error t.sw with
+    | Some error -> Error (Printexc.to_string error)
+    | None ->
+      match spawn t song with
+      | child ->
+        let program = { key; song; attempt; child; exited = false } in
+        t.program <- Some program;
+        Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> await_exit program; `Stop_daemon);
+        Ok { attempt; goes_on = false }
+      | exception ((Eio.Io _ | Failure _ | Sys_error _ | Unix.Unix_error _) as error) ->
+        Error ("Spotify's player did not start: " ^ Printexc.to_string error))
 
 let play t ~key song ~again =
-  match (song : Track.t) with
-  | Video _ | Apple_song _ | Soundcloud_song _ | Vault_file _ | Local_file _ ->
-    Error (Track.to_string song ^ " is not on Spotify")
-  | Spotify_song _ ->
-    Eio.Mutex.use_ro t.turn (fun () ->
-      match t.program with
-      | Some program when not again && plays program ~key song -> Ok { attempt = program.attempt; goes_on = true }
-      | Some _ | None ->
-        end_last t;
-        (* The last one stays the last one when this one does not start. *)
-        let+ program = start t key song in
-        { attempt = program.attempt; goes_on = false })
+  let uri = Track.to_string song in
+  let spotify = match (song : Track.t) with
+    | Spotify_song _ -> Some uri
+    | Video _ | Apple_song _ | Soundcloud_song _ | Vault_file _ | Local_file _ -> None in
+  Eio.Mutex.use_ro t.turn (fun () ->
+    match Eio.Switch.get_error t.sw with
+    | Some error -> Error (Printexc.to_string error)
+    | None ->
+      match Laws.play (observed t) key spotify again with
+      | Unsupported -> Error (uri ^ " is not on Spotify")
+      | Keep attempt -> Ok { attempt; goes_on = true }
+      | Start -> start t key uri
+      | Replace old -> stop_child t old; start t key uri)
 
 let stop t =
   Eio.Mutex.use_ro t.turn (fun () ->
-    end_last t;
+    Option.iter (stop_child t) t.program;
     t.program <- None)
 
 let ended t =
   if not (Eio.Mutex.try_lock t.turn) then None
-  else begin
-    let over = Option.bind t.program (fun (program : program) ->
-      if Eio.Promise.is_resolved program.over then Some program.attempt else None) in
-    Eio.Mutex.unlock t.turn;
-    over
-  end
+  else Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.turn)
+    (fun () -> Laws.ended (observed t))

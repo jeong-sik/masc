@@ -26,8 +26,8 @@ let operator_call config args = S.handle ~keeper_caller:Keeper_access.Operator_k
   ~access:Lane_addon_sources.Operator_configuration ~config ~caller:"operator" args
 let save config = operator_call config (`Assoc ["operation",`String "save";"subscriptions",`List [subscription]]) |> ok
 let store config = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons")
-let producer ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_json T.Attached) store id seq = Store.save_binding store ~instance_id:id
-  (`Assoc ["visibility",visibility;
+let producer ?(binding=`Assoc ["sources",`List []]) ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_json T.Attached) store id seq = Store.save_binding store ~instance_id:id
+  (`Assoc ["binding", binding; "visibility",visibility;
     "source_access",Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration;
     "instance_id",`String id;"run_id",`String "study";"configuration",`Assoc ["id",`String "documents"];
     "phase",phase;"observation_seq",`Int seq;
@@ -45,6 +45,27 @@ let append ?coverage store id seq =
 let receipt result = member "receipt" result
 let ack config receipt = call config "researcher"
   (`Assoc (("operation",`String "acknowledge")::("receipt",receipt)::selection))
+let granted_records_stay_private () = with_workspace (fun config ->
+  ignore (save config);
+  let retained = store config and id = "retained-records" in
+  append retained id 1;
+  let read () = call config "researcher" (args "read") in
+  producer retained id 1;
+  let previous = receipt (read () |> ok) in
+  let grant = `Assoc ["kind", `String "wiki"; "source_id", `String "notes"] in
+  List.iter (fun records ->
+    producer ~binding:(`Assoc ["sources", `List []; "records", records]) retained id 1;
+    check bool "shared visibility cannot publish a grant to a Keeper" true (Result.is_error (read ()));
+    check bool "an old receipt cannot consume a private observation" true (Result.is_error (ack config previous));
+    check bool "the operator still reads the saved observation" true
+      (Result.is_ok (S.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~access:Lane_addon_sources.Operator_configuration ~config ~caller:"researcher" (args "read"))))
+    [`List [grant]; `List []; `Null];
+  producer ~binding:`Null retained id 1;
+  check bool "unreadable binding has no audience" true (Result.is_error (read ()));
+  producer retained id 1;
+  check bool "no read or acknowledgment advanced the cursor" true (receipt (read () |> ok) = previous))
+
 let private_producer_requires_real_owner_access () = with_workspace (fun config ->
   ignore (save config);
   let retained = store config in
@@ -761,6 +782,7 @@ let () = run "Lane subscription use" ["operator scenarios",[
     shared_producer_requires_subscription_owner_for_read_and_ack;
   test_case "hidden and absent producers share one notice" `Quick hidden_and_absent_producers_have_identical_notices;
   test_case "Keeper saves preserve hidden subscriptions" `Quick keeper_save_preserves_hidden_subscriptions;
+  test_case "retained record grants narrow a shared observation" `Quick granted_records_stay_private;
   test_case "private producer enforces durable owner and verified access" `Quick private_producer_requires_real_owner_access;
   test_case "staged cursor publication survives durability failure and exact retry" `Quick cursor_publication_requires_durable_visibility;
   test_case "producer lifecycle must decode before reading or acknowledging" `Quick producer_phase_preserves_position;

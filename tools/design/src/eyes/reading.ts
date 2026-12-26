@@ -99,8 +99,8 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   for (const [block, { say, places, part }] of tight) { const place = blocks[block]!.at; note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place) }
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
-  // Words in the same colours are told once, by the ones that take the most room.
-  const read = seen.filter(l => !isCovered(l)), room = (l: Line) => l.size * l.size * l.chars
+  // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
+  const read = seen.filter(l => !isCovered(l) && !l.idle), room = (l: Line) => l.size * l.size * l.chars
   for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', at(l))])).values()) {
     const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows

@@ -35,6 +35,8 @@ export interface Line {
   readonly filled: boolean
   /** Part of a picture of something, such as a drawn card or screen. */
   readonly drawn: boolean
+  /** Part of a control that cannot be used. */
+  readonly idle: boolean
   /** The line ends inside a Hangul word. */
   readonly cut: boolean
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
@@ -137,7 +139,7 @@ export function readWords(tools: Inside): Words {
     const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e)
+    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
       const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
@@ -154,7 +156,7 @@ export function readWords(tools: Inside): Words {
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
-        filled, drawn,
+        filled, drawn, idle,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),

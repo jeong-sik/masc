@@ -37,6 +37,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<div style="background:#000;padding:20px"><p style="margin:0;background:#737373;color:#fff;opacity:.7">${TEXT}</p></div>`],
   ['words on a dark card that is half clear, and as clear as the card', [], `<p style="background:#222;color:#ddd;opacity:.7;padding:20px">${TEXT}</p>`],
   ['letters in the colour of the page with a dark outline', [], `<b style="font-size:40px;color:${PALE};-webkit-text-stroke:2px ${DARK}">Outlined</b>`],
+  ['words of a button that cannot be pressed', [], '<button disabled style="border:0;padding:8px 16px;background:#e9e9e9;color:#8d8d8d">Order</button>'],
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['a picture in the colours of the page that shows something in itself', [], photo],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],

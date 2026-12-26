@@ -206,32 +206,17 @@ let snapshot target json =
   let questions = lane target.study.questions_lane in
   let review_lane = lane target.study.review_lane in
   let scores = lane target.study.measures_lane in
-  (* For repeated answers to one question, the review can carry the first
-     response while the graded row carries the last. Show the response and
-     lesson from that exact judgment. Other attempts stay independent. *)
-  let judged = Hashtbl.create 8 in
-  let judgment_key card = Option.map (fun id -> card.item_id, id) card.judgment_id in
-  let review_card card =
-    match Option.bind (judgment_key card) (Hashtbl.find_opt judged) with
-    | Some (answer : card) ->
-        { card with response = answer.response; expected = answer.expected;
-                    explanation = answer.explanation }
-    | None -> card
-  in
   let rec read round review stats = function
     | [] ->
-        Ok (Results { round = List.rev round; review = List.rev_map review_card review; measures = stats })
+        Ok (Results { round = List.rev round; review = List.rev review; measures = stats })
     | row :: rest ->
         let* id = required_nonblank_string row "lane_id" in
         let* fields = required_object_field row "fields" in
         if String.equal id questions then
           let* ask_id = required_nonblank_string fields "ask_id" in
-          let selected = String.equal ask_id target.ask_id in
-          let* judgments = optional_list_field fields "judgments" in
-          if selected || judgments <> [] then
+          if String.equal ask_id target.ask_id then
             let* answer = card ~field:"verdict" ~row fields in
-            Option.iter (fun id -> Hashtbl.replace judged id answer) (judgment_key answer);
-            read (if selected then answer :: round else round) review stats rest
+            read (answer :: round) review stats rest
           else read round review stats rest
         else if String.equal id review_lane then
           let* missed = card ~field:"latest" ~row fields in

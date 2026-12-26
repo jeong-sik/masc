@@ -81,11 +81,23 @@ let read_observation () =
    | [ { item_id = "keepers"; verdict = Skipped; _ };
        { item_id = "twice-judged"; verdict = Incorrect; expected = Withheld; rationale = Some "facts only";
          response = Some ["Facts"]; sources = [{ pin = "p-3"; _ }]; _ };
-       { item_id = "twice"; verdict = Incorrect; expected = Withheld; _ } ],
+       { item_id = "twice"; verdict = Incorrect; expected = Choices ["Facts"];
+         response = Some ["Plans"]; judgment_id = None; _ } ],
      Some { score = { n = 2; d = 5 }; participation = { n = 5; d = 8 }; _ } -> ()
    | _ -> Alcotest.fail "the review or totals did not come from the worker");
+  let review_rows = Yojson.Safe.Util.to_list (json_field "rows" json)
+    |> List.filter (fun row ->
+         json_field "lane_id" row = `String (study.instance_id ^ "/" ^ study.review_lane)) in
+  let review_only = `Assoc ["instances", json_field "instances" json; "rows", `List review_rows] in
+  let isolated = report ~json:review_only "s01-ask" in
+  Alcotest.(check bool) "review contains the graded responses without any question history" true
+    (isolated.round = [] && isolated.review = graded.review);
   Alcotest.(check bool) "the open round has no answer key" true ((report "s06-ask").round = []);
   let json = observation ~explanation:"Original reasoning" study.instance_id in
+  (match (report ~json "s04-ask").round with
+   | [{ item_id = "twice"; verdict = Incorrect; expected = Choices ["Facts"];
+        response = Some ["Plans"]; explanation = Some "Original reasoning"; _ }] -> ()
+   | _ -> Alcotest.fail "the answer marked by the original key must retain its lesson");
   (match (report ~json "s02-ask").round, (report ~json "s03-ask").round with
    | [ { verdict = Correct; expected = Withheld; explanation = None;
          response = Some ["Plans"]; rationale = Some "both are in the post";
@@ -99,6 +111,8 @@ let read_observation () =
                  { expected = Withheld; explanation = None; _ };
                  { verdict = Skipped; expected = Choices _; explanation = Some _; _ } ];
        review = [ { expected = Choices _; explanation = Some _; _ };
-                  { expected = Withheld; explanation = None; rationale = Some "facts only"; _ };
-                  { expected = Withheld; explanation = None; _ } ]; _ } -> ()
+                  { item_id = "twice-judged"; expected = Withheld; explanation = None;
+                    rationale = Some "facts only"; response = Some ["Facts"]; _ };
+                  { item_id = "twice"; expected = Choices ["Facts"]; response = Some ["Plans"];
+                    explanation = Some "Original reasoning"; _ } ]; _ } -> ()
    | _ -> Alcotest.fail "only usable keys can teach the original explanation in either view")

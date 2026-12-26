@@ -738,6 +738,9 @@ let test_a_program_that_is_not_here () =
   let said settings = List.length (Models_headline.everybody settings) in
   Alcotest.(check int) "it is said once, not of each of its accounts"
     (said Fixture.settings + 1) (said settings);
+  let places settings = List.length (Models_headline.places settings) in
+  Alcotest.(check int) "and is one place to go to"
+    (places Fixture.settings + 1) (places settings);
   let home = account ~service:"claude-code" "claude-home" in
   let guide = Option.get (External_url.of_string "https://example.test/install") in
   (* As a client that keeps one login, and has it. *)

@@ -1713,7 +1713,45 @@ let wiki_page_read ~config ~slug =
       ~query:Masc_tui_protocol.Wiki_page_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
-  Wire_wiki.decode_wiki_page_detail (Yojson.Safe.from_string response.body)
+  Wire_wiki.decode_wiki_page (Yojson.Safe.from_string response.body)
+
+let the_wiki_page ~config ~slug =
+  match wiki_page_read ~config ~slug with
+  | Ok (Some page) -> page
+  | Ok None -> Alcotest.failf "the server has no wiki page %s" slug
+  | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
+
+(* A save as the TUI sends it, run by the server's GraphQL handler, decoded by
+   the TUI. *)
+let wiki_page_save ~config save =
+  let response =
+    Masc_test_graphql.handle_request ~config ~caller:(operator_caller ())
+      ~find_document:(fun id ->
+        Alcotest.failf "the TUI names no document id: %s" id)
+      (Yojson.Safe.to_string (Wire_wiki.wiki_save_body save))
+  in
+  Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
+  match Wire_wiki.decode_wiki_save (Yojson.Safe.from_string response.body) with
+  | Ok outcome -> outcome
+  | Error e -> Alcotest.fail ("wiki save decode failed: " ^ e)
+
+let saved_wiki_page ~config save =
+  match wiki_page_save ~config save with
+  | Wire_wiki.Wiki_saved saved -> saved
+  | Wire_wiki.Wiki_moved _ -> Alcotest.fail "the wiki page moved before the save"
+  | Wire_wiki.Wiki_refused reason -> Alcotest.fail ("wiki save refused: " ^ reason)
+
+let new_wiki_page ~slug ~title body : Wire_wiki.wiki_save =
+  {
+    slug;
+    replaces = None;
+    title;
+    summary = title ^ " the wiki reads";
+    source = Wire_wiki.Source_observation;
+    tags = [ "wiki" ];
+    body;
+    note = "TUI inline edit";
+  }
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
@@ -1908,69 +1946,52 @@ let test_wiki_page_links_roundtrip () =
             "[[old-style]]";
           ]
       in
-      let put_body =
-        Yojson.Safe.to_string
-          (`Assoc
-             [
-               ("title", `String "Link shapes");
-               ("source", `String "observation");
-               ("summary", `String "Every link shape the wiki reads");
-               ("tags", `List [ `String "wiki" ]);
-               ("body", `String page_body);
-             ])
+      let (_ : Wire_wiki.wiki_saved) =
+        saved_wiki_page ~config
+          (new_wiki_page ~slug ~title:"Every link shape" page_body)
       in
-      let now = 1795252092.0 in
-      (match
-         Server_dashboard_http_wiki.put_page_json ~now ~config ~actor:"tester"
-           ~slug ~body_str:put_body ()
-       with
-      | Ok _ -> ()
-      | Error (_, json) ->
-          Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
-      match wiki_page_read ~config ~slug with
-      | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
-      | Ok page ->
-          let decoded =
-            List.map
-              (fun (link : Wire_wiki.wiki_outgoing_link) ->
-                (link.text, link.target))
-              page.outgoing_links
-            |> List.sort compare
-          in
-          let expected =
-            [
-              ("Self", Wire_wiki.Link_page { slug; exists = true });
-              ( "Missing",
-                Wire_wiki.Link_page
-                  { slug = "missing-page"; exists = false } );
-              ("Index", Wire_wiki.Link_own_file "index.md");
-              ("Docs", Wire_wiki.Link_external "https://example.com/docs");
-              ("Bad", Wire_wiki.Link_invalid_name "Bad_Name.md");
-              ( "Anchor",
-                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor
-              );
-              ( "Mail",
-                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_scheme
-              );
-              ( "Nested",
-                Wire_wiki.Link_unsupported Wire_wiki.Unsupported_path );
-              ( "Plain",
-                Wire_wiki.Link_unsupported
-                  Wire_wiki.Unsupported_not_markdown );
-              ( "Empty",
-                Wire_wiki.Link_unsupported
-                  Wire_wiki.Unsupported_not_markdown );
-              ( "Angle",
-                Wire_wiki.Link_unsupported
-                  Wire_wiki.Unsupported_not_markdown );
-              ( "old-style",
-                Wire_wiki.Link_unsupported
-                  Wire_wiki.Unsupported_wikilink );
-            ]
-            |> List.sort compare
-          in
-          Alcotest.(check (list (pair string link_target)))
-            "every link shape decodes to its kind" expected decoded)
+      let page = the_wiki_page ~config ~slug in
+      let decoded =
+        List.map
+          (fun (link : Wire_wiki.wiki_outgoing_link) ->
+            (link.text, link.target))
+          page.outgoing_links
+        |> List.sort compare
+      in
+      let expected =
+        [
+          ("Self", Wire_wiki.Link_page { slug; exists = true });
+          ( "Missing",
+            Wire_wiki.Link_page
+              { slug = "missing-page"; exists = false } );
+          ("Index", Wire_wiki.Link_own_file "index.md");
+          ("Docs", Wire_wiki.Link_external "https://example.com/docs");
+          ("Bad", Wire_wiki.Link_invalid_name "Bad_Name.md");
+          ( "Anchor",
+            Wire_wiki.Link_unsupported Wire_wiki.Unsupported_anchor
+          );
+          ( "Mail",
+            Wire_wiki.Link_unsupported Wire_wiki.Unsupported_scheme
+          );
+          ( "Nested",
+            Wire_wiki.Link_unsupported Wire_wiki.Unsupported_path );
+          ( "Plain",
+            Wire_wiki.Link_unsupported
+              Wire_wiki.Unsupported_not_markdown );
+          ( "Empty",
+            Wire_wiki.Link_unsupported
+              Wire_wiki.Unsupported_not_markdown );
+          ( "Angle",
+            Wire_wiki.Link_unsupported
+              Wire_wiki.Unsupported_not_markdown );
+          ( "old-style",
+            Wire_wiki.Link_unsupported
+              Wire_wiki.Unsupported_wikilink );
+        ]
+        |> List.sort compare
+      in
+      Alcotest.(check (list (pair string link_target)))
+        "every link shape decodes to its kind" expected decoded)
 
 (* Query.wikiPage lists the embeds the server found, outside code,
    and the TUI decodes each kind the server sends. *)
@@ -2020,87 +2041,70 @@ let test_wiki_page_embeds_roundtrip () =
             "`![[wiki:embed-shapes]]` in code is not an embed";
           ]
       in
-      let put_body =
-        Yojson.Safe.to_string
-          (`Assoc
-             [
-               ("title", `String "Embed shapes");
-               ("source", `String "observation");
-               ("summary", `String "Every embed shape the wiki reads");
-               ("tags", `List [ `String "wiki" ]);
-               ("body", `String page_body);
-             ])
+      let saved =
+        saved_wiki_page ~config
+          (new_wiki_page ~slug ~title:"Every embed shape" page_body)
       in
-      let now = 1795252092.0 in
-      (match
-         Server_dashboard_http_wiki.put_page_json ~now ~config ~actor:"tester"
-           ~slug ~body_str:put_body ()
-       with
-      | Ok json ->
-          let open Yojson.Safe.Util in
-          let missing =
-            json |> member "data" |> member "missing_media_refs" |> to_list
-            |> List.map to_string
-          in
-          Alcotest.(check (list string))
-            "every digest without an attachment is reported"
-            [ sha; link_sha ] missing
-      | Error (_, json) ->
-          Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string json));
-      match wiki_page_read ~config ~slug with
-      | Error e -> Alcotest.fail ("wiki page decode failed: " ^ e)
-      | Ok page ->
-          let shape (embed : Wire_wiki.wiki_embed) =
-            let syntax =
-              match embed.syntax with
-              | Wire_wiki.Embed_obsidian -> "obsidian"
-              | Wire_wiki.Embed_markdown_media -> "markdown"
-            in
-            let target =
-              match embed.target with
-              | Wire_wiki.Embed_media { sha256; media } ->
-                  let resolution =
-                    match media with
-                    | Media_ready { path } -> path
-                    | Media_missing -> "missing"
-                    | Media_unavailable -> "unavailable"
-                  in
-                  Printf.sprintf "media %s %s" sha256 resolution
-              | Wire_wiki.Embed_wiki { slug; exists } ->
-                  Printf.sprintf "wiki %s %b" slug exists
-              | Wire_wiki.Embed_artifact { id; _ } -> "artifact " ^ id
-              | Wire_wiki.Embed_invalid -> "invalid"
-              | Wire_wiki.Embed_unsupported -> "unsupported"
-            in
-            (embed.raw, (syntax, target, embed.label))
-          in
-          let embed_shape = Alcotest.(triple string string (option string)) in
-          Alcotest.(check (list (pair string embed_shape)))
-            "every embed outside code decodes to its kind"
-            (List.sort compare
-               [
-                 ("![[wiki:embed-shapes|Self]]",
-                  ("obsidian", "wiki embed-shapes true", Some "Self"));
-                 ("![[wiki:missing-page]]",
-                  ("obsidian", "wiki missing-page false", None));
-                 ("![[media:" ^ sha ^ "|Chart]]",
-                  ("obsidian", "media " ^ sha ^ " missing", Some "Chart"));
-                 (legacy_url,
-                  ("markdown", "media " ^ sha ^ " missing", Some "Chart"));
-                 ("/api/v1/attachments/att_" ^ sha,
-                  ("markdown", "media " ^ sha ^ " missing", Some "Att"));
-                 ("![[media:" ^ canonical.id ^ "|Canonical]]",
-                  ("obsidian", "media " ^ canonical_sha ^ " " ^ canonical_url,
-                   Some "Canonical"));
-                 ("/api/v1/media/" ^ canonical_sha,
-                  ("markdown", "media " ^ canonical_sha ^ " " ^ canonical_url,
-                   Some "By digest"));
-                 ("![[artifact:" ^ artifact ^ "]]",
-                  ("obsidian", "artifact " ^ artifact, None));
-                 ("![[nope:x]]", ("obsidian", "unsupported", None));
-                 ("![[media:not-a-token]]", ("obsidian", "invalid", None));
-               ])
-            (List.sort compare (List.map shape page.embeds)))
+      (* The page is saved; what a reader will not see is a warning. *)
+      let warned digest =
+        List.exists (Text_util.contains_ci ~needle:digest) saved.warnings
+      in
+      Alcotest.(check (list bool))
+        "a digest without an attachment is a warning, a stored one is not"
+        [ true; true; false ]
+        [ warned sha; warned link_sha; warned canonical_sha ];
+      let page = the_wiki_page ~config ~slug in
+      let shape (embed : Wire_wiki.wiki_embed) =
+        let syntax =
+          match embed.syntax with
+          | Wire_wiki.Embed_obsidian -> "obsidian"
+          | Wire_wiki.Embed_markdown_media -> "markdown"
+        in
+        let target =
+          match embed.target with
+          | Wire_wiki.Embed_media { sha256; media } ->
+              let resolution =
+                match media with
+                | Media_ready { path } -> path
+                | Media_missing -> "missing"
+                | Media_unavailable -> "unavailable"
+              in
+              Printf.sprintf "media %s %s" sha256 resolution
+          | Wire_wiki.Embed_wiki { slug; exists } ->
+              Printf.sprintf "wiki %s %b" slug exists
+          | Wire_wiki.Embed_artifact { id; _ } -> "artifact " ^ id
+          | Wire_wiki.Embed_invalid -> "invalid"
+          | Wire_wiki.Embed_unsupported -> "unsupported"
+        in
+        (embed.raw, (syntax, target, embed.label))
+      in
+      let embed_shape = Alcotest.(triple string string (option string)) in
+      Alcotest.(check (list (pair string embed_shape)))
+        "every embed outside code decodes to its kind"
+        (List.sort compare
+           [
+             ("![[wiki:embed-shapes|Self]]",
+              ("obsidian", "wiki embed-shapes true", Some "Self"));
+             ("![[wiki:missing-page]]",
+              ("obsidian", "wiki missing-page false", None));
+             ("![[media:" ^ sha ^ "|Chart]]",
+              ("obsidian", "media " ^ sha ^ " missing", Some "Chart"));
+             (legacy_url,
+              ("markdown", "media " ^ sha ^ " missing", Some "Chart"));
+             ("/api/v1/attachments/att_" ^ sha,
+              ("markdown", "media " ^ sha ^ " missing", Some "Att"));
+             ("![[media:" ^ canonical.id ^ "|Canonical]]",
+              ("obsidian", "media " ^ canonical_sha ^ " " ^ canonical_url,
+               Some "Canonical"));
+             ("/api/v1/media/" ^ canonical_sha,
+              ("markdown", "media " ^ canonical_sha ^ " " ^ canonical_url,
+               Some "By digest"));
+             ("![[artifact:" ^ artifact ^ "]]",
+              ("obsidian", "artifact " ^ artifact, None));
+             ("![[nope:x]]", ("obsidian", "unsupported", None));
+             ("![[media:not-a-token]]", ("obsidian", "invalid", None));
+           ])
+        (List.sort compare (List.map shape page.embeds)))
 
 (* POST /api/v1/tools/masc_goal_transition refuses a body without
    [expected_workspace]. The check it then runs accepts the pair the TUI sends
@@ -2478,73 +2482,54 @@ let test_schedule_create_roundtrip () =
   check_wake "weekdays starting Saturday" weekdays saturday "2027-01-04T00:00:00Z";
   check_wake "explicit first delay" weekdays (After_seconds 90) "2026-12-25T00:01:30Z"
 
-(* PUT /api/v1/wiki/:slug answers with the revision it wrote and no page.
-   The decoded answer agrees with the page read back with GET, and a second
-   save that names the page read back is accepted as an update. *)
-let test_wiki_put_roundtrip () =
+(* Mutation.saveWikiPage: a save names the page it replaces, and each answer
+   carries the page as it is after it. *)
+let test_wiki_save_roundtrip () =
   with_workspace (fun config _ ->
-      let put ~expected_revision ~expected_sha256 body =
-        let request : Wire_wiki.wiki_put_request =
-          {
-            expected_revision;
-            expected_sha256;
-            title = "Guide";
-            summary = "How the operator runs the room";
-            source = Wire_wiki.Source_observation;
-            tags = [ "ops" ];
-            body;
-            note = "TUI inline edit";
-          }
-        in
-        match
-          Server_dashboard_http_wiki.put_page_json ~config ~actor:"operator"
-            ~slug:"guide"
-            ~body_str:
-              (Yojson.Safe.to_string
-                 (Wire_wiki.encode_wiki_put_request request))
-            ()
-        with
-        | Error (status, json) ->
-            Alcotest.failf "PUT refused (HTTP %d): %s"
-              (Httpun.Status.to_code status)
-              (Yojson.Safe.to_string json)
-        | Ok json -> (
-            match Wire_wiki.decode_wiki_put_result json with
-            | Ok saved -> saved
-            | Error e -> Alcotest.fail ("PUT answer: " ^ e))
+      let slug = "guide" in
+      let there () = the_wiki_page ~config ~slug in
+      let over (page : Wire_wiki.wiki_page_detail) body =
+        { (new_wiki_page ~slug ~title:"Guide" body) with
+          Wire_wiki.replaces =
+            Some
+              { Wire_wiki.revision = page.frontmatter.revision;
+                sha256 = page.sha256 } }
       in
-      let read_back () =
-        match wiki_page_read ~config ~slug:"guide" with
-        | Ok page -> page
-        | Error e -> Alcotest.fail ("GET answer: " ^ e)
-      in
+      Alcotest.(check bool) "nothing is there before the first save" true
+        (wiki_page_read ~config ~slug = Ok None);
       let created =
-        put ~expected_revision:None ~expected_sha256:None "# Guide\n\nFirst."
+        saved_wiki_page ~config (new_wiki_page ~slug ~title:"Guide" "# Guide\n\nFirst.")
       in
-      (match created.action with
-      | Wire_wiki.Wiki_page_created -> ()
-      | Wire_wiki.Wiki_page_updated ->
-          Alcotest.fail "a new page decoded as an update");
-      let page = read_back () in
-      Alcotest.(check int)
-        "the created revision is the page's" page.frontmatter.revision
-        created.revision;
-      let updated =
-        put ~expected_revision:(Some page.frontmatter.revision)
-          ~expected_sha256:(Some page.sha256) "# Guide\n\nSecond."
-      in
-      (match updated.action with
-      | Wire_wiki.Wiki_page_updated -> ()
-      | Wire_wiki.Wiki_page_created ->
-          Alcotest.fail "an update decoded as a new page");
-      Alcotest.(check int)
-        "the update writes the page's next revision"
-        (created.revision + 1) updated.revision;
-      Alcotest.(check int)
-        "the page read back has the revision the update named" updated.revision
-        (read_back ()).frontmatter.revision;
-      Alcotest.(check (list string))
-        "no journal or index write failed" [] updated.warnings)
+      let first = there () in
+      Alcotest.(check bool) "a new page is answered as it was written" true
+        (created
+         = { Wire_wiki.action = Wire_wiki.Wiki_page_created; revision = 1; warnings = [];
+             page = Some first });
+      let updated = saved_wiki_page ~config (over first "# Guide\n\nSecond.") in
+      let second = there () in
+      Alcotest.(check bool) "so is the next revision" true
+        (updated
+         = { Wire_wiki.action = Wire_wiki.Wiki_page_updated; revision = 2; warnings = [];
+             page = Some second });
+      List.iter
+        (fun (label, save) ->
+          Alcotest.(check bool) label true
+            (wiki_page_save ~config save = Wire_wiki.Wiki_moved (Some second)))
+        [ ("a save over an older page is given the page there is now",
+           over first "# Guide\n\nWritten over the first.");
+          ("so is a new page where there is one",
+           new_wiki_page ~slug ~title:"Guide" "# Another guide") ];
+      (match wiki_page_save ~config { (over second "x") with Wire_wiki.title = "two\nlines" } with
+       | Wire_wiki.Wiki_refused reason ->
+           Alcotest.(check bool) "a refusal says why" true (reason <> "")
+       | Wire_wiki.Wiki_saved _ | Wire_wiki.Wiki_moved _ ->
+           Alcotest.fail "a title of two lines was saved");
+      Alcotest.(check bool) "none of them changed the page" true (there () = second);
+      Sys.remove
+        (Masc.Tool_wiki.page_path ~base_path:config.Masc.Workspace.base_path slug);
+      Alcotest.(check bool) "a page that is gone is answered as gone" true
+        (wiki_page_save ~config (over second "# Guide\n\nThird.")
+         = Wire_wiki.Wiki_moved None))
 
 (* Query.repositories. The match is exhaustive over the server's status type,
    so a status added there stops this file from compiling until the TUI reads
@@ -4177,12 +4162,12 @@ let () =
           Alcotest.test_case
             "published artifact summary -> decode_artifacts_list" `Quick
             test_published_artifact_roundtrip;
-          Alcotest.test_case "wiki page links -> decode_wiki_page_detail"
+          Alcotest.test_case "wiki page links -> decode_wiki_page"
             `Quick test_wiki_page_links_roundtrip;
-          Alcotest.test_case "wiki page embeds -> decode_wiki_page_detail"
+          Alcotest.test_case "wiki page embeds -> decode_wiki_page"
             `Quick test_wiki_page_embeds_roundtrip;
-          Alcotest.test_case "wiki PUT answer -> decode_wiki_put_result" `Quick
-            test_wiki_put_roundtrip;
+          Alcotest.test_case "wiki page -> saveWikiPage -> decode_wiki_save" `Quick
+            test_wiki_save_roundtrip;
           Alcotest.test_case "worldMemory query -> decode_world_memory" `Quick
             test_world_memory_roundtrip;
           Alcotest.test_case "worldMemoryDiff request -> decode_world_memory_diff"

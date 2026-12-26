@@ -34,8 +34,9 @@ val execute : Executor_state.t -> Cmd.t -> unit
     It replaces only the text it opened: a file changed meanwhile stays as it
     is, and the next launch brings the draft back beside it.
     Remote [--url] sessions refuse local TOML edits and emit an error
-    {!Msg.Reply_action_ack}; {!Cmd.Edit_wiki_page} always uses HTTP GET/PUT
-    with CAS and works on both local and remote servers. *)
+    {!Msg.Reply_action_ack}. {!Cmd.Edit_wiki_page} reads the page and saves over
+    the version it read, on local and remote servers alike; a text that was not
+    saved opens again with the next edit of its page. *)
 
 val execute_all : Executor_state.t -> Cmd.t list -> unit
 (** Dispatch a command list in order. *)

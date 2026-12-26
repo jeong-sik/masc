@@ -132,8 +132,17 @@ val clear_pending_wiki_edit : Knowledge_state.t -> Knowledge_state.t
 val begin_wiki_edit : Wire_wiki.wiki_page_detail -> Knowledge_state.t -> Knowledge_state.t
 (** Remember [page] as the base of the edit form that opens on it. *)
 
+val continue_wiki_edit :
+  Wire_wiki.wiki_save ->
+  Wire_wiki.wiki_page_detail option ->
+  Knowledge_state.t ->
+  Knowledge_state.t
+(** The page moved before [save] arrived: the open form's next save is over
+    the page as the server answered with it, or makes the page again when it
+    is gone. *)
+
 val end_wiki_edit : Knowledge_state.t -> Knowledge_state.t
-(** Forget the base once the form is submitted. *)
+(** Forget the base once the page is saved. *)
 
 val wiki_search_matching_query :
   Knowledge_state.t -> Wire_wiki.wiki_search_response option

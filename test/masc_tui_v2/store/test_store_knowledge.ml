@@ -325,7 +325,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       (Msg.Http_reply
          {
            epoch = m.epoch;
-           reply = Msg.Reply_wiki_page { page = slug; result = Ok page };
+           reply = Msg.Reply_wiki_page { page = slug; result = Ok (Some page) };
          })
   in
   let asks_for_a_page cmds =
@@ -549,12 +549,25 @@ let test_wiki_index_reply_requests_selected_page () =
       (Msg.Http_reply
          {
            epoch = asked.epoch;
-           reply = Msg.Reply_wiki_page { page = "guide"; result = Ok detail };
+           reply = Msg.Reply_wiki_page { page = "guide"; result = Ok (Some detail) };
          })
   in
   Alcotest.(check bool) "the answer takes the loading slot's place" true
     (Observed.is_value
        (Knowledge_documents_store.wiki_page_for ~slug:"guide" answered.knowledge));
+  let missing, cmds_missing =
+    Update.step ~now:t1 asked
+      (Msg.Http_reply
+         {
+           epoch = asked.epoch;
+           reply = Msg.Reply_wiki_page { page = "guide"; result = Ok None };
+         })
+  in
+  Alcotest.(check bool) "a page the server does not have is absent" true
+    (Knowledge_documents_store.wiki_page_for ~slug:"guide" missing.knowledge
+     = Observed.absent);
+  Alcotest.(check (list string)) "and the answer does not ask for it again" []
+    (wiki_page_gets cmds_missing);
   let refused, _ =
     Update.step ~now:t1 asked
       (Msg.Http_reply
@@ -1852,7 +1865,7 @@ let test_wiki_body_link_follow_and_back () =
       (Msg.Http_reply
          {
            epoch = still_stale.epoch;
-           reply = Msg.Reply_wiki_page { page = "page-b"; result = Ok page_b };
+           reply = Msg.Reply_wiki_page { page = "page-b"; result = Ok (Some page_b) };
          })
   in
   Alcotest.(check (option string)) "the selected detail can be read before the index lists B"

@@ -1,8 +1,4 @@
-(** Single CAS write path shared by the HTTP and GraphQL Wiki adapters. *)
-
-type validation_kind =
-  | Invalid_param
-  | Validation_failed
+(** The CAS write of one Wiki page, behind [Mutation.saveWikiPage]. *)
 
 type request = {
   expected_sha256 : Agent_core_sha256.t option;
@@ -21,30 +17,25 @@ type action =
 
 type saved = {
   action : action;
-  slug : string;
   revision : int;
   sha256 : Agent_core_sha256.t;
-  frontmatter : Wiki_page.frontmatter;
-  updated : Wiki_page.Line.t;
-  media_refs : Agent_core_sha256.t list;
-  missing_media_refs : Agent_core_sha256.t list;
+      (** Of the text this save wrote. The page may have changed again by the
+          time anybody reads it. *)
   warnings : string list;
+      (** What went wrong beside the page, which is written: its log line, the
+          index, or media it names that the workspace does not have. *)
 }
 
-type conflict = {
-  message : string;
-  current_sha256 : Agent_core_sha256.t option;
-  current_revision : int option;
-}
+type conflict =
+  | Other_page
+      (** The page there is not the version the save is to replace, or the save
+          names no version. *)
+  | No_page  (** The page the save is to replace is no longer there. *)
 
 type outcome =
   | Saved of saved
   | Conflict_cas of conflict
-  | Validation_failed of {
-      kind : validation_kind;
-      field : string option;
-      message : string;
-    }
+  | Validation_failed of string
   | Unavailable of string
 
 val save :
@@ -54,6 +45,4 @@ val save :
   slug:string ->
   request ->
   outcome
-(** Validates and writes one page under the durable Wiki lock. Success includes
-    the committed revision and warnings; conflict includes the current CAS
-    values when an existing page supplied them. *)
+(** Validates and writes one page under the durable Wiki lock. *)

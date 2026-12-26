@@ -162,8 +162,8 @@ type memory_diagram_state = {
     server refuses the save if the page changed since. *)
 type wiki_edit_base = {
   slug : string;
-  revision : int;
-  sha256 : string;
+  replaces : Wire_wiki.wiki_version option;
+      (** The page a save from the form is over; [None] once that page is gone. *)
   source : Wire_wiki.wiki_source;
   tags : string list;
 }

@@ -476,6 +476,12 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_prompt_override { write; modal_submission_id } ->
       let result = read (Wire_prompts.decode_write_outcome write) in
       say (Reply_prompt_override { modal_submission_id; write; result })
+  | Post_wiki_page { save; modal_submission_id } ->
+      let result = read Wire_wiki.decode_wiki_save in
+      (match result with
+       | Ok (Wire_wiki.Wiki_saved _) -> Executor_state.forget_saved_wiki_draft t save
+       | Ok (Wire_wiki.Wiki_moved _ | Wire_wiki.Wiki_refused _) | Error _ -> ());
+      say (Reply_wiki_save { modal_submission_id; save; result })
   | Post_preset_save { name; _ } -> preset_changed name ~ko:"프리셋 저장" ~en:"Preset saved"
   | Post_preset_create { name; _ } -> preset_changed name ~ko:"프리셋 생성" ~en:"Preset created"
   | Post_preset_restore { name } ->
@@ -545,8 +551,6 @@ let put t ~epoch (req : Cmd.put_request) =
           ~content_type:"application/json" ~body endpoint ~path)
   in
   match req with
-  | Put_wiki_page { page; _ } ->
-      say (Reply_wiki_put { page; result = read Wire_wiki.decode_wiki_put_result })
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       let result = read (Wire_account.decode_key_replace_response ~provider_account_id) in
       say (Reply_ma_setup_account_key_replace { provider_account_id; result })

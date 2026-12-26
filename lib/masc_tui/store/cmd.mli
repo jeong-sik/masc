@@ -595,6 +595,10 @@ type post_request =
       write : Wire_prompts.write;
       modal_submission_id : int option;
     }
+  | Post_wiki_page of {
+      save : Wire_wiki.wiki_save;
+      modal_submission_id : int option;
+    }
   | Post_preset_save of { name : string; description : string }
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
@@ -645,7 +649,6 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;

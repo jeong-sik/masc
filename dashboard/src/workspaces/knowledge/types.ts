@@ -2,7 +2,6 @@
  * Knowledge Workspace (`3 Knowledge`) — Shared Props, Wire Types, Decoders & Helpers.
  *
  * Covers:
- * - Librarian Wiki: V2Envelope types + sanitized Markdown (`marked` + `dompurify`) + CAS 409 diff helper (`diff`).
  * - Artifacts: Sandboxed HTML (`sandbox=""`), Markdown, and supported document previews.
  * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`) and all 5 Librarian Recovery Acts.
  */
@@ -26,91 +25,7 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-// ── 1. Librarian Wiki Types (`#36`, V2Envelope) & CAS Conflict Diff ───────
-
-export type WikiSource = 'direct_experience' | 'research' | 'experiment' | 'observation'
-
-export const WIKI_SOURCES: readonly WikiSource[] = [
-  'direct_experience',
-  'research',
-  'experiment',
-  'observation',
-] as const
-
-/** Every link kind the server writes in `outgoing_links[].kind`
- * (`link_to_json` in lib/server/server_dashboard_http_wiki.ml). */
-export const WIKI_LINK_KINDS = [
-  'page',
-  'own_file',
-  'external',
-  'invalid_name',
-  'unsupported:anchor',
-  'unsupported:scheme',
-  'unsupported:path',
-  'unsupported:not_markdown',
-  'unsupported:wikilink',
-] as const
-
-export type WikiLinkKind = (typeof WIKI_LINK_KINDS)[number]
-
-export interface WikiOutgoingLink {
-  readonly text: string
-  readonly kind: WikiLinkKind
-  readonly target: string
-  readonly raw: string
-  readonly line: number
-  readonly exists: boolean | null
-}
-
-export interface WikiLintFinding {
-  readonly kind: string
-  readonly subject: string
-  readonly page?: string
-  readonly line?: number
-  readonly target?: string
-  readonly form?: string
-  readonly file?: string
-  readonly reason?: string
-}
-
-/** One page. A shared source sends only `slug`, `sha256`, `body_markdown` and the
- * frontmatter `title`, `revision` and `tags`; the other fields are `null` there,
- * and the page is not editable. */
-export interface WikiPageData {
-  readonly page: string | null
-  readonly slug: string
-  readonly file: string | null
-  readonly frontmatter: {
-    readonly title: string
-    readonly summary: string | null
-    readonly source: WikiSource | null
-    readonly author: string | null
-    readonly created: string | null
-    readonly updated: string | null
-    readonly revision: number
-    readonly tags: readonly string[]
-  }
-  readonly sha256: string
-  readonly body_markdown: string
-  readonly outgoing_links: readonly WikiOutgoingLink[] | null
-  readonly backlinks: readonly string[] | null
-  readonly lint_findings: readonly WikiLintFinding[] | null
-}
-
-export interface WikiPutRespData {
-  readonly action: 'created' | 'updated'
-  readonly slug: string
-  readonly revision: number
-  readonly sha256: string
-  readonly warnings: readonly string[]
-}
-
-export interface LineDiffChunk {
-  readonly kind: 'equal' | 'added' | 'removed'
-  readonly text: string
-}
-
-// ── 2. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
+// ── 1. Lean Artifacts Types (HTML & Markdown ONLY — Zero Office/HWP/PDF) ──
 
 export interface PublishedArtifactItem {
   readonly id: string
@@ -154,7 +69,7 @@ export interface ArtifactDocumentData {
   readonly share: ArtifactShareState
 }
 
-// ── 3. World Memory & Librarian Recovery Types (`#36`) ────────────────────
+// ── 2. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
 export interface WorldClaimRow {
   readonly claimId: string

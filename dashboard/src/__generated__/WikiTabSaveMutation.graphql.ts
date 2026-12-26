@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<2d5dae88aaca90c74356f984696b4f25>>
- * @relayHash 1fcb9930a351379a9c4d87f43f3d2deb
+ * @generated SignedSource<<857c76146387a2fa34025ea0e800c636>>
+ * @relayHash e02f9a6676531222bdcbb36100f7104c
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 0038323cb9fb42d28a2514fd3ae2aeed546c5531a47c5aef2d79a6db5d1a6afb
+// @relayRequestID 1c6f8b0952a4aa6b865223bfe6e8b3242b7f8dc04da53c6e5531d4bee05cf717
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -32,26 +32,22 @@ export type WikiTabSaveMutation$data = {
   readonly saveWikiPage: {
     readonly __typename: "SaveWikiPageConflict";
     readonly currentPage: {
-      readonly " $fragmentSpreads": FragmentRefs<"WikiPageDetail_inline" | "WikiPageDetail_page">;
+      readonly " $fragmentSpreads": FragmentRefs<"WikiPageDetail_page" | "WikiUnsavedDrafts_page">;
     } | null | undefined;
-    readonly message: string;
   } | {
     readonly __typename: "SaveWikiPageSuccess";
     readonly action: WikiSaveAction;
-    readonly missingMediaRefs: ReadonlyArray<string>;
     readonly revision: number;
     readonly savedPage: {
-      readonly " $fragmentSpreads": FragmentRefs<"WikiPageDetail_page">;
+      readonly " $fragmentSpreads": FragmentRefs<"WikiPageDetail_page" | "WikiUnsavedDrafts_page">;
     } | null | undefined;
     readonly sha256: string;
-    readonly slug: string;
     readonly warnings: ReadonlyArray<string>;
   } | {
     readonly __typename: "SaveWikiPageUnavailable";
     readonly message: string;
   } | {
     readonly __typename: "SaveWikiPageValidationFailure";
-    readonly field: string | null | undefined;
     readonly message: string;
   } | {
     // This will never be '%other', but we need some
@@ -97,108 +93,154 @@ v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "slug",
+  "name": "revision",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "revision",
+  "name": "sha256",
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "sha256",
+  "name": "warnings",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "warnings",
+  "name": "slug",
   "storageKey": null
 },
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "missingMediaRefs",
+  "name": "title",
   "storageKey": null
 },
 v9 = {
+  "alias": null,
   "args": null,
-  "kind": "FragmentSpread",
-  "name": "WikiPageDetail_page"
+  "kind": "ScalarField",
+  "name": "summary",
+  "storageKey": null
 },
 v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "message",
+  "name": "source",
   "storageKey": null
 },
 v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "file",
+  "name": "tags",
   "storageKey": null
 },
 v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "bodyMarkdown",
+  "storageKey": null
+},
+v13 = [
+  {
+    "args": null,
+    "kind": "FragmentSpread",
+    "name": "WikiPageDetail_page"
+  },
+  {
+    "kind": "InlineDataFragmentSpread",
+    "name": "WikiUnsavedDrafts_page",
+    "selections": [
+      (v7/*:: as any*/),
+      (v8/*:: as any*/),
+      (v9/*:: as any*/),
+      (v10/*:: as any*/),
+      (v11/*:: as any*/),
+      (v4/*:: as any*/),
+      (v5/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "WikiPageDetail",
+        "kind": "LinkedField",
+        "name": "detail",
+        "plural": false,
+        "selections": [
+          (v12/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ],
+    "args": null,
+    "argumentDefinitions": ([]/*:: as any*/)
+  }
+],
+v14 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "message",
+    "storageKey": null
+  }
+],
+v15 = {
+  "kind": "InlineFragment",
+  "selections": (v14/*:: as any*/),
+  "type": "SaveWikiPageValidationFailure",
+  "abstractKey": null
+},
+v16 = {
+  "kind": "InlineFragment",
+  "selections": (v14/*:: as any*/),
+  "type": "SaveWikiPageUnavailable",
+  "abstractKey": null
+},
+v17 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "file",
+  "storageKey": null
+},
+v18 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "kind",
   "storageKey": null
 },
-v13 = {
+v19 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "target",
   "storageKey": null
 },
-v14 = {
+v20 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "line",
   "storageKey": null
 },
-v15 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "id",
-    "storageKey": null
-  },
-  (v4/*:: as any*/),
-  (v11/*:: as any*/),
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "title",
-    "storageKey": null
-  },
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "summary",
-    "storageKey": null
-  },
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "source",
-    "storageKey": null
-  },
+v21 = [
+  (v7/*:: as any*/),
+  (v17/*:: as any*/),
+  (v8/*:: as any*/),
+  (v9/*:: as any*/),
+  (v10/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -220,15 +262,9 @@ v15 = [
     "name": "updated",
     "storageKey": null
   },
+  (v4/*:: as any*/),
+  (v11/*:: as any*/),
   (v5/*:: as any*/),
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "tags",
-    "storageKey": null
-  },
-  (v6/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -237,13 +273,7 @@ v15 = [
     "name": "detail",
     "plural": false,
     "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "bodyMarkdown",
-        "storageKey": null
-      },
+      (v12/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -259,8 +289,8 @@ v15 = [
             "name": "text",
             "storageKey": null
           },
-          (v12/*:: as any*/),
-          (v13/*:: as any*/),
+          (v18/*:: as any*/),
+          (v19/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -268,7 +298,7 @@ v15 = [
             "name": "raw",
             "storageKey": null
           },
-          (v14/*:: as any*/),
+          (v20/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -301,7 +331,7 @@ v15 = [
         "name": "lintFindings",
         "plural": true,
         "selections": [
-          (v12/*:: as any*/),
+          (v18/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -316,9 +346,9 @@ v15 = [
             "name": "page",
             "storageKey": null
           },
-          (v11/*:: as any*/),
-          (v14/*:: as any*/),
-          (v13/*:: as any*/),
+          (v17/*:: as any*/),
+          (v20/*:: as any*/),
+          (v19/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -338,31 +368,15 @@ v15 = [
       }
     ],
     "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "id",
+    "storageKey": null
   }
-],
-v16 = {
-  "kind": "InlineFragment",
-  "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "field",
-      "storageKey": null
-    },
-    (v10/*:: as any*/)
-  ],
-  "type": "SaveWikiPageValidationFailure",
-  "abstractKey": null
-},
-v17 = {
-  "kind": "InlineFragment",
-  "selections": [
-    (v10/*:: as any*/)
-  ],
-  "type": "SaveWikiPageUnavailable",
-  "abstractKey": null
-};
+];
 return {
   "fragment": {
     "argumentDefinitions": (v0/*:: as any*/),
@@ -386,8 +400,6 @@ return {
               (v4/*:: as any*/),
               (v5/*:: as any*/),
               (v6/*:: as any*/),
-              (v7/*:: as any*/),
-              (v8/*:: as any*/),
               {
                 "alias": "savedPage",
                 "args": null,
@@ -395,9 +407,7 @@ return {
                 "kind": "LinkedField",
                 "name": "page",
                 "plural": false,
-                "selections": [
-                  (v9/*:: as any*/)
-                ],
+                "selections": (v13/*:: as any*/),
                 "storageKey": null
               }
             ],
@@ -407,7 +417,6 @@ return {
           {
             "kind": "InlineFragment",
             "selections": [
-              (v10/*:: as any*/),
               {
                 "alias": "currentPage",
                 "args": null,
@@ -415,24 +424,15 @@ return {
                 "kind": "LinkedField",
                 "name": "page",
                 "plural": false,
-                "selections": [
-                  (v9/*:: as any*/),
-                  {
-                    "kind": "InlineDataFragmentSpread",
-                    "name": "WikiPageDetail_inline",
-                    "selections": (v15/*:: as any*/),
-                    "args": null,
-                    "argumentDefinitions": []
-                  }
-                ],
+                "selections": (v13/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "SaveWikiPageConflict",
             "abstractKey": null
           },
-          (v16/*:: as any*/),
-          (v17/*:: as any*/)
+          (v15/*:: as any*/),
+          (v16/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -462,8 +462,6 @@ return {
               (v4/*:: as any*/),
               (v5/*:: as any*/),
               (v6/*:: as any*/),
-              (v7/*:: as any*/),
-              (v8/*:: as any*/),
               {
                 "alias": "savedPage",
                 "args": null,
@@ -471,7 +469,7 @@ return {
                 "kind": "LinkedField",
                 "name": "page",
                 "plural": false,
-                "selections": (v15/*:: as any*/),
+                "selections": (v21/*:: as any*/),
                 "storageKey": null
               }
             ],
@@ -481,7 +479,6 @@ return {
           {
             "kind": "InlineFragment",
             "selections": [
-              (v10/*:: as any*/),
               {
                 "alias": "currentPage",
                 "args": null,
@@ -489,31 +486,31 @@ return {
                 "kind": "LinkedField",
                 "name": "page",
                 "plural": false,
-                "selections": (v15/*:: as any*/),
+                "selections": (v21/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "SaveWikiPageConflict",
             "abstractKey": null
           },
-          (v16/*:: as any*/),
-          (v17/*:: as any*/)
+          (v15/*:: as any*/),
+          (v16/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "1fcb9930a351379a9c4d87f43f3d2deb",
-    "id": "0038323cb9fb42d28a2514fd3ae2aeed546c5531a47c5aef2d79a6db5d1a6afb",
+    "cacheID": "e02f9a6676531222bdcbb36100f7104c",
+    "id": "1c6f8b0952a4aa6b865223bfe6e8b3242b7f8dc04da53c6e5531d4bee05cf717",
     "metadata": {},
     "name": "WikiTabSaveMutation",
     "operationKind": "mutation",
-    "text": "mutation WikiTabSaveMutation(\n  $input: SaveWikiPageInput!\n) {\n  saveWikiPage(input: $input) {\n    __typename\n    ... on SaveWikiPageSuccess {\n      action\n      slug\n      revision\n      sha256\n      warnings\n      missingMediaRefs\n      savedPage: page {\n        ...WikiPageDetail_page\n        id\n      }\n    }\n    ... on SaveWikiPageConflict {\n      message\n      currentPage: page {\n        ...WikiPageDetail_page\n        ...WikiPageDetail_inline\n        id\n      }\n    }\n    ... on SaveWikiPageValidationFailure {\n      field\n      message\n    }\n    ... on SaveWikiPageUnavailable {\n      message\n    }\n  }\n}\n\nfragment WikiPageDetail_inline on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n\nfragment WikiPageDetail_page on WikiPage {\n  id\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n"
+    "text": "mutation WikiTabSaveMutation(\n  $input: SaveWikiPageInput!\n) {\n  saveWikiPage(input: $input) {\n    __typename\n    ... on SaveWikiPageSuccess {\n      action\n      revision\n      sha256\n      warnings\n      savedPage: page {\n        ...WikiPageDetail_page\n        ...WikiUnsavedDrafts_page\n        id\n      }\n    }\n    ... on SaveWikiPageConflict {\n      currentPage: page {\n        ...WikiPageDetail_page\n        ...WikiUnsavedDrafts_page\n        id\n      }\n    }\n    ... on SaveWikiPageValidationFailure {\n      message\n    }\n    ... on SaveWikiPageUnavailable {\n      message\n    }\n  }\n}\n\nfragment WikiPageDetail_page on WikiPage {\n  slug\n  file\n  title\n  summary\n  source\n  author\n  created\n  updated\n  revision\n  tags\n  sha256\n  detail {\n    bodyMarkdown\n    outgoingLinks {\n      text\n      kind\n      target\n      raw\n      line\n      exists\n      shape\n    }\n    backlinks\n    lintFindings {\n      kind\n      subject\n      page\n      file\n      line\n      target\n      form\n      reason\n    }\n  }\n}\n\nfragment WikiUnsavedDrafts_page on WikiPage {\n  slug\n  title\n  summary\n  source\n  tags\n  revision\n  sha256\n  detail {\n    bodyMarkdown\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "ff8f101e4acc55c8485b32b6ca063ce5";
+(node as any).hash = "7e545a60ae2f079d243446fe444da07d";
 
 export default node;

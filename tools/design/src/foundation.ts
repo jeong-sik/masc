@@ -15,9 +15,10 @@
 // A definition gives a name its value, often from other names. It stands under
 // the facet it belongs to, so that one design can take the colours or the type
 // of another. A promise says what every drawing keeps, and is checked against
-// what was drawn. Both can say why. This module reads the text and computes the
-// values; which order the names come in, and whether one is missing or runs in
-// a circle, is asked of `order`, so that the add-on decides it in one place.
+// what was drawn. Both can say why. This module reads the text, and `values`
+// computes what the names come to, in an order that it is given. Which order
+// that is, and whether a name is missing or the names run in a circle, the
+// add-on decides with its proven code, and `order` on the command line.
 import { type Expression, namesIn, readValue, Refusal, refuse, tokens, type Unit } from './expression.ts'
 
 /**
@@ -50,7 +51,8 @@ export const MEASURES = {
 } as const satisfies Record<string, number>
 export type Measure = keyof typeof MEASURES
 
-export interface Promise_ {
+/** What a line that begins with "keep" promises. */
+export interface Keep {
   readonly line: number
   readonly measure: Measure
   readonly of: readonly string[]
@@ -81,7 +83,7 @@ export interface Row {
   readonly key: string
   readonly sort: Sort
   readonly text: string
-  readonly made: Definition | Promise_ | undefined
+  readonly made: Definition | Keep | undefined
   readonly wrong: string | undefined
 }
 
@@ -89,7 +91,7 @@ export interface Foundation {
   readonly name: string
   readonly about: string | undefined
   readonly definitions: readonly Definition[]
-  readonly promises: readonly Promise_[]
+  readonly promises: readonly Keep[]
 }
 
 export interface Problem { readonly line: number; readonly why: string }
@@ -119,7 +121,7 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
 
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
 
-function promise(rest: string, line: number): Promise_ {
+function promise(rest: string, line: number): Keep {
   const [text, because] = splitReason(rest)
   const m = PROMISE.exec(text)
   if (!m) return refuse('write a promise as "keep measure <= bound"')
@@ -149,9 +151,9 @@ function promise(rest: string, line: number): Promise_ {
 }
 
 /** What a promise is about. A foundation makes one promise about a thing. */
-const keyOf = ({ measure, of }: Pick<Promise_, 'measure' | 'of'>) => `keep ${measure}${of.length ? `(${of.join(', ')})` : ''}`
-const isPromise = (made: Definition | Promise_): made is Promise_ => 'measure' in made
-export const sortOf = (made: Definition | Promise_): Sort => (isPromise(made) ? `keep ${WATCHES[made.measure]}` : made.facet ?? 'top')
+const keyOf = ({ measure, of }: Pick<Keep, 'measure' | 'of'>) => `keep ${measure}${of.length ? `(${of.join(', ')})` : ''}`
+const isPromise = (made: Definition | Keep): made is Keep => 'measure' in made
+export const sortOf = (made: Definition | Keep): Sort => (isPromise(made) ? `keep ${WATCHES[made.measure]}` : made.facet ?? 'top')
 
 const attempt = <T>(work: () => T): { readonly made: T; readonly wrong: undefined } | { readonly made: undefined; readonly wrong: string } => {
   try { return { made: work(), wrong: undefined } }
@@ -221,7 +223,7 @@ export function readFoundation(source: string): Read<Foundation> {
 
 export interface Need { readonly name: string; readonly needs: readonly string[] }
 /** The names that a value is made of, or that a promise is about. */
-export const needsOf = (made: Definition | Promise_): string[] => [...new Set(isPromise(made) ? made.of : [...namesIn(made.value), ...namesIn(made.dark)])]
+export const needsOf = (made: Definition | Keep): string[] => [...new Set(isPromise(made) ? made.of : [...namesIn(made.value), ...namesIn(made.dark)])]
 /** Every name with the names its value is made of, in the order written. */
 export const needs = ({ definitions }: Foundation): Need[] => definitions.map(d => ({ name: d.name, needs: needsOf(d) }))
 

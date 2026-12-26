@@ -8,12 +8,12 @@ import { type Definition, type Facet, FACETS, type Foundation, needsOf } from '.
 export interface Taken { readonly facet: Facet; readonly from: Foundation }
 export interface Crossed {
   readonly foundation: Foundation
-  /** Names of the taken facets that keep their value: neither their own line nor any that they are made of was taken. */
+  /** Every name of the design that keeps its value: neither its own line nor any that it is made of was taken. */
   readonly stays: readonly string[]
 }
 
 export function cross(name: string, base: Foundation, taken: readonly Taken[]): Crossed {
-  const lines = new Map(base.definitions.map(d => [d.name, d])), facets = new Set(taken.map(t => t.facet))
+  const lines = new Map(base.definitions.map(d => [d.name, d]))
   for (const { facet, from } of taken) {
     const theirs = new Map(from.definitions.map(d => [d.name, d]))
     // A name that a taken line is made of comes along when there is none here.
@@ -25,7 +25,7 @@ export function cross(name: string, base: Foundation, taken: readonly Taken[]): 
   }
   const ours = new Map(base.definitions.map(d => [d.name, d]))
   const keeps = (d: Definition): boolean => lines.get(d.name) === d && needsOf(d).every(n => { const own = ours.get(n); return !own || keeps(own) })
-  const stays = base.definitions.filter(d => d.facet && facets.has(d.facet) && keeps(d)).map(d => d.name)
+  const stays = base.definitions.filter(keeps).map(d => d.name)
   return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
 }
 

@@ -44,12 +44,13 @@ test('a facet is taken whole, with the names its lines are made of, and the desi
   assert.deepEqual(both.definitions.filter(d => d.facet === 'colour').map(d => d.name).sort(), ['char', 'ember', 'ink', 'paper', 'seal'])
   assert.deepEqual(values.get('text.size')!.light, { kind: 'number', unit: 'px', narrow: 16, wide: 16 })
   // The seal is a colour of its own, so nothing tells it to change.
-  assert.deepEqual(stays, ['seal'])
+  assert.deepEqual(stays, ['seal', 'text.size', 'title.size', 'gap'])
   assert.deepEqual(both.promises.map(p => p.text).sort(), ['contrast(ink, paper) >= 7', 'sizes <= 5'])
 })
 
 test('what is not taken follows what is: a gap made from the text size follows the new text size', () => {
-  const values = valuesOf(cross('both', clay, [{ facet: 'scale', from: night }]).foundation)
+  const { foundation, stays } = cross('both', clay, [{ facet: 'scale', from: night }]), values = valuesOf(foundation)
+  assert.deepEqual(stays, ['paper', 'ink', 'seal'])
   assert.deepEqual(values.get('gap')!.light, { kind: 'number', unit: 'px', narrow: 40, wide: 40 })
   assert.deepEqual(values.get('title.size')!.light, { kind: 'number', unit: 'px', narrow: 60, wide: 60 })
 })

@@ -1,5 +1,5 @@
 // The foundation as CSS custom properties. `title.size` is var(--title-size).
-import { type Colour, toHex, toRgb } from './colour.ts'
+import { type Colour, toHex } from './colour.ts'
 import type { Span, Value } from './expression.ts'
 import type { Foundation } from './foundation.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
@@ -66,5 +66,3 @@ export function describe(value: Value): string {
     case 'shadow': return `shadow(${[value.x, value.y, value.blur].map(describe).join(', ')}, ${toHex(value.colour)})`
   }
 }
-
-export { toHex, toRgb }

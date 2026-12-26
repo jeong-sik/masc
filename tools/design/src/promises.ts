@@ -5,7 +5,7 @@ import { contrast, toRgb } from './colour.ts'
 import { measured } from './eyes/counts.ts'
 import type { Seen } from './eyes/look.ts'
 import { area } from './eyes/palette.ts'
-import { type Measure, type Promise_, sortOf } from './foundation.ts'
+import { type Measure, type Keep, sortOf } from './foundation.ts'
 import { nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { inParts, type Share, toNumber, written } from './share.ts'
@@ -20,7 +20,7 @@ const colourOf = (settled: Settled | undefined, dark: boolean) => {
   return value?.kind === 'colour' ? value.colour : undefined
 }
 
-function read({ measure, of }: Promise_, values: Values, seen: Seen): Share | undefined {
+function read({ measure, of }: Keep, values: Values, seen: Seen): Share | undefined {
   const [first, second] = of.map(name => colourOf(values.get(name), seen.frame.dark))
   if (measure === 'area') return first && area(seen.tally, toRgb(first))
   const value = measure === 'contrast' ? (first && second ? contrast(first, second) : null) : measured(seen.counts, measure)
@@ -28,13 +28,13 @@ function read({ measure, of }: Promise_, values: Values, seen: Seen): Share | un
 }
 
 /** A share of the picture is written in percent. */
-const bound = ({ measure }: Promise_, value: number): Share => { const [parts, whole] = written(value); return [parts, measure === 'area' ? whole * PERCENT : whole] }
+const bound = ({ measure }: Keep, value: number): Share => { const [parts, whole] = written(value); return [parts, measure === 'area' ? whole * PERCENT : whole] }
 
 const past = (value: number, low: number, high: number) => Math.max(low - value, value - high)
 /** Two digits, cut so that a number outside its bound never reads as the bound. */
 const told = (value: number, low: number, high: number) => String((value < low ? Math.floor(value * 100) : value > high ? Math.ceil(value * 100) : Math.round(value * 100)) / 100)
 
-export const hold = (promises: readonly Promise_[], values: Values, seen: readonly Seen[]): Bound[] => promises.map(promise => {
+export const hold = (promises: readonly Keep[], values: Values, seen: readonly Seen[]): Bound[] => promises.map(promise => {
   const { low, high, unit, text } = promise, scale = promise.measure === 'area' ? PERCENT : 1
   const readings = seen.flatMap(one => {
     const value = read(promise, values, one), number = value && toNumber(value) * scale

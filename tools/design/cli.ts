@@ -89,10 +89,11 @@ else switch (verb) {
     break
   case 'cross': {
     const taken = await Promise.all(FACETS.flatMap(facet => { const from = values[facet]; return from ? [foundationAt(from).then(f => ({ facet, from: f }))] : [] }))
-    const made = cross(values.name, await foundationAt(file), taken)
+    const base = await foundationAt(file), made = cross(values.name, base, taken), facets = new Set(taken.map(t => t.facet))
     valued(made.foundation)
     process.stdout.write(write(made.foundation))
-    if (made.stays.length) process.stderr.write(`these keep their value, because neither they nor what they are made of was taken: ${made.stays.join(', ')}\n`)
+    const left = made.stays.filter(name => { const facet = base.definitions.find(d => d.name === name)?.facet; return facet && facets.has(facet) })
+    if (left.length) process.stderr.write(`these keep their value, because neither they nor what they are made of was taken: ${left.join(', ')}\n`)
     break
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break

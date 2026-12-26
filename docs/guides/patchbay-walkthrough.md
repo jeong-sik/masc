@@ -40,11 +40,15 @@
 
 ### 채널의 요청과 도구 실행 승인
 
-[Slack에 초대한 손님](slack-keeper-app.ko.md#채널-요청과-승인)이 Keeper와 대화하려면
-**같은 Keeper 카드**에 수신과 답장 케이블이 모두 필요합니다. 양쪽의 **원문 작성자**에
-**초대받은 손님**을 포함하세요. 등록한 Slack 주인과 [Discord 사용자](../CONNECTOR-CONFIG-SCHEMA.md#discord-messages-files-and-controls)는
-각 서비스의 수신 조건을 충족하면 이 케이블이 없어도 기본 경로로 대화할 수 있습니다.
-케이블을 잇거나 **모든 작성자**를 선택해도 Slack 초대나 Discord 채널 권한이 생기지 않습니다.
+등록한 Slack 주인과 [Discord 사용자](../CONNECTOR-CONFIG-SCHEMA.md#discord-messages-files-and-controls)는
+각 서비스의 수신 조건을 충족하면 케이블 없이도 기본 경로로 대화할 수 있습니다.
+[Slack에 초대한 손님](slack-keeper-app.ko.md#채널-요청과-승인)에게는 채널 경로가 필요합니다.
+수신과 답장 양쪽의 **원문 작성자**에 **초대받은 손님**을 포함하세요.
+**모든 작성자**를 선택해도 Slack 초대나 Discord 채널 권한이 생기지 않습니다.
+
+채널 경로를 직접 만들 때는 작성자와 관계없이 **같은 Keeper 카드에 수신과 답장을 한 쌍으로**
+연결해야 패치를 켜서 저장할 수 있습니다. 예를 들어 Discord 답장을 검토할 때도
+수신 케이블을 연결하고 검토 단계는 답장 케이블에 둡니다.
 
 | 하려는 일 | Rack에서 설정할 곳 |
 | --- | --- |

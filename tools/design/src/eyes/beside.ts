@@ -44,13 +44,16 @@ function marginOf(own: Lettered, words: readonly Lettered[], { boxes, figures, w
 interface Seam { readonly a: string; readonly b: string; readonly long: number }
 /** Two surfaces that would touch, but for one pixel of what is behind both of them. Where there are more, a line between the things of a row is meant. */
 function seamsIn({ facts: { boxes, page }, nodes }: Sight): Seam[] {
-  const THICK = 4, LONG = 24, MOST = 0.9
+  const THICK = 4, LONG = 24, MOST = 0.9, ROUNDED = 0.2
   const by = new Map(boxes.map(b => [b.at, b]))
   const surfaces = nodes.flatMap(n => { const box = by.get(n.mark), fill = box?.fill ?? null; return fill !== null || n.behind || n.tag === 'img' ? [{ ...n, fill, cast: !!box?.shadow }] : [] })
   type Surface = (typeof surfaces)[number]
   const plain = surfaces.filter(s => !s.cast && s.w >= THICK && s.h >= THICK)
-  // A browser draws from one whole pixel to another.
-  const isOff = (a: Surface, b: Surface, down: boolean) => Math.round(down ? b.y : b.x) - Math.round(down ? foot(a) : end(a)) === 1
+  /** A browser draws from one whole pixel to another. Places and sizes come in tenths, each rounded for itself, so two that touch can seem a little apart. */
+  const isOff = (a: Surface, b: Surface, down: boolean) => {
+    const from = down ? foot(a) : end(a), to = down ? b.y : b.x
+    return to - from > ROUNDED && Math.round(to) - Math.round(from) === 1
+  }
   const between = (a: Surface, b: Surface, down: boolean): Seam[] => {
     const from = down ? Math.max(a.x, b.x) : Math.max(a.y, b.y), long = (down ? Math.min(end(a), end(b)) : Math.min(foot(a), foot(b))) - from
     if (long < LONG || long < MOST * (down ? Math.min(a.w, b.w) : Math.min(a.h, b.h))) return []

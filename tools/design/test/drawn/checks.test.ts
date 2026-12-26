@@ -136,6 +136,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a text that is drawn into the margin on purpose, and one that leaves a room whose end nobody sees', [],
     `${lined('Bread')}${lined('Coffee')}<p style="margin:0 -12px 0 0;text-align:right">Open from nine to six</p><p style="width:60px;white-space:nowrap">Closed on Monday</p>`],
   ['a line of the page between two surfaces that nearly touch', ['seam'], surface(`background:${DARK}`) + surface('margin-top:1px;background:#b5532a')],
+  ['two surfaces that touch half way between two pixels', [], `<div style="padding-top:.24px">${surface(`height:30.24px;background:${DARK}`)}${surface('background:#b5532a')}</div>`],
   ['a line that is drawn between two surfaces, and one between each two of a row', [],
     surface(`background:${DARK}`) + surface('height:1px;background:#6b7280') + surface('margin-bottom:20px;background:#b5532a') + row(1, 1, 1)],
   ['two cards in a box that shows one of them and nothing of the other', ['sideways'],

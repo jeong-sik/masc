@@ -196,6 +196,20 @@ let test_connection_changes () =
   in
   let patch = Wire_observer.Dataset_changed {dataset = `Patchbay; keeper = None} in
   let rereads m cmds = has m (Cmd.Get_addon_impact target) cmds in
+  let shown, _ = reply confirmation answer in
+  let changed, cmds = notice shown patch in
+  Alcotest.(check bool) "refresh a visible detach confirmation without closing it" true
+    (Option.is_some changed.inline_modal && rereads changed cmds);
+  let later, cmds = notice changed Wire_observer.Schedule_store_changed in
+  Alcotest.(check bool) "coalesce another change during the confirmation read" false (rereads later cmds);
+  let next, cmds = reply later answer in
+  Alcotest.(check bool) "ignore the old summary and reread while the confirmation stays open" true
+    (rereads next cmds && match next.runtime.addon_detail with
+     | Some (Impact (held, slot)) -> held = target && Observed.is_loading slot
+     | Some (Journal _) | None -> false);
+  let help = { ready with nav = { ready.nav with overlay = Some Nav.Help } } in
+  let _, cmds = notice help patch in
+  Alcotest.(check bool) "other overlays do not request the connections" false (rereads help cmds);
   List.iter (fun event ->
       let _, cmds = notice ready event in
       Alcotest.(check bool) "only this installation's connections changed" true

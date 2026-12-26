@@ -8,9 +8,19 @@ let visible (m : Model.t) =
   && Option.is_none m.runtime.machine_view
   && Rbac.is_allowed m.auth_session Rbac.Workspace_read
 
+let detach_kind (inst : Wire_lane_addons.addon_instance) =
+  Nav.Addon_detach_confirm { instance_id = inst.instance_id; title = inst.title }
+
+let shows_detail (m : Model.t) =
+  match m.nav.overlay with
+  | None -> true
+  | Some overlay ->
+      Option.exists (fun inst -> Nav.equal_overlay overlay (Nav.Inline_action (detach_kind inst)))
+        (Runtime_addons_store.selected_addon_instance m.runtime)
+
 let requested ~force (m : Model.t) =
   let rt = m.runtime in
-  if not (visible m) || Option.is_some m.nav.overlay || m.nav.filter_focused then []
+  if not (visible m && shows_detail m) || m.nav.filter_focused then []
   else match rt.addon_view with
   | History | Catalog | Browser -> []
   | Installations -> (

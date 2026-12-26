@@ -7,6 +7,7 @@ val requested : force:bool -> Model.t -> Cmd.get_request list
 val follow : now:Clock.Mono.t -> Model.t -> Cmd.t list -> Model.t * Cmd.t list
 
 val visible : Model.t -> bool
+val detach_kind : Wire_lane_addons.addon_instance -> Nav.inline_action_kind
 
 val impact :
   now:Clock.Mono.t -> target:Wire_addon_impact.target -> started_at:Clock.Mono.t ->

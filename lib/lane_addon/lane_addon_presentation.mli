@@ -1,5 +1,8 @@
 (** Package-authored display metadata. Display never changes observation truth. *)
-type format = Text | Number | Boolean | Json
+type format = Text | Number | Boolean | Json | Url
+(** [Url] names a public page offered by a worker. An HTTPS address or an
+    HTTP page on 127.0.0.1 may be shown. User info, query and fragment are
+    refused. Reading a page address never requests the page. *)
 type row_action = {
   lane_id : string;
   label : string;

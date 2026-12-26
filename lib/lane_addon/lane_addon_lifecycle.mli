@@ -31,7 +31,6 @@ val authority_to_json : authority -> Yojson.Safe.t
 val authority_of_json : Yojson.Safe.t -> (authority, string) result
 val resource_to_json : resource -> Yojson.Safe.t
 val resource_of_json : Yojson.Safe.t -> (resource, string) result
-val resource_to_string : resource -> string
 val container_id : resource -> string option
 
 (** The engine a later command reached when it was not the recorded one. *)
@@ -131,6 +130,9 @@ val failure_detail : failure -> string
 (** The reason without the context [failure_to_string] adds, for events that
     already name their own context. *)
 val failed_to_string : failed -> string
+val failure_kind : failure -> string
+(** The tag alone, for events that must not include paths or worker diagnostics. *)
+
 val failure_to_json : failure -> Yojson.Safe.t
 val failure_of_json : Yojson.Safe.t -> (failure, string) result
 

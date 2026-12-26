@@ -3,7 +3,7 @@
 module Form = Update_submit_form
 
 val attach : Form.t -> Form.sent
-val detach : Form.t -> instance_id:string -> Form.sent
+val detach : Form.t -> target:Masc_tui_core.Nav.addon_removal -> Form.sent
 val invoke_action : Form.t -> instance_id:string -> Form.sent
 
 val act :

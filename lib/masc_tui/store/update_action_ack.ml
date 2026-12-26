@@ -4,8 +4,7 @@ let ack_closes_modal = function
   | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
   | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved -> false
 
-(* Harness acknowledgements identify the notes hash. Add-on acknowledgements
-   identify the instance even when its title or available actions change. *)
+(* Match a worker or the exact file being removed, independent of its title. *)
 let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
   modal.submitting
   &&
@@ -15,8 +14,8 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
       let field_hash = String.trim (Modal_form.modal_field_value ~key:"notes_hash" modal) in
       let current = if String.equal field_hash "" then String.trim initial else field_hash in
       String.equal current acknowledged
-  | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),
-    Nav.Addon_detach_confirm { instance_id; _ }
+  | Some (Nav.Addon_detach_confirm { target = acknowledged; _ }),
+    Nav.Addon_detach_confirm { target; _ } -> target = acknowledged
   | Some (Nav.Addon_invoke_action { instance_id = acknowledged; _ }),
     Nav.Addon_invoke_action { instance_id; _ } ->
       String.equal instance_id acknowledged
@@ -136,9 +135,19 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
         | Msg.Ack_close_modal_and_refresh ->
             m.config
       in
+      (* An attach changes the installation list, not the catalogue. Read
+         that list on success even if its change notice is still in flight. *)
+      let runtime =
+        if close_inline_modal && for_modal = Some Nav.Addon_attach_form
+           && Nav.equal_workspace nav.workspace Nav.Runtime
+           && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
+           && m.runtime.addon_view = Catalog then
+          Runtime_addons_store.set_view Installations m.runtime
+        else m.runtime
+      in
       let next =
         Model.with_toast ~now ~level:Model.Toast_success label
-          { m with nav; inline_modal; config }
+          { m with nav; inline_modal; config; runtime }
       in
       let cmds =
         if should_refresh then

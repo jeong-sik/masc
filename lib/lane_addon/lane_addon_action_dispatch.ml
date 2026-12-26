@@ -55,7 +55,15 @@ let install_action_settled_observer observer = action_settled_observer := observ
 (* Called with no mutex held, after the terminal receipt is on disk. The
    worker's run loop calls it, so an observer that raises must not end the
    worker. *)
-let notify_action_settled m (receipt : Lane_addon_action.receipt) =
+let notify_action_settled m e (receipt : Lane_addon_action.receipt) =
+  (* An action, its result, and even the caller's request id can contain
+     private data. Report only the state the host has committed. *)
+  let level = match receipt.state with
+    | Confirmed -> Log.Info
+    | Failed_before_effect | Outcome_unknown -> Log.Warn
+    | Queued | Running -> Log.Error in
+  let outcome = Lane_addon_action.state_name receipt.state in
+  Lane_addon_instance.log_event e level ~event:"action" ~outcome ("action " ^ outcome);
   try !action_settled_observer ~base_path:m.Lane_addon_instance.base_path ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id ~requester:receipt.requester
   with
@@ -77,8 +85,11 @@ let finalize_actions m e =
     Log.Misc.error "Lane action finalization: the receipt table has no move for request %s; receipt left as it is"
       receipt.request_id in
   let finish receipt = function
-    | Ok () -> notify_action_settled m receipt
-    | Error message -> Log.Misc.error "Lane action finalization persistence: %s" message in
+    | Ok () -> notify_action_settled m e receipt
+    | Error message ->
+        Lane_addon_instance.log_event e Log.Error ~event:"action" ~outcome:"persistence_failed"
+          "action receipt could not be saved";
+        Log.Misc.error "Lane action finalization persistence: %s" message in
   (match e.Lane_addon_instance.current_action with
    | None -> ()
    | Some current ->
@@ -121,7 +132,7 @@ let perform_action m e (c : Lane_addon_instance.connection) ({Lane_addon_instanc
   let settle_unasked place event detail =
     let receipt = {(after ~saved:queued.state place event queued) with detail = Some detail} in
     match save_action m receipt with
-    | Ok () -> e.Lane_addon_instance.current_action <- None; notify_action_settled m receipt
+    | Ok () -> e.Lane_addon_instance.current_action <- None; notify_action_settled m e receipt
     | Error error -> raise (Action_persistence_failed error) in
   let executor = match host_action with None -> Some c.Lane_addon_instance.resource | Some _ -> None in
   let running = {(after ~saved:queued.state "the dispatch record"
@@ -215,7 +226,7 @@ let perform_action m e (c : Lane_addon_instance.connection) ({Lane_addon_instanc
             uncertain (Printexc.to_string exn);
             Printexc.raise_with_backtrace exn backtrace) in
       (match saved with
-       | Ok () -> notify_action_settled m finished
+       | Ok () -> notify_action_settled m e finished
        | Error message -> raise (Action_persistence_failed ("action result persistence: " ^ message)))
 
 let retained_action_unlocked m ~instance_id ~request_id =

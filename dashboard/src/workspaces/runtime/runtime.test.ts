@@ -3709,6 +3709,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           manifest_path: path,
           execution_revision: 'previewed-curator',
+          impact: { complete: true, items: [{ kind: 'output', name: 'curated', detail: null, effect: 'provided' }] },
           package: { id: 'workspace-curator', revision: '0.1.7', title: path === otherManifestPath ? 'Alternate curator' : 'Workspace curator', binding_schema: { type: 'object', required: ['sources'] } },
           execution: {
             kind: 'container',
@@ -3801,6 +3802,8 @@ describe('workspaces/runtime', () => {
     ])
     expect(matchingRows[0]?.parentElement?.textContent).not.toContain('No such image')
     expect(matchingRows[1]?.parentElement?.textContent).toContain('No such image')
+    expect(container.querySelectorAll('[data-testid="addon-catalog-create-declaration"]')).toHaveLength(1)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="addon-preview-create-declaration"]')?.disabled).toBe(true)
     const otherBinding = '{"sources": [], "language": "en"}'
     expect((await bindingInput()).disabled).toBe(false)
     await write(await bindingInput(), otherBinding)
@@ -3817,10 +3820,12 @@ describe('workspaces/runtime', () => {
     delayedPreview = new Promise(resolve => { finishPreview = resolve })
     ;(await button('미리보기')).click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(container.querySelector('[data-testid="addon-catalog-image-unverified"]')?.textContent).toContain(otherManifestPath)
     expect(container.querySelector('[data-testid="addon-preview-create-declaration"]')).toBeNull()
     finishPreview(jsonResponse({
       manifest_path: otherManifestPath,
       execution_revision: 'another-path',
+      impact: { complete: true, items: [] },
       package: { ...expectedPackage, title: 'Alternate curator', binding_schema: null },
       execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
     }))
@@ -3831,6 +3836,7 @@ describe('workspaces/runtime', () => {
     delayedPreview = Promise.resolve(jsonResponse({
       manifest_path: manifestPath,
       execution_revision: 'updated-curator',
+      impact: { complete: true, items: [] },
       package: { ...expectedPackage, revision: '0.1.8', title: 'Updated curator', binding_schema: null },
       execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
     }))
@@ -3899,6 +3905,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           manifest_path: path,
           execution_revision: 'image-preview',
+          impact: { complete: true, items: [] },
           package: { id: path === pinnedPath ? 'output-statistics' : 'ready-curator', revision: '0.1.0',
             title: path === pinnedPath ? 'Output statistics' : 'Ready curator', binding_schema: null },
           execution: {

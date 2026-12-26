@@ -130,6 +130,7 @@ type ActiveForm =
 export interface AddonSchedulesCardProps {
   readonly installationId: string
   readonly canAdmin: boolean
+  readonly onChanged?: () => void
 }
 
 const INPUT_STYLE = {
@@ -139,7 +140,7 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 } as const
 
-export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesCardProps) {
+export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: AddonSchedulesCardProps) {
   const [open, setOpen] = useState(false)
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
   const [refreshing, setRefreshing] = useState(false)
@@ -257,6 +258,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
       setCancelReason('')
       pushShellToast(successToast, 'success')
       resourceCache.invalidateTopic('schedules')
+      onChanged?.()
       void loadSchedules()
     } finally {
       if (mutationReqIdRef.current === reqId) {

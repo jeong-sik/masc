@@ -50,10 +50,10 @@ it has none. Each entry is a link to that installation's address:
 id), not the worker `instance_id`, so the address survives a restart that
 re-creates the worker. The Add-ons tab resolves the address through
 `configuration.declarations[]`. An attached instance opens in the current list.
-When retained records exist, use `현재` and `지난 기록` to switch lists. A direct
-link follows its instance as it moves between those lists. After a detach
-the declaration keeps `instance_id: null`; the address then reaches the worker's
-retained record through its `addon_id`, and a re-attach selects the new worker.
+Use the history view to inspect earlier runs. A retained worker belongs
+to the installation only when its recorded owner and revision match.
+Several installations may share a package ID. The installation address
+stays the same when a worker restarts from the same declaration.
 A declaration that is absent shows an address-missing notice instead of silently
 opening the first instance. A category is still display metadata only: the menu
 grants nothing, and authority, attach/detach and live state remain on the
@@ -65,6 +65,36 @@ at `#/lanes/addons/<installation_id>/studio`. The Music API answers operators
 only, so this address needs the admin role. The Add-ons tab's
 `Music Studio 열기` button and the attachment `Music에서 열기` buttons build it
 from the installation that holds the lane.
+
+### Preview and inspection
+
+`GET /api/v1/lane-addons/package-preview?manifest_path=…` returns an
+`impact` object alongside the package. The port names are relative until an
+installation supplies a run and an ID. A manual attach does not create a
+declaration, an installation menu entry or a set of addressable patch jacks.
+
+`GET /api/v1/lane-addons?include_retained=false` returns the current
+inventory. Omit the parameter to include retained runs. Choose an installation
+and read `GET /api/v1/lane-addons/impact?installation_id=…`. Match the
+returned `installation_id`, `source_revision` and `desired_revision` against
+the selected declaration. Use `application` in the inventory to check whether
+the worker is running.
+
+Each item has a `kind`, a `name`, a nullable `detail` and an `effect`.
+
+| Effect | Meaning on removal |
+| --- | --- |
+| `provided` | The installation stops offering this feature. |
+| `dependent` | A patch, schedule, subscription or another installation keeps a reference. |
+| `retained` | The record or storage has its own lifetime. |
+
+A saved cable can be inactive. A subscription does not prove delivery.
+For an operator, a record input shows its configured source ID and kind.
+Repository IDs, path filters and record contents stay out of this response.
+Other readers cannot see record grants.
+An incomplete or restricted read sets `complete` to false. Read the links
+again after editing them. The declaration revision covers the declaration
+file only. Other stores may change independently.
 
 ### Browser workers and task spaces
 
@@ -107,9 +137,22 @@ places the lanes: the TUI Results view opens on the lane the first reading
 names, and Left/Right move in the order readings first name lanes. Lanes no
 reading names follow, by name. Reordering readings therefore changes which lane
 Results opens on. Supported formats
-are `text`, `number`, `boolean`, and `json`. Missing or wrongly typed values are
+are `text`, `number`, `boolean`, `json` and `url`. Missing or wrongly typed values are
 shown as unavailable, never zero or success. Original fields and evidence remain
 available in technical detail. Display metadata grants no action authority.
+
+Use `url` only for a public page that the worker serves or links to.
+For example, the camera worker reports its current loopback address.
+
+```json
+{"lane_id":"camera/status","path":["preview_url"],"label":"Preview","format":"url"}
+```
+
+The host reads the selected worker's committed row. The address must use
+HTTPS or HTTP on 127.0.0.1. Leave out credentials, queries and fragments.
+The host never fetches the page. A remote dashboard shows a loopback
+address as text. The operator opens it on the computer running the worker.
+Webhook deliveries use the installation's webhook configuration separately.
 
 `presentation.actions` declares row actions. Each entry is
 `{"lane_id", "label", "fixed", "from_row"}` and offers one lane action on the

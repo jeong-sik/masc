@@ -65,8 +65,8 @@ let submit (form : Form.t) =
   | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
       Accounts.send_turn form ~keeper_id ~expected_conversation_id
   | Nav.Addon_attach_form -> Addons.attach form
-  | Nav.Addon_detach_confirm { instance_id; title = _ } ->
-      Addons.detach form ~instance_id
+  | Nav.Addon_detach_confirm { target; title = _ } ->
+      Addons.detach form ~target
   | Nav.Addon_invoke_action { instance_id; action_names = _ } ->
       Addons.invoke_action form ~instance_id
   | Nav.Addon_act_form { instance_id; expected_incarnation } ->

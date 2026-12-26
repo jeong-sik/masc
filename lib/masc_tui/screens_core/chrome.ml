@@ -1815,7 +1815,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               && Nav.equal_workspace model.nav.workspace Nav.Runtime
               && Nav.equal_runtime_tab model.runtime.active_tab
                    Nav.Runtime_addons_browser
-              && model.runtime.addon_catalog_mode)
+              && model.runtime.addon_view <> Installations)
           || Pane_focus.is_keeper_config_active model
           || Option.is_some (Pane_focus.personal_memory_focused model)
           || (Nav.equal_workspace model.nav.workspace Nav.Work

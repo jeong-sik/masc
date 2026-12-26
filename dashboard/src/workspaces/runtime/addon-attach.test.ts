@@ -3,11 +3,13 @@ import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText } from './ad
 
 const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
 
-/** `package_preview_payload` as a 0.83.26 server answered it, cut to the fields the tab reads. */
+const impact = { complete: true, items: [{ kind: 'output', name: 'recap', detail: null, effect: 'provided' }] }
+
 function preview(bindingSchema: unknown) {
   return {
     manifest_path: manifestPath,
     execution_revision: 'preview-version',
+    impact,
     package: { id: 'workspace-curator', title: 'Workspace curator', revision: '0.1.7', binding_schema: bindingSchema },
     execution: { kind: 'container', image_name: 'masc-lane-workspace-curator:0.1.7', image: { state: 'available', digest: 'sha256:x' } },
   }
@@ -42,6 +44,7 @@ describe('decodePackagePreview', () => {
     expect(decodePackagePreview(preview(schema))).toEqual({
       manifest_path: manifestPath,
       execution_revision: 'preview-version',
+      impact,
       package: { id: 'workspace-curator', revision: '0.1.7', title: 'Workspace curator', binding_schema: schema },
       execution: { kind: 'container', imageIssue: null },
     })
@@ -49,6 +52,16 @@ describe('decodePackagePreview', () => {
 
   it('reads a package without a schema as null', () => {
     expect(decodePackagePreview(preview(null)).package.binding_schema).toBeNull()
+  })
+
+  it('refuses an absent impact and unknown changes instead of claiming the package has no effects', () => {
+    const pack = preview(null)
+    const item = { kind: 'action', name: 'route', detail: null, effect: 'provided' }
+    expect(() => decodePackagePreview({ ...pack, impact: undefined })).toThrow()
+    for (const change of [{ kind: 'next-kind' }, { effect: 'next-effect' }, { detail: false }, { name: '' }]) {
+      const invalid = { complete: true, items: [{ ...item, ...change }] }
+      expect(() => decodePackagePreview({ ...pack, impact: invalid })).toThrow()
+    }
   })
 
   it('refuses a schema that is not an object or null', () => {
@@ -60,5 +73,15 @@ describe('decodePackagePreview', () => {
     const answer = preview(null)
     const execution = { ...answer.execution, image: { state: 'pulling' } }
     expect(() => decodePackagePreview({ ...answer, execution })).toThrow(/pulling/)
+  })
+
+  it('requires the image inspection for a container and distinguishes a host process', () => {
+    const answer = preview(null)
+    for (const execution of [
+      { kind: 'remote' }, { kind: 'container' },
+      { kind: 'container', image: { state: 'unverified', detail: '   ' } },
+    ]) expect(() => decodePackagePreview({ ...answer, execution })).toThrow()
+    expect(decodePackagePreview({ ...answer, execution: { kind: 'host_process' } }).execution)
+      .toEqual({ kind: 'host_process', imageIssue: null })
   })
 })

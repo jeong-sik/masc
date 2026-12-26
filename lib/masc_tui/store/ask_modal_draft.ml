@@ -105,8 +105,20 @@ let ask_modal_build_answers (modal : Model.ask_modal) =
 
 let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
   let attn_id = "ask:" ^ ask_id in
-  if Attention.is_in_flight ~id:attn_id m.Model.attention then Model.Ask_live_in_flight
-  else
+  let installation =
+    match m.ask_modal with
+    | Some modal when String.equal modal.ask.ask_id ask_id -> modal.lane_addon_declaration_id
+    | Some _ | None -> None
+  in
+  match installation with
+  | Some id ->
+      let matches (row : Wire_lane_addons.lane_addon_ask_row) =
+        String.equal row.ask_id ask_id && String.equal row.declaration_id id
+      in
+      if List.exists matches (Runtime_addons_store.open_lane_addon_asks m.runtime)
+      then Model.Ask_live_open else Model.Ask_live_closed
+  | None when Attention.is_in_flight ~id:attn_id m.Model.attention -> Model.Ask_live_in_flight
+  | None ->
     let open_in_attention =
       List.exists
         (fun (e : Attention.entry) ->
@@ -123,14 +135,7 @@ let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
               false)
         m.Model.attention.items
     in
-    let open_in_lane_addons =
-      List.exists
-        (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
-          String.equal row.ask_id ask_id)
-        (Runtime_addons_store.open_lane_addon_asks m.Model.runtime)
-    in
-    if open_in_attention || open_in_lane_addons then Model.Ask_live_open
-    else Model.Ask_live_closed
+    if open_in_attention then Model.Ask_live_open else Model.Ask_live_closed
 
 let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Model.ask_modal =
   let per_question, cursor =

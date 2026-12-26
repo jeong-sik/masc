@@ -33,6 +33,12 @@ val configuration_json :
   ?detail:configuration_detail -> Lane_addon_instance.manager ->
   reader:Lane_addon_visibility.reader -> Yojson.Safe.t
 
+val current_output :
+  config:Workspace.config -> reader:Lane_addon_visibility.reader ->
+  Lane_addon_config.declaration -> (string * Lane_addon_types.output) option
+(** The instance and its output when this declaration has one ready worker
+    the reader can see. Never starts or reconciles a worker. *)
+
 type shown =
   | Every_instance  (** What runs and every saved record. *)
   | Live_only

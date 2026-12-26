@@ -2,7 +2,8 @@ open Json_decode_fields
 open Wire_common
 open Result.Syntax
 
-let lane_addons_path = "/api/v1/lane-addons"
+let lane_addon_history_path = "/api/v1/lane-addons"
+let lane_addons_path = lane_addon_history_path ^ "?include_retained=false"
 
 let lane_addon_declaration_read_path ~source_path =
   "/api/v1/lane-addons/declaration?source_path="
@@ -61,16 +62,20 @@ type addon_phase =
   | Addon_failed
   | Addon_phase_other of string
 
+type application = Starting | Cleaning | Applied | Inactive | Failed | Unknown
+
 type addon_declaration = {
   id : string;
+  title : string;
   source_path : string;
   enabled : bool;
   source_revision : string;
   desired_revision : string;
   applied_revision : string option;
   instance_id : string option;
-  application_kind : string;
+  application_kind : application;
   application_messages : string list;
+  advertises_page : bool;
   ui_category : string option;
 }
 
@@ -116,44 +121,52 @@ let decode_addon_phase = function
   | "failed" -> Addon_failed
   | other -> Addon_phase_other other
 
+let decode_application = function
+  | "starting" -> Some Starting
+  | "cleaning" -> Some Cleaning
+  | "applied" -> Some Applied
+  | "inactive" -> Some Inactive
+  | "failed" -> Some Failed
+  | "unknown" -> Some Unknown
+  | _ -> None
+
 let decode_addon_declaration json =
   let* id = required_nonblank_string json "id" in
-  let* source_path_opt = optional_nonblank_string json "source_path" in
-  let source_path = Option.value ~default:"" source_path_opt in
+  let* title = required_nonblank_string json "title" in
+  let* source_path = required_nonblank_string json "source_path" in
   let* enabled = required_bool_field json "enabled" in
-  let* src_rev_opt = optional_nonblank_string json "source_revision" in
-  let* desired_rev_opt = optional_nonblank_string json "desired_revision" in
+  let* source_revision = required_nonblank_string json "source_revision" in
+  let* desired_revision = required_nonblank_string json "desired_revision" in
   let* applied_revision = optional_nonblank_string json "applied_revision" in
   let* instance_id = optional_nonblank_string json "instance_id" in
-  let* app_opt = optional_object_field json "application" in
-  let* application_kind, application_messages =
-    match app_opt with
-    | None -> Ok ("unknown", [])
-    | Some app ->
-        let* kind_opt = optional_nonblank_string app "kind" in
-        let msgs =
-          match optional_list_field app "messages" with
-          | Ok xs ->
-              List.filter_map
-                (function
-                  | `String s when String.trim s <> "" -> Some s | _ -> None)
-                xs
-          | Error _ -> []
-        in
-        Ok (Option.value ~default:"unknown" kind_opt, msgs)
+  let* app = required_object_field json "application" in
+  let* application_kind = decode_enum ~field:"kind" decode_application app in
+  let* application_messages = optional_string_list app "messages" in
+  let* advertises_page =
+    let* package = optional_object_field json "package" in
+    match package with
+    | None -> Ok false
+    | Some pkg ->
+        let* presentation = required_object_field pkg "presentation" in
+        let* readings = required_list_field presentation "readings" in
+        let* formats = decode_list "readings" (fun reading ->
+            required_nonblank_string reading "format") readings in
+        Ok (List.mem "url" formats)
   in
   let* ui_category = optional_nonblank_string json "ui_category" in
   Ok
     {
       id;
+      title;
       source_path;
       enabled;
-      source_revision = Option.value ~default:"" src_rev_opt;
-      desired_revision = Option.value ~default:"" desired_rev_opt;
+      source_revision;
+      desired_revision;
       applied_revision;
       instance_id;
       application_kind;
       application_messages;
+      advertises_page;
       ui_category;
     }
 
@@ -209,12 +222,12 @@ let extract_action_names_from_schema schema_json =
     raw
 
 let decode_addon_instance json =
-  let* presence_raw = optional_nonblank_string json "runtime_presence" in
+  let* presence_raw = required_nonblank_string json "runtime_presence" in
   let* runtime_presence =
     match presence_raw with
-    | None | Some "live" -> Ok Addon_live
-    | Some "retained" -> Ok Addon_retained
-    | Some other -> Error ("unknown addon runtime_presence: " ^ other)
+    | "live" -> Ok Addon_live
+    | "retained" -> Ok Addon_retained
+    | other -> Error ("unknown addon runtime_presence: " ^ other)
   in
   let* instance_id = required_nonblank_string json "instance_id" in
   let* addon_id = required_nonblank_string json "addon_id" in
@@ -228,7 +241,7 @@ let decode_addon_instance json =
         Ok (decode_addon_phase (String.lowercase_ascii kind))
     | `String s when not (String.equal (String.trim s) "") ->
         Ok (decode_addon_phase (String.lowercase_ascii (String.trim s)))
-    | `Null | `String _ -> Ok Addon_attached
+    | `Null | `String _ -> Error "missing add-on phase"
     | bad -> field_type_error "phase" "an object {kind} or string" bad
   in
   let* auth_opt = optional_object_field json "execution_authority" in
@@ -324,18 +337,18 @@ let decode_lane_addons json =
   let* cfg_opt = optional_object_field body "configuration" in
   let* configuration_complete, declarations, issues =
     match cfg_opt with
-    | None -> Ok (true, [], [])
+    | None -> Ok (false, [], [])
     | Some cfg ->
-        let* comp_opt = optional_bool_field cfg "complete" in
+        let* complete = required_bool_field cfg "complete" in
         let* decls_raw = optional_list_field cfg "declarations" in
         let* decls =
           decode_list "declarations" decode_addon_declaration decls_raw
         in
         let* iss_raw = optional_list_field cfg "issues" in
         let* iss = decode_list "issues" decode_lane_addons_issue iss_raw in
-        Ok (Option.value ~default:true comp_opt, decls, iss)
+        Ok (complete, decls, iss)
   in
-  let* inst_raw = optional_list_field body "instances" in
+  let* inst_raw = required_list_field body "instances" in
   let* instances = decode_list "instances" decode_addon_instance inst_raw in
   Ok { configuration_complete; declarations; instances; issues }
 
@@ -399,13 +412,14 @@ let decode_lane_addon_asks json =
   let* items = required_list_field body "asks" in
   decode_list "asks" decode_lane_addon_ask_row items
 
-let encode_lane_addon_attach ~manifest_path ~run_id ~binding =
-  `Assoc
-    [
-      ("manifest_path", `String (String.trim manifest_path));
-      ("run_id", `String (String.trim run_id));
-      ("binding", binding);
-    ]
+let encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding =
+  let expected = match expected_execution_revision with
+    | None -> []
+    | Some revision -> [ "expected_execution_revision", `String revision ]
+  in
+  `Assoc ([ "manifest_path", `String (String.trim manifest_path);
+            "run_id", `String (String.trim run_id);
+            "binding", binding ] @ expected)
 
 let encode_lane_addon_detach ~instance_id =
   `Assoc [ ("instance_id", `String (String.trim instance_id)) ]

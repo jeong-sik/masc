@@ -36,7 +36,8 @@ val ask_answer_failure_response :
   [> `Bad_request | `Conflict | `Internal_server_error | `Not_found ] * Yojson.Safe.t
 val decode_slice_query : (string * string) list -> (Yojson.Safe.t, string) result
 
-val decode_inspect_query : (string * string) list -> (Yojson.Safe.t, string) result
+val decode_inspect_query :
+  (string * string) list -> (Lane_addon_operation.operation * Yojson.Safe.t, string) result
 
 (** A spectator's last mark: the change count it read and the incarnation it
     read it under. *)

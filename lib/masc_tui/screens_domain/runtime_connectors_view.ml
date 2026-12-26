@@ -592,10 +592,9 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
            ignore
              (H.put_clipped ~grid ~clip:sum_r ~x:sum_r.x ~y:!y ~max_w:sum_r.w
                 ~style:(H.secondary_style ~theme ())
-                (Printf.sprintf "Add-ons: %d live / %d total · [→] %s" live_n
-                   (List.length la.instances)
-                   (Say.resolve lang
-                      (Say.make ~ko:"Add-on · 브라우저" ~en:"Add-ons & Browser"))))
+                (Say.resolve lang
+                   (Say.make ~ko:(Printf.sprintf "[→] Add-on · 실행 %d개" live_n)
+                      ~en:(Printf.sprintf "[→] Add-ons · %d live" live_n))))
        | Some _ | None -> ())
     end
   end

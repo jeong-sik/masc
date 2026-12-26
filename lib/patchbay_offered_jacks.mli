@@ -127,8 +127,12 @@ val offered_in_jack :
     ({!Patchbay_first_class.validate_in_jack}, with no utility and no walk
     declared). *)
 
-type visible_declarations
-(** The add-on declarations a reader may read. *)
+type visible_declarations = private {
+  visible_rows : Lane_addon_config.declaration list;
+  operator : bool;
+}
+(** The declarations and scope of one listing. Keep the scope with the
+    rows so an inspection cannot take its ports from a different reader. *)
 
 val load_addon_config :
   base_path:string -> config_root:string -> Lane_addon_config.snapshot
@@ -148,6 +152,12 @@ val installed_addons :
   visible_declarations -> Patchbay_jack_rings.installed_addon list
 (** The add-ons the server runs that the reader may see: the enabled visible
     declarations. A disabled one has no worker, so its jacks do not ring. *)
+
+val package_ports :
+  Lane_addon_types.package ->
+  Patchbay_first_class.in_port list * Patchbay_first_class.out_port list
+(** The ports a package offers before installation, with no webhook bindings
+    and no address. Offered outputs need not yet have a producer. *)
 
 val addon_port_views :
   rings:(Patchbay_first_class.out_jack -> bool) ->

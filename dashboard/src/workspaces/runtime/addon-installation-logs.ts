@@ -14,21 +14,81 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { currentSessionEpoch, isEpochCurrent } from '../../core'
 import { INSTALLATION_LOGS_LIMIT } from '../infra/logs-installation'
-import { readLogsSnapshot } from '../infra/logs-read'
+import { readLogsSnapshot, type LogsSnapshot } from '../infra/logs-read'
 import { formatUnixTs, type TimelineEntry } from '../infra/types'
-import { levelColor } from '../infra/logs-tab'
+import { InstallationLogNotice, levelColor } from '../infra/logs-tab'
+import './addon-installation-logs.css'
+
+const filters = [
+  { id: 'all', label: '전체' },
+  { id: 'stderr', label: '워커 출력' },
+  { id: 'action', label: '명령 결과' },
+  { id: 'warning', label: '경고·오류' },
+] as const
+type Filter = typeof filters[number]['id']
+
+// Only host-supplied fields identify the origin. A worker can print any text.
+function origin(entry: TimelineEntry) {
+  if (entry.module !== 'LaneAddon') return null
+  if (entry.details.stream === 'stderr') return 'stderr'
+  if (entry.details.event === 'action') return 'action'
+  return null
+}
+
+function matches(entry: TimelineEntry, filter: Filter): boolean {
+  switch (filter) {
+    case 'all': return true
+    case 'warning': return entry.level === 'WARN' || entry.level === 'ERROR'
+    case 'action':
+    case 'stderr': return origin(entry) === filter
+  }
+}
+
+function LogRows({ entries }: { readonly entries: readonly TimelineEntry[] }) {
+  const [filter, select] = useState<Filter>('all')
+  const shown = entries.filter(entry => matches(entry, filter))
+  return html`
+    <div role="group" aria-label="설치 로그 필터" className="la-log-filters">
+      ${filters.map(({ id, label }) => html`
+        <button key=${id} type="button" className="btn-ghost" aria-pressed=${filter === id}
+          onClick=${() => select(id)}>${label}</button>
+      `)}
+      <span role="status">${shown.length} / ${entries.length}</span>
+    </div>
+    ${!shown.length ? html`<p>불러온 로그에 이 조건과 맞는 항목이 없습니다.</p>` : html`
+      <ol data-testid="addon-installation-logs-rows" className="la-log-rows mono" key=${filter}>
+        ${shown.map(entry => {
+          const source = origin(entry)
+          const dropped = source === 'stderr' ? entry.details.dropped_bytes : null
+          return html`
+            <li key=${entry.id + '/' + entry.tsUnix}>
+              <div className="la-log-meta">
+                <span className="tnum">${formatUnixTs(entry.tsUnix)}</span>
+                <span style=${{ color: levelColor(entry.level) }}>${entry.level}</span>
+                <span>${source === 'stderr' ? '워커 출력' : source === 'action' ? '명령 결과' : entry.module}</span>
+                ${typeof dropped === 'number' && Number.isSafeInteger(dropped) && dropped > 0 &&
+                  html`<span className="la-log-cut">끝 ${dropped}바이트 생략</span>`}
+              </div>
+              <bdi>${entry.message}</bdi>
+            </li>`
+        })}
+      </ol>
+    `}
+  `
+}
 
 type LoadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'loaded'; readonly entries: readonly TimelineEntry[] }
+  | ({ readonly kind: 'loaded' } & LogsSnapshot)
   | { readonly kind: 'failed'; readonly message: string }
 
 export interface AddonInstallationLogsProps {
   readonly installationId: string
+  readonly manual?: boolean
 }
 
-export function AddonInstallationLogs({ installationId }: AddonInstallationLogsProps) {
+export function AddonInstallationLogs({ installationId, manual }: AddonInstallationLogsProps) {
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<LoadState>({ kind: 'idle' })
   const [refreshing, setRefreshing] = useState(false)
@@ -61,7 +121,7 @@ export function AddonInstallationLogs({ installationId }: AddonInstallationLogsP
       setState({ kind: 'failed', message: res.error.message })
       return
     }
-    setState({ kind: 'loaded', entries: res.value })
+    setState({ kind: 'loaded', ...res.value })
   }
 
   const handleToggle = (event: SyntheticEvent) => {
@@ -75,13 +135,13 @@ export function AddonInstallationLogs({ installationId }: AddonInstallationLogsP
   return html`
     <details className="wka-card" data-testid="addon-installation-logs" open=${open} onToggle=${handleToggle}>
       <summary style=${{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--fs-13)' }}>
-        로그${count} · <span className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>${installationId}</span>
+        로그${count} · ${manual ? '실행 ID' : '설치 ID'} <bdi className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>${installationId}</bdi>
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
           <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              어제·오늘 로그 파일에서 이 설치 이름이 붙은 줄, 최근 ${INSTALLATION_LOGS_LIMIT}줄까지 (워커 출력 포함)
+              어제와 오늘 이 ID로 기록한 로그를 최근 ${INSTALLATION_LOGS_LIMIT}줄까지 표시합니다. 워커 출력도 포함합니다.
             </span>
             <button type="button" className="btn-ghost" data-testid="addon-installation-logs-refresh"
               disabled=${refreshing} onClick=${() => void load()}>
@@ -92,24 +152,15 @@ export function AddonInstallationLogs({ installationId }: AddonInstallationLogsP
           ${state.kind === 'failed' && html`
             <div className="ap-error" role="alert" data-testid="addon-installation-logs-error">로그 조회 실패: ${state.message}</div>
           `}
-          ${state.kind === 'loaded' && (state.entries.length === 0
-            ? html`
+          ${state.kind === 'loaded' && html`
+            <${InstallationLogNotice} unreadableRows=${state.unreadableRows} />
+            ${state.entries.length === 0 && state.unreadableRows === 0 && html`
               <div data-testid="addon-installation-logs-empty" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>
-                어제·오늘 로그에 이 설치의 줄이 없습니다.
+                어제와 오늘 이 ID로 기록한 로그가 없습니다.
               </div>
-            `
-            : html`
-              <ol data-testid="addon-installation-logs-rows"
-                style=${{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)', maxHeight: '320px', overflowY: 'auto' }}>
-                ${state.entries.map((entry) => html`
-                  <li key=${entry.id} className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
-                    <span className="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${formatUnixTs(entry.tsUnix)}</span>
-                    <span style=${{ flex: 'none', whiteSpace: 'nowrap', color: levelColor(entry.level) }}>${entry.level}</span>
-                    <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${entry.message}</span>
-                  </li>
-                `)}
-              </ol>
-            `)}
+            `}
+            ${state.entries.length > 0 && html`<${LogRows} entries=${state.entries} />`}
+          `}
         </div>
       `}
     </details>

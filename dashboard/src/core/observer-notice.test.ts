@@ -28,7 +28,8 @@ describe('the tables of notice names', () => {
 
 describe('readNotice', () => {
   it.each([
-    ['the patchbay dataset', dataset('patchbay'), ['patchbay']],
+    ['the patchbay dataset', dataset('patchbay'), ['patchbay', 'lane_addon_impact']],
+    ['a schedule change', topic('scheduled_automation'), ['schedules', 'lane_addon_impact']],
     ['the Gate queue topic', topic('gate_queue'), ['gate_queue']],
     ['the Gate rules and modes topic', topic('gate_policy'), ['gate_policy']],
     ['the approval mode topic', topic('tool_approval_mode'), ['tool_approval_modes']],
@@ -76,6 +77,7 @@ describe('noticeNamesFor', () => {
     ['the Task lists', ['tasks'], ['backlog', 'verification_requests']],
     ['the verification requests', ['verification_requests'], ['backlog', 'verification_requests']],
     ['the schedule ledger', ['schedules'], ['keeper_queue', 'scheduled_automation']],
+    ['Add-on connections without queue traffic', ['lane_addon_impact'], ['patchbay', 'scheduled_automation']],
   ])('names the notices that name %s', (_label, reads, names) => {
     expect([...noticeNamesFor(reads)].sort()).toEqual(names)
   })

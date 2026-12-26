@@ -4,12 +4,11 @@ open Masc_tui_protocol
 let on_runtime f (m : Model.t) = { m with runtime = f m.runtime }
 
 let addon_preview_matches_active (m : Model.t) manifest_path =
+  m.runtime.addon_view = Catalog &&
   match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_lane_addon_packages.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
-  | Some (Wire_lane_addon_packages.Catalog_issue _) | None
-    ->
-      true
+  | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> false
 
 let machine_screen (reply : Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result) (m : Model.t) =
   match reply with
@@ -70,44 +69,7 @@ let browser_lane ~now
       let runtime =
         Runtime_browser_store.apply_browser_lane ~observed_at:now bl m.runtime
       in
-      let next = { m with runtime } in
-      let tab_cmds =
-        if
-          Option.is_none (Model.active_inspector next)
-          && Nav.equal_workspace next.nav.workspace Nav.Runtime
-          && Nav.equal_runtime_tab next.runtime.active_tab
-               Nav.Runtime_addons_browser
-        then
-          match Runtime_browser_store.selected_browser_client next.runtime with
-          | Some cl ->
-              let already_settled =
-                match
-                  Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id
-                    next.runtime
-                with
-                | Observed.Value { freshness = Observed.Fresh; _ }
-                | Observed.Failed { retryable = false; _ } ->
-                    true
-                | Observed.Loading _
-                | Observed.Value { freshness = Observed.Stale; _ }
-                | Observed.Absent
-                | Observed.Unreported
-                | Observed.Failed { retryable = true; _ } ->
-                    false
-              in
-              if already_settled then []
-              else
-                [
-                  Cmd.Http_post
-                    {
-                      epoch = next.epoch;
-                      req = Cmd.Post_browser_tabs { client_id = cl.client_id };
-                    };
-                ]
-          | None -> []
-        else []
-      in
-      (next, tab_cmds)
+      ({ m with runtime }, [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -157,6 +119,19 @@ let browser_tabs ~now ~client_id
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "browser_tabs")
           ~context:(Say.make ~ko:"브라우저 탭 목록 조회" ~en:"Browser tabs fetch")
           err { m with runtime }
+
+let addon_history ~now result (m : Model.t) =
+  if Runtime_state.without_logs m.runtime.addon_view <> History || not (Addon_inspector_reads.visible m) then m, []
+  else
+    match result with
+    | Ok snap ->
+        { m with runtime = Runtime_addons_store.apply_history ~observed_at:now snap m.runtime }, []
+    | Error err ->
+        Update_reply_failure.read_err_reply ~now ~source:(Health.Source_runtime "addon_history")
+          ~ko:"Add-on 지난 실행 조회" ~en:"Add-on history"
+          ~fail:(fun { settle_failed_read } (model : Model.t) ->
+            { model with runtime = { model.runtime with
+              addon_history = settle_failed_read model.runtime.addon_history } }) err m
 
 let lane_addons ~now
     (result : (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
@@ -337,7 +312,8 @@ let addon_package_catalog ~now
       in
       let next = { m with runtime } in
       let preview_cmds =
-        match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
+        if runtime.addon_view <> Catalog then []
+        else match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
         | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
             [
               Cmd.Http_get
@@ -366,6 +342,12 @@ let addon_package_catalog ~now
 
 let addon_package_preview ~now ~manifest_path
     (result : (Wire_lane_addon_packages.addon_package_preview, Msg.http_error) result) (m : Model.t) =
+  let result =
+    match result with
+    | Ok prev when not (String.equal manifest_path prev.manifest_path) ->
+        Error (Msg.Decode_error "Preview returned a different manifest path")
+    | Ok _ | Error _ -> result
+  in
   match result with
   | Ok prev ->
       if not (addon_preview_matches_active m manifest_path) then (m, [])

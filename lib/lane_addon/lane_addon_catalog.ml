@@ -37,6 +37,24 @@ let realpath_if_present path =
   | Unix.Unix_error (error, operation, _) -> Error (operation ^ ": " ^ Unix.error_message error)
   | Sys_error detail -> Error detail
 
+(* A declaration using [package] will run the server's verified folder.
+   A copy with the same id cannot be declared by path either. Do not offer
+   its title and ports as the preview of a different worker. *)
+let selectable ~packages ~path metadata =
+  match metadata.carried with
+  | None -> Ok metadata
+  | Some id ->
+      let* observed =
+        Lane_addon_carried.observe_manifest ~packages id
+        |> Result.map_error (fun (r : Lane_addon_manifest.refusal) ->
+             Lane_addon_manifest.error_to_string r.error)
+      in
+      if String.equal observed.manifest_path path then
+        Ok (metadata_of_package observed.package)
+      else
+        Error (Printf.sprintf "This copy of %s is not the package installed with this server"
+                 (Lane_addon_carried.name id))
+
 let discover ~base_path ~root ~load_package =
   let* base = io (fun () -> Unix.realpath base_path) in
   let root_error = "Package folder must be a readable folder inside the workspace" in
@@ -72,7 +90,8 @@ let discover ~base_path ~root ~load_package =
                   if stat.Unix.st_kind <> Unix.S_REG then
                     Ok (Some (issue path "Manifest must be a regular file"))
                   else
-                    match load_package ~path:resolved with
+                    match Result.bind (load_package ~path:resolved)
+                            (selectable ~packages:root ~path:resolved) with
                     | Ok metadata ->
                         Ok (Some (Package {manifest_path=resolved; metadata; image=None}))
                     | Error message -> Ok (Some (issue path message)) in

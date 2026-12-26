@@ -32,6 +32,11 @@ export const LOGS_SNAPSHOT_LIMIT = 200
 const logsReadQuery = graphql`
   query LogsReadQuery($limit: Int!, $installation: String) {
     dashboardLogs(limit: $limit, installation: $installation) {
+      source
+      query {
+        installation
+        unreadableRows
+      }
       entries {
         seq
         ts
@@ -51,6 +56,12 @@ export interface LogsSnapshotRequest {
   readonly limit: number
   /** Only this installation's rows, read from yesterday's and today's daily files. */
   readonly installation?: string
+}
+
+export interface LogsSnapshot {
+  readonly entries: readonly TimelineEntry[]
+  /** The live ring has no file read. A daily-file snapshot always names its missed rows. */
+  readonly unreadableRows: number | null
 }
 
 type LogRow = LogsReadQuery['response']['dashboardLogs']['entries'][number]
@@ -153,7 +164,7 @@ export function decodeLogsFrame(raw: unknown): {
 export async function readLogsSnapshot(
   request: LogsSnapshotRequest,
   opts: FetchRelayQueryOptions,
-): Promise<Result<readonly TimelineEntry[], ApiError>> {
+): Promise<Result<LogsSnapshot, ApiError>> {
   const variables = request.installation === undefined
     ? { limit: request.limit }
     : { limit: request.limit, installation: request.installation }
@@ -165,11 +176,29 @@ export async function readLogsSnapshot(
   if (!isRecord(answered) || !Array.isArray(answered.entries) || !answered.entries.every(isRecord)) {
     return err(decodeFailed('로그 응답에서 행 목록을 확인할 수 없습니다.'))
   }
+  if (!isRecord(answered.query)) return err(decodeFailed('로그 응답에서 조회 범위를 확인할 수 없습니다.'))
+  const { source, query } = res.value.dashboardLogs
+  let unreadableRows: number | null = null
+  if (request.installation !== undefined) {
+    if (source !== 'SYSTEM_LOG_DAILY_FILES' || query.installation !== request.installation) {
+      return err(decodeFailed('요청한 설치의 로그 파일인지 확인할 수 없습니다.'))
+    }
+    const missed = query.unreadableRows
+    if (typeof missed !== 'number' || !Number.isSafeInteger(missed) || missed < 0) {
+      return err(decodeFailed('설치 로그에서 읽지 못한 줄 수를 확인할 수 없습니다.'))
+    }
+    unreadableRows = missed
+  } else if (source !== 'MASC_LOG_RING' || query.installation !== null || query.unreadableRows !== null) {
+    return err(decodeFailed('실시간 로그 응답의 조회 범위가 다릅니다.'))
+  }
   const rows: TimelineEntry[] = []
   for (const row of res.value.dashboardLogs.entries) {
     const entry = timelineEntryOf(row, detailsOfText(row.detailsJson))
     if (!entry.ok) return entry
+    if (request.installation !== undefined && entry.value.details.installation_id !== request.installation) {
+      return err(decodeFailed('요청한 설치의 로그인지 확인할 수 없습니다.'))
+    }
     rows.push(entry.value)
   }
-  return ok(rows)
+  return ok({ entries: rows, unreadableRows })
 }

@@ -27,6 +27,7 @@ import {
   type DeclarationReceipt,
 } from './addon-declaration'
 import { AddonDeclarationRemoval } from './addon-declaration-removal'
+import type { ImpactTarget } from './addon-impact'
 import {
   fileEntryOf,
   fileRecordEntryOf,
@@ -75,6 +76,8 @@ export interface AddonDeclarationCardProps {
   readonly sourcePath: string
   /** The selected module can lose its path to another installation before a read. */
   readonly installationId?: string
+  readonly impactTarget?: ImpactTarget | null
+  readonly impactKey?: string | null
   /** True when the selected installation runs the carried `webhook` package. */
   readonly isWebhookPackage?: boolean
   readonly settingsLink?: boolean
@@ -488,7 +491,9 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
               else void openEditor(e.currentTarget)
             }}>${showWebhooks || guided ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
-        <${AddonDeclarationRemoval} sourcePath=${props.sourcePath} installationId=${props.installationId ?? null}
+        <${AddonDeclarationRemoval} key=${JSON.stringify([props.listedRevision, props.impactTarget])}
+          sourcePath=${props.sourcePath} installationId=${props.installationId ?? null} impactTarget=${props.impactTarget}
+          impactKey=${props.impactKey}
           disabled=${busy || dirty} onRemoved=${() => props.onSaved(!drawn.current)} />
       </div>
       ${guided && html`<small>${enabledNow ? '끄면 설정을 남기고 실행을 멈춥니다.' : '켜면 저장된 설정으로 실행을 시작합니다.'} TOML은 설정을 직접 수정할 때 여세요.</small>`}

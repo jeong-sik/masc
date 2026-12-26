@@ -133,6 +133,7 @@ let test_feature_wave1_store_and_polish_nits () =
       runtime =
         Runtime_state.empty
         |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_addons_store.set_view Browser
         |> Runtime_browser_store.apply_browser_lane ~observed_at:t0
              {
                ok = true;
@@ -583,6 +584,7 @@ let test_feature_wave1_store_and_polish_nits () =
       runtime =
         Runtime_state.empty
         |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_addons_store.set_view Browser
         |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl_snap
         |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0
              ~client_id:"ego-client-focus-1" tabs_snap;
@@ -683,6 +685,7 @@ let test_pr54465_p2_fixes () =
       runtime =
         Runtime_state.empty
         |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_addons_store.set_view Browser
         |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl;
     }
   in
@@ -941,6 +944,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
       runtime =
         Runtime_state.empty
         |> Runtime_state.set_tab Nav.Runtime_addons_browser
+        |> Runtime_addons_store.set_view Browser
         |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 bl
         |> Runtime_browser_store.mark_browser_tabs_failed ~at:t0 ~client_id:"ego-2"
              ~reason:"HTTP 403" ~retryable:false;

@@ -381,11 +381,11 @@ let test_addons_slide_at_the_last_row () =
   in
   check "Add-ons" ~pane_index:0 ~name:addon_name Fun.id;
   check "Packages" ~pane_index:0 ~name:package_name (fun runtime ->
-      { runtime with addon_catalog_mode = true });
+      { runtime with addon_view = Catalog });
   check "Browser clients" ~pane_index:1 ~name:client_name (fun runtime ->
-      { runtime with browser_right_focus = `Clients });
+      { runtime with addon_view = Browser; browser_right_focus = `Clients });
   check "Browser tabs" ~pane_index:1 ~name:tab_name (fun runtime ->
-      { runtime with browser_right_focus = `Tabs })
+      { runtime with addon_view = Browser; browser_right_focus = `Tabs })
 
 let connector_name = Printf.sprintf "conn-%02d"
 let channel_name = Printf.sprintf "chan-%02d"

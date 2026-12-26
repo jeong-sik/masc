@@ -8,9 +8,9 @@ type metadata = {
   description : string option;
   ui_category : Lane_addon_category.t option;
   carried : Lane_addon_carried.id option;
-      (** The package of this server that the folder stands for
-          ({!Lane_addon_carried.same_package}). A declaration names that
-          package, not the folder: the folder stays at its build. *)
+      (** A candidate from {!Lane_addon_carried.same_package}. In a row
+          returned by {!discover}, the path and contents have also passed
+          the same installed-package check as a declaration. *)
 }
 (** Current manifest metadata, including its optional primary navigation
     category. Unknown declared categories remain package issues. *)
@@ -46,8 +46,9 @@ val discover :
     inspected when [lane.toml] is absent. A folder whose manifest loads is one
     Package row carrying the package id and revision; a folder whose manifest
     cannot be read or is refused is one Issue row. Rows stay in sorted folder
-    name order (packages first, issues second) and are not deduplicated by
-    package id, so every installed [manifest_path] remains addressable. The
+    name order (packages first, issues second). Independent packages may
+    share an id. A copy of a carried package is an issue when a declaration
+    would resolve to another folder or reject the files. The
     catalog never enumerates workspace folders. A missing [root] is an empty
     catalog. The root must resolve inside the workspace, and manifests must
     resolve inside that root before the loader is called. This is a path check,

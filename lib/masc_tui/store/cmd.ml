@@ -124,6 +124,9 @@ type get_request =
   | Get_connectors
   | Get_browser_lane
   | Get_lane_addons
+  | Get_addon_history
+  | Get_addon_impact of Wire_addon_impact.target
+  | Get_addon_logs of Wire_addon_impact.log_target
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }
@@ -438,11 +441,12 @@ type post_request =
     }
   | Post_lane_addon_attach of {
       manifest_path : string;
+      expected_execution_revision : string option;
       run_id : string;
       binding : Yojson.Safe.t;
       from_modal : bool;
     }
-  | Post_lane_addon_detach of { instance_id : string }
+  | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
       instance_id : string;
       expected_incarnation : string;
@@ -857,6 +861,9 @@ let get_request_path = function
   | Get_connectors -> Wire_connectors.connectors_path
   | Get_browser_lane -> Wire_browser_lane.browser_lane_path
   | Get_lane_addons -> Wire_lane_addons.lane_addons_path
+  | Get_addon_history -> Wire_lane_addons.lane_addon_history_path
+  | Get_addon_impact target -> Wire_addon_impact.path target
+  | Get_addon_logs target -> Wire_addon_impact.logs_path target
   | Get_mcp_clients -> Wire_mcp_clients.mcp_clients_path
   | Get_sandboxes -> Wire_infra.infra_sandboxes_path
   | Get_keeper_sandbox { keeper } ->
@@ -1018,7 +1025,8 @@ let post_request_path = function
       Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_keeper_lifecycle.keeper_purge_path
   | Post_lane_addon_attach _ -> Wire_lane_addons.lane_addon_attach_path
-  | Post_lane_addon_detach _ -> Wire_lane_addons.lane_addon_detach_path
+  | Post_lane_addon_detach (Nav.Detach_worker _) -> Wire_lane_addons.lane_addon_detach_path
+  | Post_lane_addon_detach (Nav.Remove_inactive _) -> Wire_lane_addons.lane_addon_declaration_save_path
   | Post_lane_addon_action _ -> Wire_lane_addons.lane_addon_actions_path
   | Post_lane_addon_ask_answer _ -> Wire_lane_addons.lane_addon_ask_answer_path
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
@@ -1338,10 +1346,11 @@ let post_request_body = function
       Wire_keeper_lifecycle.encode_keeper_lifecycle_body ?expected_workspace op
   | Post_keeper_purge { keeper; expected_workspace } ->
       Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
-  | Post_lane_addon_attach { manifest_path; run_id; binding; _ } ->
-      Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~run_id ~binding
-  | Post_lane_addon_detach { instance_id } ->
+  | Post_lane_addon_attach { manifest_path; expected_execution_revision; run_id; binding; _ } ->
+      Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding
+  | Post_lane_addon_detach (Nav.Detach_worker instance_id) ->
       Wire_lane_addons.encode_lane_addon_detach ~instance_id
+  | Post_lane_addon_detach (Nav.Remove_inactive file) -> Wire_addon_detach.remove_body file
   | Post_lane_addon_action
       { instance_id; expected_incarnation; request_id; action } ->
       Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation
@@ -1616,6 +1625,9 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_skills
   | Get_browser_lane
   | Get_lane_addons
+  | Get_addon_history
+  | Get_addon_impact _
+  | Get_addon_logs _
   | Get_sandboxes
   | Get_keeper_sandbox _
   | Get_repositories

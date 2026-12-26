@@ -517,11 +517,15 @@ let test_streams_and_d4_elevations () =
       Cmd.Post_lane_addon_attach
         {
           manifest_path = "addons/web.toml";
+          expected_execution_revision = None;
           run_id = "run-1";
           binding = `Assoc [];
           from_modal = false;
         };
-      Cmd.Post_lane_addon_detach { instance_id = "web-1" };
+      Cmd.Post_lane_addon_detach (Nav.Detach_worker "web-1");
+      Cmd.Post_lane_addon_detach (Nav.Remove_inactive
+        {installation_id = "web"; source_path = "/config/web.toml";
+         source_revision = String.make 64 'a'; desired_revision = "disabled"});
       Cmd.Post_lane_addon_declaration_save
         {
           mode = `Save;

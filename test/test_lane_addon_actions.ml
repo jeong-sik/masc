@@ -472,6 +472,12 @@ let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_f
     announced := (base_path, String.concat " " [request_id; requester; state]) :: !announced in
   Runtime.For_testing.with_action_settled_observer observer (fun () ->
     let id = attach clock fixture ~acting:true in
+    let cursor = (Log.Ring.bounds ()).total - 1 in
+    let actions () =
+      Log.Ring.recent ~since_seq:cursor ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+      |> List.filter (fun (entry : Log.Ring.entry) ->
+          member "installation_id" entry.details = str id && member "event" entry.details = str "action")
+    in
     check bool "an instance holds no receipt for a request it was never sent" true
       (Lane_addon_action_dispatch.retained_action ~config:fixture.config ~instance_id:id ~request_id:"never-sent"
        = Ok Lane_addon_action_dispatch.No_action_held);
@@ -482,6 +488,7 @@ let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_f
     await clock (fun () -> !(fixture.calls) = 2);
     ignore (act fixture id "queued-behind" (`Int 1) |> unwrap);
     check int "a request that is running or queued is not announced" 1 (List.length !announced);
+    check int "pending requests do not log a result" 1 (List.length (actions ()));
     detach clock fixture id;
     (* The worker settles what it still held after the instance already reads
        as detached, storing one receipt at a time, so the last announcement
@@ -494,6 +501,16 @@ let test_a_settled_request_is_announced_once_its_receipt_is_terminal () = with_f
        "held authenticated-tester outcome_unknown";
        "queued-behind authenticated-tester failed_before_effect"]
       (List.rev_map snd !announced);
+    let logged = actions () in
+    check (list string) "the installation sees one outcome for each committed action"
+      ["confirmed"; "outcome_unknown"; "failed_before_effect"]
+      (List.map (fun (entry : Log.Ring.entry) -> text "outcome" entry.details) logged);
+    List.iter (fun entry ->
+      let line = Yojson.Safe.to_string (Log.Ring.entry_to_json entry) in
+      List.iter (fun private_value ->
+          check bool "the host does not copy the request or result into its log" false
+            (String_util.contains_substring line private_value))
+        ["authenticated-tester"; "finished"; "queued-behind"; "steps"; "calls"]) logged;
     check bool "under the workspace the instance belongs to" true
       (List.for_all (fun (base_path, _) -> String.equal base_path fixture.config.Workspace.base_path) !announced)))
 
@@ -732,9 +749,20 @@ let test_binding_publication_commits_the_held_observation () =
       let bound () = List.fold_left Filename.concat root ["bindings";Agent_core_sha256.hex id ^ ".json"]
         |> Fs_compat.load_file |> Yojson.Safe.from_string |> number "observation_seq" in
       let phase () = text "kind" (member "phase" (inspect fixture id)) in
+      let cursor = (Log.Ring.bounds ()).total - 1 in
       armed:=true;
       ignore (dispatch fixture Lane_addon_operation.Observe ["instance_id",str id] |> unwrap);
       await clock (fun () -> phase ()="failed");
+      let failures =
+        Log.Ring.recent ~since_seq:cursor ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+        |> List.filter (fun (entry : Log.Ring.entry) ->
+            member "instance_id" entry.details = str id && member "event" entry.details = str "binding")
+      in
+      let stage = if before then "before_rename" else "after_rename" in
+      check bool "the selected installation carries the failing publication stage, without the path" true
+        (List.exists (fun (entry : Log.Ring.entry) ->
+             member "installation_id" entry.details = str id && member "outcome" entry.details = str stage
+             && not (String_util.contains_substring entry.message root)) failures);
       check bool "the renamed observation exists" true (Sys.file_exists record);
       let bytes=Fs_compat.load_file record in
       check bool "every binding write names the held observation" true

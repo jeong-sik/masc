@@ -297,17 +297,43 @@ let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
-let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
+let confirm_selected_removal (m : Model.t) (target, title) =
+  let next, cmds = Nav_forms.open_inline_modal m (Nav.Addon_detach_confirm {target; title}) in
+  (* A patch or a consumer can move without changing the selected file. *)
+  match next.inline_modal, Runtime_addon_rows.target m.runtime with
+  | Some _, Some target ->
+      let runtime = { next.runtime with addon_detail = None } in
+      { next with runtime }, Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_addon_impact target} :: cmds
+  | None, _ | Some _, None -> next, cmds
+
+let open_selected_addon_removal ~now (m : Model.t) =
+  if not (Addon_inspector_reads.visible m) then m, []
+  else match Addon_inspector_reads.selected_removal m.runtime with
+    | Ok selection -> confirm_selected_removal m selection
+    | Error reason -> Model.with_toast ~now ~level:Model.Toast_warning reason m, []
+
+let open_addon_detach_modal (m : Model.t) ~instance_id =
+  let target = Nav.Detach_worker instance_id in
+  match Addon_inspector_reads.selected_removal m.runtime with
+  | Ok ((selected, _) as selection) when selected = target && Addon_inspector_reads.visible m ->
+      confirm_selected_removal m selection
+  | Ok _ | Error _ ->
+      Nav_forms.open_inline_modal m (Nav.Addon_detach_confirm { target; title = instance_id })
+
+let open_addon_attach_modal source (m : Model.t) =
   let kind = Nav.Addon_attach_form in
   let modal0 = Modal_form.inline_modal_for kind in
-  let manifest_path =
-    match manifest_path with
-    | Some _ -> manifest_path
-    | None when m.runtime.addon_catalog_mode -> (
-        match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-        | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) -> Some manifest_path
-        | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> None)
-    | None -> None
+  let manifest_path, run_id, addon_preview_at_open =
+    match source with
+    | `Manual -> None, None, None
+    | `Path (path, run) -> Some path, Some run, None
+    | `Package ((p : Wire_lane_addon_packages.addon_package_preview),
+                (carried : Wire_lane_addon_packages.carried_package option)) ->
+        let run = match carried with
+          | Some { registration = Some {run_id; _}; _ } -> Some run_id
+          | None | Some {registration = None; _} -> None
+        in
+        Some p.manifest_path, run, Some p
   in
   let fields =
     List.map
@@ -318,7 +344,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
         | _ -> field)
       modal0.fields
   in
-  let modal = { modal0 with fields } in
+  let modal = { modal0 with fields; addon_preview_at_open } in
   let nav =
     {
       m.nav with
@@ -337,24 +363,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let open_asks = Runtime_addons_store.open_lane_addon_asks m.runtime in
-  let selected_decl_opt =
-    Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
-      (fun (inst : Wire_lane_addons.addon_instance) -> inst.config_declaration_id)
-  in
-  let chosen =
-    match selected_decl_opt with
-    | Some decl_id -> (
-        match
-          List.find_opt
-            (fun (a : Wire_lane_addons.lane_addon_ask_row) ->
-              String.equal a.declaration_id decl_id)
-            open_asks
-        with
-        | Some a -> Some a
-        | None -> List.nth_opt open_asks 0)
-    | None -> List.nth_opt open_asks 0
-  in
+  let chosen = List.nth_opt (Runtime_addons_store.selected_open_asks m.runtime) 0 in
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info

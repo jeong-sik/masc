@@ -167,6 +167,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
@@ -549,7 +550,7 @@ let active_machine_view m =
     && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
     && Option.is_none m.nav.overlay
     && Option.is_none (active_inspector m)
-    && not m.runtime.addon_catalog_mode
+    && m.runtime.addon_view = Installations
     && not (equal_breakpoint m.breakpoint Micro)
     && not m.freshness.server_offline
     && m.server_identity.mismatch_state = Mismatch_none
@@ -657,7 +658,7 @@ let can_zoom_current_view m =
                 | Runtime_state.Tools_usage_calls
                 | Runtime_state.Tools_catalog_tree ->
                     false)
-            | Nav.Runtime_addons_browser -> m.runtime.addon_catalog_mode
+            | Nav.Runtime_addons_browser -> m.runtime.addon_view <> Browser
             | Nav.Runtime_models
             | Nav.Runtime_job_runs
             | Nav.Runtime_efficiency_spend

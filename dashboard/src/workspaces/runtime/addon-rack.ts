@@ -162,6 +162,7 @@ export interface RackModule {
   readonly installationId: string | null
   readonly declared: boolean
   readonly title: string
+  readonly description: string | null
   readonly sourcePath: string | null
   /** The revision of the declaration file as the server last read it; null when no declaration names the worker. */
   readonly sourceRevision: string | null
@@ -418,6 +419,7 @@ function moduleOf(
     installationId,
     declared: declaration !== null,
     title: declaration?.title ?? record?.title ?? id,
+    description: (declaration?.package ?? record?.package)?.presentation?.description?.trim() || null,
     sourcePath: declaration?.source_path ?? null,
     sourceRevision: declaration?.source_revision ?? null,
     ...(declaration?.package?.shared_storage === true && declaration.desired_revision

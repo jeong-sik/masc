@@ -44,7 +44,7 @@ import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
 import { readLaneAddons } from '../runtime/addon-address'
 import type { LaneAddonsPayload } from '../runtime/types'
 import { INSTALLATION_LOGS_LIMIT, installationIdsOf, trimmedInstallation } from './logs-installation'
-import { decodeLogsFrame, LOGS_SNAPSHOT_LIMIT, readLogsSnapshot } from './logs-read'
+import { decodeLogsFrame, LOGS_SNAPSHOT_LIMIT, readLogsSnapshot, type LogsSnapshot } from './logs-read'
 import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -157,8 +157,13 @@ export function LogsTab(props: WorkspaceViewProps) {
 type InstallationRowsState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading'; readonly installation: string }
-  | { readonly kind: 'ready'; readonly installation: string; readonly entries: readonly TimelineEntry[] }
+  | ({ readonly kind: 'ready'; readonly installation: string } & LogsSnapshot)
   | { readonly kind: 'failed'; readonly installation: string; readonly message: string }
+
+export function InstallationLogNotice({ unreadableRows }: Pick<LogsSnapshot, 'unreadableRows'>) {
+  if (unreadableRows === null || unreadableRows === 0) return null
+  return html`<div role="status" className="la-notice">로그 파일에서 ${unreadableRows}줄을 읽지 못했습니다. 읽은 기록만 표시합니다.</div>`
+}
 
 /** One Lane Add-on installation's rows from the daily log files: the live
  *  timeline holds only the newest entries, and a worker writes rarely. */
@@ -191,7 +196,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
     ).then((res) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       setState(res.ok
-        ? { kind: 'ready', installation, entries: res.value }
+        ? { kind: 'ready', installation, ...res.value }
         : { kind: 'failed', installation, message: res.error.message })
     })
   }
@@ -228,9 +233,10 @@ function InstallationRows({ epoch }: { epoch: number }) {
         <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
           ${state.installation} · ${state.entries.length}줄 · 오늘·어제 시스템 로그 파일
         </div>
-        ${state.entries.length === 0
-          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 애드온 설치의 로그 줄이 없습니다. 설치 ID 전체가 정확히 일치하는 줄만 찾으니 목록에서 골라 주세요.</div>`
-          : html`
+        <${InstallationLogNotice} unreadableRows=${state.unreadableRows} />
+        ${state.entries.length === 0 && state.unreadableRows === 0
+          && html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 애드온 설치의 로그 줄이 없습니다. 설치 ID 전체가 정확히 일치하는 줄만 찾으니 목록에서 골라 주세요.</div>`}
+        ${state.entries.length > 0 && html`
             <ol className="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`
                 <li key=${entry.id} className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
@@ -363,7 +369,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       if (!resetOnLoad && streamObserved.current) return
       if (res.ok) {
         setSnapshot({ kind: 'ready', observedAt: Date.now() })
-        enqueueLiveEntries(res.value, resetOnLoad && !streamLiveRef.current)
+        enqueueLiveEntries(res.value.entries, resetOnLoad && !streamLiveRef.current)
       } else {
         setSnapshot({ kind: 'failed', message: res.error.message })
       }

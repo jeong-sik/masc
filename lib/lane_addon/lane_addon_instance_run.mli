@@ -5,13 +5,10 @@ val check_release :
   resource:Lane_addon_lifecycle.resource option -> Lane_addon_lifecycle.release ->
   (Lane_addon_lifecycle.release, Lane_addon_lifecycle.failure) result
 
-val log_detached :
+val log_cleanup :
   configuration:Lane_addon_retained_binding.configuration_owner option -> package_id:string ->
-  run_id:string -> instance_id:string -> unit
-
-val log_cleanup_failure :
-  string -> string -> Lane_addon_lifecycle.resource option -> Lane_addon_lifecycle.failure ->
-  unit
+  run_id:string -> instance_id:string ->
+  (Lane_addon_lifecycle.release, Lane_addon_lifecycle.failure) result -> unit
 
 val stop_entry :
   sw:Eio.Switch.t -> backend:Lane_addon_instance.backend -> Lane_addon_instance.manager ->

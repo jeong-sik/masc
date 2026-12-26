@@ -98,12 +98,10 @@ let in_keepers (m : Model.t) =
     | Keeper_chat | Keeper_trace | Keeper_identity -> (m, [])
 
 let in_addons ~now (m : Model.t) =
-  if m.runtime.addon_catalog_mode then
-    if m.nav.pane_index = 0 && not (Model.is_zoomed_active m) then
-      Nav_forms.open_inline_modal m
-        (Nav.Addon_decl_form
-           { file_name = "addon.toml"; mode = `Create; expected_source_revision = None })
-    else (m, [])
+  if m.runtime.addon_view = Catalog then
+    match Runtime_addons_store.catalog_action_preview m.runtime with
+    | Ok (preview, carried) -> Addon_declaration_draft.create m preview ~carried
+    | Error reason -> info ~now reason m, []
   else
     match Runtime_addons_store.selected_addon_instance m.runtime with
     | Some { instance_id; action_names; _ } ->

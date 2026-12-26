@@ -8,7 +8,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_auth_provider_accounts _ | Cmd.Get_auth_integrations _ ->
       Rbac.Manage_own_provider
   | Cmd.Get_setup_login_status _ -> Rbac.Provider_login
-  | Cmd.Get_setup_inventory -> Rbac.Admin_only
+  | Cmd.Get_setup_inventory | Cmd.Get_addon_logs _ -> Rbac.Admin_only
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
   | Cmd.Get_artifacts _ -> Rbac.Artifact_catalog_read
@@ -128,6 +128,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
+  | Cmd.Get_addon_history
+  | Cmd.Get_addon_impact _
   | Cmd.Get_lane_addon_asks _
   | Cmd.Get_lane_addon_declaration _
   | Cmd.Get_addon_package_catalog
@@ -808,8 +810,8 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
       | Nav.Runtime -> (
           match m.runtime.active_tab with
           | Nav.Runtime_addons_browser ->
-              if m.nav.pane_index = 1 then Rbac.Admin_only
-              else if Runtime_addons_store.open_lane_addon_asks m.runtime <> [] then
+              if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then Rbac.Admin_only
+              else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
                 Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Runtime_models

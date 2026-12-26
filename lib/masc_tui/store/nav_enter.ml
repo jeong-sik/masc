@@ -448,7 +448,7 @@ let enter_plan (m : Model.t) : enter_plan =
               | Runtime_state.Tools_keeper_skills
               | Runtime_state.Tools_quality_gate ->
                   Enter_noop)
-          | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
+          | Nav.Runtime_addons_browser when m.runtime.addon_view = Catalog -> (
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
               match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
@@ -463,6 +463,11 @@ let enter_plan (m : Model.t) : enter_plan =
                     ]
               | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> Enter_noop)
           | Nav.Runtime_addons_browser when Pane_focus.pane_focused m 0 ->
+              let detail =
+                if m.runtime.addon_view <> Browser
+                   && Option.is_some (Runtime_addon_rows.selected m.runtime)
+                then Enter_toggle_zoom else Enter_noop
+              in
               (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with
               | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
@@ -471,8 +476,8 @@ let enter_plan (m : Model.t) : enter_plan =
               | None when Rbac.is_allowed m.auth_session Rbac.Machine_play ->
                   (match Runtime_addons_store.selected_live_machine m.runtime with
                   | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
-                  | None -> Enter_noop)
-              | None -> Enter_noop)
+                  | None -> detail)
+              | None -> detail)
           | Nav.Runtime_connectors | Nav.Runtime_addons_browser -> Enter_noop)
       | Nav.Infra -> (
           match m.infra.active_tab with

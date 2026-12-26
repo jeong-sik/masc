@@ -30,9 +30,14 @@ export interface LogRowFixture {
   readonly detailsJson?: string
 }
 
-export function logsReadData(rows: readonly LogRowFixture[]): { dashboardLogs: { entries: Record<string, unknown>[] } } {
+export function logsReadData(
+  rows: readonly LogRowFixture[],
+  daily?: { readonly installation: string; readonly unreadableRows: number },
+) {
   return {
     dashboardLogs: {
+      source: daily ? 'SYSTEM_LOG_DAILY_FILES' : 'MASC_LOG_RING',
+      query: daily ?? { installation: null, unreadableRows: null },
       entries: rows.map((row, index) => ({
         seq: row.seq ?? index + 1,
         ts: row.ts ?? '2026-11-25T00:00:00Z',

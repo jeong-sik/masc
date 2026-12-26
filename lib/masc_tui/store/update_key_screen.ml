@@ -141,6 +141,10 @@ let press_on_body ~now (m : Model.t) norm =
         && Pane_focus.is_memory_diff_pin_surface m
       then Some (Memory_diagram_open.pin_memory_diff_range m)
       else if not no_inspector then None
+      else if on_runtime m Nav.Runtime_addons_browser && Update_key_text.types "H" key then
+        Some (Addon_navigation.toggle History m)
+      else if on_runtime m Nav.Runtime_addons_browser && Update_key_text.types "L" key then
+        Some (Addon_navigation.logs ~now m)
       else if Update_key_text.types "M" key then open_media ~now m
       else scroll_goal_measure m key
 

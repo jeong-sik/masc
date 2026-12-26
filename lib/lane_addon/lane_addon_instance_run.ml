@@ -27,41 +27,22 @@ let check_release ~instance_id ~authority ~resource release =
             | Some (Lifecycle.Container_resource _) -> refused ())
        | None | Some (Lifecycle.Container_authority _ | Lifecycle.Native_admission _) -> refused ())
 
-(* One LaneAddon line when an instance's release is confirmed, whatever asked
-   for the Detach: a removed or disabled declaration, the operator, or server
-   shutdown. A cleanup that is not confirmed is [log_cleanup_failure]. *)
-let log_detached ~(configuration : Lane_addon_retained_binding.configuration_owner option) ~package_id ~run_id ~instance_id =
-  Log.LaneAddon.emit Log.Info
-    ~details:(`Assoc [
-      "event", `String "detach";
-      "outcome", `String "detached";
-      "installation_id", Lane_addon_instance.installation_field configuration;
-      "instance_id", `String instance_id;
-      "package_id", `String package_id;
-      "run_id", `String run_id ])
-    (Printf.sprintf "detached %s instance %s%s" package_id instance_id
-       (match configuration with
-        | Some owner -> " for installation " ^ owner.Lane_addon_retained_binding.id
-        | None -> " attached by manual Attach"))
-
-(* Attach has already logged this instance as attached, so a start that fails
-   needs its own line, in the module where that one is read. *)
-let log_not_started (e : Lane_addon_instance.entry) failure =
-  let reason = Lifecycle.failure_to_string failure in
-  Log.LaneAddon.emit Log.Warn
-    ~details:(`Assoc [
-      "event", `String "start";
-      "outcome", `String "failed";
-      "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
-      "instance_id", `String e.Lane_addon_instance.instance_id;
-      "package_id", `String e.Lane_addon_instance.package.id;
-      "run_id", `String e.Lane_addon_instance.run_id;
-      "reason", `String reason ])
-    (Printf.sprintf "%s instance %s did not start: %s" e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id reason)
-
-let log_cleanup_failure instance_id package_id resource failure =
-  Log.Misc.warn "Lane Add-on cleanup was not confirmed for instance %s (package %s, resource %s): %s"
-    instance_id package_id (Option.fold ~none:"none" ~some:Lifecycle.resource_to_string resource) (Lifecycle.failure_to_string failure)
+(* Live cleanup and recovery of an earlier server's binding answer the same
+   question. A failure can contain engine paths and worker input. *)
+let log_cleanup ~configuration ~package_id ~run_id ~instance_id result =
+  let level, event, outcome, message = match result with
+    | Ok (Lifecycle.Native_retained _) ->
+        Log.Warn, "retain", "retained", "the operator kept the remaining resources"
+    | Ok (Lifecycle.Never_created | Native_released _ | Released _) ->
+        Log.Info, "detach", "detached", "detached"
+    | Error failure ->
+        let kind = Lifecycle.failure_kind failure in
+        Log.Warn, "cleanup", kind, "release was not confirmed: " ^ kind
+  in
+  Log.LaneAddon.emit level
+    ~details:(Lane_addon_instance.log_details ~configuration ~instance_id ~package_id
+                ~run_id ~event ~outcome)
+    (Printf.sprintf "%s instance %s: %s" package_id instance_id message)
 
 let rec stop_entry ~sw ~backend m e =
   if not e.Lane_addon_instance.cleanup_running then
@@ -92,39 +73,42 @@ let rec stop_entry ~sw ~backend m e =
               let result = try stop () with
                 | Eio.Cancel.Cancelled _ as exn -> raise exn
                 | exn -> Error (Lifecycle.Cleanup_unconfirmed (Printexc.to_string exn)) in
+              let result =
+                let* release = result in
+                check_release ~instance_id:e.Lane_addon_instance.instance_id
+                  ~authority:e.Lane_addon_instance.authority ~resource release
+              in
+              let report () =
+                log_cleanup ~configuration:e.Lane_addon_instance.configuration
+                  ~package_id:e.Lane_addon_instance.package.id ~run_id:e.Lane_addon_instance.run_id
+                  ~instance_id:e.Lane_addon_instance.instance_id result
+              in
               (match result with
                | Ok release ->
-                   (match check_release ~instance_id:e.Lane_addon_instance.instance_id ~authority:e.Lane_addon_instance.authority ~resource release with
-                    | Ok release ->
-                        let already_detached = Lane_addon_instance.is_detached e.Lane_addon_instance.state in
-                        e.Lane_addon_instance.state <- Lifecycle.Detached release; Lane_addon_instance.wake e;
-                        Option.iter (fun cancel -> cancel ()) e.Lane_addon_instance.cancel_worker;
-                        (* start-hang can run stop twice; the release is announced
-                           once, at the transition into Detached. *)
-                        if not already_detached then (
-                          log_detached ~configuration:e.Lane_addon_instance.configuration ~package_id:e.Lane_addon_instance.package.id
-                            ~run_id:e.Lane_addon_instance.run_id ~instance_id:e.Lane_addon_instance.instance_id;
-                          Lane_addon_instance_record.publish_resource Lane_addon_resource_events.Release_confirmed e
-                            resource None)
-                    | Error failure ->
-                        e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e failure;
-                        log_cleanup_failure e.Lane_addon_instance.instance_id e.Lane_addon_instance.package.id resource failure;
-                        Lane_addon_instance_record.publish_resource Lane_addon_resource_events.Release_incomplete e
-                          resource (Some (Lifecycle.failure_detail failure)))
+                   let already_detached = Lane_addon_instance.is_detached e.Lane_addon_instance.state in
+                   e.Lane_addon_instance.state <- Lifecycle.Detached release; Lane_addon_instance.wake e;
+                   Option.iter (fun cancel -> cancel ()) e.Lane_addon_instance.cancel_worker;
+                   (* A hung start can run stop twice. Announce the transition once. *)
+                   if not already_detached then (
+                     report ();
+                     Lane_addon_instance_record.publish_resource Lane_addon_resource_events.Release_confirmed e
+                       resource None)
                | Error failure ->
                    e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e failure;
-                   log_cleanup_failure e.Lane_addon_instance.instance_id e.Lane_addon_instance.package.id resource failure;
+                   report ();
                    Lane_addon_instance_record.publish_resource Lane_addon_resource_events.Release_incomplete e
                      resource (Some (Lifecycle.failure_detail failure)));
               (match Lane_addon_instance_record.persist m e with Ok () -> () | Error message ->
-                e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e (Lifecycle.Persistence_failed ("cleanup state persistence: " ^ message)));
+                e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e (Lifecycle.Persistence_failed ("cleanup state persistence: " ^ message));
+                Lane_addon_instance.log_event e Log.Error ~event:"cleanup" ~outcome:"persistence_failed"
+                  "the cleanup result could not be saved");
               Lane_addon_instance_inputs.wake_dependents m e)
            with
            | () -> ()
            | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
            | exception exn ->
-               Log.Misc.error "Lane Add-on cleanup of instance %s raised after its verdict: %s"
-                 e.Lane_addon_instance.instance_id (Printexc.to_string exn));
+               Lane_addon_instance.log_event e Log.Error ~event:"cleanup" ~outcome:"publication_failed"
+                 ("publishing the cleanup result raised " ^ Printexc.exn_slot_name exn));
           Lane_addon_instance_record.release_detached m e;
           (* A cleanup that is not cancelled writes Detached or Failed before
              it can yield or raise, and only detach_entry writes Detaching. So
@@ -187,7 +171,8 @@ let run ~sw ~read_browser_document backend m e =
               match e.Lane_addon_instance.connection with None -> e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e failure
               | Some _ -> stop_entry ~sw ~backend m e)
             else (
-              log_not_started e failure;
+              Lane_addon_instance.log_event e Log.Warn ~event:"start" ~outcome:"failed"
+                ("worker startup failed: " ^ Lifecycle.failure_kind failure);
               Lane_addon_instance_record.failed m e failure)
         | Ok c ->
             let export_owner =
@@ -201,6 +186,8 @@ let run ~sw ~read_browser_document backend m e =
             e.Lane_addon_instance.connection <- Some {export_owner;Lane_addon_instance.worker=c}; e.Lane_addon_instance.started <- true;
             Eio.Condition.broadcast e.Lane_addon_instance.changed;
             Lane_addon_instance.notify_exports m e;
+            if not e.Lane_addon_instance.stopping then
+              Lane_addon_instance.log_event e Log.Info ~event:"start" ~outcome:"started" "worker started";
             (* Every stop this runtime asks for marks the entry stopping before
                the worker is told. A process that ends without that request
                cannot serve again, so the entry turns failed and stopping. Its
@@ -211,14 +198,15 @@ let run ~sw ~read_browser_document backend m e =
               let ended = c.Lane_addon_instance.await_exit () in
               if not e.Lane_addon_instance.stopping then (
                 let cause = Lifecycle.Worker_failed ("worker process ended on its own: " ^ ended) in
-                Log.Misc.warn "Lane Add-on instance %s (package %s): %s" e.Lane_addon_instance.instance_id e.Lane_addon_instance.package.id
-                  (Lifecycle.failure_to_string cause);
+                Lane_addon_instance.log_event e Log.Warn ~event:"exit" ~outcome:"unexpected"
+                  "worker process ended unexpectedly";
                 Lane_addon_instance.retire_admission e;
                 e.Lane_addon_instance.state <- Lane_addon_instance.fail_state e cause;
                 Eio.Condition.broadcast e.Lane_addon_instance.changed;
                 Lane_addon_instance.notify_exports m e;
-                (match Lane_addon_instance_record.persist m e with Ok () -> Lane_addon_instance_inputs.wake_dependents m e | Error detail ->
-                  Log.Misc.error "Lane Add-on instance %s exit state persistence: %s" e.Lane_addon_instance.instance_id detail)));
+                (* Persistence records the operation and stage of a failed write. *)
+                Result.iter (fun () -> Lane_addon_instance_inputs.wake_dependents m e)
+                  (Lane_addon_instance_record.persist m e)));
             (match c.Lane_addon_instance.host, e.Lane_addon_instance.configuration with
              | Some _, Some owner ->
                  (* A publication that changes one of this installation's add-on
@@ -229,8 +217,9 @@ let run ~sw ~read_browser_document backend m e =
                        Some (Runtime_exact_output_registry.subscribe_lane_changes
                          ~lane_id:(Runtime_schema.exact_lane_key (Runtime_schema.Addon lane))
                          (fun () -> Eio_context.run_on_owner_domain (fun () -> Lane_addon_instance.wake_host e)))
-                   | Error detail ->
-                       Log.Misc.error "Lane Add-on %s cannot own exact output %s: %s" owner.Lane_addon_retained_binding.id output.name detail;
+                   | Error reason ->
+                       Lane_addon_instance.log_event e Log.Error ~event:"start" ~outcome:"output_unavailable"
+                         ("could not register exact output: " ^ reason);
                        None) e.Lane_addon_instance.package.exact_outputs in
                  Eio.Switch.on_release worker_sw (fun () -> List.iter (fun unsubscribe -> unsubscribe ()) unsubscribes)
              | Some _, None | None, (Some _ | None) -> ());
@@ -269,11 +258,20 @@ let run ~sw ~read_browser_document backend m e =
                   (* Capture before I/O. A sampling reader can attach during
                      observation, even behind an ordinary intermediary. *)
                   let refresh_dependents = Host_progress.refresh_dependents e.Lane_addon_instance.host_progress in
+                  let was_failed = e.Lane_addon_instance.observation_failed in
+                  let previous_seq = e.Lane_addon_instance.seq in
                   (match observe ~refresh_dependents request with
-                   | Ok () -> ()
+                   | Ok () ->
+                       if was_failed && not e.Lane_addon_instance.stopping
+                          && e.Lane_addon_instance.seq > previous_seq then
+                         Lane_addon_instance.log_event e Log.Info ~event:"observe" ~outcome:"recovered"
+                           "observations resumed"
                    | Error message ->
                        Lane_addon_instance_record.failed ~refresh_dependents m e (Lifecycle.Worker_failed message);
-                       e.Lane_addon_instance.observation_failed <- true);
+                       e.Lane_addon_instance.observation_failed <- true;
+                       if not (was_failed || e.Lane_addon_instance.stopping) then
+                         Lane_addon_instance.log_event e Log.Warn ~event:"observe" ~outcome:"failed"
+                           "observation failed");
                   (* A command's failure may have arrived during this read.
                      Wake readers after every attempt, including a failure. *)
                   Eio.Condition.broadcast e.Lane_addon_instance.changed
@@ -332,7 +330,10 @@ let run ~sw ~read_browser_document backend m e =
     with
     | Lane_addon_instance.Worker_detached -> ()
     | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Lane_addon_instance_record.failed m e (Lifecycle.Worker_failed (Printexc.to_string exn))
+    | exn ->
+        Lane_addon_instance_record.failed m e (Lifecycle.Worker_failed (Printexc.to_string exn));
+        Lane_addon_instance.log_event e Log.Warn ~event:"run" ~outcome:"failed"
+          ("worker loop raised " ^ Printexc.exn_slot_name exn)
     in
     match work () with
     | () -> e.Lane_addon_instance.running <- false; e.Lane_addon_instance.cancel_worker <- None;

@@ -455,15 +455,18 @@ let active_focus_label m =
                       pane_prefix ~ko:"바인딩" ~en:"Bindings"
                     else pane_prefix ~ko:"커넥터" ~en:"Connectors"
                 | Nav.Runtime_addons_browser ->
-                    if m.Model.runtime.addon_catalog_mode then
-                      if zoomed then
-                        Say.make ~ko:"확대 · 패키지 미리보기" ~en:"ZOOM · Pkg Preview"
-                      else if m.Model.nav.Model.pane_index = 1 then
-                        pane_prefix ~ko:"패키지 미리보기" ~en:"Pkg Preview"
-                      else pane_prefix ~ko:"Add-on 카탈로그" ~en:"Add-on Catalog"
-                    else if m.Model.nav.Model.pane_index = 1 then
-                      pane_prefix ~ko:"브라우저·탭" ~en:"Browser"
-                    else pane_prefix ~ko:"Add-on Lane" ~en:"Add-ons")
+                    let detail = zoomed || m.Model.nav.Model.pane_index = 1 in
+                    match m.Model.runtime.addon_view, detail with
+                    | Catalog, true -> pane_prefix ~ko:"패키지 미리보기" ~en:"Preview"
+                    | Catalog, false -> pane_prefix ~ko:"패키지" ~en:"Packages"
+                    | History, true -> pane_prefix ~ko:"실행 기록" ~en:"Run"
+                    | History, false -> pane_prefix ~ko:"지난 실행" ~en:"History"
+                    | Browser, true -> pane_prefix ~ko:"브라우저" ~en:"Browser"
+                    | Logs _, true -> pane_prefix ~ko:"로그" ~en:"Logs"
+                    | Installations, true -> pane_prefix ~ko:"등록과 해제" ~en:"Impact"
+                    | Logs `History, false -> pane_prefix ~ko:"지난 실행" ~en:"History"
+                    | (Installations | Browser | Logs `Current), false ->
+                        pane_prefix ~ko:"Add-on" ~en:"Add-ons")
             | Nav.Infra -> (
                 let zoomed = Model.is_zoomed_active m in
                 match m.Model.infra.active_tab with

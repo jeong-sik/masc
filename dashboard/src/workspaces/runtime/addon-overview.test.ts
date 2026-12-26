@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { AddonOverview, AddonSection, roleOf, status } from './addon-overview'
+import { AddonOverview, AddonSection, purposeOf, roleOf, status } from './addon-overview'
 import { AddonRackView } from './addon-rack-view'
 import { modulesOf, rackOf, type Rack } from './addon-rack'
 import type { LaneAddonInstanceRow } from './types'
@@ -22,6 +22,13 @@ const rows = [
   { lane_id: 'studio/index', kind: 'value', observed_at: 20, fields: { count: 17 } },
   { lane_id: 'studio/index', kind: 'value', observed_at: 10, fields: { count: 5 } },
 ]
+
+it('keeps the manifest description even when a package has a familiar ID', () => {
+  const camera = { ...instance, addon_id: 'camera' }
+  const installed = modulesOf(rackOf({ configuration: null, instances: [camera], rows: [], coverage: [] }, []))[0]!
+  expect(purposeOf(installed)).toBe(instance.package?.presentation?.description)
+  expect(purposeOf({ ...installed, workerHidden: true })).not.toBe(installed.description)
+})
 
 it('keeps the newest local reading out of technical details, and stale data out of the summary', () => {
   const overview = (stale: boolean) => html`<${AddonOverview} module=${module} rack=${rack} rows=${rows}

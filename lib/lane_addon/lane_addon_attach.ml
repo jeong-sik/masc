@@ -33,40 +33,14 @@ let validate_live_connections m candidate =
       Hashtbl.add complete node.Lane_addon_instance.instance_id (); Ok () in
   List.fold_left (fun result node -> let* () = result in visit [] node) (Ok ()) nodes
 
-(* Attach leaves one LaneAddon line whether it attaches or not. A manual
-   Attach has no declaration, so it names no installation; a declared one
-   names its installation. A declared Attach that fails is not logged here:
-   it is retried every beat and already shows as the declaration's issue. *)
-let log_attached ~configuration ~(package : package) ~run_id ~instance_id =
-  Log.LaneAddon.emit Log.Info
-    ~details:(`Assoc [
-      "event", `String "attach";
-      "outcome", `String "attached";
-      "installation_id", Lane_addon_instance.installation_field configuration;
-      "instance_id", `String instance_id;
-      "package_id", `String package.id;
-      "run_id", `String run_id ])
-    (Printf.sprintf "attached %s as instance %s%s" package.id instance_id
-       (match configuration with
-        | Some owner -> " for installation " ^ owner.Lane_addon_retained_binding.id
-        | None -> " by manual Attach"))
-
 (* A restart leaves one line when it is asked for and one when a pass stops the
    worker for it. The settled stop and the replacement's attach have their own. *)
 type restart_step = Restart_requested | Restart_stopping
 let log_restart (e : Lane_addon_instance.entry) step =
   let outcome, text = match step with
-    | Restart_requested -> "requested", "restart requested for"
-    | Restart_stopping -> "stopping", "stopping for a requested restart:" in
-  Log.LaneAddon.emit Log.Info
-    ~details:(`Assoc [
-      "event", `String "restart";
-      "outcome", `String outcome;
-      "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
-      "instance_id", `String e.Lane_addon_instance.instance_id;
-      "package_id", `String e.Lane_addon_instance.package.id;
-      "run_id", `String e.Lane_addon_instance.run_id ])
-    (Printf.sprintf "%s %s instance %s" text e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id)
+    | Restart_requested -> "requested", "restart requested"
+    | Restart_stopping -> "stopping", "stopping for a requested restart" in
+  Lane_addon_instance.log_event e Log.Info ~event:"restart" ~outcome text
 
 let package_ready m ~package =
   (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()).Lane_addon_instance.package_ready ~package
@@ -122,7 +96,10 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     ~instance_id:e.Lane_addon_instance.instance_id ~package ~binding in
   let* () = Lane_addon_instance_record.persist ~attaching:true m e in
   Hashtbl.add m.Lane_addon_instance.entries e.Lane_addon_instance.instance_id e;
-  log_attached ~configuration ~package ~run_id ~instance_id:e.Lane_addon_instance.instance_id;
+  Lane_addon_instance.log_event e Log.Info ~event:"attach" ~outcome:"attached"
+    (match configuration with
+     | Some owner -> "attached for installation " ^ owner.Lane_addon_retained_binding.id
+     | None -> "attached manually");
   Lane_addon_instance.wake e; Lane_addon_instance_run.run ~sw ~read_browser_document:(Lane_addon_browser_service.read_browser_document m)
     (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()) m e;
   Ok e

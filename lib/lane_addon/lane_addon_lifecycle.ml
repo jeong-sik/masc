@@ -62,10 +62,6 @@ let resource_of_json = function
       | _ -> Error "invalid execution resource")
   | _ -> Error "invalid execution resource"
 let container_id = function Container_resource id -> Some id | Native_resource _ -> None
-let resource_to_string = function
-  | Container_resource id -> "container " ^ id
-  | Native_resource {pid;started} -> Printf.sprintf "native process %d%s" pid
-      (Option.fold ~none:"" ~some:(fun value -> " (" ^ value ^ ")") started)
 
 type observed_engine =
   | Other_engine of engine
@@ -167,21 +163,29 @@ let holder_to_json { container_id; instance; state_owner } =
   `Assoc ["container_id", `String container_id; "instance", Json_encode.string_opt instance;
           "state_owner", Json_encode.string_opt state_owner]
 
-let failure_to_json = function
-  | Engine_unreachable detail -> `Assoc ["kind", `String "engine_unreachable"; "detail", `String detail]
-  | Slot_foreign holder -> `Assoc ["kind", `String "slot_foreign"; "holder", holder_to_json holder]
-  | Slot_predecessor_unremovable { instance_id; detail } ->
-      `Assoc ["kind", `String "slot_predecessor_unremovable"; "instance_id", `String instance_id;
-              "detail", `String detail]
-  | Engine_mismatch { recorded; observed } ->
-      `Assoc ["kind", `String "engine_mismatch"; "recorded", engine_to_json recorded;
-              "observed", observed_to_json observed]
-  | Worker_failed detail -> `Assoc ["kind", `String "worker_failed"; "detail", `String detail]
-  | Cleanup_unconfirmed detail -> `Assoc ["kind", `String "cleanup_unconfirmed"; "detail", `String detail]
-  | Persistence_failed detail -> `Assoc ["kind", `String "persistence_failed"; "detail", `String detail]
-  | Previous_process -> `Assoc ["kind", `String "previous_process"]
-  | Effect_outcome_unknown detail ->
-      `Assoc ["kind", `String "effect_outcome_unknown"; "detail", `String detail]
+let failure_kind = function
+  | Engine_unreachable _ -> "engine_unreachable"
+  | Slot_foreign _ -> "slot_foreign"
+  | Slot_predecessor_unremovable _ -> "slot_predecessor_unremovable"
+  | Engine_mismatch _ -> "engine_mismatch"
+  | Worker_failed _ -> "worker_failed"
+  | Cleanup_unconfirmed _ -> "cleanup_unconfirmed"
+  | Persistence_failed _ -> "persistence_failed"
+  | Previous_process -> "previous_process"
+  | Effect_outcome_unknown _ -> "effect_outcome_unknown"
+
+let failure_to_json failure =
+  let fields = match failure with
+    | Engine_unreachable detail | Worker_failed detail | Cleanup_unconfirmed detail
+    | Persistence_failed detail | Effect_outcome_unknown detail -> ["detail", `String detail]
+    | Slot_foreign holder -> ["holder", holder_to_json holder]
+    | Slot_predecessor_unremovable { instance_id; detail } ->
+        ["instance_id", `String instance_id; "detail", `String detail]
+    | Engine_mismatch { recorded; observed } ->
+        ["recorded", engine_to_json recorded; "observed", observed_to_json observed]
+    | Previous_process -> []
+  in
+  `Assoc (("kind", `String (failure_kind failure)) :: fields)
 
 let sorted fields = List.sort (fun (a, _) (b, _) -> String.compare a b) fields
 

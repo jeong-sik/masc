@@ -19,6 +19,7 @@ import {
   isValidDeclarationFileName,
   scopeAsksForModule,
   suggestedInstallationId,
+  type CatalogPackage,
   visibleMachineStreamSources,
 } from './addon-catalog'
 import { AddonsTab } from './addons-tab'
@@ -67,16 +68,17 @@ describe('groupCatalogPackages', () => {
 describe('scopeAsksForModule', () => {
   const asks = [makeAsk('decl-a', 'ask-1'), makeAsk('decl-b', 'ask-2'), makeAsk('decl-a', 'ask-3')]
 
-  it('returns all asks when installationId is null (whole-rack or undeclared)', () => {
-    expect(scopeAsksForModule(asks, null)).toEqual({ visible: asks, otherCount: 0 })
+  it('exposes the whole rack only when no individual module is being inspected', () => {
+    expect(scopeAsksForModule(asks, { kind: 'rack' })).toEqual({ visible: asks, otherCount: 0 })
+    expect(scopeAsksForModule(asks, { kind: 'module', installationId: null })).toEqual({ visible: [], otherCount: 3 })
   })
 
   it('filters asks to the selected declaration_id and counts other modules asks', () => {
-    const scoped = scopeAsksForModule(asks, 'decl-a')
+    const scoped = scopeAsksForModule(asks, { kind: 'module', installationId: 'decl-a' })
     expect(scoped.visible.map((a) => a.ask_id)).toEqual(['ask-1', 'ask-3'])
     expect(scoped.otherCount).toBe(1)
 
-    const none = scopeAsksForModule(asks, 'decl-c')
+    const none = scopeAsksForModule(asks, { kind: 'module', installationId: 'decl-c' })
     expect(none.visible).toEqual([])
     expect(none.otherCount).toBe(3)
   })
@@ -258,7 +260,17 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     resetAuthStateForTests()
   })
 
-  function serveCatalogPackage(entry: Record<string, unknown>) {
+  const carried = {
+    manifest_path: '/ws/.masc/packages/reporter/lane.toml', id: 'report', title: 'Reporter',
+    revision: '1', carried: 'report-host',
+  }
+  type PackageReply = Pick<CatalogPackage, 'manifest_path' | 'id' | 'title' | 'revision' | 'carried'> & {
+    readonly kind?: string
+    readonly image?: { readonly state: string; readonly detail?: string }
+    readonly registration?: { readonly run_id: string; readonly arguments: readonly unknown[] }
+  }
+  function serveCatalogPackages(...entries: PackageReply[]) {
+    const previews: string[] = []
     const writes: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -267,19 +279,22 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
         writes.push(submitted.source_text)
         return jsonRes({ error: 'Already registered' }, 409)
       }
-      if (url.startsWith('/api/v1/lane-addons/package-preview?')) {
-        return jsonRes({
-          manifest_path: entry.manifest_path, execution_revision: 'preview-revision',
-          package: { id: entry.id, revision: entry.revision, title: entry.title, binding_schema: null },
-          execution: { kind: 'host_process' },
-        })
-      }
       if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
         return jsonRes({
           root: '/ws/.masc/packages',
-          entries: [
-            { kind: 'package', description: null, ...entry },
-          ],
+          entries: entries.map(entry => ({ kind: 'package', description: null, ...entry })),
+        })
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-preview')) {
+        const path = new URL(url, 'http://localhost').searchParams.get('manifest_path')!
+        previews.push(path)
+        const entry = entries.find(item => item.manifest_path === path)
+        const id = entry?.id ?? 'custom'
+        return jsonRes({
+          manifest_path: path, execution_revision: 'build',
+          package: { id, title: entry?.title ?? id, revision: entry?.revision ?? '1', binding_schema: null },
+          execution: { kind: 'host_process' },
+          impact: { complete: true, items: [{ kind: 'output', effect: 'provided', name: id + '-output', detail: null }] },
         })
       }
       if (isLaneAddonsRelayUrl(url)) {
@@ -295,11 +310,11 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
       return jsonRes({})
     }) as typeof fetch
-    return writes
+    return { writes, previews }
   }
 
   it.each([false, true])('posts a table addressed by the actual campaign preset (preview=%s)', async preview => {
-    const writes = serveCatalogPackage({
+    const { writes } = serveCatalogPackages({
       id: 'trpg-table', title: 'TRPG table', revision: '1', carried: 'trpg-table',
       manifest_path: '/ws/.masc/packages/table/lane.toml',
       registration: { run_id: 'trpg-table', arguments: [] },
@@ -326,14 +341,15 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
 
   it('keeps the Studio workspace path with Studio and respects a group chosen in preview', async () => {
     const args = ['--project-root', '/data/"my songs"/.masc/music/projects']
-    const writes = serveCatalogPackage({
+    const { writes } = serveCatalogPackages({
       id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',
       manifest_path: '/ws/.masc/packages/music/lane.toml',
       registration: { run_id: 'music-studio', arguments: args },
-    })
+    }, { id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml' })
     const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
-    fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    const studio = (await view.findByText('Studio')).closest<HTMLElement>('.la-package')!
+    fireEvent.click(within(studio).getByRole('button', { name: '미리보기' }))
     const group = await view.findByLabelText('바로 실행할 그룹') as HTMLInputElement
     expect(group.value).toBe('music-studio')
     fireEvent.input(group, { target: { value: 'other-run' } })
@@ -343,6 +359,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(draft()).toMatchObject({ package: 'music-studio', run_id: 'other-run' })
     expect(draft().arguments).toBeUndefined()
     fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
+    expect(draft().package).toBe('candle-appraiser')
     expect(draft().arguments).toBeUndefined()
     expect(draft().run_id).toBe('other-run')
     fireEvent.change(packages, { target: { value: 'music-studio' } })
@@ -359,7 +376,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   it('refuses malformed catalog suggestions before a registration can run', async () => {
-    const writes = serveCatalogPackage({
+    const { writes } = serveCatalogPackages({
       id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',
       manifest_path: '/ws/.masc/packages/music/lane.toml',
       registration: { run_id: 'music-studio', arguments: ['--project-root', null] },
@@ -371,11 +388,40 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(writes).toEqual([])
   })
 
+  it('keeps a pending registration through the first rack read, using the newly taken ID', async () => {
+    serveCatalogPackages(carried)
+    const serve = globalThis.fetch
+    let finishList!: (response: Response) => void
+    let finishCatalog!: () => void
+    const listing = new Promise<Response>(resolve => { finishList = resolve })
+    const catalog = new Promise<void>(resolve => { finishCatalog = resolve })
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return listing
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) await catalog
+      return serve(input, init)
+    }
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const tab = within(container)
+    fireEvent.click(await tab.findByTestId('addon-new-declaration-btn'))
+    await act(async () => finishList(jsonRes(laneAddonsRelayData({
+      configuration: { directory: '/config', complete: true, issues: [], declarations: [{
+        id: 'report-host', source_path: '/config/report-host.toml', enabled: false, instance_id: null,
+        run_id: 'hall', application: { kind: 'inactive' },
+      }] },
+      instances: [],
+    }))))
+    await vi.waitFor(() => expect(container.querySelector('[data-module-id="report-host"]')).not.toBeNull())
+    await act(async () => finishCatalog())
+    const id = await tab.findByLabelText('설치 id') as HTMLInputElement
+    expect(id.value).toBe('report-host-2')
+  })
+
   it('names the carried package instead of the folder that holds it', async () => {
-    serveCatalogPackage({
+    serveCatalogPackages({
       manifest_path: '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml',
       id: 'camera', title: 'Camera', revision: '0.2.0', carried: 'camera',
-    })
+    }, carried)
 
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const browse = await vi.waitFor(() => {
@@ -397,15 +443,18 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(toml).not.toContain('manifest_path')
     const packages = container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!
     expect(packages.value).toBe('camera')
-    fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
-    expect(Array.from(packages.options, (option) => option.value)).toContain('camera')
+    fireEvent.change(packages, { target: { value: carried.carried } })
+    const draft = container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!
+    expect(draft.value).toContain('package = "report-host"')
+    fireEvent.change(packages, { target: { value: 'camera' } })
+    expect(draft.value).toBe(toml)
   })
 
   it.each([
     ['an entry of a kind', { kind: 'bundle' }, 'bundle'],
     ['an image state', { image: { state: 'pulling' } }, 'pulling'],
   ])('opens no package list on %s it does not know, and names it', async (_what, field, named) => {
-    serveCatalogPackage({
+    serveCatalogPackages({
       manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0', ...field,
     })
 
@@ -420,11 +469,11 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   it('allows only the file it names to run on this computer', async () => {
-    serveCatalogPackage({ manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0' })
+    serveCatalogPackages({ manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0' }, carried)
 
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(await within(container).findByRole('button', { name: '패키지 탐색' }))
-    fireEvent.click(await within(container).findByTestId('addon-catalog-create-declaration'))
+    fireEvent.click((await within(container).findAllByTestId('addon-catalog-create-declaration'))[0]!)
 
     const box = () => container.querySelector<HTMLInputElement>('[data-testid="addon-create-runs-on-host"]')
     const allowed = () => container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!
@@ -446,6 +495,48 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect([box(), allowed()]).toEqual([null, true])
     fireEvent.change(kind, { target: { value: 'manifest_path' } })
     expect([box()?.checked, allowed()]).toEqual([false, false])
+  })
+
+  it('loads capabilities for the selected built-in package without reusing a preview across drafts', async () => {
+    const camera = { id: 'camera', carried: 'camera', title: 'Camera', revision: '2', manifest_path: '/camera/lane.toml' }
+    const unavailable = {
+      id: 'missing', carried: 'missing', title: 'Missing', revision: '1', manifest_path: '/missing/lane.toml',
+      image: { state: 'unverified', detail: 'not installed' },
+    }
+    const { previews } = serveCatalogPackages(unavailable, carried, camera)
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const tab = within(container)
+    fireEvent.click(await tab.findByTestId('addon-new-declaration-btn'))
+    const form = within(await tab.findByTestId('addon-create-declaration-panel'))
+    await form.findByText('report-output')
+    const choices = form.getByLabelText<HTMLSelectElement>('내장 패키지')
+    expect(Array.from(choices.options, option => option.value)).not.toContain(unavailable.carried)
+    fireEvent.change(choices, { target: { value: camera.carried } })
+    expect(form.queryByText('report-output')).toBeNull()
+    await form.findByText('camera-output')
+    expect(previews).toEqual([carried.manifest_path, camera.manifest_path])
+    const toml = form.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement
+    fireEvent.input(toml, { target: { value: toml.value + '# edited' } })
+    expect(form.queryByText('camera-output')).toBeNull()
+  })
+
+  it('leaves a manual path available when the catalog has no verified built-in package', async () => {
+    const { previews } = serveCatalogPackages({ ...carried, image: { state: 'unverified', detail: 'not installed' } })
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await within(container).findByTestId('addon-new-declaration-btn'))
+    const input = await within(container).findByLabelText('매니페스트 경로')
+    const submit = within(container).getByTestId('addon-create-declaration-submit') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    fireEvent.input(input, { target: { value: 'addons/reader/lane.toml' } })
+    expect(submit.disabled).toBe(false)
+    expect(within(container).queryByLabelText('내장 패키지')).toBeNull()
+    expect(previews).toEqual([])
+    fireEvent.click(within(container).getByRole('button', { name: '이 파일의 기능 확인' }))
+    await within(container).findByText('custom-output')
+    expect(previews).toEqual(['addons/reader/lane.toml'])
+    fireEvent.input(input, { target: { value: 'addons/writer/lane.toml' } })
+    expect(within(container).queryByText('custom-output')).toBeNull()
+    expect(previews).toEqual(['addons/reader/lane.toml'])
   })
 
   it('prefills from catalog, preserves draft on 409/422 refusal, posts mode=create, toasts, closes, and selects new module', async () => {
@@ -632,6 +723,10 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/package-catalog')) return jsonRes({ entries: [{
+        kind: 'package', id: 'candle-appraiser', title: 'Appraiser', revision: '1', description: null,
+        manifest_path: '/ws/.masc/packages/appraiser/lane.toml', carried: 'candle-appraiser',
+      }] })
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/declaration') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         createBodies.push(body)
@@ -690,7 +785,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(pastBtn.getAttribute('aria-pressed')).toBe('true')
 
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-new-declaration-btn"]')!)
-    const pkgSelect = container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!
+    const pkgSelect = await within(container).findByLabelText('내장 패키지') as HTMLSelectElement
     expect(pkgSelect.value).toBe('candle-appraiser')
 
     const tomlArea = container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!

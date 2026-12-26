@@ -1,12 +1,61 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let apply_lane_addons ~observed_at snap t =
-  {
-    t with
-    Runtime_state.lane_addons =
-      Observed.settle (Observed.answer ~observed_at snap) t.Runtime_state.lane_addons;
-  }
+let invalidate_impact (t : Runtime_state.t) =
+  match t.addon_detail with
+  | Some (Impact (target, slot)) ->
+      let slot = Observed.invalidate slot in
+      (* Wait for the in-flight read before following all its notices. *)
+      let addon_detail =
+        if Observed.noticed slot then Some (Runtime_state.Impact (target, slot)) else None
+      in
+      { t with addon_detail }
+  | Some (Journal _) | None -> t
+
+(* A peer can add an input from this installation without changing the
+   selected file. Observation changes affect the list of contributions
+   only for a worker that can publish a page. *)
+let impact_sources id (snap : Wire_lane_addons.lane_addons_snapshot) =
+  let source (d : Wire_lane_addons.addon_declaration) =
+    let page =
+      if not (d.advertises_page && String.equal d.id id) then None else
+      List.find_map (fun (i : Wire_lane_addons.addon_instance) ->
+          if i.runtime_presence = Addon_live && d.instance_id = Some i.instance_id
+             && i.config_declaration_id = Some d.id
+          then Some (i.instance_id, d.applied_revision, i.observation_seq)
+          else None) snap.instances
+    in
+    d.id, d.source_revision, d.desired_revision, page
+  in
+  let by_id (a, _, _, _) (b, _, _, _) = String.compare a b in
+  snap.configuration_complete, snap.issues, List.sort by_id (List.map source snap.declarations)
+
+let apply_lane_addons ~observed_at snap (t : Runtime_state.t) =
+  let lane_addons = Observed.settle (Observed.answer ~observed_at snap) t.lane_addons in
+  let next = { t with lane_addons } in
+  let next = match t.addon_detail, Observed.to_option t.lane_addons with
+    | Some (Impact (target, _)), Some prior ->
+        let sources = impact_sources target.installation_id in
+        if sources prior <> sources snap then invalidate_impact next else next
+    | Some (Impact _), None | (Some (Journal _) | None), _ -> next
+  in
+  match t.addon_view with
+  | History | Logs `History | Catalog -> next
+  | Installations | Browser | Logs `Current -> Runtime_addon_rows.selection_after ~before:t next
+
+let apply_history ~observed_at (snap : Wire_lane_addons.lane_addons_snapshot) (t : Runtime_state.t) =
+  let retained = List.filter
+      (fun (inst : Wire_lane_addons.addon_instance) ->
+        match inst.runtime_presence with Addon_retained -> true | Addon_live -> false)
+      snap.instances
+  in
+  let addon_history = Observed.settle (Observed.answer ~observed_at retained) t.addon_history in
+  let next = { t with addon_history } in
+  match t.addon_view with
+  | History | Logs `History ->
+      if Observed.is_value t.addon_history then Runtime_addon_rows.selection_after ~before:t next
+      else Runtime_addon_rows.restore t.history_cursor next
+  | Installations | Catalog | Browser | Logs `Current -> next
 
 let apply_lane_addon_asks ~observed_at asks t =
   {
@@ -28,40 +77,24 @@ let open_lane_addon_asks t =
       | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
     (lane_addon_asks_list t)
 
-let filtered_addon_instances t =
-  let items =
-    match Observed.to_option t.Runtime_state.lane_addons with
-    | Some snap -> snap.instances
-    | None -> []
-  in
-  let q = String.trim t.Runtime_state.filter_query in
-  if String.equal q "" then items
-  else
-    List.filter
-      (fun (inst : Wire_lane_addons.addon_instance) ->
-        Text_util.contains_ci ~needle:q inst.title
-        || Text_util.contains_ci ~needle:q inst.addon_id
-        || Text_util.contains_ci ~needle:q inst.instance_id
-        || (match inst.execution_kind with
-            | Some k -> Text_util.contains_ci ~needle:q k
-            | None -> false)
-        || List.exists (Text_util.contains_ci ~needle:q) inst.action_names)
-      items
+let selected_open_asks t =
+  match Runtime_addon_rows.declaration t with
+  | None -> []
+  | Some declaration ->
+      List.filter (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
+        String.equal ask.declaration_id declaration.id) (open_lane_addon_asks t)
 
-let declaration_for_addon (inst : Wire_lane_addons.addon_instance) t =
-  match Observed.to_option t.Runtime_state.lane_addons with
-  | None -> None
-  | Some snap ->
-      List.find_opt
-        (fun (d : Wire_lane_addons.addon_declaration) ->
-          Option.equal String.equal d.instance_id (Some inst.instance_id)
-          || Option.equal String.equal inst.config_declaration_id (Some d.id)
-          || String.equal d.id inst.addon_id)
-        snap.declarations
+let inspected_instance t =
+  Option.bind (Runtime_addon_rows.selected t) Runtime_addon_rows.worker
 
-let selected_addon_instance t =
-  let items = filtered_addon_instances t in
-  List.nth_opt items (Text_util.clamp_index (List.length items) t.Runtime_state.addon_selected_index)
+let selected_addon_instance (t : Runtime_state.t) =
+  match t.addon_view with
+  | History | Catalog | Logs _ | Browser -> None
+  | Installations -> (
+      match Runtime_addon_rows.selected t with
+      | Some (Installation ({ enabled = true; _ }, instance)) -> instance
+      | Some (Worker instance) -> Some instance
+      | Some (Installation ({ enabled = false; _ }, _) | Record _ | Issue _) | None -> None)
 
 let selected_live_machine t =
   match selected_addon_instance t with
@@ -88,9 +121,12 @@ let close_machine_view ?(restore_selection = false) t =
   match t.Runtime_state.machine_view with
   | Some view when restore_selection ->
       let addon_selected_index =
-        filtered_addon_instances t
-        |> List.find_index (fun (row : Wire_lane_addons.addon_instance) ->
-               String.equal row.instance_id view.Runtime_state.instance_id)
+        Runtime_addon_rows.rows t
+        |> List.find_index (fun row ->
+               Option.exists
+                 (fun (inst : Wire_lane_addons.addon_instance) ->
+                   String.equal inst.instance_id view.Runtime_state.instance_id)
+                 (Runtime_addon_rows.worker row))
         |> Option.value ~default:t.Runtime_state.addon_selected_index
       in
       { t with Runtime_state.machine_view = None; addon_selected_index }
@@ -135,13 +171,30 @@ let apply_machine_screen ~subscription result t =
       ({ t with Runtime_state.machine_view = Some { view with Runtime_state.screen; screen_read } }, read)
   | Some _ | None -> t, None
 
-let toggle_addon_catalog_mode t =
-  {
-    t with
-    Runtime_state.addon_catalog_mode = not t.Runtime_state.addon_catalog_mode;
+let set_view addon_view (t : Runtime_state.t) =
+  let history view = Runtime_state.without_logs view = History in
+  let changed_list = history t.addon_view <> history addon_view in
+  let next = { t with
+    addon_view;
+    addon_detail = None;
+    addon_history = (if changed_list then Observed.unreported else t.addon_history);
+    addon_selected_index = (if changed_list then 0 else t.addon_selected_index);
+    addon_scroll_offset = (if changed_list then 0 else t.addon_scroll_offset);
     addon_catalog_selected_index = 0;
     addon_catalog_scroll_offset = 0;
-  }
+    detail_scroll_offset = 0 } in
+  if not changed_list then next
+  else if history addon_view then
+    let current_cursor = Runtime_addon_rows.cursor { t with addon_view = Installations } in
+    { next with current_cursor }
+  else
+    let history_cursor =
+      if Observed.is_value t.addon_history then Runtime_addon_rows.cursor t
+      else t.history_cursor
+    in
+    let restored = Runtime_addon_rows.restore t.current_cursor
+        { next with addon_view = Installations; history_cursor } in
+    { restored with addon_view }
 
 let apply_addon_package_catalog ~observed_at cat t =
   let len = List.length cat.Wire_lane_addon_packages.entries in
@@ -173,8 +226,9 @@ let filtered_addon_catalog_entries t =
             | Wire_lane_addon_packages.Catalog_issue { path; message } ->
                 Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
             | Wire_lane_addon_packages.Catalog_package
-                { manifest_path; title; description; ui_category; _ } ->
-                Text_util.contains_ci ~needle:q manifest_path
+                { manifest_path; id; title; description; ui_category; _ } ->
+                Text_util.contains_ci ~needle:q id
+                || Text_util.contains_ci ~needle:q manifest_path
                 || Text_util.contains_ci ~needle:q title
                 || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                      description
@@ -186,10 +240,35 @@ let selected_addon_catalog_entry t =
   let xs = filtered_addon_catalog_entries t in
   List.nth_opt xs (Text_util.clamp_index (List.length xs) t.Runtime_state.addon_catalog_selected_index)
 
-let addon_preview_for ~manifest_path t =
-  match Observed.to_option t.Runtime_state.addon_package_preview with
-  | Some (p, prev) when String.equal p manifest_path -> Some prev
-  | Some _ | None -> None
+let selected_catalog_preview (t : Runtime_state.t) =
+  let fresh = function
+    | Observed.Value { freshness = Fresh; data; _ } -> Some data
+    | Observed.Value { freshness = Stale; _ } | Observed.Unreported | Observed.Loading _
+    | Observed.Absent | Observed.Failed _ -> None
+  in
+  if t.addon_view <> Catalog || Option.is_none (fresh t.addon_package_catalog) then None
+  else
+    match selected_addon_catalog_entry t with
+    | Some (Catalog_package { manifest_path; id; revision; carried; _ }) -> (
+        match fresh t.addon_package_preview with
+        | Some (path, preview)
+          when String.equal path manifest_path && String.equal preview.manifest_path manifest_path
+               && String.equal preview.id id && String.equal preview.revision revision ->
+            Some (preview, carried)
+        | Some _ | None -> None)
+    | Some (Catalog_issue _) | None -> None
+
+let catalog_action_preview t =
+  match selected_catalog_preview t with
+  | None ->
+      Error (Say.make ~ko:"[Enter]로 패키지를 먼저 확인하세요"
+               ~en:"Press [Enter] to preview this package first")
+  | Some ((preview, _) as selection) ->
+      match preview.execution with
+      | Host_process | Container {state = Available; _} -> Ok selection
+      | Container {state = Unverified _; _} ->
+          Error (Say.make ~ko:"이미지를 확인하지 못했습니다. 미리보기에서 원인을 확인하세요."
+                   ~en:"Image unavailable. Check the preview for details.")
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {

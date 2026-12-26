@@ -21,6 +21,8 @@ export type ServerRead =
   | 'gate_policy'
   | 'gate_connectors'
   | 'lane_addon_asks'
+  /** The selected installation's wiring and active schedule targets. */
+  | 'lane_addon_impact'
   | 'goals'
   | 'verification_requests'
   /** The Task backlog: `Query.tasks`, the Task feed and the read of one Task. */
@@ -76,7 +78,7 @@ export const TOPIC_READS: ReadsByName = {
   runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
-  scheduled_automation: ['schedules'],
+  scheduled_automation: ['schedules', 'lane_addon_impact'],
   tools: [],
   tool_metrics: [],
   skills: [],
@@ -149,7 +151,7 @@ export const DATASET_READS: ReadsByName = {
   lane_addons: [],
   lane_addon_declarations: [],
   browser_observation: [],
-  patchbay: ['patchbay'],
+  patchbay: ['patchbay', 'lane_addon_impact'],
 }
 
 /** Events that change a read no notice above names. */

@@ -377,7 +377,7 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Runtime -> (
                 match m.runtime.active_tab with
                 | Nav.Runtime_addons_browser ->
-                    if m.runtime.addon_catalog_mode then
+                    if m.runtime.addon_view = Catalog then
                       match
                         Runtime_addons_store.selected_addon_catalog_entry m.runtime
                       with
@@ -386,11 +386,8 @@ let copy_selected ~now (m : Model.t) =
                       | Some (Wire_lane_addon_packages.Catalog_issue { path; _ }) ->
                           Some path
                       | None -> None
-                    else if m.nav.pane_index = 0 then
-                      Option.map
-                        (fun (inst : Wire_lane_addons.addon_instance) ->
-                          inst.instance_id)
-                        (Runtime_addons_store.selected_addon_instance m.runtime)
+                    else if m.runtime.addon_view <> Browser || m.nav.pane_index = 0 then
+                      Option.map Runtime_addon_rows.id (Runtime_addon_rows.selected m.runtime)
                     else (
                       match m.runtime.browser_right_focus with
                       | `Clients ->
@@ -774,7 +771,7 @@ let open_external ~now (m : Model.t) =
               match m.runtime.active_tab with
               | Nav.Runtime_addons_browser ->
                   if
-                    (not m.runtime.addon_catalog_mode)
+                    m.runtime.addon_view = Browser
                     && m.nav.pane_index = 1
                     && m.runtime.browser_right_focus = `Tabs
                   then
@@ -788,8 +785,8 @@ let open_external ~now (m : Model.t) =
                   else
                     ( Model.with_toast ~now ~level:Model.Toast_info
                         (Say.make
-                           ~ko:"브라우저 탭 패널(Tab → Space)에서 [o]로 URL을 열 수 있습니다"
-                           ~en:"Focus Browser Tabs (Tab → Space) to open a tab URL with [o]")
+                           ~ko:"[t]로 브라우저를 열고 Space로 탭을 고르세요"
+                           ~en:"Open Browser with [t] and select Tabs with Space")
                         m
                     , [] )
               | Nav.Runtime_models

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
@@ -9,6 +9,8 @@ import { AddonInstallationLogs } from './addon-installation-logs'
 
 const readLogsSnapshot = vi.hoisted(() => vi.fn())
 vi.mock('../infra/logs-read', () => ({ readLogsSnapshot }))
+
+const snapshot = (entries: readonly TimelineEntry[], unreadableRows = 0) => ok({ entries, unreadableRows })
 
 function row(seq: number, level: TimelineEntry['level'], message: string): TimelineEntry {
   return {
@@ -50,7 +52,7 @@ describe('AddonInstallationLogs', () => {
   })
 
   it('reads the installation once on open and lists the rows in the order the server sent', async () => {
-    readLogsSnapshot.mockResolvedValue(ok([row(9, 'WARN', 'newest line'), row(8, 'INFO', 'older line')]))
+    readLogsSnapshot.mockResolvedValue(snapshot([row(9, 'WARN', 'newest line'), row(8, 'INFO', 'older line')]))
     const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
     await setOpen(container, true)
     expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
@@ -63,6 +65,30 @@ describe('AddonInstallationLogs', () => {
     expect(container.querySelector('summary')!.textContent).toContain('(2)')
   })
 
+  it('separates worker output from host receipts by origin, without fetching another page', async () => {
+    const worker = { ...row(3, 'WARN', 'action confirmed'), details: { stream: 'stderr', dropped_bytes: 12 } }
+    const action = { ...row(2, 'INFO', 'worker started'), details: { event: 'action', outcome: 'confirmed' } }
+    const host = row(1, 'ERROR', 'failed to start')
+    readLogsSnapshot.mockResolvedValue(snapshot([worker, action, host]))
+    const { container, getByRole, queryByText } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    const filter = (name: string) => fireEvent.click(getByRole('button', { name }))
+    filter('워커 출력')
+    expect(queryByText(worker.message)).not.toBeNull()
+    expect(queryByText('끝 12바이트 생략')).not.toBeNull()
+    expect(queryByText(action.message)).toBeNull()
+    filter('명령 결과')
+    expect(queryByText(action.message)).not.toBeNull()
+    expect(queryByText(worker.message)).toBeNull()
+    filter('경고·오류')
+    expect(queryByText(worker.message)).not.toBeNull()
+    expect(queryByText(host.message)).not.toBeNull()
+    expect(queryByText(action.message)).toBeNull()
+    filter('전체')
+    expect(queryByText(action.message)).not.toBeNull()
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
+  })
+
   it('shows a read failure and tries again when the card is opened again', async () => {
     readLogsSnapshot.mockResolvedValueOnce(err({ kind: 'http', status: 500, code: 'x', message: '서버가 읽지 못했습니다', retryable: false }))
     const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
@@ -70,7 +96,7 @@ describe('AddonInstallationLogs', () => {
     expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-testid="addon-installation-logs-error"]')!.textContent).toContain('서버가 읽지 못했습니다')
 
-    readLogsSnapshot.mockResolvedValueOnce(ok([row(1, 'ERROR', 'worker stopped')]))
+    readLogsSnapshot.mockResolvedValueOnce(snapshot([row(1, 'ERROR', 'worker stopped')]))
     await setOpen(container, false)
     await setOpen(container, true)
     expect(readLogsSnapshot).toHaveBeenCalledTimes(2)
@@ -78,13 +104,13 @@ describe('AddonInstallationLogs', () => {
   })
 
   it('reads again each time it is opened and on 새로고침, keeping the old rows until the new ones arrive', async () => {
-    readLogsSnapshot.mockResolvedValueOnce(ok([row(1, 'INFO', 'first read')]))
+    readLogsSnapshot.mockResolvedValueOnce(snapshot([row(1, 'INFO', 'first read')]))
     const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
     await setOpen(container, true)
     expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('first read')
 
     await setOpen(container, false)
-    readLogsSnapshot.mockResolvedValueOnce(ok([row(2, 'INFO', 'second read')]))
+    readLogsSnapshot.mockResolvedValueOnce(snapshot([row(2, 'INFO', 'second read')]))
     await setOpen(container, true)
     expect(readLogsSnapshot).toHaveBeenCalledTimes(2)
     expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('second read')
@@ -96,13 +122,31 @@ describe('AddonInstallationLogs', () => {
     expect(readLogsSnapshot).toHaveBeenCalledTimes(3)
     expect(refresh.disabled).toBe(true)
     expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('second read')
-    await act(async () => { finish(ok([row(3, 'INFO', 'third read')])) })
+    await act(async () => { finish(snapshot([row(3, 'INFO', 'third read')])) })
     expect(refresh.disabled).toBe(false)
     expect(container.querySelector('[data-testid="addon-installation-logs-rows"]')!.textContent).toContain('third read')
   })
 
+  it('reports a partial read even when no entry survived, then clears it on a complete read', async () => {
+    readLogsSnapshot.mockResolvedValueOnce(snapshot([], 4))
+      .mockResolvedValueOnce(snapshot([row(1, 'WARN', 'retained row')], 2))
+      .mockResolvedValueOnce(snapshot([]))
+    const view = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(view.container, true)
+    expect(view.queryByTestId('addon-installation-logs-empty')).toBeNull()
+    expect(view.getByRole('status').textContent).toContain('4줄')
+    const refresh = view.getByTestId('addon-installation-logs-refresh')
+    await act(async () => { fireEvent.click(refresh) })
+    expect(view.getByText('retained row')).toBeTruthy()
+    expect(view.getByText(/2줄을 읽지 못했습니다/)).toBeTruthy()
+    await act(async () => { fireEvent.click(refresh) })
+    expect(view.queryByText('retained row')).toBeNull()
+    expect(view.queryByRole('status')).toBeNull()
+    expect(view.getByTestId('addon-installation-logs-empty')).toBeTruthy()
+  })
+
   it('says so when the installation has no rows', async () => {
-    readLogsSnapshot.mockResolvedValue(ok([]))
+    readLogsSnapshot.mockResolvedValue(snapshot([]))
     const { container } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
     await setOpen(container, true)
     expect(container.querySelector('[data-testid="addon-installation-logs-empty"]')).not.toBeNull()

@@ -1076,14 +1076,16 @@ let make_rich_model ~lang ~cols ~rows =
              [
                {
                  id = "browser-ego";
+                 title = "Browser Ego";
                  source_path = ".masc/config/addons/browser-ego.toml";
                  enabled = true;
                  source_revision = "rev-1";
                  desired_revision = "rev-1";
                  applied_revision = Some "rev-1";
                  instance_id = Some "inst-browser-1";
-                 application_kind = "applied";
+                 application_kind = Wire_lane_addons.Applied;
                  application_messages = [];
+                 advertises_page = false;
                  ui_category = Some "browser";
                };
              ];

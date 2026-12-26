@@ -92,13 +92,10 @@ let in_prompts_presets ~now (m : Model.t) =
 let in_runtime ~now (m : Model.t) =
   match m.runtime.active_tab with
   | Runtime_addons_browser
-    when (not m.runtime.addon_catalog_mode)
+    when m.runtime.addon_view = Installations
          && m.nav.pane_index = 0
-         && not (Model.is_zoomed_active m) -> (
-      match Runtime_addons_store.selected_addon_instance m.runtime with
-      | Some { instance_id; _ } ->
-          Update_slash.execute ~now m (Slash.Addon (Slash.Addon_detach instance_id))
-      | None -> (m, []))
+         && not (Model.is_zoomed_active m) ->
+      as_admin ~now m (fun () -> open_selected_addon_removal ~now m)
   | Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Tools_keeper_skills when Pane_focus.detail_pane_focused ~detail_index:1 m -> (

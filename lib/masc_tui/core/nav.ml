@@ -77,6 +77,19 @@ type keeper_destructive_action =
   | Keeper_act_apply_purge
   | Keeper_act_delete_history
 
+type addon_file = {
+  installation_id : string;
+  source_path : string;
+  source_revision : string;
+  desired_revision : string;
+}
+
+type addon_removal = Detach_worker of string | Remove_inactive of addon_file
+
+let addon_removal_id = function
+  | Detach_worker id -> id
+  | Remove_inactive file -> file.installation_id
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
@@ -108,7 +121,7 @@ type inline_action_kind =
   | Keeper_purge_confirm of { keeper : string }
   | Addon_attach_form
   | Addon_detach_confirm of {
-      instance_id : string;
+      target : addon_removal;
       title : string;
     }
   | Addon_invoke_action of {
@@ -320,7 +333,7 @@ let runtime_tab_label = function
   | Runtime_job_runs -> Say.make ~ko:"내부 작업 기록" ~en:"Internal job runs"
   | Runtime_tools_usage -> Say.make ~ko:"도구 · 사용량" ~en:"Tools & Usage"
   | Runtime_connectors -> Say.make ~ko:"커넥터 · 클라이언트" ~en:"Connectors"
-  | Runtime_addons_browser -> Say.make ~ko:"Add-on · 브라우저" ~en:"Add-ons & Browser"
+  | Runtime_addons_browser -> Say.make ~ko:"Add-on" ~en:"Add-ons"
 
 let next_runtime_tab = function
   | Runtime_models -> Runtime_efficiency_spend
@@ -671,7 +684,7 @@ let equal_inline_action_kind a b =
     | Keeper_purge_confirm x, Keeper_purge_confirm y ->
         String.equal x.keeper y.keeper
     | Addon_detach_confirm x, Addon_detach_confirm y ->
-        String.equal x.instance_id y.instance_id
+        x.target = y.target
         && String.equal x.title y.title
     | Addon_invoke_action x, Addon_invoke_action y ->
         String.equal x.instance_id y.instance_id

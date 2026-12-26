@@ -92,7 +92,7 @@ let in_prompts_presets ~now (m : Model.t) =
 let in_runtime ~now (m : Model.t) =
   match m.runtime.active_tab with
   | Runtime_addons_browser
-    when (not m.runtime.addon_catalog_mode)
+    when m.runtime.addon_view = Installations
          && m.nav.pane_index = 0
          && not (Model.is_zoomed_active m) -> (
       match Runtime_addons_store.selected_addon_instance m.runtime with

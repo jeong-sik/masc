@@ -303,7 +303,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
   let manifest_path =
     match manifest_path with
     | Some _ -> manifest_path
-    | None when m.runtime.addon_catalog_mode -> (
+    | None when m.runtime.addon_view = Catalog -> (
         match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
         | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) -> Some manifest_path
         | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> None)
@@ -337,24 +337,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let open_asks = Runtime_addons_store.open_lane_addon_asks m.runtime in
-  let selected_decl_opt =
-    Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
-      (fun (inst : Wire_lane_addons.addon_instance) -> inst.config_declaration_id)
-  in
-  let chosen =
-    match selected_decl_opt with
-    | Some decl_id -> (
-        match
-          List.find_opt
-            (fun (a : Wire_lane_addons.lane_addon_ask_row) ->
-              String.equal a.declaration_id decl_id)
-            open_asks
-        with
-        | Some a -> Some a
-        | None -> List.nth_opt open_asks 0)
-    | None -> List.nth_opt open_asks 0
-  in
+  let chosen = List.nth_opt (Runtime_addons_store.selected_open_asks m.runtime) 0 in
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info

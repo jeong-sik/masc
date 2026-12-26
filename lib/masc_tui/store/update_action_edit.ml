@@ -98,7 +98,7 @@ let in_keepers (m : Model.t) =
     | Keeper_chat | Keeper_trace | Keeper_identity -> (m, [])
 
 let in_addons ~now (m : Model.t) =
-  if m.runtime.addon_catalog_mode then
+  if m.runtime.addon_view = Catalog then
     if m.nav.pane_index = 0 && not (Model.is_zoomed_active m) then
       Nav_forms.open_inline_modal m
         (Nav.Addon_decl_form

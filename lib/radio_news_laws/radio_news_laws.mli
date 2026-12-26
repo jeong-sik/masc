@@ -152,3 +152,12 @@ val edition : int -> credit -> credit list -> copy list -> credit list
 val another : credit -> int -> copy -> bool
 
 val joins : credit -> int -> copy list -> credit list
+
+val station_words : story -> bool -> bool -> string option -> string option
+
+type reading =
+| Read_now
+| Record_again
+| Leave_out
+
+val reading_for : bool -> bool -> bool -> reading

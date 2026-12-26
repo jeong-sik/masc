@@ -14,28 +14,24 @@
     ([<<'TAG'], [<<"TAG"]) is read, because a quoted tag means the body is
     literal and needs no expansion pass. An unquoted [*] is not refused at
     all — it survives as a literal argv token, so the same text means one
-    thing through a shell and another through here.
+    thing through a shell and another through here, and {!literal_text} does
+    not answer for it.
 
     Control flow and a function definition have no rule of their own: [for],
     [while] and [if] lex as words, and a function definition is refused only
     because it reaches a [(].  So a loop is reported by whatever excluded
     lexeme it happens to contain, which is a tag that names a construct and
-    not the loop.
+    not the loop. A [case] inside a substitution is the one exception.
 
     test/test_shell_costume.ml holds this as a measured table. *)
 
-type arg_meta = {
-  quoted_from : int option;
-      (** How many characters of the text stand before its first quote:
-          [Some 0] for ['a b'], [Some 2] for [A='a b']. [None] when no part of
-          it is quoted. *)
-  glob : bool;
-  shell_reads : bool;
-      (** Unquoted text of the piece holds a backslash or a [\[], or begins
-          with [#]: text the shell resolves, as it does a [glob]. *)
-}
+type arg_meta = { quoted : bool }
+(** Whether the piece stood in quotes or behind a backslash. The shell reads
+    a pattern, a home folder sign and an assignment only from what is not
+    quoted, so a word keeps its pieces apart. *)
 
 val default_meta : arg_meta
+(** Not quoted. *)
 
 (** How the next command depends on the one before it. *)
 type connector =
@@ -44,7 +40,7 @@ type connector =
   | Seq  (** run the next command regardless of exit status (semicolon ;) *)
 
 type arg =
-  | Lit of string * arg_meta      (** single- or double-quoted literal *)
+  | Lit of string * arg_meta      (** literal text, quoted or not *)
   | Concat of arg list            (** adjacent arg pieces: [foo"bar"$X] *)
   | Var of string * arg_meta
       (** Unresolved variable syntax. Parsing and execution refuse it until
@@ -100,15 +96,30 @@ val has_variable_expansion : t -> bool
 (** Includes argument concatenations, environment prefixes and every stage.
     A variable has no execution-target environment authority in this IR. *)
 
+val argv_word : string -> arg
+(** A word no shell reads: an element of an argv, or what a substitution
+    printed. Every character of it stands for itself. *)
+
+val word_text : arg -> string option
+(** The text of a word as written, quotes taken off and its pieces joined.
+    [None] when it holds a variable or a substitution. *)
+
+val is_pattern : arg -> bool
+(** Whether the shell may read the word as a file name pattern: it holds an
+    unquoted [*] or [?], or unquoted brackets with a member between them. *)
+
 val literal_text : arg -> string option
 (** The text the shell hands over for this word when that text is on the
-    line: a literal that is no glob pattern, or adjacent pieces that are all
-    such literals, joined (['mkdir '/tmp/x] is [mkdir /tmp/x]). [None] for a
-    glob pattern, a variable, a substitution, or a word holding one. *)
+    line: {!word_text} of a word that {!is_pattern} does not name
+    (['mkdir '/tmp/x] is [mkdir /tmp/x], [my\ file] is [my file]). A home
+    folder sign stays as written: see {!may_hold_a_home}. *)
 
-val has_text_the_shell_reads : arg -> bool
-(** A piece of this word is marked [shell_reads]. {!literal_text} answers such
-    a word with its text as written. *)
+val may_hold_a_home : arg -> bool
+(** Whether the shell may put a folder in place of a [~] of the word: it holds
+    an unquoted one. Every shell does so in front of a word ([~/x], [~+]), and
+    bash also behind the [=] or [:] of a word that looks like an assignment
+    ([x=~+]). An unquoted [~] elsewhere ([HEAD~1]) counts too, although it
+    stays as it is. *)
 
 val subst_children_of_arg : arg -> t list
 (** Direct [Subst] children of one arg, [Concat] flattened; children of

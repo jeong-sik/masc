@@ -13,7 +13,7 @@ let is_static = function
 ;;
 
 let observation_only_request ~operation ~sandbox_profile ~input =
-  Readonly.classify_request ~operation ~sandbox_profile ~input |> is_static
+  Readonly.classify_request ~shell_ir:None ~operation ~sandbox_profile ~input |> is_static
 ;;
 
 let classification =
@@ -29,10 +29,14 @@ let classification =
    [sandbox_profile] on the request is the only sandbox input. The
    [?profile]/[?target] labels exist so tests can pin that indifference by
    emitting contradictory labels. *)
-let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") argv =
+let execute_input
+      ?(profile = "docker")
+      ?(target = "docker:masc-keeper-sandbox:local")
+      arguments
+  =
   Keeper_tool_execute_runtime.execute_gate_input
     ~stdin:None
-    ~input:(`Assoc [ "argv", `List (List.map (fun s -> `String s) argv) ])
+    ~input:arguments
     ~cwd:"/home/keeper/playground"
     ~sandbox_profile:profile
     ~sandbox_target:target
@@ -40,15 +44,44 @@ let gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:loca
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 
-let command_gate_input ?(profile = "docker") ?(target = "docker:masc-keeper-sandbox:local") script =
-  Keeper_tool_execute_runtime.execute_gate_input
-    ~stdin:None
-    ~input:(`Assoc [ "command", `String script ])
-    ~cwd:"/home/keeper/playground"
-    ~sandbox_profile:profile
-    ~sandbox_target:target
-    ~ssh_endpoint:None
-    ~network_mode:Keeper_types_profile_sandbox.Network_none
+let gate_input ?profile ?target argv =
+  execute_input ?profile ?target (`Assoc [ "argv", `List (List.map (fun s -> `String s) argv) ])
+;;
+
+let command_gate_input ?profile ?target script =
+  execute_input ?profile ?target (`Assoc [ "command", `String script ])
+;;
+
+(* The parsed command Execute hands the Gate beside the approval input, made
+   of the same arguments by the same two steps. *)
+let parsed_command input =
+  match Keeper_tool_execute_runtime.replay_args_of_gate_input input with
+  | Error detail -> fail detail
+  | Ok arguments ->
+    (match Keeper_tool_execute_typed_input.of_json arguments with
+     | Error detail -> failf "Execute refused the arguments: %s" detail
+     | Ok typed ->
+       (match Keeper_tool_execute_typed_input.to_shell_ir typed with
+        | Ok shell_ir -> shell_ir
+        | Error error ->
+          failf "Execute refused the command: %a"
+            Keeper_tool_execute_typed_input.pp_validation_error error))
+;;
+
+let classify_execute ?(operation = "tool_execute") ~sandbox_profile input =
+  Readonly.classify_request
+    ~shell_ir:(Some (parsed_command input))
+    ~operation
+    ~sandbox_profile
+    ~input
+;;
+
+let decide_execute ?observe ~keeper_always_allow (request : Keeper_gate.request) =
+  Keeper_gate.decide
+    ?observe
+    ~shell_ir:(parsed_command request.input)
+    ~keeper_always_allow
+    request
 ;;
 
 let test_network_none_does_not_allow_mounted_writes () =
@@ -60,8 +93,8 @@ let test_network_none_does_not_allow_mounted_writes () =
       ~sandbox_profile:"docker" ~sandbox_target:"docker:fixture" ~ssh_endpoint:None ~network_mode
   in
   List.iter (fun mode ->
-    match Readonly.classify_request ~operation:"tool_execute"
-      ~sandbox_profile:(Some Keeper_types_profile_sandbox.Docker) ~input:(input mode) with
+    match classify_execute
+      ~sandbox_profile:(Some Keeper_types_profile_sandbox.Docker) (input mode) with
     | Readonly.Static_observation -> fail "network mode must not authorize a mounted write"
     | Readonly.Needs_observation _ | Readonly.Needs_judgment _ -> ())
     [ Keeper_types_profile_sandbox.Network_none; Network_inherit; Network_policy ]
@@ -89,6 +122,24 @@ let test_observation_table_is_fully_read () =
   passes "git remote -v" [ "git"; "remote"; "-v" ];
   requires_observation "git ls-tree recursive" [ "git"; "ls-tree"; "-r"; "origin/main"; "--name-only" ];
   requires_observation "git ls-tree through -C" [ "git"; "-C"; "masc"; "ls-tree"; "HEAD" ];
+  passes "git rev-parse of the commit in use" [ "git"; "rev-parse"; "--short"; "HEAD" ];
+  passes "git rev-parse through -C" [ "git"; "-C"; "masc"; "rev-parse"; "--show-toplevel" ];
+  passes "git rev-parse of a branch" [ "git"; "rev-parse"; "--short"; "origin/main"; "main" ];
+  passes "git rev-parse of a branch that may be missing"
+    [ "git"; "rev-parse"; "--quiet"; "--verify"; "refs/heads/other" ];
+  passes "git rev-parse of names too short for an id"
+    [ "git"; "rev-parse"; "fix/package-gc"; "v1-1-gabc"; "abc" ];
+  passes "git rev-parse of twelve digits" [ "git"; "rev-parse"; "--short=12"; "HEAD" ];
+  passes "git rev-parse of the shared folder"
+    [ "git"; "rev-parse"; "--path-format=absolute"; "--git-common-dir" ];
+  requires_observation "git rev-parse of what stands behind a name"
+    [ "git"; "rev-parse"; "--verify"; "HEAD^{commit}" ];
+  List.iter
+    (fun name ->
+      requires_observation ("git rev-parse may open an object: " ^ name)
+        [ "git"; "rev-parse"; name ])
+    [ "HEAD~1"; "origin/main^{tree}"; "origin/main:notes"; "main..origin/main"; "@{u}"; "abcdef1"
+    ; "v1-1-gabcd"; "" ];
   requires_observation "rg plain" [ "rg"; "-n"; "pattern"; "." ];
   requires_observation "rg --pretty executes under observation" [ "rg"; "--pretty"; "x" ];
   passes "grep" [ "grep"; "-r"; "x"; "." ];
@@ -136,8 +187,35 @@ let test_gh_read_verbs_pass () =
   passes "run list" [ "gh"; "run"; "list"; "--limit"; "5" ];
   passes "search prs" [ "gh"; "search"; "prs"; "--state"; "open" ];
   passes "auth status" [ "gh"; "auth"; "status" ];
+  passes "pr view by its address" [ "gh"; "pr"; "view"; "https://github.com/o/r/pull/1" ];
+  passes "search for a path" [ "gh"; "search"; "code"; "path:lib/a/b" ];
+  passes "a jq program with an alternative"
+    [ "gh"; "pr"; "view"; "1"; "--json"; "title"; "--jq"; {|.title // "none"|} ];
   passes "api get" [ "gh"; "api"; "repos/jeong-sik/masc" ];
+  passes "api of the repository in use" [ "gh"; "api"; "repos/{owner}/{repo}/pulls" ];
+  passes "api with a time in the query" [ "gh"; "api"; "notifications?since=2026-12-25T00:00:00Z" ];
   passes "api with an explicit jq" [ "gh"; "api"; "user"; "--jq"; ".login" ]
+
+(* Each of these makes gh send its request to that host. *)
+let test_gh_reads_of_another_host_require_observation () =
+  List.iter
+    (fun arguments ->
+      requires_observation (String.concat " " ("gh" :: arguments)) ("gh" :: arguments))
+    [ [ "api"; "http://ghe.example/x" ]
+    ; [ "api"; "--"; "https://ghe.example/x" ]
+    ; [ "api"; ":owner/:repo/ghe.example/x" ]
+    ; [ "api"; "{owner}//ghe.example/x" ]
+    ; [ "api"; "--hostname"; "ghe.example"; "user" ]
+    ; [ "api"; "--hostname=ghe.example"; "user" ]
+    ; [ "pr"; "list"; "-R"; "ghe.example/o/r" ]
+    ; [ "pr"; "list"; "--repo=ghe.example/o/r" ]
+    ; [ "issue"; "view"; "1"; "-cRghe.example/o/r" ]
+    ; [ "pr"; "list"; "-R"; "git@ghe.example:o/r" ]
+    ; [ "pr"; "view"; "https://ghe.example/o/r/pull/1" ]
+    ; [ "pr"; "view"; "https://github.com@ghe.example/o/r/pull/1" ]
+    ; [ "repo"; "view"; "ghe.example/o/r" ]
+    ]
+;;
 
 let test_gh_write_shapes_require_observation () =
   requires_observation "pr merge" [ "gh"; "pr"; "merge"; "32891"; "--squash" ];
@@ -210,6 +288,14 @@ let test_write_shapes_require_observation () =
   requires_observation "diff -o writes" [ "diff"; "-o"; "out"; "a"; "b" ];
   requires_observation "rg --pre executes" [ "rg"; "--pre"; "cat"; "x" ];
   requires_observation "rg --pre-glob executes" [ "rg"; "--pre-glob"; "*.z"; "x" ];
+  (* What a shell's own printf reads as arithmetic, or as a name. *)
+  List.iter
+    (fun arguments ->
+      requires_observation (String.concat " " ("printf" :: arguments)) ("printf" :: arguments))
+    [ [ "%d"; "x" ]; [ "%5.2f"; "x" ]; [ "%*s"; "x"; "y" ]; [ "%.*s"; "x"; "y" ]; [ "%n"; "x" ]
+    ; [ "%1$d"; "x" ]; [ {|\u0025d|}; "x" ]; [ {|\045d|}; "x" ]; [ "%s %d"; "x"; "y" ]
+    ; [ "-v"; "x"; "%s"; "y" ]; [ "-vx"; "%s"; "y" ]; [ "%" ]; [ {|a\|} ]; []
+    ];
   requires_observation "date sets clock" [ "date"; "-s"; "2026-01-01" ];
   requires_observation "date --set sets clock" [ "date"; "--set=2026-01-01" ];
   requires_observation "hostname sets name" [ "hostname"; "evil.example" ];
@@ -226,13 +312,13 @@ let test_write_shapes_require_observation () =
     ; [ "hostname"; "-f"; "evil.example" ]
     ; [ "printf" ]; [ "printf"; "-v"; "NAME"; "%s"; "x" ]; [ "printf"; "--"; "x" ]
     ; [ "printf"; "%d"; "1" ]; [ "printf"; "%b"; "x" ]; [ "printf"; "%*s"; "1"; "x" ]
-    ; [ "printf"; {|\045s|} ]; [ "printf"; "~+"; "NAME" ]
+    ; [ "printf"; {|\045s|} ]
     ];
   List.iter
     (fun script ->
       check bool script false (Readonly.classify_script script |> is_static))
     [ "date -us 2026-01-01"; "date 010100002026 && pwd"; "hostname --file=name.txt | cat"
-    ; "printf -v NAME x; ls" ];
+    ; "printf -v NAME x; ls"; "printf ~+ NAME" ];
   List.iter
     (fun script ->
       check bool script true (Readonly.classify_script script |> is_static))
@@ -263,14 +349,11 @@ let test_write_shapes_require_observation () =
 
 
 let executes ~operation ~sandbox_profile argv =
-  observation_only_request ~operation ~sandbox_profile ~input:(gate_input argv)
+  classify_execute ~operation ~sandbox_profile (gate_input argv) |> is_static
 ;;
 
 let executes_script ~operation ~sandbox_profile script =
-  observation_only_request
-    ~operation
-    ~sandbox_profile
-    ~input:(command_gate_input script)
+  classify_execute ~operation ~sandbox_profile (command_gate_input script) |> is_static
 ;;
 
 let command_gate_request ?profile ?target ~sandbox_profile base_path script =
@@ -367,15 +450,13 @@ let test_git_reasons_survive_the_request_projection () =
   List.iter
     (fun input ->
       check classification "argv/command/shell costume retain the Git reason"
-        diff (Readonly.classify_request ~operation:"tool_execute"
-                ~sandbox_profile:microvm ~input))
+        diff (classify_execute ~sandbox_profile:microvm input))
     [ gate_input [ "git"; "diff"; "--output=changes.patch" ]
     ; command_gate_input script
     ; gate_input [ "sh"; "-c"; script ]
     ];
   check classification "unsupported profile does not erase the command reason"
-    diff (Readonly.classify_request ~operation:"tool_execute"
-            ~sandbox_profile:remote_ssh ~input:(command_gate_input script));
+    diff (classify_execute ~sandbox_profile:remote_ssh (command_gate_input script));
   check classification "configuration reason survives Shell IR"
     (Readonly.Needs_observation Git_configuration_override)
     (Readonly.classify_script "git -c core.fsmonitor=helper status && pwd");
@@ -464,35 +545,28 @@ let test_gate_shape_gates () =
   check bool
     "wire labels are not consulted: typed Micro_vm with nonsense labels still passes"
     true
-    (observation_only_request
-       ~operation:"tool_execute"
+    (classify_execute
        ~sandbox_profile:microvm
-       ~input:(gate_input ~profile:"local" ~target:"local" [ "ls" ]));
+       (gate_input ~profile:"local" ~target:"local" [ "ls" ])
+     |> is_static);
   check bool
     "wire labels are not consulted: microvm labels without a typed profile never match"
     false
-    (observation_only_request
-       ~operation:"tool_execute"
+    (classify_execute
        ~sandbox_profile:None
-       ~input:(gate_input ~profile:"microvm" ~target:"microvm:masc-keeper-sandbox:local" [ "ls" ]));
+       (gate_input ~profile:"microvm" ~target:"microvm:masc-keeper-sandbox:local" [ "ls" ])
+     |> is_static);
   check bool
     "non-tool_execute never matches"
     false
-    (observation_only_request ~operation:"slack_post" ~sandbox_profile:docker ~input:(gate_input [ "ls" ]));
+    (executes ~operation:"slack_post" ~sandbox_profile:docker [ "ls" ]);
   check bool
-    "missing argv never matches"
+    "a request without a parsed command never matches"
     false
     (observation_only_request
        ~operation:"tool_execute"
        ~sandbox_profile:docker
-       ~input:(`Assoc [ "input", `Assoc [] ]));
-  check bool
-    "non-string argv entry never matches"
-    false
-    (observation_only_request
-       ~operation:"tool_execute"
-       ~sandbox_profile:docker
-       ~input:(`Assoc [ "input", `Assoc [ "argv", `List [ `String "ls"; `Int 3 ] ] ]))
+       ~input:(gate_input [ "ls" ]))
 ;;
 
 (* ── Gate-path integration: the fast-path must allow without deferring,
@@ -588,6 +662,10 @@ let test_script_classification_unit () =
   observation "stderr discarded" "ls repos/_build 2>/dev/null | head -5";
   observation "stdin from a file" "wc -l < f";
   observation "tilde is a path the read resolves" "cat ~/notes";
+  observation "a space behind a backslash" {|cat my\ file|};
+  observation "a command that goes on in the next line" "ls \\\n -la";
+  observation "a comment" "ls -la # list; everything";
+  observation "brackets with nothing between them" "jq .[].name pr.json";
   (* The tab cases: the parser splits the flag out, so the guards see it. *)
   script_requires_observation "tab splits the sed in-place flag out" "sed -e\t-i s/a/b/ f";
   script_requires_observation "tab splits the rg preprocessor flag out" "rg --pre\trm x";
@@ -596,6 +674,32 @@ let test_script_classification_unit () =
   (* Where the argv depends on the guest at run time. *)
   script_requires_observation "glob" "ls *.ml";
   script_requires_observation "bracket glob" "ls [a-z]*";
+  (* What a line holds for the shell and not for a reader that takes a
+     backslash for a letter, [>&] for a join, or a quoted name for a
+     setting. *)
+  script_requires_observation "a quote behind a backslash opens nothing"
+    {|echo \'; touch x; echo \'|};
+  script_requires_observation "an option behind a backslash" {|find . \-delete|};
+  script_requires_observation "an option that a bracket may name" "find . [-]delete";
+  script_requires_observation "a file name behind >&" "cat a >&2026-12-25.md";
+  (* dash takes the number for a word in the first line, and every shell but
+     zsh takes it for the redirect's in the second. [-XDELETE] is an option in
+     both, and no option's value. *)
+  script_requires_observation "two digits in front of a redirect"
+    "gh api -q 12>/dev/null -XDELETE repos/o/r";
+  script_requires_observation "a digit and a redirect on the next line"
+    "gh api -p 1\\\n>/dev/null -q -XDELETE repos/o/r";
+  script_requires_observation "a subscript that some shells assign" "a[0]=1 touch x";
+  script_requires_observation "a quoted assignment names a program" "'TERM=x/run' ls";
+  script_requires_observation "printf of a number" "printf '%d' 'x[$(touch y)]'";
+  (* The shell hands over the name of a folder, and bash also does so behind
+     the [=] or [:] of a word that looks like an assignment. *)
+  script_requires_observation "printf of the folder it stands in" "cd '%n' && printf ~+ PATH; ls";
+  script_requires_observation "printf of a folder behind an equals sign" "printf x=~+ PATH";
+  script_requires_observation "printf of a folder behind a colon" "printf x=a:~+ PATH";
+  observation "printf of a quoted home folder sign" "printf '~+'";
+  observation "printf of a home folder sign behind a backslash" {|printf \~+|};
+  observation "a home folder as what printf prints" "printf '%s' ~/notes";
   script_requires_observation "brace expansion" "cat {a,b}";
   script_requires_observation "variable" "echo $HOME";
   script_requires_observation "command substitution" "echo $(whoami)";
@@ -631,11 +735,15 @@ let test_script_classification_unit () =
      (code-reviewer HOLD, 2026-09-05). *)
   script_requires_observation "TZ tzfile reference via colon" "TZ=:/etc/passwd git rev-parse HEAD";
   script_requires_observation "TZ tzfile reference via slash" "TZ=/etc/localtime git rev-parse HEAD";
+  script_requires_observation "TZ home folder" "TZ=~ date";
+  script_requires_observation "TZ home folder behind a colon" "TZ=UTC:~ date";
   observation "TZ zone abbreviation stays inert" "TZ=UTC git rev-parse HEAD"
 ;;
 
-(* Text the shell resolves keeps the judge, as a glob does; the same characters
-   inside quotes are plain text. *)
+(* Unquoted bracket patterns, commands whose real program is outside the table,
+   and unsupported or ambiguous redirects keep the judge; plain reads whose
+   backslashes, line continuations and comments the parser resolves as the
+   shell does are answered at once. *)
 let test_text_the_shell_reads_keeps_the_judge () =
   let answered_at_once line = is_static (Readonly.classify_script line) in
   check (list string) "answered at once" []
@@ -643,11 +751,6 @@ let test_text_the_shell_reads_keeps_the_judge () =
     [ "ls [a]b"
     ; "ls [a]\"b\""
     ; "ls a[b]'c'"
-    ; "ls \\a"
-    ; "ls a\\ b"
-    ; "echo \\'a; pwd; echo b\\'"
-    ; "ls -l\\\nls"
-    ; "ls <a\\\nls b"
     ; "LANG=a\\ ls b"
     ; "echo a >&1b"
     ; "echo a 2>&1b"
@@ -657,14 +760,19 @@ let test_text_the_shell_reads_keeps_the_judge () =
     ; "echo 12>/dev/null"
     ; "echo 02>&1"
     ; "echo 02>/dev/null"
-    ; "ls # a"
-    ; "ls #'a'"
     ; "echo a >'/dev/null'b"
     ; "echo a >\"/dev/null\"b"
     ]);
   check (list string) "not answered at once" []
     (List.filter (fun line -> not (answered_at_once line))
-    [ "printf '[%s]\\n' x"
+    [ "ls \\a"
+    ; "ls a\\ b"
+    ; "echo \\'a; pwd; echo b\\'"
+    ; "ls -l\\\nls"
+    ; "ls <a\\\nls b"
+    ; "ls # a"
+    ; "ls #'a'"
+    ; "printf '[%s]\\n' x"
     ; "grep '[a-z]' f"
     ; "grep 'a\\.b' f"
     ; "grep -n \"a\\|b\" f"
@@ -735,7 +843,21 @@ let test_observation_scripts_pass_the_table () =
   check bool
     "argv costume of an observation reads without judgment"
     true
-    (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-lc"; "ls -la repos" ]);
+    (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "ls -la repos" ]);
+  List.iter
+    (fun argv ->
+      check bool
+        (String.concat " " argv ^ " runs a file of the home folder in front of the observation")
+        false
+        (executes ~operation:"tool_execute" ~sandbox_profile:microvm argv))
+    [ [ "bash"; "-lc"; "ls -la repos" ]; [ "sh"; "-i"; "-c"; "ls -la repos" ]; [ "zsh"; "-c"; "ls -la repos" ] ];
+  check bool
+    "the shell a command field names counts: zsh runs one too"
+    false
+    (classify_execute
+       ~sandbox_profile:microvm
+       (execute_input (`Assoc [ "command", `String "ls -la repos"; "shell", `String "zsh" ]))
+     |> is_static);
   check bool
     "argv costume of a write still faces the judge"
     false
@@ -772,7 +894,7 @@ let test_observation_scripts_pass_the_table () =
   check bool
     "empty script never matches"
     false
-    (executes_script ~operation:"tool_execute" ~sandbox_profile:docker "  ");
+    (Readonly.classify_script "  " |> is_static);
   check bool
     "inert env prefix keeps an observation script judgment-free"
     true
@@ -788,7 +910,7 @@ let test_observation_scripts_pass_the_table () =
 let test_auto_judge_allows_script_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (command_gate_request ~sandbox_profile:docker base_path "ls -la /home/keeper/playground")
   with
@@ -810,7 +932,7 @@ let test_auto_judge_allows_script_observation_without_queueing () =
 let test_auto_judge_allows_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "ls"; "-la" ])
   with
@@ -836,7 +958,7 @@ let test_auto_judge_allows_observation_without_queueing () =
 let test_auto_judge_allows_microvm_observation_without_queueing () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request
          ~profile:"local"
@@ -881,7 +1003,7 @@ let test_auto_judge_allows_a_clean_observe_run () =
   with_auto_judge @@ fun base_path ->
   let asked = ref 0 in
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -915,7 +1037,7 @@ let test_git_observation_returns_without_judge_queueing () =
       let asked = ref 0 in
       let stdout = "the box's Git output\n" in
       let decision =
-        Keeper_gate.decide
+        decide_execute
           ~keeper_always_allow:false
           ~observe:(fun () ->
             incr asked;
@@ -946,7 +1068,7 @@ let test_git_read_forms_at_the_gate () =
   let ran_in_box argv =
     let asked = ref 0 in
     let decision =
-      Keeper_gate.decide
+      decide_execute
         ~keeper_always_allow:false
         ~observe:(fun () ->
           incr asked;
@@ -1032,7 +1154,7 @@ let test_option_sensitive_commands_use_execution_evidence () =
       let observations = ref 0 in
       let expected = { Masc_exec.Exec_dispatch.status = Unix.WEXITED exit;
         stdout = "captured output"; stderr = "captured stderr"; output_files = None } in
-      let decision = Keeper_gate.decide ~keeper_always_allow:false
+      let decision = decide_execute ~keeper_always_allow:false
         ~observe:(fun () -> incr observations;
           Keeper_gate.Observed_result { run = Keeper_types_profile_sandbox.Observe; result = expected })
         (gate_request ~sandbox_profile:microvm base_path argv) in
@@ -1053,12 +1175,12 @@ let test_effect_capable_commands_need_prior_judgment () =
     List.iter (fun input ->
       List.iter (fun sandbox_profile ->
         check classification "all request shapes retain prior judgment"
-          expected (Readonly.classify_request ~operation:"tool_execute" ~sandbox_profile ~input))
+          expected (classify_execute ~sandbox_profile input))
         [ docker; microvm; remote_ssh ])
       [ gate_input argv; command_gate_input script; gate_input [ "sh"; "-c"; script ] ];
     with_auto_judge @@ fun base_path ->
     let observed = ref 0 in
-    let decision = Keeper_gate.decide ~keeper_always_allow:false
+    let decision = decide_execute ~keeper_always_allow:false
       ~observe:(fun () -> incr observed; Keeper_gate.Observation_unavailable "no_box")
       (gate_request ~sandbox_profile:microvm base_path argv) in
     deferred_to_the_judge "the command waits for judgment" decision;
@@ -1106,7 +1228,7 @@ let test_git_without_a_box_uses_the_configured_judge () =
   with_auto_judge @@ fun base_path ->
   let asked = ref 0 in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -1124,7 +1246,7 @@ let test_git_refusal_reaches_the_judge_with_the_original_status () =
   let asked = ref 0 in
   let stderr = "Git helper could not write its output\n" in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         incr asked;
@@ -1161,7 +1283,7 @@ let test_git_refusal_reaches_the_judge_with_the_original_status () =
 let test_a_partly_refused_observe_run_keeps_the_judge_without_an_observation () =
   with_auto_judge @@ fun base_path ->
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         Keeper_gate.Observed_partly_refused
@@ -1184,7 +1306,7 @@ let test_auto_judge_defers_a_refused_observe_run () =
   with_auto_judge @@ fun base_path ->
   let stderr = "" in
   let decision =
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       ~observe:(fun () ->
         Keeper_gate.Observed_refused
@@ -1218,7 +1340,7 @@ let test_auto_judge_defers_a_refused_observe_run () =
    this stage: the judge, never an unboxed run. *)
 let test_auto_judge_defers_when_no_box_can_be_built () =
   with_auto_judge @@ fun base_path ->
-  Keeper_gate.decide
+  decide_execute
     ~keeper_always_allow:false
     ~observe:(fun () ->
       Keeper_gate.Observation_unavailable
@@ -1233,7 +1355,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
   with_auto_judge @@ fun base_path ->
   let never () = fail "the box was asked for a request the tables already answered" in
   (match
-     Keeper_gate.decide
+     decide_execute
        ~keeper_always_allow:false
        ~observe:never
        (gate_request ~sandbox_profile:microvm base_path [ "ls"; "-la" ])
@@ -1244,7 +1366,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
    | Keeper_gate.Deferred _ -> fail "table observation was deferred"
    | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> fail "table observation made the queue unavailable");
   match
-    Keeper_gate.decide ~keeper_always_allow:true ~observe:never (boxed_request base_path)
+    decide_execute ~keeper_always_allow:true ~observe:never (boxed_request base_path)
   with
   | Keeper_gate.Allow { source = Keeper_always_allow; _ } -> ()
   | Keeper_gate.Allow { source; _ } ->
@@ -1259,7 +1381,7 @@ let test_the_box_is_asked_only_after_the_tables_decline () =
 let test_auto_judge_defers_remote_ssh_observation_to_the_judge () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:remote_ssh base_path [ "ls"; "-la" ])
   with
@@ -1296,7 +1418,7 @@ let test_auto_judge_allows_web_fetch_without_queueing () =
 let test_auto_judge_still_defers_writes_to_the_judge () =
   with_auto_judge @@ fun base_path ->
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "rm"; "-rf"; "out" ])
   with
@@ -1324,7 +1446,7 @@ let test_interactive_execute_keeps_durable_mode_authority () =
        ~tool_name:"Execute" ~input with
      | Keeper_tool_approval_policy.Run -> ()
      | Keeper_tool_approval_policy.Ask _ -> fail "duplicate interactive authority held Execute");
-    Keeper_gate.decide ~keeper_always_allow:false
+    decide_execute ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path argv)
   in
   (match invoke [ "ls" ] with
@@ -1348,7 +1470,7 @@ let test_manual_mode_still_asks_the_human () =
   let config = Workspace.default_config base_path in
   select_workspace config Keeper_gate_mode.Manual;
   match
-    Keeper_gate.decide
+    decide_execute
       ~keeper_always_allow:false
       (gate_request ~sandbox_profile:docker base_path [ "ls" ])
   with
@@ -1364,6 +1486,8 @@ let () =
       , [ test_case "observation table is fully read" `Quick test_observation_table_is_fully_read
         ; test_case "write shapes require observation" `Quick test_write_shapes_require_observation
         ; test_case "gh read verbs pass" `Quick test_gh_read_verbs_pass
+        ; test_case "gh reads of another host require observation" `Quick
+            test_gh_reads_of_another_host_require_observation
         ; test_case "gh write shapes require observation" `Quick test_gh_write_shapes_require_observation
         ; test_case "Git effects need execution evidence" `Quick test_git_effects_require_execution_evidence
         ; test_case "Git global configuration follows exact syntax" `Quick test_git_global_configuration_uses_exact_syntax

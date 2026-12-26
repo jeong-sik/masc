@@ -646,9 +646,8 @@ let test_an_unknown_shell_is_refused () =
       "the message names what is allowed"
       true
       (Astring.String.is_infix ~affix:"sh, bash, zsh, dash, ksh" message);
-    (* The Gate classifies [command] and never looks at [shell], so a shell
-       name behind a directory would run whatever file sits there on a text
-       the Gate read as a script. *)
+    (* The Gate reads [command] as a script that a shell runs, so a shell name
+       behind a directory would run whatever file sits there on that text. *)
     (match
        Execute_input.of_json
          (`Assoc [ "command", `String "true"; "shell", `String "/tmp/bash" ])

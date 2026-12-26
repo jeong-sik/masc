@@ -84,14 +84,20 @@ type 'arg reading =
   | Script of
       { shell : string  (** the program, one of {!shells} *)
       ; script : string
+      ; startup_file : bool
       }
       (** The program is written as a bare name from {!shells}, and every one
           of those shells, given these arguments, runs [script] as its command
           string under the option settings of the table below, or exits
-          without running a command string. What a shell reads before the
-          command string is outside this claim: the files its environment and
-          options select ([$BASH_ENV], [$ENV], zsh's [.zshenv], a login
-          shell's profile). The Gate classifies the call by [script]. *)
+          without running a command string.
+
+          [startup_file] says that the shell may run a file of the home folder
+          in front of [script]: under [-l], [-i] and [--login], and zsh under
+          any options. The Gate classifies the call by [script] alone when it
+          is [false]. Two more things make a shell read a file first and are
+          outside this claim: the environment ([$BASH_ENV], [$ENV]), whose
+          assignments the caller reads, and a network socket as standard
+          input, where bash reads [.bashrc]. *)
   | Shell of 'arg text
       (** Any other call of a shell, bare or behind a directory. The Gate's
           read-only table leaves it unproven: under Auto Judge the Gate runs

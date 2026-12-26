@@ -92,10 +92,10 @@ let static_if proven =
 
 (* ── Command tables ──────────────────────────────────────────────────── *)
 
-(* Observation-only under argv-only execution: the array is exec'd directly
-   with no shell, so each command's only outputs are stdout/stderr and its
-   exit status. Commands that acquire a write or exec mode through a flag
-   are not listed here; they are guarded case by case in [classify_argv].
+(* Observation-only: the only outputs of each command are stdout, stderr and
+   its exit status, whether these words are executed as they stand or a shell
+   runs them. Commands that acquire a write or exec mode through a flag are not
+   listed here; they are guarded case by case in [classify_argv].
    A bare name is required: an argv[0] carrying a path (e.g. "/bin/rm")
    matches no entry and falls through. *)
 let observation_commands =
@@ -133,7 +133,12 @@ let git_command_requiring_execution s = List.find_opt (fun v -> String.equal (gi
 
    The network read itself is not what the judge is for: the [web_fetch]
    capability is admitted here. What the judge answers is whether an effect
-   lands. This correction does not change the existing gh policy. *)
+   lands. This correction does not change the existing gh policy.
+
+   Without [-R], gh finds the repository through git, and through [ssh -G] for
+   a remote written as [git@github.com:...]. The home configuration of ssh can
+   have it run a program then ([Match exec]). Like git's [trace2.*], that is
+   not looked for. *)
 (** The gh verbs that only read, keyed by family. Closed on purpose: a verb
     that is not listed goes to the judge, and admitting one is a reviewed
     change here rather than a configuration knob. *)
@@ -162,6 +167,18 @@ let gh_flag_leaves_the_guest flag =
       && String.contains flag 'w')
 ;;
 
+(* gh sends its request to the host that an address, [HOST/OWNER/REPO] or
+   [git@HOST:OWNER/REPO] names, also when the word is attached to an option.
+   What a read of another host reaches is for the judge. gh takes no host with
+   a blank in it, which leaves out a jq program such as [.name // "none"]. *)
+let may_name_another_host word =
+  match String.split_on_char '/' word with
+  | in_front :: _ :: _ :: _ ->
+    (not (String.contains in_front ' '))
+    && not (String.starts_with ~prefix:"https://github.com/" word)
+  | [] | [ _ ] | [ _; _ ] -> String_util.contains_substring word "git@"
+;;
+
 (* [gh api] is a GET only while nothing on the line makes it anything else.
    A field flag alone flips the method to POST, which is why they are refused
    here rather than only the explicit method flags.
@@ -175,16 +192,16 @@ let gh_flag_leaves_the_guest flag =
    open language and exactly what this table refuses to become. A field flag
    therefore stays a write-shaped request and keeps its judge turn, whatever
    the query says. *)
-(* Parse only the API options whose semantics are known to be reads. Short
-   options may cluster ([-ifquery=...] means [-i -f query=...]); a value-taking
-   option consumes the rest of its token, not more option letters. *)
+(* Parse only the API options whose semantics are known to be reads.
+   [--hostname] is none of them: it chooses the host. Short options may cluster
+   ([-ifquery=...] means [-i -f query=...]); a value-taking option consumes the
+   rest of its token, not more option letters. *)
 type gh_api_option = Api_switch | Api_value | Api_unclassified
 
 let gh_api_long_option = function
   | "--include" | "--paginate" | "--silent" | "--slurp" | "--verbose"
   | "--help" -> Api_switch
-  | "--cache" | "--hostname" | "--header" | "--jq" | "--preview"
-  | "--template" -> Api_value
+  | "--cache" | "--header" | "--jq" | "--preview" | "--template" -> Api_value
   | _ -> Api_unclassified
 ;;
 
@@ -194,10 +211,27 @@ let gh_api_short_option = function
   | _ -> Api_unclassified
 ;;
 
+(* A path is asked of GitHub, and a whole address as it stands. gh decides that
+   after it has filled in [{owner}] and [:repo] from the remote of the checkout,
+   so what stands in front of the first slash or question mark must be plain
+   text. Behind one of the two no host can begin: gh sends no request for
+   [x?y=http://ghe.example/x]. *)
+let gh_api_endpoint_is_a_path word =
+  let rec plain_from index =
+    index = String.length word
+    ||
+    match word.[index] with
+    | '/' | '?' -> true
+    | ':' | '{' -> false
+    | _ -> plain_from (index + 1)
+  in
+  plain_from 0
+;;
+
 let gh_api_argv_is_read argv =
   let rec parse ~endpoint = function
     | [] -> endpoint
-    | "--" :: [ _ ] -> not endpoint
+    | "--" :: [ word ] -> (not endpoint) && gh_api_endpoint_is_a_path word
     | "--" :: _ -> false
     | token :: rest when String.starts_with ~prefix:"--" token ->
       let name, attached =
@@ -212,7 +246,8 @@ let gh_api_argv_is_read argv =
        | Api_unclassified -> false)
     | token :: rest when String.length token > 1 && token.[0] = '-' ->
       short ~endpoint token 1 rest
-    | _ :: rest -> not endpoint && parse ~endpoint:true rest
+    | word :: rest ->
+      (not endpoint) && gh_api_endpoint_is_a_path word && parse ~endpoint:true rest
   and consume_value ~endpoint = function
     | [] -> false
     | _ :: rest -> parse ~endpoint rest
@@ -239,7 +274,10 @@ let gh_argv_is_read argv =
     | None -> false
     | Some verbs ->
       List.mem verb verbs
-      && not (List.exists gh_flag_leaves_the_guest rest))
+      && (not (List.exists gh_flag_leaves_the_guest rest))
+      (* The words of a search are its query. It asks the host gh is signed
+         in to. *)
+      && (String.equal family "search" || not (List.exists may_name_another_host rest)))
   | [ _ ] -> false
 ;;
 
@@ -282,13 +320,13 @@ let base64_writes_to_file flag =
 (* A shell runs a [printf] of its own, and some options and conversions do more
    with their argument than print it. A format of plain text and [%s] only
    prints. ksh reads escapes before conversions, so an escape has to be one of
-   the four that name no character code. An unquoted [~] stands for a folder,
-   whose name may hold a conversion. *)
+   the four that name no character code. The format is the text the command
+   receives: {!printf_format_is_on_the_line} says whether the line shows it. *)
 let printf_format_only_prints format =
   let rec text = function
     | [] -> true
     | '\\' :: ('n' | 't' | 'r' | '\\') :: rest -> text rest
-    | ('\\' | '~') :: _ -> false
+    | '\\' :: _ -> false
     | '%' :: '%' :: rest -> text rest
     | '%' :: '-' :: rest | '%' :: rest -> width rest
     | _ :: rest -> text rest
@@ -389,13 +427,20 @@ let rec git_prior_judgment_command = function
   | [] | _ :: _ -> None
 ;;
 
+(* From this many hexadecimal digits on, git takes a word for the beginning of
+   an object's id. *)
+let fewest_id_digits = 4
+
 (* A plain branch, tag or remote-branch name: not a revision expression, not a
    commit id. *)
 let names_a_ref word =
-  let may_begin_an_id =
-    String.for_all (function
-      | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
-      | _ -> false)
+  let may_begin_an_id text =
+    String.length text >= fewest_id_digits
+    && String.for_all
+         (function
+           | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
+           | _ -> false)
+         text
   in
   let last = List.fold_left (fun _ part -> part) "" (String.split_on_char '-' word) in
   String.length word > 0
@@ -486,8 +531,6 @@ let classify_argv argv =
        | command -> List.mem command observation_commands)
 ;;
 
-(* ── Gate request decoding ───────────────────────────────────────────── *)
-
 (* ── Script classification through the shell IR ────────────────────── *)
 
 module Shell_gate = Masc_exec_command_gate.Shell_command_gate
@@ -503,10 +546,14 @@ module Ir = Masc_exec.Shell_ir
    the same closed tables as a real argv. *)
 
 (* The text of a word is [Ir.literal_text]'s: the path judgment reads the
-   same one, so the two cannot take different texts for one word. A word the
-   shell resolves keeps the judge here, as a glob does. *)
-let literal_of_arg arg =
-  if Ir.has_text_the_shell_reads arg then None else Ir.literal_text arg
+   same one, so the two cannot take different texts for one word. *)
+let literal_of_arg = Ir.literal_text
+
+(* The name of a folder may hold a conversion: in a folder [%n],
+   [printf ~+ PATH] sets [PATH] in bash. *)
+let printf_format_is_on_the_line = function
+  | format :: _ -> not (Ir.may_hold_a_home format)
+  | [] -> true
 ;;
 
 let rec literals_of_args = function
@@ -527,26 +574,16 @@ let rec literal_prefix_of_args = function
 
 (* A redirect is observation when nothing lands on a file: an fd joined to
    another fd (2>&1), a file read as stdin, or bytes discarded into the
-   sink. A write or append to any other target is a filesystem effect. A
-   descriptor of more than one digit is unproven, and so is a path read as
-   stdin that holds a backslash or begins with [#]: it comes here without its
-   quotes. *)
-let is_one_digit fd = fd >= 0 && fd <= 9
-
+   sink. A write or append to any other target is a filesystem effect. *)
 let redirect_is_observation = function
-  | Masc_exec.Redirect_scope.Fd_to_fd { src; dst = _ } -> is_one_digit src
-  | Masc_exec.Redirect_scope.File { fd; mode = Masc_exec.Redirect_scope.Read; target } ->
-    let path = Masc_exec.Path_scope.raw (Masc_exec.Redirect_scope.target_as_written target) in
-    is_one_digit fd
-    && (not (String.contains path '\\'))
-    && not (String.starts_with ~prefix:"#" path)
+  | Masc_exec.Redirect_scope.Fd_to_fd _ -> true
+  | Masc_exec.Redirect_scope.File { mode = Masc_exec.Redirect_scope.Read; _ } -> true
   | Masc_exec.Redirect_scope.File
-      { fd
-      ; mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
+      { mode = Masc_exec.Redirect_scope.Write | Masc_exec.Redirect_scope.Append
       ; target
+      ; _
       } ->
-    is_one_digit fd
-    && Masc_exec.Path_scope.is_discard_sink (Masc_exec.Redirect_scope.target_as_written target)
+    Masc_exec.Path_scope.is_discard_sink (Masc_exec.Redirect_scope.target_as_written target)
   | Masc_exec.Redirect_scope.Literal _ -> false
 ;;
 
@@ -581,7 +618,9 @@ let inert_env_assignment_names =
    value containing [/]) as a path to open and parse as a timezone file,
    which turns [TZ=:/etc/passwd git log] into a file-existence oracle. A
    bare zone name ([UTC], [Asia/Seoul] is POSIX form, but a value with [/]
-   could also be a path) — so the guard is: reject [:] prefix and [/]. *)
+   could also be a path) — so the guard is: reject [:] prefix and [/]. The
+   shell puts a home folder, which is a path, in place of a [~], and no zone
+   name holds one. *)
 let env_assignment_inert (name : string) (value : string) : bool =
   match name with
   | "TZ" ->
@@ -589,6 +628,7 @@ let env_assignment_inert (name : string) (value : string) : bool =
        could name a file is not. *)
     not (String.length value > 0 && value.[0] = ':')
     && not (String.contains value '/')
+    && not (String.contains value '~')
   | name -> List.mem name inert_env_assignment_names
 ;;
 
@@ -598,14 +638,11 @@ let env_assignment_inert (name : string) (value : string) : bool =
 let env_assignments_inert (env : (string * Ir.arg) list) : bool =
   List.for_all
     (fun (name, value) ->
-      match value with
-      | Ir.Lit (v, _) ->
-        (not (Ir.has_text_the_shell_reads value)) && env_assignment_inert name v
-      | Ir.Concat _ -> false
-      | Ir.Var _ -> false
+      match Ir.literal_text value with
+      | Some value -> env_assignment_inert name value
       (* An unevaluated substitution is not inert; [classify_simple]
          classifies the child stages it carries. *)
-      | Ir.Subst _ -> false)
+      | None -> false)
     env
 ;;
 
@@ -647,6 +684,9 @@ let rec classify_simple (simple : Ir.simple) =
         | None -> Needs_observation Unproven_request
         | Some args ->
           if String.equal bin shell_directory_step then Static_observation
+          else if String.equal bin "printf"
+                  && not (printf_format_is_on_the_line simple.Ir.args)
+          then Needs_observation Unproven_request
           else classify_argv (bin :: args)
   in
   choose_classification (List.map classify_ir children @ [ self ])
@@ -678,10 +718,19 @@ let classify_script script =
     Needs_observation Unproven_request
 ;;
 
-(* Classify an already-lowered [Masc_exec.Shell_ir.t] directly without
-   re-parsing the JSON [gate_input] envelope. When the IR is a simple command
-   wearing a shell costume ([sh -c script]), unwrap and classify the script
-   just as [classify_command] does for raw [argv] / [command] JSON. *)
+(* A shell that runs a file of the home folder in front of the script runs
+   more than the script: the Keeper writes that folder. What the script itself
+   says still counts, so a command that needs judgment keeps its judge. *)
+let classify_costume { Keeper_tooling.Shell_costume.script; startup_file; shell = _ } =
+  let script = classify_script script in
+  if startup_file
+  then choose_classification [ script; Needs_observation Unproven_request ]
+  else script
+;;
+
+(* The parsed command is what the dispatcher runs. A simple command wearing a
+   shell costume ([sh -c script], a [command] field) is classified as the
+   script it is. *)
 let classify_command_ir = function
   | Ir.Simple simple as ir ->
     (match
@@ -695,46 +744,10 @@ let classify_command_ir = function
      | Some args ->
        let argv = Masc_exec.Exec_program.to_string simple.Ir.bin :: args in
        (match Keeper_tooling.Shell_costume.of_argv argv with
-        | Some costume -> classify_script costume.Keeper_tooling.Shell_costume.script
+        | Some costume -> classify_costume costume
         | None -> classify_ir ir)
      | None -> classify_ir ir)
   | (Ir.Pipeline _ | Ir.Sequence _) as ir -> classify_ir ir
-;;
-
-(* Mirrors [Keeper_tool_execute_runtime.execute_gate_input]: the command
-   lives under the nested [input] as [argv] or [command]. An argv whose
-   program is a shell with [-c] is a command line in an argv costume
-   ([Keeper_tooling.Shell_costume]) and is classified as the line it is,
-   because that is what the dispatcher runs. The sandbox labels at the top
-   level of the envelope, including network mode, are not independent proof of
-   isolation. They are available to the judge and exact approval matching, while
-   mounted filesystem effects still require their normal evaluation. The sandbox decision
-   reads the typed [sandbox_profile] the request carries, never these
-   strings. *)
-let classify_command input =
-  match input with
-  | `Assoc fields ->
-    (match List.assoc_opt "input" fields with
-     | Some (`Assoc inner) ->
-       (match List.assoc_opt "argv" inner with
-        | Some (`List items) ->
-          let strings =
-            List.filter_map
-              (function `String value when value <> "" -> Some value | _ -> None)
-              items
-          in
-          if List.length strings <> List.length items
-          then Needs_observation Unproven_request
-          else
-            (match Keeper_tooling.Shell_costume.of_argv strings with
-             | Some costume -> classify_script costume.Keeper_tooling.Shell_costume.script
-             | None -> classify_argv strings)
-        | _ ->
-          (match List.assoc_opt "command" inner with
-           | Some (`String command) -> classify_script command
-           | _ -> Needs_observation Unproven_request))
-     | _ -> Needs_observation Unproven_request)
-  | _ -> Needs_observation Unproven_request
 ;;
 
 (* ── network_read ────────────────────────────────────────────────────── *)
@@ -772,14 +785,18 @@ let network_capability_of_gate_input input =
 
 (* A missing/remote profile cannot turn a static command into an unboxed
    observation request. A command-specific reason still survives that
-   profile check, so execution records can say why Git needed the box. *)
-let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input =
+   profile check, so execution records can say why Git needed the box.
+
+   The sandbox labels in [input], including the network mode, are for the
+   judge and for matching an approval. They prove no isolation, and mounted
+   files are written whatever they say, so they are not read here. *)
+let classify_request ~shell_ir ~operation ~sandbox_profile ~input =
   match Keeper_gate_types.replayable_operation operation with
   | Some Keeper_gate_types.Replay_execute ->
     let command_classification =
       match shell_ir with
       | Some ir -> classify_command_ir ir
-      | None -> classify_command input
+      | None -> Needs_observation Unproven_request
     in
     (match command_classification with
      | (Needs_observation _ | Needs_judgment _) as classification -> classification
@@ -804,8 +821,4 @@ let classify_request_with_shell_ir ~shell_ir ~operation ~sandbox_profile ~input 
       | Replay_media_read
       | Replay_code_query )
   | None -> Needs_observation Unproven_request
-;;
-
-let classify_request ~operation ~sandbox_profile ~input =
-  classify_request_with_shell_ir ~shell_ir:None ~operation ~sandbox_profile ~input
 ;;

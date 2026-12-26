@@ -725,9 +725,6 @@ let keeper_gate_replay_background_start_not_authorized =
   "keeper.gate_replay.background_start_not_authorized"
 ;;
 
-(* exec_policy.* — the cwd sibling-dirs hint. *)
-let exec_policy_cwd_existing_siblings_hint = "exec_policy.cwd_existing_siblings_hint"
-
 (* subset_rewrite.* — the advice templates [Subset_rewrite.to_string]
    renders around the caller-supplied [because]. *)
 let subset_rewrite_move_to_field = "subset_rewrite.move_to_field"

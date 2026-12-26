@@ -8,6 +8,7 @@ import type { Placed } from './eyes/nodes.ts'
 import type { Span } from './expression.ts'
 import { families } from './faces.ts'
 import { weightIn } from './fonts.ts'
+import { lengthOf } from './frames.ts'
 import { type Named, type Nearest, nearestColour, partOf } from './stray.ts'
 import { type Place, usesIn } from './uses.ts'
 import { screenOf, type Values } from './values.ts'
@@ -55,8 +56,7 @@ const MOST_SAID = 40, SAID_IN_A_RUN = 16
 
 /** What of a drawing its outline is made of. */
 export interface Told extends Pick<Seen, 'frame' | 'nodes' | 'worn'> {
-  readonly whole: Pick<Seen['whole'], 'height'>
-  readonly facts: Pick<Seen['facts'], 'page' | 'behind'>
+  readonly facts: Pick<Seen['facts'], 'page' | 'behind' | 'height'>
   /** The families that the page has the fonts of, in lower case. */
   readonly carried: readonly string[]
 }
@@ -169,10 +169,10 @@ export function outline(seen: Told, values?: Values): string {
       i = end
     }
   }
-  const { page, behind } = seen.facts
+  const { page, behind, height } = seen.facts
   for (const branch of grown(seen.nodes, upwards)) tell(branch, 0, behind ? undefined : page)
   return [
-    `${width}px wide, ${seen.whole.height}px high; ${fixed ? 'x and y in px' : 'x in % of the width, y in px'}`,
+    `${width}px wide, ${lengthOf(seen.frame, height)}px high; ${fixed ? 'x and y in px' : 'x in % of the width, y in px'}`,
     `${ground(page, behind, PAGE)}; words are ${usual.filter(Boolean).join(' ')} unless told`,
     ...lines,
   ].join('\n')

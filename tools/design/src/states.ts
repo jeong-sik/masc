@@ -12,7 +12,7 @@ import { type Able, HELD, readAble, waitedOn } from './eyes/able.ts'
 import type { Browser } from './eyes/browser.ts'
 import type { Check, Measured } from './eyes/checks.ts'
 import { holding } from './eyes/hold.ts'
-import { type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { allOf, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
 import { readWorn } from './eyes/worn.ts'
@@ -164,15 +164,15 @@ export function wrongIn(state: State, touches: readonly string[], before: readon
   return fresh(before, after, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!)))
 }
 
-/** What can be in the state: of each kind one, or all. */
-export const ableIn = ({ drawing, seen: { whole, worn: { rules } } }: Stage, state: State, at: string | undefined, every: boolean) =>
-  drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, every, MARK, HELD)
+/** What can be in the state, down to `end`: of each kind one, or all. */
+export const ableIn = ({ drawing, seen: { worn: { rules } } }: Stage, state: State, at: string | undefined, end: number, every: boolean) =>
+  drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), end, every, MARK, HELD)
 
 export async function inState(stage: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
   const { browser, drawing, seen, dress, values, promises } = stage, { frame } = seen
   // None of the pictures is larger than a screen, and that has to find room in one.
   const scale = Math.min(wanted, TALLEST / Math.max(frame.width, frame.height))
-  const found = await ableIn(stage, state, at, false)
+  const found = await ableIn(stage, state, at, allOf(seen).height, false)
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
   const able = found.able.slice(0, MOST), hold = await holding(drawing), rest = restOf(stage)
   const lay = async (): Promise<void> => { await dress(frame); await drawing.settle() }
@@ -186,7 +186,7 @@ export async function inState(stage: Stage, { state, at, scale: wanted }: Asked)
   const held: (Omit<Tried, 'noticed'> & { readonly all: readonly Finding[]; readonly region: Region; readonly shot: Awaited<ReturnType<typeof shoot>> })[] = []
   for (const [i, one] of able.entries()) {
     const moves = await hold.put(state, [i]), then = await now(), changes = one.was ? compared(then, rest) : compared(rest, then), all = changes.findings
-    const above = new Set(held.find(h => h.mark === one.around)?.all.map(said)), region = regionOf(one, changes, frame, Math.min(TALLEST, Math.max(rest.long, then.long)))
+    const above = new Set(held.find(h => h.mark === one.around)?.all.map(said)), region = regionOf(one, changes, frame, Math.max(rest.long, then.long))
     held.push({ ...one, moves, all, changes: { ...changes, findings: all.filter(f => !above.has(said(f))) }, region, shot: await shoot(region) })
     await hold.back()
   }

@@ -57,7 +57,7 @@ export const labelOf = (one: Case): string => `${'state' in one ? one.state : on
 
 /** Brings a page into a state, shows it, and lets it go again. */
 async function pose(stage: Stage, state: State, at: string | undefined, show: (now: Seen, reach: readonly Box[]) => Promise<void>): Promise<Posed | Already | Nothing> {
-  const { drawing, seen, dress, values, promises } = stage, isMet = !ONE_BY_ONE.has(state), found = await ableIn(stage, state, at, isMet)
+  const { drawing, seen, dress, values, promises } = stage, isMet = !ONE_BY_ONE.has(state), found = await ableIn(stage, state, at, seen.whole.height, isMet)
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
   const free = found.able.filter(one => !one.was)
   if (!free.length) return { already: found.able.map(one => one.mark) }

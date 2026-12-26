@@ -6,7 +6,7 @@ import { compose } from '../src/compose.ts'
 import { HELD, readAble, waitedOn } from '../src/eyes/able.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { holding } from '../src/eyes/hold.ts'
-import { draw } from '../src/eyes/look.ts'
+import { draw, TALLEST } from '../src/eyes/look.ts'
 import { MARK } from '../src/expand.ts'
 import type { State } from '../src/protocol.ts'
 import type { States } from '../src/states.ts'
@@ -161,6 +161,16 @@ test('what becomes of elements in a state is told, and nothing of it stays', PAT
     const { markOf } = idsIn(html), breaks = async (promise: string, ...asked: readonly [State, string?]) => (await triedOn(eyes, html, asked[0], asked[1], decided(`foundation a\nkeep ${promise}`))).broken.size > 0
     assert.deepEqual([await breaks('shadows <= 1', 'hover'), await breaks('shadows <= 0', 'hover', markOf('rye'))], [false, true])
     assert.deepEqual([await breaks('smallest >= 12px', 'wrong'), await breaks('sizes <= 1', 'wrong'), await breaks('smallest >= 10px', 'wrong')], [true, true, false])
+  })
+
+  await t.test('one on a page that is longer than a picture can be', async () => {
+    const html = sheetOf(`button:hover { background: ${INK} } #far { height: ${TALLEST}px }`, '<button id="near">Bake</button><div id="far"></div><button id="last">Order</button>'), { markOf } = idsIn(html)
+    for (const [id, isMeasured] of [['near', true], ['last', false]] as const) {
+      const mark = markOf(id), came = await triedOn(eyes, html, 'hover', mark), [one] = came.tried
+      assert.ok(came.tried.length === 1 && one!.mark === mark && one!.noticed.points > 0, id)
+      const said = tellStates('hover', String(FRAME.width), came).some(line => line.includes(String(TALLEST)) && new RegExp(`\\b${mark}\\b`).test(line))
+      assert.equal(said, !isMeasured, id)
+    }
   })
 })
 

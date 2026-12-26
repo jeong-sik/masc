@@ -2,9 +2,11 @@
 // that it has in the picture.
 import { type Cases, labelOf, type Met } from './cases.ts'
 import { listed, marks } from './difference/say.ts'
+import { allOf, TALLEST } from './eyes/look.ts'
 import { sayBroken } from './fresh.ts'
 import { silent, tellNothing } from './tell-states.ts'
 import { changed, tellMute, tellUnchanged } from './tell-stress.ts'
+import { MEASURED_TO } from './tell.ts'
 
 const FEW_FLAWS = 3
 
@@ -31,9 +33,11 @@ export function tellCases(frame: string, at: string | undefined, { rest, met, pi
       ...(left.length ? [`${marks(left, order)} can open too`] : []),
     ]
   }
+  const isLong = [rest, ...met.flatMap(({ came }) => ('done' in came ? [came.now] : []))].some(seen => allOf(seen).height > TALLEST)
   const drawn = met.filter(({ came }) => 'on' in came || 'done' in came).map(labelOf)
   return [
     ...(picture ? [`${at ?? 'the whole page'} at ${frame}: ${listed(['at rest', ...drawn])}, beside each other at ${Math.round(picture.shown[0] * 100)}% of its size; a look at one of them alone tells more of it`] : []),
     ...met.map(one => `${labelOf(one)}: ${told(one).join('; ')}`),
+    ...(isLong ? [`${MEASURED_TO}, and nothing below that is in a state here`] : []),
   ]
 }

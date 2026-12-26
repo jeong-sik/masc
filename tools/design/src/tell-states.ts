@@ -3,10 +3,12 @@
 import { lines } from './difference/lines.ts'
 import { marks, quoted } from './difference/say.ts'
 import type { Able } from './eyes/able.ts'
+import { TALLEST } from './eyes/look.ts'
 import { fitting } from './fitting.ts'
 import { sayBroken } from './fresh.ts'
 import type { State } from './protocol.ts'
 import { MOST, type Nothing, type States, type Tried } from './states.ts'
+import { MEASURED_TO } from './tell.ts'
 
 const WHEN: Readonly<Record<State, string>> = {
   hover: 'under the pointer', focus: 'with the focus', pressed: 'while it is pressed', open: 'once it is open', checked: 'when it is checked', disabled: 'when it is disabled', wrong: 'with a wrong value',
@@ -66,6 +68,7 @@ export function tellStates(state: State, frame: string, { tried, flaws, broken, 
   const together = (say: (one: Tried) => string | undefined, more: (one: Tried) => string): string[] =>
     [...Map.groupBy(tried, say)].flatMap(([text, all]) => (text === undefined ? [] : [`${text}: ${all.map(one => name(one) + more(one)).join(', ')}`]))
   const many = tried.reduce((sum, t) => sum + 1 + t.alike.length, 0), seen = tried.filter(t => unshown(state, t) === undefined)
+  const below = tried.filter(({ box }) => box.y + box.height > TALLEST).map(t => t.mark)
   const sizes = [...new Set(picture.shown.map(share => Math.round(share * 100)))], wrong = [...sayBroken(broken), ...flaws.map(f => f.say)]
   const first = [
     `${state} at ${frame}, tried on ${tried.length === 1 ? name(tried[0]!) : `${tried.length} elements`}${many > tried.length ? `, for ${many} in all; those in brackets are written alike` : ''}`,
@@ -74,6 +77,7 @@ export function tellStates(state: State, frame: string, { tried, flaws, broken, 
     ...together(t => (seen.includes(t) ? lacking(state, t) : undefined), () => ''),
     ...wrong.slice(0, FEW_FLAWS).map(say => `only ${WHEN[state]}: ${say}`),
     ...(wrong.length > FEW_FLAWS ? [`and ${wrong.length - FEW_FLAWS} more such flaws`] : []),
+    ...(below.length ? [`${MEASURED_TO}, and not in ${marks(below, order)}`] : []),
   ]
   const last = [
     ...(left.length ? [`not tried, being more than ${MOST} kinds: ${marks(left, order)}`] : []),

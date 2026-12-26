@@ -40,6 +40,8 @@ export interface Filled {
 }
 
 export interface Stressed extends Omit<Filled, 'now'> {
+  /** How many px the page is long with it. */
+  readonly long: number
   /** Whose picture it is: the mark of the element, or of what holds it where hardly anything is left of that. */
   readonly shown: string | undefined
   /** At so much of its size on the page, cut into columns where it is long. */
@@ -118,5 +120,5 @@ export async function under(stage: Stage, { stress, at, scale: wanted }: Other):
   const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), region = place ? clipped(place, all) : all
   const scale = Math.min(wanted, TALLEST / Math.max(region.width, region.height)), size = { width: Math.round(region.width * scale), height: Math.round(region.height * scale) }
   const picture = await fold(browser, { ...size, picture: await drawing.picture(region, scale) })
-  return { ...told, shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
+  return { ...told, long: all.height, shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
 }

@@ -29,7 +29,7 @@ export interface Able {
 export interface Found {
   /** In the order of the page. */
   readonly able: readonly Able[]
-  /** The marks of what can be so and is not drawn at rest, such as a button in a closed dialog, or what lies below the end of the picture. */
+  /** The marks of what can be so and is not drawn at rest, such as a button in a closed dialog, or what lies below the end of a poster. */
   readonly unseen: readonly string[]
 }
 
@@ -61,8 +61,8 @@ export function waitedOn(rules: readonly Pick<Rule, 'on' | 'selector'>[], state:
  * Finds what can be in the state: the element that is named, or else its field,
  * all that is in it, or what is around it. Without a name, all of the page.
  * `null` when no element has the name. `waited` is what `waitedOn` gives,
- * `styles` the selectors of all rules, and `end` where the picture of the page
- * ends. `every` gives all and not one of each kind, but for those that take the
+ * `styles` the selectors of all rules, and `end` down to where those are
+ * wanted. `every` gives all and not one of each kind, but for those that take the
  * choice from each other. Runs inside the page, so it holds everything it uses.
  */
 export function readAble(state: State, at: string | null, waited: readonly string[], styles: string, end: number, every: boolean, MARK: string, HELD: string): Found | null {

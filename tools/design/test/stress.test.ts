@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
+import { TALLEST } from '../src/eyes/look.ts'
 import type { Stress } from '../src/protocol.ts'
 import type { Done, Stressed } from '../src/stress.ts'
 import { type Job, openHand } from '../src/studio.ts'
+import { tellStress } from '../src/tell-stress.ts'
 import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
 import { browser as program, drawing, start } from './program.ts'
@@ -112,6 +114,15 @@ test('what goes wrong only with other content is told, and what was changed', PA
     const html = '<style>li { height: 80px } #none { display: none; font-size: 10px } body:not(:has(li)) #none { display: block }</style><ul><li>Rye</li><li>Spelt</li><li>Oats</li></ul><p>Baked today</p><p id="none">Nothing baked today</p>'
     const breaks = async (promise: string, stress: Stress) => (await changed(eyes, html, stress, undefined, decided(`foundation a\nkeep ${promise}`))).broken.size > 0
     assert.deepEqual([await breaks('smallest >= 12px', 'empty'), await breaks('screens <= 1', 'many')], [true, false])
+  })
+
+  await t.test('a page that comes to be longer than a picture can be', async () => {
+    // Three things become twelve.
+    for (const high of [100, 2000]) {
+      const came = await changed(eyes, `<style>body, ul { margin: 0; padding: 0 } li { height: ${high}px }</style><ul><li>Rye</li><li>Spelt</li><li>Oats</li></ul>`, 'many')
+      assert.equal(came.long, 12 * high)
+      assert.equal(tellStress(String(FRAME.width), undefined, came).some(line => line.includes(String(came.long)) && line.includes(String(TALLEST))), came.long > TALLEST)
+    }
   })
 })
 

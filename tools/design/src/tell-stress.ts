@@ -1,11 +1,13 @@
 // Tells what becomes of a page with other content: what was changed, where a
 // list says nothing when nothing is in it, and what goes wrong only then.
 import { CHECKS } from './eyes/checks.ts'
+import { TALLEST } from './eyes/look.ts'
 import { quoted } from './difference/say.ts'
 import { fitting } from './fitting.ts'
 import { sayBroken } from './fresh.ts'
 import type { Stress } from './protocol.ts'
 import type { Done, Stressed, Unchanged } from './stress.ts'
+import { MEASURED_TO } from './tell.ts'
 
 const WITH: Readonly<Record<Stress, string>> = {
   long: 'with longer texts', short: 'with short texts', empty: 'with them gone', many: 'with more in the lists', large: 'with letters twice as large',
@@ -45,12 +47,13 @@ export function tellMute(done: Done): string[] {
 const tellSaid = (done: Done): string[] =>
   done.stress === 'empty' ? done.lists.flatMap(({ at, says }) => (says ? [`with nothing in ${at}, ${says.at} says ${quoted(says.words, FEW_WORDS)}`] : [])).slice(0, FEW_PLACES) : []
 
-export function tellStress(frame: string, at: string | undefined, { done, flaws, broken, shown, picture: { columns, scale } }: Stressed): string[] {
+export function tellStress(frame: string, at: string | undefined, { done, flaws, broken, long, shown, picture: { columns, scale } }: Stressed): string[] {
   const { stress } = done, whose = shown === undefined ? 'the whole page' : shown === at ? shown : `${shown}, which holds ${at}`
   const first = [
     `${stress} at ${frame}${at === undefined ? '' : `, only in ${at}`}: ${changed(done)}`, ...tellMute(done), ...tellSaid(done),
     ...sayBroken(broken).map(say => `${WITH[stress]}: ${say}`),
     ...(flaws.length || broken.size ? [] : [`nothing goes wrong ${WITH[stress]} that was well before`]),
+    ...(long > TALLEST ? [`the page is ${long}px long then; ${MEASURED_TO}`] : []),
   ]
   const last = `the picture: ${whose}${columns > 1 ? `, cut into ${columns} columns` : ''}, at ${Math.round(scale * 100)}% of its size`
   const told = [...Map.groupBy(flaws, f => kinds.get(f.check)).values()].flatMap(all => {

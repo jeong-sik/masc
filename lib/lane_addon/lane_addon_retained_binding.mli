@@ -102,10 +102,10 @@ val split_retained : Yojson.Safe.t list -> retained_reading
 module Installation_map : Map.S with type key = string * string
 (** By world and installation id, the two a cable names an add-on by. *)
 
-val last_observed :
-  retained_binding list -> (string * int * string) Installation_map.t * retained_fault list
-(** The latest observed instance, sequence and declaration revision per world and installation,
-    together with observation records that could not be placed. *)
+val last_observed : retained_binding list -> retained_binding Installation_map.t
+(** The record of the latest instance of each declared installation that has
+    observed. A record that names no world is a fault of {!split_retained}, so
+    a caller looks there for one that could be later. *)
 
 val blocking_faults :
   id:string -> source_path:string -> retained_fault list -> retained_fault list

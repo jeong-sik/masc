@@ -488,12 +488,11 @@ let test_unknown_world_is_an_observation_fault () =
     let module Retained = Lane_addon_retained_binding in
     let reading = Retained.split_retained
       [row older fields; row newer (List.remove_assoc "run_id" fields)] in
-    check int "both ordinary binding records parse" 2 (List.length reading.readable);
-    let observed, faults = Retained.last_observed reading.readable in
-    check (Alcotest.list string) "the older world is still known" [older]
-      (Retained.Installation_map.bindings observed |> List.map (fun (_, (id, _, _)) -> id));
     check (Alcotest.list (option string)) "only the newer record has a read fault" [Some newer]
-      (List.map (fun (fault : Retained.retained_fault) -> fault.fault_instance) faults))
+      (List.map (fun (fault : Retained.retained_fault) -> fault.fault_instance) reading.faults);
+    check (Alcotest.list string) "the older world is still known" [older]
+      (Retained.last_observed reading.readable |> Retained.Installation_map.bindings
+       |> List.map (fun (_, (last : Retained.retained_binding)) -> last.instance_id)))
 
 let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock config directory root _started ->
   let path = Filename.concat directory "broken.toml" in

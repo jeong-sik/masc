@@ -88,6 +88,27 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
           ~en:"Config schema fetch" err m
       else (m, [])
 
+let invalid_field = function
+  | Msg.Http_error { status = 422; api_error = Some { code; field; _ }; _ }
+    when Wire_common.equal_api_error_code code Validation_failed -> field
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> None
+
+(* A save may finish while more edits are being made. Only move the cursor
+   when the operator still has the submitted creation form on screen. *)
+let focus_creation_error (patch : Wire_config.patch_request) field (m : Model.t) =
+  match field with
+  | Some full_key
+    when Config_store.equal_config_target patch.target Target_keeper_create
+         && Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Settings m.config.active_tab))
+         && not m.nav.filter_focused
+         && Config_store.build_patch_request ~dry_run:patch.dry_run m.config = Ok patch -> (
+      match Config_store.focus_correction ~full_key m.config with
+      | None -> m
+      | Some config ->
+          let nav = { m.nav with overlay = Some (Nav.Settings config.active_tab) } in
+          { m with nav; config })
+  | Some _ | None -> m
+
 let config_patch ~now ~(submission : Cmd.config_submission)
     (result : (Wire_config.patch_response, Msg.http_error) result) (m : Model.t) =
   let { Wire_config.target; keeper_name; dry_run; ops; _ } = submission.patch in
@@ -141,9 +162,11 @@ let config_patch ~now ~(submission : Cmd.config_submission)
         in
         (next, refresh_cmds)
   | Error err ->
+      let field = invalid_field err in
       let config =
         if same_draft then
-          Config_store.apply_patch_error ~target ~dry_run (Msg.http_error_detail err) m.config
+          Config_store.apply_patch_error ~patch:submission.patch ~invalid_field:field
+            (Msg.http_error_detail err) m.config
         else m.config
       in
       let next, cmds =
@@ -151,7 +174,7 @@ let config_patch ~now ~(submission : Cmd.config_submission)
           ~context:(label
               (if dry_run then Say.make ~ko:"설정 미리보기" ~en:"Config dry-run"
                else Say.make ~ko:"설정 저장" ~en:"Config save"))
-          err { m with config }
+          err (focus_creation_error submission.patch field { m with config })
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (label (Msg.http_error_summary err)) next

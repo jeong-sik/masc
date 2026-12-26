@@ -183,8 +183,8 @@ val effective_meta_result :
 val sandbox_profile_admission :
   keeper_name:string ->
   Keeper_types_profile.keeper_profile_defaults ->
-  (Keeper_types_profile.sandbox_profile, string) result
-(** The sandbox profile a Keeper's TOML declares, or the reason boot refuses
+  (Keeper_types_profile.sandbox_profile, Keeper_toml_key.t * string) result
+(** The sandbox profile a Keeper's TOML declares, or the field and reason boot refuses
     it: no profile, [remote_ssh] without [remote_endpoint], [microvm] with no
     runtime on this host, or a container profile without [sandbox_image].
     {!effective_meta_of_profile_defaults} asks this first; the dashboard's

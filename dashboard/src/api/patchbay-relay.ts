@@ -63,8 +63,10 @@ export async function setKeeperGroup(
   }
 }
 
+export type CreatedKeeperGroup = { readonly kind: 'created'; readonly groupId: string }
+
 type CreateKeeperGroupOutcome =
-  | { readonly kind: 'created' }
+  | CreatedKeeperGroup
   | { readonly kind: 'validation_failure'; readonly reason: string }
 
 // A roster cannot edit a group. This operation cannot overwrite one, even if
@@ -93,7 +95,7 @@ export async function createKeeperGroup(id: string): Promise<Result<CreateKeeper
   switch (payload.__typename) {
     case 'SaveKeeperGroupSuccess':
       if (payload.group?.id !== id) return err(failClosedDecode('Created group differs from the requested group'))
-      return ok({ kind: 'created' })
+      return ok({ kind: 'created', groupId: payload.group.id })
     case 'KeeperGroupValidationFailure':
       return ok({ kind: 'validation_failure', reason: payload.reason })
     default:

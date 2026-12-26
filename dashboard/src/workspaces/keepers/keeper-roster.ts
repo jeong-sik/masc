@@ -55,7 +55,7 @@ import {
   readKeeperChannelBindings,
 } from './keeper-channel-bindings'
 import { GroupDropPlaces, KeeperGroupMenu, NEW_GROUP_KEY, NewGroupForm } from './keeper-group-menu'
-import { useGroupMoves, type GroupDestination, type GroupMoveTransport, type SavedKeeperGroup } from './keeper-group-moves'
+import { useGroupMoves, type GroupDestination, type GroupMoveTransport, type KeeperGroupChange } from './keeper-group-moves'
 import {
   identityConnectionsFailure,
   identityConnectionsOf,
@@ -86,8 +86,8 @@ export interface KeeperRosterProps {
   readonly selectedKeeper: string | null
   readonly onSelectKeeper: (name: string) => void
   readonly onCreatedKeeper: (name: string) => void
-  /** Reads the list again after a Keeper went to another group. */
-  readonly onGroupsChanged: (saved: SavedKeeperGroup) => Promise<unknown>
+  /** Reads the list after an acknowledged assignment or group creation. */
+  readonly onGroupsChanged: (change: KeeperGroupChange) => Promise<unknown>
   /** Test seam. A move goes through the Patchbay's transport by default. */
   readonly moveTransport?: GroupMoveTransport
   readonly collapsed?: boolean

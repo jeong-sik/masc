@@ -65,6 +65,40 @@ describe('Keeper roster group writes through Relay', () => {
     })
   })
 
+  it.each([
+    { __typename: 'KeeperProfileNotFound', keeperName: 'ada' },
+    { __typename: 'KeeperGroupValidationFailure', reason: 'operation refused' },
+    { ...moved, groupId: 'a-different-group' },
+    missing,
+  ])('retains the confirmed creation without claiming membership after %j', async refusal => {
+    let exists = false
+    const { assign, create } = serve(() => exists ? refusal : missing, () => {
+      exists = true
+      return saved
+    })
+    await expect(moveKeeperToGroup('ada', newGroup)).resolves.toEqual({
+      ok: false, reason: expect.any(String), created: { kind: 'created', groupId: 'ops' },
+    })
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the creation when the next write has no usable response', async () => {
+    let exists = false
+    const { assign, create } = serve(() => {
+      if (exists) throw new Error('could not read the acknowledgement')
+      return missing
+    }, () => {
+      exists = true
+      return saved
+    })
+    await expect(moveKeeperToGroup('ada', newGroup)).resolves.toMatchObject({
+      ok: false, created: { kind: 'created', groupId: 'ops' },
+    })
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
   it('unassigns with an explicit null and accepts a matching acknowledgement', async () => {
     const { assign, create } = serve(() => ({ ...moved, groupId: null }), () => saved)
     await expect(moveKeeperToGroup('ada', { kind: 'existing', group: null })).resolves.toEqual({
@@ -99,7 +133,7 @@ describe('Keeper roster group writes through Relay', () => {
     { __typename: 'KeeperGroupValidationFailure', reason: 'already created' },
   ])('stops before reassignment on a creation conflict or a different confirmation (%j)', async result => {
     const { assign, create } = serve(() => missing, () => result)
-    await expect(moveKeeperToGroup('ada', newGroup)).resolves.toMatchObject({ ok: false })
+    await expect(moveKeeperToGroup('ada', newGroup)).resolves.toEqual({ ok: false, reason: expect.any(String) })
     expect(assign).toHaveBeenCalledTimes(1)
     expect(create).toHaveBeenCalledTimes(1)
   })

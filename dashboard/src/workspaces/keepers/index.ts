@@ -40,7 +40,7 @@ import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
 import { keeperEvent, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
-import type { SavedKeeperGroup } from './keeper-group-moves'
+import type { KeeperGroupChange } from './keeper-group-moves'
 import { sameKeeperListingScope } from './keeper-roster-pages'
 import {
   type KeeperListing,
@@ -723,8 +723,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           selectedKeeper=${activeKeeper?.name ?? null}
           onSelectKeeper=${handleSelectKeeper}
           onCreatedKeeper=${handleCreatedKeeper}
-          onGroupsChanged=${(saved: SavedKeeperGroup) => {
-            if (listing.kind === 'value') acceptSavedKeeperGroup(epoch, listing.data, saved)
+          onGroupsChanged=${(change: KeeperGroupChange) => {
+            if (change.kind === 'updated' && listing.kind === 'value') acceptSavedKeeperGroup(epoch, listing.data, change)
             return refreshSource('listing', 'manual')
           }}
           collapsed=${!mobile && rosterCollapsed}

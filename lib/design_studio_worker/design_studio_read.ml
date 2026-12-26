@@ -171,12 +171,12 @@ let one_text_of kit design (draft : Drafts.t) what ~from =
 
 (* What is there already. The texts are cut where the answer ends, and each says
    how to read on. *)
-let of_draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
+let of_draft (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let address = Kit.address draft in
   let long title what text =
     Reply.Long { title = Some title; text; from = 0; call = (fun from -> Tools.to_read address ~what ~from) } in
   let* words = Kit.words kit draft in
-  let* wearing = Kit.records kit (fun db -> Drafts.wearing db address) in
+  let* wearing = Kit.wearing kit ~keeper address in
   let* page = kept kit words.sheet "The page" in
   let+ parts = markup_of kit words.parts in
   let report = match Drawings.state kit.drawings { draft; brief = design.brief } with
@@ -256,7 +256,7 @@ let answer kit ~guide ~keeper { Tools.subject; what; from } = match subject, wha
     let* design, draft = Kit.draft kit ~keeper { design; which } in
     (match what with
      | Some what -> one_text_of kit design draft what ~from
-     | None when from = 0 -> of_draft kit design draft
+     | None when from = 0 -> of_draft kit ~keeper design draft
      | None -> wrong "from goes on in one text. Name the text with what.")
   | Some (Element (design, which, mark)), None ->
     let* design, draft = Kit.draft kit ~keeper { design; which } in

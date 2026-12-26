@@ -15,6 +15,7 @@ module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
 module Names = Design_studio_names
+module Operator = Design_studio_operator
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report

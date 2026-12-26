@@ -55,6 +55,10 @@ val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
 val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
 (** The foundation of a draft, and its address. *)
 
+val wearing : t -> keeper:string -> string -> (Drafts.t list, Reply.refusal) result
+(** The drafts that were given the whole foundation of the one with this
+    address, of the designs that this Keeper comes into. *)
+
 val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
 
 val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result

@@ -2,6 +2,7 @@ module Kit = Design_studio_kit
 module Lanes = Design_studio_lanes
 module Look = Design_studio_look
 module Make = Design_studio_make
+module Operator = Design_studio_operator
 module Question = Design_studio_question
 module Read = Design_studio_read
 module Reply = Design_studio_reply
@@ -47,6 +48,8 @@ let answer ?id { kit; guide; max_reply_bytes } name arguments =
      | _ -> Reply.observed (Error "The observation effects port takes no arguments."))
   else if String.equal name Lane_addon_call_context.tool_name then
     Reply.result ?id ~max_reply_bytes (called kit ~guide arguments)
+  else if String.equal name Operator.tool.name then
+    Operator.answer ?id ~max_reply_bytes kit arguments
   else if String.equal name Tools.observe then
     of_the_host Tools.observation (fun () -> Lanes.observation kit.store)
   else if String.equal name Tools.host_requests then

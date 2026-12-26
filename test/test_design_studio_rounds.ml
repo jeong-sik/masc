@@ -15,32 +15,11 @@ let is what expected found = Alcotest.(check bool) what expected found
 
 (* -- What a Keeper calls. -- *)
 
-let show more = "design_show", ("design", string "slow-bread") :: more
-
-let ask drafts =
-  show [ "drafts", `List (List.map (fun n -> `Int n) drafts); "question", string "어느 쪽이 가게 앞 같으세요?" ]
-
+let shows run arguments = does run "design_show" arguments
 let take_back round = show [ "withdraw", `Int round; "because", string "전화로 들었습니다" ]
-
-let does run (tool, arguments) =
-  let told = call run tool arguments in
-  if told.refused then Alcotest.fail told.text;
-  told
-
-let is_refused what ?keeper run (tool, arguments) = is what true (call ?keeper run tool arguments).refused
-
-(* Two drafts with other colours. *)
-let two_drafts ~sw folder =
-  let run = start ~sw folder in
-  ignore (does run ("design_draw", first) : told);
-  ignore (does run ("design_edit", edit [ swap "느린" "바쁜"; "foundation", string "paper = #eee" ]) : told);
-  run
+let is_refused what ?keeper run arguments = is what true (call ?keeper run "design_show" arguments).refused
 
 (* -- What the host calls. -- *)
-
-let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_error, result.structured_content with
-  | Some false, Some answer -> Some answer
-  | (Some _ | None), (Some _ | None) -> None
 
 let listing ?after run =
   let after = Option.to_list (Option.map (fun name -> "after", string name) after) in
@@ -98,9 +77,17 @@ let state run = List.map stands (rounds run)
 
 (* -- The tests. -- *)
 
+(* It checks every call before the worker sees it, and lets no worker in whose
+   schemas it cannot read. *)
+let the_host_can_check_what_tools_take ~sw:_ (_ : string) =
+  let taken = List.map (fun (export : Tools.export) -> export.name, Argument_shape.schema export.takes) Tools.exports in
+  List.iter (fun (name, schema) ->
+      is name true (Result.is_ok (Masc.Lane_addon_action.validate_value_schema schema)))
+    ((Operator.tool.name, Operator.tool.input_schema) :: taken)
+
 let the_host_can_ask_it ~sw folder =
   let run = two_drafts ~sw folder in
-  let told = does run (ask [ 1; 2 ]) in
+  let told = shows run (ask [ 1; 2 ]) in
   texts "a picture of each" [ "glance of <h1>느린빵</h1> at 390"; "glance of <h1>바쁜빵</h1> at 390" ] told.pictures;
   let choices = List.map (fun (question : Ask.question) ->
       String.concat " " (List.map (fun (choice : Ask.choice) -> choice.choice_id) question.choices)) (questions run) in
@@ -116,7 +103,7 @@ let the_host_can_ask_it ~sw folder =
 
 let an_answer_counts_once ~sw folder =
   let run = two_drafts ~sw folder in
-  ignore (does run (ask [ 1; 2 ]) : told);
+  ignore (shows run (ask [ 1; 2 ]) : told);
   let name = List.hd (names run) and asked = questions run in
   is "a word that this worker does not know is brought again" true (delivers run name (ended "postponed") = None);
   texts "and ends nothing" [ "open" ] (state run);
@@ -134,7 +121,7 @@ let an_answer_counts_once ~sw folder =
       is "whoever hears of it can read it" false heard.refused;
       List.iter (has heard.text) [ "slow-bread/2"; "the-owner"; "제목은 작게요" ])
     [ []; [ "what", string "answers" ]; [ "of", string "slow-bread" ] ];
-  ignore (does run (ask [ 1; 2 ]) : told);
+  ignore (shows run (ask [ 1; 2 ]) : told);
   let in_words = answered asked [ "which", Wrote "1번이 좋은데 색만 바꿔 주세요"; "why", Skipped; "words", Skipped ] in
   is "the same question can be asked again" true (delivers run (List.hd (names run)) in_words = Some true);
   texts "and words pick no draft"
@@ -145,7 +132,7 @@ let an_answer_counts_once ~sw folder =
 
 let a_design_has_one_open_question ~sw folder =
   let run = two_drafts ~sw folder in
-  List.iter (fun asked -> ignore (does run asked : told)) [ ask [ 1; 2 ]; ask [ 2; 1 ]; ask [ 2 ] ];
+  List.iter (fun asked -> ignore (shows run asked : told)) [ ask [ 1; 2 ]; ask [ 2; 1 ]; ask [ 2 ] ];
   texts "the same one is not asked twice, and another one takes its place" [ "open"; "taken back: 새 물음으로 바꿨습니다." ]
     (state run);
   let before, after = match names run with
@@ -158,25 +145,25 @@ let a_design_has_one_open_question ~sw folder =
     | _ -> Alcotest.fail "the first question is not listed" in
   is "and counts" true (delivers run (fst before) answer = Some true);
   texts "with the other one still open" [ "open"; "the-owner none " ] (state run);
-  ignore (does run (take_back 2) : told);
+  ignore (shows run (take_back 2) : told);
   is "the host closes a question" true (delivers run (after ^ ":withdraw") (ended "withdrawn") = Some true);
   texts "for the reason that was given" [ "withdrawn: 전화로 들었습니다"; "the-owner none " ] (state run)
 
 let a_question_can_reach_nobody ~sw folder =
   let run = two_drafts ~sw folder in
-  ignore (does run (ask [ 1; 2 ]) : told);
+  ignore (shows run (ask [ 1; 2 ]) : told);
   let why = "a manual Attach has no installation to ask from" in
   is "the host asks nobody" true
     (delivers run (List.hd (names run)) (("reason", string why) :: ended "not_allowed") = Some true);
   texts "that is no answer and no withdrawal" [ "reached nobody: " ^ why ] (state (start ~sw folder));
   is "nobody chose anything" false (List.exists (String.starts_with ~prefix:"design/picks") (rows run));
-  List.iter (fun asked -> has (does run asked).text why)
-    [ "design_read", [ "of", string "slow-bread" ]; take_back 1; ask [ 1; 2 ] ];
+  List.iter (fun (tool, arguments) -> has (does run tool arguments).text why)
+    [ "design_read", [ "of", string "slow-bread" ]; "design_show", take_back 1; "design_show", ask [ 1; 2 ] ];
   texts "and it can be asked again" [ "open"; "reached nobody: " ^ why ] (state run)
 
 (* Goes on from one answer to the next, as each of them says. *)
 let rec read_on run arguments =
-  let { text; _ } = does run ("design_read", arguments) in
+  let { text; _ } = does run "design_read" arguments in
   let goes_on line = match String_util.find_substring line "design_read {\"from\"" with
     | None -> None
     | Some at ->
@@ -190,13 +177,13 @@ let rec read_on run arguments =
 (* What people said stands above them, and it can be long. *)
 let a_long_list_loses_no_design ~sw folder =
   let run = two_drafts ~sw folder in
-  ignore (does run (ask [ 1 ]) : told);
+  ignore (shows run (ask [ 1 ]) : told);
   let long = String.concat "\n" (List.init 260 (Printf.sprintf "%d번째 줄은 조금 더 크게요")) in
   let answer = answered (questions run) [ "which", chose "slow-bread/1"; "words", Wrote long ] in
   is "somebody has much to say" true (delivers run (List.hd (names run)) answer = Some true);
   let designs = List.init 25 (Printf.sprintf "bread-%d-of-a-long-row-of-breads") in
   List.iter (fun design ->
-      ignore (does run ("design_draw", ("design", string design) :: List.remove_assoc "design" first) : told)) designs;
+      ignore (does run "design_draw" (("design", string design) :: List.remove_assoc "design" first) : told)) designs;
   let read = read_on run [] in
   is "it takes more than one answer" true (List.compare_length_with read 1 > 0);
   List.iter (fun design ->
@@ -208,9 +195,9 @@ let a_reading_rings_no_bell ~sw folder =
   let run = two_drafts ~sw folder in
   let rings (tool, arguments) =
     let committed = (shown run).rows in
-    ignore (does run (tool, arguments) : told);
+    ignore (does run tool arguments : told);
     Lane.changed_outputs ~instance_id:"" [ "all", Lane.All_lanes ] ~committed ~next:(shown run).rows <> [] in
-  is "a question does" true (rings (ask [ 1; 2 ]));
+  is "a question does" true (rings ("design_show", ask [ 1; 2 ]));
   List.iter (fun (tool, arguments) -> is tool false (rings (tool, arguments))) [
     "design_read", []; "design_read", [ "of", string "slow-bread" ]; "design_read", [ "of", string "slow-bread/2" ];
     "design_look", [ "of", `List [ string "slow-bread/1"; string "slow-bread/2" ] ] ]
@@ -218,14 +205,14 @@ let a_reading_rings_no_bell ~sw folder =
 let nobody_is_asked_in_vain ~sw folder =
   let run = start ~sw folder in
   is_refused "a design that is not there" run (ask [ 1 ]);
-  ignore (does run ("design_draw", first) : told);
+  ignore (does run "design_draw" first : told);
   is_refused "a draft that is not there" run (ask [ 1; 7 ]);
   is_refused "a round that is not there" run (take_back 1);
   is_refused "somebody who was not let in" ~keeper:"sign-painter" run (ask [ 1 ]);
   let mended = start ~sw folder in
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   holding "draw" mended;
-  let told = after_ten_seconds ~sw mended "design_show" (snd (ask [ 1 ])) in
+  let told = after_ten_seconds ~sw mended "design_show" (ask [ 1 ]) in
   is "a draft without a picture" true told.refused;
   texts "nothing was asked" [] (names mended);
   answers mended.played (last mended.played).id (`Assoc []); settle ()
@@ -233,6 +220,7 @@ let nobody_is_asked_in_vain ~sw folder =
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_rounds" [
+    "a tool", [ test "the host can check what it takes" the_host_can_check_what_tools_take ];
     "a round", [
       test "the host can ask it" the_host_can_ask_it;
       test "an answer counts once" an_answer_counts_once;

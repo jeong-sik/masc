@@ -241,6 +241,19 @@ let declares_observation_effects ~sw folder =
     [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
       "design_read", Reads_only; "design_look", Reads_only ]
 
+let a_closed_design_is_not_told_of ~sw folder =
+  let run = start ~sw folder in
+  let lets_in keeper design =
+    ok (Store.write run.kit.store (fun db -> Designs.let_in db ~design ~keeper ~now:0. true)) in
+  let hears () = String_util.contains_substring (call run "design_read" [ "of", string "slow-bread/1" ]).text "ferry-ticket" in
+  ignore (call run "design_draw" first : told);
+  lets_in "sign-painter" "slow-bread";
+  let worn = [ "design", string "ferry-ticket"; "brief", string "배표"; "page", string page; "foundation", string "slow-bread/1" ] in
+  ignore (call ~keeper:"sign-painter" run "design_draw" worn : told);
+  Alcotest.(check bool) "in a design that is closed" false (hears ());
+  lets_in "bakery" "ferry-ticket";
+  Alcotest.(check bool) "and then open" true (hears ())
+
 let looking_changes_nothing ~sw folder =
   let run = start ~sw folder in
   ignore (call run "design_draw" first : told);
@@ -282,4 +295,5 @@ let () =
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
       test "a picture without room is named" a_picture_without_room_is_named;
       test "declares observation effects" declares_observation_effects;
+      test "a closed design is not told of" a_closed_design_is_not_told_of;
       test "looking changes nothing" looking_changes_nothing ] ]

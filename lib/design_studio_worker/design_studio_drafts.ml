@@ -126,6 +126,15 @@ let newest_of db design =
        (fun row -> Store.number_or_null_at row 0))
 
 let newest db ~most = select db "ORDER BY seq DESC LIMIT ?" [ Store.number most ]
+
+let newest_of_each db =
+  Store.rows db (Printf.sprintf "SELECT %s, (SELECT COUNT(*) FROM drafts AS those WHERE those.design = drafts.design) \
+                                 FROM drafts WHERE seq IN (SELECT MAX(seq) FROM drafts GROUP BY design) \
+                                 ORDER BY seq DESC" columns) [] (fun row ->
+      let* draft = of_row row in
+      let* count = Store.number_at row 10 in
+      Ok (draft, count))
+
 let wearing db address = select db "WHERE wears = ? ORDER BY seq" [ Store.text address ]
 
 let also_from db ~design ~parent n =

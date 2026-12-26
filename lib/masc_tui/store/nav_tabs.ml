@@ -143,12 +143,7 @@ let cycle_sub_tab (m : Model.t) dir =
                 let next = { m with nav; fleet } in
                 (next, View_fetches.fetches_for_current_view next)
           | Nav.Runtime ->
-              let runtime =
-                {
-                  (Runtime_store.cycle_tab dir m.runtime) with
-                  addon_catalog_mode = false;
-                }
-              in
+              let runtime = Runtime_store.cycle_tab dir m.runtime in
               let nav =
                 {
                   m.nav with

@@ -134,7 +134,7 @@ masc dashboard --base-path /path/to/your/workspace
 | **순서** | Keeper가 첫 단계부터 차례로 호출할 모델 목록입니다. 새 Keeper는 기본 순서를 따릅니다. |
 
 <p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 부른다는 표시가 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
+  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 부른다는 표시가 있습니다. 맨 위에는 조치할 곳이 둘이라고 적혀 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
 </p>
 
 순서에 Claude Opus, GPT, GLM을 차례로 적으면 연결된 Claude 계정을 모두 시도한 뒤 Codex로

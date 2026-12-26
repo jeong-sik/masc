@@ -517,6 +517,7 @@ let test_streams_and_d4_elevations () =
       Cmd.Post_lane_addon_attach
         {
           manifest_path = "addons/web.toml";
+          expected_execution_revision = None;
           run_id = "run-1";
           binding = `Assoc [];
           from_modal = false;

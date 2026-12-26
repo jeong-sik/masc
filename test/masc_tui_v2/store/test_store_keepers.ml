@@ -1003,6 +1003,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     Cmd.Post_lane_addon_attach
       {
         manifest_path = "addons/browser/manifest.toml";
+        expected_execution_revision = None;
         run_id = "run-1";
         binding = `Assoc [ ("mode", `String "local") ];
         from_modal = true;

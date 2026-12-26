@@ -1714,7 +1714,7 @@ let test_wave3_live_wire_codecs () =
   let aprev =
     expect_ok "decode_addon_package_preview (live observe/derive/act)"
       (Wire_lane_addon_packages.decode_addon_package_preview
-         (parse_json {|{ "manifest_path": "addons/browser/lane.toml", "impact": { "items": [], "complete": true }, "package": { "id": "browser", "revision": "1.2.0", "title": "Browser Lane", "ui_category": "browser", "exported_tools": ["browser_open"], "contributions": ["observe", "derive", "act"] }, "execution": { "kind": "host_process" } }|}))
+         (parse_json {|{ "manifest_path": "addons/browser/lane.toml", "execution_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "impact": { "items": [], "complete": true }, "package": { "id": "browser", "revision": "1.2.0", "title": "Browser Lane", "ui_category": "browser", "exported_tools": ["browser_open"], "contributions": ["observe", "derive", "act"] }, "execution": { "kind": "host_process" } }|}))
   in
   Alcotest.(check string) "addon preview id" "browser" aprev.id;
   let cnames =

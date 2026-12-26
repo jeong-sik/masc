@@ -450,6 +450,10 @@ let test_a_read_text_is_masked_behind_a_name () =
     ; "A=1 DB_PASSWORD=fake1 ./next.sh", "A=1 DB_PASSWORD=[REDACTED] ./next.sh"
     ; {|export DB_PASSWORD="fake one"; ./next.sh|}, {|export DB_PASSWORD="[REDACTED]"; ./next.sh|}
     ; "tool --password fake1 --all", "tool --password [REDACTED] --all"
+    ; "accessToken=fake1", "accessToken=[REDACTED]"
+    ; "tool --signingKey fake1 --all", "tool --signingKey [REDACTED] --all"
+    ; ( {|{"PrivateKey":"fake1","service.access.token":"fake2","maxTokens":5}|}
+      , {|{"PrivateKey":"[REDACTED]","service.access.token":"[REDACTED]","maxTokens":5}|} )
     ; {|level=info token=fake1 msg="hello there"|}, {|level=info token=[REDACTED] msg="hello there"|}
     ; ( "GET https://h.test/cb?token=fake1&page=2 200"
       , "GET https://h.test/cb?token=[REDACTED]&page=2 200" )
@@ -486,6 +490,8 @@ let test_a_read_text_is_masked_behind_a_name () =
     ; "password: 여덟 글자 이상이어야 해요"
     ; "db_password_file: /run/db"
     ; "max_tokens=5"
+    ; "maxTokens=5"
+    ; "accessTokenCount=5"
     ; "credentials.json: not found"
     ; "the password is asked for"
     ]

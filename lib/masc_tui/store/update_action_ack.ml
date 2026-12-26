@@ -136,9 +136,19 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
         | Msg.Ack_close_modal_and_refresh ->
             m.config
       in
+      (* An attach changes the installation list, not the catalogue. Read
+         that list on success even if its change notice is still in flight. *)
+      let runtime =
+        if close_inline_modal && for_modal = Some Nav.Addon_attach_form
+           && Nav.equal_workspace nav.workspace Nav.Runtime
+           && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
+           && m.runtime.addon_view = Catalog then
+          Runtime_addons_store.set_view Installations m.runtime
+        else m.runtime
+      in
       let next =
         Model.with_toast ~now ~level:Model.Toast_success label
-          { m with nav; inline_modal; config }
+          { m with nav; inline_modal; config; runtime }
       in
       let cmds =
         if should_refresh then

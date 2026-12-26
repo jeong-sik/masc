@@ -238,7 +238,7 @@ let test_reviewed_attach () =
     [listed; changed; wrong];
   let opened, _ = press (preview listed package) "n" in
   let refreshed = preview opened {package with execution_revision = String.make 64 'b'} in
-  let _, cmds = Update_nav_submit.submit_inline_modal ~now refreshed in
+  let submitted, cmds = Update_nav_submit.submit_inline_modal ~now refreshed in
   let read_revision =
     List.find_map (function
       | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } ->
@@ -246,6 +246,11 @@ let test_reviewed_attach () =
       | _ -> None) (Cmd.flatten cmds)
   in
   Alcotest.(check (option string)) "retain the reviewed execution revision" (Some package.execution_revision) read_revision;
+  let attached, commands = reply submitted (Reply_action_ack {
+      ack_scope = Ack_close_modal_and_refresh; for_modal = Some Nav.Addon_attach_form;
+      label = Say.make ~ko:"연결" ~en:"Attached"; result = Ok () }) in
+  Alcotest.(check bool) "refresh the current inventory without waiting for SSE" true
+    (attached.runtime.addon_view = Installations && has attached Get_lane_addons commands);
   let edited = Modal_form.modal_update_active_field (fun _ -> "/another") (modal opened) in
   let blocked, cmds = Update_nav_submit.submit_inline_modal ~now {opened with inline_modal = Some edited} in
   Alcotest.(check bool) "changing the path requires a new preview" true

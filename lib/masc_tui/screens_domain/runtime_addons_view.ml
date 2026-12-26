@@ -184,7 +184,8 @@ let draw_bar ~(model : Model.t) ~rect ~theme grid =
     [ tab Runtime_state.Installations label;
       tab Catalog (say lang "[p] 패키지" "[p] Packages");
       tab History (say lang "[H] 지난 실행" "[H] History") ]
-    @ (if Rbac.is_allowed model.auth_session Rbac.Admin_only then
+    @ (if Rbac.is_allowed model.auth_session Rbac.Admin_only
+          && rt.addon_view <> Browser && Option.is_some (Runtime_addon_rows.log_target rt) then
          let active = match rt.addon_view with
            | Logs _ -> true | Installations | Catalog | History | Browser -> false in
          [ { H.label = say lang "[L] 로그" "[L] Logs"; active; tone = None; glyph = None } ]

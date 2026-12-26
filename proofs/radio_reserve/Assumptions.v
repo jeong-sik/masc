@@ -1,0 +1,12 @@
+From MascRadioReserve Require Import RadioReserveLaws.
+
+Print Assumptions only_an_available_recording_can_return.
+Print Assumptions the_intro_has_time_of_its_own.
+Print Assumptions the_list_does_not_override_availability.
+Print Assumptions a_fresh_choice_prevents_an_early_return.
+Print Assumptions no_immediate_repeat.
+Print Assumptions longest_rest.
+Print Assumptions an_older_recording_is_not_lost.
+Print Assumptions a_new_reservation_cancels_both_kinds.
+Print Assumptions changed_history_cancels_an_early_return.
+Print Assumptions only_a_whole_promised_song_starts.

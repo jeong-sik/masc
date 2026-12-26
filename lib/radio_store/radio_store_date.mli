@@ -22,4 +22,5 @@ val day : t -> int
 
 val year : t -> int
 val month : t -> int
+val day_of_month : t -> int
 val compare : t -> t -> int

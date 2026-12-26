@@ -70,6 +70,7 @@ type t = {
     (Wire_config.config_target * Wire_config.patch_op String_map.t) list;
   discard_confirm_armed : bool;
   dry_run_preview : dry_run_state;
+  preview_generation : int;
   dry_run_scroll_offset : int;
   save_state : save_state;
   last_snapshot_id : string option;
@@ -120,6 +121,7 @@ let empty =
     dirty_by_target = [];
     discard_confirm_armed = false;
     dry_run_preview = Dry_run_idle;
+    preview_generation = 0;
     dry_run_scroll_offset = 0;
     save_state = Save_idle;
     last_snapshot_id = None;
@@ -1054,7 +1056,11 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
   else t
 
 let mark_dry_run_loading t =
-  { t with dry_run_preview = Dry_run_loading; dry_run_scroll_offset = 0 }
+  { t with
+    dry_run_preview = Dry_run_loading;
+    preview_generation = t.preview_generation + 1;
+    dry_run_scroll_offset = 0 }
+
 let mark_save_in_flight t =
   { t with save_state = Save_in_flight t.dirty_fields }
 
@@ -1798,6 +1804,13 @@ let build_patch_request ~dry_run t =
                   dry_run;
                   ops;
                 }))
+
+let awaits_preview ~generation request t =
+  (* Repeating a preview can send identical patches. Only the latest send
+     can finish the pending preview, and only while the draft still matches. *)
+  Int.equal generation t.preview_generation
+  && t.dry_run_preview = Dry_run_loading
+  && build_patch_request ~dry_run:true t = Ok request
 
 let string_of_field_value = function
   | Wire_config.Val_bool b -> if b then "true" else "false"

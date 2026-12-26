@@ -164,9 +164,9 @@ each model once regardless of how many accounts back it.
   or billing action state why.
 - **Validation before save.** Steps with no backing account, unknown context
   size, or unsupported reasoning effort are flagged inline before saving.
-- **One-step undo.** Saves apply immediately; **Undo** restores the prior
-  configuration. Disconnecting an account cannot be undone and prompts before
-  proceeding.
+- **Undo, step by step.** Saves apply immediately. **Undo** takes back one save
+  after the other, and **Redo** applies them again. Disconnecting an account
+  cannot be undone and prompts before proceeding.
 - **One source of truth.** The Dashboard **Models** screen, TUI (`Ctrl+L`), and
   `masc setup` all read and write `runtime.toml`. For automation, the low-level
   `masc models` plumbing CLI reads and writes JSON on stdin/stdout (and

@@ -82,12 +82,16 @@ let drop ~ctx ~subject ~target ~answers =
           else Ok (Needs_answers { questions; rejected = Some (Answers_refused why) })
       | _ :: _ as questions -> with_answers questions
       | [] -> (
-          match commit ~asked:[] [] with
+          (* A target may now have one possible connection. A submitted
+             choice from the previous target still has to match it. *)
+          match commit ~asked:[] answers with
           | Commit.Committed change -> Ok (Committed change)
           | Commit.Need_feedback_questions questions -> with_answers questions
           | Commit.Commit_failed failure -> (
               match rejection_of_failure failure with
               | Ok (Answers_refused reason) -> Ok (Refused reason)
+              | Ok (Answer_invalid _ as stale) when not (List.is_empty answers) ->
+                  Ok (Refused (Board.Refuse_no_compatible_ports (rejection_to_string stale)))
               | Ok ((Answer_missing _ | Answer_invalid _) as unasked) ->
                   Error (rejection_to_string unasked)
               | Error detail -> Error detail)))

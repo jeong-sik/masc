@@ -5,7 +5,7 @@
  * (`Query.gateSlackAppChannels`). Anyone else sends no request and reads the channel ids.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { fetchSlackAppChannelsGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { ChannelNames } from './patchbay-channel-filter'
@@ -42,20 +42,28 @@ function useChannelLists(names: readonly (string | null)[]): SlackChannelsByKeep
   const keepers = canAccessAdmin(authSession.value)
     ? [...new Set(names)].filter((name) => name !== null).sort().join(BETWEEN_NAMES)
     : ''
-  const [read, setRead] = useState({ epoch, keepers: '', byKeeper: NOT_READ })
+  // Returning to the same set of Keepers after changing the selection is a
+  // new read. A late page from the previous selection must not fill it in.
+  const request = useMemo(() => ({ epoch, keepers }), [epoch, keepers])
+  const [read, setRead] = useState<{ request: typeof request; byKeeper: SlackChannelsByKeeper } | null>(null)
   useEffect(() => {
-    if (keepers === '') return undefined
+    if (request.keepers === '') return undefined
     const controller = new AbortController()
-    void Promise.all(keepers.split(BETWEEN_NAMES).map(async (name): Promise<[string, SlackAppChannels]> => {
-      const res = await fetchSlackAppChannelsGql(name, { signal: controller.signal })
-      return [name, res.ok ? { kind: 'ready', channels: res.value } : { kind: 'failed' }]
-    })).then((rows) => {
-      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-      setRead({ epoch, keepers, byKeeper: new Map(rows) })
-    })
+    const lists = new Map<string, SlackAppChannels>()
+    for (const name of request.keepers.split(BETWEEN_NAMES)) {
+      const publish = (list: SlackAppChannels) => {
+        if (controller.signal.aborted || !isEpochCurrent(request.epoch)) return
+        lists.set(name, list)
+        setRead({ request, byKeeper: new Map(lists) })
+      }
+      void fetchSlackAppChannelsGql(name, { signal: controller.signal }).then(
+        (res) => publish(res.ok ? { kind: 'ready', channels: res.value } : { kind: 'failed' }),
+        () => publish({ kind: 'failed' }),
+      )
+    }
     return () => controller.abort()
-  }, [epoch, keepers])
-  return read.epoch === epoch && read.keepers === keepers ? read.byKeeper : NOT_READ
+  }, [request])
+  return read?.request === request ? read.byKeeper : NOT_READ
 }
 
 export type ChannelNamesForCable = (cable: Pick<PatchbayCable, 'fromJack'>) => ChannelNames

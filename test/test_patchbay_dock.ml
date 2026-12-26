@@ -480,9 +480,13 @@ let test_a_tool_drop_never_excludes_the_call_it_is_to_judge () =
     | _ -> Alcotest.fail "the operator must still name a judge before enabling this path"
   in
   verify (dock ~is_admin:true ~answers:(answer "tool_input") operator subject target);
+  let run = Board.Snap_in_jack (in_jack "keeper:scout.in.tool_run") in
   verify (dock ~is_admin:true operator
-    (Board.Drag_cable_from_jack (out_jack "keeper:scout.out.tool_input"))
-    (Board.Snap_in_jack (in_jack "keeper:scout.in.tool_run")))
+    (Board.Drag_cable_from_jack (out_jack "keeper:scout.out.tool_input")) run);
+  verify (dock ~is_admin:true operator subject run);
+  (match dock ~is_admin:true ~answers:(answer "owner_mention") operator subject run with
+   | Dock.Refused (Board.Refuse_no_compatible_ports _) -> ()
+   | _ -> Alcotest.fail "a stale output must not silently select the only remaining tool input")
 
 let test_the_owner_mention_drop_takes_only_the_channels_chosen () =
   let module Board = Patchbay_drop_board in

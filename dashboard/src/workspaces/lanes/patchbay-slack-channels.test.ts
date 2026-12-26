@@ -98,6 +98,31 @@ describe('useSlackAppChannels', () => {
     expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
   })
 
+  it('shows the first app immediately and keeps its name when the second app replies', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const jacks = [CALLS, 'keeper:other.out.owner_mention']
+    const pending = new Map<string, (response: Response) => void>()
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) => {
+      const keeper = parseGraphqlRequest(input, init)?.vars.keeper
+      if (typeof keeper !== 'string') throw new Error('expected a channel request')
+      return new Promise<Response>((resolve) => pending.set(keeper, resolve))
+    })
+    function Both() {
+      const cables = jacks.map((fromJack) => ({ fromJack }))
+      const namesFor = slackChannelNames(useSlackAppChannels(cables))
+      return h('output', {}, cables.map((cable) => namesFor(cable).get('C01') ?? 'C01').join(','))
+    }
+    const reply = (keeper: string, name: string) => pending.get(keeper)?.(new Response(JSON.stringify({
+      data: { gateSlackAppChannels: [{ mappingId: 'C01', name }] },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    const view = render(h(Both, {}))
+    await waitFor(() => expect([...pending.keys()].sort()).toEqual(['desk', 'other']))
+    reply('other', 'design')
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe('C01,design'))
+    reply('desk', 'general')
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe('general,design'))
+  })
+
   it('chooses a channel for the current output before docking and discards the choice for other outputs', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const output: DockQuestion = {

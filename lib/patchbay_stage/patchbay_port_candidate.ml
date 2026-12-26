@@ -10,12 +10,12 @@ type cable_place =
       (** A cable is drawn between the card and this module, the one at the
           cable's other end. *)
 
-(* A Keeper's request and reply cables both return to the same Keeper.
-   Offer connector jacks only between a Keeper card and itself.
+(* A Keeper's request, reply, owner mention and tool cables return to
+   that Keeper. Offer these jacks only between a Keeper card and itself.
    The dock uses [Patchbay_drop_board.can_use_operator_ports] because
    it does not know who owns each card. Saving checks the actual pair
    of ports and the patch's authority for that Keeper. *)
-let offers_connector_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
+let offers_host_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (keeper_card : FC.module_addr) =
   match place with
   | In_a_splice -> false
@@ -29,7 +29,7 @@ let named_port key name =
    must describe the same inputs. The cable's writer filter is independent. *)
 let keeper_inputs ~place ctx card =
   let inbox = FC.In_keeper_inbox, "받은함" in
-  if offers_connector_path ~place ctx card then
+  if offers_host_path ~place ctx card then
     [ inbox; FC.In_connector_turn, "채널 턴"; FC.In_connector_reply, "채널로 답장"
     ; FC.In_tool_run, "도구 실행" ]
   else [ inbox ]
@@ -264,7 +264,7 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
         (* Last, so the output a Keeper card offers first stays the end of
            its turn. *)
         @
-        if offers_connector_path ~place ctx addr then
+        if offers_host_path ~place ctx addr then
           [
             named_port (FC.out_port_to_string FC.Out_connector_message) "채널 메시지";
             named_port (FC.out_port_to_string FC.Out_owner_mention) "주인을 부른 채널 글";
@@ -656,7 +656,7 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
    output is passed to [filter_in_options_for_out] again. *)
 let paired_outputs ~(ctx : Patchbay_drop_board.patch_context) ~src ~dst =
   match src with
-  | FC.Mod_keeper _ when offers_connector_path ~place:(At_an_end_facing dst) ctx src ->
+  | FC.Mod_keeper _ when offers_host_path ~place:(At_an_end_facing dst) ctx src ->
       let inputs =
         keeper_inputs ~place:(At_an_end_facing src) ctx dst
         |> List.map (fun (port, name) -> named_port (FC.in_port_to_string port) name)

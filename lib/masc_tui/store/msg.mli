@@ -521,7 +521,7 @@ type http_reply =
       result : (Wire_addon_impact.t, http_error) result;
     }
   | Reply_addon_logs of {
-      target : Wire_addon_impact.target;
+      target : Wire_addon_impact.log_target;
       started_at : Clock.Mono.t;
       result : (Wire_addon_impact.logs, http_error) result;
     }

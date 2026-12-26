@@ -54,11 +54,11 @@ type machine_view = {
   screen_read : machine_screen_read;
 }
 
-type addon_view = Installations | History | Catalog | Browser | Logs
+type addon_view = Installations | History | Catalog | Browser | Logs of [ `Current | `History ]
 
 type addon_detail =
   | Impact of Wire_addon_impact.target * Wire_addon_impact.t Observed.t
-  | Journal of Wire_addon_impact.target * Wire_addon_impact.logs Observed.t
+  | Journal of Wire_addon_impact.log_target * Wire_addon_impact.logs Observed.t
 
 type t = {
   active_tab : Nav.runtime_tab;
@@ -177,6 +177,8 @@ type t = {
   detail_scroll_offset : int;
   filter_query : string;
 }
+
+val without_logs : addon_view -> addon_view
 
 val equal_tools_subview : tools_subview -> tools_subview -> bool
 

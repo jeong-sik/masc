@@ -9,6 +9,7 @@ describe('수신 조건 편집', () => {
     const wire = {
       '/': '', '/amount': { gte: 50000 }, '/status': '50000', '/a~1b/~0': ' paid ',
       '/ spaced ': 'one\ntwo', '/debit': { lt: -10 }, '/count': { gt: 0 }, '/id': { lte: Number.MAX_SAFE_INTEGER },
+      '/line\r\n/tenant': 'a\r\nb', '/quoted': '"original"',
     }
     const edited = readConditionRows(conditionRows(decodeCondition(wire, 'fixture')))
     if (!edited.ok) throw new Error(edited.error)
@@ -31,17 +32,29 @@ describe('수신 조건 편집', () => {
       expect(readConditionRows([{ ...amount, pointer }]).ok).toBe(false)
     }
     expect(readConditionRows([amount, { ...amount, comparison: 'lt' }]).ok).toBe(false)
+    expect(readConditionRows([amount, { ...amount, pointer: '"/amount"' }]).ok).toBe(false)
+    for (const value of ['42', 'null', '{ "key": "value" }', '"unterminated']) {
+      expect(readConditionRows([{ ...amount, comparison: 'json-string', value }]).ok).toBe(false)
+    }
   })
 
   it('사건 번호를 고치지 않아도 바뀐 조건이 보는 경로를 확인한다', () => {
     const held = { eventKey: ['/order ', '/status'] }
     const draft = { protocol: 'hmac_sha256_v1', eventKey: eventKeyText(held.eventKey) } as const
-    expect(draftEventKey(draft, held, { '/order ': ' a ' })).toEqual({ ok: true, value: held.eventKey })
+    expect(draftEventKey(draft, { '/order ': ' a ' })).toEqual({ ok: true, value: held.eventKey })
     const next = readConditionRows([amount])
     if (!next.ok) throw new Error(next.error)
-    expect(draftEventKey(draft, held, next.value).ok).toBe(false)
-    expect(draftEventKey({ ...draft, eventKey: '/order\n/amount' }, held, next.value))
+    expect(draftEventKey(draft, next.value).ok).toBe(false)
+    expect(draftEventKey({ ...draft, eventKey: '/order\n/amount' }, next.value))
       .toEqual({ ok: true, value: ['/order', '/amount'] })
-    expect(draftEventKey({ ...draft, eventKey: '' }, held, next.value)).toEqual({ ok: true, value: [] })
+    expect(draftEventKey({ ...draft, eventKey: '' }, next.value)).toEqual({ ok: true, value: [] })
+  })
+
+  it('사건 번호에 한 줄을 더해도 앞서 고른 칸을 합치거나 쪼개지 않는다', () => {
+    const fields = ['/order ', '/order', '/order\n/tenant', '/status']
+    const key = (eventKey: string) => draftEventKey({ protocol: 'hmac_sha256_v1', eventKey }, {})
+    expect(key(eventKeyText(fields) + '\n/amount')).toEqual({ ok: true, value: [...fields, '/amount'] })
+    expect(key('/order\n"/order"').ok).toBe(false)
+    expect(key('"/order').ok).toBe(false)
   })
 })

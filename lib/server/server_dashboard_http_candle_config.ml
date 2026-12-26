@@ -1697,17 +1697,16 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
 
 (* Starting a Keeper reads and locks its declaration again. Leave the worker
    and all three configuration locks before entering the supervisor. *)
-let config_patch_json ?now ~config ~actor ~caller ~body_str () =
+let config_patch_json ?now ?on_created ~config ~actor ~caller ~body_str () =
   let result =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       apply_config_patch ?now ~config ~actor ~caller ~body_str ())
   in
   Result.map
     (fun (json, created) ->
-       Option.iter
-         (fun (name, sha256) ->
-            Keeper_runtime.start_created_keeper ~base_path:config.Workspace.base_path ~name ~sha256)
-         created;
+       (match created, on_created with
+        | Some (name, sha256), Some start -> start ~name ~sha256
+        | None, _ | Some _, None -> ());
        json)
     result
 ;;
@@ -1718,7 +1717,7 @@ let respond_result ~req reqd = function
     Http.Response.json_value ~status ~compress:true ~request:req json reqd
 ;;
 
-let add_routes router =
+let add_routes ~sw ~clock router =
   router
   |> Server_route.get
        (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -1742,9 +1741,22 @@ let add_routes router =
        "/api/v1/config/patch"
        (fun state actor req reqd ->
           Http.Request.read_body_async reqd (fun body_str ->
-            let config = Mcp_server.workspace_config state in
+            let scope = Mcp_server.workspace_scope state in
+            let config = scope.config in
             (* Read on the request fiber: the pool domain below has no binding. *)
             let caller = Server_auth_context.current () in
-            let result = config_patch_json ~config ~actor ~caller ~body_str () in
+            let on_created ~name ~sha256 =
+              let ctx : _ Keeper_types_profile.context =
+                { config; agent_name = "keeper-autoboot"; sw; clock
+                ; proc_mgr = state.Mcp_server.proc_mgr; net = state.net
+                ; publication_recovery_provider =
+                    Mcp_server.publication_recovery_availability_provider state }
+              in
+              let is_scope_current () =
+                Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
+              in
+              Keeper_runtime.start_created_keeper ctx ~is_scope_current ~name ~sha256
+            in
+            let result = config_patch_json ~on_created ~config ~actor ~caller ~body_str () in
             respond_result ~req reqd result))
 ;;

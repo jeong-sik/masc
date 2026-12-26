@@ -173,7 +173,14 @@ let capture_context_bundle ~(entry : pending_approval) =
     | Some _ -> File_setting.(read judge_thinking_blocks)
     | None -> 0
   in
+  let secrets =
+    Keeper_secret_redaction.snapshot
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+  in
   project_context_bundle ~host_context ~keep_newest ~entry
+  |> Keeper_tool_approval_policy.redact_input
+       ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
 ;;
 
 (* ── MASC domain validation ─────────────────────── *)

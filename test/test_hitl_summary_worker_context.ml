@@ -122,6 +122,45 @@ let test_the_judge_is_not_shown_the_keepers_reasoning () =
   check yojson "and the judge is told how much was cut" (`Int 1)
     (bundle |> member "thinking_blocks_omitted")
 
+let test_the_judge_uses_the_approval_display_policy () =
+  with_temp_dir "hitl-display-policy" @@ fun base_path ->
+  install_queue base_path;
+  let fixture = "synthetic-projected-value-for-display-policy" in
+  let entry = pending_entry ~base_path ~input_tag:fixture () in
+  let env_dir = Filename.concat base_path
+      (Filename.concat Common.masc_dirname
+         (Filename.concat "secrets" (Filename.concat entry.keeper_name "env"))) in
+  Fs_compat.mkdir_p env_dir;
+  Out_channel.with_open_bin (Filename.concat env_dir "TEST_TOKEN") (fun file ->
+    output_string file (fixture ^ "\n"));
+  let request_context =
+    `Assoc
+      [ "initial", `Assoc [ "user_message", `String ("current " ^ fixture) ]
+      ; "completed_tool_calls",
+        `List [ `Assoc [ "input", `Assoc [ "note", `String ("earlier " ^ fixture) ] ] ]
+      ]
+  in
+  let messages = request_message_texts { entry with request_context = Some request_context } in
+  let body = List.hd (List.rev messages) in
+  let bundle = Yojson.Safe.from_string body in
+  let open Yojson.Safe.Util in
+  check string "request input uses display form" "[REDACTED]"
+    (bundle |> member "input" |> member "input_tag" |> to_string);
+  check string "current message uses display form" "current [REDACTED]"
+    (bundle |> member "request_context" |> member "initial" |> member "user_message" |> to_string);
+  check string "earlier input uses display form" "earlier [REDACTED]"
+    (bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
+     |> member "input" |> member "note" |> to_string);
+  let stored =
+    match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
+    | Some stored -> stored
+    | None -> fail "pending approval disappeared"
+  in
+  check string "original input stays available for matching" fixture
+    (stored.input |> member "input_tag" |> to_string);
+  check string "approval matching still uses the original input" entry.input_hash stored.input_hash
+;;
+
 let test_a_turn_without_reasoning_reports_nothing_cut () =
   with_temp_dir "hitl-no-thinking" @@ fun base_path ->
   install_queue base_path;
@@ -757,6 +796,8 @@ let suites =
             test_the_judge_is_not_shown_the_keepers_reasoning
       ; test_case "the judge sees what the box refused" `Quick
             test_the_judge_sees_what_the_box_refused
+      ; test_case "the judge uses the approval display policy" `Quick
+            test_the_judge_uses_the_approval_display_policy
       ; test_case "a turn without reasoning reports nothing cut" `Quick
             test_a_turn_without_reasoning_reports_nothing_cut
       ; test_case "a context of another shape is carried through" `Quick

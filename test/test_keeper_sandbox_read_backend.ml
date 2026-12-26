@@ -3162,16 +3162,18 @@ exec rg --sort path "$@" .
 |}
   in
   with_fake_docker ~guest:true script @@ fun () ->
-  match
+  let execution =
     Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
+      ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
       ~args:(`Assoc (("path", `String ".") :: fields))
-  with
-  | Some { data = Some data; _ } ->
-    Yojson.Safe.Util.(member "matches" data |> to_list |> filter_string)
-  | Some { data = None; raw_output; _ } ->
-    Alcotest.failf "Grep gave no structured answer: %s" raw_output
-  | None -> Alcotest.fail "Grep was not dispatched"
+  in
+  match execution.disposition, execution.data with
+  | Tool_result.Completed (), Some data ->
+    Yojson.Safe.Util.(member "matches" data |> to_list |> List.map to_string)
+  | Tool_result.Completed (), None ->
+    Alcotest.failf "Grep gave no structured answer: %s" execution.raw_output
+  | (Tool_result.Failed _ | Tool_result.Deferred ()), _ ->
+    Alcotest.failf "Grep did not complete: %s" execution.raw_output
 
 (* The match is at the end of a line longer than all the output Grep reads. *)
 let test_a_long_line_does_not_hide_the_other_matches () =

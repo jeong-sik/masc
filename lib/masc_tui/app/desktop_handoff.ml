@@ -6,15 +6,29 @@ open Masc_tui_term
 let is_existing_dir path =
   try Sys.is_directory path with Sys_error _ -> false
 
-let resolve_artifact_export_dir ?(getenv = Sys.getenv_opt)
-    ?(is_dir = is_existing_dir) ~base_path () =
-  match Option.bind (getenv "HOME") Local_operator_login.nonblank_trimmed with
-  | Some home ->
-      let downloads = Filename.concat home "Downloads" in
-      if is_dir downloads then Filename.concat downloads "masc-artifacts"
-      else Filename.concat (Common.masc_dir_from_base_path ~base_path) "exports"
-  | None ->
-      Filename.concat (Common.masc_dir_from_base_path ~base_path) "exports"
+let artifact_export_dirs ?(getenv = Sys.getenv_opt) ?(is_dir = is_existing_dir)
+    ~base_path () =
+  let in_downloads =
+    Option.bind (getenv "HOME") Local_operator_login.nonblank_trimmed
+    |> Option.map (fun home -> Filename.concat home "Downloads")
+    |> Option.to_list
+    |> List.filter is_dir
+    |> List.map (fun downloads -> Filename.concat downloads "masc-artifacts")
+  in
+  let in_workspace =
+    Option.to_list base_path
+    |> List.map (fun base_path ->
+           Filename.concat (Common.masc_dir_from_base_path ~base_path) "exports")
+  in
+  in_downloads @ in_workspace
+
+let rec save_in_first save = function
+  | [] -> Error "there is no Downloads folder and no workspace to save it in"
+  | [ dir ] -> save dir
+  | dir :: others -> (
+      match save dir with
+      | Ok _ as saved -> saved
+      | Error _ -> save_in_first save others)
 
 let normalize_export_ext ext =
   match String.lowercase_ascii (String.trim ext) with

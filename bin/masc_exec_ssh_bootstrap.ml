@@ -830,11 +830,6 @@ let validate_optional_slug ~label = function
 
 let run base_path endpoint_name shim_path replace_host_key tenant corporation
     keepers keeper_tokens =
-  let base_path =
-    match base_path with
-    | Some path -> path
-    | None -> Sys.getcwd ()
-  in
   let result =
     let* tenant = validate_optional_slug ~label:"--tenant" tenant in
     let* corporation = validate_optional_slug ~label:"--corporation" corporation in
@@ -948,9 +943,25 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
   | Error message -> `Error (false, message)
 ;;
 
+(* The endpoint is read below this folder and its keys are written there, so it
+   is the workspace the server serves ([Workspace_root]), not the text typed.
+   It is adopted: where it declares nothing, the reader of the settings takes
+   the workspace of the process, and that must not be the recorded default. *)
 let base_path =
-  let doc = "Workspace base path containing .masc/config/runtime.toml." in
-  Arg.(value & opt (some dir) None & info [ "base-path" ] ~docv:"PATH" ~doc)
+  let doc =
+    "Workspace whose .masc/config/runtime.toml declares the endpoint. Without it, the one \
+     masc itself would use."
+  in
+  let named = Arg.(value & opt (some dir) None & info [ "base-path" ] ~docv:"PATH" ~doc) in
+  Term.(
+    ret
+      (const (fun requested ->
+         match Workspace_root.resolve_current ~flag:requested with
+         | Ok workspace ->
+           Workspace_root.adopt workspace;
+           `Ok workspace.Workspace_root.root
+         | Error error -> `Error (false, Workspace_root.error_message error))
+       $ named))
 ;;
 
 let endpoint =

@@ -569,10 +569,9 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     ~broadcast_tools_list_changed ?(wire_result = fun () -> None)
     ?(protocol = Mcp_transport_protocol.Legacy_protocol)
     ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer state id request =
-  (* The active workspace is an admission fact for this call.  In particular,
-     [masc_start] may publish a new current scope while executing, but the
-     initiating call and every post-execution observation remain attributed to
-     this source scope. *)
+  (* The active workspace is an admission fact for this call: every
+     post-execution observation remains attributed to this source scope, also
+     when the scope is replaced meanwhile. *)
   let workspace_scope : Mcp_server.workspace_scope =
     Mcp_server.workspace_scope state
   in

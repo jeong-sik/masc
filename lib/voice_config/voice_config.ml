@@ -88,45 +88,7 @@ let filename = "voice_config.json"
 let voice_config_file_in root =
   Filename.concat (Common.masc_dir_from_base_path ~base_path:root) filename
 
-let base_path_voice_config_path_opt () =
-  (Host_config.from_env ()).base_path
-  |> Option.map voice_config_file_in
-
-let repo_voice_config_path_opt () =
-  let root =
-    match (Host_config.from_env ()).base_path with
-    | Some bp -> bp
-    | None ->
-      let cwd = Config_dir_resolver.current_working_dir () in
-      (match Workspace_utils_backend_setup.find_git_root cwd with
-       | Some path -> path
-       | None -> cwd)
-  in
-  Some (voice_config_file_in root)
-
-let fallback_voice_config_path () =
-  let root =
-    match (Host_config.from_env ()).base_path with
-    | Some bp -> bp
-    | None -> Config_dir_resolver.base_path_or_cwd ()
-  in
-  voice_config_file_in root
-
-let config_path_candidates () =
-  [
-    base_path_voice_config_path_opt ();
-    repo_voice_config_path_opt ();
-    Some (fallback_voice_config_path ());
-  ]
-  |> List.filter_map Fun.id
-  |> Json_util.dedupe_keep_order
-
-let config_path () =
-  let candidates = config_path_candidates () in
-  match List.find_opt Sys.file_exists candidates, candidates with
-  | Some path, _ -> path
-  | None, path :: _ -> path
-  | None, [] -> fallback_voice_config_path ()
+let config_path () = voice_config_file_in (Config_dir_resolver.base_path_or_cwd ())
 
 let trim_nonempty_json = function
   | `String value -> String_util.trim_nonempty value

@@ -27,19 +27,6 @@ val resolved_base_escapes_temp_request : string -> string -> bool
     resolution must never be honoured, or a test harness can rewrite a live
     workspace (2026-08-25 04:38:30Z incident). *)
 
-type base_path_source =
-  | Explicit of string
-      (** A [--base] or [--base-path] value that the adopted workspace must
-          not replace. *)
-  | Ambient of string
-      (** A path the adopted workspace or the recorded default may replace,
-          such as the current working directory. *)
-
-val runtime_base_path : base_path_source -> string
-(** Resolve the workspace path used for runtime state. Linked worktrees share
-    the main checkout's state. A temporary request stays under a temporary
-    root, which may be a different directory. *)
-
 val sanitize_namespace_segment : string -> string
 (** A bounded filesystem path segment for a logical name.
 

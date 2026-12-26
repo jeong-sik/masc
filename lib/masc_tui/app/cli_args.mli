@@ -22,11 +22,14 @@ type config = {
       on. A wildcard is no address to send a request to:
       {!Local_operator_login.endpoint_of_cli} says where requests go. *)
   port : int;
-  base_path : string;
+  base_path : (string, Workspace_root.error) result;
+  (** The workspace on this computer, or why there is none. Without one the TUI
+      talks to the server it is pointed at, starts none itself, and leaves the
+      folder it was started in alone. *)
   workspace : string;
   theme : Theme.preset;
   themes_dir : string option;
-  (** [None] reads [<base-path>/.masc/config/themes/]; [Some path] replaces it. *)
+  (** [None] reads the workspace's [.masc/config/themes/]; [Some path] replaces it. *)
   lang : Say.lang;
   theme_explicit : bool;
   lang_explicit : bool;

@@ -498,13 +498,17 @@ let redirect_stderr_off_terminal ~base_path =
     | exception Unix.Unix_error _ -> None
   in
   match
-    let dir =
-      Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname
-    in
     let path =
-      Filename.concat dir (Printf.sprintf "masc-tui-%d.log" (Unix.getpid ()))
+      match base_path with
+      | Error (_ : Workspace_root.error) ->
+          Filename.temp_file "masc-tui-" ".log"
+      | Ok base_path ->
+          let dir =
+            Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname
+          in
+          Fs_compat.mkdir_p dir;
+          Filename.concat dir (Printf.sprintf "masc-tui-%d.log" (Unix.getpid ()))
     in
-    Fs_compat.mkdir_p dir;
     let fd =
       Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ] 0o644
     in
@@ -1430,7 +1434,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
            let init_wall_unix = Unix.gettimeofday () in
            let tz_offset_sec = local_tz_offset_sec ~at:init_wall_unix () in
            let theme_warnings =
-             Theme_file.load_overrides ~base_path:cli.base_path ~themes_dir:cli.themes_dir
+             Theme_file.load_overrides
+               ~base_path:(Result.to_option cli.base_path)
+               ~themes_dir:cli.themes_dir
            in
            List.iter
              (fun warning ->
@@ -1943,7 +1949,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                           unavailable = document_unavailable;
                         } =
                       Document_graphics.prepare document_graphics ~sw:work_sw ~now:now_after
-                        ~base_path:cli.base_path
+                        ?base_path:(Result.to_option cli.base_path)
                         ~endpoint:(Executor_state.current_endpoint executor)
                         ~fetch_retained:(fun endpoint ~path ~max_body_bytes ->
                           Http_client.get_raw_limited ~io ~clock ~max_body_bytes endpoint ~path)

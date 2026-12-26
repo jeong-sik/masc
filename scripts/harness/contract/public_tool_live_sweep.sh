@@ -2,7 +2,6 @@
 set -euo pipefail
 
 : "${MCP_URL:=http://127.0.0.1:8935/mcp}"
-: "${BASE_PATH:?BASE_PATH must be set by run_all.sh}"
 : "${AGENT_NAME:=${MCP_AGENT_NAME:-public-tool-sweep-harness}}"
 : "${MCP_SESSION_ID:=}"
 export MCP_SESSION_ID
@@ -137,7 +136,7 @@ fi
 echo "  PASS: tools/list public surface"
 
 next_step "masc_start"
-r_start="$(call_tool 5003 "masc_start" "$(jq -cn --arg path "$BASE_PATH" '{path:$path}')")"
+r_start="$(call_tool 5003 "masc_start" '{}')"
 expect_ok "masc_start" "$r_start"
 
 next_step "masc_status"

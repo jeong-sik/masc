@@ -233,10 +233,17 @@ let messages ~base_path ~config_dir (input : B.input) = function
     in
     B.refusal_to_string first, List.map B.refusal_to_string rest @ files
   | Authorization_uncertain ->
-    ( "the authorization log made Multi_account and the external store does not confirm it \
-       (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
-       build has no recovery procedure that makes them agree"
-    , high_water_detail input.high_water )
+    let first =
+      match input.high_water with
+      | B.Store_unreadable (_ : string) ->
+        "the authorization log made Multi_account and the external store that has to confirm it \
+         cannot be read (AuthorizationUncertain); no server serves the workspace until it can be"
+      | B.Judged (_ : H.t) ->
+        "the authorization log made Multi_account and the external store does not confirm it \
+         (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
+         build has no recovery procedure that makes them agree"
+    in
+    first, high_water_detail input.high_water
 ;;
 
 type multi_account =

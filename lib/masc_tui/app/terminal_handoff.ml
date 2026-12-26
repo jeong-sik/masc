@@ -113,8 +113,9 @@ let music_launch_error t ~epoch result =
 
 let launch_music_viewer t ~executable program =
   match Music_launch.with_launch ~cell_pixels:(kitty_cell_pixels ()) program
-          (fun launch -> run_terminal_program t ~executable
-               (Music_launch.args ~base_path:t.Executor_state.cli.base_path launch)) with
+          (fun launch ->
+             Result.bind (Music_launch.args ~base_path:t.Executor_state.cli.base_path launch)
+               (run_terminal_program t ~executable)) with
   | Ok () -> ()
   | Error detail ->
       music_launch_error t ~epoch:(Atomic.get t.Executor_state.stream_epoch) (Msg.Transport (Health.Other_io detail))
@@ -148,8 +149,11 @@ let open_music_lane t ~selected program =
       | Error error -> if current () then music_launch_error t ~epoch error
       | Ok capability ->
           let prepared = Eio_unix.run_in_systhread (fun () ->
-            Result.bind (Music_launch.executable ()) (fun executable ->
-              Music_launch.lane_executable ~base_path:t.Executor_state.cli.base_path ~executable ~selected capability)) in
+            let open Result.Syntax in
+            let* base_path =
+              Result.map_error Workspace_root.error_message t.Executor_state.cli.base_path in
+            let* executable = Music_launch.executable () in
+            Music_launch.lane_executable ~base_path ~executable ~selected capability) in
           if current () then
             match prepared with
             | Error detail -> report detail
@@ -315,17 +319,23 @@ let execute_editor_escape_hatch t target =
           (Error
              (Msg.Transport (Health.Other_io remote_editor_blocked_message)))
       else (
-        match editor_file_path ~base_path:t.Executor_state.cli.base_path target with
-      | None -> ()
-      | Some path -> (
+        let read_failed detail =
+          emit_ack
+            ~label:(Say.make ~ko:"Keeper TOML 읽기 실패" ~en:"Read Keeper TOML")
+            (Error (Msg.Transport (Health.Other_io detail)))
+        in
+        match
+          Result.map
+            (fun base_path -> editor_file_path ~base_path target)
+            t.Executor_state.cli.base_path
+        with
+      | Error why -> read_failed (Workspace_root.error_message why)
+      | Ok None -> ()
+      | Ok (Some path) -> (
           match read_local_toml path with
           | Error err ->
               (* An empty form here would replace the file on save. *)
-              emit_ack
-                ~label:(Say.make ~ko:"Keeper TOML 읽기 실패" ~en:"Read Keeper TOML")
-                (Error
-                   (Msg.Transport
-                      (Health.Other_io (Safe_ops.read_file_error_to_string err))))
+              read_failed (Safe_ops.read_file_error_to_string err)
           | Ok found -> (
           let initial = Option.value found ~default:"" in
           match run_editor_roundtrip t ~suffix:".toml" initial with

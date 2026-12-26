@@ -55,7 +55,7 @@ Run `masc-tui --help` for the exact CLI flags (`lib/masc_tui/app/cli_args.ml`):
 | `--port <int>` | MASC server port (`1..65535`; without it: `MASC_HTTP_PORT`, then the port saved for the workspace, then `8935`) |
 | `--host <host>` | MASC server host, an IP address or a name alone (without it: `MASC_HOST`, then `127.0.0.1`). A server that listens on every interface is called on this computer: `0.0.0.0` at `127.0.0.1`, `::` at `::1` |
 | `--url <http(s)://host[:port]>` | Full server base URL (no path or query) |
-| `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the current directory) |
+| `--base-path <path>` (`--base`) | Workspace base path containing `.masc/` (without it: a current directory holding `.masc/config`, then the recorded default; with neither, the TUI only connects to a server that already runs) |
 | `--workspace <name>` | Workspace display label (defaults to basename of `--base-path`) |
 | `--theme <midnight\|arcade\|paper\|mono\|muted\|muted_warm\|muted_green\|muted_dusk\|muted_graphite\|solarized_dark\|nord\|dracula\|gruvbox_dark\|catppuccin_mocha>` | Color theme preset (default `midnight`) |
 | `--themes-dir <path>` | Directory of `<preset>.toml` palette override files (default `<base-path>/.masc/config/themes`; see [TUI-THEMES.md](TUI-THEMES.md)) |
@@ -1023,7 +1023,8 @@ within your permissions. Observer SSE requires a session cookie.
   past its `[shutdown] force_timeout_sec`; `Ctrl+C` leaves it to end by itself.
   A server started separately with `masc start` or `masc setup` stays running
   after the TUI exits. While offline, the `Server_offline` gate offers `s`
-  (start local server), `r` (retry health), and `Ctrl+Q` (quit).
+  (start local server), `r` (retry health), and `Ctrl+Q` (quit). It also shows
+  why the last start failed. Without a workspace the TUI starts no server.
 - **Workspace identity guard**: after `/health` returns the server's
   `instance_id` and `workspace_sha256`, every subsequent HTTP and SSE request
   enforces workspace parity. A `409 workspace_mismatch` halts streams and
@@ -1064,7 +1065,8 @@ reopen — or use `scripts/tui-graceful-restart.sh --dry-run` followed by
 `scripts/tui-graceful-restart.sh --build --base-path <dir>`.
 
 **Why a TUI session ended.** Every session redirects stderr to
-`.masc/logs/masc-tui-<pid>.log` under `--base-path` and writes a single final
+`.masc/logs/masc-tui-<pid>.log` in the workspace (without one, to a
+`masc-tui-*.log` in the system's temporary folder) and writes a single final
 exit line (`lib/masc_tui/core/exit_reason.ml`):
 
 ```text

@@ -20,15 +20,11 @@ let account_server_line =
 (* [held] says why nothing happens when another process holds the lease, and
    what the person who ran the command does next. *)
 let with_lease ~held ~base_path f =
-  match Unix.realpath base_path with
-  | exception Unix.Unix_error (error, _, _) ->
-    Error (Printf.sprintf "the base path %s is not reachable: %s" base_path (Unix.error_message error))
-  | base_path ->
-    (match T.acquire_owner_lease (Host_config.host ()).base_path_lease_root base_path with
-     | T.Base_path_already_owned { owner; lock_path } -> Error (held ~base_path ~lock_path owner)
-     | T.Base_path_rejected rejection -> Error (T.base_path_lock_rejection_to_string rejection)
-     | T.Base_path_acquired lease ->
-       Fun.protect ~finally:(fun () -> T.release_base_path_lease lease) (fun () -> f base_path))
+  match T.acquire_owner_lease (Host_config.host ()).base_path_lease_root base_path with
+  | T.Base_path_already_owned { owner; lock_path } -> Error (held ~base_path ~lock_path owner)
+  | T.Base_path_rejected rejection -> Error (T.base_path_lock_rejection_to_string rejection)
+  | T.Base_path_acquired lease ->
+    Fun.protect ~finally:(fun () -> T.release_base_path_lease lease) (fun () -> f base_path)
 ;;
 
 (* The person opens the link from wherever they are, so its base is the public

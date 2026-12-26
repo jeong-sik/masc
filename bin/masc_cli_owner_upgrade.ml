@@ -200,8 +200,6 @@ let compact_answer ~clock ~port ~decode =
    [same_workspace]; whatever answers on a port that no owner announces is
    [unknown_server]. An owner that cannot be read gives no status. *)
 let inspect ~base_path ~port =
-  let base_path = Masc_cli_setup.preflight_base_path base_path in
-  let base_path = try Unix.realpath base_path with Unix.Unix_error _ -> base_path in
   match Authz_boot_mode_read.check_config ~base_path with
   | Error refusal ->
     emit (`Assoc ["schema", `String "masc.setup_server_unread.v1"; "read_only", `Bool true;
@@ -324,7 +322,6 @@ let stoppable ~base_path ~port =
 let stop ~base_path ~port ~expected_version =
   let phase = ref Request_not_confirmed in
   let result = try
-    let base_path = Unix.realpath (Env_config.normalize_masc_base_path_input base_path) in
     with_http (fun sw clock ->
       let open Result.Syntax in
       let* listener = stoppable ~base_path ~port in

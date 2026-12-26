@@ -80,6 +80,30 @@ async function studio(t, { intercept, sizes: given = {} } = {}) {
 const pick = (object, ...fields) => fields.map(field => object[field])
 const note = (tick, pitch, duration = 240, velocity = 90) => ({ tick, duration, pitch, velocity })
 
+test('a Keeper reads only saved harmony and fingering overlapping the requested passage, including after timing pagination', async t => {
+  const { did, editor, refused } = await studio(t, { sizes: { rows_per_page: 1 } })
+  const first = await editor('new', { title: 'Context', instrument: 'guitar' })
+  const lead = { ...first.parts[0], notes: [{ id: 'held', ...note(0, 64, 480) }, { id: 'auto', ...note(480, 65) }] }
+  const opening = { tonic: 'E', scale: 'minor', chord: 'Em', label: 'Intro' }
+  const chorus = { tonic: 'C', scale: 'major', chord: 'Cmaj7', label: '후렴' }
+  const sheet = { clock: null, endTick: 3840,
+    sections: [{ ...opening, startTick: 0, endTick: 480 }, { ...chorus, startTick: 720, endTick: 960 },
+      { ...opening, label: 'Later', startTick: 960, endTick: 1920 }],
+    staves: [{ id: lead.id, instrument: { tuning: [64, 59, 55, 50, 45, 40], capo: 2, frets: 24, clef: 'treble8' },
+      positions: [{ id: 'held', string: 2 }] }],
+  }
+  const { id, revision } = await editor('save', { id: first.id, revision: first.revision, parts: [lead], sheet })
+  const query = { project_id: id, part_id: lead.id, revision, start_tick: 240, end_tick: 960 }
+  const { timing, notes } = await did('read_notes', query)
+  assert.deepEqual(notes.items.map(n => n.fingering), [{ string: 2, capo: 2, fret: 3 }, undefined])
+  const gap = (await did('read_notes', { ...query, timing_offset: timing.next_offset })).timing
+  const last = (await did('read_notes', { ...query, timing_offset: gap.next_offset })).timing
+  assert.deepEqual([timing, gap, last].flatMap(p => p.items.map(item => [item.tick, item.section])),
+    [[240, opening], [480, null], [720, chorus]])
+  assert.equal(last.next_offset, null)
+  assert.equal((await refused('read_notes', { ...query, revision: first.revision })).code, 'conflict')
+})
+
 test('a song is made, found, given a note and refused a second one at the old revision', async t => {
   const { did, refused, ask, editor } = await studio(t)
   assert.deepEqual(await did('count'), { total: 0 })

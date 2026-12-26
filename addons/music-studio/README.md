@@ -37,6 +37,13 @@ Operators administer the library and project access through the host's private o
 
 For a WAV project, `inspect` returns its sample rate, channels, original frame count and current edit. Use private `edit_audio` with `project_id`, `revision`, `start_frame` (inclusive), `end_frame` (exclusive), `gain_db`, `fade_in_frames` and `fade_out_frames`. The TUI and Dashboard render these settings against the original audio.
 
+For a saved passage, `music_read_notes` returns the musician's assigned
+`section` in each timing row where the range includes section settings.
+It becomes `null` between sections. Follow `timing.next_offset` with
+`timing_offset` for changes to meter, tempo or section. A hand-picked
+`fingering` on a note reports its string (1 is the top row of TAB), capo
+and fret relative to the capo. Automatic choices stay in the editor.
+
 ## Arrange a song with a Keeper
 
 Save the project in Studio. In a Dashboard with **Keeper와 작업**, open that menu, enter the Keeper name (for example `music-sensei`) and choose **권한 주기**. The grant covers that Keeper and that saved project across Studio and TUI sessions. The same menu lists collaborators and lets you revoke access.

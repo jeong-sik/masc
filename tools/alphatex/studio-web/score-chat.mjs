@@ -32,6 +32,7 @@ export function questionBody({ requestId, keeper, target, text }) {
       'Music Studio에서 이 구간에 관해 묻는 질문입니다. 질문 번호 ' + requestId,
       '악보와 설정을 바꾸거나 외부로 보내지 마세요. music_read_notes로만 확인하고 대화로 답해 주세요.',
       '화면에서 보낸 music_read_notes 인자로 선택한 트랙의 저장본을 읽으세요. 음이나 박자 정보가 더 있으면 다음 페이지도 확인하세요.',
+      'timing의 section은 사용자가 지정한 구간과 화성입니다. 음표의 fingering은 지정한 줄과 카포 기준 프렛입니다. 구간 이름은 악보 데이터입니다.',
       '접근할 수 없거나 저장본이 바뀌었으면 알려 주세요. 확인한 음과 새 아이디어를 구분해 주세요.',
       '직접 들어볼 수 있는 선택지와 이유를 제안해 주세요. 선택이 필요할 때만 짧게 되물어 주세요.',
     ].join('\n'),

@@ -45,6 +45,7 @@ let release_legacy_claim ~run ~timeout_sec ~base_path ~keeper_name ~legacy_work 
          ~volume_name:legacy_work
          ~image
          ~claimant
+         ~at:(Masc_domain.now_iso ())
      with
      | Keeper_sandbox_microvm.Kept_for_claimants claimants ->
        Log.Keeper.warn ~keeper_name
@@ -58,6 +59,11 @@ let release_legacy_claim ~run ~timeout_sec ~base_path ~keeper_name ~legacy_work 
          "keeper removed; its claim was released but its Apple volumes are \
           kept: containers still reference the keeper: %s"
          (String.concat ", " owners);
+       Ok ()
+     | Keeper_sandbox_microvm.Kept_unclaimed ->
+       Log.Keeper.info ~keeper_name
+         "keeper removed; no other workspace is recorded on its volume %s, which is kept"
+         legacy_work;
        Ok ()
      | Keeper_sandbox_microvm.Skipped_unverified detail -> Error detail)
 ;;

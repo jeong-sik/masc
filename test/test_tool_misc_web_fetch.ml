@@ -240,6 +240,50 @@ let test_a_link_that_cannot_be_read_is_words () =
     (fetched_text ~content_type:"text/html" "https://example.com/unreadable-link"
        {|<p>See <a href="https://99999999999999999999.example.com/">the mirror</a>.</p>|})
 
+let test_a_citation_does_not_authorize_a_request () =
+  let module Fetch = Masc.Tool_misc_web_fetch in
+  let cited = "http://localhost/article" in
+  check (option string) "a cited host can be named" (Some "localhost")
+    (Fetch.source_host cited);
+  check bool "the same host is refused for a request" true
+    (Result.is_error (Fetch.validate_redirect_target cited));
+  List.iter
+    (fun url -> check (option string) "no source identity for an unreadable address" None
+        (Fetch.source_host url))
+    [ "https://99999999999999999999.example.com/"
+    ; "https://example.com:99999/article"
+    ; "https://user@example.org/article"
+    ]
+
+let test_a_prepared_page_names_the_source_before_publication () =
+  let module Fetch = Masc.Tool_misc_web_fetch in
+  let requested = "https://example.org/before-publication" in
+  let final_url = "https://News.Example.org.:8443/story?edition=1" in
+  let prepare () =
+    Fetch.prepare ~fits_ceiling:every_message ~tool_name:"masc_web_fetch"
+      ~start_time:(Tool_timing.start ()) (`Assoc [ "url", `String requested ])
+  in
+  let body = ref "not published" in
+  Fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _ ->
+      Ok
+        { Fetch.http_status = Some 200
+        ; final_url
+        ; redirect_count = 1
+        ; content_type = Some "text/plain"
+        ; downloaded_bytes = None
+        ; body = !body
+        })
+    (fun () ->
+      let first = prepare () in
+      check (list string) "only the effective host goes into the session record"
+        [ "news.example.org" ] (List.filter_map Fetch.source_host first.source_urls);
+      body := "accepted";
+      let second = prepare () in
+      let json = success_json (second.publish ()) in
+      check string "dropping a preparation left no response in the cache" "accepted"
+        Yojson.Safe.Util.(json |> member "text" |> to_string))
+
 let test_code_is_read_as_its_page_shows_it () =
   (* A page of its own for each case: the tool answers a URL it has just read
      from its cache. *)
@@ -1020,6 +1064,10 @@ let () =
             test_a_page_reads_as_it_is_shown;
           test_case "a link that cannot be read is words" `Quick
             test_a_link_that_cannot_be_read_is_words;
+          test_case "a citation is not permission to fetch" `Quick
+            test_a_citation_does_not_authorize_a_request;
+          test_case "a page names its source before publication" `Quick
+            test_a_prepared_page_names_the_source_before_publication;
           test_case "code is read as its page shows it" `Quick
             test_code_is_read_as_its_page_shows_it;
           test_case "a source file keeps its lines" `Quick

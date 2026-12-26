@@ -1,6 +1,7 @@
 // What the functions that read a page share. It runs inside the page: `run`
 // sends it there as text together with the functions that name it in `uses`.
 import type { Hex } from '../colour.ts'
+import { goesLeft } from './side.ts'
 
 export type Paint = readonly [red: number, green: number, blue: number, alpha: number]
 /** In page coordinates, in CSS pixels. */
@@ -35,7 +36,7 @@ export function inside(mark: string) {
   const style = (e: Element) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s) } return s }
   const shown = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
   /** The page begins at its right side, and goes on to the left. */
-  const { direction, writingMode } = style(document.body), back = writingMode === 'horizontal-tb' ? direction === 'rtl' : writingMode.endsWith('-rl')
+  const back = goesLeft()
   // Text for screen readers alone sits in a box of a pixel, is clipped away or lies before the page, where nobody can scroll.
   const unseen = new Map<Element, boolean>()
   const hidden = (e: Element | null): boolean => {

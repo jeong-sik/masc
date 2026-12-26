@@ -39,7 +39,9 @@ for template_id, path in sorted(files):
     patch = dict(id=template_id, name=header['name'], description=header.get('description',''),
         enabled=header.get('enabled',True), operatorAuthority=header.get('operator_authority',False),
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
-        utilities=utilities,walks=walks,cables=cables,mounted=header.get('mounted', []))
+        utilities=utilities,walks=walks,cables=cables)
+    if 'mounted' in header:
+        patch['mounted'] = header['mounted']
     groups = []
     card = None
     if path.name == 'patch.toml':

@@ -367,6 +367,60 @@ let test_awaited_task_taken_as_the_root_switch_stops_still_runs () =
      | Some (Some domain) -> domain = Domain.self ()
      | Some None | None -> false)
 
+(* Any value a caller binds on its fiber, as a tool call binds its execution
+   scope. *)
+let caller_value : string Eio.Fiber.key = Eio.Fiber.create_key ()
+
+(* A fiber forked on the root switch inherits what its caller has bound, so
+   work of the server that a tool call starts is posted instead, on the owner
+   domain as well as from another. *)
+let test_a_task_posted_to_the_root_starts_with_nothing_of_its_caller () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun root_sw ->
+  Eio_context.set_switch root_sw;
+  let owner = Domain.self () in
+  let check_post_from place call =
+    let started, has_started = Eio.Promise.create () in
+    call (fun () ->
+      Eio.Switch.run @@ fun turn_sw ->
+      Eio_context.with_turn_switch turn_sw @@ fun () ->
+      Eio.Fiber.with_binding caller_value "the caller's" @@ fun () ->
+      match Eio_context.root_post () with
+      | None -> Alcotest.failf "%s: the live root switch takes no task" place
+      | Some post ->
+        post (fun () ->
+          let on_the_root_switch =
+            match Eio_context.get_switch_opt () with
+            | Some sw -> sw == root_sw
+            | None -> false
+          in
+          Eio.Promise.resolve has_started
+            (Domain.self () = owner, on_the_root_switch, Eio.Fiber.get caller_value)));
+    let on_the_owner, on_the_root_switch, inherited = Eio.Promise.await started in
+    Alcotest.(check bool) (place ^ ": it runs on the owner domain") true on_the_owner;
+    Alcotest.(check bool) (place ^ ": its switch is the root, not the turn's") true
+      on_the_root_switch;
+    Alcotest.(check (option string)) (place ^ ": the caller's value stays behind") None
+      inherited
+  in
+  check_post_from "owner domain" (fun call -> call ());
+  check_post_from "another domain" (Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env))
+
+let test_a_root_switch_that_ends_takes_no_post_from_its_owner () =
+  Eio_main.run @@ fun _env ->
+  Eio_context.For_testing.clear_root_switch ();
+  Alcotest.(check bool) "no root switch, no post" true
+    (Option.is_none (Eio_context.root_post ()));
+  match
+    Eio.Switch.run (fun root_sw ->
+      Eio_context.set_switch root_sw;
+      Eio.Switch.fail root_sw Root_switch_stopping;
+      Alcotest.(check bool) "a stopping root switch starts nothing more" true
+        (Option.is_none (Eio_context.root_post ())))
+  with
+  | () -> Alcotest.fail "the failed root switch returned"
+  | exception Root_switch_stopping -> ()
+
 let test_with_turn_switch_does_not_mutate_root_switch () =
   Eio_main.run @@ fun _env ->
   Eio_context.For_testing.clear_root_switch ();
@@ -457,6 +511,12 @@ let () =
           Alcotest.test_case "an awaited task taken as the root switch stops still runs"
             `Quick
             test_awaited_task_taken_as_the_root_switch_stops_still_runs;
+          Alcotest.test_case "a task posted to the root starts with nothing of its caller"
+            `Quick
+            test_a_task_posted_to_the_root_starts_with_nothing_of_its_caller;
+          Alcotest.test_case "a root switch that ends takes no post from its owner"
+            `Quick
+            test_a_root_switch_that_ends_takes_no_post_from_its_owner;
           Alcotest.test_case "For_testing.clear_root_switch resets to None"
             `Quick
             test_for_testing_clear_root_switch;

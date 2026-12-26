@@ -60,10 +60,13 @@ let recover_once ~masc_dir =
       unread;
     Ok owed
 
-(* A cable's event is routed on the domain where it happened, which for a
-   write that came over HTTP is not the one that owns the server switch. From
-   there the run is posted to the owning domain, where it is a fiber of that
-   switch all the same. *)
+(* A cable's event is routed inside the act that caused it: a Keeper's tool
+   call, a write that came over HTTP on another domain, a worker of the server.
+   The run is the server's, so it is posted to the server switch and starts
+   with nothing that act has bound. Forked inside a tool call it would keep the
+   call's execution scope: its model runs would be recorded as children of a
+   call that ends before they do, and the journal refuses to close a call with
+   open children. *)
 let live_ground ~(config : Workspace.config) =
   let* policy = Fusion_config_loader.load ~base_path:config.base_path in
   let* net =
@@ -102,22 +105,9 @@ let live_ground ~(config : Workspace.config) =
     | Ok (Some profile), (Some (_ : Fusion_seat_graph.t) | None) ->
         run (FR.with_configured_preset invocation profile)
   in
-  match
-    (Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post ())
-  with
-  | Some sw, (Some _ | None) ->
-      Ok
-        {
-          fork =
-            (fun work ->
-              try
-                Eio.Switch.check sw;
-                Eio.Fiber.fork ~sw work
-              with Eio.Cancel.Cancelled _ -> ());
-          compute;
-        }
-  | None, Some post -> Ok { fork = post; compute }
-  | None, None -> Error "fusion deliberate: no server switch takes the run"
+  match Eio_context.root_post () with
+  | Some fork -> Ok { fork; compute }
+  | None -> Error "fusion deliberate: no server switch takes the run"
 
 (* How a deliberation ended. *)
 type ending =
@@ -266,9 +256,10 @@ let conclude ~masc_dir ~emit ~request_id ending =
    whatever stops it here closes the receipt: a record that gave no text, a
    read or a run that raised.
 
-   This runs on a fiber of the server switch, where an escaping exception
-   would end more than this one deliberation. A run the server's stop cancels
-   keeps its receipt as it is, and [recover] closes it at the next start. *)
+   The dispatcher of the server switch drops what a posted task raises, so a
+   failure that is not caught here would be told nowhere. A run the server's
+   stop cancels keeps its receipt as it is, and [recover] closes it at the next
+   start. *)
 let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~graph
     ~preset_slug ~request_id ~event first rest =
   try

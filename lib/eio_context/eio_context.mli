@@ -59,6 +59,18 @@ val owner_post : unit -> ((unit -> unit) -> unit) option
     failure. A task the owner has not started when the root switch ends is
     dropped. *)
 
+val root_post : unit -> ((unit -> unit) -> unit) option
+(** [Some post] from any domain, the owner's included, while a root switch is
+    installed; [None] when there is none, and on the owner domain once that
+    switch is stopping. [post task] is {!owner_post}'s: it returns without
+    waiting, and what is said there of a task holds here.
+
+    The task starts with none of the caller's fiber-local values. Use it for
+    work that belongs to the server and may be started from inside a Keeper's
+    tool call: [Eio.Fiber.fork] on the root switch gives the work the server's
+    lifetime, but still hands it the turn's switch, the call's execution scope
+    and whatever else the call has bound. *)
+
 val run_on_owner_domain : (unit -> 'a) -> 'a
 (** [run_on_owner_domain f] executes [f ()] on the domain that installed the
     root switch via [set_switch]. If called from the owner domain (or when no

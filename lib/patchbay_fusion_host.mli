@@ -36,7 +36,9 @@ type emit =
 (** What a deliberation runs on. *)
 type ground = {
   fork : (unit -> unit) -> unit;
-      (** Runs the work on a fiber that outlives the routing pass. *)
+      (** Runs the work on a fiber that outlives the routing pass. The
+          server's starts it with none of the caller's fiber-local values, so
+          a run that a Keeper's tool call caused is not a part of that call. *)
   compute :
     graph:Fusion_seat_graph.t option ->
     Patchbay_fusion_receipt.patchbay_fusion_invocation ->
@@ -48,8 +50,8 @@ type ground = {
 
 val live_ground : config:Workspace.config -> (ground, string) result
 (** The server's: its root switch and network, and the [fusion] policy as
-    runtime.toml has it now. A caller on another domain than the switch's
-    posts the run to that domain. [Error] when no server switch takes work
+    runtime.toml has it now. The run is posted to the switch's domain
+    ({!Eio_context.root_post}). [Error] when no server switch takes work
     (none is set, or it is stopping), the network is not set, or the policy
     does not parse. *)
 

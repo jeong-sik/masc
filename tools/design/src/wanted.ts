@@ -24,7 +24,10 @@ interface Words { styles: string; said: string; readonly tags: Set<string> }
 
 function wordsOf(sources: readonly string[]): Words {
   const words: Words = { styles: '', said: '', tags: new Set() }
-  const walk = (node: Tree.Node, drawn: boolean) => {
+  // By a list, since a page can nest deeper than a function can call itself.
+  const left = sources.map((source): { readonly node: Tree.Node; readonly drawn: boolean } => ({ node: parseFragment(source), drawn: true }))
+  for (let next = left.pop(); next; next = left.pop()) {
+    const { node, drawn } = next
     if (node.nodeName === '#text' && 'value' in node && drawn) words.said += node.value
     if ('attrs' in node) {
       words.tags.add(node.tagName)
@@ -35,11 +38,10 @@ function wordsOf(sources: readonly string[]): Words {
         else words.said += value
       }
     }
-    if (!('childNodes' in node)) return
+    if (!('childNodes' in node)) continue
     if (node.nodeName === 'style') words.styles += `;${node.childNodes.map(c => ('value' in c ? c.value : '')).join('')};`
-    for (const child of node.childNodes) walk(child, drawn && !UNDRAWN.has(node.nodeName))
+    for (const child of node.childNodes) left.push({ node: child, drawn: drawn && !UNDRAWN.has(node.nodeName) })
   }
-  for (const source of sources) walk(parseFragment(source), true)
   words.styles = words.styles.replace(/\/\*[^]*?\*\//g, ' ')
   return words
 }

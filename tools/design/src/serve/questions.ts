@@ -2,7 +2,7 @@
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
 import { FACETS, type Sort } from '../foundation.ts'
-import type { Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question, ReadChanges, ReadFoundation, SheetEdit } from '../protocol.ts'
+import type { Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
 
@@ -66,7 +66,9 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   hello: record<Hello>({ ask: one('hello'), protocol: whole(0), kept: path, drawn: path, fonts: path, browser: maybe(path) }),
   read: record<ReadFoundation>({ ask: one('read'), text }),
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits: list(edit, 1) }),
+  frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
+  element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
+  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits: list(edit) }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),

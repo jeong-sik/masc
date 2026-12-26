@@ -7,7 +7,7 @@ import { toWoff2 } from './cut.ts'
 import { families } from './faces.ts'
 import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation } from './foundation.ts'
-import { fold, type Sized } from './board.ts'
+import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
@@ -116,8 +116,9 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   return {
     make: job => drawn(job,
       async (drawing, seen): Promise<Shown> => {
-        const picture = await drawing.picture()
-        return { seen, picture, glance: (await fold(browser, { picture, width: seen.whole.width, height: seen.whole.height })).picture }
+        const picture = await drawing.picture(), { width, height } = seen.whole, { columns, scale } = folded(width, height)
+        // Only a page that is cut into columns has to be put together again.
+        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale < 1 ? await drawing.picture(undefined, scale) : picture }
       },
       async (drawing, parts, shown, { cuts, unfetched, lacking }): Promise<Made> => {
         const values: Values = job.foundation?.values ?? new Map(), last = shown.at(-1)!.seen, carried = new Set(cuts.map(c => c.family.toLowerCase()))

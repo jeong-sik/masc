@@ -17,6 +17,8 @@ function answered(by: Answerer, question: Exclude<Question, Hello>): Promise<Ans
   switch (question.ask) {
     case 'read': return by.read(question)
     case 'changes': return by.changes(question)
+    case 'frames': return by.frames(question)
+    case 'element': return by.element(question)
     case 'edit': return by.edit(question)
     case 'fonts': return by.fonts(question)
     case 'draw': return by.draw(question)

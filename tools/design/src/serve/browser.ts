@@ -34,6 +34,7 @@ export function openEyes(named: string | undefined, ending: AbortSignal, changed
     get product() { return first ?? '' },
     look: async () => (await now()).product,
     open: async () => (await now()).open(),
+    programs: async () => (await running)?.programs() ?? [],
     async close() { await (await running)?.close() },
     get gone() { return running?.then(b => b.gone) ?? Promise.resolve() },
   }

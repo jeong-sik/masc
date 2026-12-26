@@ -28,6 +28,8 @@ export interface Page {
 export interface Browser {
   readonly product: string
   open(): Promise<Page>
+  /** The numbers of its processes. */
+  programs(): Promise<number[]>
   /** Ends it, and takes its folder away. */
   close(): Promise<void>
   /** Comes when it has ended, for whatever reason. */
@@ -142,11 +144,12 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
       return {
         call,
         async run(work, ...input) {
+          // What it finds comes back as text: the browser refuses to send an object that holds very many others.
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(() => { ${(work.uses ?? []).map(String).join('\n')}\nreturn (${String(work)})(...${JSON.stringify(input)}) })()`, returnByValue: true, awaitPromise: true }) as
-            { result?: { value?: never }; exceptionDetails?: { text: string; exception?: { description?: string } } }
+            { expression: `(async () => { ${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-          return result?.value as never
+          return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never
         },
         once(method) {
           const heard = new Promise<Json>((resolve, reject) => {
@@ -160,9 +163,14 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
         on: (method, heard) => { listen(id, method, m => heard(m.params ?? {})) },
         async close() {
           for (const key of [...listeners.keys()]) if (key.startsWith(`${id} `)) listeners.delete(key)
-          await send('Target.disposeBrowserContext', { browserContextId })
+          // One of a browser that has ended is closed already.
+          await send('Target.disposeBrowserContext', { browserContextId }).catch((problem: unknown) => { if (!(problem instanceof BrowserGone)) throw problem })
         },
       }
+    },
+    async programs() {
+      const { processInfo } = await send('SystemInfo.getProcessInfo', {}) as { processInfo: { id: number }[] }
+      return processInfo.map(p => p.id)
     },
     async close() {
       // Its profile is thrown away, so it has nothing to save. Asked to end by

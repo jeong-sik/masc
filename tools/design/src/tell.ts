@@ -29,7 +29,8 @@ function sayStray(s: Stray): string {
 }
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ bounds, fonts, stray, unfetched, lacking }: Made): string[] => [
+export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking }: Made): string[] => [
+  ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
   ...group('fonts', [
     ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
     ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),

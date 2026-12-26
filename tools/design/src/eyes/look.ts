@@ -97,10 +97,12 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   try {
     await page.call('Page.enable')
     await page.call('Emulation.setScriptExecutionDisabled', { value: true })
-    page.on('Fetch.requestPaused', ({ requestId, request }) => {
+    page.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
       const { url } = request as { url: string }
       if (!refused.includes(url)) refused.push(url)
-      void page.call('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => undefined)
+      // A page that wants to be another one, by a refresh, stays where it is
+      // when that is called off. Refused, it would become a page that tells of an error.
+      void page.call('Fetch.failRequest', { requestId, errorReason: resourceType === 'Document' ? 'Aborted' : 'BlockedByClient' }).catch(() => undefined)
     })
     await page.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }

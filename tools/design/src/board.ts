@@ -40,6 +40,7 @@ async function shoot(browser: Browser, html: string, width: number, height: numb
 /** One page, cut into the columns that show it largest. */
 export async function fold(browser: Browser, { picture, width, height }: Sized): Promise<Sized & { readonly columns: number; readonly scale: number }> {
   const { columns, scale } = folded(width, height), high = Math.ceil(height / columns), wide = columns * width + (columns - 1) * GAP
+  if (columns === 1 && scale === 1) return { picture, width, height, columns, scale }
   const slices = Array.from({ length: columns }, (_, i) => `<div style="width:${width}px;height:${high}px;background:url(${url(picture)}) 0 ${-i * high}px/${width}px ${height}px no-repeat"></div>`)
   return shoot(browser, `<!doctype html><body style="margin:0;display:flex;gap:${GAP}px;background:#808080">${slices.join('')}</body>`, wide, high, scale).then(made => ({ ...made, columns, scale }))
 }

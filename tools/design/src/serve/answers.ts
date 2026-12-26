@@ -8,13 +8,15 @@ import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { MARK } from '../nodes.ts'
 import { outline } from '../outline.ts'
-import type { Answers, Ask, Question, Shown } from '../protocol.ts'
+import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
 import { openHand } from '../studio.ts'
 import { lackingIn, notesOn } from '../tell.ts'
 import { wantedBy } from '../wanted.ts'
 import { frameOf, jobOf } from './draft.ts'
 import { edited } from './edits.ts'
+import { elementAt } from './element.ts'
+import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
 import { refuse } from './refused.ts'
@@ -29,16 +31,25 @@ const MARKED = /^e\d+(\/e\d+)*$/
 export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   const hand = openHand(eyes, fonts)
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
+  const texts = async (sheet: string, parts: readonly Piece[]) => {
+    const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
+    return { sheet: await read(sheet, 'the page'), parts: await Promise.all(parts.map(async p => ({ name: p.name, text: await read(p.text, `the part ${p.name}`) }))) }
+  }
   // One browser draws one thing at a time: two at once take longer than one after the other.
   let before: Promise<unknown> = Promise.resolve()
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(work); before = done.catch(() => undefined); return done }
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(() => within(eyes, work)); before = done.catch(() => undefined); return done }
 
   return {
     read: async ({ text }) => readLines(text),
     changes: async ({ text, known }) => ({ changes: readChanges(text, known) }),
+    frames: async ({ frames }) => ({ frames: frames.map(f => nameOf(frameOf(f))) }),
+    async element({ sheet, parts, mark }) {
+      const held = await texts(sheet, parts)
+      return elementAt(held.sheet, held.parts, mark)
+    },
     async edit({ sheet, parts, edits }) {
-      const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
-      return edited(await read(sheet, 'the page'), await Promise.all(parts.map(async p => ({ name: p.name, text: await read(p.text, `the part ${p.name}`) }))), edits)
+      const held = await texts(sheet, parts)
+      return edited(held.sheet, held.parts, edits)
     },
     async fonts({ draft }) {
       const { html, parts, foundation } = await jobOf(draft, [], bytes)

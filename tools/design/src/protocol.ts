@@ -75,6 +75,12 @@ export interface ReadFoundation { readonly ask: 'read'; readonly text: string }
 export interface ReadChanges { readonly ask: 'changes'; readonly text: string; readonly known: readonly { readonly key: string; readonly sort: Sort }[] }
 export type Change = { readonly set: Line } | { readonly drop: string }
 
+/** Reads the sizes that a design is drawn at, as somebody wrote them. */
+export interface ReadFrames { readonly ask: 'frames'; readonly frames: readonly string[] }
+
+/** The markup of an element of a sheet, or of one that a part draws there, such as e12/e3. */
+export interface ReadElement { readonly ask: 'element'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly mark: string }
+
 /** One change of the sheet or of a part. All of them are made, or none. */
 export type SheetEdit =
   /** Exact text that stands once in `in`: an element such as e12, a part, or the whole sheet. */
@@ -82,6 +88,7 @@ export type SheetEdit =
   | { readonly put: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
   | { readonly move: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
   | { readonly remove: string }
+/** Without an edit the texts come back as they are, and every mark stands for itself. */
 export interface EditSheet { readonly ask: 'edit'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly edits: readonly SheetEdit[] }
 
 /** Brings the fonts of a draft into the folder. No other question reaches the network. */
@@ -154,7 +161,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | EditSheet | FetchFonts | DrawDraft | Differ | Place | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -229,6 +236,10 @@ export interface Answers {
   readonly hello: { readonly engine: string; readonly browser?: string; /** Why there is none. */ readonly none?: string }
   readonly read: Foundation
   readonly changes: { readonly changes: readonly Change[] }
+  /** Each as `Shown` names it. */
+  readonly frames: { readonly frames: readonly string[] }
+  /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
+  readonly element: { readonly text: string; readonly in?: string }
   readonly edit: { readonly sheet: string; readonly parts: readonly { readonly name: string; readonly text: string }[]; readonly marks: readonly (readonly [string, string])[]; readonly edited: readonly string[] }
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
@@ -254,6 +265,8 @@ export type Why =
   | 'unsettled'
   | 'no_browser'
   | 'browser_ended'
+  /** The page needs more time or memory than a drawing may take. */
+  | 'too_heavy'
   /** No such element in the drawing. */
   | 'no_place'
   /** Kept bytes are gone or are not what their name says. */

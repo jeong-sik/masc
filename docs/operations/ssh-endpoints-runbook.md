@@ -21,6 +21,9 @@ between existing Linux capacity, managed containers, and managed guests, see
   when provisioning a GitHub identity. Bootstrap uses Python's directory file
   descriptors, as root or under `sudo -n`, to prepare workspaces without
   following symbolic links.
+- `mv -T`, `readlink -f`, `stat -c` and `sha256sum` (GNU coreutils) and `flock`
+  (util-linux) on the remote host. Write and Edit run them there. When one is
+  missing they write nothing, and the error names it.
 - Docker locally when building the static shim or running the live fixture.
 
 Do not put private keys, token files, or generated `artifacts/` in git.

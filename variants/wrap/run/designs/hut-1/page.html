@@ -1,0 +1,246 @@
+<style>
+  /* 가로축은 시간이다. 16:00이 0, 1분이 --minute. 17:18 = 78, 지금 17:41 = 101 */
+  :root {
+    --x-set: calc(var(--minute) * 78);
+    --x-now: var(--lane);
+    --sky: linear-gradient(90deg, var(--day) 0, var(--sundown) var(--x-set), var(--dusk) var(--x-set), var(--paper) var(--x-now));
+    --y: 18px;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  h1, h2, h3, h4, p { margin: 0; }
+  button, input { font: inherit; color: inherit; }
+  time, .t, .no, .free, .lane b { font-variant-numeric: tabular-nums; }
+  walk-line, team-mats, free-mat { display: contents; }
+
+  h1, h2, .wait strong { font-size: var(--head-size); font-weight: var(--head-weight); line-height: 1.3; letter-spacing: -0.01em; }
+  .note, .t, .no, .free, .came, .lane b { font-size: var(--note-size); line-height: 1.4; }
+
+  /* ---- 밖 ---- */
+  .out { position: relative; background: var(--paper); padding-bottom: var(--gap-section); }
+
+  .sky { position: relative; height: 52px; background: var(--sky); }
+  .hut { position: absolute; left: var(--edge); top: 50%; transform: translateY(-50%); font-size: var(--head-size); font-weight: var(--title-weight); letter-spacing: -0.01em; line-height: 1; }
+  .t { position: absolute; top: 50%; transform: translateY(-50%); left: calc(var(--minute) * var(--t) + 4px); white-space: nowrap; }
+  .t.now { left: calc(var(--x-now) + 6px); font-size: var(--lead-size); font-weight: var(--head-weight); }
+  .top h1 { padding: 18px var(--edge) 0; }
+  .top .all { padding: 2px var(--edge) 0; color: var(--ink-soft); }
+
+  .trail { padding: var(--gap-section) var(--edge) 10px; }
+  .trail h2 { font-size: var(--lead-size); }
+  .trail p { color: var(--ink-soft); }
+  .trail b { font-weight: var(--head-weight); color: var(--ink); }
+
+  .walk + .walk { margin-top: var(--gap-section); }
+  .lane { position: relative; height: 48px; background: var(--sky); }
+  .lane i { position: absolute; display: block; }
+  .gone { left: 0; top: calc(var(--y) - 1px); height: 2px; width: calc(var(--minute) * min(var(--due), 101)); background: var(--ink); }
+  .unknown .gone { background: repeating-linear-gradient(90deg, var(--ink) 0 3px, transparent 3px 9px); }
+  .ahead { left: var(--x-now); top: calc(var(--y) - 1px); width: calc(var(--minute) * max(0, var(--due) - 101)); height: 2px; background: repeating-linear-gradient(90deg, var(--ink-soft) 0 5px, transparent 5px 9px); }
+  .over { left: calc(var(--minute) * var(--due)); top: calc(var(--y) - 2px); height: 4px; width: calc(var(--minute) * max(0, 101 - var(--due))); background: var(--accent); }
+  .lights { left: calc(var(--x-now) - var(--n) * 11px); top: calc(var(--y) - 6px); height: 12px; width: calc(var(--n) * 11px);
+    background: radial-gradient(circle at 50% 50%, var(--accent) 0 4px, var(--paper) 4.5px 6px, transparent 6.5px) 0 50% / 11px 12px repeat-x; }
+  .ontime .lights { background-image: radial-gradient(circle at 50% 50%, var(--ink) 0 4px, var(--paper) 4.5px 6px, transparent 6.5px); }
+  .lane b { position: absolute; left: calc(var(--minute) * var(--t)); top: calc(var(--y) + 9px); margin-left: -4px; font-weight: var(--text-weight); }
+  .lane b::before { content: ""; position: absolute; left: 3px; top: -17px; width: 2px; height: 16px; background: var(--ink); }
+  .lane b.talk::before { left: -1px; top: -14px; width: 10px; height: 10px; border: 2px solid var(--ink); border-radius: 50%; background: var(--paper); }
+
+  .who { padding: 10px var(--edge) 0; font-size: var(--title-size); font-weight: var(--title-weight); line-height: var(--title-lead); letter-spacing: var(--title-track); }
+  .who span { font-size: var(--lead-size); font-weight: var(--head-weight); letter-spacing: 0; margin-left: 2px; }
+  .wait { padding: 0 var(--edge); }
+  .wait strong { display: inline-block; margin-right: 8px; }
+  .is-late .wait strong { color: var(--accent); }
+  .since { padding: 2px var(--edge) 0; }
+  .log { padding: 10px var(--edge) 0; }
+  .log p time { font-weight: var(--head-weight); margin-right: 4px; }
+  .write { display: flex; align-items: center; margin-top: 8px; height: 50px; padding-left: 12px; border: 1px solid var(--ink-soft); border-radius: var(--radius-control); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+  .write time { font-weight: var(--head-weight); }
+  .write input { flex: 1; min-width: 0; height: 100%; padding: 0 8px; border: 0; background: none; }
+  .write input::placeholder { color: var(--ink-soft); opacity: 1; }
+  .write button { height: 100%; padding: 0 12px; border: 0; border-left: 1px solid var(--rule); background: none; white-space: nowrap; }
+
+  .do { display: flex; gap: var(--gap); padding: 10px var(--edge) 0; }
+  .do > * { flex: 1; }
+  .btn { height: 54px; padding: 0 14px; border: 1px solid var(--ink-soft); border-radius: var(--radius-control); background: none; font-size: var(--lead-size); font-weight: var(--head-weight); white-space: nowrap; }
+  .btn.lit { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .nocall { display: flex; align-items: center; font-weight: var(--head-weight); }
+
+  /* ---- 안 ---- */
+  .in { background: var(--paper-alt); padding: var(--gap-section) var(--edge) 36px; }
+  .bedless { margin-top: var(--gap-wide); }
+  .bedless h3 { font-size: var(--head-size); font-weight: var(--title-weight); line-height: 1.3; }
+  .bedless h3 span { font-size: var(--lead-size); font-weight: var(--head-weight); }
+  .give { display: flex; gap: var(--gap); margin-top: 10px; }
+  .give .btn { flex: 1; }
+
+  .floor { margin-top: var(--gap-section); }
+  .floor > h3 { font-size: var(--lead-size); font-weight: var(--head-weight); }
+  .floor > h3 span { font-size: var(--text-size); font-weight: var(--text-weight); margin-left: 6px; }
+  .half { display: grid; grid-template-columns: repeat(var(--h), minmax(0, 1fr)); margin-top: 6px; }
+  .team, .free { margin: 0 1px; border-radius: var(--radius); }
+  .team { grid-column: var(--at) / span var(--n); padding: 5px 5px 14px 7px; line-height: 1.4;
+    background: linear-gradient(90deg, transparent calc(100% - 1px), var(--paper-alt) calc(100% - 1px)) 0 100% / calc(100% / var(--n)) 8px repeat-x var(--mat); }
+  .team h4 { font-size: var(--text-size); font-weight: var(--head-weight); white-space: nowrap; }
+  .team h4 span { font-size: var(--note-size); font-weight: var(--text-weight); }
+  .team .note { font-weight: var(--head-weight); }
+  .free { padding: 5px 0; min-height: 44px; text-align: center; border: 1px solid var(--rule); }
+  .free.next { border-color: var(--ink); font-weight: var(--head-weight); }
+
+  /* ---- 넓은 화면: 이름이 「지금」 줄에 나란히 선다 ---- */
+  @media (min-width: 1160px) {
+    :root { --y: 32px; }
+    .out { background: var(--sky); padding-bottom: 10px; }
+    .out::before, .out::after { content: ""; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); }
+    .out::before { left: var(--x-set); opacity: 0.45; }
+    .out::after { left: var(--x-now); opacity: 0.45; }
+
+    .top, .trail, .walk, .in > .head { display: grid; grid-template-columns: calc(var(--lane) + 54px) 244px 124px minmax(0, 1fr) 132px; column-gap: 16px; padding-right: var(--edge); }
+    .top { align-items: center; height: 68px; }
+    .top .sky, .lane { background: none; }
+    .top h1 { grid-column: 2 / 4; padding: 0; }
+    .top .all { grid-column: 4 / 6; padding: 0; text-align: right; }
+
+    .trail { align-items: center; height: 42px; padding: 0 var(--edge) 0 0; border-top: 1px solid var(--rule); }
+    .trail h2 { padding-left: var(--edge); }
+    .trail p { grid-column: 2 / 6; }
+
+    .walk { align-items: start; padding: 4px var(--edge) 16px 0; }
+    .walk + .walk { margin-top: 0; }
+    .lane { grid-area: 1 / 1; height: 86px; }
+    .since { grid-area: 1 / 1; padding: 40px 0 0 var(--edge); }
+    .who { grid-column: 2; padding: 0; white-space: nowrap; }
+    .wait { grid-column: 3; padding: 10px 0 0; }
+    .wait strong { display: block; margin: 0; }
+    .log { grid-column: 4; padding: 10px 0 0; }
+    .write { height: 42px; }
+    .log > .write:first-child { margin-top: 0; }
+    .do { grid-column: 5; flex-direction: column; gap: 6px; padding: 0; }
+    .do > * { flex: none; }
+    .btn { height: 41px; }
+
+    .in { padding: 0 0 var(--gap-section); }
+    .in > .head { align-items: center; height: 76px; }
+    .in > .head > h2 { padding-left: var(--edge); }
+    .bedless { grid-column: 2 / 6; display: grid; grid-template-columns: 244px minmax(0, 1fr) auto; column-gap: 16px; align-items: center; margin: 0; }
+    .give { margin: 0; }
+    .give .btn { flex: none; min-width: 110px; }
+
+    .floor { display: grid; grid-template-columns: 88px repeat(22, minmax(0, 1fr)); margin: 0 var(--edge); }
+    .floor + .floor { margin-top: 10px; }
+    .floor > h3 span { display: block; margin: 0; font-size: var(--note-size); }
+    .half { grid-column: span var(--h); margin: 0; min-height: 96px; }
+    .team h4 { font-size: var(--lead-size); }
+  }
+</style>
+
+<main class="out">
+  <header class="top">
+    <div class="sky">
+      <strong class="hut">늦은볕</strong>
+      <span class="t" style="--t:60">17:00</span>
+      <span class="t" style="--t:78">17:18 해 짐</span>
+      <time class="t now">17:41</time>
+    </div>
+    <h1>세 팀 13명이 아직 안 왔습니다</h1>
+    <p class="all">오늘 예약 아홉 팀 34명</p>
+  </header>
+
+  <section>
+    <div class="trail">
+      <h2>북쪽 계곡</h2>
+      <p>이 길로 온 서지안 팀은 <b>5시간 32분</b>, 배도현 팀은 <b>5시간 58분</b> 걸렸습니다</p>
+    </div>
+
+    <article class="walk is-late">
+      <walk-line kind="late" due="60" n="4" says="17:00에 올 팀, 41분 지남. 17:20에 전화함">
+        <b style="--t:60">17:00</b><b class="talk" style="--t:80">17:20</b>
+      </walk-line>
+      <h3 class="who">오하늘 <span>4명</span></h3>
+      <p class="wait"><strong>41분 지남</strong> 올 시각 17:00</p>
+      <p class="since">12:00에 떠나 5시간 41분째</p>
+      <div class="log">
+        <p><time>17:20</time> 전화, 안 받음</p>
+        <div class="write"><time>17:41</time><input type="text" aria-label="오하늘 팀 전화 적기" placeholder="뭐라고 했는지"><button type="button">안 받음</button></div>
+      </div>
+      <div class="do"><button class="btn lit" type="button">전화</button><button class="btn" type="button">왔어요</button></div>
+    </article>
+
+    <article class="walk is-late">
+      <walk-line kind="late unknown" due="90" n="2" says="17:30에 올 팀, 11분 지남. 떠난 시각 모름">
+        <b style="--t:90">17:30</b>
+      </walk-line>
+      <h3 class="who">유담 <span>2명</span></h3>
+      <p class="wait"><strong>11분 지남</strong> 올 시각 17:30</p>
+      <p class="since">떠난 시각 모름</p>
+      <div class="log">
+        <div class="write"><time>17:41</time><input type="text" aria-label="유담 팀 적기" placeholder="적을 것"></div>
+      </div>
+      <div class="do"><p class="nocall">연락처 없음</p><button class="btn" type="button">왔어요</button></div>
+    </article>
+  </section>
+
+  <section>
+    <div class="trail">
+      <h2>남쪽 임도</h2>
+      <p>이 길로 온 한여름솔 팀은 <b>5시간 12분</b> 걸렸습니다</p>
+    </div>
+
+    <article class="walk">
+      <walk-line kind="ontime" due="110" n="7" says="17:50에 올 팀, 9분 남음. 17:05에 문자 옴">
+        <b class="talk" style="--t:65">17:05</b><b style="--t:110">17:50</b>
+      </walk-line>
+      <h3 class="who">제갈은호 <span>7명</span></h3>
+      <p class="wait"><strong>9분 남음</strong> 올 시각 17:50</p>
+      <p class="since">13:10에 떠나 4시간 31분째</p>
+      <div class="log">
+        <p><time>17:05</time> 문자 「쉼터 지났어요」</p>
+        <div class="write"><time>17:41</time><input type="text" aria-label="제갈은호 팀 전화 적기" placeholder="뭐라고 했는지"><button type="button">안 받음</button></div>
+      </div>
+      <div class="do"><button class="btn" type="button">전화</button><button class="btn" type="button">왔어요</button></div>
+    </article>
+  </section>
+
+  <section>
+    <div class="trail">
+      <h2>능선길</h2>
+      <p>세 팀 다 왔습니다</p>
+    </div>
+  </section>
+</main>
+
+<section class="in">
+  <div class="head">
+    <h2>여섯 팀 21명이 왔습니다</h2>
+    <div class="bedless">
+      <h3>탁민재 <span>1명</span></h3>
+      <p>17:36에 옴, 무릎이 아프다고 함</p>
+      <div class="give"><button class="btn" type="button">위층 10 주기</button><button class="btn" type="button">아래층 12 주기</button></div>
+    </div>
+  </div>
+
+  <div class="floor">
+    <h3>위층 <span>빈자리 9</span></h3>
+    <div class="half" style="--h:9">
+      <team-mats name="서지안" n="4" at="1" range="1~4" came="16:12"></team-mats>
+      <team-mats name="노아름" n="2" at="5" range="5~6" came="16:25"><p class="note">땅콩 알레르기</p></team-mats>
+      <team-mats name="문세라" n="3" at="7" range="7~9" came="16:31"></team-mats>
+    </div>
+    <div class="half" style="--h:9">
+      <p class="free next">10</p>
+      <free-mat n="11"></free-mat><free-mat n="12"></free-mat><free-mat n="13"></free-mat><free-mat n="14"></free-mat>
+      <free-mat n="15"></free-mat><free-mat n="16"></free-mat><free-mat n="17"></free-mat><free-mat n="18"></free-mat>
+    </div>
+  </div>
+
+  <div class="floor">
+    <h3>아래층 <span>빈자리 11</span></h3>
+    <div class="half" style="--h:11">
+      <team-mats name="배도현" n="6" at="1" range="1~6" came="15:48"></team-mats>
+      <team-mats name="한여름솔" n="5" at="7" range="7~11" came="17:22"></team-mats>
+    </div>
+    <div class="half" style="--h:11">
+      <p class="free next">12</p>
+      <free-mat n="13"></free-mat><free-mat n="14"></free-mat><free-mat n="15"></free-mat><free-mat n="16"></free-mat><free-mat n="17"></free-mat>
+      <free-mat n="18"></free-mat><free-mat n="19"></free-mat><free-mat n="20"></free-mat><free-mat n="21"></free-mat><free-mat n="22"></free-mat>
+    </div>
+  </div>
+</section>

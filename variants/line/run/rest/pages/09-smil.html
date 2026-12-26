@@ -1,0 +1,15 @@
+<style>main { padding: var(--edge); display: grid; gap: 24px } svg { width: 100%; height: auto }</style>
+<main>
+  <h1>등대</h1>
+  <svg viewBox="0 0 320 200" role="img" aria-label="돌아가는 등대 불빛과 들어오는 배">
+    <rect width="320" height="200" fill="#1b2a3a"/>
+    <g><animateTransform attributeName="transform" type="rotate" from="0 60 60" to="360 60 60" dur="4s" repeatCount="indefinite"/><path d="M60 60L200 40V80Z" fill="#ffd36b" opacity=".6"/></g>
+    <circle cx="60" cy="60" r="8" fill="#fff"/>
+    <rect id="boat" x="-60" y="150" width="60" height="20" fill="#e4572e"><animate id="in" attributeName="x" from="-60" to="200" begin="0.3s" dur="1.2s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".2 0 0 1"/></rect>
+    <text x="160" y="110" fill="#fff" font-size="24" opacity="0">입항<animate attributeName="opacity" from="0" to="1" begin="in.end+0.2s" dur="400ms" fill="freeze"/></text>
+    <circle r="5" fill="#fff"><animateMotion path="M0 180 Q160 150 320 180" dur="2s" repeatCount="2"/></circle>
+    <circle cx="300" cy="20" r="6" fill="#fff"><animate attributeName="r" values="6;12;6" dur="1s" begin="click"/></circle>
+    <rect x="290" y="180" width="20" height="10" fill="#fff"><set attributeName="fill" to="#e4572e" begin="1s"/></rect>
+  </svg>
+  <p>등대는 해가 지면 켜집니다.</p>
+</main>

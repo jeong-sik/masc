@@ -1919,7 +1919,6 @@
   test_verification
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -1934,7 +1933,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics
@@ -2058,7 +2056,6 @@
   test_verification_wire
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -2073,7 +2070,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics

@@ -209,7 +209,7 @@ const REQUEST_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '모델 요청', colorToken: '--info-fg', width: 2, fillAlpha: 0.12 },
 ]
 
-const usdText = (_series: number, raw: number | null): string => raw === null ? '미보고' : formatUsd(raw)
+const usdText = (_series: number, raw: number | null): string => raw === null ? '모름' : formatUsd(raw)
 
 function tokensRead(obs: Observed<RuntimeMetrics24hSnapshot>): OverviewRead<RuntimeMetrics24hSnapshot> {
   switch (obs.kind) {
@@ -380,7 +380,7 @@ export function UsageTab(props: WorkspaceViewProps) {
               title="비용"
               subtitle=${html`<${ChartTotal}
                 value=${formatUsd(cost.usd)}
-                note=${cost.shortBuckets > 0 ? '비용을 확인할 수 없는 항목은 합계에서 제외했습니다' : null}
+                note=${cost.shortBuckets > 0 ? '비용을 모르는 요청이 있어 실제는 더 많을 수 있음' : null}
               />`}
               data=${charts.cost}
               series=${SPEND_SERIES}
@@ -419,12 +419,12 @@ export function UsageTab(props: WorkspaceViewProps) {
         </section>
       `}
       ${buckets.length > 0 && cost.usd === null && html`
-        <p className="us-unreported">비용을 확인할 수 있는 집계 구간이 없어 합계를 표시할 수 없습니다.</p>
+        <p className="us-unreported">비용을 모르는 요청이 있어 합계를 낼 수 없습니다. 구독 계정은 비용을 알려 주지 않습니다.</p>
       `}
       ${buckets.length > 0 && !cacheReported && html`<p className="us-unreported">캐시 적중을 알려 준 모델이 없습니다.</p>`}
 
       ${!nothing && canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
-      <${UsageKeepers} costs=${costsObs} onNavigate=${props.onNavigate} />
+      <${UsageKeepers} costs=${costsObs} amountAbove=${cost.usd !== null} onNavigate=${props.onNavigate} />
     </div>
   `
 }

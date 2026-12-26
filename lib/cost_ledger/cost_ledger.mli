@@ -103,9 +103,11 @@ val to_json :
 val of_json : Yojson.Safe.t -> (t, decode_error) result
 (** Decode only the current row contract. *)
 
-(** Whether the runtime said what the row's reading cost. A reading that came
-    without a cost is written as [cost_usd = 0.0], an amount that adds
-    nothing, and the same row says that the cost was not reported. *)
+(** Whether the amount of a row is known. The server writes a reading that
+    came without a cost as [cost_usd = 0.0], and says in the same row that the
+    cost was not reported. A row of [masc-cost --log] says neither: there an
+    amount other than zero is known, and a zero is not, because the command
+    writes the same zero with [--cost 0] and without [--cost]. *)
 type cost_reporting =
   | Cost_complete
   | Cost_incomplete

@@ -13,3 +13,6 @@ Print Assumptions any_two_requests_have_an_order.
 Print Assumptions the_order_has_no_circles.
 Print Assumptions what_is_on_its_way_is_read_last.
 Print Assumptions this_programme_is_read_first.
+Print Assumptions a_presenter_cannot_record_a_play.
+Print Assumptions a_second_reply_changes_nothing.
+Print Assumptions only_a_free_request_can_be_settled.

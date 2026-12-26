@@ -376,3 +376,64 @@ Proof.
   assert (E : (start <=? rq_created b) = false) by (apply Nat.leb_gt; exact Hb).
   rewrite E. split; reflexivity.
 Qed.
+
+(** A presenter can acknowledge a play, but cannot make one. An identical
+    acknowledgement of any completed request leaves its attribution intact. *)
+Inductive claim :=
+| Check_play
+| Say (how : settlement).
+
+Inductive resolution :=
+| Unchanged
+| Not_played
+| Already_handled
+| Save (how : settlement).
+
+Definition claimed (c : claim) : state :=
+  match c with Check_play => Played | Say how => outcome how end.
+
+Definition same_state (s other : state) : bool :=
+  match s, other with
+  | Pending, Pending | Played, Played | Replied, Replied | Dismissed, Dismissed => true
+  | _, _ => false
+  end.
+
+Definition respond (c : claim) (r : request) : resolution :=
+  if same_state (rq_state r) (claimed c) then Unchanged
+  else match c with
+       | Check_play => Not_played
+       | Say how =>
+           match settles how r with
+           | Some _ => Save how
+           | None => Already_handled
+           end
+       end.
+
+Theorem a_presenter_cannot_record_a_play :
+  forall r, respond Check_play r = Unchanged <-> rq_state r = Played.
+Proof.
+  intro r. unfold respond, claimed. destruct (rq_state r); cbn;
+    split; intro E; first [reflexivity | discriminate E].
+Qed.
+
+Theorem a_second_reply_changes_nothing :
+  forall c r, rq_state r = claimed c -> respond c r = Unchanged.
+Proof.
+  intros c r E. unfold respond. rewrite E. destruct (claimed c); reflexivity.
+Qed.
+
+Theorem only_a_free_request_can_be_settled :
+  forall c r how,
+    respond c r = Save how ->
+    c = Say how /\ pending r = true /\ rq_coming r = false /\
+    settles how r = Some (outcome how).
+Proof.
+  intros c r how E. unfold respond in E.
+  destruct (same_state (rq_state r) (claimed c)); [discriminate E|].
+  destruct c as [|asked]; [discriminate E|].
+  unfold settles in E. destruct (free r) eqn:Hfree; [|discriminate E].
+  injection E as E. subst asked.
+  unfold settles. rewrite Hfree. unfold free in Hfree.
+  apply andb_true_iff in Hfree as [Hpending Hcoming].
+  apply negb_true_iff in Hcoming. repeat split; assumption.
+Qed.

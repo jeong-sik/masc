@@ -831,19 +831,19 @@ let if_free by_whom p st found = function
 (** val made :
     string option -> string -> status -> microphone -> string option -> reply **)
 
-let made by_whom p st found busy =
-  if holds st then if_free by_whom p st found busy else Booked_as (st, false)
+let made by_whom p st found busy0 =
+  if holds st then if_free by_whom p st found busy0 else Booked_as (st, false)
 
 (** val to_book :
     string option -> string -> slot -> int -> microphone -> shift list ->
     string option -> string option -> reply **)
 
-let to_book by_whom p t now found before on_air busy =
+let to_book by_whom p t now found before on_air busy0 =
   if (<=) t.sl_end now
   then Not_booked Is_over
   else (match objection by_whom p t now found.mc_shift before on_air with
         | Some no -> no
-        | None -> made by_whom p (booked_status by_whom p t now) found busy)
+        | None -> made by_whom p (booked_status by_whom p t now) found busy0)
 
 type verdict =
 | Cannot of refusal
@@ -888,8 +888,8 @@ let on_offer t s =
 
 (** val if_theirs : string option -> status -> verdict **)
 
-let if_theirs busy st =
-  match busy with
+let if_theirs busy0 st =
+  match busy0 with
   | Some channel -> Cannot (Is_elsewhere channel)
   | None -> Becomes st
 
@@ -897,7 +897,7 @@ let if_theirs busy st =
     string option -> slot option -> bool -> int -> string option -> shift ->
     verdict **)
 
-let to_accept by_whom t able now busy s =
+let to_accept by_whom t able now busy0 s =
   match no_right by_whom s with
   | Some why -> Cannot why
   | None ->
@@ -905,7 +905,7 @@ let to_accept by_whom t able now busy s =
     then Cannot Is_over
     else if may_say_yes by_whom s.sh_status
          then if (&&) (on_offer t s) able
-              then if_theirs busy (confirmed_as s.sh_start s.sh_end now)
+              then if_theirs busy0 (confirmed_as s.sh_start s.sh_end now)
               else Cannot Has_changed
          else Cannot (Is_settled s.sh_status)
 
@@ -951,3 +951,75 @@ let listed til now m =
     then Some s.sh_host
     else m.mc_host
   | None -> m.mc_host
+
+type position = { at_name : string; at_mic : microphone; at_enabled : 
+                  bool; at_scheduled : bool; at_open : bool;
+                  at_regular : bool; at_standby : bool; at_guest : bool;
+                  at_elsewhere : bool; at_cover : bool }
+
+type permission =
+| Can_present
+| Disabled
+| Already_presenting
+| Not_registered
+| Unassigned
+| Other_presenter of string
+
+(** val owns_mic : position -> bool **)
+
+let owns_mic p =
+  match p.at_mic.mc_host with
+  | Some who -> (=) who p.at_name
+  | None -> false
+
+(** val may_relieve : bool -> bool -> bool -> bool **)
+
+let may_relieve host standby guest =
+  (||) ((||) host standby) guest
+
+(** val participant : bool -> bool -> bool -> bool -> bool **)
+
+let participant host standby guest news =
+  (||) (may_relieve host standby guest) news
+
+(** val busy : position -> bool **)
+
+let busy p =
+  (||) p.at_elsewhere
+    ((&&) ((&&) p.at_cover (negb (owns_mic p)))
+      (may_relieve p.at_regular p.at_standby p.at_guest))
+
+(** val eligible : position -> bool **)
+
+let eligible p =
+  (||) p.at_regular
+    ((&&) ((&&) p.at_standby (owns_mic p))
+      (match p.at_mic.mc_shift with
+       | Some s -> holds s.sh_status
+       | None -> false))
+
+(** val assigned : position -> permission **)
+
+let assigned p =
+  match p.at_mic.mc_host with
+  | Some who ->
+    if (=) who p.at_name
+    then Can_present
+    else (match p.at_mic.mc_shift with
+          | Some _ -> Other_presenter who
+          | None -> if p.at_open then Can_present else Other_presenter who)
+  | None ->
+    (match p.at_mic.mc_shift with
+     | Some _ -> Unassigned
+     | None -> if p.at_scheduled then Unassigned else Can_present)
+
+(** val authority : position option -> permission **)
+
+let authority = function
+| Some p ->
+  if negb p.at_enabled
+  then Disabled
+  else if busy p
+       then Already_presenting
+       else if eligible p then assigned p else Not_registered
+| None -> Can_present

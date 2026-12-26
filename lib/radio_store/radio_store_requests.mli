@@ -73,3 +73,19 @@ val settle :
 
 val aired : Radio_store_database.writing -> Radio_store_piece.kept -> at:float -> (unit, string) result
 (** Ends the requests that this piece answers. It starts to play. *)
+
+(** {1 The radio_request_reply tool} *)
+
+type reply
+
+val reply : Yojson.Safe.t -> (reply, Radio_store_command.trouble) result
+(** [request_id] and a terminal [status]. Only a play that was already
+    recorded by the station can be acknowledged as [played]. *)
+
+val answer :
+  Radio_store_database.t -> Radio_station.Config.t -> by:string option -> now:(unit -> float) ->
+  mark_effect:(unit -> unit) -> reply -> (Yojson.Safe.t, Radio_store_command.trouble) result
+(** Supply the station from its settings file and the authenticated presenter
+    ([None] for the operator). Read live timetables, shifts, other commitments
+    and the request under one write lock. [mark_effect] is called immediately
+    before a change, never on refusal or a repeat of an earlier answer. *)

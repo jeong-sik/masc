@@ -27,6 +27,20 @@ val may : Radio_station.Config.t -> string -> bool
 val now :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float -> (t, string) result
 
+val microphone : t -> Radio_shifts_laws.microphone
+(** Who has this place in the timetable, including the shift behind it. *)
+
+val require_participant :
+  Radio_station.Config.t -> by:string option -> (unit, Radio_store_command.trouble) result
+(** Check the station roster before looking up any listener data. *)
+
+val require_authority :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel ->
+  by:string option -> at:float -> (unit, Radio_store_command.trouble) result
+(** Whether this presenter may act for the channel. [None] is the authenticated
+    station operator. Check both the other programmes and actual relief work
+    still waiting or playing in the current occurrence. *)
+
 val key : t -> (string option, string) result
 (** The name of this programme for whatever is made for it. Another presenter or
     another booking is another programme. None between two programmes and on a

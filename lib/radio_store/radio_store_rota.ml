@@ -12,10 +12,11 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
-type trouble = Refused of { code : string; reason : string } | Failed of string
+type trouble = Radio_store_command.trouble = Refused of { code : string; reason : string } | Failed of string
 
-let refused code reason = Error (Refused { code; reason })
-let failed result = Result.map_error (fun reason -> Failed reason) result
+let refused = Radio_store_command.refused
+let failed = Radio_store_command.failed
+let in_one_piece = Radio_store_command.in_one_piece
 
 (* -- What is asked. -- *)
 
@@ -104,8 +105,8 @@ let hours (station : Config.t) date (show : _ Radio_schedule_laws.show) =
   let at hour = Schedule.boundary station.zone ~day:(Date.day date) ~hour in
   at show.sh_start, at show.sh_end
 
-let shift_of (found : Presenters.t) = Option.map (fun (kept : Shifts.kept) -> kept.shift) found.shift
-let microphone (found : Presenters.t) = { Laws.mc_host = found.presenter; mc_shift = shift_of found }
+let microphone = Presenters.microphone
+let shift_of found = (microphone found).mc_shift
 
 let of_day db station date ~host ~now (channel : Config.channel) (show : Config.programme Radio_schedule_laws.show) =
   let start, until = hours station date show in
@@ -242,19 +243,6 @@ let change db (station : Config.t) ~by ~now change id note =
     (match verdict with
      | Cannot why -> turned_down why
      | Becomes status -> Result.map one (failed (Shifts.move db id status ~by ~note ~at:now)))
-
-(* A refusal has written nothing, so its transaction may end well. *)
-let in_one_piece db ~now work =
-  Result.join
-    (failed
-       (Database.transaction db (fun db ->
-          (* Waiting for the writer may cross a programme boundary. Read
-             once under the lock for both the verdict and the recorded time. *)
-          let at = now () in
-          match work db ~now:at with
-          | Ok answer -> Ok (Ok answer)
-          | Error (Refused _ as why) -> Ok (Error why)
-          | Error (Failed reason) -> Error reason)))
 
 let answer db station ~by ~mic ~returns ~now = function
   | Day { channel; host; date } -> list db station ~by ~now:(now ()) channel host date

@@ -281,10 +281,10 @@ presentation = '''{"readings":[
     let data = project [row "other-worker" "https://elsewhere.example/"; latest;
                         row "selected" "https://example.org/retired";
                         { latest with kind = Event; observed_at = 6. }] in
-    let names kind effect json =
+    let names kind change json =
       let open Yojson.Safe.Util in
       member "items" json |> to_list |> List.filter_map (fun row ->
-        if member "kind" row = `String kind && member "effect" row = `String effect
+        if member "kind" row = `String kind && member "effect" row = `String change
         then Some (member "name" row |> to_string) else None)
       |> List.sort String.compare in
     check (list string) "only consumers bound to the installed producer lose a source"

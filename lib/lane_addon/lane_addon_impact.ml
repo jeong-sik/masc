@@ -8,8 +8,8 @@ type kind =
   | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
-type effect = Provided | Dependent | Retained
-type item = { kind : kind; name : string; detail : string option; effect : effect }
+type change = Provided | Dependent | Retained
+type item = { kind : kind; name : string; detail : string option; change : change }
 
 let kind_name = function
   | Input -> "input" | Output -> "output" | Action -> "action" | Tool -> "tool"
@@ -20,13 +20,13 @@ let kind_name = function
 let effect_name = function
   | Provided -> "provided" | Dependent -> "dependent" | Retained -> "retained"
 
-let item ?detail ?(effect = Provided) kind name = { kind; name; detail; effect }
+let item ?detail ?(change = Provided) kind name = { kind; name; detail; change }
 
 let json ~identity ~complete items =
   let encode entry =
     `Assoc [ "kind", `String (kind_name entry.kind); "name", `String entry.name;
              "detail", Json_encode.string_opt entry.detail;
-             "effect", `String (effect_name entry.effect) ]
+             "effect", `String (effect_name entry.change) ]
   in
   `Assoc (identity @ ["complete", `Bool complete; "items", `List (List.map encode items)])
 
@@ -53,7 +53,7 @@ let features (p : Package.package) =
    | Browser_service _ -> [item Screen "브라우저 연결과 탭"]
    | Mcp_tools -> [])
   @ (match p.state_storage with
-     | Persistent -> [item Storage ~effect:Retained "워커 저장 데이터"]
+     | Persistent -> [item Storage ~change:Retained "워커 저장 데이터"]
      | Ephemeral -> [])
   @ optional p.operator_asks "운영자에게 질문"
   @ optional p.web_search "웹 검색"
@@ -138,7 +138,7 @@ let dependents (d : Installation.declaration) peers =
   let collect (items, complete) (peer : Installation.declaration) =
     if String.equal peer.id d.id then items, complete else
     let link name =
-      item Consumer peer.id ~effect:Dependent ~detail:("Add-on · " ^ name)
+      item Consumer peer.id ~change:Dependent ~detail:("Add-on · " ^ name)
     in
     let used_by = function
       | Sources.Lane_output {id; installation_id; output_id}
@@ -217,12 +217,12 @@ let installation ~(declaration : Installation.declaration) ~peers ~observation
   let consumers, peers_read = dependents d peers in
   let subscribed (s : Lane_addon_subscription.subscription) =
     if String.equal s.installation_id d.id && String.equal s.run_id d.run_id then
-      Some (item Consumer s.keeper_name ~effect:Dependent ~detail:("구독 · " ^ s.output_id))
+      Some (item Consumer s.keeper_name ~change:Dependent ~detail:("구독 · " ^ s.output_id))
     else None
   in
-  let schedule id = item Consumer id ~effect:Dependent ~detail:"예약" in
+  let schedule id = item Consumer id ~change:Dependent ~detail:"예약" in
   let patch (p : Patchbay_addon_impact.reference) =
-    item Patch p.name ~effect:Dependent ~detail:p.detail
+    item Patch p.name ~change:Dependent ~detail:p.detail
   in
   let menu = item Screen d.package.title
       ~detail:("#/lanes/addons/" ^ Uri.pct_encode d.id) in
@@ -232,4 +232,4 @@ let installation ~(declaration : Installation.declaration) ~peers ~observation
      @ ports patchbay.inputs patchbay.outputs
      @ List.map patch patchbay.references @ consumers
      @ List.filter_map subscribed subscriptions @ List.map schedule schedules
-     @ [item Storage "실행 기록과 로그" ~effect:Retained])
+     @ [item Storage "실행 기록과 로그" ~change:Retained])

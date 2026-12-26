@@ -37,6 +37,7 @@ type fake = {
   recovered_state_owners : (string, string option) Hashtbl.t;
   recovered_runtimes : (string, Types.runtime) Hashtbl.t;
   observations : (string * Yojson.Safe.t) list ref;
+  returned : Types.output ref;
   recovery_barrier : unit Eio.Promise.t option ref;
   startup_available : bool ref;
   startup_barrier : unit Eio.Promise.t option ref;
@@ -67,7 +68,7 @@ let container_name instance_id = "masc-lane-" ^ Agent_core_sha256.hex instance_i
    or switch an engine off, the way an operator's Docker context changes. *)
 let make_backend () =
   let home = Fake.docker "engine-a" in
-  let state = { events = ref []; state_owners=Hashtbl.create 4; recovered_state_owners=Hashtbl.create 4; recovered_runtimes=Hashtbl.create 4; observations = ref []; recovery_barrier = ref None;
+  let state = { events = ref []; state_owners=Hashtbl.create 4; recovered_state_owners=Hashtbl.create 4; recovered_runtimes=Hashtbl.create 4; observations = ref []; returned = ref output; recovery_barrier = ref None;
                 startup_available = ref true; startup_barrier = ref None; cleanup_available = ref true;
                 image_available = ref true; create_refusal = ref None;
                 world = Fake.create home; home; condition_checks = ref 0; sweeps = ref 0; beside_sweep = ref ignore; swept = ref []; liveness = ref None;
@@ -113,7 +114,7 @@ let make_backend () =
           state.observations := (instance_id, binding) :: !(state.observations);
           match package.id with
           | "held" -> Eio.Promise.await stopped; Error "owned observer stopped"
-          | _ -> Ok output);
+          | _ -> Ok !(state.returned));
         stop = (fun () ->
           record (Stop_requested instance_id);
           if not !(state.cleanup_available) then Error (Lifecycle.Cleanup_unconfirmed "cleanup dependency unavailable")
@@ -362,6 +363,19 @@ let test_a_worker_that_ends_on_its_own_is_replaced () =
     check (list string) "the declaration started twice" [second; first] (starts state);
     detach clock config second)
 
+(* Runs [f] with what the patchbay is told: the installation, the sequence and
+   the outputs of each announced observation, the latest first. *)
+let with_announcements f =
+  let announced = ref [] in
+  Lane_addon_instance_record.install_observation_committed_observer
+    (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
+      announced := (installation_id, seq, output_ids) :: !announced);
+  Fun.protect
+    ~finally:(fun () ->
+      Lane_addon_instance_record.install_observation_committed_observer
+        (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()))
+    (fun () -> f announced)
+
 (* The patchbay hears an output only when the rows it selects changed. The
    fixture worker returns the same rows every time, so only the first
    observation, which had no rows before it, announces the output. *)
@@ -373,15 +387,7 @@ let an_unchanged_observation_announces_no_output ~around () =
     write manifest
       (In_channel.with_open_bin manifest In_channel.input_all
        ^ "\n[world.outputs]\nframes={all_lanes=true}\n");
-    let announced = ref [] in
-    Lane_addon_instance_record.install_observation_committed_observer
-      (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
-        announced := (installation_id, seq, output_ids) :: !announced);
-    Fun.protect
-      ~finally:(fun () ->
-        Lane_addon_instance_record.install_observation_committed_observer
-          (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()))
-      (fun () ->
+    with_announcements (fun announced ->
         write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
         ignore (reconcile config directory);
         let id = text "instance_id" (declared_instance config "observer") in
@@ -1693,6 +1699,93 @@ let check_unchanged config records =
     check bool "an unreadable record is neither rewritten nor cleaned up" true
       (Yojson.Safe.sort stored = Yojson.Safe.sort json)) records
 
+(* What a new worker announces of its first observation is judged against the
+   last one its installation made, which only the store still holds: each case
+   ends one worker and starts the server again. [between] is given the ended
+   worker's record while no server is up. The next worker returns [first], then
+   [later]. A pass runs while it is starting, as the end of another worker's
+   cleanup makes one run. *)
+let note : Types.row = { (List.hd output.rows) with id = "note"; lane_id = "fixture/notes" }
+let two_lanes : Types.output = { output with rows = output.rows @ [note] }
+let the_next_worker_announces ?(between = fun _config _record -> ()) ?(first = two_lanes) ?(later = first)
+    expected () =
+  with_fixture (fun env _ config directory packages state ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write manifest (In_channel.with_open_bin manifest In_channel.input_all ^ {|
+[world.outputs]
+frames = {lanes = ["fixture/observations"]}
+notes = {lanes = ["fixture/notes"]}
+|});
+    with_announcements (fun announced ->
+      state.returned := two_lanes;
+      write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+      ignore (reconcile config directory);
+      let ended = text "instance_id" (declared_instance config "observer") in
+      await_ready clock config ended;
+      Eio.Promise.resolve (Hashtbl.find state.ends ended) ();
+      await clock (fun () -> phase (instance config ended) = "failed");
+      ignore (reconcile config directory);
+      await_detached clock config ended;
+      let record = instance config ended in
+      Runtime.For_testing.reset ();
+      between config record;
+      announced := [];
+      state.returned := first;
+      let started, release_start = Eio.Promise.create () in
+      state.startup_barrier := Some started;
+      ignore (reconcile config directory);
+      let next = text "instance_id" (declared_instance config "observer") in
+      check bool "a new worker follows the ended one" true (next <> ended);
+      ignore (reconcile config directory);
+      Eio.Promise.resolve release_start ();
+      await_ready clock config next;
+      state.returned := later;
+      (* Two more observations, so one told late for the second is in by the
+         third. *)
+      List.iter (fun seq ->
+        ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String next]);
+        await clock (fun () -> number "observation_seq" (instance config next) >= seq)) [2; 3];
+      check (list (pair int (list string))) "what the new worker announces, by observation" expected
+        (List.rev_map (fun (_, seq, output_ids) -> seq, List.sort String.compare output_ids) !announced);
+      detach clock config next))
+
+let both_outputs_at_once = [1, ["frames"; "notes"]]
+let looked_at_later : Types.output =
+  { two_lanes with rows = List.map (fun (row : Types.row) -> { row with observed_at = 2. }) two_lanes.rows }
+let test_a_restart_rings_no_unchanged_output = the_next_worker_announces ~first:looked_at_later []
+let test_a_restart_rings_the_output_whose_rows_changed =
+  the_next_worker_announces
+    ~first:{ two_lanes with rows = output.rows @ [{ note with title = "Another note" }] } [1, ["notes"]]
+(* An installation that reads another one starts before it has the rows that
+   one brings. *)
+let test_rows_that_come_back_after_the_start_ring_then =
+  the_next_worker_announces ~first:output ~later:two_lanes [2, ["notes"]]
+let test_a_lost_last_observation_rings_each_output_with_rows =
+  the_next_worker_announces both_outputs_at_once ~between:(fun config record ->
+    let folder = Store.Observation_folder (Store.instance_key (text "instance_id" record)) in
+    unwrap (Store.remove_instance_folder (retained_store config) folder))
+let test_an_unreadable_last_record_rings_each_output_with_rows =
+  the_next_worker_announces both_outputs_at_once ~between:(fun config record ->
+    ignore (seed_records config [match record with
+      | `Assoc fields -> `Assoc (List.remove_assoc "visibility" (List.remove_assoc "source_access" fields))
+      | _ -> fail "a retained record is an object"]))
+let test_an_older_unreadable_record_does_not_ring =
+  the_next_worker_announces [] ~between:(fun config record ->
+    ignore (seed_records config
+      [replace_field "configuration" (member "configuration" record) (fixture_record "producer-a.json")]))
+(* A cable names an installation by its world and its id. *)
+let test_another_installations_record_is_not_compared =
+  the_next_worker_announces [] ~between:(fun config record ->
+    let newer = `String (String.sub (text "instance_id" record) 0 24 ^ "ffffffffffff") in
+    let owner = Lane_addon_retained_binding.configuration_owner_json
+      { Lane_addon_retained_binding.id = "another"; source_path = "another.toml"; revision = "fixture-1" } in
+    ignore (seed_records config [record |> replace_field "instance_id" newer
+      |> replace_field "incarnation" newer |> replace_field "configuration" owner]))
+let test_an_installation_in_another_world_rings_each_output_with_rows =
+  the_next_worker_announces both_outputs_at_once ~between:(fun config record ->
+    ignore (seed_records config [replace_field "run_id" (`String "another-world") record]))
+
 let test_detached_unreadable_history_does_not_hold_its_declaration () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -2797,6 +2890,22 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_an_unchanged_observation_announces_no_output;
   test_case "an observation is named on the pool" `Quick
     test_an_observation_is_named_on_the_pool;
+  test_case "a restart rings no output whose rows are the same" `Quick
+    test_a_restart_rings_no_unchanged_output;
+  test_case "a restart rings the output whose rows changed" `Quick
+    test_a_restart_rings_the_output_whose_rows_changed;
+  test_case "rows that come back after the start ring then" `Quick
+    test_rows_that_come_back_after_the_start_ring_then;
+  test_case "a lost last observation rings each output with rows" `Quick
+    test_a_lost_last_observation_rings_each_output_with_rows;
+  test_case "an unreadable last record rings each output with rows" `Quick
+    test_an_unreadable_last_record_rings_each_output_with_rows;
+  test_case "an older unreadable record does not ring" `Quick
+    test_an_older_unreadable_record_does_not_ring;
+  test_case "another installation's record is not compared" `Quick
+    test_another_installations_record_is_not_compared;
+  test_case "an installation in another world rings each output with rows" `Quick
+    test_an_installation_in_another_world_rings_each_output_with_rows;
   test_case "Detach keeps the declaration when cleanup fails" `Quick
     test_detach_keeps_the_declaration_when_cleanup_fails;
   test_case "Detach of a retained record keeps the declaration when cleanup fails" `Quick

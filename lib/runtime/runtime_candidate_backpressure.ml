@@ -158,7 +158,19 @@ let carry_rest ~from candidate =
       | None -> merged
       | Some answer -> keep_latest_answer answer merged
     in
-    List.fold_left add { current with cleared_before } observations
+    (* Carried once already, it can hold a refusal that an answer to the old
+       candidate has cleared since. *)
+    let current =
+      match cleared_before with
+      | None -> current
+      | Some started_at ->
+        { current with
+          backpressure = State.clear_before_answered_attempt ~started_at current.backpressure
+        ; waits = Waits.clear lt stamp started_at current.waits
+        ; cleared_before
+        }
+    in
+    List.fold_left add current observations
   in
   match observations with
   | [] -> ()

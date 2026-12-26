@@ -2,9 +2,9 @@
     Goals each Task belongs to. A Task record names no Goal; this file is the
     only place the link is written.
 
-    Every reader below is a projection of one read of the registry, kept until
-    the file changes. A registry that is not there is empty. One that cannot be
-    read is [Error] everywhere, never "nothing is linked". *)
+    All readers treat the registry as empty when both files are absent.
+    If the primary is missing but a recovery snapshot exists, every reader
+    returns [Error]. *)
 
 type goal_task_links_write_error = string
 
@@ -23,9 +23,10 @@ val goal_task_links_path : Workspace_utils_backend_setup.config -> string
 
 (** {1 For showing links}
 
-    A primary that cannot be read or parsed is answered from the recovery
-    snapshot, with a warning. A primary that does not decode, a recovery
-    snapshot with no primary, or no readable copy is [Error]. *)
+    An I/O error or invalid JSON in the primary permits a read from the
+    recovery snapshot, with a warning. If that snapshot cannot supply the
+    links, the result is [Error]. Valid JSON with an invalid registry shape
+    in the primary always returns [Error]. *)
 
 (** Each Goal with its Tasks. *)
 val read_goal_task_links_r :
@@ -39,8 +40,10 @@ val read_task_goal_map_r :
 
 (** {1 For acting on links}
 
-    The primary registry alone. A missing, unreadable or malformed primary is
-    [Error] when a recovery snapshot exists. *)
+    These two readers return normalized links from the primary alone.
+    An unreadable or malformed primary returns [Error] even when a recovery
+    snapshot is available. Use {!task_goals_authoritative_r} or
+    {!task_membership_for_goal_r} when the exact identities matter. *)
 
 val read_goal_task_links_authoritative_r :
   Workspace_utils_backend_setup.config ->

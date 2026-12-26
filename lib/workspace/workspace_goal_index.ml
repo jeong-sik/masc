@@ -308,13 +308,18 @@ let highest_linked_number_r config =
   Option.value ~default:0 (Numbers.max_elt_opt numbers)
 ;;
 
+let padded_link_error =
+  "goal_task_links has padded Goal or Task IDs. Check the exact IDs and repair the ambiguous \
+   links before changing them."
+;;
+
 (* The primary registry when its keys are the exact Goal and Task ids. *)
 let read_exact_registry config =
   let open Result.Syntax in
   let* registry = read_authoritative_registry config in
   let* padded = registry.padded_key in
   if padded
-  then Error "goal_task_links has padded Goal or Task ids; the exact links are not known"
+  then Error padded_link_error
   else Ok registry
 ;;
 
@@ -597,7 +602,7 @@ let commit_creation ?after_primary_commit config backlog created =
       | Unnumbered -> Task_id_map.mem (normalize_link_id id) reserved
       | Out_of_range -> true in
     if links <> [] && padded then
-      Error (`Unreadable "goal_task_links has padded Goal or Task link IDs")
+      Error (`Unreadable padded_link_error)
     else if not (Workspace_task_lifecycle_laws.creation_available claimed created) then
       Error (`Unreadable "allocated Task id is already in the Goal registry")
     else

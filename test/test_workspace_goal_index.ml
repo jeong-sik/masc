@@ -600,6 +600,54 @@ let test_a_link_row_without_task_ids_is_not_an_empty_goal () =
     | Error _ -> ())
 ;;
 
+let with_link_files ~primary ~recovery f =
+  with_test_env (fun config ->
+    let path = Workspace_goal_index.goal_task_links_path config in
+    let mirror = path ^ ".last-good" in
+    let set path = function
+      | None -> if Sys.file_exists path then Sys.remove path
+      | Some text -> Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
+    in
+    set path primary;
+    set mirror recovery;
+    f config path mirror)
+;;
+
+let test_task_goal_map_sources () =
+  let open Workspace_goal_index in
+  let file goal = Some (Printf.sprintf {|{"links":[{"goal_id":%S,"task_ids":["task-001"]}]}|} goal) in
+  let primary = file "current" and recovery = file "previous" in
+  let current = Some [ "task-001", [ "current" ] ] in
+  let previous = Some [ "task-001", [ "previous" ] ] in
+  let broken = Some "{" and invalid = Some {|{"links":7}|} in
+  let cases =
+    [ "both absent", None, None, Some [], Some []
+    ; "primary alone", primary, None, current, current
+    ; "different snapshots", primary, recovery, current, current
+    ; "empty primary", Some {|{"links":[]}|}, recovery, Some [], Some []
+    ; "broken recovery", primary, broken, current, current
+    ; "recovery alone", None, recovery, None, None
+    ; "broken recovery alone", None, broken, None, None
+    ; "invalid JSON", broken, recovery, previous, None
+    ; "no recovery", broken, None, None, None
+    ; "neither parses", broken, broken, None, None
+    ; "invalid recovery schema", broken, invalid, None, None
+    ; "invalid primary schema", invalid, recovery, None, None
+    ]
+  in
+  List.iter (fun (scenario, primary, recovery, visible, authoritative) ->
+    with_link_files ~primary ~recovery (fun config _ _ ->
+      let check_map purpose expected read =
+        let actual = read config |> Result.to_option |> Option.map Task_id_map.bindings in
+        Alcotest.(check (option (list (pair string (list string)))))
+          (scenario ^ " / " ^ purpose) expected actual
+      in
+      (* Reading a recovery copy first must never give it authority. *)
+      check_map "show links" visible read_task_goal_map_r;
+      check_map "act on links" authoritative read_task_goal_map_authoritative_r))
+    cases
+;;
+
 let test_link_mutations_require_intact_primary () =
   let assign config =
     match Workspace_goal_index.link_goalless_task_to_goal config
@@ -634,18 +682,10 @@ let test_link_mutations_require_intact_primary () =
     ]
   in
   List.iter (fun (scenario, primary, recovery) ->
-    with_test_env (fun config ->
-      let path = Workspace_goal_index.goal_task_links_path config in
-      let mirror = path ^ ".last-good" in
-      let write path contents =
-        Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
-      in
-      (match primary with
-       | Some contents -> write path contents
-       | None -> if Sys.file_exists path then Sys.remove path);
-      write mirror recovery;
-      (* A reader for showing links may have read the same file first. *)
-      ignore (Workspace_goal_index.read_goal_task_links_r config);
+    with_link_files ~primary ~recovery:(Some recovery) (fun config path mirror ->
+      (match Workspace_goal_index.task_goals_authoritative_r config ~task_id:"task-old" with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.failf "%s: a damaged primary authorized routing" scenario);
       List.iter (fun (name, mutate) ->
         (match mutate config with
          | Error _ -> ()
@@ -747,6 +787,10 @@ let () =
               "ambiguous links preserve evidence during Task creation"
               `Quick
               test_ambiguous_links_preserve_evidence_on_task_creation
+          ; test_case
+              "only the display map can use a recovery snapshot"
+              `Quick
+              test_task_goal_map_sources
           ; test_case
               "all link mutations require intact primary without rewriting evidence"
               `Quick

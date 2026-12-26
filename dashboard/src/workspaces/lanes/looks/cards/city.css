@@ -1,0 +1,6 @@
+.lk-words,
+.lk-card {
+  border: 1px solid var(--lk-accent);
+  border-radius: 14px;
+  box-shadow: 0 0 23px var(--lk-touch-on);
+}

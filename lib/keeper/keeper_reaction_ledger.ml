@@ -1479,6 +1479,18 @@ let event_queue_delivery_seen_for_source_strict_result
       (fun snapshot -> source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind)
 ;;
 
+let reaches_back_to_result ~base_path ~keeper_name ~ts =
+  let open Result.Syntax in
+  (let* store = checked_store ~base_path ~keeper_name in
+   let+ day_files =
+     Eio_guard.run_in_systhread ~label:"keeper-ledger-reach" (fun () ->
+       Dated_jsonl.range_day_file_paths_result store
+         ~since:event_queue_reaction_evidence_epoch ~until:(Jsonl_writer.day_key ~ts))
+   in
+   not (List.is_empty day_files))
+  |> Result.map_error Dated_jsonl.read_error_to_string
+;;
+
 let nested_string_field outer inner json =
   match Json_util.assoc_member_opt outer json with
   | Some nested -> string_field inner nested

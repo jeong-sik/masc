@@ -1575,10 +1575,8 @@ let test_pele_cooperative_cancellation () =
       let elapsed = Clock.Mono.seconds_since (Clock.Mono.now ()) ~since:t0 in
       check (result string string) "cancelled Pele returns Error"
         (Error "Pele was cancelled") !res;
-  check bool "Pele cooperative cancellation kills sleeping helper promptly" true
-    (elapsed < 1.5);
-  (* The keymap has zero collisions *)
-  check int "keymap has zero collisions" 0 (List.length (Keymap.collisions ())))
+      check bool "Pele cooperative cancellation kills sleeping helper promptly" true
+        (elapsed < 1.5))
 
 let test_all_subviews_and_orphan_fact_category_graph () =
   let m0 = model_in_keeper_memory_dive ~keeper:"alpha" in

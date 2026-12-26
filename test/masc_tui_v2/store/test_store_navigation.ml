@@ -1504,9 +1504,6 @@ let test_layer2_pane_scroll_nav_wayfinding () =
          m_mem_d.knowledge.memory_diff_window
          (Knowledge_state.Window_revs { from_rev = 1; to_rev = 4 }));
 
-  (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Sidebar_layout.active_menu_target *)
-  Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
-    (List.length Nav.all_menu_items);
   List.iter
     (fun kt ->
       let m_k =

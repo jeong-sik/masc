@@ -1148,6 +1148,25 @@ let test_cable_event_turn () =
    | _ -> Alcotest.fail "the two events did not come through");
   let duplicate = {line with outcome = P.Already_held {row_id = "queue-row"}} in
   Alcotest.(check bool) "duplicate did not start a turn" true (lookup P.Row_map.empty duplicate = T.Unobserved);
+  (* An unmatched delivery must not walk a Keeper's entire history. Use
+     the timeline's actual window, including turns with no cable input. *)
+  append_page ws "alpha" (fun write ->
+    for number = 3 to Turns.turns_looked_at do
+      let opened = open_turn ws "alpha" ~write number in
+      close_turn_at ws "alpha" ~write ~opened ws.now
+    done);
+  (match lookup P.Row_map.empty line with
+   | T.Finished {outcome = Turn_log.Errored; _} -> ()
+   | _ -> Alcotest.fail "the oldest turn of this page was skipped");
+  let opened = open_turn ws "alpha"
+      ~stimuli:[Turn_log.Patchbay_event {event = same_subject.envelope.event_id}]
+      (Turns.turns_looked_at + 1) in
+  close_turn_at ws "alpha" ~opened ws.now;
+  let recent = lookup P.Row_map.empty in
+  Alcotest.(check bool) "outside this page is unobserved" true (recent line = T.Unobserved);
+  (match recent same_subject with
+   | T.Finished {outcome = Turn_log.Completed; _} -> ()
+   | _ -> Alcotest.fail "a missing event hid the other event's result");
   append_text (log_path ws "alpha") "not a turn record\n";
   Alcotest.(check bool) "do not skip unreadable log lines" true (lookup P.Row_map.empty line = T.Unreadable)
 ;;

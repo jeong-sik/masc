@@ -12,8 +12,10 @@ type t =
       outcome : Keeper_turn_log.outcome;
     }
 
-(** The selected page only. A Keeper the reader cannot see has no turn
-    evidence and no turn log scan. The returned function also checks the
+(** The selected lines and the latest {!Keeper_turn_log_finished.page_size}
+    finished turns per recipient. A missing match stays [Unobserved], even
+    if the actual event is further back. A Keeper the reader cannot see has
+    no turn evidence and no turn log scan. The returned function checks the
     delivery outcome and both parts of the key, including the Keeper. *)
 val for_lines :
   config:Workspace.config ->

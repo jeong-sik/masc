@@ -13,6 +13,10 @@ type t =
 
 val path : config:Workspace.config -> keeper_name:string -> string
 
+(** Size of the recent finished-turn window shared by the timeline and
+    the first page of a passage lookup. This bounds a display read only. *)
+val page_size : int
+
 (** Exclusive upper bound of the tool-call window. *)
 val calls_until : opened_at:float -> closed_at:float -> float
 

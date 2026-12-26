@@ -29,7 +29,7 @@ let event_of : Keeper_turn_log.stimulus -> string option = function
    events. The opening row holds the stimuli, the closing row the outcome. *)
 let read ~config keeper_name events answers =
   let path = Log_turn.path ~config ~keeper_name in
-  let visit acc (turn : Log_turn.t) =
+  let visit (left, acc) (turn : Log_turn.t) =
     let take ((wanted, answers) as state) stimulus =
       match event_of stimulus with
       | Some event when Events.mem event wanted ->
@@ -41,12 +41,17 @@ let read ~config keeper_name events answers =
       | Some _ | None -> state
     in
     let ((remaining, _) as state) = List.fold_left take acc turn.stimuli in
-    if Events.is_empty remaining then Private_jsonl_scan.Stop state
-    else Private_jsonl_scan.Continue state
+    (* The log is in append order, not necessarily in clock order. As on
+       the timeline, inspect the last turn of the window before stopping.
+       Missing evidence does not imply that a delivery failed. *)
+    let next = left - 1, state in
+    if Events.is_empty remaining || left = 1 then Private_jsonl_scan.Stop next
+    else Private_jsonl_scan.Continue next
   in
-  match Log_turn.fold ~path ~keeper_name ~init:(events, answers) ~f:visit with
-  | (_, found), None -> found
-  | (remaining, found), Some _ ->
+  let init = Log_turn.page_size, (events, answers) in
+  match Log_turn.fold ~path ~keeper_name ~init ~f:visit with
+  | (_, (_, found)), None -> found
+  | (_, (remaining, found)), Some _ ->
       Events.fold (fun event acc -> Rows.add (keeper_name, event) Unreadable acc) remaining found
 
 let for_lines ~config ~reads_keeper ~pending lines =

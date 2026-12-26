@@ -40,7 +40,9 @@ export function decodeTurn(line: WireLine): Result<PassageTurn, string> {
 
 export function PassageTurnDetail({ turn }: { readonly turn: PassageTurn }) {
   switch (turn.kind) {
-    case 'unobserved': return html`<span>턴 처리 결과 미확인</span>`
+    case 'unobserved': return html`
+      <span title="열람할 수 있는 최근 턴 한 페이지에서 이 사건을 확인하지 못했습니다.">턴 처리 결과 미확인</span>
+    `
     case 'unreadable': return html`<span>턴 기록 읽기 실패</span>`
     case 'running': return html`<span>턴 진행 중 · ${formatDateTimeKo(turn.at)} 시작</span>`
     case 'finished': {

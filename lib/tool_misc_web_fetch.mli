@@ -1,8 +1,10 @@
 (** Tool_misc_web_fetch — Fetch a URL and return cleaned text content.
 
-    Uses [curl] via [Tool_local_runtime_http] for HTTP GET. An HTML page is
-    parsed once ({!Markup_document}) and read into headings, links, list items,
-    table rows and code, or into plain words.
+    Uses [curl] via [Tool_local_runtime_http] for HTTP GET. The body is read in
+    the encoding that the server or the page names ({!Page_encoding}). An HTML
+    page is parsed once ({!Markup_document}) and read into headings, links, list
+    items, table rows and code, or into plain words. A link to another page has
+    its whole address, however the page writes it.
 
     Provides separate cache + rate-limit state (same env config keys as
     web_search) and optional [<title>] / [<meta name="description">]
@@ -98,7 +100,7 @@ val handle :
     Failure classes:
     - [Workflow_rejection]: invalid or rejected URL — caller-input
       violation (blocked destinations included) — or a URL whose content is
-      not text.
+      not text, or is text in an encoding that is not read here.
     - [Dependency_unavailable]: transport failure or upstream HTTP non-2xx.
       HTTP failures retain [upstream_http_status] in metadata and provide
       status-specific guidance. This does not establish retryability or
@@ -156,6 +158,8 @@ type fetch_failure =
   | Invalid_redirect of string
   | Redirect_limit_exceeded
   | Unsupported_content_type of string
+  | Unsupported_encoding of string
+      (** The name that the server or the page gives to its encoding. *)
   | Destination_refused of Outbound_address.host_refusal
       (** A DNS name whose resolved addresses, or whose lookup, the outbound
           policy did not admit. *)

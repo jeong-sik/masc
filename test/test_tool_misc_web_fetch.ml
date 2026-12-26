@@ -258,6 +258,108 @@ let test_a_source_file_keeps_its_lines () =
     (fetched_text ~content_type:"text/plain" "https://example.com/ci.yml"
        "jobs:\r\n  build:\r\n\r\n    steps: 1\r\n")
 
+(* The answer has the text of a page for someone who is not on that page. What
+   each link comes to is what [new URL(href, page)] says in a browser. *)
+let test_a_link_to_another_page_has_its_whole_address () =
+  let read page html = fetched_text ~content_type:"text/html" page html in
+  check string "from the address of the page"
+    {|[next](https://example.com/manual/5.5/coreexamples.html)
+[older](https://example.com/manual/5.4/)
+[log](https://example.com/git?p=glibc.git;a=summary&q=C++#log)
+[api](https://docs.example.org/api)
+[Korean](https://example.com/manual/5.5/index.html?lang=ko)
+[install](https://example.com/%EB%AC%B8%EC%84%9C/%EC%84%A4%EC%B9%98%20%EC%95%88%EB%82%B4.html?%EC%AA%BD=%EB%91%98%EC%A7%B8%20%EC%9E%A5)
+a place on this page
+a mail address|}
+    (read "https://example.com/manual/5.5/index.html?lang=en"
+       {|<p><a href="coreexamples.html">next</a></p>
+<p><a href="../5.4/">older</a></p>
+<p><a href="/git?p=glibc.git;a=summary&amp;q=C++#log">log</a></p>
+<p><a href="//docs.example.org/api">api</a></p>
+<p><a href="?lang=ko">Korean</a></p>
+<p><a href="/문서/설치 안내.html?쪽=둘째 장">install</a></p>
+<p><a href="#part">a place on this page</a></p>
+<p><a href="mailto:a@example.com">a mail address</a></p>|});
+  check string "from the base that the page names"
+    "[start](https://example.com/docs/start.html)\n[part](https://example.com/docs/#part)"
+    (read "https://example.com/manual/base.html"
+       {|<html><head><base href="/docs/"></head><body>
+<p><a href="start.html">start</a></p><p><a href="#part">part</a></p></body></html>|});
+  check string "from a base that is the page itself" "[start](https://example.com/app/start)"
+    (read "https://example.com/app/"
+       {|<html><head><base href="/app/"></head><body><a href="start">start</a></body></html>|})
+
+(* The bytes are from Python's codecs. In [\x8Cc] and [\xB3\x5C] the second byte of
+   a letter is an ASCII one. *)
+let test_a_page_is_read_in_its_own_encoding () =
+  let read ?(content_type = "text/html") name body =
+    fetched_text ~content_type ("https://example.com/encoding/" ^ name) body
+  in
+  List.iter
+    (fun (encoding, bytes, text) ->
+      check string encoding text
+        (read ~content_type:("text/html; charset=" ^ encoding) encoding ("<p>" ^ bytes ^ "</p>")))
+    [ "EUC-KR", "\x8Cc\xB9\xE6\xB0\xA2\xC7\xCF", "똠방각하"
+    ; "gb2312", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
+    ; "gb18030", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
+    ; "Big5", "\xB3\x5C\xA5\x5C\xBB\x5C", "許功蓋"
+    ; "Shift_JIS", "\x95\x5C\x8E\xA6\x83\x5C\x83t\x83g \xB6\xC5", "表示ソフト ｶﾅ"
+    ; "windows-1251", "\xD0\xEE\xF1\xF1\xE8\xFF", "Россия"
+    ; "koi8-r", "\xF2\xCF\xD3\xD3\xC9\xD1", "Россия"
+    ; "iso-8859-2", "\xC8e\xB9tina", "Čeština"
+    ; "iso-8859-1", "caf\xE9 \x93\x805\x94", "café “€5”"
+    ; "ISO-8859-15", "\xBDuvre 5\xA4", "œuvre 5€"
+    ; "utf-8", "한글", "한글"
+    ];
+  let titled meta =
+    "<html><head><title>\xC7\xD1\xB1\xDB \xC8\xA8</title>" ^ meta ^ "</head><p>\xB3\xAF\xBE\xBE</p>"
+  in
+  check string "named in the page" "날씨" (read "meta" (titled {|<meta charset="euc-kr">|}));
+  check string "named as a header in the page" "날씨"
+    (read "http-equiv"
+       (titled {|<META HTTP-EQUIV=content-type CONTENT="text/html; charset=ks_c_5601-1987">|}));
+  check string "the server is believed before the page" "café"
+    (read ~content_type:"text/html; charset=utf-8" "stale-meta"
+       {|<html><head><meta charset="iso-8859-1"></head><p>café</p></html>|});
+  check string "a feed" "<?xml version=\"1.0\" encoding=\"EUC-KR\"?><title>날씨</title>"
+    (read ~content_type:"text/xml" "feed"
+       "<?xml version=\"1.0\" encoding=\"EUC-KR\"?><title>\xB3\xAF\xBE\xBE</title>");
+  check string "plain text" "<meta charset=\"big5\"> 날씨"
+    (read ~content_type:"text/plain; charset=euc-kr" "plain"
+       "<meta charset=\"big5\"> \xB3\xAF\xBE\xBE");
+  check string "UTF-16 by its byte order mark" "한글"
+    (read "utf-16" "\xFF\xFE<\x00p\x00>\x00\x5C\xD5\x00\xAE<\x00/\x00p\x00>\x00");
+  check string "a letter cut in two leaves the tag after it" "날\u{FFFD}\nnext"
+    (read ~content_type:"text/html; charset=euc-kr" "cut" "<p>\xB3\xAF\xBE</p><p>next</p>");
+  check string "a name nobody knows, on a page that is UTF-8" "한글"
+    (read ~content_type:"text/html; charset=utf8mb4" "utf8mb4" "<p>한글</p>")
+
+let test_a_page_in_an_encoding_that_is_not_read_is_refused () =
+  List.iter
+    (fun (encoding, bytes) ->
+      let body = Printf.sprintf {|<meta charset="%s"><p>%s</p>|} encoding bytes in
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/html"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let result = handle ("https://example.com/encoding/" ^ encoding) in
+          check (option string) "failure class" (Some "workflow_rejection")
+            (Tool_result.failure_class result
+            |> Option.map Tool_result.tool_failure_class_to_string);
+          check bool "the answer names the encoding" true
+            (String_util.contains_substring (Tool_result.message result) encoding)))
+    [ "euc-jp", "\xC6\xFC\xCB\xDC\xB8\xEC"
+      (* Letters written in ASCII bytes, which are valid UTF-8. *)
+    ; "iso-2022-jp", "\x1B$BF|K\\8l\x1B(B"
+    ]
+
 let test_invalid_redirect_is_workflow_rejection () =
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
     (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
@@ -901,6 +1003,12 @@ let () =
             test_a_source_file_keeps_its_lines;
           test_case "extraction matches on the pool" `Quick
             (test_extraction_matches_on_the_pool ~env);
+          test_case "a link to another page has its whole address" `Quick
+            test_a_link_to_another_page_has_its_whole_address;
+          test_case "a page is read in its own encoding" `Quick
+            test_a_page_is_read_in_its_own_encoding;
+          test_case "a page in an encoding that is not read is refused" `Quick
+            test_a_page_in_an_encoding_that_is_not_read_is_refused;
           test_case "invalid redirect class" `Quick
             test_invalid_redirect_is_workflow_rejection;
           test_case "a page without text" `Quick

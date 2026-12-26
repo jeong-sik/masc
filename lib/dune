@@ -198,6 +198,8 @@
   re
   ptime
   masc.markup_document
+  ; Tool_misc_web_fetch reads a page in the encoding that it names.
+  masc.page_encoding
   masc.watched_work
   masc.keeper_sandbox_image
   masc.build_commit

@@ -12,6 +12,11 @@ type t =
 val parse_html : string -> t list
 (** Parse an HTML5 document or fragment with Markup.ml error recovery. *)
 
+val parse_html_text : string -> t list
+(** {!parse_html} of text that is UTF-8 already. An encoding that the document
+    names is the one its bytes came in, and [parse_html] would read the text as
+    that encoding once more. *)
+
 val root_html_attribute : string -> string -> string option
 (** [root_html_attribute key html] is the unqualified attribute [key] on the
     [<html>] start tag the parser opens first, read without building the rest of

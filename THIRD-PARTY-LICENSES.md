@@ -59,6 +59,14 @@ are attributed to the pinned alphaTab v1.8.4 source (MPL-2.0).
 Contributors). The file carries the ISC notice; none of the seven is among the Lucide icons derived from
 Feather.
 
+## Letters of older page encodings
+
+The `.txt` files of `lib/page_encoding` hold the letters of EUC-KR, GBK, Big5, Shift_JIS and the encodings of
+one byte a letter, with their names. They are the index files of the
+[Encoding Standard](https://encoding.spec.whatwg.org/) of 2024-09-18, laid out by byte. Copyright © WHATWG
+(Apple, Google, Mozilla, Microsoft). In source code they are under the BSD 3-Clause License, which is in
+[WHATWG-LICENSE](lib/page_encoding/WHATWG-LICENSE).
+
 ## Bundled Skill files
 
 Built-in Skills ship inside the binary and are installed into a workspace's Skill

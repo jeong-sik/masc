@@ -13,6 +13,9 @@ type cleanup =
 type observed_volumes = { count : int; size_bytes : int; size_unknown : int }
 
 type left_volumes =
+  | Report_pending
+  | Report_skipped
+  | Count_unavailable
   | Counted of observed_volumes
   | Partially_read of { records_not_read : int; observed : observed_volumes option }
   | Not_read of string
@@ -176,26 +179,34 @@ let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
     | `Assoc fields -> List.assoc_opt name fields
     | _ -> None
   in
-  let read = Option.bind snap.volume_gc_report (member volume_field) in
-  let int name =
-    match Option.bind read (member name) with
-    | Some (`Int value) -> Some value
-    | Some _ | None -> None
-  in
-  match Option.bind read (member "error") with
-  | Some (`String reason) -> Some (Not_read reason)
-  | Some _ | None ->
-    let ( let* ) = Option.bind in
-    let* count = int "count" in
-    let* size_bytes = int "size_bytes" in
-    let* size_unknown = int "size_unknown" in
-    let* records_not_read = int "records_not_read" in
-    let observed =
-      if count = 0 then None else Some { count; size_bytes; size_unknown }
+  let decode read =
+    let int name =
+      match member name read with
+      | Some (`Int value) when value >= 0 -> Some value
+      | Some _ | None -> None
     in
-    if records_not_read > 0
-    then Some (Partially_read { records_not_read; observed })
-    else Option.map (fun volumes -> Counted volumes) observed
+    match member "error" read with
+    | Some (`String reason) -> Not_read reason
+    | Some _ -> Count_unavailable
+    | None ->
+      (match int "count", int "size_bytes", int "size_unknown", int "records_not_read" with
+       | Some count, Some size_bytes, Some size_unknown, Some records_not_read
+         when size_unknown <= count && (size_unknown < count || size_bytes = 0) ->
+         let volumes = { count; size_bytes; size_unknown } in
+         if records_not_read = 0 then Counted volumes
+         else
+           let observed = if count = 0 then None else Some volumes in
+           Partially_read { records_not_read; observed }
+       | _ -> Count_unavailable)
+  in
+  match snap.volume_gc_report with
+  | None -> Report_pending
+  | Some report ->
+    (* A failed GC pass can still contain a successful old-volume count. *)
+    (match member volume_field report, member "outcome" report with
+     | Some read, _ -> decode read
+     | None, Some (`String "skipped") -> Report_skipped
+     | None, _ -> Count_unavailable)
 
 (* Keep the warning and the subtotal separate. Even on a wide terminal the
    storage card can share its width with two other cards. *)
@@ -214,13 +225,19 @@ let volume_lines left =
     Say.concat ~sep:" · " (counted label count :: (size @ unknown))
   in
   match left with
-  | None -> []
-  | Some (Not_read reason) ->
+  | Report_pending ->
+      [ Say.make ~ko:"옛 볼륨 · 아직 보고 없음" ~en:"Old volumes · No report yet", false ]
+  | Report_skipped ->
+      [ Say.make ~ko:"옛 볼륨 · 점검 건너뜀" ~en:"Old volumes · Check skipped", false ]
+  | Count_unavailable ->
+      [ Say.make ~ko:"옛 볼륨 · 수량 미확인" ~en:"Old volumes · Count unavailable", true ]
+  | Not_read reason ->
       [ Say.concat ~sep:" · "
           [ Say.make ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read"; Say.literal reason ], true ]
-  | Some (Counted observed) ->
+  | Counted { count = 0; _ } -> []
+  | Counted observed ->
       [ figures (Say.make ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") observed, false ]
-  | Some (Partially_read { records_not_read; observed }) ->
+  | Partially_read { records_not_read; observed } ->
       let gap =
         counted
           (Say.make ~ko:"옛 볼륨 전체 수 모름 · 기록 못 읽음"

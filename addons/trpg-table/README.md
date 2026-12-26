@@ -491,15 +491,16 @@ picture beside the narration as the `draw` exact output.
   While a picture is drawn its place says so, and a refused one says why.
   A theme draws nothing behind the lines.
 
-## What a restart costs
+## After a restart
 
-After a server restart the installation is attached again, and its first
-observation rings each output that has rows once. A cable from `scene` then
-wakes the party when no scene is new. `your_turn` is false for every player
-that already declared, so each ends its turn without a call, and the party is
-idle again: one restart is one turn for each Keeper at the table. The table
-itself is not disturbed: the open question, the log and every roll are where
-they were.
+After a server restart the installation is attached again. Its rows are read
+from the log, so its first observation has the rows of the last one before the
+restart, no output rings, and no Keeper is woken. The open question, the log
+and every roll are where they were.
+
+The signal that the party is idle is not kept. When the server dies after the
+last player's turn ended and before the game master was woken, nothing wakes
+the game master for that round: ask it to close the round, or send `resolve`.
 
 When the model of the narration is rate-limited, the host keeps the request
 open and calls again when the lane's publication changes. Until then the

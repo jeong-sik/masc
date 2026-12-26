@@ -45,7 +45,9 @@ val plan :
   owner_faulted:(owner -> bool) ->
   ('visibility, 'runtime) binding list ->
   count
-(** [live] names the instances this process holds or cleans up.
+(** [live] names the instances that stay whatever supersedes them: those this
+    process holds or cleans up, and the latest of each installation that has
+    observed.
     [owner_faulted] says whether the reading holds an unreadable record that
     may be this owner's newest. A group's representative is the [Minted]
     binding with the greatest instance id whose time is not after [now_ms]; any

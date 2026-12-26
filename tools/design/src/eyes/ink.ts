@@ -105,8 +105,8 @@ const letterIn = ({ painted, bare }: Thrice): Is => s => apart(colourAt(painted,
 const around = ({ bare }: Thrice, is: Is): Is => ([x, y]) => ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const).some(([a, b]) => isOn([x + a, y + b], bare) && is([x + a, y + b]))
 
 /** Tells where a letter of this line stands. What changes the picture towards another colour than that of the line is a
- *  letter of another one that lies over it. */
-function ownOf(line: Writing, drawn: Thrice): Is {
+ *  letter of another one that lies over it. In the colour of its ground a letter changes nothing, and `unseen` is the answer. */
+function ownOf(line: Writing, drawn: Thrice, unseen: boolean): Is {
   const isLetter = letterIn(drawn), { shot, bare, painted } = drawn, [{ colour, strength }] = line.tints
   // Of these nobody knows what they come out in.
   if (line.tints.length > 1 || line.cast || EMOJI.test(line.text)) return isLetter
@@ -115,7 +115,7 @@ function ownOf(line: Writing, drawn: Thrice): Is {
     if (!isLetter(s)) return false
     const ground = colourAt(bare, s), towards = minus(ink, ground), came = minus(colourAt(shot, s), ground), far = Math.hypot(...towards)
     const filled = Math.hypot(...minus(colourAt(painted, s), ground)) / Math.hypot(...minus(loud, ground)), whole = far * strength * Math.min(1, filled)
-    if (whole < UNSURE) return true
+    if (whole < UNSURE) return unseen
     const along = (came[0] * towards[0] + came[1] * towards[1] + came[2] * towards[2]) / far, aside = Math.sqrt(Math.max(0, Math.hypot(...came) ** 2 - along ** 2))
     return along > whole * LEAST && aside < along * SLANT + UNSURE
   }
@@ -124,8 +124,10 @@ function ownOf(line: Writing, drawn: Thrice): Is {
 /** Whether both of two lines that meet can be seen there. One can lie behind a box of the other, or under its letters. */
 export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: readonly Line[], drawn: Thrice): boolean {
   const show = (line: Line | undefined, points: readonly Point[]) => {
-    const spots = spotsOf(points, drawn)
-    return !!line && !line.rolls && spots.filter(around(drawn, ownOf(line, drawn))).length * 2 > spots.length
+    if (!line || line.rolls) return false
+    // Letters that are cut out of a picture have no colour to look for.
+    const spots = spotsOf(points, drawn), is = line.filled ? letterIn(drawn) : ownOf(line, drawn, false)
+    return spots.filter(around(drawn, is)).length * 2 > spots.length
   }
   return show(lines[upper], ofUpper) && show(lines[lower], ofLower)
 }
@@ -161,7 +163,7 @@ interface Cover extends Pick<Read, 'covered' | 'hidden'> { readonly seen: readon
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is drawn in another colour than it is written in, or beside its points: then nobody knows. */
 function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cover {
-  const isLetter = letterIn(drawn), isOwn = ownOf(line, drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
+  const isLetter = letterIn(drawn), isOwn = ownOf(line, drawn, true), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
   if (line.rolls || own.length < FEWEST) return { seen: inked, gone: null, covered: null, hidden: null }
   // What cannot be told apart from another line is as its surroundings are.

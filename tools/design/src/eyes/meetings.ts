@@ -26,7 +26,7 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   const SPREAD = 0.08
   // Letters that fill their lines touch when the lines are stacked. Both of these are in em of the smaller one.
   const TOUCH = 0.05, CLEAR = 0.03
-  const AROUND = 4        // In px, two pixels of the picture. Farther from the place where they meet, a box can hide one of the lines.
+  const AROUND = 2        // In px, one pixel of the picture. Farther from the place where they meet, a box can end that hides one of the lines.
   const sheet = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
   /** The letters of a line as far as its window shows them, each with so many px around it. */
   const setAgain = ({ words, font, spacing, gap, direction, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spread = 0): Uint8Array => {

@@ -8,6 +8,12 @@ module Socket = Masc.Browser_addon_socket
 module Lease = Native_addon_lease
 let ok = function Ok value -> value | Error detail -> fail detail
 let private_root prefix = Unix.realpath (Filename.temp_dir ~perms:0o700 prefix "")
+(* A socket's path holds at most 103 bytes on macOS, and the temporary folder a
+   test is given takes most of them there. *)
+let () =
+  let short=Filename.temp_dir ~temp_dir:"/tmp" "masc-ba-" "" in
+  at_exit (fun () -> Fs_compat.remove_tree short);
+  Filename.set_temp_dir_name short
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
 let member key = Yojson.Safe.Util.member key
 let descriptor_ingestion () =

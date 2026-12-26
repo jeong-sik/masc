@@ -47,7 +47,10 @@ let abort_detail ~ko = function
   | Form_unreadable detail -> detail
 
 let with_editor_file ~prefix ~suffix content f =
-  let path, channel = Filename.open_temp_file ~mode:[ Open_binary ] prefix suffix in
+  let path, channel =
+    Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) ~mode:[ Open_binary ]
+      prefix suffix
+  in
   Fun.protect
     ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
     (fun () ->

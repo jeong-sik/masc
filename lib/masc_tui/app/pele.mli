@@ -96,7 +96,7 @@ val process_runner :
 
 val cache_dir : base_path:string option -> string
 (** Creates the workspace cache directory for temporary helper files. Without
-    a workspace, or when it cannot be made, the system's temporary folder. *)
+    a workspace, or when it cannot be made, {!Runtime_process_folder.temp_dir}. *)
 
 val render :
   cache_dir:string ->

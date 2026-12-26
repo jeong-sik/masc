@@ -63,9 +63,8 @@ let run_command ~env ~timeout_s ~stdin ~command arguments =
    the socket. A command that does not answer within its window, writes past
    the output limit or is cancelled stops the process with its group, as a
    one-run command was stopped; the next command starts another. *)
-(* sun_path is 104 bytes on macOS, NUL included; Linux allows 108. The
-   directory is the system's temporary one, 49 bytes on macOS, so the name
-   is one byte. *)
+(* sun_path is 104 bytes on macOS, NUL included; Linux allows 108. The path of
+   the directory takes about 90 bytes on macOS, so the name is one byte. *)
 let socket_name = "s"
 let socket_path_limit_bytes = 103
 
@@ -281,7 +280,7 @@ let version ~env ~command =
   Browser_runtime_dependencies.ego_versions output
 
 let capture_directory () = Systhread_host.run ~label:__FUNCTION__ (fun () ->
-  match Filename.temp_dir ~perms:0o700 "masc-ego-" "" with
+  match Runtime_process_folder.create ~purpose:"ego" with
   | directory -> Ok directory
   | exception Sys_error detail -> Error detail)
 

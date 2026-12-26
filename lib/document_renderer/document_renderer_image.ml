@@ -825,7 +825,7 @@ let setup ?(docker = "docker") () =
   if holds_label ~docker ~image:image_name image_digest
   then Ok Already_built
   else (
-    match Filename.temp_dir "masc-doc-renderer-image-" "" with
+    match Runtime_process_folder.create ~purpose:"doc-renderer-image" with
     | exception Sys_error reason -> Error (Image_not_built { image = image_name; reason })
     | context ->
       let result =

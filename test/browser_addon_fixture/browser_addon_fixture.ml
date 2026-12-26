@@ -196,6 +196,12 @@ let response ~route verb answer =
    worker has settled. *)
 let with_env ~env ~config run =
   let root=Filename.temp_dir "browser-addon-fixture-" "" in
+  (* A worker listens on a socket below the temporary folder. A socket's path
+     holds at most 103 bytes on macOS, and the temporary folder a test is given
+     takes most of them there. *)
+  let given_temp_dir=Filename.get_temp_dir_name () in
+  let sockets=Filename.temp_dir ~temp_dir:"/tmp" "masc-bf-" "" in
+  Filename.set_temp_dir_name sockets;
   let previous=Sys.getenv_opt "PATH" in
   let launcher=Filename.concat (Filename.dirname Sys.executable_name) "../bin/masc_native_addon_launcher.exe"
     |> Unix.realpath in
@@ -209,7 +215,8 @@ let with_env ~env ~config run =
   let settled=ref false in
   Fun.protect ~finally:(fun () ->
     (match previous with None -> Unix.unsetenv "PATH" | Some value -> Unix.putenv "PATH" value);
-    if !settled then Fs_compat.remove_tree root) (fun () ->
+    Filename.set_temp_dir_name given_temp_dir;
+    if !settled then (Fs_compat.remove_tree root;Fs_compat.remove_tree sockets)) (fun () ->
     Eio.Switch.run (fun sw ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio_context.with_test_env ~sw ~clock:(Eio.Stdenv.clock env)

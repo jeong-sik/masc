@@ -164,6 +164,11 @@ let test_local_calendar () =
   let ny = "America/New_York" in
   let daily timezone hour minute second = Daily { timezone; hour; minute; second } in
   let cron expression = Cron { timezone = ny; expression } in
+  let now = timestamp "2024-11-03T05:45:00Z" in
+  let elapsed = request ~recurrence:(Interval { interval_sec = 900 }) () in
+  check (option (float 0.)) "an elapsed interval fires inside the repeated hour"
+    (Some (timestamp "2024-11-03T06:00:00Z"))
+    (next_due_after ~now { elapsed with due_at = now });
   let check_next (recurrence, now, expected) =
     let request = request ~recurrence () in
     let stored =
@@ -184,6 +189,7 @@ let test_local_calendar () =
     ; daily ny 1 30 0, "2024-11-03T05:30:00Z", "2024-11-04T06:30:00Z"
     ; cron "30 1 * * *", "2024-11-03T06:00:00Z", "2024-11-04T06:30:00Z"
     ; cron "30 1,2 * * *", "2024-11-03T06:15:00Z", "2024-11-03T07:30:00Z"
+    ; cron "*/15 * * * *", "2024-11-03T05:45:00Z", "2024-11-03T07:00:00Z"
     ; cron "0 9 * * 1-5", "2024-03-08T14:00:00Z", "2024-03-11T13:00:00Z"
     ; daily "Australia/Lord_Howe" 2 15 0, "2024-10-05T13:30:00Z", "2024-10-06T15:15:00Z"
     ; daily "Pacific/Apia" 9 0 0, "2011-12-29T19:00:00Z", "2011-12-30T19:00:00Z"

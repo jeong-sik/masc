@@ -174,6 +174,7 @@ type to_keeper =
       { read_id : call_id
       ; answer : board_answer
       }
+  | Lending of Keeper_process_lending_wire.to_keeper
   | Stop
 [@@deriving yojson]
 
@@ -182,6 +183,7 @@ type to_server =
       { keeper_name : string
       ; pid : int
       ; projection : projection
+      ; lending : Keeper_process_lending_wire.declaration
       }
   | Stimulus_answer of
       { request : request_id
@@ -200,6 +202,7 @@ type to_server =
       { call_id : call_id
       ; call : server_call
       }
+  | Lending of Keeper_process_lending_wire.to_server
   | Read_board of
       { read_id : call_id
       ; read : board_read

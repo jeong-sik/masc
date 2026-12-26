@@ -34,15 +34,19 @@ let questions () = { next = 0; waiting = Numbered.empty }
 let create () = { connection = None; calls = questions (); reads = questions () }
 let say t message = Option.iter (fun { channel; _ } -> Channel.send channel message) t.connection
 
+let say_after_hello t message =
+  match t.connection with
+  | Some { channel; introduced = true; replaced = _ } -> Channel.send channel message
+  | Some { introduced = false; _ } | None -> ()
+;;
+
 let wait_for_answer t questions ~message ~forgotten =
   let id = questions.next in
   questions.next <- id + 1;
   let answered, answer = Eio.Promise.create () in
   let message = message id in
   questions.waiting <- Numbered.add id { message; answer } questions.waiting;
-  (match t.connection with
-   | Some { channel; introduced = true; replaced = _ } -> Channel.send channel message
-   | Some { introduced = false; _ } | None -> ());
+  say_after_hello t message;
   Fun.protect
     (fun () -> Eio.Promise.await answered)
     ~finally:(fun () ->

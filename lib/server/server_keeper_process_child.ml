@@ -1,6 +1,7 @@
 module Wire = Keeper_process_wire
 module Link = Server_keeper_process_link
 module Bootstrap = Server_runtime_bootstrap
+module Borrowing = Server_keeper_borrowing
 
 (* What this process cannot go on without. The server starts another. *)
 exception Failed of string
@@ -118,11 +119,11 @@ let rec report_changes t =
 
 (* A change that was reported while this projection was read came before the
    hello on the wire, so what stands now is looked at once more. *)
-let hello t : Wire.to_server =
+let hello t ~lending : Wire.to_server =
   let projection = projection t in
   t.reported <- Some projection;
   note_change t;
-  Hello { keeper_name = t.keeper_name; pid = Unix.getpid (); projection }
+  Hello { keeper_name = t.keeper_name; pid = Unix.getpid (); projection; lending }
 ;;
 
 (* {1 What the server asks} *)
@@ -257,7 +258,7 @@ let start_keepalive ~sw ~clock ~proc_mgr ~net ~state ~config ~keeper_name =
     fail "%s" (Keeper_keepalive.start_keepalive_outcome_to_string refused)
 ;;
 
-let start_keeper ~sw ~env ~base_path ~keeper_name =
+let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = Bootstrap.init_runtime_context env in
   Fs_compat.set_fs fs;
   Eio_context.set_switch sw;
@@ -269,6 +270,7 @@ let start_keeper ~sw ~env ~base_path ~keeper_name =
   Process_eio.init ~cwd_default:Eio.Path.(fs / base_path) ~proc_mgr ~clock;
   Runtime_log_sink.install ();
   load_configuration ~base_path;
+  Borrowing.configured borrowing;
   Keeper_memory_lane.init ~sw;
   Keeper_working_context_pass.install ();
   Keeper_task_owner_backend.install_hooks ();
@@ -402,6 +404,9 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
   let standing = { person_runtimes = Atomic.make []; known; tell } in
   let ready, set_ready = Eio.Promise.create () in
   let deliveries = Eio.Stream.create max_int in
+  let borrowing =
+    Borrowing.install ~sw ~say:(fun message -> Link.say_after_hello link (Lending message))
+  in
   let receive : Wire.to_keeper -> unit = function
     | Standing { person_runtimes } ->
       Atomic.set standing.person_runtimes (runtime_ids person_runtimes);
@@ -412,9 +417,13 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
       Eio.Stream.add deliveries (Operation { request; operation_id; source; input })
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
     | Board_answer { read_id; answer } -> Link.board_read link ~read_id answer
+    | Lending message -> Borrowing.receive borrowing message
     | Stop -> ask_to_end end_request Asked_to_stop
   in
-  let hello () = hello (Eio.Promise.await ready) in
+  let hello () =
+    let ready = Eio.Promise.await ready in
+    hello ready ~lending:(Borrowing.declaration borrowing)
+  in
   let end_if_removed () = end_if_removed ~lease ~base_path ~keeper_name in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Link.serve link ~sw ~listening ~hello ~receive ~connection_ended:end_if_removed
@@ -424,7 +433,7 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
   Eio.Promise.await standing.known;
   publish_access ~base_path ~keeper_name standing.person_runtimes;
   install_server_tools link ~keeper_name;
-  let entry = start_keeper ~sw ~env ~base_path ~keeper_name in
+  let entry = start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing in
   let t =
     { base_path
     ; keeper_name

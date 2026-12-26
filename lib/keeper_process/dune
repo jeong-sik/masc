@@ -23,9 +23,14 @@
  (targets keeper_process_wire_digest.ml)
  (deps
   keeper_process_wire.ml
+  keeper_process_lending_wire.ml
   keeper_process_channel.ml
   ../server/server_keeper_process_board.ml
   ../server/server_keeper_process_tools.ml
+  ../server/server_keeper_lending_codec.ml
+  ../keeper_runtime/keeper_account_refusal.ml
+  ../runtime/runtime_quota_window.ml
+  ../runtime/runtime_acp_driver.ml
   ../keeper_runtime/keeper_event_queue_wire.ml
   ../keeper_runtime/keeper_event_queue_fields.ml
   ../keeper_runtime/keeper_event_stimulus.ml

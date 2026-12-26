@@ -14,6 +14,7 @@ val start
   -> net:_ Eio.Net.t
   -> executable:string
   -> config:Workspace.config
+  -> lending:Server_keeper_lending.t
   -> keeper_name:string
   -> t
 (** [executable] is the [masc] binary the process runs. The caller holds the
@@ -73,6 +74,7 @@ val end_all_but
   -> net:_ Eio.Net.t
   -> executable:string
   -> config:Workspace.config
+  -> lending:Server_keeper_lending.t
   -> keep:string list
   -> unit
 (** End the processes that an earlier server left behind for Keepers that are

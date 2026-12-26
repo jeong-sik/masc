@@ -5,6 +5,7 @@ module Paths = Server_keeper_process_paths
 module Socket = Server_keeper_process_socket
 module Calls = Server_keeper_process_calls
 module Tools = Server_keeper_process_tools
+module Lending = Server_keeper_lending
 
 type operation =
   { accepted : Wire.operation_outcome Eio.Promise.t
@@ -60,6 +61,7 @@ type t =
   { config : Workspace.config
   ; keeper_name : string
   ; executable : string
+  ; borrower : Lending.process
   ; mutable channel : (Wire.to_keeper, Wire.to_server) Channel.t option
   ; mutable pid : int option
   ; mutable projection : Wire.projection option
@@ -300,14 +302,16 @@ let tell_standing t channel =
 ;;
 
 let take_message t ~sw ~calls : Wire.to_server -> unit = function
-  | Hello { keeper_name; pid; projection } when String.equal keeper_name t.keeper_name ->
+  | Hello { keeper_name; pid; projection; lending } when String.equal keeper_name t.keeper_name ->
     Log.Server.info "keeper process %s: pid %d is up" t.keeper_name pid;
     t.pid <- Some pid;
     t.projection <- Some projection;
-    t.fault <- None
-  | Hello { keeper_name; pid = _; projection = _ } ->
+    t.fault <- None;
+    Lending.said_hello t.borrower lending
+  | Hello { keeper_name; pid = _; projection = _; lending = _ } ->
     failed t (Not_understood (Printf.sprintf "it says it runs %S" keeper_name));
     say t Stop
+  | Lending message -> Lending.receive t.borrower message
   | Projection projection -> t.projection <- Some projection
   | Stimulus_answer { request; outcome } -> stimulus_answered t request outcome
   | Operation_answer { request; outcome } -> operation_answered t request outcome
@@ -339,9 +343,11 @@ let converse t ~sw ~calls flow =
     Fun.protect
       ~finally:(fun () ->
         t.channel <- None;
-        t.pid <- None)
+        t.pid <- None;
+        Lending.disconnected t.borrower)
       (fun () ->
          t.channel <- Some channel;
+         Lending.connected t.borrower ~say:(fun message -> send (Lending message));
          Requests.iter (fun id request -> send (message_of_request id request)) t.requests;
          if Eio.Promise.is_resolved t.stop_asked then send Wire.Stop;
          let ended =
@@ -462,6 +468,8 @@ let supervise t ~server ~sw ~clock ~net =
   let rec loop calls =
     match on_lease (Lease.take ~path) with
     | Taken lease ->
+      (* The process that held it has ended. *)
+      Lending.ended t.borrower;
       let next =
         Fun.protect
           ~finally:(fun () -> Lease.drop lease)
@@ -511,13 +519,14 @@ let rec persist t ~server ~clock ~net =
     persist t ~server ~clock ~net
 ;;
 
-let start ~sw ~clock ~net ~executable ~config ~keeper_name =
+let start ~sw ~clock ~net ~executable ~config ~lending ~keeper_name =
   let stop_asked, ask_stop = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
   let t =
     { config
     ; keeper_name
     ; executable
+    ; borrower = Lending.process lending ~keeper_name
     ; channel = None
     ; pid = None
     ; projection = None
@@ -542,7 +551,7 @@ let stop t =
   Eio.Promise.await t.finished
 ;;
 
-let end_all_but ~sw ~clock ~net ~executable ~config ~keep =
+let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep =
   Paths.keepers ~base_path:config.Workspace.base_path
   |> List.filter (fun keeper_name -> not (List.mem keeper_name keep))
   |> Eio.Fiber.List.iter (fun keeper_name ->
@@ -553,7 +562,7 @@ let end_all_but ~sw ~clock ~net ~executable ~config ~keep =
     | Ok true ->
       Log.Server.info "keeper process %s: there is no such Keeper any more; it is ended"
         keeper_name;
-      stop (start ~sw ~clock ~net ~executable ~config ~keeper_name)
+      stop (start ~sw ~clock ~net ~executable ~config ~lending ~keeper_name)
     | Error error ->
       Log.Server.error "keeper process %s: its lease: %s" keeper_name
         (Lease.error_to_string error))

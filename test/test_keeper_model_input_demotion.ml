@@ -834,7 +834,7 @@ let cut_repeated_id_stores_only_retained_payload () = with_demotion_store @@ fun
   Alcotest.(check (list string)) "cut retains the second occurrence's body"
     [List.nth bodies 1] (List.map (fetch_body store) (markers outcome.messages));
   Alcotest.(check int) "removed occurrence was never written" 1
-    (List.length (Tool_blob_store.list_all store))
+    (List.length (Result.get_ok (Tool_blob_store.list_all store)))
 ;;
 
 let memo_revalidates_rewritten_source () = with_demotion_store @@ fun store ->
@@ -863,7 +863,7 @@ let unplanned_marker_does_not_bind_by_text () = with_demotion_store @@ fun store
   Alcotest.(check (list string)) "unplanned marker remains byte-exact" [marker]
     (markers outcome.messages);
   Alcotest.(check int) "foreign marker causes no write" 0
-    (List.length (Tool_blob_store.list_all store))
+    (List.length (Result.get_ok (Tool_blob_store.list_all store)))
 ;;
 
 let failed_write_restores_each_original_block () =
@@ -1073,7 +1073,7 @@ let argument_cut_and_failed_store_preserve_occurrences () = with_demotion_store 
   let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:1 planned.messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending projection.messages in
-  Alcotest.(check int) "only surviving argument is stored" 1 (List.length (Tool_blob_store.list_all store));
+  Alcotest.(check int) "only surviving argument is stored" 1 (List.length (Result.get_ok (Tool_blob_store.list_all store)));
   let reference = argument_reference (List.hd (argument_inputs outcome.messages)) in
   (match Tool_blob_store.fetch store ~sha256:reference.sha256 with
    | Ok (Some bytes) -> Alcotest.(check bool) "retained occurrence stores its own input" true

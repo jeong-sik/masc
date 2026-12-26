@@ -61,54 +61,117 @@ let count_row report = function
     }
 ;;
 
-let scan_files ~paths ~decode =
-  List.fold_left
-    (fun report path ->
-       match Fs_compat.load_file path with
-       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-       | exception exn ->
-         count_row report (Error (path ^ ": " ^ Printexc.to_string exn))
-       | contents ->
-         count_row
-           report
-           (decode ~path contents |> Result.map_error (fun d -> path ^ ": " ^ d)))
-    empty_report
-    paths
-;;
-
-let files_under dir ~keep =
-  match Sys.readdir dir with
-  | exception Sys_error _ -> []
-  | entries ->
-    Array.to_list entries
-    |> List.filter keep
-    |> List.sort String.compare
-    |> List.map (Filename.concat dir)
-;;
-
-(* A missing chat directory is an empty store. Once it exists, an inventory
-   failure means the preflight has not read the transcripts the server uses. *)
-let jsonl_files_under dir =
+(* The names in a store's directory. A missing directory is an empty store.
+   Once it exists, failing to list it means that the preflight has not seen
+   what the server will read, and the scan fails. *)
+let entries dir =
   let error detail = Error (dir ^ ": " ^ detail) in
   match Unix.lstat dir with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-  | exception Unix.Unix_error (code, call, argument) ->
-    error (call ^ " " ^ argument ^ ": " ^ Unix.error_message code)
+  | exception Unix.Unix_error (code, _, _) -> error (Unix.error_message code)
   | stat when stat.Unix.st_kind <> Unix.S_DIR -> error "not a directory"
   | _ ->
     (match Sys.readdir dir with
-     | exception Sys_error detail -> error detail
-     | entries ->
-       Ok
-         (Array.to_list entries
-          |> List.filter (fun name -> Filename.check_suffix name ".jsonl")
-          |> List.sort String.compare
-          |> List.map (Filename.concat dir)))
+     | exception Sys_error detail -> Error detail
+     | names -> Ok (List.sort String.compare (Array.to_list names)))
+;;
+
+let files_under dir ~suffix =
+  let+ names = entries dir in
+  List.filter (fun name -> Filename.check_suffix name suffix) names
+  |> List.map (Filename.concat dir)
+;;
+
+(* Journals and checkpoint locks live beside these directories. Their names
+   do not make them stores; inspect the entry itself without following links. *)
+let store_directories ?(include_metadata_owners = false) root =
+  let* names = entries root in
+  let+ paths =
+    List.fold_left
+      (fun result name ->
+         let* paths = result in
+         let path = Filename.concat root name in
+         match Fs_compat.exact_path_kind ~follow:false path with
+         | Fs_compat.Exact_kind Unix.S_DIR -> Ok (path :: paths)
+         | Fs_compat.Exact_kind Unix.S_REG when include_metadata_owners ->
+           (* Only a regular metadata file names an additional owner. A
+              directory whose name ends in .json is a directory in its
+              own right. A file at a known owner's path blocks lookup. *)
+           (match Keeper_runtime_root_entry.metadata_keeper_name name with
+            | Some owner when Keeper_config.validate_name owner ->
+              Ok (Filename.concat root owner :: paths)
+            | Some _ | None -> Ok paths)
+         | Fs_compat.Exact_kind Unix.S_REG -> Ok paths
+         | Fs_compat.Exact_missing | Fs_compat.Exact_unknown
+         | Fs_compat.Exact_kind
+             (Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+           Error ("store entry cannot be inspected safely: " ^ path))
+      (Ok [])
+      names
+  in
+  if include_metadata_owners
+  then List.sort_uniq String.compare paths
+  else List.rev paths
 ;;
 
 (* The keepers directory the runtime writes keeper stores under. *)
 let runtime_keepers_dir ~base_path =
   Common.keepers_runtime_dir_of_base ~base_path
+;;
+
+let scan_keeper_dirs ~base_path scan_keeper =
+  let+ directories = store_directories (runtime_keepers_dir ~base_path) in
+  List.fold_left
+    (fun report keeper_dir ->
+       scan_keeper report ~keeper_id:(Filename.basename keeper_dir))
+    empty_report
+    directories
+;;
+
+(* Every row of a dated Keeper store,
+   [<keepers>/<keeper>/<store>/<month>/<day>.jsonl]. *)
+let scan_dated_rows ~base_path store ~decode =
+  let concat_results list dirs =
+    let+ found =
+      List.fold_left
+        (fun found dir ->
+           let* found = found in
+           let+ paths = list dir in
+           paths :: found)
+        (Ok [])
+        dirs
+    in
+    List.concat (List.rev found)
+  in
+  let decode_line line =
+    match Yojson.Safe.from_string line with
+    | exception Yojson.Json_error detail -> Error detail
+    | json -> decode json
+  in
+  let scan_file report path =
+    let rec scan_lines input number report =
+      match In_channel.input_line input with
+      | None -> report
+      | Some line when String.trim line = "" -> scan_lines input (number + 1) report
+      | Some line ->
+        decode_line line
+        |> Result.map_error (Printf.sprintf "%s line %d: %s" path number)
+        |> count_row report
+        |> scan_lines input (number + 1)
+    in
+    match In_channel.with_open_bin path (fun input -> scan_lines input 1 report) with
+    | report -> report
+    | exception Sys_error detail -> count_row report (Error (path ^ ": " ^ detail))
+  in
+  let store_dir = Common.keeper_runtime_store_dirname store in
+  let* keepers = store_directories (runtime_keepers_dir ~base_path) in
+  let* months =
+    concat_results
+      (fun keeper_dir -> store_directories (Filename.concat keeper_dir store_dir))
+      keepers
+  in
+  let+ files = concat_results (files_under ~suffix:".jsonl") months in
+  List.fold_left scan_file empty_report files
 ;;
 
 (* Memory keeps one flat [<keeper><suffix>] file per keeper beside its
@@ -131,19 +194,17 @@ let keeper_meta_store =
        from its declaration, losing accumulated counters and the task binding"
   ; scan =
       (fun ~base_path ->
-         let dir = runtime_keepers_dir ~base_path in
-         Ok
-           (scan_files
-              ~paths:
-                (files_under dir ~keep:(fun name ->
-                   Filename.check_suffix name ".json"))
-              ~decode:(fun ~path _ ->
-                Keeper_meta_store.validate_current_meta_file_result path
-                |> Result.map (fun _ -> ())
-                |> Result.map_error (function
-                  | Keeper_meta_store.Unreadable detail
+         let+ paths = files_under (runtime_keepers_dir ~base_path) ~suffix:".json" in
+         List.fold_left
+           (fun report path ->
+              Keeper_meta_store.validate_current_meta_file_result path
+              |> Result.map_error (fun
+                  ( Keeper_meta_store.Unreadable detail
                   | Keeper_meta_store.Invalid_json detail
-                  | Keeper_meta_store.Not_current detail -> detail))))
+                  | Keeper_meta_store.Not_current detail ) -> path ^ ": " ^ detail)
+              |> count_row report)
+           empty_report
+           paths)
   }
 ;;
 
@@ -154,31 +215,15 @@ let memory_os_current_store =
        Memory and boot refuses until the snapshot is repaired or quarantined"
   ; scan =
       (fun ~base_path ->
-         let keepers_dir =
-           Config_dir_resolver.keepers_dir_for_base_path ~base_path
-         in
-         let* keeper_ids =
-           Keeper_memory_os_current.list_keeper_ids_with_suffix
-             ~keepers_dir
-             ~suffix:Keeper_memory_os_current.suffix
-         in
-         Ok
-           (keeper_ids
-            |> List.fold_left
-                 (fun report keeper_id ->
-                    match
-                      Keeper_memory_os_current.inspect_for_boot
-                        ~keepers_dir
-                        ~keeper_id
-                    with
-                    | Keeper_memory_os_current.Boot_absent -> report
-                    | Keeper_memory_os_current.Boot_readable ->
-                      count_row report (Ok ())
-                    | Keeper_memory_os_current.Boot_undecodable { rejection; _ } ->
-                      count_row report (Error (keeper_id ^ ": " ^ rejection))
-                    | Keeper_memory_os_current.Boot_unreadable { detail } ->
-                      count_row report (Error (keeper_id ^ ": " ^ detail)))
-                 empty_report))
+         scan_memory_files ~base_path ~suffix:Keeper_memory_os_current.suffix
+           (fun report ~keepers_dir ~keeper_id ->
+           match Keeper_memory_os_current.inspect_for_boot ~keepers_dir ~keeper_id with
+           | Keeper_memory_os_current.Boot_absent -> report
+           | Keeper_memory_os_current.Boot_readable -> count_row report (Ok ())
+           | Keeper_memory_os_current.Boot_undecodable { rejection; _ } ->
+             count_row report (Error (keeper_id ^ ": " ^ rejection))
+           | Keeper_memory_os_current.Boot_unreadable { detail } ->
+             count_row report (Error (keeper_id ^ ": " ^ detail))))
   }
 ;;
 
@@ -191,25 +236,12 @@ let memory_source_current_store =
        untouched. Preserve and repair the source snapshot before retrying."
   ; scan =
       (fun ~base_path ->
-         let keepers_dir =
-           Config_dir_resolver.keepers_dir_for_base_path ~base_path
-         in
-         Ok
-           (Keeper_memory_os_current.list_present_keeper_ids
-              ~keepers_dir
-              ~suffix:Keeper_memory_source_current.suffix
-            |> List.fold_left
-                 (fun report keeper_id ->
-                    match
-                      Keeper_memory_source_current.read_for_keepers_dir
-                        ~keepers_dir
-                        ~keeper_id
-                    with
-                    | Ok None -> report
-                    | Ok (Some _) -> count_row report (Ok ())
-                    | Error detail ->
-                      count_row report (Error (keeper_id ^ ": " ^ detail)))
-                 empty_report))
+         scan_memory_files ~base_path ~suffix:Keeper_memory_source_current.suffix
+           (fun report ~keepers_dir ~keeper_id ->
+           match Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+           | Ok None -> report
+           | Ok (Some _) -> count_row report (Ok ())
+           | Error detail -> count_row report (Error (keeper_id ^ ": " ^ detail))))
   }
 ;;
 
@@ -305,61 +337,8 @@ let provider_input_store =
       ^ "a malformed newer row can mask older exact-input observations"
   ; scan =
       (fun ~base_path ->
-         let keepers_dir = runtime_keepers_dir ~base_path in
-         let store_dir =
-           Common.keeper_runtime_store_dirname Common.Keeper_provider_inputs
-         in
-         let snapshot_files keeper_dir =
-           files_under (Filename.concat keeper_dir store_dir) ~keep:(fun name ->
-             not (String.starts_with ~prefix:"." name))
-           |> List.concat_map (fun month ->
-             files_under month ~keep:(fun name ->
-               Filename.check_suffix name ".jsonl"))
-         in
-         let rec scan_rows input path line_number report =
-           match input_line input with
-           | exception End_of_file -> report
-           | line ->
-             let report =
-               if String.trim line = ""
-               then report
-               else
-                 count_row
-                   report
-                   (match Yojson.Safe.from_string line with
-                    | exception Yojson.Json_error detail ->
-                      Error
-                        (Printf.sprintf
-                           "%s:%d: %s"
-                           path
-                           line_number
-                           detail)
-                    | json ->
-                      Keeper_provider_input_snapshot.of_json json
-                      |> Result.map (fun _ -> ())
-                      |> Result.map_error (fun detail ->
-                        Printf.sprintf
-                          "%s:%d: %s"
-                          path
-                          line_number
-                          detail))
-             in
-             scan_rows input path (line_number + 1) report
-         in
-         let scan_file report path =
-           match open_in path with
-           | exception Sys_error detail ->
-             count_row report (Error (path ^ ": " ^ detail))
-           | input ->
-             Fun.protect
-               ~finally:(fun () -> close_in_noerr input)
-               (fun () -> scan_rows input path 1 report)
-         in
-         Ok
-           (files_under keepers_dir ~keep:(fun name ->
-              not (Filename.check_suffix name ".json"))
-            |> List.concat_map snapshot_files
-            |> List.fold_left scan_file empty_report))
+         scan_dated_rows ~base_path Common.Keeper_provider_inputs ~decode:(fun json ->
+           Keeper_provider_input_snapshot.of_json json |> Result.map (fun _ -> ())))
   }
 ;;
 
@@ -377,53 +356,8 @@ let turn_record_store =
        the caller only warns, so traces accumulate with no failing turn"
   ; scan =
       (fun ~base_path ->
-         let keepers_dir = runtime_keepers_dir ~base_path in
-         let store_dir =
-           Common.keeper_runtime_store_dirname Common.Keeper_turn_records
-         in
-         let recent_files keeper_dir =
-           let root = Filename.concat keeper_dir store_dir in
-           files_under root ~keep:(fun name ->
-             not (String.starts_with ~prefix:"." name))
-           |> List.concat_map (fun month ->
-             files_under month ~keep:(fun name ->
-               Filename.check_suffix name ".jsonl"))
-         in
-         let scan_file report path =
-           match open_in path with
-           | exception Sys_error detail -> count_row report (Error (path ^ ": " ^ detail))
-           | ic ->
-             Fun.protect
-               ~finally:(fun () -> close_in_noerr ic)
-               (fun () ->
-                  let acc = ref report in
-                  let line_number = ref 0 in
-                  (try
-                     while true do
-                       let line = input_line ic in
-                       incr line_number;
-                       if String.trim line <> ""
-                       then
-                         acc :=
-                           count_row
-                             !acc
-                             (match Yojson.Safe.from_string line with
-                              | exception Yojson.Json_error _ ->
-                                Error (Printf.sprintf "%s line %d: not JSON" path !line_number)
-                              | json ->
-                                (match Turn_record.of_json json with
-                                 | Ok _ -> Ok ()
-                                 | Error detail ->
-                                   Error (Printf.sprintf "%s line %d: %s" path !line_number detail)))
-                     done
-                   with End_of_file -> ());
-                  !acc)
-         in
-         Ok
-           (files_under keepers_dir ~keep:(fun name ->
-              not (Filename.check_suffix name ".json"))
-            |> List.concat_map recent_files
-            |> List.fold_left scan_file empty_report))
+         scan_dated_rows ~base_path Common.Keeper_turn_records ~decode:(fun json ->
+           Turn_record.of_json json |> Result.map (fun _ -> ())))
   }
 ;;
 
@@ -501,52 +435,6 @@ let event_queue_store =
    append a crash cut short, and the next durable append trims it. The turn
    log and the fragments do not count it, as a row or as a refusal; the Memory
    OS events reader decodes it like any other row. *)
-(* Journals and checkpoint locks live beside these directories. Their names
-   do not make them stores; inspect the entry itself without following links. *)
-let store_directories ?(include_metadata_owners = false) root =
-  match Fs_compat.exact_path_kind ~follow:false root with
-  | Fs_compat.Exact_missing -> Ok []
-  | Fs_compat.Exact_kind Unix.S_DIR ->
-    (match Sys.readdir root with
-     | exception Sys_error detail -> Error detail
-     | entries ->
-       Array.to_list entries |> List.sort String.compare
-       |> List.fold_left (fun result name ->
-         let* paths = result in
-         let path = Filename.concat root name in
-         match Fs_compat.exact_path_kind ~follow:false path with
-         | Fs_compat.Exact_kind Unix.S_DIR -> Ok (path :: paths)
-         | Fs_compat.Exact_kind Unix.S_REG when include_metadata_owners ->
-           (* Only a regular metadata file names an additional owner. A
-              directory whose name ends in .json is a directory in its
-              own right. A file at a known owner's path blocks lookup. *)
-           (match Keeper_runtime_root_entry.metadata_keeper_name name with
-            | Some owner when Keeper_config.validate_name owner ->
-              Ok (Filename.concat root owner :: paths)
-            | Some _ | None -> Ok paths)
-         | Fs_compat.Exact_kind Unix.S_REG -> Ok paths
-         | Fs_compat.Exact_missing | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR)
-         | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
-         | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error ("store entry cannot be inspected safely: " ^ path))
-         (Ok [])
-       |> Result.map
-            (if include_metadata_owners then List.sort_uniq String.compare else List.rev))
-  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_REG) | Fs_compat.Exact_kind (Unix.S_CHR)
-  | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
-  | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) ->
-    Error ("store directory cannot be inspected safely: " ^ root)
-;;
-
-let scan_keeper_dirs ~base_path scan_keeper =
-  let* directories = store_directories (runtime_keepers_dir ~base_path) in
-  Ok
-    (directories
-     |> List.fold_left
-          (fun report keeper_dir ->
-             scan_keeper report ~keeper_id:(Filename.basename keeper_dir))
-          empty_report)
-;;
-
 let not_json = "not JSON"
 
 let row_refusal ~keeper_id ~at reason = Printf.sprintf "%s offset %d: %s" keeper_id at reason
@@ -796,7 +684,7 @@ let board_attention_partition_store =
   ; scan =
       (fun ~base_path ->
          let module Partition = Keeper_board_attention_partition in
-         let* paths = jsonl_files_under (Partition.directory ~base_path) in
+         let* paths = files_under (Partition.directory ~base_path) ~suffix:".jsonl" in
          Ok (List.fold_left (fun report path ->
            let verdict =
              let* contents = read_optional_regular_file path in
@@ -818,11 +706,17 @@ let keeper_chat_transcript_store =
        server stopped, back up the file and repair or remove the named line"
   ; scan =
       (fun ~base_path ->
-         let* paths = jsonl_files_under (Keeper_chat_store.chat_dir base_path) in
-         Ok
-           (scan_files ~paths
-              ~decode:(fun ~path:_ contents ->
-                Keeper_chat_store.transcript_provenance_readable contents)))
+         let+ paths = files_under (Keeper_chat_store.chat_dir base_path) ~suffix:".jsonl" in
+         List.fold_left
+           (fun report path ->
+              (match Fs_compat.load_file path with
+               | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+               | exception exn -> Error (Printexc.to_string exn)
+               | contents -> Keeper_chat_store.transcript_provenance_readable contents)
+              |> Result.map_error (fun detail -> path ^ ": " ^ detail)
+              |> count_row report)
+           empty_report
+           paths)
   }
 ;;
 

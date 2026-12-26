@@ -139,9 +139,24 @@ val compare :
 val audit_operation :
   base_dir:string -> keeper_name:string -> operation_id:string -> verdict
 
-(** Sweep every journal file under {!Keeper_chat_event_log.events_dir}, audit
-    each settled operation once, and return the [(keeper, operation_id,
-    verdict)] triples of this pass together with the enlarged {!Audited} set.
+(** A folder of journals that exists and could not be listed. *)
+type unlisted_folder =
+  { folder : string
+  ; reason : string
+  }
+
+type pass =
+  { verdicts : (string * string * verdict) list
+        (** [(keeper, operation_id, verdict)] *)
+  ; unlisted : unlisted_folder list
+        (** Folders this pass knows nothing about. The other Keepers were
+            still audited. *)
+  ; audited : Audited.t
+  }
+
+(** Sweep every journal file under {!Keeper_chat_event_log.events_dir} and
+    audit each settled operation once. The answer carries the enlarged
+    {!Audited} set.
     One {!Keeper_chat_store.load_all} per keeper per pass, shared across that
     keeper's journal files.
 
@@ -165,12 +180,13 @@ val audit_operation :
     the two on the caller's domain, once per selected file. Without a pool,
     outside Eio, or inside a pool job, both run in place.
 
-    Never raises except [Eio.Cancel.Cancelled]: per-file failures become
-    [Journal_corrupt] verdicts. *)
+    Never raises except [Eio.Cancel.Cancelled]: a failure of one file becomes
+    its [Journal_corrupt] verdict, and a folder that cannot be listed is in
+    [unlisted]. *)
 val sweep :
   base_dir:string ->
   lookback_sec:float ->
   liveness:(keeper_name:string -> operation_id:string -> operation_liveness) ->
   audited:Audited.t ->
   unit ->
-  (string * string * verdict) list * Audited.t
+  pass

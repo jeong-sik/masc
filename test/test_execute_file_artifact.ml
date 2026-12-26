@@ -110,7 +110,7 @@ let test_changing_source_cannot_publish_the_old_address () =
      | _ -> Alcotest.fail "a changed source was published at its previous address"
      | exception Sys_error _ -> ());
     Alcotest.(check (list string)) "failed ingestion published no content address"
-      [] (B.list_all store);
+      [] (Result.get_ok (B.list_all store));
     let artifact = B.put_file_durable store ~path ~mime:"text/plain" in
     verify_pages store artifact ~expected_sha:H.(to_hex (digest_string changed))
       ~expected_bytes:(String.length changed))
@@ -155,7 +155,7 @@ let test_symlink_is_rejected_by_put_file_durable () =
     (match B.put_file_durable_blocking store ~path:link ~mime:"text/plain" with
      | _ -> Alcotest.fail "put_file_durable_blocking followed a symbolic link"
      | exception Sys_error _ -> ());
-    Alcotest.(check (list string)) "rejected symlink published no blob" [] (B.list_all store))
+    Alcotest.(check (list string)) "rejected symlink published no blob" [] (Result.get_ok (B.list_all store)))
 
 let () =
   Alcotest.run "Execute file artifacts"

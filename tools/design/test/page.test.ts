@@ -120,12 +120,20 @@ test('the ground cuts a word that would run out of its box, and none to make a b
   assert.ok(long.every(line => line.w <= 60))
 })
 
-test('an address that is wider than the screen is told with its place, and its author can let it be cut', { ...drawing, timeout: 120_000 }, async () => {
-  const spilled = async (style: string) => {
-    const { spill, spilling } = await onTheGround(`<div style="display:grid;grid-template-columns:1fr auto"><p ${MARK}="e2" style="${style}">example.org/${'a'.repeat(2000)}</p><p ${MARK}="e3">열림</p></div>`)
-    return { runs: spill > 0, at: spilling }
-  }
-  const told = await spilled('')
-  assert.ok(told.runs && told.at.includes('e2'))
-  assert.deepEqual(await spilled('overflow-wrap:anywhere'), { runs: false, at: [] })
+test('short words stay whole beside a long text', { ...drawing, timeout: 120_000 }, async () => {
+  const beside = (short: string) => `<div style="display:flex;justify-content:space-between;gap:12px;width:338px"><p>아침에 반죽한 통밀 발효빵이 나오는 시간은 요일마다 조금씩 달라요</p>${short}</div>`
+  const { lines } = await onTheGround(`${beside('<time>17:50</time>')}${beside('<b>12,000원</b>')}${beside('<button style="padding:14px">예약하기</button>')}`), texts = lines.map(l => l.text.trim())
+  assert.deepEqual(['17:50', '12,000원', '예약하기'].filter(word => !texts.includes(word)), [])
+})
+
+test('what a long address holds open is told, and only with what lets the page fit', { ...drawing, timeout: 120_000 }, async () => {
+  const orders = (style: string) => onTheGround(`<main style="display:grid;width:320px"><section ${MARK}="e1" style="${style}"><div style="display:grid;grid-template-columns:1fr auto">
+    <p ${MARK}="e2" style="${style}">example.org/${'a'.repeat(2000)}</p><p ${MARK}="e3">열림</p></div></section></main>`)
+  const told = await orders('color:red')
+  assert.ok(told.spill > 0 && told.spilling.includes('e2'))
+  assert.deepEqual(told.heldOpen, ['e1', 'e2'])
+  const eased = await orders('min-width:0'), open = eased.lines.find(l => l.text === '열림')!
+  assert.equal(eased.spill, 0)
+  assert.ok(open.x + open.w <= 320)
+  assert.deepEqual((await orders('white-space:nowrap')).heldOpen, [])
 })

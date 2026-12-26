@@ -3,6 +3,7 @@
 import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
 import { breaks } from './breaks.ts'
+import { readHeldOpen } from './held-open.ts'
 import { inside } from './inside.ts'
 import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
@@ -21,6 +22,8 @@ export interface Facts extends Boxes {
   readonly height: number
   /** How far the page runs past the edge of the screen: the right one, or the left where it is written from the right. */
   readonly spill: number
+  /** Where `min-width: 0` alone makes such a page fit. */
+  readonly heldOpen: readonly string[]
   /** It begins at its right side and goes on to the left. */
   readonly back: boolean
   /** Where it ends, if it cannot be scrolled down. */
@@ -48,15 +51,16 @@ export function readPage(mark: string, lost: string): Facts {
   const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   // Those that the lines were set on. A canvas of the page itself stands in its body.
   for (const sheet of document.head.querySelectorAll('canvas')) sheet.remove()
+  // A page that cannot be scrolled sideways cuts off what runs past its edge.
+  const spill = tools.stays ? 0 : Math.max(0, root.scrollWidth - width)
   return {
     width, height: Math.ceil(root.scrollHeight), end: tools.end, page: tools.hex(tools.under(document.body) ?? tools.ground),
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
-    // A page that cannot be scrolled sideways cuts off what runs past its edge.
-    spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
+    spill, back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
     ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
-    marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
+    marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant, heldOpen: spill ? readHeldOpen(tools) : [],
   }
 }
-readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen]

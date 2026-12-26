@@ -371,6 +371,22 @@ let day_file_paths_newest_first_result month_path =
   |> Result.map (List.map (Filename.concat month_path))
 ;;
 
+let paths t =
+  let open Result.Syntax in
+  let rec through_months found = function
+    | [] -> Ok (List.rev found)
+    | month :: rest ->
+      let* files = day_file_paths_newest_first_result month in
+      through_months (List.rev_append files (month :: found)) rest
+  in
+  match
+    let* months = month_dir_paths_newest_first_result t in
+    through_months [ t.base_dir ] months
+  with
+  | Ok paths -> Some paths
+  | Error _ -> None
+;;
+
 let compare_day_file_names = compare_day_files
 
 (* ── Lines from a single file ─────────────────────────── *)

@@ -203,43 +203,6 @@ let respond_gate_roster request reqd = function
     Http.Response.json ~status ~compress:false ~request
       ~extra_headers:(admitted_cors_headers request) body reqd
 
-type gate_path_stamp = {
-  gp_dev : int;
-  gp_ino : int;
-  gp_size : int;
-  gp_mtime : float;
-  gp_ctime : float;
-}
-
-let equal_gate_path_stamp a b =
-  a.gp_dev = b.gp_dev
-  && a.gp_ino = b.gp_ino
-  && a.gp_size = b.gp_size
-  && Float.equal a.gp_mtime b.gp_mtime
-  && Float.equal a.gp_ctime b.gp_ctime
-
-let equal_opt_gate_stamp a b =
-  match a, b with
-  | None, None -> true
-  | Some x, Some y -> equal_gate_path_stamp x y
-  | Some _, None | None, Some _ -> false
-
-let stat_gate_path_opt path =
-  try
-    let st = Unix.stat path in
-    Some
-      { gp_dev = st.st_dev
-      ; gp_ino = st.st_ino
-      ; gp_size = st.st_size
-      ; gp_mtime = st.st_mtime
-      ; gp_ctime = st.st_ctime
-      }
-  with Unix.Unix_error _ | Sys_error _ -> None
-
-let gate_stamp_settled ~now = function
-  | None -> true
-  | Some st -> now -. st.gp_mtime >= 0.05 && now -. st.gp_ctime >= 0.05
-
 let current_authz_snapshot () =
   match Runtime_account_access.current_multi_account_zone () with
   | Some (zone, _now_ms) ->
@@ -293,59 +256,49 @@ let with_keeper_ownership authz_state = function
          fields)
   | other -> other
 
-type gate_keepers_stamp = {
-  gk_toml_dir : gate_path_stamp option;
-  gk_meta_dir : gate_path_stamp option;
-  gk_candle_ledger : gate_path_stamp option;
-  gk_candle_config : gate_path_stamp option;
-  gk_registered : (string * Keeper_state_machine.phase) list;
-  gk_authz_head : int option;
-}
+let registered_phases ~base_path =
+  Keeper_registry.all ~base_path ()
+  |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name, entry.phase)
+  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
 
-let equal_gate_keepers_stamp a b =
-  equal_opt_gate_stamp a.gk_toml_dir b.gk_toml_dir
-  && equal_opt_gate_stamp a.gk_meta_dir b.gk_meta_dir
-  && equal_opt_gate_stamp a.gk_candle_ledger b.gk_candle_ledger
-  && equal_opt_gate_stamp a.gk_candle_config b.gk_candle_config
+(* What a roster answer was made from. A phase that moves without a metadata
+   write shows in no file. *)
+type roster_basis =
+  { files : File_version_cache.Strict.Paths.seen
+  ; registered : (string * Keeper_state_machine.phase) list
+  ; authz_head : int option
+  }
+
+let roster_basis ~(config : Workspace.config) ~authz_head =
+  let base_path = config.base_path in
+  let started = Unix.gettimeofday () in
+  File_version_cache.Strict.Paths.see ~started
+    [ Config_dir_resolver.keepers_dir_for_base_path ~base_path
+    ; Workspace.keepers_runtime_dir config
+    ; Candle_ledger.path ~base_path
+    ; Config_dir_resolver.candle_toml_path_for_base_path ~base_path
+    ]
+  |> Option.map (fun files -> { files; registered = registered_phases ~base_path; authz_head })
+
+let roster_basis_stands ~(config : Workspace.config) ~authz_head basis =
+  Option.equal Int.equal basis.authz_head authz_head
   && List.equal
        (fun (name_a, (phase_a : Keeper_state_machine.phase)) (name_b, phase_b) ->
           String.equal name_a name_b && phase_a = phase_b)
-       a.gk_registered b.gk_registered
-  && Option.equal Int.equal a.gk_authz_head b.gk_authz_head
+       basis.registered
+       (registered_phases ~base_path:config.base_path)
+  && File_version_cache.Strict.Paths.unchanged basis.files
 
-let gate_keepers_stamp_settled ~now s =
-  gate_stamp_settled ~now s.gk_toml_dir
-  && gate_stamp_settled ~now s.gk_meta_dir
-  && gate_stamp_settled ~now s.gk_candle_ledger
-  && gate_stamp_settled ~now s.gk_candle_config
-
-let current_gate_keepers_stamp ~(config : Workspace.config) ~authz_head =
-  let base_path = config.base_path in
-  { gk_toml_dir =
-      stat_gate_path_opt (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
-  ; gk_meta_dir = stat_gate_path_opt (Workspace.keepers_runtime_dir config)
-  ; gk_candle_ledger = stat_gate_path_opt (Candle_ledger.path ~base_path)
-  ; gk_candle_config =
-      stat_gate_path_opt (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
-  ; gk_registered =
-      (* A phase that moves without a metadata write shows in no file. *)
-      Keeper_registry.all ~base_path ()
-      |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name, entry.phase)
-      |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-  ; gk_authz_head = authz_head
+type kept_roster =
+  { basis : roster_basis
+  ; built_at : float
+  ; prepared : Server_cached_read_http.prepared_http
   }
 
-type cached_gate_keepers_http = {
-  cgk_stamp : gate_keepers_stamp;
-  cgk_built_at : float;
-  cgk_prepared : Server_cached_read_http.prepared_http;
-}
-
-let gate_keepers_http_cache_mu = Stdlib.Mutex.create ()
-let gate_keepers_http_cache : (string * int * bool * bool, cached_gate_keepers_http) Hashtbl.t =
-  Hashtbl.create 8
-let gate_keepers_http_cache_max = 16
-let gate_keepers_http_ttl_s = 2.0
+let kept_rosters_mu = Stdlib.Mutex.create ()
+let kept_rosters : (string * int * bool * bool, kept_roster) Hashtbl.t = Hashtbl.create 8
+let kept_rosters_max = 16
+let kept_roster_ttl_s = 2.0
 
 (* Upper bound on rows in one keeper-list response, and the default. One
    constant so the two cannot drift: before masc#29077 the default was 100
@@ -470,46 +423,38 @@ let handle_gate_keepers ~read_candle state request reqd =
   else
     let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
-    let stamp_before = current_gate_keepers_stamp ~config ~authz_head in
     let hit =
-      if authz_cacheable && gate_keepers_stamp_settled ~now stamp_before then
-        Stdlib.Mutex.protect gate_keepers_http_cache_mu (fun () ->
-          match Hashtbl.find_opt gate_keepers_http_cache key with
-          | Some cached
-            when equal_gate_keepers_stamp cached.cgk_stamp stamp_before
-                 && now -. cached.cgk_built_at >= 0.0
-                 && now -. cached.cgk_built_at < gate_keepers_http_ttl_s ->
-            Some cached.cgk_prepared
-          | Some _ | None -> None)
-      else None
+      match
+        if authz_cacheable
+        then Stdlib.Mutex.protect kept_rosters_mu (fun () -> Hashtbl.find_opt kept_rosters key)
+        else None
+      with
+      | Some { basis; built_at; prepared }
+        when now -. built_at >= 0.0
+             && now -. built_at < kept_roster_ttl_s
+             && roster_basis_stands ~config ~authz_head basis -> Some prepared
+      | Some _ | None -> None
     in
     match hit with
     | Some prepared ->
       Server_cached_read_http.respond_prepared
         ~extra_headers:(admitted_cors_headers request) ~request reqd prepared
     | None ->
+      let basis = if authz_cacheable then roster_basis ~config ~authz_head else None in
       let result = compute () in
-      (match result with
-       | Gate_roster_prepared prepared ->
-         let now_after = Time_compat.now () in
+      (match result, basis with
+       | Gate_roster_prepared prepared, Some basis ->
          let _state_after, authz_head_after, authz_cacheable_after = current_authz_snapshot () in
-         let stamp_after = current_gate_keepers_stamp ~config ~authz_head:authz_head_after in
-         if authz_cacheable
-            && authz_cacheable_after
-            && gate_keepers_stamp_settled ~now stamp_before
-            && equal_gate_keepers_stamp stamp_before stamp_after
-            && gate_keepers_stamp_settled ~now:now_after stamp_after
+         if authz_cacheable_after
+            && roster_basis_stands ~config ~authz_head:authz_head_after basis
          then
-           Stdlib.Mutex.protect gate_keepers_http_cache_mu (fun () ->
-             if Hashtbl.length gate_keepers_http_cache >= gate_keepers_http_cache_max
-                && not (Hashtbl.mem gate_keepers_http_cache key)
-             then Hashtbl.clear gate_keepers_http_cache;
-             Hashtbl.replace gate_keepers_http_cache key
-               { cgk_stamp = stamp_after
-               ; cgk_built_at = now_after
-               ; cgk_prepared = prepared
-               })
-       | Gate_roster_error _ -> ());
+           Stdlib.Mutex.protect kept_rosters_mu (fun () ->
+             if Hashtbl.length kept_rosters >= kept_rosters_max
+                && not (Hashtbl.mem kept_rosters key)
+             then Hashtbl.clear kept_rosters;
+             Hashtbl.replace kept_rosters key
+               { basis; built_at = Time_compat.now (); prepared })
+       | Gate_roster_prepared _, None | Gate_roster_error _, (Some _ | None) -> ());
       respond_gate_roster request reqd result
 
 (** GET /api/v1/gate/keeper-sandbox-logs?name=<keeper>&tail=<n>

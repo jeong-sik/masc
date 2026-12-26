@@ -8,9 +8,7 @@
     [<masc_root>/telemetry-coverage-gaps/] so unified telemetry
     can surface the gap on its next read.
 
-    Internal helpers (the [store_dir] path joiner and the
-    [string_opt_json] None-vs-empty serialiser) are hidden —
-    callers consume only the recorder and the reader. *)
+    Callers consume only the recorder and the reader. *)
 
 val subscribe_changed : (canonical_masc_root:string -> unit) -> (unit -> unit)
 (** Process-local after-attempt read invalidation, including uncertain writes.

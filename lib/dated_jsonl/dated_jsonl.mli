@@ -293,6 +293,12 @@ val read_recent_result :
     entries the store declares as side files ({!Store.is_side_file}).
     Results are chronological (oldest first). *)
 
+val paths : t -> string list option
+(** Every path a read of the store's rows depends on, for
+    {!File_version_cache.Strict.Paths}: its directory, the month directories
+    and their day files. [None] when the strict listing rules refuse the
+    store. *)
+
 val find_latest_entry_result :
   t -> (recent_entry -> 'a option) -> ('a option, read_error) result
 (** Scan physical rows from newest to oldest and return the first value

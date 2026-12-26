@@ -42,171 +42,6 @@ let audit_stores_mu = Stdlib.Mutex.create ()
 let audit_io_mutex = Cross_context_mutex.create ()
 let audit_stores : (string, Dated_jsonl.t) Hashtbl.t = Hashtbl.create 4
 
-type audit_stat_stamp =
-  { ass_dev : int
-  ; ass_ino : int
-  ; ass_size : int
-  ; ass_mtime : float
-  ; ass_ctime : float
-  ; ass_perm : int
-  ; ass_uid : int
-  ; ass_gid : int
-  }
-
-let equal_audit_stat_stamp a b =
-  a.ass_dev = b.ass_dev
-  && a.ass_ino = b.ass_ino
-  && a.ass_size = b.ass_size
-  && Float.equal a.ass_mtime b.ass_mtime
-  && Float.equal a.ass_ctime b.ass_ctime
-  && a.ass_perm = b.ass_perm
-  && a.ass_uid = b.ass_uid
-  && a.ass_gid = b.ass_gid
-;;
-
-let audit_stamp_is_settled ~now st =
-  now -. st.ass_mtime > 0.05 && now -. st.ass_ctime > 0.05
-;;
-
-let audit_lstat_kind ~now expected path =
-  match Unix.lstat path with
-  | st when st.Unix.st_kind = expected ->
-    let stamp =
-      { ass_dev = st.Unix.st_dev
-      ; ass_ino = st.Unix.st_ino
-      ; ass_size = st.Unix.st_size
-      ; ass_mtime = st.Unix.st_mtime
-      ; ass_ctime = st.Unix.st_ctime
-      ; ass_perm = st.Unix.st_perm
-      ; ass_uid = st.Unix.st_uid
-      ; ass_gid = st.Unix.st_gid
-      }
-    in
-    if audit_stamp_is_settled ~now stamp then Some stamp else None
-  | _st -> None
-  | exception Unix.Unix_error _ -> None
-;;
-
-type audit_dir_stamp =
-  { ads_root : audit_stat_stamp
-  ; ads_months : (string * audit_stat_stamp) list
-  ; ads_files : (string * audit_stat_stamp) list
-  }
-
-let equal_audit_dir_stamp a b =
-  equal_audit_stat_stamp a.ads_root b.ads_root
-  && List.equal
-       (fun (p1, s1) (p2, s2) -> String.equal p1 p2 && equal_audit_stat_stamp s1 s2)
-       a.ads_months
-       b.ads_months
-  && List.equal
-       (fun (p1, s1) (p2, s2) -> String.equal p1 p2 && equal_audit_stat_stamp s1 s2)
-       a.ads_files
-       b.ads_files
-;;
-
-let audit_tail_cache_max_months = 256
-let audit_tail_cache_max_files = 512
-
-let readdir_sorted_opt dir =
-  try Some (Sys.readdir dir |> Array.to_list |> List.sort String.compare) with
-  | Sys_error _ | Unix.Unix_error _ -> None
-;;
-
-let capture_audit_dir_stamp ~now ~base_dir =
-  if String.length base_dir = 0 || Filename.is_relative base_dir
-  then None
-  else (
-    match audit_lstat_kind ~now Unix.S_DIR base_dir, readdir_sorted_opt base_dir with
-    | Some ads_root, Some month_names
-      when List.length month_names <= audit_tail_cache_max_months ->
-      let rec walk_months acc_months acc_files file_count = function
-        | [] ->
-          Some
-            { ads_root
-            ; ads_months = List.rev acc_months
-            ; ads_files = List.rev acc_files
-            }
-        | month_name :: rest ->
-          let month_path = Filename.concat base_dir month_name in
-          (match
-             audit_lstat_kind ~now Unix.S_DIR month_path, readdir_sorted_opt month_path
-           with
-           | Some month_stamp, Some file_names ->
-             let rec walk_files acc_f count = function
-               | [] -> Some (acc_f, count)
-               | file_name :: more ->
-                 if count >= audit_tail_cache_max_files
-                 then None
-                 else (
-                   let file_path = Filename.concat month_path file_name in
-                   match audit_lstat_kind ~now Unix.S_REG file_path with
-                   | None -> None
-                   | Some file_stamp ->
-                     walk_files ((file_path, file_stamp) :: acc_f) (count + 1) more)
-             in
-             (match walk_files acc_files file_count file_names with
-              | None -> None
-              | Some (acc_files, file_count) ->
-                walk_months ((month_path, month_stamp) :: acc_months) acc_files file_count rest)
-           | (Some _ | None), (Some _ | None) -> None)
-      in
-      walk_months [] [] 0 month_names
-    | (Some _ | None), (Some _ | None) -> None)
-;;
-
-let audit_dir_stamp_matches ~now ~base_dir (stamp : audit_dir_stamp) =
-  match audit_lstat_kind ~now Unix.S_DIR base_dir with
-  | Some cur_root when equal_audit_stat_stamp cur_root stamp.ads_root ->
-    List.for_all
-      (fun (month_path, expected) ->
-         match audit_lstat_kind ~now Unix.S_DIR month_path with
-         | Some actual -> equal_audit_stat_stamp expected actual
-         | None -> false)
-      stamp.ads_months
-    && List.for_all
-         (fun (file_path, expected) ->
-            match audit_lstat_kind ~now Unix.S_REG file_path with
-            | Some actual -> equal_audit_stat_stamp expected actual
-            | None -> false)
-         stamp.ads_files
-  | Some _ | None -> false
-;;
-
-type cached_resolved_tail =
-  { crt_stamp : audit_dir_stamp
-  ; crt_scanned_count : int
-  ; crt_oldest_ts : float option
-  ; crt_resolved_rows : (float * Yojson.Safe.t) list
-  }
-
-let resolved_tail_cache_max_entries = 16
-let resolved_tail_cache_mu = Stdlib.Mutex.create ()
-let resolved_tail_cache_forget_gen = Atomic.make 0
-
-let resolved_tail_cache : (string, cached_resolved_tail) Hashtbl.t =
-  Hashtbl.create 8
-;;
-
-let resolved_tail_cache_key ~base_dir ~scan_rows =
-  base_dir ^ "\000" ^ string_of_int scan_rows
-;;
-
-let forget_resolved_tail_cache ~base_dir =
-  let prefix = base_dir ^ "\000" in
-  Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
-    Atomic.incr resolved_tail_cache_forget_gen;
-    Hashtbl.filter_map_inplace
-      (fun k v -> if String.starts_with ~prefix k then None else Some v)
-      resolved_tail_cache)
-;;
-
-let clear_resolved_tail_cache () =
-  Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
-    Atomic.incr resolved_tail_cache_forget_gen;
-    Hashtbl.clear resolved_tail_cache)
-;;
-
 let recent_resolved_history_limit = 20
 (* Resolved-history bounds. The wall-clock window is what an operator reasons
    about ("the last day"); the row cap is what keeps one dashboard read from
@@ -746,12 +581,8 @@ let record
   in
   match get_audit_store_with_root ~base_path () with
   | Error detail -> store_create_failure ~event_type detail
-  | Ok (store, canonical_masc_root) ->
-    let base_dir = Dated_jsonl.base_dir store in
-    under_audit_lock (fun () ->
-      Fun.protect
-        ~finally:(fun () -> forget_resolved_tail_cache ~base_dir)
-        (fun () -> (Atomic.get append_jsonl) (audit_today_path ~base_path) json))
+  | Ok (_, canonical_masc_root) ->
+    under_audit_lock (fun () -> (Atomic.get append_jsonl) (audit_today_path ~base_path) json)
     |> receipt_of_append ~canonical_masc_root ~keeper_name ~id ~event_type
 ;;
 
@@ -805,13 +636,8 @@ let record_resolved
   in
   match get_audit_store_with_root ~base_path () with
   | Error detail -> Resolved_append_attempted (store_create_failure ~event_type detail)
-  | Ok (store, canonical_masc_root) ->
-    let base_dir = Dated_jsonl.base_dir store in
-    let append path =
-      Fun.protect
-        ~finally:(fun () -> forget_resolved_tail_cache ~base_dir)
-        (fun () -> Resolved_step_appended ((Atomic.get append_jsonl) path json))
-    in
+  | Ok (_, canonical_masc_root) ->
+    let append path = Resolved_step_appended ((Atomic.get append_jsonl) path json) in
     let step () =
       let path = audit_day_path ~base_path ~ts:resolved_at in
       match attempt with
@@ -1479,6 +1305,54 @@ let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_
     collect empty [] (List.sort_uniq String.compare keepers))
 ;;
 
+type resolved_tail =
+  { scanned_count : int
+  ; oldest_ts : float option
+  ; decisions : (float * Yojson.Safe.t) list (* newest first *)
+  }
+
+let resolved_tails : (string * int, resolved_tail) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ~max_entries:16 ()
+;;
+
+let resolved_tail store ~scan_rows : (resolved_tail, read_error) result =
+  File_version_cache.Strict.Paths.load
+    resolved_tails
+    (Dated_jsonl.base_dir store, scan_rows)
+    ~paths:(fun () -> Dated_jsonl.paths store)
+    ~decode:(fun () ->
+      let open Result.Syntax in
+      let* entries =
+        Dated_jsonl.read_recent_result store scan_rows
+        |> Result.map_error (fun error : read_error ->
+          { stage = List_recent_resolved; detail = Dated_jsonl.read_error_to_string error })
+      in
+      let+ scanned = parsed_rows ~stage:List_recent_resolved entries in
+      { scanned_count = List.length scanned
+      ; oldest_ts =
+          (match scanned with
+           | [] -> None
+           | oldest :: _ -> Safe_ops.json_float_opt "ts" oldest)
+      ; decisions =
+          (* An undated row cannot be placed in a wall-clock window, so it is
+             excluded rather than dated by guesswork. The audit writer always
+             stamps [ts]; this is the boundary that keeps a future regression
+             from silently mis-dating history. *)
+          scanned
+          |> List.filter_map (fun json ->
+            if resolved_history_event json
+            then
+              Option.map (fun ts -> ts, json) (Safe_ops.json_float_opt "ts" json)
+            else None)
+          (* Newest first by timestamp, not by file position. The audit writer
+             stamps [ts] before it takes the append lock, so two concurrent
+             resolutions can land in the file in the opposite order from the
+             one they were decided in. [stable_sort] keeps file order as the
+             tie-break for identical stamps. *)
+          |> List.stable_sort newest_resolution
+      })
+;;
+
 let list_recent_resolved
       ~base_path
       ~now_ts
@@ -1496,87 +1370,14 @@ let list_recent_resolved
     | Error detail ->
       Error ({ stage = List_recent_resolved; detail } : read_error)
     | Ok store ->
+      Eio_guard.check_if_ready ();
       let window_start =
         now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute)
       in
       let scan_rows = resolved_history_scan_rows limit in
-      let base_dir = Dated_jsonl.base_dir store in
-      let cache_key = resolved_tail_cache_key ~base_dir ~scan_rows in
-      let now_before = Unix.gettimeofday () in
-      let cached =
-        Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
-          Hashtbl.find_opt resolved_tail_cache cache_key)
-      in
-      let tail_result : (int * float option * (float * Yojson.Safe.t) list, read_error) result =
-        match cached with
-        | Some entry when audit_dir_stamp_matches ~now:now_before ~base_dir entry.crt_stamp ->
-          (match Eio_guard.execution_context () with
-           | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-           | Eio_guard.Non_eio -> ());
-          Ok (entry.crt_scanned_count, entry.crt_oldest_ts, entry.crt_resolved_rows)
-        | Some _ | None ->
-          let start_gen = Atomic.get resolved_tail_cache_forget_gen in
-          let before_stamp = capture_audit_dir_stamp ~now:now_before ~base_dir in
-          (match Dated_jsonl.read_recent_result store scan_rows with
-           | Error error ->
-             Error
-               ({ stage = List_recent_resolved
-                ; detail = Dated_jsonl.read_error_to_string error
-                }
-                 : read_error)
-           | Ok entries ->
-             (match parsed_rows ~stage:List_recent_resolved entries with
-              | Error _ as error -> error
-              | Ok scanned ->
-                let scanned_count = List.length scanned in
-                let oldest_ts =
-                  match scanned with
-                  | [] -> None
-                  | oldest :: _ -> Safe_ops.json_float_opt "ts" oldest
-                in
-                (* An undated row cannot be placed in a wall-clock window, so it is
-                   excluded rather than dated by guesswork. The audit writer always
-                   stamps [ts]; this is the boundary that keeps a future regression
-                   from silently mis-dating history. *)
-                let all_resolved_rows =
-                  scanned
-                  |> List.filter_map (fun json ->
-                    if resolved_history_event json
-                    then (
-                      match Safe_ops.json_float_opt "ts" json with
-                      | Some ts -> Some (ts, json)
-                      | None -> None)
-                    else None)
-                  (* Newest first by timestamp, not by file position. The audit writer
-                     stamps [ts] before it takes the append lock, so two concurrent
-                     resolutions can land in the file in the opposite order from the
-                     one they were decided in. [stable_sort] keeps file order as the
-                     tie-break for identical stamps. *)
-                  |> List.stable_sort newest_resolution
-                in
-                (match before_stamp, capture_audit_dir_stamp ~now:(Unix.gettimeofday ()) ~base_dir with
-                 | Some s1, Some s2 when equal_audit_dir_stamp s1 s2 ->
-                   Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
-                     if Atomic.get resolved_tail_cache_forget_gen = start_gen
-                     then (
-                       if
-                         Hashtbl.length resolved_tail_cache >= resolved_tail_cache_max_entries
-                         && not (Hashtbl.mem resolved_tail_cache cache_key)
-                       then Hashtbl.clear resolved_tail_cache;
-                       Hashtbl.replace
-                         resolved_tail_cache
-                         cache_key
-                         { crt_stamp = s2
-                         ; crt_scanned_count = scanned_count
-                         ; crt_oldest_ts = oldest_ts
-                         ; crt_resolved_rows = all_resolved_rows
-                         }))
-                 | (Some _ | None), (Some _ | None) -> ());
-                Ok (scanned_count, oldest_ts, all_resolved_rows)))
-      in
-      (match tail_result with
+      (match resolved_tail store ~scan_rows with
        | Error _ as error -> error
-       | Ok (scanned_count, oldest_ts, all_resolved_rows) ->
+       | Ok { scanned_count; oldest_ts; decisions } ->
          (* The row cap only hides decisions when it stopped us before we
             reached back to the window start. If the oldest row we read is
             already older than the window, the window is fully covered and the
@@ -1589,7 +1390,7 @@ let list_recent_resolved
            | Some ts -> ts > window_start
          in
          let matched_rows =
-           all_resolved_rows
+           decisions
            |> List.filter_map (fun (ts, json) ->
              if ts >= window_start then Some json else None)
          in
@@ -1611,7 +1412,6 @@ let list_recent_resolved
 module For_testing = struct
   let reset_store () =
     Stdlib.Mutex.protect audit_stores_mu (fun () -> Hashtbl.clear audit_stores);
-    clear_resolved_tail_cache ();
     Atomic.set store_create_probe (fun ~base_path:_ -> ());
     Atomic.set append_jsonl append_jsonl_durable
   ;;

@@ -2,8 +2,8 @@
     ([Query.dashboardGate]).
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
-    [masc.server]. Decided requests are kept until the approval audit changes;
-    disk reads run through {!Domain_pool_ref.submit_io_or_inline}. *)
+    [masc.server]. Disk reads run through
+    {!Domain_pool_ref.submit_io_or_inline}. *)
 
 (** Whose rows an answer holds. *)
 type reader =
@@ -35,12 +35,3 @@ val make_fields :
     masks and prints its input when a field asks for it. The compiled masks
     belong to the domain that made them, so a row must not be handed to another
     domain before its input is shown. *)
-
-module For_testing : sig
-  val clear_caches : unit -> unit
-  (** Drop all process-local caches so tests begin from a clean cold state. *)
-
-  val recent_resolved_cache_misses : unit -> int
-  (** Count of cold [Keeper_approval.Audit.list_recent_resolved] scans executed
-      since process start or the last {!clear_caches}. *)
-end

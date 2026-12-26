@@ -29,7 +29,7 @@ val keeper_costs_next_change : base_path:string -> now:float -> float option
     leaving the window. [None] when nothing kept is in it. *)
 
 val install_keeper_costs_kept_observer : (base_path:string -> unit) -> unit
-(** Called after every {!keeper_cost_aggregates}, which may have kept
+(** Called after a read that changed what is kept, which may have kept
     rows whose change instant is earlier than any kept before. *)
 
 module For_testing : sig

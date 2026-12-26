@@ -1,4 +1,4 @@
-(** Contract, authz, sanitization, paging, and warm-cache tests for
+(** Contract, authz, sanitization, and paging tests for
     [Query.dashboardGate] ({!Graphql_dashboard_gate}). *)
 
 open Masc
@@ -22,10 +22,8 @@ let with_workspace_env f =
   let base_path = temp_dir () in
   Keeper_approval_queue.For_testing.reset_runtime_state ();
   Audit.For_testing.reset_store ();
-  Graphql_dashboard_gate.For_testing.clear_caches ();
   Fun.protect
     ~finally:(fun () ->
-      Graphql_dashboard_gate.For_testing.clear_caches ();
       Keeper_approval_queue.For_testing.reset_runtime_state ();
       Audit.For_testing.reset_store ();
       Fs_compat.remove_tree base_path)
@@ -254,7 +252,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
   in
   let reads_keeper = String.equal mine in
   let read_by_operator () = gate (exec_ok ~config ~reads_keeper query) in
-  (* First, so the reader below comes after a full answer was cached. *)
+  (* First, so the reader below comes after a full answer. *)
   Alcotest.(check (list (list string)))
     "a caller that resolves requests gets every Keeper's"
     [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
@@ -979,36 +977,24 @@ let test_recent_resolved_paging_and_clamping () =
     (corrupt |> member "error" |> to_string)
 ;;
 
-(* 6. Warm cache hit, force bypass, and Audit.subscribe_written invalidation. *)
-let test_warm_cache_hit_force_and_invalidation () =
+(* 6. A decision is in the very next answer. *)
+let test_a_decision_is_in_the_next_answer () =
   with_workspace @@ fun ~base_path ~config ->
-  Graphql_dashboard_gate.For_testing.clear_caches ();
-  let q_cached =
+  let query =
     "{ dashboardGate(limit: 10, windowMinutes: 60) { recentResolved { __typename ... on DashboardGateRecentResolvedReady { items { approvalId } } } } }"
   in
-  let q_force =
-    "{ dashboardGate(force: true, limit: 10, windowMinutes: 60) { recentResolved { __typename ... on DashboardGateRecentResolvedReady { items { approvalId } } } } }"
+  let decided () =
+    let open Yojson.Safe.Util in
+    exec_ok ~config query
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+    |> member "items"
+    |> to_list
+    |> List.map (fun r -> r |> member "approvalId" |> to_string)
   in
-  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
-  Alcotest.(check int)
-    "cold read is 1 miss"
-    1
-    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
-  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
-  Alcotest.(check int)
-    "warm repeat hits cache (still 1 miss)"
-    1
-    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
-  ignore (exec_ok ~config q_force : Yojson.Safe.t);
-  Alcotest.(check int)
-    "force:true bypasses cache (2 misses)"
-    2
-    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
-  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
-  Alcotest.(check int)
-    "post-force repeat hits cache (still 2 misses)"
-    2
-    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  Alcotest.(check (list string)) "nothing decided yet" [] (decided ());
+  Alcotest.(check (list string)) "asked again" [] (decided ());
   let now = Unix.gettimeofday () in
   ignore
     (Audit.record_resolved
@@ -1025,23 +1011,7 @@ let test_warm_cache_hit_force_and_invalidation () =
        ~extra_fields:[]
        ()
      : Audit.resolved_receipt);
-  let open Yojson.Safe.Util in
-  let after =
-    exec_ok ~config q_cached
-    |> member "data"
-    |> member "dashboardGate"
-    |> member "recentResolved"
-    |> member "items"
-    |> to_list
-  in
-  Alcotest.(check int)
-    "audit write invalidates cache immediately (3 misses)"
-    3
-    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
-  Alcotest.(check (list string))
-    "newly written resolved row visible immediately"
-    [ "ap-live-write" ]
-    (List.map (fun r -> r |> member "approvalId" |> to_string) after)
+  Alcotest.(check (list string)) "the decision is there" [ "ap-live-write" ] (decided ())
 ;;
 
 let graphql_pool_jobs () =
@@ -1131,9 +1101,9 @@ let () =
             `Quick
             test_recent_resolved_paging_and_clamping
         ; Alcotest.test_case
-            "warm cache hit, force bypass, and Audit.subscribe_written invalidation"
+            "a decision is in the next answer"
             `Quick
-            test_warm_cache_hit_force_and_invalidation
+            test_a_decision_is_in_the_next_answer
         ] )
     ]
 ;;

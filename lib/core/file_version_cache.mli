@@ -131,4 +131,39 @@ module Strict : sig
   val clear : 'a t -> unit
   (** Drop all cached entries, advance the invalidation epoch, and detach all
       in-flight slots. *)
+
+  (** A value read from several files and directories. *)
+  module Paths : sig
+    type seen
+    (** What stood at each of some paths: a version, or nothing. *)
+
+    val see : started:float -> string list -> seen option
+    (** [started] is a time taken before the paths were chosen. [None] when a
+        value read from these paths now must not be kept: one is a symbolic
+        link or a special file, cannot be examined, or was not {!settled} at
+        [started]. *)
+
+    val unchanged : seen -> bool
+    (** Whether each path still holds what it held. *)
+
+    type ('key, 'a) t
+
+    val create : ?max_entries:int -> unit -> ('key, 'a) t
+    (** At most [max_entries] keys, [256] when it is left out. *)
+
+    val load :
+      ('key, 'a) t
+      -> 'key
+      -> paths:(unit -> string list option)
+      -> decode:(unit -> ('a, 'e) result)
+      -> ('a, 'e) result
+    (** The value kept for the key while every path it was read from is
+        {!unchanged}, and [decode ()] otherwise. [paths] names all of them,
+        with a directory for each list of names the value depends on; a file
+        that may appear later is named although it is missing. An [Error] is
+        not kept, nor is a value for which [paths] answers [None]. *)
+
+    val forget : ('key, 'a) t -> 'key -> unit
+    (** Drop what is kept for the key. A writer calls it after it writes. *)
+  end
 end

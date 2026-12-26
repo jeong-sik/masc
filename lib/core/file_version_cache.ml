@@ -464,4 +464,82 @@ module Strict = struct
             { version = after; value = Some value; readers = 0 })
     | Some _ | None -> ()
   ;;
+
+  module Paths = struct
+    type state =
+      | Missing
+      | There of version
+
+    type seen = (string * state) list
+
+    (* [None] for what cannot stand for a value: a link says nothing of what
+       it points at, and a path that cannot be examined may be anything. *)
+    let state_of path =
+      match Unix.lstat path with
+      | { Unix.st_kind = Unix.S_REG | Unix.S_DIR; _ } as stats ->
+        Some (There (version_of_stats stats))
+      | { Unix.st_kind =
+            Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+        ; _
+        } -> None
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Missing
+      | exception Unix.Unix_error _ -> None
+    ;;
+
+    let see ~started paths =
+      let rec go seen = function
+        | [] -> Some (List.rev seen)
+        | path :: rest ->
+          (match state_of path with
+           | Some Missing -> go ((path, Missing) :: seen) rest
+           | Some (There version) when settled ~now:started version ->
+             go ((path, There version) :: seen) rest
+           | Some (There _) | None -> None)
+      in
+      go [] paths
+    ;;
+
+    let unchanged seen =
+      List.for_all
+        (fun (path, before) ->
+           match before, state_of path with
+           | Missing, Some Missing -> true
+           | There before, Some (There now) -> same_version before now
+           | Missing, (Some (There _) | None) | There _, (Some Missing | None) -> false)
+        seen
+    ;;
+
+    type ('key, 'a) t =
+      { kept : ('key, seen * 'a) Hashtbl.t
+      ; mutex : Mutex.t
+      ; max_entries : int
+      }
+
+    let create ?(max_entries = 256) () =
+      let max_entries = max 1 max_entries in
+      { kept = Hashtbl.create (min max_entries 32); mutex = Mutex.create (); max_entries }
+    ;;
+
+    let forget t key = Mutex.protect t.mutex (fun () -> Hashtbl.remove t.kept key)
+
+    let keep t key entry =
+      Mutex.protect t.mutex (fun () ->
+        if (not (Hashtbl.mem t.kept key)) && Hashtbl.length t.kept >= t.max_entries
+        then Hashtbl.clear t.kept;
+        Hashtbl.replace t.kept key entry)
+    ;;
+
+    let load t key ~paths ~decode =
+      match Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.kept key) with
+      | Some (seen, value) when unchanged seen -> Ok value
+      | Some _ | None ->
+        let started = Unix.gettimeofday () in
+        let seen = Option.bind (paths ()) (see ~started) in
+        let decoded = decode () in
+        (match decoded, seen with
+         | Ok value, Some seen when unchanged seen -> keep t key (seen, value)
+         | (Ok _ | Error _), (Some _ | None) -> forget t key);
+        decoded
+    ;;
+  end
 end

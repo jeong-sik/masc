@@ -60,7 +60,6 @@ let with_workspace f =
   Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
   Keeper_approval_queue.For_testing.reset_runtime_state ();
   Audit.For_testing.reset_store ();
-  Graphql_dashboard_gate.For_testing.clear_caches ();
   let base_path = temp_dir () in
   let config = Workspace.default_config base_path in
   Eio_main.run @@ fun env ->
@@ -72,7 +71,6 @@ let with_workspace f =
       Keeper_registry.For_testing.clear ();
       Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
       Keeper_runtime.reset_test_state base_path;
-      Graphql_dashboard_gate.For_testing.clear_caches ();
       Keeper_approval_queue.For_testing.reset_runtime_state ();
       Audit.For_testing.reset_store ();
       Config_dir_resolver.reset ();

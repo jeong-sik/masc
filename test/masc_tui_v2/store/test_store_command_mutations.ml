@@ -554,6 +554,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   submitted ~repeat:"daily 09:15 Asia/Seoul" "" None
     (Wire_schedules.Daily
        { hour = 9; minute = 15; second = 0; timezone = "Asia/Seoul" });
+  submitted ~repeat:"daily 10:00 Europe/London" "" None
+    (Wire_schedules.Daily
+       { hour = 10; minute = 0; second = 0; timezone = "Europe/London" });
   submitted ~repeat:"DAILY 23:00:05 +05:30" "1d" (Some 86400)
     (Wire_schedules.Daily
        { hour = 23; minute = 0; second = 5; timezone = "+05:30" });
@@ -579,7 +582,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       ("daily 09:00", "");
       ("daily 09:0 KST", "");
       ("daily 24:00 KST", "");
-      ("daily 10:00 Europe/London", "");
+      ("daily 10:00 Europe//London", "");
       ("daily 10:00 UTC", "0s");
       ("cron 0 9 * * UTC", "");
       ("cron 0 9 31 2 * UTC", "");

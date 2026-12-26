@@ -27,6 +27,7 @@ Print Assumptions stopping_grants_no_controls.
 Print Assumptions stop_iff.
 Print Assumptions exact_grant.
 Print Assumptions Composition.guest_writer.
+Print Assumptions Composition.StoredMessage.guest_recheck_exact.
 Print Assumptions Composition.StoredMessage.a_guests_message_names_no_person.
 Print Assumptions Composition.StoredMessage.a_guests_message_acts_for_nobody.
 Print Assumptions no_partial_multi.

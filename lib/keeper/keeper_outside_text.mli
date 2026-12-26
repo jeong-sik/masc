@@ -28,10 +28,10 @@ val check :
   input:Yojson.Safe.t ->
   decision
 (** [Run] means the ordinary tool policy still decides the call.
-    [before_review] may wait once for a selected outgoing effect whose
-    original Slack app is being verified. If verification overlapped turn
-    setup, match the saved route to the writer admitted at turn start.
-    Capture that concrete sender before calculating the review scope.
+    A Slack turn must retain its original sender and registration for each call,
+    even when no rule selects it. [before_review] may wait once
+    while the app is being verified. After waiting, read the rules and
+    resolve the target again before checking the saved route.
     [approval_requested] captures a Slack review when ordinary policy has
     already asked for a decision even if no Patchbay rule selected it.
     A call that must ask while the accounts cannot be read is [Reject]:

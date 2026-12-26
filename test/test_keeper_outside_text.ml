@@ -397,6 +397,28 @@ let owner_observation ?(thread_ts = None) (installation : F.t) =
   | _ -> fail "expected an owner registration"
 ;;
 
+let test_rule_changes_during_verification () =
+  with_slack @@ fun () ->
+  with_session ~source:(fun installation -> owner_observation installation)
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let check_after_change ~enabled =
+    write ~enabled:(not enabled);
+    verifying ();
+    let before_review () =
+      write ~enabled;
+      hello ~team ~app_id:"A0LUNA";
+      Ok ()
+    in
+    match Outside.check ~before_review turn ~identity_tool_index ~tool_name ~input with
+    | Ask _ -> check bool "a disabled rule cannot hold the call" true enabled
+    | Run -> check bool "a newly enabled rule must hold the call" false enabled
+    | Reject detail -> fail detail
+  in
+  check_after_change ~enabled:true;
+  check_after_change ~enabled:false
+;;
+
 (* A row that names an answer in the same conversation holds the post there
    and leaves a post elsewhere to the rows that name that one. Rows that could
    not be read hold what leaves the conversation, and an answer nobody asked
@@ -582,6 +604,29 @@ let test_auto_owner ~rechecking () =
     ~clock ~installation ~turn ~other_task:(restart ~current_task_id:another_task ())
 ;;
 
+(* Neither call needs a question. An invitation still has to belong to
+   the turn that is about to use the tool. *)
+let check_unselected ~write turn ~live =
+  let check_hook name args =
+    let event = Agent_core.Hooks.PreToolUse
+        { invocation = invocation (); tool_name = name; input = args; usage = None } in
+    let on_review _ = fail "an unselected effect cannot open a question" in
+    match Outside.before_call turn ~identity_tool_index ~on_review event with
+    | Continue -> true
+    | Block _ -> false
+    | AdjustParams _ | ElicitInput _ | ElicitToolApproval _ | HookFailed _ | Nudge _ ->
+      fail "expected the host to allow or refuse the call"
+  in
+  let read = check_hook "Read" (`Assoc ["file_path", `String "a.ml"]) in
+  write ~enabled:false;
+  let execute =
+    Fun.protect ~finally:(fun () -> write ~enabled:true)
+      (fun () -> check_hook tool_name input)
+  in
+  check (pair bool bool) "unselected and unconfigured calls require the same invitation"
+    (live, live) (read, execute)
+;;
+
 let test_slack_sender () =
   with_slack @@ fun () ->
   let team = "T0TEAM1" and user = "U0GUEST1" and owner = "U0OWNER" in
@@ -616,7 +661,7 @@ let test_slack_sender () =
     grant_admin installation;
     Some (route installation (grant installation original))
   in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write:_ ->
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
   let environment = Runtime_account_access.Multi_account_zone installation.zone in
@@ -624,6 +669,7 @@ let test_slack_sender () =
     (Slack_sender_access.may_post_approval environment ~keeper:keeper_name
        ~app_workspace:(Some team) channel);
   ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  check_unselected ~write turn ~live:true;
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   let review = match call () with
     | Ask review -> review
@@ -757,6 +803,7 @@ let test_slack_sender () =
   let delayed = setup_during_hello () in
   hello ~team ~app_id:"A0LUNA";
   let obsolete () =
+    check_unselected ~write turn ~live:false;
     check bool "the original request expired" true
       (Outside.check_reviewer review reviewer = Registry.Obsolete);
     (match call () with
@@ -780,6 +827,7 @@ let test_slack_sender () =
    | Reject _ -> ()
    | Ask _ | Run -> fail "restarting cannot revive an expired Slack route");
   let restarted = restart ~continuation:(Some next_route) () in
+  check_unselected ~write restarted ~live:true;
   (match Outside.check restarted ~identity_tool_index ~tool_name ~input with
    | Ask next -> check bool "reinviting the same sender changes the approval"
                    false (Yojson.Safe.equal scope (Outside.scope next))
@@ -1356,6 +1404,8 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "a rule changes during Slack verification" `Quick
+                    test_rule_changes_during_verification
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
                 ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat

@@ -220,7 +220,8 @@ let answers_past_unread_rules turn ~rules (kind : Law.effect_kind) =
   | (Other_channel | Refused | Unverified _ | Guest _ | Manager _), _, _ -> false
 ;;
 
-let check ?before_review ?(approval_requested = false) turn ~identity_tool_index ~tool_name ~input =
+let rec check ?before_review ?(approval_requested = false) turn
+    ~identity_tool_index ~tool_name ~input =
   (* The ordinary tool policy may already have asked. Bind that question
      to this Slack request without introducing any new prompts. *)
   let bind_slack =
@@ -228,35 +229,40 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
     | Other_channel -> false
     | Refused | Unverified _ | Guest _ | Manager _ | Observation -> approval_requested
   in
-  let keeper = turn.meta.name in
+  (* A rule chooses which calls to review. Even an unselected call needs
+     the original sender. Check after resolving the target, which can wait.
+     If we waited for the app, read the rules and resolve the target anew. *)
+  let with_sender proceed =
+    let snapshot = lazy (facts turn) in
+    match sender_status turn snapshot, before_review with
+    | Pending Registry.Slack_verification, Some wait ->
+      (match wait () with
+       | Error reason -> Reject reason
+       | Ok () -> check ~approval_requested turn ~identity_tool_index ~tool_name ~input)
+    | Pending Registry.Authority_snapshot, _ | Pending Slack_verification, None ->
+      Reject "This Slack request cannot be verified yet. The tool did not run."
+    | Changed, _ ->
+      Reject "This Slack request is no longer authorized. The tool did not run."
+    | Current turn, _ -> proceed turn snapshot
+  in
   match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
-  | None -> Run
+  | None -> with_sender (fun _ _ -> Run)
   | Some (rules, described) ->
     let may_ask kind =
       match rules with
       | Law.Rules_read rows -> Law.askable kind && List.exists (Law.rule_asks kind) rows
       | Law.Rules_unread -> Law.outward kind
     in
-    let resolve = classify turn ~identity_tool_index ~tool_name ~input in
     match target_of turn described with
     | Error reason -> Reject reason
-    | Ok target
-      when not
-             (bind_slack || may_ask target.kind
-              || answers_past_unread_rules turn ~rules target.kind) -> Run
     | Ok target ->
-      let kind = target.kind in
-      let unread_rules = answers_past_unread_rules turn ~rules kind in
-      let rec capture prepare =
-        let snapshot = lazy (facts turn) in
-        match sender_status turn snapshot, prepare with
-        | Pending Registry.Slack_verification, Some wait ->
-          (match wait () with Error reason -> Reject reason | Ok () -> capture None)
-        | Pending Registry.Authority_snapshot, _ | Pending Slack_verification, None ->
-          Reject "This Slack request cannot be verified yet. The tool did not run."
-        | Changed, _ ->
-          Reject "This Slack request is no longer authorized. The tool did not run."
-        | Current turn, _ ->
+      with_sender (fun turn snapshot ->
+        let kind = target.kind in
+        let unread_rules = answers_past_unread_rules turn ~rules kind in
+        if not (bind_slack || may_ask kind || unread_rules) then Run
+        else
+          let keeper = turn.meta.name in
+          let resolve = classify turn ~identity_tool_index ~tool_name ~input in
           let writers = record turn in
           let facts = Lazy.force snapshot in
           let answerer = answerer_of turn ~rules ~writers ~facts kind in
@@ -280,9 +286,7 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
                      needs approval is unknown. The tool did not run."
                 | true, [] when not bind_slack -> Run
                 | true, [] | false, _ ->
-                  Ask { turn; tool_name; input; resolve; target; writers; facts; answerer }))
-      in
-      capture before_review
+                  Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })))
 ;;
 
 let answerer review = review.answerer

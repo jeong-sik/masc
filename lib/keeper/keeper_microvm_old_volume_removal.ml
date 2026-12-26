@@ -1,5 +1,4 @@
 module Record = Keeper_microvm_volume_record
-module Choice = Keeper_microvm_volume_choice
 module Old = Keeper_microvm_old_volumes
 module Microvm = Keeper_sandbox_microvm
 module Claims = Keeper_sandbox_microvm_volume_claims
@@ -67,26 +66,12 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record k
   let* older_work = Microvm.work_volume_name ~keeper_name in
   let not_withdrawn = ref None in
   let claims volume_name =
-    let* observed =
-      Claims.read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
-    in
-    let* departed, withdraw = Claims.departures ~base_path observed in
-    let failures =
-      List.filter_map
-        (fun entry ->
-           match
-             Claims.withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry
-           with
-           | Ok () -> None
-           | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail))
-        withdraw
-    in
-    match failures with
-    | [] -> Ok { Choice.paths = observed.claimed; departed }
-    | _ :: _ ->
-      let detail = String.concat "; " failures in
-      not_withdrawn := Some detail;
-      Error detail
+    Claims.observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image
+    |> Result.map_error (function
+      | Claims.Claims_unreadable detail -> detail
+      | Claims.Withdrawal_failed detail ->
+        not_withdrawn := Some detail;
+        detail)
   in
   let+ old =
     Old.list ~base_path ~keeper_name ~record ~listed ~claims

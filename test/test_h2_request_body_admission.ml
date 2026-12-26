@@ -876,6 +876,85 @@ sources=[
     Yojson.Safe.Util.(member "installation_id" other |> to_string);
   check bool "reading did not modify the remaining declaration" true (Sys.file_exists second))
 
+let test_installation_owner_reads () = with_gateway (fun ~fx ~base_path ~clock handler ->
+  Masc_test_deps.with_server_eio_ready @@ fun () ->
+  let state = match Server_auth.For_testing.snapshot_server_state () with
+    | Some state -> state | None -> fail "server state missing" in
+  let config = Masc.Mcp_server.workspace_config state in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let directory = Masc.Lane_addon_config.directory ~config_root in
+  Fs_compat.mkdir_p directory;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"alice" ~engine_name:"alice";
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.admin_user_id
+    ~keeper_id:"bob" ~engine_name:"bob";
+  let manifest = install_package ~base_path "reports" "Reports" in
+  write_file manifest (package_manifest "Reports" ^ "[world.outputs.report]\nall_lanes=true\n");
+  let storage = install_package ~base_path "private-storage" "Storage" in
+  write_file storage (package_manifest "Storage" ^ "[world]\nshared_storage=true\n");
+  let install path id extra =
+    write_file (Filename.concat directory (id ^ ".toml"))
+      (Printf.sprintf "id=%S\nrun_id=\"demo\"\nenabled=false\nmanifest_path=%S\n%s\n[binding]\nsources=[]\n"
+         id path extra)
+  in
+  let inbox keeper = Printf.sprintf {|[[webhooks]]
+id="intake"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="report"
+secret_name="signing"
+|} keeper in
+  install manifest "shared" "";
+  install manifest "mine" (inbox "alice");
+  install manifest "theirs" (inbox "bob");
+  install storage "operator" "operator_authority=true";
+  (match Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory with
+   | Ok () -> () | Error detail -> fail detail);
+  let get headers path =
+    exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path in
+  let read headers path =
+    let answer = get headers path in
+    check int path 200 answer.status;
+    Yojson.Safe.from_string answer.body in
+  let inventory headers =
+    let open Yojson.Safe.Util in
+    read headers "/api/v1/lane-addons?include_retained=false"
+    |> member "configuration" |> member "declarations" |> to_list
+    |> List.map (fun d -> member "id" d |> to_string) |> List.sort String.compare in
+  let inspect id = query "/api/v1/lane-addons/impact" "installation_id" id in
+  let member_headers = Masc_test_rbac_fixture.worker_headers fx in
+  let operator_headers = Masc_test_rbac_fixture.admin_headers fx in
+  let visible = inventory member_headers in
+  check (list string) "a person sees the shared installation and their Keeper's"
+    ["mine"; "shared"] visible;
+  List.iter (fun id ->
+    let impact = read member_headers (inspect id) in
+    let open Yojson.Safe.Util in
+    let items = member "items" impact |> to_list in
+    check string "listing and inspection have the same owner" id (member "installation_id" impact |> to_string);
+    check bool "the owner can read the same output jack as Patchbay" true
+      (List.exists (fun item -> member "kind" item = `String "patch_out"
+          && member "name" item = `String ("addon:demo/" ^ id ^ ".out.report")) items);
+    check bool "no operator address on a member's read" false
+      (List.exists (fun item -> member "kind" item = `String "endpoint") items)) visible;
+  List.iter (fun id ->
+    check int "the other Keeper and operator are hidden from the member"
+      404 (get member_headers (inspect id)).status) ["theirs"; "operator"; "unknown"];
+  let all = inventory operator_headers in
+  check (list string) "the operator sees all four declarations" ["mine"; "operator"; "shared"; "theirs"] all;
+  List.iter (fun id -> ignore (read operator_headers (inspect id))) all;
+  let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let shown = read headers (inspect "mine") in
+  let removal = Yojson.Safe.to_string (`Assoc [
+    "mode", `String "remove"; "file_name", `String "mine.toml";
+    "expected_source_revision", Yojson.Safe.Util.member "source_revision" shown ]) in
+  let refused = exchange ~clock ~handler ~meth:`POST
+      ~headers:(("content-type", "application/json") :: headers)
+      ~send:(send_whole removal) "/api/v1/lane-addons/declaration" in
+  check int "reading an installation gives no permission to remove it" 403 refused.status;
+  check bool "the declaration was not removed" true (Sys.file_exists (Filename.concat directory "mine.toml")))
+
 let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path ~clock handler ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let manifest = install_package ~base_path "catalog-fixture" "HTTP2 package" in
@@ -993,6 +1072,7 @@ let () =
           test_mcp_rbac_refusal_preserves_request_ids])
     ; ("package catalog", [
         test_case "a declaration owns its addresses and their visibility" `Quick test_installation_impact;
+        test_case "listings, connections and jacks follow the same person's Keeper" `Quick test_installation_owner_reads;
         test_case "H2 read auth and payload parity" `Quick test_package_h2_read_auth_and_payloads;
         test_case "active linked worktree controls discovery and preview" `Quick test_package_active_worktree_payloads])
     ; ( "body ceiling"

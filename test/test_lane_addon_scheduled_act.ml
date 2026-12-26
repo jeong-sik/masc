@@ -617,6 +617,33 @@ let with_accounts f =
         f ~clock ~config ~worker ~accounts ~own ~serve;
         switch_off ()))
 
+let test_inspection_follows_the_running_owner () =
+  with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own ~serve ->
+    let member = Lane_addon_visibility.reader_of_request
+        { Auth_gate.principal = Authz_types.Principal.Human accounts.worker_user_id;
+          binding = Auth_gate.Session (Authz_browser_session.Cookie.session_id accounts.worker_session);
+          pat_binding = Authz_types.Pat_binding.Not_pat; role = Masc_domain.Worker;
+          narrowing = Auth.Unnarrowed } in
+    let declaration () =
+      let manager = Lane_addon_instance.manager config in
+      match manager.configuration_status with
+      | None -> fail "missing configuration"
+      | Some reading ->
+          match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id "quiz")
+              reading.snapshot.declarations with
+          | Some d -> d | None -> fail "missing installation"
+    in
+    let inspected d = Option.map fst (Lane_addon_snapshot.current_output ~config ~reader:member d) in
+    serve (One_keeper own);
+    let mine = declaration () in
+    let id = match live_instance config with Some id -> id | None -> fail "expected a ready worker" in
+    check (option string) "the account can read the output of its own Keeper's worker"
+      (Some id) (inspected mine);
+    serve The_operator;
+    check (option string) "the replacement cannot lend a page to the old settings" None (inspected mine);
+    check (option string) "the same account cannot inspect the operator's worker"
+      None (inspected (declaration ())))
+
 let automated id : Schedule_domain.actor =
   { id; kind = Schedule_domain.Automated_actor; display_name = None }
 
@@ -787,6 +814,8 @@ let () =
             test_removing_a_keeper_cancels_the_lane_actions_it_scheduled
         ; test_case "an act on a Keeper's installation is judged as its scheduler" `Quick
             test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
+        ; test_case "the output behind an installation page follows its running owner" `Quick
+            test_inspection_follows_the_running_owner
         ; test_case "an act on the operator's installation needs an administrator now" `Quick
             test_an_act_on_the_operators_installation_needs_an_administrator_now
         ; test_case "only the next occurrence uses a new grant" `Quick

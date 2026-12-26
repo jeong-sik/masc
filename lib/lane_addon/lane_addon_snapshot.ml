@@ -118,6 +118,25 @@ let configuration_json ?(detail = Whole) m ~(reader : Lane_addon_visibility.read
           |> fun listed -> listed @ unreadable);
         "declarations", `List (reading.Lane_addon_instance.snapshot.declarations |> List.filter (fun (d : Lane_addon_config.declaration) -> visible d.id)
           |> List.map declaration)] @ superseded)
+(* Inspecting a page is a read of the installation, not a call to a tool
+   exported under a Keeper's name. Check its actual running owner, too. *)
+let current_output ~config ~reader (d : Lane_addon_config.declaration) =
+  Eio_context.run_on_owner_domain (fun () ->
+    let root = Lane_addon_instance.store_directory config in
+    match Hashtbl.find_opt Lane_addon_instance.managers root with
+    | None -> None
+    | Some manager ->
+        let matches (e : Lane_addon_instance.entry) =
+          match e.configuration, Lane_addon_instance.readiness e with
+          | None, _ | Some _, (Unready _ | Gone) -> false
+          | Some owner, Ready _ ->
+              String.equal owner.id d.id && String.equal owner.revision d.revision
+              && String.equal e.run_id d.run_id in
+        match List.filter matches (Lane_addon_instance.entries manager) with
+        | [e] when d.enabled && not e.observation_failed && Lane_addon_visibility.reads reader e.visibility ->
+            Some (e.instance_id, e.output)
+        | [] | [_] | _ :: _ :: _ -> None)
+
 (* Nearly every retained binding is a detached instance, so a reader that
    shows only what runs asks for [Live_only] and none of them is opened. The
    directory is listed either way: one that cannot be fails every reader. *)

@@ -385,7 +385,7 @@ export function startKeeperOAuthPopupFlow(params: {
       return
     }
 
-    // Immediate attachment (e.g., github_cli already authenticated)
+    // Attached at once: a service with no sign-in, or one whose token the operator filed.
     if (res.value.attached === true && !res.value.authorize_url) {
       const msg = typeof res.value.message === 'string'
         ? res.value.message

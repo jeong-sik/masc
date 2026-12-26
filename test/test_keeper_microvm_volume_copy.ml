@@ -659,6 +659,18 @@ let test_removal_needs_the_marked_record () =
       answer
     in
     refused "the mark disappeared during the listing" (try_remove ~run:lose_mark machine);
+    let kept = path ^ ".kept" in
+    let preserved = read kept in
+    let decision =
+      Choice.decide ~base_path ~keeper_name ~created_at ~record:(Record.load ~base_path ~keeper_name)
+        ~listed:(Ok machine.volumes)
+        ~legacy_claims:(fun () -> Alcotest.fail "the older volume was inspected")
+    in
+    (match decision with
+     | Choice.Unknown _ -> ()
+     | _ -> Alcotest.fail "boot accepted a retained record without its primary");
+    refused "a retry cannot replace the missing primary" (try_remove ~run:(run machine) machine);
+    Alcotest.(check string) "the retained ownership record is unchanged" preserved (read kept);
     write path saved;
     remove machine;
     Alcotest.(check (list string)) "the restored record selects the new volume" [ current ]

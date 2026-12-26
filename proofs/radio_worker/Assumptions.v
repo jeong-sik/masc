@@ -10,3 +10,6 @@ Print Assumptions configuration_changes_are_private_and_observed.
 
 Print Assumptions a_conflict_keeps_the_running_lineup.
 Print Assumptions failed_reads_never_show_a_stale_schedule.
+
+Print Assumptions availability_requires_a_checked_setting.
+Print Assumptions unreadable_settings_do_not_hide_the_station.

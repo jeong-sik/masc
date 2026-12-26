@@ -120,6 +120,9 @@ let sign_in t (login : Logins.spotify) =
   | Some (token, told) when Logins.is_visible token -> Ok (token, used_for told)
   | Some _ | None -> Error "Spotify gave no token"
 
+(* A reload cannot leave the answer of a pending sign-in in the new cache. *)
+let forget_spotify t = Eio.Mutex.use_ro t.signing_in (fun () -> t.token <- None)
+
 (* Searches that need a token at the same time wait for the first to get one. *)
 let token t login =
   Eio.Mutex.use_ro t.signing_in @@ fun () ->

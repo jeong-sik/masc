@@ -14,7 +14,7 @@ type change =
   | Set of string * Lineup.timetable
   | Clear of string
 
-type request = Status | Change of change
+type request = Status | Reload | Change of change
 
 let invalid result =
   Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason }) result
@@ -54,10 +54,11 @@ let request args =
   else
     match action with
     | "status" -> Ok Status
+    | "reload" -> Ok Reload
     | "open_channel" -> let* id = channel_id fields in let+ edit = opening fields id in Change edit
     | "set_schedule" -> let* id = channel_id fields in let+ edit = set fields id in Change edit
     | "clear_schedule" -> let+ id = channel_id fields in Change (Clear id)
-    | _ -> Command.refused "invalid_action" "Expected status, open_channel, set_schedule or clear_schedule"
+    | _ -> Command.refused "invalid_action" "Expected status, reload, open_channel, set_schedule or clear_schedule"
 
 let text s = `String s
 let names xs = `List (List.map text xs)

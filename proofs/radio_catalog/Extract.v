@@ -16,4 +16,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_catalog_laws.ml"
   updated others automatic settled ask_again looked_for rank_of before
-  nearness_of ranked shown examined shortlisted reserve_source may_announce.
+  nearness_of ranked shown examined shortlisted reserve_source may_announce seed_reference seed_source.

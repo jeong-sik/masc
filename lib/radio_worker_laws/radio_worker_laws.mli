@@ -48,3 +48,10 @@ type settings_problem =
 | Records_problem
 
 val for_status : settings_problem -> 'a1 option -> 'a1 option
+
+type service_report =
+| Report_available of bool
+| Warn_unavailable
+| Refuse_reload
+
+val service_setting : bool -> bool option -> service_report

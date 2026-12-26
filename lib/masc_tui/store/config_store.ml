@@ -1847,6 +1847,26 @@ let new_keeper_name_field_key = "__masc_new_keeper_name__"
 
 let is_editing_field t = Option.is_some t.editing_field_key
 
+let focus_correction ~full_key t =
+  if is_editing_field t || not (String.equal (String.trim t.search_query) "") then None
+  else
+    let matches (f : Wire_config.schema_field) =
+      f.writable && not f.secret && String.equal f.full_key full_key
+    in
+    tree_sections t
+    |> List.find_opt (fun (s : settings_tree_section) -> List.exists matches s.fields)
+    |> Option.map (fun (s : settings_tree_section) ->
+           let cid = Wire_config.config_category_to_string s.category in
+           let next =
+             { t with
+               active_tab = s.tab;
+               collapsed_categories = String_set.remove cid t.collapsed_categories;
+               settings_pane = Pane_inspector;
+             }
+           in
+           preserve_selection_after_schema_update ~prev_sec_id:(Some s.section_id)
+             ~prev_field_key:(Some full_key) next)
+
 let is_editing_new_keeper_name t =
   match t.editing_field_key with
   | Some k -> String.equal k new_keeper_name_field_key

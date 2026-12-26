@@ -825,7 +825,7 @@ let validate_boot_fields ~target ~ops ~keeper_name
     let* () = instructions () in
     Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults
     |> Result.map ignore
-    |> Result.map_error (fun message -> None, message)
+    |> Result.map_error (fun (field, message) -> Some (Keeper_toml_key.full_name field), message)
 ;;
 
 let validate_patched_toml ~target ~after_text ~target_path

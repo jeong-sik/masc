@@ -258,6 +258,10 @@ val build_patch_request :
   dry_run:bool -> t -> (Wire_config.patch_request, string) result
 
 val is_editing_field : t -> bool
+
+val focus_correction : full_key:string -> t -> t option
+(** Select the editable field named by the server, leaving searches and ongoing edits alone. *)
+
 val is_editing_new_keeper_name : t -> bool
 val begin_edit_new_keeper_name : t -> t
 val begin_edit_field :

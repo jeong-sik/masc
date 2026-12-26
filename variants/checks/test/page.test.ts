@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { startBrowser } from '../src/eyes/browser.ts'
+import { draw } from '../src/eyes/look.ts'
+import { browser, drawing, start } from './program.ts'
+
+test('a page whose names hide those of its document is read like any other', { ...drawing, timeout: 300_000 }, async t => {
+  const { hello, told, draft } = await start(t)
+  await hello()
+  const page = (body: string, walker: string, children: string, id: string, style: string) =>
+    `<h1>느린빵</h1><img name="${walker}" alt="빵" width="40" height="40"><form name="${body}" style="padding:20px"><input name="${children}"><input name="${id}"><input name="${style}"><button>예약하기</button></form>`
+  const [hiding, plain] = await Promise.all([page('body', 'createTreeWalker', 'children', 'id', 'style'), page('a', 'b', 'c', 'd', 'e')].map(async html => told({ ask: 'draw', draft: await draft(html), frames: ['390'], brief: '' })))
+  assert.deepEqual(hiding!.bounds, plain!.bounds)
+  assert.equal(hiding!.frames[0]!.picture, plain!.frames[0]!.picture)
+})
+
+test('every font that a page writes with is asked for, also where no text stands', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const FONTS = ['First', 'Line', 'Point', 'Hint', 'Typed', 'Count', 'Choice']
+  const page = await draw(eyes, `<!doctype html><style data-from="fonts"></style><style>
+    p::first-letter{font-family:First} p::first-line{font-family:Line} li::marker{font-family:Point} input::placeholder{font-family:Hint}
+    input{font-family:Typed} b::before{content:"제" counter(n);font-family:Count} select{font-family:Choice}</style>
+    <p>느린빵</p><ol><li>목</li></ol><input placeholder="이름"><input value="윤"><b></b><select><option>금</option></select>`)
+  const asked = new Set((await page.wants({ width: 390, height: 844, fixed: false, dark: false })).flatMap(u => u.stack))
+  await page.close()
+  assert.deepEqual(FONTS.filter(f => !asked.has(f)), [])
+})
+
+test('a page that is too long for twice its size is shown as large as a picture can be', { ...drawing, timeout: 300_000 }, async t => {
+  const { hello, told, draft } = await start(t)
+  await hello()
+  const { say } = await told({ ask: 'look', draft: await draft('<style>body,p{margin:0}</style><p style="height:12000px">느린빵</p>'), frame: '390', scale: 2 })
+  assert.match(say[0]!, /^the whole page at 390, 390x12000px, /)
+})
+
+const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
+const LOAF = '#b5532a'
+
+test('a page that begins at its right side is pictured like one that begins at its left', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  // One box is wider than a phone. The other tells how far a picture was moved.
+  const WIDE = 600, SLIM = 200, HIGH = 200, END = 2 * DESK.height
+  const pictures = async (begins: string) => {
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;right:0;height:${HIGH}px;background:${LOAF}}</style>
+      <b style="top:0;width:${WIDE}px"></b><b style="top:${END - HIGH}px;width:${SLIM}px"></b>`), all = new Map<string, string>()
+    for (const frame of [PHONE, DESK]) {
+      const { width, height } = frame, { palette } = await page.see(frame), covered = palette.find(p => p.hex === LOAF)?.share ?? 0
+      assert.ok(Math.abs(covered - HIGH * (Math.min(WIDE, width) + SLIM) / (END * width)) < 0.01, `with "${begins}" the boxes cover ${covered} at ${width}`)
+      all.set(`all of it at ${width}`, (await page.picture()).toString('base64'))
+      // Chromium takes a picture that is as large as the screen in another way than all others.
+      all.set(`the second screen at ${width}`, (await page.picture({ x: 0, y: height, width, height })).toString('base64'))
+    }
+    await page.close()
+    return all
+  }
+  const usual = await pictures('')
+  for (const begins of ['dir="rtl"', 'style="writing-mode:vertical-rl"']) {
+    const other = await pictures(begins)
+    assert.deepEqual([...usual].filter(([name, picture]) => other.get(name) !== picture).map(([name]) => name), [], begins)
+  }
+})
+
+test('an element is pictured as far as somebody can scroll to it', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const look = async (begins: string, left: number, width: number) => {
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;top:300px;left:${left}px;width:${width}px;height:100px;background:${LOAF}}</style><b></b>`)
+    await page.see(PHONE)
+    const region = await page.find('b'), picture = region?.width && await page.picture(region)
+    await page.close()
+    return { width: region?.width, picture: picture && picture.toString('base64') }
+  }
+  assert.deepEqual(await look('', -40, 140), await look('', 0, 100))
+  assert.equal((await look('', -200, 140)).width, 0)
+  // A page that begins at its right side goes on to the left of the screen.
+  assert.deepEqual(await look('dir="rtl"', -40, 140), await look('', 0, 140))
+})

@@ -150,7 +150,10 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Addon_attach_form ->
       Say.resolve lang
         (Say.make ~ko:"수동 실행 · 등록 파일을 만들지 않습니다" ~en:"Manual run · no declaration will be created")
-  | Nav.Addon_detach_confirm { title; _ } ->
+  | Nav.Addon_detach_confirm { target = Nav.Remove_inactive _; title } ->
+      Say.resolve lang
+        (Say.make ~ko:("등록 해제 확인 · " ^ title) ~en:("Unregister · " ^ title))
+  | Nav.Addon_detach_confirm { target = Nav.Detach_worker _; title } ->
       Say.resolve lang
         (Say.make ~ko:("실행 분리 및 등록 해제 확인 · " ^ title)
            ~en:("Detach and unregister · " ^ title))
@@ -352,7 +355,7 @@ let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state)
         else if List.is_empty modal.fields then []
         else discord_file_rows model kind
 
-let detach_rows (model : Model.t) instance_id =
+let detach_rows (model : Model.t) removal =
   let say ko en = Say.resolve model.lang (Say.make ~ko ~en) in
   let incomplete = [ `Warning, say "연결에 미치는 영향을 모두 확인하지 못했습니다."
                                     "The affected connections could not all be checked." ] in
@@ -373,17 +376,27 @@ let detach_rows (model : Model.t) instance_id =
         @ (if data.complete then [] else incomplete))
     | Some (Impact _ | Journal _) | None -> incomplete
   in
-  match Runtime_addon_rows.selected model.runtime with
-  | Some (Installation (d, Some inst)) when String.equal inst.instance_id instance_id ->
+  match removal, Runtime_addon_rows.selected model.runtime with
+  | Nav.Remove_inactive file, Some (Installation (d, None))
+    when Option.exists (fun (target, _) -> target = removal)
+           (Addon_inspector_reads.selected_removal model.runtime) ->
+      [ `Warning, say "꺼진 설치의 등록 파일을 삭제합니다. 연결된 설정과 지난 기록은 남습니다."
+                      "Deletes this disabled installation's file. Connections and history remain.";
+        `Hint, file.source_path ]
+      @ summary d
+  | Nav.Remove_inactive _, _ ->
+      [ `Warning, say "선택한 설치가 바뀌었습니다. 닫고 다시 선택하세요."
+                      "The selected installation changed. Close and select it again." ]
+  | Nav.Detach_worker instance_id, Some (Installation (d, Some inst)) when String.equal inst.instance_id instance_id ->
       [ `Warning, say "실행을 멈추고 다음 등록 파일을 삭제합니다."
                       "This stops the worker and deletes its declaration.";
         `Hint, d.source_path ]
       @ summary d
-  | Some (Worker inst) when String.equal inst.instance_id instance_id
+  | Nav.Detach_worker instance_id, Some (Worker inst) when String.equal inst.instance_id instance_id
                             && Option.is_none inst.config_declaration_id ->
       [ `Hint, say "수동 실행만 멈춥니다. 등록 파일이 없습니다."
                    "This stops a manual run. It has no declaration file." ]
-  | Some (Installation _ | Worker _ | Record _ | Issue _) | None ->
+  | Nav.Detach_worker _, (Some (Installation _ | Worker _ | Record _ | Issue _) | None) ->
       [ `Warning, say "이 실행이 등록 파일을 소유하면 파일도 삭제합니다."
                       "If this worker owns a declaration, detach deletes that file." ] @ incomplete
 
@@ -401,7 +414,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let review_rows =
     (match kind with
-     | Nav.Addon_detach_confirm { instance_id; _ } -> detach_rows model instance_id
+     | Nav.Addon_detach_confirm { target; _ } -> detach_rows model target
      | _ -> discord_reply_rows model kind modal) [@warning "-4"]
   in
   let focused_field = List.nth_opt modal.fields modal.active_field in

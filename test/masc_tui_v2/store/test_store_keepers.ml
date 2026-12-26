@@ -1014,7 +1014,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   Alcotest.(check string) "addon attach JSON"
     {|{"manifest_path":"addons/browser/manifest.toml","run_id":"run-1","binding":{"mode":"local"}}|}
     (Yojson.Safe.to_string (Cmd.post_request_body attach_req));
-  let detach_req = Cmd.Post_lane_addon_detach { instance_id = "inst-1" } in
+  let detach_req = Cmd.Post_lane_addon_detach (Nav.Detach_worker "inst-1") in
   Alcotest.(check string) "addon detach path" "/api/v1/lane-addons/detach"
     (Cmd.post_request_path detach_req);
   Alcotest.(check string) "addon detach JSON" {|{"instance_id":"inst-1"}|}
@@ -1415,7 +1415,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     (List.exists
        (function
          | Cmd.Http_post
-             { req = Cmd.Post_lane_addon_detach { instance_id = "inst-browser-1" }; _ } ->
+             { req = Cmd.Post_lane_addon_detach (Nav.Detach_worker "inst-browser-1"); _ } ->
              true
          | _ -> false)
        (Cmd.flatten det_cmds));

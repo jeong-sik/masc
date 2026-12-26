@@ -967,9 +967,9 @@ let suites =
                 {m with runtime}
               in
               assert_removal
-                (function Nav.Addon_detach_confirm { instance_id = "inst-1"; _ } -> true | _ -> false)
+                (function Nav.Addon_detach_confirm { target = Nav.Detach_worker "inst-1"; _ } -> true | _ -> false)
                 "inst-1" ~refresh:refresh_addon
-                (function Cmd.Post_lane_addon_detach { instance_id = "inst-1" } -> true | _ -> false) m_ab;
+                (function Cmd.Post_lane_addon_detach (Nav.Detach_worker "inst-1") -> true | _ -> false) m_ab;
               let details = { m_ab with nav = { m_ab.nav with pane_index = 1 } } in
               let _, detail_cmds = press "O" details in
               Alcotest.(check bool) "a cached browser client does not own add-on detail" false

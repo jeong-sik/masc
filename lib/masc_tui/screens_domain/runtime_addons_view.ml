@@ -70,6 +70,9 @@ let list_keys (model : Model.t) =
       say lang "[c] 질문에 답하기" "[c] Answer"
   | Installations ->
       match Runtime_addons_store.selected_addon_instance rt with
+      | None when Rbac.is_allowed model.auth_session Rbac.Admin_only
+                  && Option.is_some (Addon_inspector_reads.selected_removal rt) ->
+          say lang "[x] 등록 해제 · [p] 패키지" "[x] Unregister · [p] Packages"
       | None -> say lang "[p] 패키지 찾기" "[p] Browse packages"
       | Some inst when Rbac.is_allowed model.auth_session Rbac.Admin_only
                        && Option.is_some (Wire_music.studio_instance inst) ->

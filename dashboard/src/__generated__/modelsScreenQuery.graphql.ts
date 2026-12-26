@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<38e2daddd2b7735918354a484410caf5>>
+ * @generated SignedSource<<bbc160276ac0b8f4166331158880a8ad>>
  * @relayHash 6d535d56c2de7cf2d794e8db58c59b2c
  * @lightSyntaxTransform
  */
@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ModelBilling = "API_KEY" | "LOCAL" | "SUBSCRIPTION" | "%future added value";
-export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "%future added value";
+export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "TABLE" | "%future added value";
 export type ModelMediaSeatKind = "MAKES_IMAGES" | "READS_IMAGES" | "%future added value";
 export type ModelServiceKind = "API" | "CLIENT" | "%future added value";
 export type ModelServiceStart = "BY_KEEPER" | "FIRST" | "%future added value";

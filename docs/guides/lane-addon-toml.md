@@ -764,16 +764,26 @@ host가 호출하지 않는다.
 
 ### 운영자에게 묻기
 
-manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에게 질문할 수 있다. 질문하는 쪽은 설치(선언 id 와 패키지 제목)이고, Keeper 를 깨우지 않는다.
+manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에게 질문할 수 있다. 질문하는 쪽은 설치(선언 id 와 패키지 제목)이고, 답은 패키지가 받는다. 패키지가 어떤 Keeper 를 대신해 물었으면 그 Keeper 도 답을 받는다.
 
-- 요청: `{"kind": "ask", "request_id", "questions", "context"}`. `questions` 는 Keeper 질문과 같은 모양이다(`question_id`, `header`, `prompt`, `choices`, `mode`, `free_text`). `request_id` 가 질문 id 다.
-- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
+- 요청: `{"kind": "ask", "request_id", "questions", "context", "keeper"}`. `questions` 는 Keeper 질문과 같은 모양이다(`question_id`, `header`, `prompt`, `choices`, `mode`, `free_text`). `request_id` 가 질문 id 다. `context` 와 `keeper` 는 빼도 된다.
+- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내거나 다른 `keeper` 를 적으면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
 - 운영자가 답할 때까지 결과는 주지 않고 `awaiting_operator` 로 기다린다. 답하면 그 설치의 주기가 돌아 `{"status": "answered", "answers", "responder", "answered_at"}` 를 준다. worker 가 내려가 있으면 답은 저장돼 있다가 다음 worker 가 질문을 다시 낼 때 전달된다.
 - 철회는 패키지만 한다: `{"kind": "withdraw_ask", "request_id", "ask_id", "reason"}`. 결과는 `withdrawn` 이고, 이미 답한 질문이면 `already_answered` 다. 그 뒤 질문 자체도 `{"status": "withdrawn"}` 로 끝난다.
-- 열린 질문은 `GET /api/v1/lane-addons/asks` 로 본다. 답한 질문과 철회한 질문까지 보려면 `include_resolved=true` 를 붙인다. 질문과 상태는 Keeper 질문 목록과 같은 모양이고, 각 줄에 `declaration_id` 와 `title` 이 붙는다.
+- 열린 질문은 `GET /api/v1/lane-addons/asks` 로 본다. 답한 질문과 철회한 질문까지 보려면 `include_resolved=true` 를 붙인다. 질문과 상태는 Keeper 질문 목록과 같은 모양이고, 각 줄에 `declaration_id`, `title`, `keeper` 가 붙는다.
 - 답은 `POST /api/v1/lane-addons/ask-answer` 에 `{"declaration_id", "ask_id", "answers", "session_id"}` 로 보낸다. `answers` 는 Keeper 질문에 답할 때와 같다. 운영자(admin) 토큰만 답할 수 있고, Keeper 토큰은 403 이다. 없는 질문은 404, 이미 답했거나 철회된 질문은 409, 질문에 맞지 않는 답은 400 이다.
 - `[world.asks]` 가 없는 패키지나 수동 Attach 의 질문은 `not_allowed` 다.
 - 기한은 없다. 열린 질문은 답하거나 철회할 때까지 열려 있다.
+
+**Keeper 를 대신한 질문.** Keeper 가 도구를 불러 부탁한 일을 사람에게 물을 때는 `keeper` 에 그 Keeper 의 이름을 적는다. 적지 않거나 `null` 이면 누구를 대신한 질문도 아니다. Keeper 이름이 될 수 없는 값이면 목록 전체를 읽지 않는다.
+
+- host 는 패키지가 적은 이름만 믿고 답을 보내지 않는다. 그 Keeper 가 이 설치의 도구를 부른 것을 서버가 보았을 때만 보낸다. 도구 호출이 끝나자마자 낸 질문은 본 것에 든다. `masc_lane_act` 로 시킨 액션은 도구 호출이 아니라서 세지 않는다. 설치가 보낸 webhook 을 전하느라 host 가 Keeper 이름으로 부른 것도 세지 않는다.
+- 보았는지는 질문을 기록할 때 한 번 정하고 질문과 함께 저장한다. 그 뒤로는 서버가 다시 켜져도 바뀌지 않는다. 도구를 부른 사실은 서버 메모리에만 있다. 그래서 부른 뒤 질문을 기록하기 전에 서버가 다시 켜지면 보지 못한 것이 된다.
+- 질문 목록의 `keeper` 는 `null` 이거나 `{"name", "called"}` 다. 보지 못했으면 `called` 가 `false` 이고 `detail` 에 까닭이 있다. 그때도 사람은 질문을 받지만 답은 패키지에만 간다.
+- 답하면 Keeper 는 답한 사람이 보낸 대화 메시지로 받는다. 대시보드에서 직접 쓴 메시지와 같은 길로 가고, 같은 권한을 본다. 메시지에는 패키지 제목, 질문, 고른 항목의 이름과 `choice_id`, 직접 쓴 말이 들어간다. 패키지가 쓴 말은 인용으로 표시한다.
+- 답을 보낸 응답의 `told` 가 결과를 말한다. 대신한 Keeper 가 없으면 `null`, 보냈으면 `{"keeper", "delivered": true}`, 못 보냈으면 `{"keeper", "delivered": false, "detail"}` 이다. 그 Keeper 가 없거나, 답한 사람이 그 Keeper 에게 쓸 수 없거나, Keeper 의 대기열이 받지 않으면 못 보낸다. 답은 그때도 저장된다.
+- 답을 먼저 저장하고 메시지를 보낸다. 그 사이에 서버가 꺼지면 패키지는 답을 받지만 Keeper 는 받지 못한다. 나중에 다시 보내지도 않는다. 메시지가 Keeper 의 대기열에 들어간 뒤에는 서버가 꺼져도 남는다.
+- 철회한 질문은 Keeper 에게 알리지 않는다.
 
 ### 공유 폴더
 

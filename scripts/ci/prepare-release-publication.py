@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 from release_behavior import load_profile
+from release_ref import version_tag
 
 PLATFORMS = ('macos-arm64', 'linux-x64', 'linux-arm64')
 COMPANIONS_MANIFEST = Path(__file__).resolve().parents[1] / 'release-companions.json'
@@ -50,28 +51,29 @@ def validate_run(run, repo, commit, run_id):
     require(run['status'] == 'completed' and run['conclusion'] == 'success', 'Release candidate verification has not succeeded')
 
 
-def check_tag_ancestor(repo, commit, main='main'):
-    """A release tag must name a commit main already contains.
+def candidate_ref(run: dict[str, object], tag: str) -> str:
+    head = run['head_branch']
+    if not isinstance(head, str):
+        raise ValueError('Missing RC ref')
+    ref = f'refs/tags/{tag}' if head == tag else f'refs/heads/{head}'
+    require(version_tag(ref) == tag, 'RC ref and version tag disagree')
+    return ref
 
-    v0.77.0 was tagged on a release bump that never reached main: the same
-    bump landed on main as a different commit (#54183), so
-    `git merge-base --is-ancestor v0.77.0 origin/main` answers 1 and
-    `git describe`/release-note ranges split. Publishing a tag whose commit is
-    not a main ancestor is refused here, before anything is staged.
-    """
-    comparison = api(repo, f'compare/{commit}...{main}')
-    behind = comparison['behind_by']
-    ahead = comparison['ahead_by']
-    require(
-        behind == 0,
-        f'version tag commit {commit} is not an ancestor of {main}: '
-        f'compare {commit}...{main} reports behind_by={behind}, ahead_by={ahead}; '
-        f'`git merge-base --is-ancestor {commit} origin/{main}` would exit 1, '
-        f'so a tag here would not be a main ancestor')
+
+def check_candidate(repo: str, run: dict[str, object], tag: str, commit: str) -> None:
+    ref = candidate_ref(run, tag)
+    if ref == f'refs/tags/{tag}':
+        # A tag-only dispatch has no independently selected release branch.
+        comparison = api(repo, f'compare/{commit}...main')
+        require(comparison['behind_by'] == 0, 'A tag-only RC must already be in main')
+        return
+    branch = api(repo, f'git/ref/{ref.removeprefix("refs/")}')
+    require(branch['ref'] == ref and branch['object']['type'] == 'commit'
+            and branch['object']['sha'] == commit, f'RC branch {ref} moved after verification')
 
 
 def check_tag(repo, tag, commit):
-    require(tag.startswith('v') and '/' not in tag, 'Expected a version tag')
+    version_tag(f'refs/tags/{tag}')
     obj = api(repo, f'git/ref/tags/{tag}')['object']
     seen = set()
     while obj['type'] == 'tag':
@@ -79,13 +81,13 @@ def check_tag(repo, tag, commit):
         seen.add(obj['sha'])
         obj = api(repo, f"git/tags/{obj['sha']}")['object']
     require(obj['type'] == 'commit' and obj['sha'] == commit, 'Version tag target changed')
-    check_tag_ancestor(repo, commit)
 
 
 def checked_run(repo, commit, run_id, tag):
     check_tag(repo, tag, commit)
     run = api(repo, f'actions/runs/{run_id}')
     validate_run(run, repo, commit, run_id)
+    check_candidate(repo, run, tag, commit)
     pages = api(repo, f'actions/workflows/release-candidate.yml/runs?head_sha={commit}&per_page=100', pages=True)
     runs = [row for page in pages for row in page['workflow_runs'] if row['head_sha'] == commit]
     require(runs and max(row['id'] for row in runs) == run_id, 'A newer RC exists for this commit')
@@ -133,8 +135,9 @@ def download(repo, artifact, destination):
         extract_archive(archive, artifact, destination)
 
 
-def validate_receipt(receipt, run, repo):
+def validate_receipt(receipt, run, repo, tag):
     require(receipt['schema_version'] == 2 and receipt['commit'] == run['head_sha'], 'RC receipt commit/schema mismatch')
+    require(receipt['ref'] == candidate_ref(run, tag), 'RC receipt ref differs from the verified ref')
     require(receipt['run_attempt'] == run['run_attempt'], 'RC receipt is from another attempt')
     require(receipt['run_url'] == f"https://github.com/{repo}/actions/runs/{run['id']}", 'RC receipt run mismatch')
     require(receipt['checks_passed'] is True and receipt['published'] is False,
@@ -187,7 +190,7 @@ def prepare(repo, commit, run_id, tag, output, checkout):
     distribution = select_artifact(artifacts, f"release-distribution-{run_id}", run)
     download(repo, receipt_artifact, output / 'receipt')
     receipt = json.loads((output / 'receipt/candidate-verification.json').read_text())
-    validate_receipt(receipt, run, repo)
+    validate_receipt(receipt, run, repo, tag)
     download(repo, distribution, output / 'assets')
     validate_distribution(output / 'assets', checkout)
     # RC checked this exact body, including its compare link and run URL.

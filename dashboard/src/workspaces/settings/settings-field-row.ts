@@ -1,6 +1,6 @@
 import { Check, Copy } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
-import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
+import { listItemsIn, type ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { tCommon } from '../../lib/copy'
@@ -86,6 +86,7 @@ export function SettingsFieldRow({
   id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, rowOf, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
+  const [typedList, setTypedList] = useState('')
   const title = field.label || field.key
   const keyShown = showKey && title !== field.full_key
   const keySpoken = !showKey && title !== field.full_key
@@ -140,6 +141,8 @@ export function SettingsFieldRow({
   const usedNumber = numberAfterSave(variable, writtenNumber, currentNumber)
   const disabled = saving
 
+  // React leaves a number box alone while its text reads as the number it is handed. Handed the text "0", it writes
+  // that over the "0.0" a person is still typing.
   const input = (numberStep: 1 | 'any' | null) => html`
     <input
       type=${field.secret ? 'password' : numberStep !== null ? 'number' : 'text'}
@@ -147,7 +150,7 @@ export function SettingsFieldRow({
       disabled=${disabled}
       step=${numberStep ?? undefined}
       placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? EMPTY_BOX)}
-      value=${field.secret && !isModified ? '' : display}
+      value=${field.secret && !isModified ? '' : numberStep === null ? display : writtenNumber ?? display}
       onInput=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLInputElement).value)}
       className="mono tnum ap-input set-field-input"
     />
@@ -174,7 +177,20 @@ export function SettingsFieldRow({
             ${kind.values.map((opt) => html`<option key=${opt} value=${opt}>${configChoiceWord(field.full_key, opt)}</option>`)}
           </select>
         `
-      case 'string_list':
+      case 'string_list': {
+        // The list has no blank line and no space at a line's end. The box keeps what a person typed while that reads
+        // as the list, so the line Enter opens stays open.
+        const text = listItemsIn(typedList, '\n').join('\n') === display ? typedList : display
+        return html`
+          <textarea rows=${3} ...${control} disabled=${disabled} value=${text}
+            onInput=${(e: SyntheticEvent) => {
+              const { value } = e.target as HTMLTextAreaElement
+              setTypedList(value)
+              onChange(field, value)
+            }}
+            className="mono ap-textarea set-field-textarea" />
+        `
+      }
       case 'text':
         return html`
           <textarea rows=${3} ...${control} disabled=${disabled} value=${display}

@@ -596,6 +596,61 @@ describe('workspaces/settings', () => {
     expect(row().querySelector('[data-testid="settings-number-scale"]')).toBeNull()
   })
 
+  it('saves a decimal and a list as they were typed, one key at a time', async () => {
+    const patchBodies: Record<string, unknown>[] = []
+    const field = (key: string, type: string, current: unknown) => ({
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: 'typesafeai', key, full_key: `typesafeai.${key}`, type, current_value: current, default_value: current,
+      enum_values: undefined,
+      range: type === 'float'
+        ? { kind: 'float', min_inclusive: null, max_inclusive: null, min_exclusive: null, max_exclusive: null }
+        : undefined,
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/config/patch') patchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return jsonResponse(url.startsWith('/api/v1/config/schema')
+        ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: { ...SAMPLE_SCHEMA, categories: [{
+          id: 'observability_ops', title: 'General',
+          fields: [field('board_attention_confidence_floor', 'float', 0.3), field('excluded_keepers', 'string_list', ['alice'])],
+        }] } }
+        : {})
+    }) as typeof fetch
+    resetRouterForTests('/settings/typesafeai')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="typesafeai" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const row = (key: string) => container.querySelector(`[data-field-key="typesafeai.${key}"]`)!
+    const floor = await vi.waitFor(() => {
+      const box = row('board_attention_confidence_floor')?.querySelector('input')
+      expect(box).toBeTruthy()
+      return box!
+    })
+    const names = row('excluded_keepers').querySelector('textarea')!
+    // Each key goes after what the box holds by then, so text the screen writes over is typed on from there.
+    const type = (box: HTMLInputElement | HTMLTextAreaElement, keys: string) => {
+      for (const key of keys) fireEvent.input(box, { target: { value: box.value + key } })
+    }
+
+    fireEvent.input(floor, { target: { value: '' } })
+    type(floor, '0.05')
+    type(names, '\nbob smith\n')
+    fireEvent.click([...container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button')]
+      .find((button) => button.textContent === '저장')!)
+    await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
+    expect(patchBodies[0]?.changes).toEqual([
+      { op: 'set_float', table: 'typesafeai', key: 'board_attention_confidence_floor', full_key: 'typesafeai.board_attention_confidence_floor', value: 0.05 },
+      { op: 'set_string_array', table: 'typesafeai', key: 'excluded_keepers', full_key: 'typesafeai.excluded_keepers', value: ['alice', 'bob smith'] },
+    ])
+
+    const revert = await vi.waitFor(() => {
+      const button = [...row('excluded_keepers').querySelectorAll<HTMLButtonElement>('.set-field-btn')]
+        .find((candidate) => candidate.textContent?.includes('변경 취소'))
+      expect(button?.disabled).toBe(false)
+      return button!
+    })
+    fireEvent.click(revert)
+    expect(names.value).toBe('alice')
+  })
+
   it('handles HTTP 409 conflict_cas with explicit reload recovery', async () => {
     let schemaFetches = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

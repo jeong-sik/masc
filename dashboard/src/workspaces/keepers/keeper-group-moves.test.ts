@@ -7,7 +7,7 @@ type SetGroup = GroupMoveTransport['setKeeperGroup']
 
 const missing = ok({ kind: 'group_not_found' as const, reason: 'no such group' })
 const moved = (keeperName: string, groupId: string | null) => ok({ kind: 'updated' as const, keeperName, groupId })
-const created = ok({ kind: 'created' as const })
+const created = (groupId: string) => ok({ kind: 'created' as const, groupId })
 
 describe('moveKeeperToGroup', () => {
   it('puts a Keeper in a group or in none, and creates nothing for that', async () => {
@@ -27,7 +27,7 @@ describe('moveKeeperToGroup', () => {
     const setKeeperGroup = vi.fn<SetGroup>()
       .mockResolvedValueOnce(missing)
       .mockResolvedValueOnce(moved('ada', 'review'))
-    const createKeeperGroup = vi.fn(async () => created)
+    const createKeeperGroup = vi.fn(async (id: string) => created(id))
     await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'review' }, { setKeeperGroup, createKeeperGroup })).resolves.toEqual({
       ok: true, saved: { kind: 'updated', keeperName: 'ada', groupId: 'review' },
     })
@@ -55,7 +55,7 @@ describe('moveKeeperToGroup', () => {
     const setKeeperGroup = vi.fn<SetGroup>(async () => missing)
     const createKeeperGroup = vi.fn(async () => {
       bumpSessionEpoch()
-      return created
+      return created('new-team')
     })
     await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'new-team' }, { setKeeperGroup, createKeeperGroup }))
       .resolves.toMatchObject({ ok: false })

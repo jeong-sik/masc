@@ -1,0 +1,116 @@
+/** The drafts as they stand before the person. One box scrolls them all, so each is at the same place of its page. */
+
+import type { PointerEvent, KeyboardEvent, ReactNode } from 'react'
+import './design-stage.css'
+import { html } from '../../lib/html'
+import type { Round, Shot } from './design-answers'
+import { shotOf } from './design-frames'
+import { scaleFor } from './design-lie'
+import type { Shelf } from './design-pictures'
+import type { Stand } from './design-stand'
+
+/** How a draft is called while the person chooses: by its turn in the lot, never by its number. */
+export const nameOf = (index: number) => `${index + 1}번`
+
+function Page({ shelf, shot, name }: { shelf: Shelf; shot: Shot; name: string }) {
+  const picture = shelf.picture(shot.picture).value
+  switch (picture.kind) {
+    case 'here':
+      return html`<img className="db-page" src=${picture.url} alt=${`${name} 시안`} decoding="sync" draggable=${false} />`
+    case 'coming':
+      return html`
+        <div className="db-page db-coming" role="img" aria-label=${`${name} 시안을 가져오는 중`}>
+          <i style=${{ transform: `scaleX(${picture.share})` }} />
+        </div>`
+    case 'failed':
+      return html`
+        <div className="db-page db-lost">
+          <p role="alert">${picture.say}</p>
+          <button type="button" className="db-key" onClick=${shelf.retry}>다시 가져오기</button>
+        </div>`
+  }
+}
+
+/** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
+function Pane({ shelf, shot, name, place, stand }: {
+  shelf: Shelf; shot: Shot | undefined; name: string; place: number; stand: Stand
+}) {
+  const { seats, pane, width, height } = stand
+  const scale = shot === undefined ? 1 : scaleFor(pane, shot.width)
+  const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
+  // The drafts that do not stand lie beyond the right edge: decoded, and there in the next frame when one is brought.
+  const left = place < seats ? (width - seats * pane) / 2 + place * pane : width + (place - seats) * pane
+  return html`
+    <figure
+      className="db-pane" aria-label=${name} inert=${seats > 1 && place >= seats}
+      style=${{ width: pane, left: seats === 1 ? place * pane : left }}
+    >
+      ${shot === undefined || drawn === null
+        ? html`<p className="db-sheet db-none">이 폭으로 그린 그림이 없습니다.</p>`
+        : html`
+          <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - drawn.height) }}>
+            <${Page} shelf=${shelf} shot=${shot} name=${name} />
+          </div>`}
+    </figure>`
+}
+
+/** Pressed, it shows the drafts at both its sides each in the other's place. */
+function Seam({ stand, place, names }: { stand: Stand; place: number; names: string }) {
+  const press = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    stand.trade(place)
+  }
+  const key = (event: KeyboardEvent) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    event.preventDefault()
+    if (!event.repeat) stand.trade(place)
+  }
+  return html`
+    <button
+      type="button" className="db-seam" aria-label=${`누르고 있는 동안 ${names} 자리 바꾸기`} title="누르고 있으면 서로 바뀝니다 (스페이스)"
+      style=${{ left: (stand.width - stand.seats * stand.pane) / 2 + (place + 1) * stand.pane }}
+      onPointerDown=${press} onLostPointerCapture=${stand.letGo} onKeyDown=${key} onKeyUp=${stand.letGo} onBlur=${stand.letGo}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h14m0 0-4-4m4 4-4 4M20 15.5H6m0 0 4-4m-4 4 4 4" /></svg>
+    </button>`
+}
+
+export function DesignStage({ shelf, round, frame, tall, stand, children }: {
+  shelf: Shelf
+  round: Round
+  frame: string
+  /** The height of the longest page, in CSS pixels. */
+  tall: number
+  stand: Stand
+  /** The question, above the drafts. */
+  children: ReactNode
+}) {
+  const { seats, width, scale } = stand
+  const seams = Array.from({ length: seats - 1 }, (_, place) => place)
+  const stops = seats === 1 ? round.order.map((_, place) => place) : []
+  return html`
+    <div className="db-view">
+      <div
+        className="db-stage" ref=${stand.stage} onScroll=${stand.onScroll} data-one=${seats === 1 || undefined}
+        role="region" aria-label="시안" tabIndex=${0}
+      >
+        <div className="db-ground" style=${{ width: seats === 1 ? width * round.order.length : width }}>
+          <header className="db-asked" style=${{ width }}>${children}</header>
+          <div className="db-lying" style=${{ height: tall * scale }}>
+            ${stops.map(place => html`<i key=${`stop-${place}`} className="db-stop" style=${{ width, left: place * width }} />`)}
+            ${round.order.map((draft, index) => html`
+              <${Pane}
+                key=${draft} shelf=${shelf} shot=${shotOf(round, draft, frame)} name=${nameOf(index)}
+                place=${stand.lying.indexOf(index)} stand=${stand}
+              />`)}
+          </div>
+        </div>
+      </div>
+      ${seams.map(place => html`
+        <${Seam}
+          key=${place} stand=${stand} place=${place}
+          names=${stand.standing.slice(place, place + 2).map(nameOf).join('과 ')}
+        />`)}
+    </div>`
+}

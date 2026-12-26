@@ -1,4 +1,4 @@
-/** The design board of one installation: what its Keepers draw, and what they ask a person about it. */
+/** The design board of one installation: people compare drafts there and choose. */
 
 import { useEffect } from 'react'
 import './design-board.css'
@@ -13,7 +13,9 @@ import type { ResolvedRoute } from '../../routes/router'
 import { readLaneAddons } from '../runtime/addon-address'
 import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
+import { DesignChoose } from './design-choose'
 import { openLine } from './design-line'
+import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignWaiting } from './design-waiting'
@@ -22,19 +24,23 @@ import { DesignWaiting } from './design-waiting'
 export interface Board {
   readonly installationId: string
   readonly store: DesignStore
+  readonly shelf: Shelf
+  /** Reads the studio again, and fetches the pictures that failed once more. */
+  refresh(): void
 }
 
 interface OpenBoard extends Board {
   readonly epoch: number
-  /** The running worker. A restarted one has another incarnation; what was read stays. */
+  /** The running worker. A restarted one has another incarnation; what was read and drawn stays. */
   address: OperatorAddress | null
 }
 
 let opened: OpenBoard | null = null
 
-/** The board stays open while the page is: a person who comes back finds what was there. */
+/** The board stays open while the page is: its pictures are fetched and decoded once. */
 function boardOf(epoch: number, installationId: string): OpenBoard {
   if (opened !== null && opened.epoch === epoch && opened.installationId === installationId) return opened
+  opened?.shelf.close()
   const line = openLine(async (action) => {
     if (board.address === null) return null
     const answer = await readOperator(epoch, board.address, { mode: 'invoke', arguments: { action } })
@@ -42,7 +48,12 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     if (answer !== null && !answer.ok && answer.error.kind === 'conflict_cas') void readLaneAddons('manual')
     return answer
   })
-  const board: OpenBoard = { epoch, installationId, address: null, store: openStore(line) }
+  const store = openStore(line)
+  const shelf = openShelf(line)
+  const board: OpenBoard = {
+    epoch, installationId, address: null, store, shelf,
+    refresh() { store.refresh(); shelf.retry() },
+  }
   opened = board
   return board
 }
@@ -90,12 +101,20 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
   }
 }
 
+function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
+  const { design, round } = query
+  if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
+    return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
+  }
+  return html`<${DesignWaiting} board=${board} />`
+}
+
 export interface DesignBoardProps {
   readonly route: ResolvedRoute
   readonly installationId: string
 }
 
-export function DesignBoard({ installationId }: DesignBoardProps) {
+export function DesignBoard({ route, installationId }: DesignBoardProps) {
   const epoch = sessionEpoch.value
   const addons = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const worker = workerOf(addons, installationId)
@@ -107,6 +126,7 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   // Nothing more is read there, nothing of it stays on display, and a studio installed later begins with a board of its own.
   else if (worker.kind === 'none' && worker.gone && board.address !== null) {
     board.address = null
+    board.shelf.close()
     opened = null
   }
 
@@ -119,14 +139,13 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   // The studio is read again when it says that something changed, and when a notice of that may have been missed.
   useEffect(() => {
     if (instance === undefined) return
-    const refresh = () => board.store.refresh()
-    refresh()
+    board.refresh()
     const stops = [
       subscribeObserverFrames(({ data }) => {
-        if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) refresh()
+        if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) board.refresh()
       }),
-      subscribeObserverReconnect(refresh),
-      subscribeObserverResync(refresh),
+      subscribeObserverReconnect(board.refresh),
+      subscribeObserverResync(board.refresh),
     ]
     return () => stops.forEach(stop => stop())
   }, [board, instance, incarnation])
@@ -136,7 +155,7 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   return html`
     <section className="db-room">
       ${ready
-        ? html`<${DesignWaiting} board=${board} />`
+        ? html`<${DesignScreen} board=${board} query=${route.query} />`
         : html`
           <div className="db-alone">
             ${worker.kind === 'none'

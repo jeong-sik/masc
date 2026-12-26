@@ -118,6 +118,26 @@
   touch-action: manipulation;
 }
 
+.db-sign:is([aria-pressed="true"], .db-back) {
+  color: var(--db-ink);
+}
+
+.db-sign[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.db-pair {
+  display: flex;
+  flex: none;
+}
+
+@media (hover: hover) {
+  .db-sign:hover {
+    color: var(--db-ink);
+    background: color-mix(in srgb, var(--db-soft), var(--db-ink) 9%);
+  }
+}
+
 /* ── A few words in an empty room ── */
 
 .db-alone {
@@ -183,7 +203,57 @@
   text-wrap: pretty;
 }
 
+/* Each sheet ends where its page does. */
+.db-leaves {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  filter: drop-shadow(0 1px 1px var(--db-drop)) drop-shadow(0 8px 10px var(--db-drop));
+  transition: transform var(--t-med) var(--ease-out);
+}
+
+/* The clip that holds the drafts of one question together, by their edge. */
+.db-leaves::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -24px;
+  left: 50%;
+  width: 84px;
+  height: 32px;
+  translate: -50% 0;
+  background: linear-gradient(#4a524f, var(--db-metal) 26%, #0d0f0e);
+  clip-path: polygon(9% 0, 91% 0, 100% 100%, 0 100%);
+}
+
+.db-leaf {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 96px;
+  max-height: 320px;
+  overflow: hidden;
+  background: var(--db-paper);
+}
+
+.db-leaf > img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.db-leaf > span {
+  display: grid;
+  height: 100%;
+  padding: var(--sp-2);
+  place-items: center;
+  color: var(--db-ink);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+
 .db-bundle > strong {
+  margin-top: var(--sp-4);
   font-size: var(--fs-20);
   font-weight: 700;
   line-height: 1.35;
@@ -197,4 +267,14 @@
   color: var(--db-on-mat-quiet);
   font-size: var(--fs-14);
   line-height: 1.5;
+}
+
+@media (hover: hover) {
+  .db-bundle:hover .db-leaves {
+    transform: translateY(-4px);
+  }
+}
+
+.db-bundle:active .db-leaves {
+  transform: translateY(1px);
 }

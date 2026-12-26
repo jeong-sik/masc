@@ -1,7 +1,7 @@
 /** What the board knows of the design studio, read again whenever the studio says that something changed. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
-import type { Card, Round } from './design-answers'
+import type { Card, Draft, Pin, Release, Round } from './design-answers'
 import type { Line, Reply } from './design-line'
 
 /** `whole` says that this is all there is, as far as the studio has told. `trouble` is why the latest reading failed
@@ -15,6 +15,18 @@ export interface Front {
   readonly waiting: readonly Round[]
   readonly cards: Readonly<Record<string, Card>>
   readonly designs: readonly Card[]
+}
+
+export interface Design {
+  readonly design: string
+  readonly brief: string
+  readonly owner: string
+  readonly readers: readonly string[]
+  /** By number, newest first. */
+  readonly drafts: readonly Draft[]
+  readonly rounds: readonly Round[]
+  readonly pins: readonly Pin[]
+  readonly releases: readonly Release[]
 }
 
 /** Reads all pages of one answer. A first reading shows each page as it comes. A later one replaces the old at its end. */
@@ -74,8 +86,10 @@ function watched<T>(known: Signal<Known<T>>, read: () => Promise<void>): Watched
 
 export interface DesignStore {
   readonly front: ReadonlySignal<Known<Front>>
+  design(name: string): ReadonlySignal<Known<Design>>
   /** Reads now, and again after every `refresh` until the returned function is called. */
   watchFront(): () => void
+  watchDesign(name: string): () => void
   refresh(): void
 }
 
@@ -86,6 +100,25 @@ export function openStore(line: Line): DesignStore {
     cards: { ...before?.cards, ...page.cards },
     designs: added(before?.designs, page.designs, card => card.design),
   })))
+
+  const designs = new Map<string, Watched<Design>>()
+  function designOf(name: string): Watched<Design> {
+    const had = designs.get(name)
+    if (had !== undefined) return had
+    const known = signal<Known<Design>>({ kind: 'unread' })
+    const one = watched(known, () => readPages(known, offset => line.read('design', { design: name, offset }), (before, page) => ({
+      design: page.design,
+      brief: page.brief,
+      owner: page.owner,
+      readers: page.readers,
+      drafts: added(before?.drafts, page.drafts, draft => draft.n),
+      rounds: added(before?.rounds, page.rounds, round => round.round),
+      pins: added(before?.pins, page.pins, pin => pin.id),
+      releases: added(before?.releases, page.releases, release => release.version),
+    })))
+    designs.set(name, one)
+    return one
+  }
 
   function watch<T>(one: Watched<T>): () => void {
     const had = one.known.peek()
@@ -98,7 +131,24 @@ export function openStore(line: Line): DesignStore {
 
   return {
     front,
+    design: name => designOf(name).known,
     watchFront: () => watch(frontRead),
-    refresh() { if (frontRead.watchers > 0) void frontRead.read() },
+    watchDesign: name => watch(designOf(name)),
+    refresh() {
+      if (frontRead.watchers > 0) void frontRead.read()
+      for (const one of designs.values()) if (one.watchers > 0) void one.read()
+    },
   }
+}
+
+const closed = (round: Round) => round.answer !== null || round.withdrawn !== null
+
+/** One question as the readings have it. A question that was closed never opens again, so a reading that says so wins. */
+export function roundOf(store: DesignStore, design: string, number: number): Round | undefined {
+  const front = store.front.value
+  const history = store.design(design).value
+  const waiting = front.kind === 'known'
+    ? front.value.waiting.find(round => round.design === design && round.round === number) : undefined
+  const kept = history.kind === 'known' ? history.value.rounds.find(round => round.round === number) : undefined
+  return kept !== undefined && (waiting === undefined || closed(kept)) ? kept : waiting
 }

@@ -225,12 +225,10 @@ export const concreteTheme = computed<ConcreteThemePreset>(() => {
 
 export const activeTheme = computed<ThemeId>(() => THEMES[concreteTheme.value].scheme)
 
-/** Keep the chosen theme while contrast settings put its artwork away. */
-export const dashboardLook = computed(() => {
-  const { theme, contrast } = userPrefs.value
-  if (!isPictureTheme(theme) || forcedColors.value) return null
-  if (contrast === 'high' || (contrast === 'auto' && systemHighContrast.value)) return null
-  return theme
+/** The picker needs to explain this even before the first picture is chosen. */
+export const contrastHidesArtwork = computed(() => {
+  const { contrast } = userPrefs.value
+  return forcedColors.value || contrast === 'high' || (contrast === 'auto' && systemHighContrast.value)
 })
 
 export const activeContrast = computed<ContrastId | null>(() => {
@@ -250,9 +248,8 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
-  const look = dashboardLook.value
-  if (look === null) delete root.dataset.dashboardLook
-  else root.dataset.dashboardLook = look
+  if (isPictureTheme(prefs.theme) && !contrastHidesArtwork.value) root.dataset.dashboardLook = prefs.theme
+  else delete root.dataset.dashboardLook
   root.dataset.accent = prefs.accent
   root.dataset.lang = prefs.language
   root.lang = prefs.language

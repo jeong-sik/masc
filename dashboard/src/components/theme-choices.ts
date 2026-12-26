@@ -1,9 +1,9 @@
-import type { KeyboardEvent, ReactElement, RefObject } from 'react'
+import { useId, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEMES, isPictureTheme, type ColorTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { focusNavigationControl, isUnmodifiedKeyDown, preventRepeatedEnter } from '../lib/keyboard'
-import { dashboardLook, updateUserPrefs, userPrefs } from '../lib/user-prefs'
+import { contrastHidesArtwork, updateUserPrefs, userPrefs } from '../lib/user-prefs'
 
 const ILLUSTRATED = ['dark', ...PICTURE_THEMES] as const
 const OTHER_COLORS = COLOR_THEMES.filter(id => id !== 'dark')
@@ -69,7 +69,8 @@ interface ThemeChoicesProps {
 /** Moving focus visits the samples. Only activation changes the saved theme. */
 export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): ReactElement {
   const current = userPrefs.value.theme
-  const contrastHidesArt = isPictureTheme(current) && dashboardLook.value === null
+  const contrastNote = useId()
+  const hidden = contrastHidesArtwork.value
   const option = (theme: ThemePreset) => {
     const selected = current === theme
     return html`
@@ -80,6 +81,7 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
         className="up-theme-swatch"
         data-theme-option=${theme}
         aria-pressed=${selected}
+        aria-describedby=${hidden && isPictureTheme(theme) ? contrastNote : undefined}
         onKeyDown=${preventRepeatedEnter}
         onClick=${() => {
           if (!selected) updateUserPrefs({ theme })
@@ -98,14 +100,14 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
   return html`
     <div className="dl-options" role="group" aria-label=${resolveCopy({ ko: '테마', en: 'Theme' })}
       aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End" onKeyDown=${moveFocus}>
-      <div className="dl-pictures">${ILLUSTRATED.map(option)}</div>
-      <div className="up-theme-grid">${OTHER_COLORS.map(option)}</div>
-      ${contrastHidesArt && html`
-        <p role="status" className="ap-muted">${resolveCopy({
-          ko: '대비 설정에 따라 그림을 숨겼습니다. 설정을 해제하면 선택한 그림이 다시 보입니다.',
-          en: 'Your contrast settings hide artwork. It returns when you turn them off.',
+      ${hidden && html`
+        <p id=${contrastNote} role="status" className="ap-muted">${resolveCopy({
+          ko: '지금은 대비 설정에 따라 밝기만 바뀝니다. 설정을 해제하면 고른 그림이 보입니다.',
+          en: 'Only the light or dark palette changes while contrast settings hide the artwork.',
         })}</p>
       `}
+      <div className="dl-pictures">${ILLUSTRATED.map(option)}</div>
+      <div className="up-theme-grid">${OTHER_COLORS.map(option)}</div>
     </div>
   `
 }

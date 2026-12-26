@@ -101,6 +101,21 @@ describe('dashboard theme selection', () => {
     expect(activeTheme.value).toBe('light')
   })
 
+  it('explains the contrast override before choosing a picture and remembers the selection', () => {
+    updateUserPrefs({ contrast: 'high' })
+    render(h(ThemePicker, {}))
+    fireEvent.click(screen.getByRole('button'))
+    const dialog = screen.getByRole('dialog')
+    const option = tile(dialog, 'glass')
+    const note = within(dialog).getByRole('status')
+    expect(document.getElementById(option.getAttribute('aria-describedby') ?? '')).toBe(note)
+    fireEvent.click(option)
+    expect(root.dataset.dashboardLook).toBeUndefined()
+    expect(userPrefs.value.theme).toBe('glass')
+    act(() => { updateUserPrefs({ contrast: 'normal' }) })
+    expect(root.dataset.dashboardLook).toBe('glass')
+  })
+
   it('follows live contrast changes and restores the same artwork without rewriting preferences', () => {
     dispose()
     const contrast = window.matchMedia('(prefers-contrast: more)')

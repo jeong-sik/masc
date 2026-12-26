@@ -121,6 +121,10 @@ type person =
   ; namespace : Authz_types.Account_home_namespace.t
   }
 
+(** Resolve the namespace of a human already admitted by the route's gate.
+    This lookup grants no access. *)
+val with_namespace : Authz_zone.trusted -> Authz_types.User_id.t -> (person, Login_routes.answer) result
+
 (** [Manage_own_provider], what {!person} judges a request for. *)
 val person_access : Route_access.t
 

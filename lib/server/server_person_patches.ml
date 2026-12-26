@@ -290,44 +290,47 @@ let refused_addon_json (refused : Offered.refused_addon) =
     ]
 ;;
 
+let catalog_fields ~config ~access offer =
+  [ "modules", `List (List.map module_group_json (In_jacks.module_groups offer))
+  ; "finished_goals", addresses_json (In_jacks.finished_goals offer)
+  ; "addons", addresses_json (In_jacks.addon_modules offer)
+  ; "tools", `List (List.map (fun name -> `String name) (In_jacks.tool_names offer))
+  ; ( "unread_stores"
+    , `List
+        (List.map
+           (fun store -> `String (Offered.unread_store_to_string store))
+           offer.Offered.unread_stores) )
+  ; ( "refused_groups"
+    , `List
+        (List.map
+           refused_group_json
+           (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
+  ; ( "refused_addons"
+    , `List (List.map refused_addon_json (Offered.refused_addons ~access offer.Offered.addon_config)) )
+  ]
+;;
+
+let offered ~config who =
+  let reader = Lane_addon_visibility.reader_of_request who in
+  reader.access, Offered.load ~config ~reader
+;;
+
 let jacks ~base_path who ~module_ =
   let config = Workspace.default_config base_path in
-  let reader = Lane_addon_visibility.reader_of_request who in
   (* The reading GraphQL [patchbay] makes for the same caller. *)
   let offer () =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Offered.load ~config ~reader)
+        offered ~config who)
   in
   match module_ with
   | None ->
-    let offer = offer () in
-    R.json
-      R.Ok_200
-      [ "modules", `List (List.map module_group_json (In_jacks.module_groups offer))
-      ; "finished_goals", addresses_json (In_jacks.finished_goals offer)
-      ; "addons", addresses_json (In_jacks.addon_modules offer)
-      ; "tools", `List (List.map (fun name -> `String name) (In_jacks.tool_names offer))
-      ; ( "unread_stores"
-        , `List
-            (List.map
-               (fun store -> `String (Offered.unread_store_to_string store))
-               offer.Offered.unread_stores) )
-      ; ( "refused_groups"
-        , `List
-            (List.map
-               refused_group_json
-               (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
-      ; ( "refused_addons"
-        , `List
-            (List.map
-               refused_addon_json
-               (Offered.refused_addons ~access:reader.access offer.Offered.addon_config)) )
-      ]
+    let access, offer = offer () in
+    R.json R.Ok_200 (catalog_fields ~config ~access offer)
   | Some raw ->
     (match Patchbay_first_class.parse_module_addr raw with
      | Error reason -> error R.Bad_request_400 reason
      | Ok target ->
-       (match In_jacks.jacks_at (offer ()) target with
+       (match In_jacks.jacks_at (snd (offer ())) target with
         | Some jacks -> R.json R.Ok_200 (jacks_fields jacks)
         | None ->
           error

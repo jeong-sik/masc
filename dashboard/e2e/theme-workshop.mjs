@@ -108,7 +108,7 @@ async function checkConnections(page, size, impact, fixtures) {
     let pending
     try {
       const reading = page.waitForRequest(request => request.url() === url)
-      fixtures.notify({ type: 'workspace_dataset_changed', ...change })
+      fixtures.notifyDataset(change)
       await reading
       await impact.locator('button[aria-busy="true"]').waitFor()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))

@@ -222,6 +222,7 @@ async function answer(request, response, missing, observers, held) {
     case '/api/v1/auth/whoami': return json({
       principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
     })
+    case '/api/v1/lane-addons/asks': return json({ asks: [] })
     case '/api/v1/models/metrics/stream':
     case '/api/v1/tool-metrics/series/stream':
     case '/api/v1/dashboard/logs/stream':
@@ -271,9 +272,10 @@ export async function themeFixtures() {
         resolve()
       }
     },
-    notify(data) {
+    notifyDataset(change) {
       if (!observers.size) throw new Error('No dashboard observer connected')
-      for (const stream of observers) stream.write(`data: ${JSON.stringify(data)}\n\n`)
+      const event = JSON.stringify({ type: 'workspace_dataset_changed', ...change })
+      for (const stream of observers) stream.write(`data: ${event}\n\n`)
     },
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {

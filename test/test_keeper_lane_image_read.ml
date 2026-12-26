@@ -47,6 +47,7 @@ let retain store ~instance_id ~visibility pictures =
           [ "instance_id", `String instance_id
           ; "run_id", `String "run"
           ; "observation_seq", `Int (List.length pictures)
+          ; "binding", `Assoc ["sources", `List []]
           ; "visibility", visibility
           ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Unauthenticated
           ; "configuration", `Null

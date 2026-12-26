@@ -36,8 +36,13 @@ module Posed = struct
     topic : string;
     question : fields;
     key : Key.t;
+    explanation : string option;
     sources : Source.t list;
   }
+
+  let explanation_fields posed = match posed.explanation with
+    | Some reason -> [ "explanation", `String reason ]
+    | None -> []
 end
 
 module Draft_rejected = struct
@@ -82,6 +87,7 @@ type grading =
 
 type t =
   | Session_opened of Session_opened.t
+  | Study_requested of Session_opened.t * Study.t
   | Material_read of Material_read.t
   | Exact_requested of Exact_requested.t
   | Author_context_recorded of Author_context_recorded.t
@@ -99,6 +105,7 @@ let grading_name = function
 
 let name = function
   | Session_opened _ -> "SessionOpened"
+  | Study_requested _ -> "StudyRequested"
   | Material_read _ -> "MaterialRead"
   | Exact_requested _ -> "ExactRequested"
   | Author_context_recorded _ -> "AuthorContextRecorded"
@@ -134,11 +141,15 @@ let grading_to_json = function
     event "disputed" [ "ask_id", `String ask_id; "question_id", `String question_id; "note", `String note;
                        "action_request_id", `String action_request_id ]
 
+let opening (session : Session_opened.t) =
+  [ "session_id", `String session.session_id; "action_request_id", `String session.action_request_id;
+    "questions", `Int session.questions; "grants", `List (List.map Grant.to_json session.grants);
+    "language", `String session.language; "opened_at", `Float session.opened_at ]
+
 let to_json = function
-  | Session_opened { session_id; action_request_id; questions; grants; language; opened_at } ->
-    event "session_opened" [ "session_id", `String session_id; "action_request_id", `String action_request_id;
-                             "questions", `Int questions; "grants", `List (List.map Grant.to_json grants);
-                             "language", `String language; "opened_at", `Float opened_at ]
+  | Session_opened session -> event "session_opened" (opening session)
+  | Study_requested (session, study) ->
+    event "study_requested" (opening session @ [ "study", Study.to_json study ])
   | Material_read { session_id; request_id; digest } ->
     event "material_read" [ "session_id", `String session_id; "request_id", `String request_id;
                             "digest", `String digest ]
@@ -148,10 +159,11 @@ let to_json = function
   | Author_context_recorded { session_id; request_id; history_scope } ->
     event "author_context_recorded" [ "session_id", `String session_id; "request_id", `String request_id;
                                       "history_scope", `String (History_scope.to_string history_scope) ]
-  | Posed { session_id; ask_id; question_id; item_id; topic; question; key; sources } ->
-    event "posed" [ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
-                    "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
-                    "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
+  | Posed ({ session_id; ask_id; question_id; item_id; topic; question; key; sources; _ } as posed) ->
+    event "posed" ([ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
+                     "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
+                     "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
+                   @ Posed.explanation_fields posed)
   | Draft_rejected { session_id; request_id; index; reason } ->
     event "draft_rejected" [ "session_id", `String session_id; "request_id", `String request_id;
                              "index", `Int index; "reason", `String reason ]

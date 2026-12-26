@@ -44,6 +44,7 @@
   update_action_stop
   update_action_edit
   addon_declaration_draft
+  study_registration
   update_action_confirm
   update_palette_confirm
   update_composer_send

@@ -473,7 +473,8 @@ let binding ~id shape =
     `Assoc ["id", `String "dos-counter"; "source_path", `String "/declarations/dos-counter.toml"
            ; "revision", `String "1"] in
   let readers =
-    [ "visibility", `Assoc ["kind", `String "shared"]
+    [ "binding", `Assoc ["sources", `List []]
+    ; "visibility", `Assoc ["kind", `String "shared"]
     ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Unauthenticated ] in
   let lifecycle state = "lifecycle", Lane_addon_lifecycle.state_to_json state in
   `Assoc

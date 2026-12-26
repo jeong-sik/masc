@@ -17,6 +17,7 @@ import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
+import { checkStudy } from './theme-study.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -153,7 +154,11 @@ async function scenario(origin, mobile, journey) {
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'flows') await withFlowReadings(page, origin)
-    await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
+    const listening = journey === 'study' ? Promise.all(
+      ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
+        page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())),
+    ) : null
+    await Promise.all([page.goto(origin + '/dashboard/#' + ROUTE.lanes), listening])
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
@@ -163,6 +168,10 @@ async function scenario(origin, mobile, journey) {
       return
     }
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
+    if (journey === 'study') {
+      await checkStudy({ page, mobile, choose, capture, notify: fixtures.notifyDataset })
+      return
+    }
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
     await checkChooser(page, () => capture(page, size + '-gallery'))
@@ -286,7 +295,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['conversation', 'flows', 'gallery']) {
+  for (const journey of ['study', 'conversation', 'flows', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

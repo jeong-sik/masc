@@ -16,6 +16,29 @@ async function upload(details, data) {
   })
 }
 
+const tide = example => ({ ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' })
+
+async function galleryExample(page) {
+  await page.locator('.dl-trigger').click()
+  const dialog = page.locator('[role=dialog].dl-gallery')
+  await dialog.locator('.dl-files summary').click()
+  const example = await download(page, dialog.getByRole('button', { name: '예제 받기' }))
+  return { dialog, example }
+}
+
+// A separate browser context can install the same example while a draft
+// stays on screen. No account navigation or shared storage is needed.
+export async function useGalleryPalette(page) {
+  const { dialog, example } = await galleryExample(page)
+  const palette = tide(example)
+  await upload(dialog.locator('.dl-files'), palette)
+  await dialog.locator(`[data-theme-option="palette:${palette.id}"][aria-pressed=true]`).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator(`html[data-local-palette="${palette.id}"]`).waitFor()
+  return palette
+}
+
 async function checkRecovery(page, details, file, capture) {
   const key = 'masc:palette:v1:' + file.id
   const original = '{"name":"미완성"'
@@ -41,11 +64,7 @@ async function checkRecovery(page, details, file, capture) {
 
 export async function checkCustomPalettes(page, choose, size, capture) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
-  const trigger = page.locator('.dl-trigger')
-  await trigger.click()
-  const dialog = page.locator('[role=dialog].dl-gallery')
-  await dialog.locator('.dl-files summary').click()
-  const example = await download(page, dialog.getByRole('button', { name: '예제 받기' }))
+  const { dialog, example } = await galleryExample(page)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await visit(ROUTE.accountProfile)
@@ -53,7 +72,7 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   const details = profile.locator('.dl-files')
   const button = name => details.getByRole('button', { name, exact: true })
   await details.locator('summary').click()
-  const palette = { ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' }
+  const palette = tide(example)
   const swatch = profile.locator('[data-theme-option="palette:tide"]')
   await upload(details, palette)
   await swatch.waitFor()

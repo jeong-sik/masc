@@ -302,9 +302,11 @@ let independent_grades ~copy_other state =
     Alcotest.(check bool) "not a superseded result" true (Result.is_error (H.deliver quiz left result));
     check_int "nothing consumed on corruption" count (log_events quiz);
     Alcotest.(check bool) "another result can finish" true (H.ok "healthy" (H.deliver quiz right result));
-    Alcotest.(check bool) "only an unreadable request is an error" true (Result.is_error (Q.Flow.listing quiz.flow)));
+    Alcotest.(check bool) "only an unreadable request is an error" true (Result.is_error (H.listing_result quiz)));
+  let restored = start state in
+  ignore (observe restored);
   Alcotest.(check bool) "the original request recovers" true
-    (Yojson.Safe.equal left (one "restored" (requests (start state))));
+    (Yojson.Safe.equal left (one "restored" (requests restored)));
   Alcotest.(check bool) "retry" true (H.ok "restored" (H.deliver quiz left result));
   check_int "each grade recorded once" (count + 2) (log_events quiz)
 
@@ -351,7 +353,7 @@ let missing_cursor_page state =
     Alcotest.(check bool) "same grade" true (Yojson.Safe.equal remaining grade);
     Alcotest.(check bool) "blocked read is not superseded" true (Result.is_error (H.deliver fresh read result));
     Alcotest.(check bool) "grade delivers without the cursor" true (H.ok "grade" (H.deliver fresh grade result));
-    Alcotest.(check bool) "only blocked read" true (Result.is_error (Q.Flow.listing fresh.flow)));
+    Alcotest.(check bool) "only blocked read" true (Result.is_error (H.listing_result fresh)));
   Alcotest.(check bool) "original read resumes" true
     (Yojson.Safe.equal read (one "recovered read" (H.listing fresh)));
   check_int "one grade consumed" (initial + 1) (log_events fresh)
@@ -382,7 +384,7 @@ let changed_cursor_page state =
     H.write_file file (Yojson.Safe.to_string bad);
     Fun.protect ~finally:(fun () -> H.write_file file retained) (fun () ->
       List.iter (fun q ->
-        Alcotest.(check bool) "do not reroute this read" true (Result.is_error (Q.Flow.listing q.H.flow)))
+        Alcotest.(check bool) "do not reroute this read" true (Result.is_error (H.listing_result q)))
         [fresh; quiz]);
     List.iter (fun q ->
       Alcotest.(check bool) "the original cursor and ID return together" true
@@ -404,7 +406,7 @@ let torn_frame_error ~dispute state =
     Flow.create ~state ~prompts ~fits:(fun request ->
       not (get "kind" request = `String "exact_output" && get "output" request = `String "grade")) in
   let issue flow =
-    if dispute then Result.is_ok (Flow.dispute flow ~action_request_id:"case" ~ask_id ~question_id:"q1" ~note:"why")
+    if dispute then Result.is_ok (H.dispute { quiz with flow } ~action:"case" ~ask_id "why")
     else Result.is_ok (Flow.compose flow ~action_request_id:"case" ~binding ~opened_at:12. ~questions:1) in
   let path = Flow.log_path quiz.flow in
   Alcotest.(check bool) "original" true (issue (open_flow ()));

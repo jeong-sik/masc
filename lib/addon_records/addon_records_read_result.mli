@@ -40,8 +40,9 @@ val parse :
 (** A delivered result of one of the package's reads: what the listing
     keeps of it, and the records it holds that a model output may cite, in
     the order read. The request names the grant, which says what its
-    records are. A page of records gives each post, comment, commit or wiki
-    page; a pull request gives itself, each review whose body is not blank,
+    records are. A page must name the requested source. It gives each post,
+    comment, commit, wiki page, published revision, Task or Goal snapshot;
+    a pull request gives itself, each review whose body is not blank,
     then each review comment. A UTF-8 file gives itself; a base64 file
     gives nothing.
 

@@ -47,19 +47,28 @@ let create (m : Model.t) (preview : Wire_lane_addon_packages.addon_package_previ
     | Host_process -> ["operator_authority", Otoml.TomlBoolean true]
     | Container _ -> []
   in
+  let study = Study_registration.offered ~carried preview in
+  let binding =
+    if study then []
+    else ["binding", Otoml.TomlTable ["sources", Otoml.TomlArray []]]
+  in
   let value = Otoml.Printer.to_string (Otoml.TomlTable
     (["id", Otoml.TomlString id; "run_id", Otoml.TomlString run_id; source]
      @ arguments
      @ authority
-     @ ["binding", Otoml.TomlTable ["sources", Otoml.TomlArray []]]))
+     @ binding))
   in
   let kind = Nav.Addon_decl_form { file_name; mode = `Create; expected_source_revision = None } in
   let next, commands = Nav_forms.open_inline_modal m kind in
   match next.inline_modal with
   | Some modal when Nav.equal_inline_action_kind kind modal.kind ->
-      let fields = List.map
+      let fields = List.concat_map
         (fun (field : Model.modal_form_field) ->
-          if String.equal field.key "source_text" then {field with value} else field)
+          if not (String.equal field.key "source_text") then [field]
+          else if study then
+            let label = Say.make ~ko:"설치 정보 (TOML)" ~en:"Installation header (TOML)" in
+            Study_registration.fields ~lang:m.lang @ [{field with value; label}]
+          else [{field with value}])
         modal.fields
       in
       { next with inline_modal = Some {modal with fields; addon_preview_at_open = Some preview} }, commands

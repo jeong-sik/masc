@@ -33,6 +33,23 @@ let presentation_without_actions_keeps_its_json () =
      | Ok value -> Yojson.Safe.equal (json {|{"description":null,"readings":[]}|}) (P.to_json value)
      | Error _ -> false)
 
+let study_lanes_are_distinct () =
+  let descriptor review = Printf.sprintf
+    {|{"study":{"questions_lane":"answered","measures_lane":"totals","review_lane":%S,
+       "scorecard_lane":"progress","topics_lane":"topics","sessions_lane":"rounds"}}|} review in
+  refused "answers and review cannot use the same row" (descriptor "answered");
+  refused "unaddressable review" (descriptor " ");
+  refused "incomplete map" {|{"study":{"questions_lane":"answered"}}|};
+  let read value = match P.of_json value with
+    | Ok parsed -> parsed
+    | Error detail -> fail detail in
+  let saved = read (json (descriptor "misses")) |> P.to_json |> read in
+  match saved.study with
+  | None -> fail "the question lost its result address"
+  | Some study ->
+      check string "custom answer address" "answered" study.questions_lane;
+      check string "custom review address" "misses" study.review_lane
+
 let actions_round_trip () =
   let text = Printf.sprintf {|{"description":null,"readings":[],"actions":[%s]}|} dispute_action in
   match parse text with
@@ -284,6 +301,7 @@ let () =
   run "lane_addon_row_actions" [
     "presentation", [
       test_case "without actions keeps its JSON" `Quick presentation_without_actions_keeps_its_json;
+      test_case "study results have distinct addresses" `Quick study_lanes_are_distinct;
       test_case "actions round trip" `Quick actions_round_trip;
       test_case "invalid actions are refused" `Quick parser_refuses_invalid_actions;
       test_case "row values are typed" `Quick row_values_are_typed;

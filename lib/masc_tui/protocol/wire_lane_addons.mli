@@ -104,18 +104,28 @@ type lane_addon_ask_keeper = {
 }
 (** The Keeper an Add-on asks for. *)
 
+type study = {
+  instance_id : string;
+  questions_lane : string;
+  measures_lane : string;
+  review_lane : string;
+}
+
 type lane_addon_ask_row = {
   declaration_id : string;
   title : string;
   ask_id : string;
   asked_at : float;
   context : string option;
+  study : study option;
   asked_for : lane_addon_ask_keeper option;
       (** [None] for nobody in particular, also from a server that does not
           send it. *)
   questions : Wire_approvals.ask_question list;
   resolution : Wire_approvals.ask_resolution;
 }
+
+val decode_study_address : Yojson.Safe.t -> (study option, string) result
 
 val decode_lane_addon_asks :
   Yojson.Safe.t -> (lane_addon_ask_row list, string) result

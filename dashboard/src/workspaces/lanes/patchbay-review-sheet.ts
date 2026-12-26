@@ -72,6 +72,9 @@ function ReviewSheet(props: Props & {
     `심판 ${doc.judges?.length ?? 0}명`,
   ].join(' · ')
   const nonWiring = (doc: PatchbayPatch) => renderPatchToml({ ...doc, cables: [] })
+  // An edited draft keeps the revision for its next conditional save.
+  // Only the actual stored document has that revision as its identity.
+  const comparingSaved = opened.version.kind === 'base' || opened.version.kind === 'previous'
   return html`
     <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="패치 버전 비교"
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
@@ -97,8 +100,8 @@ function ReviewSheet(props: Props & {
           `}
           ${nonWiring(before) !== nonWiring(draft) && html`<p role="status">연결 외 설정도 바뀌었습니다. 두 문서를 비교하세요.</p>`}
           ${[
-            { name: '기준', doc: before, revision: before.revision },
-            { name: '현재', doc: draft, revision: stored?.revision },
+            { name: '기준', doc: before, revision: comparingSaved ? before.revision : null },
+            { name: '현재', doc: draft, revision: props.dirty ? null : stored?.revision },
           ].map(({ name, doc, revision }) => html`
             <details key=${name}><summary>${name} 문서 보기</summary>
               ${revision && html`<p className="pb-plan-note">저장 버전 <code>${revision}</code></p>`}

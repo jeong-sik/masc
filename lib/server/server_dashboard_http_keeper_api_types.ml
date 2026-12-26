@@ -90,8 +90,10 @@ let keeper_path_ends_with req_path suffix =
 (* The shape is checked here, not left to the caller: a path where the
    prefix and the suffix overlap, such as [/api/v1/keepers/github-identity],
    has no name segment, and [String.sub] on it would raise.
-   The segment is decoded, as the door that judged the caller for this Keeper
-   decodes it, so both speak of the same one. *)
+   The segment is decoded, as the door of the POST routes decodes it before it
+   judges the caller, so both speak of the same Keeper. The door of a GET
+   route judges the text as it was sent: no Keeper has a name with an escape
+   in it, so such a request ends there. *)
 let extract_keeper_name_for_suffix req_path suffix =
   if not (keeper_path_ends_with req_path suffix)
   then Error "keeper name is required"

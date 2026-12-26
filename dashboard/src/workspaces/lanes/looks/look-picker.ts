@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { html } from '../../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../../lib/keyboard'
-import { LANES_LOOK_PREFS } from '../../../lib/user-prefs'
+import { DEFAULT_LANES_LOOK, LANES_LOOK_PREFS } from '../../../lib/user-prefs'
 import { LOOKS, type LookEntry, type LookId } from './catalogue'
 import './look-frame.css'
 import './look-picker.css'
@@ -63,8 +63,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   const panel = useRef<HTMLDivElement>(null)
   const panelId = useId()
   useEffect(() => { if (chosen !== null) wornLast.value = chosen }, [chosen])
-  const [first] = IDS
-  const named = chosen ?? wornLast.value ?? first
+  const named = chosen ?? wornLast.value ?? DEFAULT_LANES_LOOK
   const opens = worn || failed
 
   useLayoutEffect(() => {
@@ -85,7 +84,6 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
     return () => window.removeEventListener('pointerdown', onPress, true)
   }, [open])
 
-  if (named === undefined) return null
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (across === null) return
     if (isDismissEscape(event)) {

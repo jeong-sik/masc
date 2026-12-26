@@ -29,7 +29,9 @@ export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
 /** What the Lanes screen is drawn as: the list, or a look of `workspaces/lanes/looks/catalogue.ts`. */
-export type LanesLookPref = 'list' | 'glass' | 'cult' | 'btop' | 'machine' | 'ink'
+export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
+export const DEFAULT_LANES_LOOK = 'glass' satisfies Exclude<LanesLookPref, 'list'>
 
 export interface UserPrefs {
   // Appearance
@@ -80,8 +82,6 @@ export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on',
 export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
 export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
 
-export const LANES_LOOK_PREFS: readonly LanesLookPref[] = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
-
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,
   normal: 1,
@@ -124,7 +124,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   reduceMotion: 'system',
   uiFont: 'system',
   codeFont: 'mono',
-  lanesLook: 'glass',
+  lanesLook: DEFAULT_LANES_LOOK,
 
   inputDeviceId: '',
   noiseSuppression: true,

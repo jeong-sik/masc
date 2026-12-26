@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useOneWrite } from '../../lib/use-request'
 import { ROUTE } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 import type { GoalItem } from '../work/types'
-import { validatePatchSlug } from './patchbay-address'
 import { useDialogWhileMounted } from './patchbay-dialog'
 import { createEmptyPatch, nextUniqueSlug, renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import { goalPlan, readCheckedPlan, type CheckedPlan } from './patchbay-plan'
@@ -98,7 +98,7 @@ function PlanSheet(props: SheetProps) {
       ? props.taken.includes(id) || draft?.editBase?.current != null
       : origin.revision === null || props.stored?.revision !== origin.revision
         || draft?.editBase?.current?.revision !== origin.revision)
-  const problem = !validatePatchSlug(id) ? '패치 ID는 영소문자, 숫자, 하이픈으로 입력하세요.'
+  const problem = !validatePatchSlug(id) ? `패치 ID는 영문 소문자와 숫자로 ${PATCH_SLUG_MAX_LEN}자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.`
     : stale ? draft === null ? '이미 쓰는 패치 ID입니다.' : '원본 또는 초안이 바뀌었습니다. 최신 버전에서 다시 열어 주세요.'
       : props.disabled ? '열려 있는 편집을 먼저 마쳐 주세요.' : null
   const busy = operation.running !== null

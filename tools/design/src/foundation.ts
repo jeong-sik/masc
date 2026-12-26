@@ -141,6 +141,7 @@ function promise(rest: string, line: number): Keep {
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
     if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')
+    if (high.value < low.value) return refuse('the lower bound comes first, as in "30..42"')
     return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit: high.unit, because, text }
   }
   if (high) return refuse('use "in" for two bounds')
@@ -173,14 +174,11 @@ export function readRow(text: string, line: number, facet: Facet | undefined): R
   return { line, key: at < 0 || !NAME.test(key) ? text : key, sort: made ? sortOf(made) : facet ?? 'top', text, made, wrong }
 }
 
-/** The rows of a text, each with the line that it stands on. Headings and comments are not rows. */
-function* rowsIn(source: string, headed?: (text: string, line: number) => boolean): Generator<Row> {
-  let facet: Facet | undefined
+/** The lines of a text that say something, each with its number. Blank ones and comments do not. */
+export function* linesIn(source: string): Generator<{ readonly text: string; readonly line: number }> {
   for (const [index, raw] of source.split(/\r?\n/).entries()) {
     const text = raw.trim().replace(/\s+/g, ' ')
-    if (!text || text.startsWith('//') || headed?.(text, index + 1)) continue
-    if (isFacet(text)) facet = text
-    else yield readRow(text, index + 1, facet)
+    if (text && !text.startsWith('//')) yield { text, line: index + 1 }
   }
 }
 
@@ -188,15 +186,15 @@ export interface Rows { readonly name: string; readonly about: string | undefine
 
 /** Reads the whole text, line by line. Undefined when it does not begin as a foundation does. */
 export function readRows(source: string): Rows | undefined {
-  let name: string | undefined, about: string | undefined
-  const rows = [...rowsIn(source, text => {
-    const head = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(text)
-    if (!head || name !== undefined || !NAME.test(head[1]!)) return false
-    name = head[1]; about = head[2]
-    return true
-  })]
-  if (name === undefined) return undefined
-  const first = new Map<string, Row>()
+  const [begin, ...lines] = linesIn(source), [, name, about] = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(begin?.text ?? '') ?? []
+  if (name === undefined || !NAME.test(name)) return undefined
+  const rows: Row[] = [], first = new Map<string, Row>()
+  let facet: Facet | undefined
+  for (const { text, line } of lines) {
+    // A heading is no row.
+    if (isFacet(text)) facet = text
+    else rows.push(readRow(text, line, facet))
+  }
   return { name, about, rows: rows.map(row => {
     const said = NAME.test(row.key) ? dashed(row.key) : row.key, earlier = first.get(said)
     if (earlier && !row.wrong) return { ...row, made: undefined, wrong: earlier.key === row.key ? `${row.key} is already decided on line ${earlier.line}` : `in CSS ${row.key} is the same name as ${earlier.key} on line ${earlier.line}` }

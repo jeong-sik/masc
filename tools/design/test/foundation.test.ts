@@ -80,6 +80,13 @@ test('every wrong line is told with its number', () => {
   const values = settle(mixed.value, ['z', 'w', 'v'])
   assert.ok(!values.ok)
   assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5])
+  const turned = readFoundation('foundation a\nkeep line in 42..28')
+  assert.ok(!turned.ok && turned.problems[0]!.line === 2)
+})
+
+test('a foundation begins with its name, and only a comment can stand before it', () => {
+  assert.ok(readFoundation('\n// 이천의 공방\nfoundation a\nspace\n  gap = 8px').ok)
+  assert.ok(!readFoundation('space\n  gap = 8px\nfoundation a').ok)
 })
 
 test('two names that would be one custom property are not both taken', () => {

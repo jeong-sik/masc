@@ -1,9 +1,9 @@
 /** Read the published rows of exactly one installation. Scores belong to the
  *  package: a pending judgment and a void question never acquire a client grade. */
-import { apiGet } from '../../core/transport'
-import { findStudyAnswer } from '../../api/addon-asks'
+import { apiGet, type ApiError } from '../../core/transport'
+import { findStudyAddress } from '../../api/addon-asks'
 import { isRecord } from '../../lib/type-guards'
-import { resourceCache, type FetchReason } from '../../core/resource-cache'
+import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
 import type { StudyAddress } from './types'
@@ -220,6 +220,14 @@ export interface StudySnapshot {
 }
 class WorkerChanged extends Error {}
 
+function addressGone(error: ApiError) {
+  return error.cause instanceof WorkerChanged || error.status === 404 || error.status === 400
+}
+
+export function waitingForStudyWorker(read: Observed<StudySnapshot>) {
+  return read.kind === 'absent' || (read.kind === 'failed' && addressGone(read.error))
+}
+
 function snapshot(declarationId: string, address: StudyAddress, signal: AbortSignal) {
   const path = `/api/v1/lane-addons?instance_id=${encodeURIComponent(address.instance_id)}`
   return apiGet<StudySnapshot>(path, { signal, decode: (raw) => {
@@ -229,7 +237,7 @@ function snapshot(declarationId: string, address: StudyAddress, signal: AbortSig
     if (instances.length !== 1 || !isRecord(instance) || instance.runtime_presence !== 'live' || instance.stopping !== false
       || instance.instance_id !== address.instance_id || !isRecord(instance.configuration)
       || instance.configuration.id !== declarationId) {
-      throw new WorkerChanged('설치가 바뀌었습니다. Add-on에서 현재 학습 기록을 열어 주세요.')
+      throw new WorkerChanged('설치가 바뀌었습니다. 새 워커가 연결되면 기록을 다시 읽습니다.')
     }
     return { address, results: readStudyRows(array(body, 'rows'), address) }
   } })
@@ -241,10 +249,10 @@ export function loadStudy(target: StudyTarget, reason: FetchReason) {
   const address = cached?.kind === 'value' ? cached.data.address : target.address
   return resourceCache.fetch<StudySnapshot>(key, async (signal) => {
     const first = await snapshot(target.declarationId, address, signal)
-    if (first.ok || signal.aborted || target.askId === null) return first
-    if (!(first.error.cause instanceof WorkerChanged) && first.error.status !== 404 && first.error.status !== 400) return first
-    const lookup = await findStudyAnswer(target.declarationId, target.askId, signal)
-    if (!lookup.ok || signal.aborted || !lookup.value || lookup.value.instance_id === address.instance_id) return first
+    if (first.ok || signal.aborted || !addressGone(first.error)) return first
+    const lookup = await findStudyAddress(target.declarationId, target.askId, signal)
+    if (!lookup.ok) return lookup
+    if (signal.aborted || !lookup.value || lookup.value.instance_id === address.instance_id) return first
     return snapshot(target.declarationId, lookup.value, signal)
   }, { reason })
 }

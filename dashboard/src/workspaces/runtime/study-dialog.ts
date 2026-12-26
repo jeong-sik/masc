@@ -13,7 +13,7 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyFeedback } from './study-feedback'
-import { loadStudy, studyCacheKey, type StudySnapshot, type StudyTarget } from './study-results'
+import { loadStudy, studyCacheKey, waitingForStudyWorker, type StudySnapshot, type StudyTarget } from './study-results'
 import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
@@ -98,17 +98,30 @@ function Results({ target }: { target: StudyTarget }) {
       resourceCache.invalidateKey(key)
       void loadStudy(target, 'sse')
     }
+    let mounted = true
+    let checking = false
     const stop = subscribeObserverFrames(({ data }) => {
       if (!isRecord(data) || data.type !== 'workspace_dataset_changed') return
       const latest = observation.peek()
-      const address = latest?.kind === 'value' ? latest.data.address : target.address
-      if (data.dataset === 'lane_addon_declarations'
-        || (data.dataset === 'lane_addons' && data.instance_id === address.instance_id)) refresh()
+      if (data.dataset === 'lane_addon_declarations') return refresh()
+      if (data.dataset !== 'lane_addons') return
+      const address = latest.kind === 'value' ? latest.data.address : target.address
+      if (data.instance_id === address.instance_id || waitingForStudyWorker(latest)) return refresh()
+      // A replacement can start while we are still looking up its predecessor.
+      // Join the active read. An unrelated worker never reloads a healthy view.
+      if (!checking && resourceCache.isFetching(key)) {
+        checking = true
+        void loadStudy(target, 'sse').then(result => {
+          checking = false
+          if (mounted && waitingForStudyWorker(result)) refresh()
+        })
+      }
     })
     const reconnected = subscribeObserverReconnect(refresh)
     const resynced = subscribeObserverResync(refresh)
     reload()
     return () => {
+      mounted = false
       stop()
       reconnected()
       resynced()

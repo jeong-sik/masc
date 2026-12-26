@@ -1,5 +1,5 @@
 import { batch, signal } from '@preact/signals-react'
-import { addonAsks, addonAskKey, findStudyAnswer, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, findStudyAddress, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { answersOf, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from '../work/ask-answer'
@@ -116,7 +116,7 @@ export async function checkClosedRound(ask: LaneAddonAskRow) {
   if (!ask.study || !canManageWorkspaceContent(authSession.peek()) || progressOf(ask).sending) return
   const epoch = currentSessionEpoch()
   change(ask, { sending: true })
-  const reply = await findStudyAnswer(ask.declaration_id, ask.ask_id)
+  const reply = await findStudyAddress(ask.declaration_id, ask.ask_id)
   if (!isEpochCurrent(epoch)) return
   batch(() => {
     if (reply.ok && reply.value) {

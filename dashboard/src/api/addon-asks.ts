@@ -152,19 +152,20 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
   }
 }
 
-/** A dropped POST receipt or a worker change can be reconciled with an
- *  answered ask. Neither an empty inbox nor a withdrawn ask proves a grade. */
-export function findStudyAnswer(declarationId: string, askId: string, signal?: AbortSignal) {
-  const route = `${ASK_PATH}?include_resolved=true`
+/** Only the installation id is needed for the whole history. To recover an
+ *  individual receipt the server must confirm that exact answer as well. */
+export function findStudyAddress(declarationId: string, askId: string | null, signal?: AbortSignal) {
+  const query = new URLSearchParams({ declaration_id: declarationId })
+  if (askId !== null) query.set('ask_id', askId)
+  const route = `${ASK_PATH}?${query}`
   return apiGet<StudyAddress | null>(route, {
     ...(signal && { signal }), cache: 'no-store',
     decode: raw => {
-      const entries = expectRequiredArrayField(expectWireRecord(raw, route), 'asks', route)
-      const matches = entries.filter(ask => isRecord(ask) && ask.declaration_id === declarationId && ask.ask_id === askId)
-      const row = matches[0]
-      if (matches.length !== 1 || !isRecord(row) || !isRecord(row.resolution)
-        || row.resolution.state !== 'answered' || !isRecord(row.study)) return null
-      return { ...decodeStudyLanes(row.study), instance_id: expectRequiredStringField(row.study, 'instance_id', route) }
+      const row = expectWireRecord(raw, route)
+      if (row.declaration_id !== declarationId || row.ask_id !== askId || row.study === null) return null
+      if (askId === null ? row.resolution !== null : !isRecord(row.resolution) || row.resolution.state !== 'answered') return null
+      const study = expectWireRecord(row.study, route)
+      return { ...decodeStudyLanes(study), instance_id: expectRequiredStringField(study, 'instance_id', route) }
     },
   })
 }

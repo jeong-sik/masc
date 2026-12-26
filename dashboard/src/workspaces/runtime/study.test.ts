@@ -35,7 +35,8 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 describe('an operator in another workspace tab', () => {
   const originalFetch = globalThis.fetch
   let open: readonly unknown[]
-  let history: readonly unknown[]
+  const resolvePath = '/api/v1/lane-addons/asks?declaration_id=study-a&ask_id=s01-ask'
+  let resolved: unknown
   let sent: unknown[]
   let record: () => Response
   let graded: boolean
@@ -51,7 +52,7 @@ describe('an operator in another workspace tab', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
     open = [quiz]
-    history = []
+    resolved = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, study: null, resolution: null }
     sent = []
     reads = 0
     nextList = null
@@ -68,7 +69,7 @@ describe('an operator in another workspace tab', () => {
         return record()
       }
       if (path === '/api/v1/lane-addons/asks') return nextList ?? json({ asks: open })
-      if (path === '/api/v1/lane-addons/asks?include_resolved=true') return json({ asks: history })
+      if (path === resolvePath) return json(resolved)
       if (path === '/api/v1/lane-addons?instance_id=live-7') {
         reads++
         return json({ instances: [changed ? { ...instance, configuration: { id: 'other' } } : instance], rows: graded ? rows : [] })
@@ -254,11 +255,8 @@ describe('an operator in another workspace tab', () => {
       switch (String(input)) {
         case '/api/v1/lane-addons?instance_id=live-7':
           return json({ instances: [{ ...instance, runtime_presence: 'retained' }], rows })
-        case '/api/v1/lane-addons/asks?include_resolved=true':
-          return json({ asks: [
-            { ...quiz, declaration_id: 'other', study: current, resolution: { state: 'answered' } },
-            { ...quiz, study: current, resolution: { state: resolution } },
-          ] })
+        case resolvePath:
+          return json({ declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, study: current, resolution: { state: resolution } })
         case '/api/v1/lane-addons?instance_id=live-8':
           newReads++
           return json({ instances: [{ ...instance, instance_id: current.instance_id }],
@@ -294,11 +292,11 @@ describe('an operator in another workspace tab', () => {
     const one = { ...quiz, questions: [quiz.questions[1]] }
     open = [one]
     graded = true
-    const answered = { ...one, resolution: { state: 'answered' } }
+    const answered = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, study: address, resolution: { state: 'answered' } }
     record = () => {
       open = []
       const other = { ...answered, declaration_id: 'other' }
-      history = state === 'unobserved' ? [other] : [other, { ...one, resolution: { state } }]
+      resolved = state === 'unobserved' ? other : { ...answered, resolution: { state } }
       return json({ message: 'response lost' }, 503)
     }
     const view = render(html`<${StudyHost} />`)
@@ -312,7 +310,7 @@ describe('an operator in another workspace tab', () => {
       expect(reads).toBe(0)
       expect(progressOf(decoded).draft.size).toBe(1)
       if (state === 'withdrawn') return
-      history = [answered]
+      resolved = answered
       fireEvent.click(view.getByRole('button', { name: '저장된 풀이 확인' }))
     }
     await view.findByRole('status', { name: '이번 회차' })

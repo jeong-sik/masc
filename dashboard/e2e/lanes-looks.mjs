@@ -1,5 +1,6 @@
 // Run from dashboard/ with a destination outside the source tree. No application server or credentials.
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -674,10 +675,60 @@ async function liveQuestion(page, engine) {
   }
 }
 
+async function checkAmbient(page, id, engine) {
+  await page.setViewportSize({ width: 1304, height: 730 })
+  await page.evaluate(async id => {
+    window.measured = []
+    const draw = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function(word, x, y, limit) {
+      if (this.canvas.closest('.page')) {
+        const bounds = this.measureText(word)
+        const span = Math.min(limit, bounds.width)
+        const left = this.textAlign === 'center' ? x - span / 2 : this.textAlign === 'right' ? x - span : x
+        window.measured.push({left, right: left+span, top:y - bounds.actualBoundingBoxAscent,
+          bottom:y + bounds.actualBoundingBoxDescent, word})
+      }
+      return draw.apply(this, arguments)
+    }
+    await window.probe.show(id, 4, 2, false, false, false, false)
+  }, id)
+  const before = await page.evaluate(() => window.probe.measure())
+  const person = before.boxes.find(b => b.thing.kind === 'keeper')
+  const { x, y, width: w, height: h } = person.box
+  await page.evaluate(() => { window.measured = [] })
+  await page.mouse.move(x+w/2,y+h/2)
+  await page.evaluate(() => window.probe.settle())
+  const after = await page.evaluate(() => window.probe.measure())
+  const lines = await page.evaluate(() => Array.from(new Map(window.measured.map(m => [JSON.stringify(m), m])).values()))
+  const overlaps = lines.flatMap((a,i) => lines.slice(i+1).filter(b => a.left < b.right && a.right > b.left &&
+    a.top < b.bottom && a.bottom > b.top).map(b => [a.word,b.word]))
+  const outside = lines.filter(a => a.left < 0 || a.right > 1304 || a.top < 0 || a.bottom > 730)
+  await page.screenshot({ path: join(out, id + '-' + engine + '-focus.png') })
+  await page.mouse.click(x+w/2,y+h/2)
+  const clicked = await page.evaluate(() => window.probe.measure())
+  const item = { label: id + '-' + engine + '-quiet', focus: after.pointed, initial: person.box, requests: after.requests,
+    opened: clicked.opening, lines: lines.length, overlaps, outside, overflow: after.overflow, moves: clicked.moves }
+  record(item)
+  assert.ok(lines.length > 0)
+  assert.deepEqual(overlaps, [])
+  assert.deepEqual(outside, [])
+  assert.deepEqual(after.boxes, before.boxes)
+  assert.deepEqual(after.pointed, person.thing)
+  assert.deepEqual(clicked.opening, [person.thing])
+  assert.deepEqual(clicked.moves, [])
+  assert.ok(after.requests.length && after.requests.every(active => !active))
+  assert.equal(after.overflow, 0)
+}
+
+const chrome = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
 async function run(engine, url, tab) {
-  const browser = await engine.launch(engine === chromium ? { args: ['--enable-unsafe-swiftshader'] } : {})
+  const browser = engine === chromium ? chrome : await engine.launch()
   try {
     const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
+    for (const id of ['quiet', 'dusk']) {
+      try { await isolated(browser, url, page => checkAmbient(page, id, engine.name())) }
+      catch (error) { report.failures.push(engine.name() + ' ' + id + ': ' + error.message); console.error(error) }
+    }
     await isolated(browser, tab, async page => {
       for (const [width, height] of [[1670, 950], [980, 800], [390, 844], [844, 390], [1670, 950]]) {
         await page.setViewportSize({ width, height })
@@ -744,6 +795,23 @@ async function run(engine, url, tab) {
 const isolatedRoot = await mkdtemp(resolve('.flow-views-'))
 let server
 try {
+  // Generate the very first picker assets from these drawings on a clean
+  // runner. The main application and standalone app below use the real catalogue.
+  if (!existsSync('src/flow-views/quiet/small.webp') || !existsSync('src/flow-views/dusk/small.webp')) {
+    const outDir = join(dist, 'previews')
+    await build({ configFile: false, resolve: { alias: { '../src/flow-views/catalogue': resolve('e2e/lanes-images.ts') } },
+      build: { outDir, minify: false, rollupOptions: { input: resolve('e2e/lanes-stage.html') }, assetsInlineLimit: 0, target: 'es2022' } })
+    const temp = await preview({ configFile:false, build:{outDir}, preview:{host:'127.0.0.1',port:0,headers:{'Content-Security-Policy':policy}} })
+    try {
+      const url = new URL('e2e/lanes-stage.html', temp.resolvedUrls.local[0])
+      for (const id of ['quiet','dusk','najeon']) {
+        const start = report.results.length
+        await isolated(chrome, url, page => exercise(page, id, 1600,900,59,17))
+        report.results.splice(start)
+        await cp(join(out, id + '.webp'), 'src/flow-views/' + id + '/small.webp')
+      }
+    } finally { await temp.close() }
+  }
   // The same Relay and virtual modules as the dashboard unit tests, with Vite's real fonts and CSS.
   await build({ configFile: resolve('vitest.config.ts'), plugins: [tailwind()], build: {
     outDir: dist, minify: false, rollupOptions: { input: resolve('e2e/lanes-tab.html') },
@@ -751,6 +819,7 @@ try {
   } })
   // This second app receives no workspace, route, shell, auth, API, generated document or settings file.
   await cp('src/flow-views', join(isolatedRoot, 'src/flow-views'), { recursive: true })
+  await cp('src/assets/fonts', join(isolatedRoot, 'src/assets/fonts'), { recursive: true })
   for (const name of ['keeper-portrait', 'keeper-activity', 'flow-view-ids', 'type-guards']) {
     await cp('src/lib/' + name + '.ts', join(isolatedRoot, 'src/lib/' + name + '.ts'))
   }
@@ -772,6 +841,7 @@ try {
   for (const engine of [chromium, webkit]) await run(engine, url, tab)
   assert.deepEqual(report.failures, [])
 } finally {
+  if (chrome.isConnected()) await chrome.close()
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2))
   await server?.close()
   await rm(isolatedRoot, { recursive: true, force: true })

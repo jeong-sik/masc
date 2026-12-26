@@ -57,6 +57,7 @@ const hand: LookHand = {
 }
 const errors: string[] = []
 const frameTimes: number[] = []
+const requests: boolean[] = []
 let drawing: Drawing | null = null
 let end: AbortController | null = null
 const settle = async () => {
@@ -68,11 +69,11 @@ let editable: string[] = []
 let answerable: string[] = []
 window.addEventListener('pagehide', () => { end?.abort() }, { once: true })
 const stage = document.getElementById('stage')!
-async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false, missing = false) {
+async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false, missing = false, still = true) {
   end?.abort()
   end = new AbortController()
   lit.value = null
-  opening.length = moves.length = errors.length = frameTimes.length = 0
+  opening.length = moves.length = errors.length = frameTimes.length = requests.length = 0
   facts.value = sample(count, routes)
   if (missing) facts.value = { ...facts.peek(), flows: null }
   if (group) {
@@ -108,12 +109,13 @@ async function show(id: LookId, count: number, routes: number, group = false, vi
       requested = false
       const start = performance.now()
       const active = mounted.draw(frame)
+      requests.push(active || requested)
       frameTimes.push(performance.now() - start)
       if (!requested) done()
       return active
     } }
   } }, {
-    scene: facts, lit, still: signal(true), clock: signal(NOW), hand: viewOnly ? { point: hand.point, open: hand.open } : hand, signal: end.signal,
+    scene: facts, lit, still: signal(still), clock: signal(NOW), hand: viewOnly ? { point: hand.point, open: hand.open } : hand, signal: end.signal,
     faces: { loaded: signal(new Map(keepers.map((k, i) => [k.name, faces[i % faces.length]!]))), want() {} },
     candles: signal(bodies), onFail: error => {
       errors.push(error instanceof Error ? error.stack ?? error.message : String(error))
@@ -130,7 +132,7 @@ function measure() {
     ...(s.flows ?? []).map(f => ({ kind: 'flow', id: f.id } as const)),
     ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
   ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
-  return { boxes, errors, opening, moves, frameTimes, pointed: lit.peek(), overflow: document.documentElement.scrollWidth - innerWidth,
+  return { boxes, errors, opening, moves, frameTimes, requests, pointed: lit.peek(), overflow: document.documentElement.scrollWidth - innerWidth,
     stage: [stage.clientWidth, stage.clientHeight], editable, answerable,
     originalAnswers: s.asks?.filter(a => a.canAnswer).map(a => a.id) ?? [],
     originalWritable: s.flows?.some(f => f.canChange), extraStyles: document.adoptedStyleSheets.length - globalStyles }

@@ -10,6 +10,7 @@
  * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
  * - The next request takes the place of an answered one, so what is left of a press decides nothing (`decide`).
+ * - No request takes the place of one that somebody else answered while it was open: the viewer picks the next.
  */
 
 import { html } from '../../lib/html'
@@ -53,7 +54,7 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
-import { isMobileViewport, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
+import { isMobileViewport, lastInboxRequest, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
@@ -936,7 +937,13 @@ export function InboxTab(props: WorkspaceViewProps) {
   // not an empty Inbox.
   const allShown = canReadMember && availableSources.every((source) => shown[source])
   const filterShown = filter === 'all' ? allShown : shown[filter]
-  const [listSelection, setSelectedKey] = useState<string | null>(null)
+  const openedBefore = () => {
+    const last = lastInboxRequest.peek()
+    return last?.epoch === epoch ? last.key : null
+  }
+  const [listSelection, setSelectedKey] = useState<string | null>(openedBefore)
+  /** The last request that this view answered. The next one may take its place. */
+  const [answeredKey, setAnsweredKey] = useState<string | null>(null)
   const selectedKey = linkedKey ?? listSelection
   const [detailVisible, setDetailVisible] = useState(false)
   const leaveLinkedItem = () => { if (linkedKey) props.onNavigate(ROUTE.workInbox) }
@@ -973,7 +980,8 @@ export function InboxTab(props: WorkspaceViewProps) {
     setBusy(false)
     setFeedback(null)
     setAskDrafts({})
-    setSelectedKey(null)
+    setSelectedKey(openedBefore)
+    setAnsweredKey(null)
     void loadInbox('mount')
   }, [loadInbox])
   useEffect(() => {
@@ -1065,10 +1073,14 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (linkedKey === null && filter !== 'audit') {
       setSelectedKey((prev) => {
         if (prev && filteredEntries.some((e) => e.key === prev)) return prev
+        if (prev && prev !== answeredKey && !entries.some((e) => e.key === prev)) return prev
         return filteredEntries[0]?.key ?? null
       })
     }
-  }, [filter, filteredEntries, linkedKey])
+  }, [filter, entries, filteredEntries, linkedKey, answeredKey])
+  useEffect(() => {
+    lastInboxRequest.value = listSelection === null || listSelection === answeredKey ? null : { key: listSelection, epoch }
+  }, [listSelection, answeredKey, epoch])
 
   const selectedEntry = useMemo(
     () => filteredEntries.find((e) => e.key === selectedKey) ?? null,
@@ -1085,6 +1097,9 @@ export function InboxTab(props: WorkspaceViewProps) {
   // The page keeps saying so through a re-read that is not late: on a phone
   // the detail would otherwise drop back to the list and return each time.
   const showLinkedItemAbsent = Boolean(linkedSource && shown[linkedSource] && !selectedEntry)
+  const listSource = availableSources.find((source) => listSelection?.startsWith(`${keyPrefixBySource[source]}:`))
+  const requestGone = linkedKey === null && listSource !== undefined && shown[listSource] && listSelection !== answeredKey
+    && !entries.some((e) => e.key === listSelection)
   const askHeading = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
 
@@ -1231,6 +1246,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       setFeedback({ kind: 'err', message: toolApprovalRefusalMessage(res.error) ?? `도구 승인 처리 실패: ${res.error.message}` })
       return
     }
+    setAnsweredKey(`tool:${item.approvalId}`)
     const receipt = isRecord(res.value) ? res.value : null
     const label = `${item.keeper} / ${item.tool}`
     if (receipt?.settled === true) {
@@ -1268,6 +1284,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       setFeedback({ kind: 'err', message: `Gate 결정 실패: ${res.error.message}` })
       return
     }
+    setAnsweredKey(`gate:${item.id}`)
     markGateDecided(item.id)
     setGateRejectReason('')
     setGateRememberRule(false)
@@ -1403,7 +1420,10 @@ export function InboxTab(props: WorkspaceViewProps) {
     const outcome = await sendAskAnswer(ask, answered.answers)
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
-    if (outcome.kind === 'recorded' || outcome.kind === 'closed') clearAskDraft(ask.askId)
+    if (outcome.kind === 'recorded' || outcome.kind === 'closed') {
+      setAnsweredKey(`ask:${ask.askId}`)
+      clearAskDraft(ask.askId)
+    }
     setFeedback(outcome.kind === 'recorded'
       ? { kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` }
       : { kind: 'err', message: outcome.message })
@@ -1434,6 +1454,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       setFeedback({ kind: 'err', message: `목표 완료 확정 실패: ${res.error.message}` })
       return
     }
+    setAnsweredKey(`goal:${ev.goalId}`)
     setFeedback({ kind: 'ok', message: `목표 ${ev.goalId} 완료 확정됨` })
     rereadHitlAfterDecision(['planning'])
     resourceCache.invalidateTopic('goals')
@@ -1522,7 +1543,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     <div className="wk-toolbar">
       <div className="wk-chips" role="group" aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox)} 거르기`}>
         ${chips.map((chip) => html`
-          <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedItem(); setFilter(chip.id) }}>
+          <button key=${chip.id} type="button" className="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedItem(); if (requestGone) setSelectedKey(null); setFilter(chip.id) }}>
             ${chip.label} <span className="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
           </button>
         `)}
@@ -1782,7 +1803,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               lockedEpoch=${epoch}
               onRefresh=${() => void loadInbox('manual', ['keeper_ask'])}
             >
-              <button type="button" className="btn-primary" disabled=${actionDisabled} onClick=${() => void handleAnswerAsk(selectedEntry.item)}>
+              <button type="button" className="btn-primary" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleAnswerAsk(selectedEntry.item))}>
                 답변 제출 (Submit Answer)
               </button>
             <//>
@@ -2010,7 +2031,17 @@ export function InboxTab(props: WorkspaceViewProps) {
           `}
         </div>
       `
-    : null
+    : requestGone
+      ? html`
+          <div className="wk-detail-pad">
+            ${isMobileViewport.value && decisionPill}
+            ${decisionErrorNotice}
+            <div className="wk-notice wk-notice--info" role="status" data-testid="inbox-request-gone">
+              보던 요청이 목록에서 빠졌습니다. 다른 곳에서 답했거나 기한이 지났을 수 있습니다.${filteredEntries.length > 0 ? ' 다음에 볼 요청을 목록에서 고르세요.' : ''}
+            </div>
+          </div>
+        `
+      : null
 
   const gateAdminControls = canDecideAdmin
     && gate
@@ -2176,7 +2207,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           splitId="work-inbox"
           master=${masterPane}
           detail=${linkedSource && showLinkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
-          hasSelection=${selectedEntry !== null || showLinkedItemAbsent}
+          hasSelection=${selectedEntry !== null || requestGone || showLinkedItemAbsent}
           selectionKey=${selectedKey}
           linkedKey=${linkedKey}
           showMasterOnUnlink=${true}

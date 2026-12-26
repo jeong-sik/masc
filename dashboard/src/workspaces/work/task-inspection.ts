@@ -203,7 +203,7 @@ export function TaskInspectionNotice(props: {
           const left = found.cleanup === 'required' || props.unfinished.length > 0
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
-              이 링크가 가리키는 Task(${id})는 삭제되었습니다.
+              Task(${id})는 삭제되었습니다.
               삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${left ? '남음' : '끝남'}${props.unfinished.map((reason) => ` · ${reason}`).join('')}
               ${left && props.onFinishCleanup !== null && html`
                 <button type="button" className="btn-ghost wk-btn-compact" disabled=${props.busy} onClick=${props.onFinishCleanup}>뒤처리 다시 하기</button>
@@ -214,7 +214,7 @@ export function TaskInspectionNotice(props: {
         case 'not_observed':
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-not-observed">
-              이 링크가 가리키는 Task(${id})는 현재 목록과 보관함 어디에도 없습니다.
+              Task(${id})는 현재 목록과 보관함 어디에도 없습니다.
             </div>
           `
       }

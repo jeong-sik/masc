@@ -5329,7 +5329,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
     const detail = container.querySelector('.md-detail')!
     expect(detail.querySelector('[data-testid="task-not-observed"]')?.textContent?.replace(/\s+/g, ' ').trim())
-      .toBe('이 링크가 가리키는 Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
+      .toBe('Task(task-gone)는 현재 목록과 보관함 어디에도 없습니다.')
     expect(detail.textContent).not.toContain('First task')
     expect(container.querySelectorAll('.wk-row-btn[data-selected="true"]')).toHaveLength(0)
     expect(inspectedIds(fetchMock)).toEqual(['task-gone'])

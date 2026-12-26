@@ -70,6 +70,14 @@ type schedule_reaction = {
 
 type schedule_payload_text = Schedule_prompt of string | Schedule_action of string
 
+type schedule_hold_reason =
+  | Hold_waiting_until
+  | Hold_previous_occurrence_unconsumed
+  | Hold_target_intake_fenced
+  | Hold_target_unread
+  | Hold_no_worker
+  | Hold_in_queue
+
 type schedule_run = {
   planned_at : float option;
   dispatch_started_at : float option;
@@ -86,7 +94,7 @@ type schedule_observation = {
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
   queue : schedule_queue_status option;
-  hold_reason : string option;
+  hold_reason : schedule_hold_reason option;
 }
 
 type schedule_row = {
@@ -386,18 +394,18 @@ let page_payload_text = function
 
 let page_hold_reason = function
   | Scheduled_automation_page_graphql_t.ScheduleHoldWaitingUntil _ ->
-      "waiting_until"
+      Hold_waiting_until
   | Scheduled_automation_page_graphql_t.ScheduleHoldPreviousOccurrenceUnconsumed
       _ ->
-      "previous_occurrence_unconsumed"
+      Hold_previous_occurrence_unconsumed
   | Scheduled_automation_page_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
-      "target_intake_fenced"
+      Hold_target_intake_fenced
   | Scheduled_automation_page_graphql_t.ScheduleHoldTargetNotStarted { wait } ->
       (match wait with
        | Scheduled_automation_page_graphql_t.Wait_target_unread ->
-           "target_unread"
-       | Scheduled_automation_page_graphql_t.Wait_no_worker -> "no_worker"
-       | Scheduled_automation_page_graphql_t.Wait_in_queue -> "in_queue")
+           Hold_target_unread
+       | Scheduled_automation_page_graphql_t.Wait_no_worker -> Hold_no_worker
+       | Scheduled_automation_page_graphql_t.Wait_in_queue -> Hold_in_queue)
 
 let decode_page_schedule_wake
     (w : Scheduled_automation_page_graphql_t.schedule_wake) =
@@ -615,19 +623,19 @@ let detail_payload_text = function
 
 let detail_hold_reason = function
   | Scheduled_automation_detail_graphql_t.ScheduleHoldWaitingUntil _ ->
-      "waiting_until"
+      Hold_waiting_until
   | Scheduled_automation_detail_graphql_t
     .ScheduleHoldPreviousOccurrenceUnconsumed _ ->
-      "previous_occurrence_unconsumed"
+      Hold_previous_occurrence_unconsumed
   | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
-      "target_intake_fenced"
+      Hold_target_intake_fenced
   | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetNotStarted { wait }
     ->
       (match wait with
        | Scheduled_automation_detail_graphql_t.Wait_target_unread ->
-           "target_unread"
-       | Scheduled_automation_detail_graphql_t.Wait_no_worker -> "no_worker"
-       | Scheduled_automation_detail_graphql_t.Wait_in_queue -> "in_queue")
+           Hold_target_unread
+       | Scheduled_automation_detail_graphql_t.Wait_no_worker -> Hold_no_worker
+       | Scheduled_automation_detail_graphql_t.Wait_in_queue -> Hold_in_queue)
 
 let decode_detail_schedule_wake ~prefix
     (w : Scheduled_automation_detail_graphql_t.schedule_wake) =

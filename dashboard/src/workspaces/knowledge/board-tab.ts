@@ -1135,15 +1135,13 @@ export function BoardTab(props: WorkspaceViewProps) {
     )
   }, [sortBy, signalOnly, selectedHearth, canReadBoard])
 
-  // A selected post stays while a current list has it, or a link names it. Without one the first post opens.
+  // The first post opens only in an empty pane: another post would take the reply being typed with it.
   useEffect(() => {
     if (boardObs.kind !== 'value' || boardObs.stale) return
     const { posts } = boardObs.data
     markViewSynced()
-    setSelectedPostId((prev) => (
-      prev && (prev === props.entityId || posts.some((p) => p.id === prev)) ? prev : posts[0]?.id ?? null
-    ))
-  }, [boardObs, props.entityId])
+    setSelectedPostId((prev) => prev ?? posts[0]?.id ?? null)
+  }, [boardObs])
 
   useEffect(() => {
     if (props.entityId) setSelectedPostId(props.entityId)

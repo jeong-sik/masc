@@ -154,17 +154,18 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
     @ Option.fold ~none:[] ~some:(fun reason ->
         let label =
           match reason with
-          | "waiting_until" ->
+          | Hold_waiting_until ->
               say ~ko:"예약 전달 시각 대기" ~en:"Waiting for delivery time"
-          | "previous_occurrence_unconsumed" ->
+          | Hold_previous_occurrence_unconsumed ->
               say ~ko:"이전 회차 처리 대기 기록" ~en:"Recorded hold for prior run"
-          | "target_unread" ->
+          | Hold_target_intake_fenced ->
+              say ~ko:"Keeper 종료가 끝날 때까지 대기" ~en:"Waiting for the Keeper to finish shutting down"
+          | Hold_target_unread ->
               say ~ko:"Add-on 선언 읽기 대기" ~en:"Waiting for Add-on declarations"
-          | "no_worker" ->
+          | Hold_no_worker ->
               say ~ko:"Add-on 워커 대기" ~en:"Waiting for an Add-on worker"
-          | "in_queue" ->
+          | Hold_in_queue ->
               say ~ko:"Add-on 차례 대기" ~en:"Waiting for its turn in the Add-on"
-          | other -> other
         in
         [ Muted, label ]) (Option.bind observation (fun o -> o.hold_reason))
   in

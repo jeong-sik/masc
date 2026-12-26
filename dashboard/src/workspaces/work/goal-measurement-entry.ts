@@ -11,11 +11,17 @@ const sources = [
   { kind: 'artifact', label: '산출물 상대 경로' },
 ] as const
 
+type Source = typeof sources[number]
+interface Entry {
+  readonly text: string
+  readonly literal: boolean
+}
+
 export interface MeasurementDraft {
   readonly revision: string
   readonly value: string
-  readonly source: typeof sources[number]
-  readonly evidence: Readonly<Partial<Record<typeof sources[number]['kind'], string>>>
+  readonly source: Source
+  readonly evidence: Readonly<Partial<Record<Source['kind'], Entry>>>
 }
 
 export interface MeasurementRequest {
@@ -64,15 +70,23 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
   const value = draft?.value ?? ''
   const source = draft?.source ?? sources[0]
   const entries: MeasurementDraft['evidence'] = draft?.evidence ?? {}
-  const evidence = entries[source.kind] ?? ''
+  const entry = entries[source.kind] ?? { text: '', literal: false }
+  // A pasted reference has one tag. Task IDs and file names can themselves
+  // contain a colon, so allow the operator to include the tag in the name.
+  const text = entry.text.trim()
+  const colon = text.indexOf(':')
+  const tagged = source.kind !== 'note' && colon >= 0 && text.slice(0, colon) === source.kind
+  const payload = tagged && !entry.literal ? text.slice(colon + 1).trim() : text
+  const reference = payload ? `${source.kind}:${payload}` : null
   const edit = (fields: Partial<Omit<MeasurementDraft, 'revision'>>) => {
     if (!disabled && revision) setDraft({ revision, value, source, evidence: entries, ...fields })
   }
+  const changeEntry = (next: Entry) => edit({ evidence: { ...entries, [source.kind]: next } })
   const submit = () => {
-    if (disabled || !revision || !value.trim() || !evidence.trim()) return
+    if (disabled || !revision || !value.trim() || !reference) return
     request({
       action: 'measure', criterion_revision: revision, observed_value: value.trim(),
-      evidence: `${source.kind}:${evidence.trim()}`,
+      evidence: reference,
     })
   }
 
@@ -97,13 +111,26 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
         </label>
       </div>
       <label className="wk-field">${source.label}
-        <textarea className="wk-textarea" rows="2" value=${evidence} disabled=${disabled}
+        <textarea className="wk-textarea" rows="2" value=${entry.text} disabled=${disabled}
           onChange=${(e: ChangeEvent<HTMLTextAreaElement>) =>
-            edit({ evidence: { ...entries, [source.kind]: e.currentTarget.value } })} />
+            changeEntry({ text: e.currentTarget.value, literal: false })} />
       </label>
+      ${tagged && html`
+        <div className="wk-muted-sm">
+          ${source.kind !== 'board' && html`
+            <label>
+              <input type="checkbox" checked=${entry.literal} disabled=${disabled}
+                onChange=${(e: ChangeEvent<HTMLInputElement>) =>
+                  changeEntry({ ...entry, literal: e.currentTarget.checked })} />
+              ${source.kind === 'task' ? 'task:까지 ID에 포함' : 'artifact:까지 경로에 포함'}
+            </label>
+          `}
+          <div>${reference ? `기록할 근거 · ${reference}` : '참조할 ID나 경로를 적으세요.'}</div>
+        </div>
+      `}
       <div className="wk-actions">
         <button type="button" className="btn-primary" onClick=${submit}
-          disabled=${disabled || !value.trim() || !evidence.trim()}>측정값 저장</button>
+          disabled=${disabled || !value.trim() || !reference}>측정값 저장</button>
         ${draft && html`<button type="button" className="btn-ghost" disabled=${busy}
           onClick=${() => setDraft(null)}>측정 입력 지우기</button>`}
       </div>

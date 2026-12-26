@@ -209,6 +209,44 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
   })
 
+  it.each([
+    ['board', 'Board 글 ID', 'board:p-17', 'board:p-17'],
+    ['task', '근거로 쓸 할 일 ID', 'task:area:7', 'task:area:7'],
+    ['artifact', '산출물 상대 경로', 'artifact:a/b.txt', 'artifact:a/b.txt'],
+    ['note', '근거 메모', 'board:p-17', 'note:board:p-17'],
+  ])('accepts a complete %s reference and keeps notes literal', async (source, label, input, evidence) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: source } })
+    const field = view.getByLabelText(label)
+    if (source !== 'note') {
+      fireEvent.change(field, { target: { value: `${source}:` } })
+      expect(save.disabled).toBe(true)
+    }
+    fireEvent.change(field, { target: { value: input } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it('can keep a literal task prefix when it belongs to the ID itself', async () => {
+    const evidence = 'task:task:my-id'
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
+    fireEvent.change(view.getByLabelText('근거로 쓸 할 일 ID'), { target: { value: 'task:my-id' } })
+    fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
   it('does not submit a rejected reading under a revised criterion', async () => {
     const latest = { ...initial, criterionRevision: 'next', measurement: { ...notRecorded, criterionRevision: 'next' } }
     const write = vi.fn(() => ({ goals: [latest], result: { error: 'criterion changed' }, isError: true }))

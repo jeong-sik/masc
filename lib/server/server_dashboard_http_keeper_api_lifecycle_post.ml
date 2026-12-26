@@ -127,6 +127,27 @@ let lifecycle_action_suffix = function
   | Lifecycle_reset -> keeper_suffix_reset
   | Lifecycle_clear -> keeper_suffix_clear
 
+let register_for_up ~config ~name args =
+  let module Owner = Server_operator_keeper_owner in
+  match Keeper_turn_up.create_only_requested args with
+  | Error detail -> Error (`Bad_request, detail)
+  | Ok create_only ->
+    let registration = if create_only then Owner.Create_only config else Owner.Upsert in
+    (match Owner.ensure_registered ~registration (Server_auth_context.current ()) name with
+     | Ok () -> Ok ()
+     | Error Owner.Already_exists ->
+       Error (`Conflict, "Keeper already exists. Choose a new name.")
+     | Error Owner.Server_starting ->
+       Error (`Service_unavailable, "the server is still starting")
+     | Error Owner.No_caller ->
+       Error (`Service_unavailable, "no authenticated caller is bound to this request")
+     | Error Owner.Person_keeper ->
+       Error (`Forbidden, "cannot manage a Person Keeper via Operator lifecycle")
+     | Error Owner.Not_admin_session ->
+       Error (`Forbidden, "Operator Keeper registration requires an active Admin session")
+     | Error (Owner.Invalid_name detail) -> Error (`Bad_request, detail)
+     | Error (Owner.Not_recorded detail) -> Error (`Service_unavailable, detail))
+
 let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_action)
     state agent_name req reqd =
   let req_path = Http.Request.path req in
@@ -422,25 +443,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
          | Some _ | None ->
            let operator_registration_ok =
              match action with
-             | Lifecycle_up ->
-               (match
-                  Server_operator_keeper_owner.ensure_registered
-                    (Server_auth_context.current ())
-                    name
-                with
-                | Ok () -> Ok ()
-                | Error Server_operator_keeper_owner.Server_starting ->
-                  Error (`Service_unavailable, "the server is still starting")
-                | Error Server_operator_keeper_owner.No_caller ->
-                  Error (`Service_unavailable, "no authenticated caller is bound to this request")
-                | Error Server_operator_keeper_owner.Person_keeper ->
-                  Error (`Forbidden, "cannot manage a Person Keeper via Operator lifecycle")
-                | Error Server_operator_keeper_owner.Not_admin_session ->
-                  Error (`Forbidden, "Operator Keeper registration requires an active Admin session")
-                | Error (Server_operator_keeper_owner.Invalid_name detail) ->
-                  Error (`Bad_request, detail)
-                | Error (Server_operator_keeper_owner.Not_recorded detail) ->
-                  Error (`Service_unavailable, detail))
+             | Lifecycle_up -> register_for_up ~config ~name args
              | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear ->
                Ok ()
            in

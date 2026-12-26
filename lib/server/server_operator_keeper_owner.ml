@@ -1,18 +1,55 @@
+type registration =
+  | Upsert
+  | Create_only of Workspace.config
+  | Create_under_manifest_lock of Workspace.config
+
 type refusal =
   | Server_starting
   | No_caller
   | Person_keeper
   | Not_admin_session
   | Invalid_name of string
+  | Already_exists
   | Not_recorded of string
 
-let ensure_registered caller engine_name =
+let without_snapshot config name register =
+  match Keeper_meta_store.read_meta_presence config name with
+  | Ok Meta_absent -> register ()
+  | Ok (Meta_present _ | Meta_not_current _) -> Error Already_exists
+  | Error detail -> Error (Not_recorded detail)
+;;
+
+(* An operator record alone makes a dormant declaration eligible for boot.
+   Keep the check and that write under the same lock as the config editor.
+   Release it before keeper_up takes its own locks and rechecks at commit. *)
+let with_name ~registration name register =
+  match registration with
+  | Upsert -> register ()
+  | Create_under_manifest_lock config -> without_snapshot config name register
+  | Create_only config ->
+    let module Config = Keeper_turn_up_config_persistence in
+    (match Config.with_current_config_revision ~config ~keeper_name:name (fun revision ->
+       match revision.manifest with
+       | Sha256 _ -> Error Already_exists
+       | Missing -> without_snapshot config name register)
+     with
+     | Error detail -> Error (Not_recorded detail)
+     | Ok { value; warnings } ->
+       List.iter
+         (fun warning ->
+           Log.Dashboard.warn "Keeper %s registration: %s" name
+             (Yojson.Safe.to_string (Config.warning_to_yojson warning)))
+         warnings;
+       value)
+;;
+
+let ensure_registered ~registration caller engine_name =
   match Runtime_account_access.current_multi_account_zone (), caller with
   | None, (Some _ | None) -> Error Server_starting
   | Some _, None -> Error No_caller
   | Some (zone, _), Some { Server_auth_context.caller; state } ->
     (match Authz_keeper_state.engine_owner state.Authz_state.keepers engine_name with
-     | Some Authz_keeper_state.Operator -> Ok ()
+     | Some Authz_keeper_state.Operator -> with_name ~registration engine_name (fun () -> Ok ())
      | Some (Authz_keeper_state.Person _) -> Error Person_keeper
      | None ->
        if not (Server_auth_context.is_admin_session caller)
@@ -21,12 +58,10 @@ let ensure_registered caller engine_name =
          match Authz_types.Engine_name.of_string engine_name with
          | Error err -> Error (Invalid_name (Authz_id.error_to_string err))
          | Ok name ->
-           (match
-              Authz_keeper.register_operator
-                zone
-                ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
-                name
-            with
-            | Ok () -> Ok ()
-            | Error err -> Error (Not_recorded (Authz_keeper.error_detail err)))))
+           with_name ~registration engine_name (fun () ->
+             Authz_keeper.register_operator
+               zone
+               ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
+               name
+             |> Result.map_error (fun err -> Not_recorded (Authz_keeper.error_detail err)))))
 ;;

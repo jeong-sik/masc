@@ -1115,8 +1115,12 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
        let register_created_owner () =
          match target with
          | Target_keeper_create ->
-           (match Server_operator_keeper_owner.ensure_registered caller create_name with
+           (match Server_operator_keeper_owner.ensure_registered
+                    ~registration:(Create_under_manifest_lock config) caller create_name with
             | Ok () -> Ok ()
+            | Error Server_operator_keeper_owner.Already_exists ->
+              error_result ~field:"keeper_name" Env.Conflict_cas
+                (Printf.sprintf "Keeper metadata already exists for %s" create_name)
             | Error Server_operator_keeper_owner.Server_starting ->
               error_result Env.Store_unavailable "the server is still starting"
             | Error Server_operator_keeper_owner.No_caller ->

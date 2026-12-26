@@ -135,7 +135,11 @@ let test_installation_waits_have_distinct_destinations () =
   let waits () = Waiting.current ~config Waiting.Installation_questions |> ok Fun.id in
   (match List.map Waiting.notice (waits ()) with
    | [a; b] ->
-     check bool "the notices open different questions" true (a.path <> b.path && a.topic <> b.topic)
+     check bool "the notices open different questions" true (a.path <> b.path && a.topic <> b.topic);
+     List.iter (fun (notice : Waiting.notice) ->
+       check string "the installation names the notice" "Course" notice.title;
+       check string "only the count is sent, without the question" "질문 1개가 도착했어요." notice.body)
+       [a; b]
    | _ -> fail "lost a pending question");
   ignore (Lane_addon_asks.withdraw store ~declaration_id:"a" ~ask_id:"same" ~reason:"withdrawn" ~now:1001.
     |> ok Fun.id);

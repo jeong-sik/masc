@@ -38,13 +38,13 @@ describe('where a setting is listed', () => {
 
   it('gives each table the workspace named a section of its own', () => {
     expect(placed(
-      category('routing_failover', [field('fusion.enabled'), field('fusion.presets.trio.judge'), field('fusion.presets.duo.judge')]),
-      category('sandbox_infra', [field('exec.ssh.endpoints."build box".host', { kind: 'ssh_pool', id: 'build box' })]),
+      category('sandbox_infra', [
+        field('exec.ssh.endpoints."build box".host', { kind: 'ssh_pool', id: 'build box' }),
+        field('exec.ssh.endpoints.review.host', { kind: 'ssh_pool', id: 'review' }),
+      ]),
     )).toEqual([
-      ['answers', '패널 심의', true, ['fusion.enabled']],
-      ['answers', '패널 심의 · trio', true, ['fusion.presets.trio.judge']],
-      ['answers', '패널 심의 · duo', true, ['fusion.presets.duo.judge']],
       ['sandbox', `${titleOf('sandbox', 'ssh')} · build box`, true, ['exec.ssh.endpoints."build box".host']],
+      ['sandbox', `${titleOf('sandbox', 'ssh')} · review`, true, ['exec.ssh.endpoints.review.host']],
     ])
   })
 
@@ -91,8 +91,7 @@ describe('where a setting is listed', () => {
       .flatMap((page) => page.fields.map((entry) => [entry.label, entry.description]))
     expect(words('ko', 'autonomous.enabled')).toEqual([[...SETTINGS_FIELD_NAMES['autonomous.enabled']!]])
     expect(words('en', 'autonomous.enabled')).toEqual([['Server label', 'Server words']])
-    expect(words('ko', 'fusion.presets.trio.judge')).toEqual([[...SETTINGS_FIELD_NAMES['fusion.presets.*.judge']!]])
-    expect(words('ko', 'fusion.added_later')).toEqual([['Server label', 'Server words']])
+    expect(words('ko', 'autonomous.added_later')).toEqual([['Server label', 'Server words']])
   })
 
   it('gives no two settings one Korean name', () => {

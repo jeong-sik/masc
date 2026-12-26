@@ -10,6 +10,7 @@ import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
 import { families } from '../src/faces.ts'
 import { openFonts, type WholeFonts } from '../src/fonts.ts'
+import { openFont } from '../src/sfnt.ts'
 import { decided } from './decided.ts'
 
 const parcel = (name: string, text = name): Parcel => ({ name, data: Buffer.from(text) })
@@ -107,8 +108,7 @@ test('a part and a picture of a release run nothing either, and one that never d
 test('a whole font goes out as it came, and with its licence', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'design-fonts-')), fonts = openFonts(folder), family = families.get('gowun batang')!, regular = { weight: '400', italic: false }
   t.after(() => rm(folder, { recursive: true, force: true }))
-  // The head of a font file that holds no table.
-  const font = Buffer.from('000100000000000000000000', 'hex'), whole = () => fonts.whole(family.family, regular)
+  const font = openFont(letterless()), whole = () => fonts.whole(family.family, regular)
   await fonts.add(family, regular, font, undefined)
   assert.equal(await whole(), undefined)
   await fonts.add(family, regular, font, 'OFL')

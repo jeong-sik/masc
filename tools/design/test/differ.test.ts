@@ -270,7 +270,8 @@ test('what moves by less than anybody sees is not told, and what it pushes leads
   const { followed, unasked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ old: 'width:200px', new: 'width:199px' }] })
   assert.ok(keys(followed).includes('e4 place'))
   assert.ok(followed.every(({ say }) => !say.includes('199')))
-  assert.deepEqual(unasked, [])
+  // That the two stand beside each other no more is what nobody asked for.
+  assert.deepEqual(keys(unasked), ['e3 e4 top'])
 })
 
 test('the picture is said to be the same only where most of it is', PATIENT, async t => {

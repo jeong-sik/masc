@@ -661,10 +661,21 @@ let test_every_ending_reaches_the_evidence_of_the_turn () =
     let lines = String.split_on_char '\n' text in
     List.hd lines, List.hd (List.rev lines)
   in
+  let saved = (Evidence.for_judge ~base_path ~keeper_name turn).snapshot () in
+  let shown reads_results =
+    Masc.Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved |> fst
+  in
+  let check_ordinary snapshot =
+    check Alcotest.bool "no attached requests" true
+      (member "completed_tool_calls" snapshot = Some (`List []));
+    check Alcotest.bool "attached requests do not count as omitted" true
+      (member "completed_tool_calls_omitted" snapshot = Some (`Int 0))
+  in
+  check_ordinary ((Evidence.snapshot turn).snapshot ());
+  check_ordinary (shown false);
   let calls =
     let open Yojson.Safe.Util in
-    (Evidence.for_judge ~base_path ~keeper_name turn).snapshot ()
-    |> member "completed_tool_calls" |> to_list
+    shown true |> member "completed_tool_calls" |> to_list
     |> List.map (fun call ->
       check Alcotest.bool "as the model called it" true (member "input" call = input);
       let text field = call |> member field |> to_string in

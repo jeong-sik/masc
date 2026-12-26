@@ -166,22 +166,42 @@ let test_actual_reply_and_observe () = with_fixture (fun fixture ->
   check (list string) "one actual tools/call" ["call"] (calls fixture);
   check int "one endpoint acquisition" 1 !(fixture.acquisitions))
 
-(* The reader is set up when the turn starts. A question it asks later holds the calls
-   that ended by then. *)
-let test_an_original_holds_the_calls_before_it () = with_fixture (fun fixture ->
+let check_original_calls ~enabled = with_fixture (fun fixture ->
   let module Evidence = Keeper_gate_causal_context in
   let turn = Evidence.create ~turn_id:(Some 1) ~origin:Keeper_approval_origin.unavailable
       ~initial:`Null in
-  let producer = producer ~gate_context:(fun () -> Evidence.snapshot turn) fixture in
-  Evidence.record turn
-    (Evidence.completed_call ~operation:"first" ~input:`Null ~returned:"" (Tool_result.Completed ()));
-  ignore (reading (read producer fixture));
+  let record operation =
+    Evidence.record turn
+      (Evidence.completed_call ~operation ~input:`Null ~returned:"private answer" (Tool_result.Completed ()))
+  in
+  record "before setup";
+  let producer = producer ~gate_context:(Evidence.for_media turn) fixture in
+  record "before reading";
+  let make_original () = ignore (reading (read producer fixture)) in
+  (if enabled then Masc_test_deps.with_judges_told_more make_original else make_original ());
+  record "after reading";
   let context : Keeper_gate.causal_context =
     Option.get (Original.causal_context (Owner.original (one fixture))) in
   let open Yojson.Safe.Util in
-  check (list string) "the call before it" ["first"]
-    (context.snapshot () |> member "completed_tool_calls" |> to_list
-     |> List.map (fun call -> call |> member "operation" |> to_string)))
+  let operations turn =
+    turn |> member "completed_tool_calls" |> to_list
+    |> List.map (fun call ->
+      check bool "originals never retain returned text" false
+        (List.mem_assoc "returned" (to_assoc call));
+      call |> member "operation" |> to_string)
+  in
+  let saved = context.snapshot () in
+  let shown reads_results =
+    Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 saved |> fst |> operations
+  in
+  let retained = if enabled then ["before setup"; "before reading"] else ["before setup"] in
+  check (list string) "calls retained when the original was made" retained (operations saved);
+  check (list string) "opt-in cannot recover an unrecorded call" retained (shown true);
+  check (list string) "opt-out restores the setup snapshot" ["before setup"] (shown false))
+
+let test_an_original_holds_the_calls_before_it () =
+  check_original_calls ~enabled:false;
+  check_original_calls ~enabled:true
 
 let test_unknown_never_reinvokes () = with_fixture ~mode:"disconnect" (fun fixture ->
   let first = producer fixture in
@@ -260,7 +280,7 @@ let () = match Array.to_list Sys.argv with
     Alcotest.run ~argv:[|program|] "owned media producer"
       ["producer", [
         test_case "actual Channel reply and transport precede reading" `Quick test_actual_reply_and_observe;
-        test_case "an original holds the calls before it" `Quick test_an_original_holds_the_calls_before_it;
+        test_case "media keeps setup evidence unless opted in" `Quick test_an_original_holds_the_calls_before_it;
         test_case "unknown survives removed declaration without another call" `Quick test_unknown_never_reinvokes;
         test_case "no-send closes one invocation and next walk asks a fresh Gate" `Quick test_no_send_new_walk_requires_fresh_gate;
         test_case "uncertain original publication retries its same identity" `Quick test_uncertain_original_reuses_same_id]]

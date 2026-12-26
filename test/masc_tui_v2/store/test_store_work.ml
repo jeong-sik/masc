@@ -478,7 +478,48 @@ let check_task_creation ~workspace m_tasks =
   in
   detailed [ "contract", `Assoc [ completion ] ] conditions;
   detailed [ "contract", `Assoc [ proof ] ] (evidence (tab criteria));
-  detailed [ "contract", `Assoc [ completion; proof ] ] (evidence conditions)
+  detailed [ "contract", `Assoc [ completion; proof ] ] (evidence conditions);
+
+  (* Esc can dismiss a pending form. Deliver both answers in the epoch in
+     which they were sent, with a second creation already in flight. *)
+  let send m =
+    let next, commands = Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) in
+    match Cmd.flatten commands with
+    | [ Cmd.Http_post { req = Cmd.Post_task_create { modal_submission_id; _ }; _ } ] ->
+        next, modal_submission_id
+    | _ -> Alcotest.fail "expected one numbered task POST"
+  in
+  let first, first_id = send titled in
+  let second, second_id =
+    first |> edit (Msg.Key_event (key Keymap.Input.Escape))
+    |> edit (Msg.Key_event (char_key "n")) |> paste title
+    |> tab |> tab |> tab |> tab |> tab |> evidence |> send
+  in
+  Alcotest.(check bool) "two independent submissions" true (first_id <> second_id);
+  let reply modal_submission_id result m =
+    let reply = Msg.Reply_task_create { modal_submission_id; result } in
+    edit (Msg.Http_reply { epoch = first.epoch; reply }) m
+  in
+  let accepted = Ok Wire_goals.Accepted in
+  let declined = Ok (Wire_goals.Refused "goal closed") in
+  let unavailable = Error (Msg.Http_error { status = 503; body = "busy"; api_error = None }) in
+  List.iter (fun result ->
+    let late = reply first_id result second in
+    match late.inline_modal with
+    | Some { submitting = true; submission_id; error = None; _ } ->
+        Alcotest.(check int) "late answer leaves the next submission pending" second_id submission_id
+    | _ -> Alcotest.fail "an earlier request changed the new form")
+    [ accepted; declined; unavailable ];
+  List.iter (fun result ->
+    let rejected = second |> reply first_id accepted |> reply second_id result in
+    match rejected.inline_modal with
+    | Some { submitting = false; error = Some _; _ } ->
+        check_creation ~priority:3 [ "contract", `Assoc [ proof ] ] rejected
+    | _ -> Alcotest.fail "the current failure must leave the same evidence ready to retry")
+    [ declined; unavailable ];
+  let saved = second |> reply first_id declined |> reply second_id accepted in
+  Alcotest.(check bool) "the matching success closes the draft" true
+    (Option.is_none saved.inline_modal)
 
 let test_work_and_board_crud_requests_and_guards () =
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)

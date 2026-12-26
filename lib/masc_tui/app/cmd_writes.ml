@@ -297,9 +297,12 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_github_token { keeper; _ } ->
       let result = read Wire_keeper_oauth.decode_github_identity in
       say (Reply_github_token_save { keeper; result })
-  | Post_task_create _ ->
-      mcp_from_modal "masc_add_task" Nav.Task_create_form
-        (Say.make ~ko:"작업 생성 완료" ~en:"Task created")
+  | Post_task_create { modal_submission_id; _ } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some "masc_add_task")
+          Wire_goals.decode_mcp_tool_call_ack
+      in
+      say (Reply_task_create { modal_submission_id; result })
   | Post_task_transition { task_id; _ } ->
       mcp_from_modal "masc_transition"
         (Nav.Task_transition_form { task_id })

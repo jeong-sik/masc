@@ -112,12 +112,6 @@ let batch_add_tasks_error_to_string = function
   | Batch_unexpected_error msg -> Printf.sprintf "Error adding batch tasks: %s" msg
 ;;
 
-let protect_task_create_settlement f =
-  match Eio_guard.execution_context () with
-  | Eio_guard.Eio_fiber -> Eio.Cancel.protect f
-  | Eio_guard.Non_eio -> f ()
-;;
-
 type 'a unannounced =
   { value : 'a
   ; created_by : string option
@@ -144,7 +138,7 @@ let announce_created config { value; created_by; created; notice } =
   Option.iter
     (fun content ->
        (* As the commit does, it ends although the caller is cancelled. *)
-       protect_task_create_settlement (fun () ->
+       protect_backlog_commit_settlement (fun () ->
          match
            broadcast
              ~audience:System_record
@@ -266,7 +260,7 @@ let add_task_unannounced_with_result
              (* Protect the index lease, final identity check, encoding,
                 both writes, compensation and post-commit effects together.
                 Initial backlog reads and allocation remain cancellable. *)
-             protect_task_create_settlement (fun () ->
+             protect_backlog_commit_settlement (fun () ->
                match Workspace_goal_index.commit_creation ?after_primary_commit config new_backlog [task_id, goal_id] with
                | Error (`Link msg) -> Error (Goal_link_write_failed msg)
                | Error (`Backlog msg) -> Error (Backlog_write_failed msg)
@@ -403,7 +397,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
           let created =
             List.map (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
               added_tasks_with_goal_ids in
-          protect_task_create_settlement (fun () ->
+          protect_backlog_commit_settlement (fun () ->
             match Workspace_goal_index.commit_creation ?after_primary_commit config new_backlog created with
             | Error (`Link msg) -> Error (Batch_goal_link_write_failed msg)
             | Error (`Backlog msg) -> Error (Batch_backlog_write_failed msg)

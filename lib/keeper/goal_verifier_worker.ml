@@ -26,6 +26,7 @@ type error =
   | Authority_unavailable of string
   | Question_changed
   | Authority_changed of Change.t
+  | Owner_exited
   | Execution_pending of string
 type interruption = Cancelled | Raised
 (* [interruption_of_label] still reads the interruption labels written by the
@@ -44,6 +45,8 @@ let error_to_string = function
   | Execution_pending d -> d
   | Question_changed -> "the Goal proof question changed after its review original was prepared"
   | Authority_changed change -> Change.to_string change
+  | Owner_exited ->
+    "The original Goal verification was left dispatched by an execution that ended without a verdict; the next attempt asks again."
 
 let invalid detail = Error (Original_invalid detail)
 let decode result = Result.map_error (fun detail -> Original_invalid detail) result
@@ -782,13 +785,12 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
            at a time owns a Goal, so an original that is already
            [Dispatch_pending] here was left by an execution that ended: its
            process died, its refusal write failed, or it never saw the reply.
-           Record the run as owner-less instead of waiting forever, so the next
+           Record the run as owner-less instead of waiting forever. The next
            frontier pass makes the next attempt under the current authority. *)
         let* _ = advance ~store retained
           (Progress.Refused {stage=Progress.Execution;
              evidence=View.evidence_json (View.Owner_exited {run = goal_run retained.run})}) in
-        Error (Execution_pending
-          "The original Goal verification was left dispatched by an execution that ended without a verdict; the next attempt asks again.")
+        Error Owner_exited
       | View.Rejected {stage=View.Before_dispatch; refusal} ->
         (* Already refused before dispatch: its next attempt asks again. *)
         let* change = moved_authority retained (View.evidence_json refusal) in

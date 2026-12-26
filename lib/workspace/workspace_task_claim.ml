@@ -116,6 +116,7 @@ let commit_claim
   let backlog, after_primary_commit = Workspace_task_observation.stage_sources config backlog observations in
   write_backlog ?after_primary_commit ~after_commit config backlog;
   List.iter record observations;
+  protect_backlog_commit_settlement @@ fun () ->
   let run label f = run_post_commit ~task_id ~agent_name ~action label f in
   (* Update agent status — takes [with_file_lock] on the agent file via
      [Workspace_task_classify.update_local_agent_state] to keep the record
@@ -241,10 +242,11 @@ let claim_task_with_details_r
                  ~module_name:"claim_task_r.already_mine_auto_start")
              config new_backlog;
            record observation;
-           run_claim_post_commit "agent_state" (fun () ->
-             Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
-               Masc_domain.agent_with_task agent (Some task_id)));
-           emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
+           protect_backlog_commit_settlement (fun () ->
+             run_claim_post_commit "agent_state" (fun () ->
+               Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
+                 Masc_domain.agent_with_task agent (Some task_id)));
+             emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status);
            let msg =
              Printf.sprintf
                "Task %s is already claimed by you. Task auto-started — begin work now."

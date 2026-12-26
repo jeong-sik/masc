@@ -10,35 +10,35 @@ let keeper_tool_stat_typ =
       [ Schema.field "name"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.name)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.name)
       ; Schema.field "callCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.call_count)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.call_count)
       ; Schema.field "successCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.success_count)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.success_count)
       ; Schema.field "failureCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.failure_count)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.failure_count)
       ; Schema.field "avgDurationMs"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.avg_duration_ms)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.avg_duration_ms)
       ; Schema.field "p95DurationMs"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.p95_duration_ms)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.p95_duration_ms)
       ; Schema.field "maxDurationMs"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.max_duration_ms)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.max_duration_ms)
       ; Schema.field "lastUsedAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Trajectory.tool_stat) -> t.last_used_at)
+          ~resolve:(fun _ (t : Trajectory_tool_activity.tool_stat) -> t.last_used_at)
       ]
 
 let keeper_tool_hourly_bucket_typ =
@@ -47,15 +47,15 @@ let keeper_tool_hourly_bucket_typ =
       [ Schema.field "hour"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.hour)
+          ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.hour)
       ; Schema.field "callCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.call_count)
+          ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.call_count)
       ; Schema.field "errorCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.error_count)
+          ~resolve:(fun _ (b : Trajectory_tool_activity.hourly_bucket) -> b.error_count)
       ]
 
 let keeper_tool_stats_typ =

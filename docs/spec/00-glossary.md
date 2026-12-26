@@ -87,7 +87,7 @@ Keeper가 입력(사용자 대화, 멘션, Patchbay 이벤트, 예약, 자율 �
 - **Prompt Override**: `.masc/prompt_overrides.json`에 저장하는 운영자 수정본이다. 배포 기본 프롬프트(`config/prompts/`)보다 우선하며 업그레이드 후에도 유지된다.
 
 ### Trajectory (트래젝토리)
-`.masc/trajectories/<keeper>/<trace_id>.jsonl`에 기록하는 턴별 도구 호출·게이트 판정·지연·비용·추론 요약 로그다. 재현, 비용 추적, 코딩 평가(`eval_harness`)의 입력으로 쓴다.
+`.masc/trajectories/<keeper>/<trace_id>.jsonl`에 기록하는 턴별 도구 호출·걸린 시간·추론 요약 로그다. 대화의 도구 호출 표시와 Keeper별 도구 통계가 읽는다.
 
 ### Verification (완료 검증)
 Task나 Goal이 성공 조건을 만족했는지 독립된 주체가 판정하는 절차다. Task 완료는 생산자 Keeper가 제출한 증거를 바탕으로 시스템 검증기(`verifier_exact`) 또는 승인된 사람 운영자가 판정한다.

@@ -276,7 +276,7 @@ turn, and latency values remain observations.
 
 ### 7.3 Trajectory (`lib/trajectory/trajectory.ml`)
 
-Tool call을 `.masc/trajectories/{name}/{trace_id}.jsonl`에 JSONL 기록. 용도: replay, cost 추적, eval 입력.
+Tool call을 `.masc/trajectories/{name}/{trace_id}.jsonl`에 JSONL 기록. 대화의 도구 호출 표시와 Keeper별 도구 통계가 읽는다.
 
 ---
 

@@ -50,7 +50,6 @@ let keeper_chat_trace_blocks config name =
   | Ok (Some m) ->
     Some
       (Server_dashboard_http_keeper_api_trace.chat_trace_block_by_turn_ref
-         ~max_lines:Limits.trajectory_max_limit
          ~config
          ~keeper_name:name
          ~allowed_trace_ids:(keeper_chat_allowed_trace_ids m))

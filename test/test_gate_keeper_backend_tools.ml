@@ -182,15 +182,13 @@ let receipt_detail_of_tool_call tool_name : Keeper_agent_result.tool_call_detail
   ; output_fingerprint = None
   }
 
-let trajectory_entry_of_tool_call ~ts ~turn ~round (call_id, tool_name, input)
+let trajectory_entry_of_tool_call ~ts ~turn (call_id, tool_name, input)
   : Trajectory.tool_call_entry =
   { ts
   ; ts_iso = Types_core.iso8601_of_unix_seconds ts
   ; turn
-  ; round
   ; tool_name
-  ; args_json = Yojson.Safe.to_string input
-  ; gate_decision = Trajectory.Pass
+  ; args = input
   ; result = Some {|{"ok":true}|}
   ; duration_ms = 1
   ; error = None
@@ -308,7 +306,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
              [ thinking_before_read ];
            check bool "first entry accepted" true
              (Trajectory.record_entry acc
-                (trajectory_entry_of_tool_call ~ts:1.1 ~turn ~round:1 first) = Trajectory.Recorded);
+                (trajectory_entry_of_tool_call ~ts:1.1 ~turn first) = Trajectory.Recorded);
            (match Trajectory.flush_pending acc with
             | Trajectory_buffer.Flushed {rows=1; cleanup_failure=None} -> ()
             | state -> failf "interleaved tool append not acknowledged: %s"
@@ -318,7 +316,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
              [ thinking_before_done ];
            check bool "second entry accepted" true
              (Trajectory.record_entry acc
-                (trajectory_entry_of_tool_call ~ts:1.3 ~turn ~round:2 second) = Trajectory.Recorded);
+                (trajectory_entry_of_tool_call ~ts:1.3 ~turn second) = Trajectory.Recorded);
            (match Trajectory.flush_pending acc with
             | Trajectory_buffer.Flushed {rows=1; cleanup_failure=None} -> ()
             | state -> failf "interleaved tool append not acknowledged: %s"
@@ -329,7 +327,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
              ; "thinking:[withheld]"
              ; "tool:keeper_task_done"
              ]
-             (Trajectory.read_all_lines ~masc_root:base_dir ~keeper_name
+             (Trajectory.read_recent_lines ~masc_root:base_dir ~keeper_name
                 ~trace_id
               |> List.map trajectory_interleaving_label))
   | _ -> failf "expected two projected tool calls, got %d" (List.length calls)

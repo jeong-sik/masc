@@ -131,7 +131,7 @@ Report   -> report_to_string 이 suite 결과를 글로 쓴다
 ### 5.3 Trajectory (`lib/trajectory/trajectory.ml`)
 
 Keeper tool call과 사고(thinking) 요약을 `.masc/trajectories/{keeper_name}/{trace_id}.jsonl`에
-JSONL로 기록한다. 결정적 재생, 비용 누적, 엔트로피 탐지, eval_harness 연동을 지원하며,
+JSONL로 기록한다. 대화의 도구 호출 표시와 Keeper별 도구 통계(`trajectory_tool_activity.ml`)가 읽는다.
 메모리 내 trajectory 행은 디스크 JSONL append 성공이 확인된 뒤에만 정리(retire)한다(`#43376`).
 
 **기록 위치**: `.masc/trajectories/{keeper_name}/{trace_id}.jsonl`
@@ -142,16 +142,15 @@ JSONL로 기록한다. 결정적 재생, 비용 누적, 엔트로피 탐지, eva
 |------|------|------|
 | `ts` | float | Unix 타임스탬프 |
 | `turn` | int | 세션 내 턴 번호 |
-| `round` | int | 턴 내 도구 라운드 (1-3) |
 | `execution_id` | string option | 정확한 도구 호출 실행 식별자 (`Tool.Invocation.t` 조인용) |
 | `tool_name` | string | 호출된 도구 |
-| `gate_decision` | Pass/Reject | 사전 게이트 결과 |
-| `result` | string option | 실행 결과 (게이트 차단 시 None) |
+| `args` | JSON | 비밀값을 가린 입력 |
+| `result` | string option | 실행 결과의 앞부분 |
 | `duration_ms` | int | 실행 시간 |
-| `cost_usd` | float | 추정 비용 |
+| `error` | string option | 실패한 까닭. 없으면 성공으로 센다 |
 
 모델이 원문 사고 블록을 비공개(withheld/redacted)로 반환한 경우 `withheld_thinking_entry`
-레코드로 턴/라운드/타임스탬프와 비공개 사유를 별도 기록한다.
+레코드로 턴, 블록 순서, 시각과 글자 수를 별도 기록한다.
 
 **trajectory_outcome**: `Completed | Failed | Timeout | Gated`.
 

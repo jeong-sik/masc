@@ -99,7 +99,6 @@ let test_chat_trace_block_by_turn_ref_reads_allowed_trace_ids () =
       };
     let trace_block_by_turn_ref =
       Trace.chat_trace_block_by_turn_ref
-        ~max_lines:10
         ~config
         ~keeper_name
         ~allowed_trace_ids:[ "trace-current"; "trace-old" ]
@@ -129,20 +128,18 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
     let keeper_name = "keeper-chat-window" in
     let trace_id = "trace-window" in
     let rows = List.init 230 (fun index ->
-      T.Tool_call
-        { ts = float_of_int index; ts_iso = string_of_int index; turn = 1; round = 1
+        ({ ts = float_of_int index; ts_iso = string_of_int index; turn = 1
         ; tool_name = "tool-" ^ string_of_int index
-        ; args_json = if index = 30 then "plain args" else "{\"index\":1}"
-        ; gate_decision = T.Pass
+        ; args = if index = 30 then `String "plain args" else `Assoc [ "index", `Int 1 ]
         ; result = Some (if index = 31 then "plain result" else "{\"ok\":true}")
         ; duration_ms = index; error = None; execution_id = Some ("execution-" ^ string_of_int index)
-        }) in
+        } : T.tool_call_entry)) in
     let path = T.trajectory_path masc_root keeper_name trace_id in
     Fs_compat.mkdir_p (Filename.dirname path);
     Fs_compat.save_file path
-      (rows |> List.map (fun row -> Yojson.Safe.to_string (T.trajectory_line_to_json row) ^ "\n")
+      (rows |> List.map (fun row -> Yojson.Safe.to_string (T.entry_to_json row) ^ "\n")
        |> String.concat "");
-    let resolve () = Trace.chat_trace_block_by_turn_ref ~max_lines:500 ~config
+    let resolve () = Trace.chat_trace_block_by_turn_ref ~config
       ~keeper_name ~allowed_trace_ids:[trace_id] in
     let read = resolve () in
     let turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
@@ -153,7 +150,7 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
        (match trace with
         | Keeper_chat_blocks.Trace_tool first :: Keeper_chat_blocks.Trace_tool second :: _ ->
           check string "first retained step" "tool-30" first.name;
-          check bool "invalid argument JSON stays literal" true (first.args = Some (`String "plain args"));
+          check bool "a text argument stays text" true (first.args = Some (`String "plain args"));
           check bool "invalid result JSON stays literal" true (second.result = Some (`String "plain result"))
         | _ -> fail "expected retained tool steps")
      | _ -> fail "expected one trace block");

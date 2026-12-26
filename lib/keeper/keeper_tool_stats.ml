@@ -14,8 +14,8 @@ type t =
   ; health : string
   ; stale_reason : string
   ; coverage_gaps : Yojson.Safe.t list
-  ; tools : Trajectory.tool_stat list
-  ; timeline : Trajectory.hourly_bucket list
+  ; tools : Trajectory_tool_activity.tool_stat list
+  ; timeline : Trajectory_tool_activity.hourly_bucket list
   ; durable_store : string
   }
 
@@ -24,8 +24,8 @@ let recent_coverage_gap_count = 32
 let read ~masc_root ~keeper_name ~window_hours =
   let now = Time_compat.now () in
   let cutoff hours = now -. (float_of_int hours *. Masc_time_constants.hour) in
-  let { Trajectory.tools; timeline; latest_ts } =
-    Trajectory.read_tool_activity
+  let { Trajectory_tool_activity.tools; timeline; latest_ts } =
+    Trajectory_tool_activity.read
       ~masc_root
       ~keeper_name
       ~since:(cutoff window_hours)
@@ -33,7 +33,7 @@ let read ~masc_root ~keeper_name ~window_hours =
   in
   let total_entries =
     List.fold_left
-      (fun count (tool : Trajectory.tool_stat) -> count + tool.call_count)
+      (fun count (tool : Trajectory_tool_activity.tool_stat) -> count + tool.call_count)
       0
       tools
   in
@@ -104,7 +104,7 @@ let to_json t =
     ; "health", `String t.health
     ; "stale_reason", if t.stale_reason = "" then `Null else `String t.stale_reason
     ; "coverage_gaps", `List t.coverage_gaps
-    ; "tools", `List (List.map Trajectory.tool_stat_to_json t.tools)
-    ; "timeline", `List (List.map Trajectory.hourly_bucket_to_json t.timeline)
+    ; "tools", `List (List.map Trajectory_tool_activity.tool_stat_to_json t.tools)
+    ; "timeline", `List (List.map Trajectory_tool_activity.hourly_bucket_to_json t.timeline)
     ]
 ;;

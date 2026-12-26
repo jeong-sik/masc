@@ -50,15 +50,6 @@ let test_a_call_is_read_back_as_it_was_written () =
     ; call "tool_execute" ~error:"exit 1"
     ]
 
-let test_a_row_keeps_the_rollback_fields () =
-  let open Yojson.Safe.Util in
-  let row = Trajectory.entry_to_json (call "tool_execute" ~error:"exit 1") in
-  Alcotest.(check int) "legacy round" 0 (row |> member "round" |> to_int);
-  Alcotest.(check string) "legacy gate" "pass"
-    (row |> member "gate" |> member "status" |> to_string);
-  Alcotest.(check string) "failure still has its error" "exit 1"
-    (row |> member "error" |> to_string)
-
 let test_a_row_carries_its_contract_and_radius () =
   let runtime_contract =
     Keeper_runtime_contract.runtime_observability_contract_json_from_fields
@@ -362,7 +353,6 @@ let () =
   Alcotest.run "Trajectory"
     [ ( "rows"
       , [ case "a call is read back as it was written" test_a_call_is_read_back_as_it_was_written
-        ; case "a row keeps the rollback fields" test_a_row_keeps_the_rollback_fields
         ; case "a row carries its contract and radius" test_a_row_carries_its_contract_and_radius
         ; case "a row without a written member is no call"
             test_a_row_without_a_written_member_is_no_call

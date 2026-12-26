@@ -358,6 +358,17 @@ val authorization_metadata
     at decision time ([allow]). *)
 val observe_authorization_of_failed_result : authorization -> unit
 
+val start_judge :
+  base_path:string ->
+  keeper_name:string ->
+  tool_name:string ->
+  approval_id:string ->
+  deferred_reason ->
+  (deferred_reason, Keeper_approval_queue_result.storage_error) result
+(** Start the judge of a submitted request that waits for one, in the process
+    that holds the queue. The answer is what the request waits for now: a person
+    when no judge could start, which is recorded with the request. *)
+
 module For_testing : sig
   type exact_completion =
     id:string ->

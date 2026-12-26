@@ -42,6 +42,10 @@ let review_of_delivery (delivery : persisted_delivery) =
        { reviewed_entry = entry; answer; reviewed_sequence = delivery.resolution_sequence })
 ;;
 
+let review_read_elsewhere entry answer ~sequence =
+  { reviewed_entry = entry; answer; reviewed_sequence = sequence }
+;;
+
 let grant_workspace_mismatch ~base_path approval_id stored_base_path =
   Grant_workspace_mismatch
     { approval_id

@@ -22,7 +22,6 @@
     it does not report an effect. [keep_unused] says that a later turn can
     still make the call ([Approved_effect_laws.keeps_unused]), and then an
     unused approval is [Continuation_left_for_next_turn].
-    [approval_is_spent] says whether the approval let its call through.
     [ensure_settled_continuation_chat_projection] and
     [ensure_failed_continuation_chat_projection] record the settled or the
     failed continuation of a resolution in the chat projection with that
@@ -80,9 +79,6 @@ type continuation_projection_result =
   | Continuation_projection_not_ready
   | Continuation_projection_left_for_next_turn
 
-val approval_is_spent :
-  base_path:string -> Keeper_event_queue.hitl_resolution -> (bool, grant_error) result
-
 val ensure_settled_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
@@ -95,7 +91,7 @@ val ensure_failed_continuation_chat_projection :
   keeper_name:string ->
   keep_unused:bool ->
   resolution:Keeper_event_queue.hitl_resolution ->
-  route:Keeper_runtime_failure_route.route ->
+  route:Keeper_approval_queue_projection.failed_route ->
   (continuation_projection_result, string) result
 
 val settle_called_off :

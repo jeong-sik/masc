@@ -166,17 +166,6 @@ let settle_called_off
   |> Result.map (fun (_ : continuation_projection_result) -> ())
 ;;
 
-let approval_is_spent ~base_path (resolution : Keeper_event_queue.hitl_resolution) =
-  match resolution.decision with
-  | Keeper_event_queue.Hitl_rejected _ -> Ok false
-  | Keeper_event_queue.Hitl_approved ->
-    approved_resolution_delivery ~base_path ~id:resolution.approval_id
-    |> Result.map (fun (delivery : approved_resolution_delivery) ->
-      match delivery.progress with
-      | Spent _ -> true
-      | Unspent -> false)
-;;
-
 let settled_continuation_readiness
       ~base_path ~keep_unused ~(resolution : Keeper_event_queue.hitl_resolution) =
   match resolution.decision with
@@ -211,7 +200,7 @@ let ensure_settled_continuation_chat_projection
 let ensure_failed_continuation_chat_projection
       ~base_path ~keeper_name ~keep_unused
       ~(resolution : Keeper_event_queue.hitl_resolution)
-      ~(route : Keeper_runtime_failure_route.route) =
+      ~(route : Keeper_approval_queue_projection.failed_route) =
   Result.bind (settled_continuation_readiness ~base_path ~keep_unused ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_failed_continuation

@@ -44,8 +44,8 @@ val list_pending_dashboard_json_for_workspace :
 (** The rows hold the input as the server masks it, for any reader of the
     Keeper: a Keeper status, a config page. *)
 
-val pending_count_for_keeper_in_workspace :
-  base_path:string -> keeper_name:string -> (int, storage_error) result
+val pending_entries_of_keeper :
+  base_path:string -> keeper_name:string -> Keeper_approval_queue_wire.entries_of_keeper
 
 type waiting_observation =
   { waiting_request : pending_approval; waiting_decision : decision option }

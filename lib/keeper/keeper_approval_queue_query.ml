@@ -69,14 +69,16 @@ let list_pending_dashboard_json_for_workspace ~base_path =
        (List.map (fun entry -> `Assoc (pending_entry_json_fields ~input:Masked_input entry)))
 ;;
 
-let pending_count_for_keeper_in_workspace ~base_path ~keeper_name =
-  list_pending_entries_for_workspace ~base_path
-  |> Result.map (fun entries ->
-    List.fold_left
-      (fun count (entry : pending_approval) ->
-        if String.equal entry.keeper_name keeper_name then count + 1 else count)
-      0
-      entries)
+let pending_entries_of_keeper ~base_path ~keeper_name : Keeper_approval_queue_wire.entries_of_keeper =
+  with_pending_store_lock (fun () ->
+    let of_keeper (entry : pending_approval) = String.equal entry.keeper_name keeper_name in
+    let entries =
+      pending_entries_snapshot_unlocked ~base_path
+      |> Result.map (fun ({ revision = _; entries; read_errors } : pending_entries_snapshot) ->
+        List.filter of_keeper entries, read_errors)
+    in
+    ({ revision = store_revision_unlocked ~base_path; entries }
+     : Keeper_approval_queue_wire.entries_of_keeper))
 ;;
 
 type waiting_observation =

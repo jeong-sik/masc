@@ -45,6 +45,11 @@ type review = private
 
 (** The exact review to check outside the queue lock. The ordinary cycle
     grant path cannot spend this operation. *)
+val review_read_elsewhere :
+  Keeper_approval_queue_rules_types.pending_approval -> review_answer -> sequence:int -> review
+(** The review that another process read from its queue. It spends nothing by
+    itself: {!consume_review} compares it with the stored one again. *)
+
 val approved_review :
   base_path:string -> id:string -> keeper_name:string ->
   channel:Keeper_continuation_channel.t -> (review option, grant_error) result

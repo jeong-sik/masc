@@ -306,33 +306,22 @@ let read_approval_authority_observation
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
   =
-  match
-    Keeper_approval_queue.pending_entries_snapshot_for_workspace
-      ~base_path:config.base_path
-  with
-  | Error _error ->
-    { revision =
-        Keeper_approval_queue.store_revision_for_workspace
-          ~base_path:config.base_path
-    ; state = Approval_authority_unavailable
-    ; pending = []
-    }
-  | Ok snapshot ->
-    let pending =
-      snapshot.entries
-      |> List.filter (fun
-        (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-        String.equal entry.keeper_name meta.name)
-      |> List.map pending_approval_observation_of_entry
-    in
+  let { Keeper_approval_queue_wire.revision; entries } =
+    Keeper_approval_queue.pending_entries_of_keeper
+      ~base_path:config.base_path ~keeper_name:meta.name
+  in
+  match entries with
+  | Error _error -> { revision; state = Approval_authority_unavailable; pending = [] }
+  | Ok (entries, read_errors) ->
+    let pending = List.map pending_approval_observation_of_entry entries in
     let state =
-      match snapshot.read_errors with
+      match read_errors with
       | [] -> Approval_authority_complete
       | _ ->
         Approval_authority_partial
-          { read_error_count = List.length snapshot.read_errors }
+          { read_error_count = List.length read_errors }
     in
-    { revision = snapshot.revision; state; pending }
+    { revision; state; pending }
 ;;
 
 module Inputs = Keeper_world_observation_inputs

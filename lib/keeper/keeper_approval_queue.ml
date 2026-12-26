@@ -20,6 +20,7 @@ include Keeper_approval_queue_journal
 include Keeper_approval_queue_resolve
 include Keeper_approval_queue_install
 include Keeper_approval_queue_query
+include Keeper_approval_queue_asking
 
 module For_testing = struct
   type strict_snapshot_writer =

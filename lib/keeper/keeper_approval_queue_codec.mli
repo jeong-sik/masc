@@ -51,6 +51,8 @@ val pending_entry_to_yojson :
   ?include_request_context:bool -> pending_approval -> Yojson.Safe.t
 val persisted_delivery_to_yojson : persisted_delivery -> Yojson.Safe.t
 val resolution_replay_outcome_to_yojson : resolution_replay_outcome -> Yojson.Safe.t
+val resolution_replay_outcome_of_yojson :
+  surface:string -> Yojson.Safe.t -> (resolution_replay_outcome, string) result
 val map_values_for_base :
   base_path:string -> 'a Set_util.StringMap.t -> ('a -> pending_approval) -> 'a list
 val first_shared_id :

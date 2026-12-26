@@ -4,6 +4,70 @@ include Keeper_gate_auto_judge_queue
 include Keeper_gate_auto_judge_worker
 include Keeper_gate_auto_judge_recovery
 
+let persist_pre_worker_block ~base_path ~keeper_name ~tool_name ~approval_id ~reason_code detail =
+  match Keeper_approval_queue.get_pending_entry_for_workspace ~base_path ~id:approval_id with
+  | Error error -> Error error
+  | Ok None -> Ok ()
+  | Ok (Some entry) ->
+    (match mark_pre_worker_unavailable entry ~reason_code ~operator_detail:detail with
+     | Ok _ -> Ok ()
+     | Error (Keeper_approval_queue_result.Exact_attempt_storage_error error) -> Error error
+     | Error (Keeper_approval_queue_result.Exact_attempt_rejected rejection) ->
+       ignore
+         (Keeper_approval.Audit.record
+            ~base_path
+            ~event_type:Keeper_approval.Audit.Auto_judge_block_observation_superseded
+            ~id:approval_id
+            ~keeper_name
+            ~tool_name
+            ());
+       Log.Keeper.warn
+         ~keeper_name
+         "Auto Judge pre-worker block observation superseded approval=%s \
+          reason_code=%s reason=%s"
+         approval_id
+         (Keeper_approval_queue_rules_types.summary_attempt_pre_worker_unavailable_code_to_string
+            reason_code)
+         (Keeper_approval_queue_result.exact_attempt_error_to_string
+            (Keeper_approval_queue_result.Exact_attempt_rejected rejection));
+       Ok ())
+;;
+
+(* Runs where the queue and its judge are. *)
+let start_judge ~base_path ~keeper_name ~tool_name ~approval_id reason =
+  let reason =
+    match reason with
+    | Judge_requested ->
+      let drained =
+        try drain_auto_judge_owner ~base_path ~keeper_name () with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn ->
+          Error ("Auto Judge start failed before worker launch: " ^ Printexc.to_string exn)
+      in
+      (match drained with
+       | Error detail -> Auto_judge_unavailable detail
+       | Ok (outcome : auto_judge_drain_outcome) ->
+         (match List.assoc_opt approval_id outcome.failures with
+          | Some detail -> Auto_judge_unavailable detail
+          | None -> Judge_requested))
+    | Human_requested
+    | Auto_judge_unavailable _
+    | Mode_state_invalid _
+    | Already_asked
+    | Cable_handover _ -> reason
+  in
+  let blocked reason_code detail =
+    persist_pre_worker_block ~base_path ~keeper_name ~tool_name ~approval_id ~reason_code detail
+    |> Result.map (fun () -> reason)
+  in
+  match reason with
+  | Mode_state_invalid detail ->
+    blocked Keeper_approval_queue_rules_types.Summary_pre_worker_mode_state_invalid detail
+  | Auto_judge_unavailable detail ->
+    blocked Keeper_approval_queue_rules_types.Summary_pre_worker_auto_judge_unavailable detail
+  | Human_requested | Judge_requested | Already_asked | Cable_handover _ -> Ok reason
+;;
+
 let deferred_submission request reason = function
   | Error error -> Unavailable (Queue_storage_unavailable error)
   | Ok (submission : Keeper_approval_queue_result.pending_submission) ->
@@ -14,92 +78,17 @@ let deferred_submission request reason = function
       | Keeper_approval_queue_result.Pending_deduplicated
       | Keeper_approval_queue_result.Folded_onto_unconsumed_grant -> []
     in
-    let reason =
-      match reason with
-      | Judge_requested ->
-        let drained =
-          try
-            drain_auto_judge_owner
-              ~base_path:request.base_path
-              ~keeper_name:request.keeper_name
-              ()
-          with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn ->
-            Error
-              ("Auto Judge start failed before worker launch: "
-               ^ Printexc.to_string exn)
-        in
-        (match drained with
-         | Error detail -> Auto_judge_unavailable detail
-         | Ok (outcome : auto_judge_drain_outcome) ->
-           (match List.assoc_opt approval_id outcome.failures with
-            | Some detail -> Auto_judge_unavailable detail
-            | None -> Judge_requested))
-      | Human_requested
-      | Auto_judge_unavailable _
-      | Mode_state_invalid _
-      | Already_asked
-      | Cable_handover _ -> reason
-    in
-    let persist_pre_worker_block ~reason_code detail =
-      match
-        Keeper_approval_queue.get_pending_entry_for_workspace
-          ~base_path:request.base_path
-          ~id:approval_id
-      with
-      | Error error -> Error error
-      | Ok None -> Ok ()
-      | Ok (Some entry) ->
-        (match
-           mark_pre_worker_unavailable entry ~reason_code ~operator_detail:detail
-         with
-         | Ok _ -> Ok ()
-         | Error (Keeper_approval_queue_result.Exact_attempt_storage_error error) ->
-           Error error
-         | Error (Keeper_approval_queue_result.Exact_attempt_rejected rejection) ->
-           ignore
-             (Keeper_approval.Audit.record
-                ~base_path:request.base_path
-                ~event_type:
-                  Keeper_approval.Audit.Auto_judge_block_observation_superseded
-                ~id:approval_id
-                ~keeper_name:request.keeper_name
-                ~tool_name:request.operation
-                ());
-           Log.Keeper.warn
-             ~keeper_name:request.keeper_name
-             "Auto Judge pre-worker block observation superseded approval=%s \
-              reason_code=%s reason=%s"
-             approval_id
-             (Keeper_approval_queue_rules_types
-              .summary_attempt_pre_worker_unavailable_code_to_string
-                reason_code)
-             (Keeper_approval_queue_result.exact_attempt_error_to_string
-                (Keeper_approval_queue_result.Exact_attempt_rejected rejection));
-           Ok ())
-    in
-    (match reason with
-     | Mode_state_invalid detail ->
-       (match
-          persist_pre_worker_block
-            ~reason_code:
-              Keeper_approval_queue_rules_types.Summary_pre_worker_mode_state_invalid
-            detail
-        with
-        | Ok () -> Deferred { operation = request.operation; approval_id; reason; audit_receipts }
-        | Error error -> Unavailable (Queue_storage_unavailable error))
-     | Auto_judge_unavailable detail ->
-       (match
-          persist_pre_worker_block
-            ~reason_code:
-              Keeper_approval_queue_rules_types.Summary_pre_worker_auto_judge_unavailable
-            detail
-        with
-        | Ok () -> Deferred { operation = request.operation; approval_id; reason; audit_receipts }
-        | Error error -> Unavailable (Queue_storage_unavailable error))
-     | Human_requested | Judge_requested | Already_asked | Cable_handover _ ->
-       Deferred { operation = request.operation; approval_id; reason; audit_receipts })
+    let base_path = request.base_path in
+    let keeper_name = request.keeper_name in
+    let tool_name = request.operation in
+    (match
+       Keeper_approval_queue_asking.start_judge ~base_path ~keeper_name ~tool_name ~approval_id
+         reason ~here:(fun () ->
+           start_judge ~base_path ~keeper_name ~tool_name ~approval_id reason)
+     with
+     | Ok reason ->
+       Deferred { operation = request.operation; approval_id; reason; audit_receipts }
+     | Error error -> Unavailable (Queue_storage_unavailable error))
 ;;
 
 (* The same call may have been asked about while its judge was at work. That

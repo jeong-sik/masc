@@ -460,6 +460,10 @@ val pending_entries_snapshot_for_workspace :
     this snapshot rather than joining {!store_revision_for_workspace} to a
     second list read. *)
 
+val pending_entries_of_keeper :
+  base_path:string -> keeper_name:string -> Keeper_approval_queue_wire.entries_of_keeper
+(** The same snapshot with the entries of one Keeper. *)
+
 val list_pending_entries_with_read_errors_for_workspace :
   base_path:string ->
   (pending_approval list * storage_error list, storage_error) result

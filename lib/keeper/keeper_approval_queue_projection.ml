@@ -527,12 +527,23 @@ let record_settled_continuation ~base_path ~keeper_name ~approval_id ~readiness 
    instead of carrying the same evidence into every later cycle. The WARN is
    written once, when the row is appended, and names the route, so a fleet
    grep counts failed continuations by route rather than calls. *)
+type failed_route =
+  { kind : string
+  ; class_ : string
+  }
+
+let failed_route route =
+  { kind = Keeper_runtime_failure_route.route_kind_label route
+  ; class_ = Keeper_runtime_failure_route.route_class_label route
+  }
+;;
+
 let record_failed_continuation
       ~base_path
       ~keeper_name
       ~approval_id
       ~readiness
-      ~(route : Keeper_runtime_failure_route.route)
+      ~(route : failed_route)
   =
   let projected =
     project_settled_continuation
@@ -548,8 +559,8 @@ let record_failed_continuation
        "HITL_APPROVAL_CONTINUATION_FAILED: id=%s keeper=%s route=%s class=%s"
        approval_id
        keeper_name
-       (Keeper_runtime_failure_route.route_kind_label route)
-       (Keeper_runtime_failure_route.route_class_label route)
+       route.kind
+       route.class_
    | Ok (Continuation_appended (Keeper_chat_store.Already_present _))
    | Ok (Continuation_not_ready | Continuation_left)
    | Error _ -> ());

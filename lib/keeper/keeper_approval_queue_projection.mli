@@ -93,9 +93,17 @@ val record_settled_continuation :
 (** Project already selected readiness. No grant-store lookup or consumption.
     Copy the request's stored call summary and publish only a new chat row. *)
 
+type failed_route =
+  { kind : string
+  ; class_ : string
+  }
+(** What the warning names of a route. *)
+
+val failed_route : Keeper_runtime_failure_route.route -> failed_route
+
 val record_failed_continuation :
   base_path:string -> keeper_name:string -> approval_id:string ->
-  readiness:continuation_readiness -> route:Keeper_runtime_failure_route.route ->
+  readiness:continuation_readiness -> route:failed_route ->
   (continuation_projection_result, string) result
 (** The same readiness boundary. Warn only when a failed settlement is newly
     appended, before broadcasting it. *)

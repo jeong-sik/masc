@@ -53,7 +53,10 @@ function keyboardTimeline(initial: TimelineRow[], columns: 'stream' | 'service')
   const view = render(content(initial))
   const update = (rows: TimelineRow[]) => view.rerender(content(rows))
   const press = (key: string) => fireEvent.keyDown(window, { key, code: key })
-  return { view, update, press }
+  // The stream wraps events in navigation items. Columns render their
+  // articles directly, so count the actual events in either layout.
+  const size = () => view.container.querySelectorAll('article[data-flow]').length
+  return { view, update, press, size }
 }
 
 // jsdom has no layout. Record the actual target of a scroll request,
@@ -112,20 +115,24 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
 
   it.each(['stream', 'service'] as const)('keeps the selected receipt across a full page boundary in %s', columns => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
-    const { view, update, press } = keyboardTimeline(calls, columns)
-    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const { view, update, press, size } = keyboardTimeline(calls, columns)
+    const page = size()
+    expect(page).toBeGreaterThan(1)
+    expect(page).toBeLessThan(calls.length)
     const tail = message('slack', 'tail', 120)
     const initial = [...calls.slice(0, page - 1), tail]
     // End must have nothing to prefetch yet.
     update(initial)
     press('End')
+    const cursor = () => view.container.querySelector('[data-kbd-cursor="true"]')
+    expect(size()).toBe(page)
+    expect(cursor()?.contains(view.container.querySelector('article[data-flow="in"]'))).toBe(true)
     const newer = [message('discord', 'newest', 601), message('slack', 'newer', 600)]
     recordScrolls(scrolls => {
       update([newer[1]!, ...initial])
       update([...newer, ...initial])
       expect(scrolls).toEqual([])
       press('Enter')
-      const cursor = () => view.container.querySelector('[data-kbd-cursor="true"]')
       expect(cursor()?.contains(view.getByRole('cell'))).toBe(true)
       expect(view.getByRole('cell').textContent).toBe(tail.receipt.id)
       press('ArrowUp')
@@ -133,7 +140,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
       expect(cursor()?.contains(view.getByRole('cell'))).toBe(true)
       update([...newer, ...initial.slice(0, -1)])
       expect(cursor()).toBeNull()
-      expect(view.container.querySelectorAll('[data-ct-nav-index]')).toHaveLength(page)
+      expect(size()).toBe(page)
       update([...newer, ...initial])
       press('Enter')
       expect(cursor()).toBeNull()
@@ -143,10 +150,9 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     })
   })
 
-  it('drops only the temporary rows on Home and retains pages the reader requested', () => {
+  it.each(['stream', 'service'] as const)('drops only temporary rows on Home in %s', columns => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
-    const { view, update, press } = keyboardTimeline(calls, 'stream')
-    const size = () => view.container.querySelectorAll('[data-ct-nav-index]').length
+    const { update, press, size } = keyboardTimeline(calls, columns)
     const page = size()
     let rows: TimelineRow[] = calls.slice(0, page)
     update(rows)
@@ -165,8 +171,8 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
 
   it('restores a table that left the page while the reader was on another receipt', () => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
-    const { view, update, press } = keyboardTimeline(calls, 'stream')
-    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const { view, update, press, size } = keyboardTimeline(calls, 'stream')
+    const page = size()
     const selected = message('slack', 'kept-open', 120)
     const rows = [...calls.slice(0, page - 1), selected]
     update(rows)
@@ -255,9 +261,9 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
 
   it.each(['thread', 'conversation'] as const)('opens the selected %s when End loads the rest of it', kind => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
-    const { view, update, press } = keyboardTimeline(calls, 'stream')
+    const { view, update, press, size } = keyboardTimeline(calls, 'stream')
     // Place the split at the end of the rendered page, whatever its size.
-    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const page = size()
     const context = { kind, id: 'room' }
     const selected = message('discord', 'selected', 120, context)
     const older = message('discord', 'older', 110, context)

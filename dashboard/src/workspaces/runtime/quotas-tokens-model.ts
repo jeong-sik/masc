@@ -46,11 +46,15 @@ export interface HourTokens {
   readonly minutes: number
   /** `null` when turns ran and none of them reported the count. */
   readonly input: number | null
+  /** At least one runtime with turns reported no input count for this hour. */
+  readonly inputMissing: boolean
   readonly cacheRead: number
   readonly fresh: number
   readonly unsplit: number
   /** `null` when turns ran and none of them reported the count. */
   readonly output: number | null
+  /** Output is reported independently of input. */
+  readonly outputMissing: boolean
   readonly turns: number
   /** Runtimes whose cache reads could not divide this hour's input. */
   readonly undividedRuntimes: number
@@ -83,10 +87,12 @@ export function hourlyTokens(metrics: ReadyMetrics): HourlyTokens {
       startSec,
       minutes: Math.max(0, covered / 60),
       input: null as number | null,
+      inputMissing: false,
       cacheRead: 0,
       fresh: 0,
       unsplit: 0,
       output: null as number | null,
+      outputMissing: false,
       turns: 0,
       undividedRuntimes: 0,
     }
@@ -101,6 +107,12 @@ export function hourlyTokens(metrics: ReadyMetrics): HourlyTokens {
         continue
       }
       const parts = inputParts(bucket.input_tokens, bucket.cached_input)
+      // A bucket says whether any reading reported a count. It cannot tell
+      // which turns within the same runtime reported it.
+      if (bucket.entry_count > 0) {
+        hour.inputMissing ||= bucket.input_tokens === null
+        hour.outputMissing ||= bucket.output_tokens === null
+      }
       hour.input = sumOrNull([hour.input, bucket.input_tokens])
       hour.cacheRead += parts.cacheRead
       hour.fresh += parts.fresh

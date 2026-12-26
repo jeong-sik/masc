@@ -131,8 +131,36 @@ describe('tokens by hour', () => {
       runtimes: [{ runtime_id: 'rt-a', entry_count: 1, buckets: [{ ts_start: base, entry_count: 1 }] }],
     }))
     if (hours.kind !== 'hours') throw new Error('expected hours')
-    expect(hours.hours.at(-1)).toMatchObject({ turns: 1, input: null, output: null })
-    expect(hours.hours.at(-2)).toMatchObject({ turns: 0, input: 0, output: 0 })
+    expect(hours.hours.at(-1)).toMatchObject({ turns: 1, input: null, inputMissing: true, output: null, outputMissing: true })
+    expect(hours.hours.at(-2)).toMatchObject({ turns: 0, input: 0, inputMissing: false, output: 0, outputMissing: false })
+  })
+
+  it('keeps reported sums and marks missing inputs and outputs independently across active runtimes', () => {
+    const base = Math.floor(NOW / HOUR) * HOUR
+    const hours = hourlyTokens(readyRuntimeMetrics({
+      bucketMinutes: 60,
+      observedAt: base + 60,
+      runtimes: [
+        {
+          runtime_id: 'rt-a', entry_count: 2,
+          buckets: [
+            { ts_start: base - HOUR, entry_count: 1, input_tokens: 30 },
+            { ts_start: base, entry_count: 1, input_tokens: 0, output_tokens: 7 },
+          ],
+        },
+        {
+          runtime_id: 'rt-b', entry_count: 2,
+          buckets: [
+            { ts_start: base - HOUR, entry_count: 1, input_tokens: 20, output_tokens: 0 },
+            { ts_start: base, entry_count: 1, output_tokens: 4 },
+          ],
+        },
+        { runtime_id: 'idle', buckets: [{ ts_start: base }, { ts_start: base - HOUR }] },
+      ],
+    }))
+    if (hours.kind !== 'hours') throw new Error('expected hours')
+    expect(hours.hours.at(-2)).toMatchObject({ turns: 2, input: 50, inputMissing: false, output: 0, outputMissing: true })
+    expect(hours.hours.at(-1)).toMatchObject({ turns: 2, input: 0, inputMissing: true, output: 11, outputMissing: false })
   })
 
   it('has no hours to draw for a server that sends no buckets', () => {

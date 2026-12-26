@@ -205,6 +205,38 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
 let expect label success (result : Tool.dynamic_tool_result) =
   if result.success <> success then Alcotest.failf "%s: %s" label result.content
 
+let protected_route () =
+  let module Plan = Server_patch_plan in
+  let source = {|[patch]
+name = "Desk"
+operator_authority = true
+enabled = false
+[[cables]]
+id = "mention"
+from = "keeper:desk.out.owner_mention"
+to = "keeper:desk.in.inbox"
+wake = "now"
+when = "channel:C0123456789"
+[[cables]]
+id = "task"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:desk.in.inbox"
+|} in
+  let base = get_ok (P.parse_toml ~id:patch_id source) in
+  let read () = Ok {Plan.index = `Assoc []; at = Fun.const None; schedules = []; finished_goals = []} in
+  let turn ~prompt:_ ~tools =
+    expect "removing a managed path invalidates the whole edit" false
+      (propose tools ~remove:[`String "task"; `String "mention"] []);
+    expect "remove only the ordinary cable" true (propose tools ~remove:[`String "task"] []);
+    Ok "done"
+  in
+  match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction base) with
+  | Plan.Proposed {proposal; _} ->
+      let keep (c : Patchbay_signal.cable) = String.equal c.id "mention" in
+      Alcotest.(check bool) "keep the chosen channels, authority and all other fields" true
+        (proposal.draft = {base with cables = List.filter keep base.cables})
+  | Replied _ -> Alcotest.fail "the permitted removal was lost"
+
 let private_addons () =
   let setup t router me csrf mine =
     let (_ : string) = registration_of (register t me ~csrf {|{"provider":"github","user_id":7}|}) in
@@ -365,6 +397,7 @@ let revoked () =
 
 let suites =
   [ "Patch plan", [
+      Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
       Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;

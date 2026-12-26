@@ -2494,6 +2494,7 @@
   eio
   eio_main
   fs_compat
+  masc.time_codec
   masc_core
   masc_test_deps
   masc_workspace
@@ -2564,6 +2565,7 @@
  (name test_schedule_tool_wiring)
  (modules
    test_schedule_tool_wiring
+   test_schedule_tool_wiring_calendar
    test_schedule_tool_wiring_cancel
    test_schedule_tool_wiring_create
    test_schedule_tool_wiring_fixture

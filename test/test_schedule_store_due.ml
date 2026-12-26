@@ -419,6 +419,38 @@ let test_reschedule_due_cron_advances_to_next_match () =
   | None -> fail "cron schedule missing"
 ;;
 
+let test_repeated_clock_wakes_once () =
+  with_workspace @@ fun config ->
+  let schedule_id = "new-york-fold" in
+  let instant text =
+    match Time_codec.parse_rfc3339_opt text with
+    | Some value -> value
+    | None -> fail text
+  in
+  let first = instant "2024-11-03T05:30:00Z" in
+  let repeated = instant "2024-11-03T06:30:00Z" in
+  let tomorrow = instant "2024-11-04T06:30:00Z" in
+  let next = instant "2024-11-05T06:30:00Z" in
+  let recurrence = Cron { expression = "30 1 * * *"; timezone = "America/New_York" } in
+  let row = make_request ~schedule_id ~recurrence () in
+  ignore (insert_ok config { row with due_at = first });
+  let accept now expected =
+    let _, changed = store_ok "mark due" (refresh_due config ~now) in
+    check int "a single row comes due" 1 changed;
+    let started = store_ok "start" (start_request config ~now ~schedule_id) in
+    let stored = store_ok "settle" (accept_running config ~now ~attempt:started.attempt ()) in
+    check_status "remains scheduled" Scheduled stored.status;
+    check (float 0.) "next valid local run" expected stored.due_at
+  in
+  accept first tomorrow;
+  let _, changed = store_ok "second 01:30" (refresh_due config ~now:repeated) in
+  check int "the same wall time cannot wake twice" 0 changed;
+  accept tomorrow next;
+  let wakes = (read_state config).wakes in
+  check (list (float 0.)) "exactly the two accepted occurrences" [ first; tomorrow ]
+    (List.map (fun (wake : wake_record) -> wake.due_at) wakes |> List.sort Float.compare)
+;;
+
 let test_startup_recovery_returns_only_running_schedule_to_due () =
   with_workspace
   @@ fun config ->
@@ -1609,6 +1641,7 @@ let suites =
             test_reschedule_due_recurring_advances_only_matching_recurring_rows
       ; test_case "reschedule due cron rows" `Quick
             test_reschedule_due_cron_advances_to_next_match
+      ; test_case "a repeated wall time has one wake" `Quick test_repeated_clock_wakes_once
       ; test_case "start and accept persist wake record" `Quick
             test_start_and_accept_persist_wake_record
       ; test_case "durable acceptance completes wake receipt" `Quick

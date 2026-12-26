@@ -3,8 +3,8 @@
 #
 # Usage:
 #   TAG=vX.Y.Z
-#   curl -fsSL "https://github.com/jeong-sik/masc/releases/download/$TAG/install.sh" -o /tmp/masc-install.sh
-#   bash /tmp/masc-install.sh --version "$TAG"
+#   curl -fsSL "https://github.com/jeong-sik/masc/releases/download/$TAG/install.sh" -o ~/masc-install.sh
+#   bash ~/masc-install.sh --version "$TAG"
 #
 # Flags:
 #   --version vX.Y.Z   Pin a specific release (default: latest; X.Y.Z gets the v)
@@ -169,7 +169,7 @@ connect_model() {
   if [ -z "$service" ]; then
     # A refusal is JSON as well, and says why.
     found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_HTTP_PORT") || true
-    found=$(printf '%s' "$found" | python3 -c '
+    found=$(printf '%s' "$found" | python3 -I -c '
 import json, sys
 answer = json.load(sys.stdin)
 if "error" in answer:
@@ -289,7 +289,7 @@ configure_shell_path() {
   fi
   [ "$mode" != none ] || return 0
   [ "$DRY_RUN" -eq 0 ] || { log "[dry-run] would enable masc in $mode startup files"; return 0; }
-  if python3 - "$HOME" "${ZDOTDIR:-}" "$PREFIX" "$mode" <<'PYSHELLPATH'
+  if python3 -I - "$HOME" "${ZDOTDIR:-}" "$PREFIX" "$mode" <<'PYSHELLPATH'
 import fcntl, os, shlex, stat, sys, tempfile
 from pathlib import Path
 home, zdotdir, prefix, shell = sys.argv[1:]
@@ -689,9 +689,10 @@ if [ -n "$WIZARD_SANDBOX" ] && [ -z "$TEAM" ]; then
 fi
 
 # Releases use a checksummed private runtime before invoking Python (the
-# system python3 may be a Command Line Tools installer stub).
+# system python3 may be a Command Line Tools installer stub). -I, here and
+# below: Python would take a module from the folder this script was started in.
 installer_python_ready() {
-  "$1" -c 'import json, tarfile, sys; sys.exit(0 if sys.version_info >= (3, 8) else "Python 3.8 or newer is required")'
+  "$1" -I -c 'import json, tarfile, sys; sys.exit(0 if sys.version_info >= (3, 8) else "Python 3.8 or newer is required")'
 }
 require() { command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"; }
 require curl
@@ -768,7 +769,7 @@ sha256_file() {
 
 expected_hash() {
   local file="$1"
-  awk -v f="$file" '$2 == f {print $1; exit}' "$CHECKSUMS_FILE"
+  printf '%s\n' "$CHECKSUMS" | awk -v f="$file" '$2 == f && !found++ {print $1}'
 }
 
 verify_checksum() {
@@ -854,14 +855,13 @@ case "$VERSION" in [0-9]*) VERSION="v$VERSION" ;; esac
 log "version: $VERSION"
 
 # --- 2b. fetch release checksums ----------------------------------------------
-CHECKSUMS_FILE="$(mktemp)"
+CHECKSUMS=""
 cleanup_install_temp_files() {
   if [ "$BUNDLE_TRANSACTION_ACTIVE" -eq 1 ]; then
     python3 "$BUNDLE_HELPER" rollback --prefix "$PREFIX" \
       || printf '%s\n' "binary/dashboard rollback failed; inspect $PREFIX/.masc-install-transaction" >&2
   fi
   [ -z "$RUNTIME_STAGE" ] || rm -rf "$RUNTIME_STAGE"
-  rm -f "$CHECKSUMS_FILE"
   local partial
   if [ "${#PARTIAL_FILES[@]}" -gt 0 ]; then
     for partial in "${PARTIAL_FILES[@]}"; do
@@ -882,11 +882,10 @@ fetch_release_checksums() {
   if [ "$ALLOW_UNVERIFIED" = "1" ] || [ "$DRY_RUN" -eq 1 ]; then
     curl_stderr="/dev/null"
   fi
-  if curl -fsSL \
+  if CHECKSUMS=$(curl -fsSL \
     --max-time "$MASC_INSTALL_RELEASE_METADATA_TIMEOUT_S" \
     --retry "$MASC_INSTALL_CURL_RETRIES" \
-    -o "$CHECKSUMS_FILE" \
-    "$CHECKSUMS_URL" 2>"$curl_stderr"; then
+    "$CHECKSUMS_URL" 2>"$curl_stderr"); then
     CHECKSUMS_AVAILABLE=1
   elif [ "${1:-}" = "identity" ]; then
     return 1
@@ -899,6 +898,8 @@ fetch_release_checksums() {
 
 # Bootstrap only release-checksummed regular files into a fresh private tree.
 # Even --allow-unverified never authorizes executing an unchecked interpreter.
+# The tree lies below the prefix. The commands of a Keeper may write in the
+# temporary folder, and some may be at work while this script upgrades MASC.
 if [ "$DRY_RUN" -eq 0 ]; then
   require tar
   fetch_release_checksums
@@ -906,7 +907,14 @@ if [ "$DRY_RUN" -eq 0 ]; then
   runtime_asset="masc-runtime-$PLATFORM_SUFFIX.tar.gz"
   runtime_expected=$(expected_hash "$runtime_asset")
   [ -n "$runtime_expected" ] || die "bundled Python checksum missing: $runtime_asset"
-  RUNTIME_STAGE=$(mktemp -d)
+  case "$PREFIX" in
+    '~/'*) stage_parent="$HOME/${PREFIX#\~/}" ;;
+    '~'*) stage_parent="$HOME" ;;
+    /*) stage_parent="$PREFIX" ;;
+    *) stage_parent="$PWD/$PREFIX" ;;
+  esac
+  mkdir -p "$stage_parent"
+  RUNTIME_STAGE=$(mktemp -d "$stage_parent/.masc-stage.XXXXXX")
   RUNTIME_ARCHIVE="$RUNTIME_STAGE/runtime.tar.gz"
   curl -fL --max-time "$MASC_INSTALL_BINARY_DOWNLOAD_TIMEOUT_S" --retry "$MASC_INSTALL_CURL_RETRIES" \
     -o "$RUNTIME_ARCHIVE" "$RELEASE_BASE_URL/$VERSION/$runtime_asset" || die "could not download bundled runtime"
@@ -922,10 +930,10 @@ if [ "$DRY_RUN" -eq 0 ]; then
   mkdir "$RUNTIME_STAGE/root"
   tar -xzf "$RUNTIME_ARCHIVE" -C "$RUNTIME_STAGE/root" || die "could not extract bundled runtime"
   [ -x "$RUNTIME_STAGE/root/python/bin/python3" ] || die "bundled Python missing"
-  PATH="$RUNTIME_STAGE/root/python/bin:$PATH"
-  export PATH
+  # A function, not an entry of PATH: a server that setup starts keeps its PATH
+  # after the stage is gone.
+  python3() { "$RUNTIME_STAGE/root/python/bin/python3" "$@"; }
   unset PYTHONHOME PYTHONPATH
-  hash -r
   installer_python_ready python3 || die "bundled Python cannot start"
   RUNTIME_ARGS=(--runtime-archive "$RUNTIME_ARCHIVE")
 fi
@@ -936,8 +944,8 @@ if [ "$DRY_RUN_WITHOUT_PYTHON" -eq 1 ]; then
   case "$BASE_PATH" in /*) ;; *) BASE_PATH="$PWD/$BASE_PATH" ;; esac
 else
 require python3
-PREFIX="$(python3 -c 'import os, sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$PREFIX")"
-BASE_PATH="$(python3 -c 'import os, sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$BASE_PATH")"
+PREFIX="$(python3 -I -c 'import os, sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$PREFIX")"
+BASE_PATH="$(python3 -I -c 'import os, sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$BASE_PATH")"
 fi
 log "workspace: $BASE_PATH"
 log "configuration and data: $BASE_PATH/.masc"
@@ -1164,9 +1172,8 @@ else
   if [ -z "$RUNTIME_ARCHIVE" ] && ! run_masc_with_install_env "$binary_input" build-commit; then
     die "downloaded executable cannot start; see loader stderr above (check OS/CPU and native runtime dependencies)"
   fi
-  BUNDLE_HELPER="$(mktemp)"
-  bundle_archive="$(mktemp)"
-  PARTIAL_FILES+=("$BUNDLE_HELPER" "$bundle_archive")
+  BUNDLE_HELPER="$RUNTIME_STAGE/bundle.py"
+  bundle_archive="$RUNTIME_STAGE/dashboard.tar.gz"
   fetch_bundle_asset "$BUNDLE_HELPER_ASSET" "$BUNDLE_HELPER"
   fetch_bundle_asset "$DASHBOARD_ASSET" "$bundle_archive"
   PUBLICATION_ARGS=()
@@ -1181,13 +1188,12 @@ fi
 
 # Check persisted state before init or Skill seeding can touch an existing workspace.
 if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then
-  workspace_helper=$(mktemp)
-  workspace_receipt=$(mktemp)
-  PARTIAL_FILES+=("$workspace_helper" "$workspace_receipt")
+  workspace_helper="$RUNTIME_STAGE/setup.py"
+  workspace_receipt="$RUNTIME_STAGE/workspace.json"
   fetch_bundle_asset install-runtime-setup.py "$workspace_helper"
   with_terminal_input python3 "$workspace_helper" --binary "$DEST" --base-path "$BASE_PATH" --workspace-check > "$workspace_receipt" \
     || die "workspace check stopped installation; existing workspace data was preserved"
-  BASE_PATH=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_path"])' "$workspace_receipt")
+  BASE_PATH=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_path"])' "$workspace_receipt")
 fi
 
 # The shim lives under the workspace, so it waits for the check above: choosing
@@ -1279,9 +1285,7 @@ seed_team() {
   mkdir -p "$cfg"
   local presets_base="${MASC_PRESETS_BASE_URL:-https://raw.githubusercontent.com/$REPO/$VERSION/presets}"
   local manifest_url="$presets_base/$preset/manifest.txt"
-  local manifest_tmp
-  manifest_tmp="$(mktemp)"
-  PARTIAL_FILES+=("$manifest_tmp")
+  local manifest_tmp="$RUNTIME_STAGE/team-manifest.txt"
   curl -fsSL \
     --max-time "$MASC_INSTALL_CONFIG_FETCH_TIMEOUT_S" \
     --retry "$MASC_INSTALL_CURL_RETRIES" \

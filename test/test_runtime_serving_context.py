@@ -58,20 +58,17 @@ class ServingContext(unittest.TestCase):
         self.respond_post = lambda path, body: (200, {})
 
     def observe(self, connection, model='selected-model', load=False):
-        spec = Path(self.home.name, 'connection.json')
-        spec.write_text(connection)
-        return subprocess.run([BINARY, 'runtime-serving-context', '--spec', str(spec), '--model', model]
-                              + (['--load'] if load else []), env=dict(HOME=self.home.name, PATH='/usr/bin:/bin'),
+        return subprocess.run([BINARY, 'runtime-serving-context', '--model', model] + (['--load'] if load else []),
+                              input=connection, env=dict(HOME=self.home.name, PATH='/usr/bin:/bin'),
                               capture_output=True, text=True, timeout=30)
 
     def invoke(self, **fields):
         return self.observe(json.dumps(dict(choice='openai_compatible', endpoint=self.endpoint, **fields)))
 
     def test_malformed_credential_references_make_no_request(self):
-        for fields in [dict(credential_file=12), dict(credential_file=''),
-                       dict(credential_file=' /private/key'), dict(credential_file=None),
+        for fields in [dict(key=12), dict(key=''), dict(key=' a-key'), dict(key=None),
                        dict(api_key_env=12), dict(api_key_env=''), dict(api_key_env=None),
-                       dict(credential_file='/private/key', api_key_env='A_KEY')]:
+                       dict(key='a-key', api_key_env='A_KEY')]:
             with self.subTest(fields=fields):
                 result = self.invoke(**fields)
                 self.assertNotEqual(result.returncode, 0)
@@ -92,10 +89,7 @@ class ServingContext(unittest.TestCase):
                 self.assertEqual(self.calls, [])
 
     def serving_context(self, choice, model='selected-model', load=False):
-        key = Path(self.home.name, 'serving-key')
-        key.write_text('private-serving-key')
-        key.chmod(0o600)
-        return self.observe(json.dumps(dict(choice=choice, endpoint=self.endpoint, credential_file=str(key))),
+        return self.observe(json.dumps(dict(choice=choice, endpoint=self.endpoint, key='private-serving-key')),
                             model, load)
 
     def test_serving_context_distinguishes_anonymous_from_unknown_named_provider(self):
@@ -244,14 +238,6 @@ class ServingContext(unittest.TestCase):
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.calls), 1)
-
-    def test_private_file_required_before_request(self):
-        key = Path(self.home.name, 'key')
-        key.write_text('secret')
-        key.chmod(0o644)
-        result = self.invoke(credential_file=str(key))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.calls, [])
 
 
 if __name__ == '__main__':

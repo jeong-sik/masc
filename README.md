@@ -213,13 +213,13 @@ connection and a supported sandbox. See
 
 ```bash
 curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/install.sh \
-  -o /tmp/masc-install.sh &&
-bash /tmp/masc-install.sh
+  -o ~/masc-install.sh &&
+bash ~/masc-install.sh
 ```
 
 The installer verifies `SHA256SUMS` and launches the setup wizard. Add the
 install directory (default `~/.local/bin`) to `PATH`. To inspect the installer
-before running it, download it first and review `/tmp/masc-install.sh`.
+before running it, download it first and review `~/masc-install.sh`.
 
 ### Meet your first Keeper
 

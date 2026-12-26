@@ -1672,8 +1672,11 @@ let test_a_server_start_does_not_wait_past_the_second_tick () =
       ())
 
 (* Launches one lane in a fresh workspace and observes it when it enters its
-   cadence sleep ([cadence_sleeping], true only inside that sleep). *)
-let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ()) ~keeper_name
+   cadence sleep ([cadence_sleeping], true only inside that sleep).
+   [installation] wraps the whole life of the lane: a case about people
+   publishes them there. *)
+let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ())
+    ?(installation = fun ~base_path:_ ~keeper_name:_ run -> run ()) ~keeper_name
     ~activation_mode ~first_self_wake ~before_launch observe =
   Eio_main.run @@ fun env ->
   install_test_env env;
@@ -1690,6 +1693,7 @@ let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ()) ~keeper_name
       let config = Masc.Workspace.default_config base_dir in
       ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
       let meta = { (make_meta keeper_name) with activation_mode } in
+      installation ~base_path:config.base_path ~keeper_name @@ fun () ->
       Eio.Switch.run @@ fun keeper_sw ->
       Masc_test_deps.with_server_root_switch ~sw:keeper_sw @@ fun () ->
       Masc.Keeper_process_switch.set keeper_sw;
@@ -1838,6 +1842,77 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
     (fun config keeper_name ->
       check int "the streak is still the inherited observation" inherited_streak
         (R.get_turn_failures ~base_path:config.base_path keeper_name))
+
+(* A person can make a Keeper before they have a model for it, and the start of
+   an autonomous one leaves a row for its first turn. No turn opens on that row
+   before the owner has assigned a Runtime. The row stays, and the next wake
+   takes it up on the Runtime they gave. No runtime.toml declares that Runtime
+   here, so the turn ends before a client is started; the row it writes when its
+   Runtime is settled says that it was opened, and for which one. *)
+let test_a_persons_keeper_opens_no_turn_before_it_has_a_runtime () =
+  let module Manifest = Masc.Keeper_runtime_manifest in
+  let runtime_id = "account-person.claude-sonnet-5" in
+  let assign_the_runtime = ref ignore in
+  with_turn_tick (Env_config_keeper.KeeperKeepalive.Every 1.0) @@ fun () ->
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> "persons-keeper-without-a-runtime")
+    ~activation_mode:Masc.Keeper_activation_mode.Autonomous
+    ~first_self_wake:Masc.Keeper_keepalive_signal.At_launch
+    ~installation:(fun ~base_path ~keeper_name run ->
+      Masc_test_rbac_fixture.with_fixture ~base_path
+      @@ fun (people : Masc_test_rbac_fixture.t) ->
+      let owner = people.worker_user_id and keeper_id = keeper_name in
+      Masc_test_rbac_fixture.create_person_keeper people ~owner ~keeper_id
+        ~engine_name:keeper_name;
+      (assign_the_runtime
+       := fun () -> Masc_test_rbac_fixture.assign_runtime people ~owner ~keeper_id ~runtime_id);
+      run ())
+    ~before_launch:(fun (config : Masc.Workspace.config) keeper_name ->
+      match
+        Masc.Keeper_registry_event_queue.enqueue_durable_result
+          ~base_path:config.base_path
+          keeper_name
+          { post_id = "bootstrap"
+          ; urgency = Keeper_event_queue.Normal
+          ; arrived_at = 1234.5
+          ; payload = Keeper_event_queue.Bootstrap
+          }
+      with
+      | Ok () -> ()
+      | Error detail -> fail ("the row of the first turn was not queued: " ^ detail))
+    (fun config keeper_name ->
+      let stored () =
+        match Keeper_meta_store.read_meta config keeper_name with
+        | Ok (Some meta) -> meta
+        | Ok None -> fail "the Keeper has no stored state"
+        | Error detail -> fail detail
+      in
+      let turns_by_runtime () =
+        Manifest.path_for_trace config ~keeper_name
+          ~trace_id:(Keeper_id.Trace_id.to_string (stored ()).runtime.trace_id)
+        |> Fs_compat.load_jsonl
+        |> List.filter_map (fun row ->
+          match Manifest.decode_persisted_row row with
+          | Ok (Manifest.Active_row { event = Manifest.Runtime_routed; runtime_id; _ }) ->
+            Some runtime_id
+          | Ok (Manifest.Active_row _ | Manifest.Unsupported_row _) -> None
+          | Error detail -> fail detail)
+      in
+      check (list (option string)) "no turn was opened" [] (turns_by_runtime ());
+      check int "and no turn number was spent" 0 (stored ()).runtime.last_turn_id;
+      !assign_the_runtime ();
+      let clock = Option.get (Eio_context.get_clock_opt ()) in
+      let assigned_at = Eio.Time.now clock in
+      let rec await_a_turn () =
+        match turns_by_runtime () with
+        | [] when Eio.Time.now clock -. assigned_at < first_cycle_deadline_sec ->
+          Eio.Time.sleep clock first_cycle_poll_interval_sec;
+          await_a_turn ()
+        | turns -> turns
+      in
+      check (list (option string)) "the next wake runs on the Runtime its owner gave"
+        [ Some runtime_id ]
+        (List.sort_uniq (Option.compare String.compare) (await_a_turn ())))
 
 let test_keeper_lane_join_waits_for_children_and_cleanup () =
   Eio_main.run @@ fun _env ->
@@ -6413,6 +6488,8 @@ let () =
         test_a_server_start_keeps_a_self_wake_for_its_tick;
       test_case "inherited failure streak does not fail the first cycle" `Quick
         test_inherited_failure_streak_does_not_fail_the_first_cycle;
+      test_case "a person's Keeper opens no turn before it has a Runtime" `Quick
+        test_a_persons_keeper_opens_no_turn_before_it_has_a_runtime;
       test_case "lane join waits for children and cleanup" `Quick
         test_keeper_lane_join_waits_for_children_and_cleanup;
       test_case "lane join surfaces cleanup failure" `Quick

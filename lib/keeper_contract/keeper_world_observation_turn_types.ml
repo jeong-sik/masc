@@ -85,6 +85,8 @@ type skip_reason =
       (** The global reactive kill-switch
           ([reactive] enabled) is off, so a pending reactive trigger
           (mention / board event / scope message) does not open a turn. *)
+  | No_runtime_assigned
+      (** A person owns the Keeper and has assigned it no Runtime yet. *)
 
 type turn_verdict =
   | Run of { reasons : turn_reason * turn_reason list }
@@ -129,6 +131,7 @@ let skip_reason_to_string = function
   | Scheduled_autonomous_disabled -> "scheduled_autonomous_disabled"
   | No_periodic_or_scheduled_stimulus -> "no_periodic_or_scheduled_stimulus"
   | Reactive_disabled -> "reactive_disabled"
+  | No_runtime_assigned -> "no_runtime_assigned"
 ;;
 
 (* Canonical wire encoding. [Reactive] serialises as "turn" (the value the

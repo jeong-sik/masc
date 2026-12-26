@@ -104,6 +104,9 @@ type next_action =
   | Repair_operator_pending_confirms
   | Repair_keeper_meta_store
   | Assign_a_route_with_open_quota
+  | Assign_a_runtime
+      (** The Keeper's owner has given it no Runtime yet, so it takes nothing
+          from its queue. *)
   | Reset_runtime_state
   | Wait_for_keeper_shutdown
   | Inspect_keeper_shutdown_reconciliation

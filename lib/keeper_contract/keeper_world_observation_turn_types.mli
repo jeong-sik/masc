@@ -57,6 +57,8 @@ type skip_reason =
   | Scheduled_autonomous_disabled
   | No_periodic_or_scheduled_stimulus
   | Reactive_disabled
+  | No_runtime_assigned
+      (** A person owns the Keeper and has assigned it no Runtime yet. *)
 
 type turn_verdict =
   | Run of { reasons : turn_reason * turn_reason list }

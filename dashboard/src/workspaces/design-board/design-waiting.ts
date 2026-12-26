@@ -3,7 +3,8 @@
 import { useEffect } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designQuestionLink, entityPath, ROUTE } from '../../routes/paths'
+import { designBoardPath, designQuestionLink, entityPath, ROUTE } from '../../routes/paths'
+import { navigate } from '../../routes/router'
 import type { Card, Round, Shot } from './design-answers'
 import type { Board } from './design-board'
 import { frameLike, framesOf, picturesIn, shotOf } from './design-frames'
@@ -43,11 +44,11 @@ function Bundle({ board, round, card }: { board: Board; round: Round; card: Card
 }
 
 export function DesignWaiting({ board }: { board: Board }) {
-  const { installationId, store, shelf } = board
+  const { installationId, store, shelf, counter } = board
   const front = store.front.value
   const trouble = front.kind === 'failed' ? front.say : front.kind === 'known' ? front.trouble : undefined
   const known = front.kind === 'known' ? front.value : undefined
-  const waiting = known?.waiting ?? []
+  const waiting = known?.waiting.filter(counter.waits) ?? []
 
   useEffect(() => store.watchFront(), [store])
   const pictures = waiting.flatMap(round => picturesIn(round, [firstFrame(round)])).join()
@@ -69,5 +70,25 @@ export function DesignWaiting({ board }: { board: Board }) {
       <div className="db-bundles">
         ${waiting.map(round => html`<${Bundle} key=${round.ask} board=${board} round=${round} card=${known?.cards[round.design]} />`)}
       </div>
+    </div>`
+}
+
+/** A link that knows a question only by its id at the host, from the plugin's own card. */
+export function DesignAsked({ board, ask }: { board: Board; ask: string }) {
+  const { store, installationId } = board
+  const front = store.front.value
+  const round = front.kind === 'known' ? front.value.waiting.find(one => one.ask === ask) : undefined
+  const place = round && designQuestionLink(installationId, round)
+
+  useEffect(() => store.watchFront(), [store])
+  useEffect(() => { if (place !== undefined) navigate(place, { replace: true }) }, [place])
+
+  const say = front.kind === 'failed' ? front.say
+    : front.kind === 'known' && front.whole && round === undefined ? '이미 닫힌 물음입니다.' : null
+  return html`
+    <div className="db-alone">
+      ${say === null
+        ? html`<p role="status">물음을 읽고 있습니다.</p>`
+        : html`<p role="alert">${say}</p><a className="db-key" href=${`#${designBoardPath(installationId)}`}>볼 것</a>`}
     </div>`
 }

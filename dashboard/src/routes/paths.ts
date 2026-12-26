@@ -210,6 +210,11 @@ export function designQuestionLink(
   return `${designBoardPath(installationId)}?${new URLSearchParams({ design, round: String(round) })}`
 }
 
+/** The same question, for a caller that knows only the id under which the host asks it. */
+export function designAskLink(installationId: string, ask: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ ask })}`
+}
+
 /** The path of one Keeper's tab. */
 export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`

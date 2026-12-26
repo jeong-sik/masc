@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import './design-board.css'
-import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -14,17 +14,21 @@ import { readLaneAddons } from '../runtime/addon-address'
 import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DesignChoose } from './design-choose'
+import { openCounter, type Counter } from './design-hand-in'
 import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
 import { designStudioAt, isTakenAway } from './design-studio'
-import { DesignWaiting } from './design-waiting'
+import { DesignAsked, DesignWaiting } from './design-waiting'
 
 /** What the screens of one board share. */
 export interface Board {
   readonly installationId: string
+  /** Names what this browser keeps for one person until it is handed in: one account, in one workspace, on this board. */
+  readonly marksScope: string
   readonly store: DesignStore
   readonly shelf: Shelf
+  readonly counter: Counter
   /** Reads the studio again, and fetches the pictures that failed once more. */
   refresh(): void
 }
@@ -50,8 +54,14 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   })
   const store = openStore(line)
   const shelf = openShelf(line)
+  const session = authSession.peek()
+  const marksScope = JSON.stringify(session.kind === 'signed_in'
+    ? [session.workspaceId, session.accountId, installationId]
+    : [epoch, installationId])
   const board: OpenBoard = {
-    epoch, installationId, address: null, store, shelf,
+    epoch, installationId, marksScope, address: null, store, shelf,
+    counter: openCounter(installationId, marksScope, store.refresh,
+      () => board.address !== null && epoch === currentSessionEpoch()),
     refresh() { store.refresh(); shelf.retry() },
   }
   opened = board
@@ -102,7 +112,8 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
 }
 
 function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
-  const { design, round } = query
+  const { ask, design, round } = query
+  if (ask !== undefined) return html`<${DesignAsked} key=${ask} board=${board} ask=${ask} />`
   if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
     return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
   }
@@ -152,10 +163,11 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
 
   // A worker that is only starting again keeps the board on display.
   const ready = board.address !== null && epoch === currentSessionEpoch()
+  // A letter pressed in the room must not decide the approval that the shell shows above it (fast-approval-strip.ts).
   return html`
-    <section className="db-room">
+    <section className="db-room" data-answering>
       ${ready
-        ? html`<${DesignScreen} board=${board} query=${route.query} />`
+        ? html`<${DesignScreen} key=${board.marksScope} board=${board} query=${route.query} />`
         : html`
           <div className="db-alone">
             ${worker.kind === 'none'

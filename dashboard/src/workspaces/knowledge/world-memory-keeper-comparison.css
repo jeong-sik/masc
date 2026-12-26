@@ -160,8 +160,7 @@
 .wk-comparison-claim strong { font-size: 0.88rem; overflow-wrap: anywhere; }
 .wk-comparison-claim-category, .wk-comparison-open { color: var(--wk-link); font-size: 0.74rem; }
 .wk-comparison-claim-category { font-family: var(--font-mono); }
-.wk-comparison-roles, .wk-comparison-role { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
-.wk-comparison-role { color: var(--fg-2); font-size: 0.72rem; }
+.wk-comparison-keepers { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
 .wk-comparison-open { justify-self: end; }
 
 .wk-direct {

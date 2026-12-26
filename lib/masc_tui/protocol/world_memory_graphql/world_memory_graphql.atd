@@ -5,9 +5,9 @@
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
    regenerate the query modules in this folder.
 
-   Only what a screen draws is selected. World Memory: the shared claims, their
-   edges and contradictions, the digest, and each Librarian writer. [writers] is
-   null when the server process runs no writer table. The diffs: what changed in
+   Only what a screen draws is selected. World Memory: the shared claims, the
+   edges between them, the digest, and each Librarian writer. [writers] is null
+   when the server process runs no writer table. The diffs: what changed in
    World Memory, or in one Keeper's memory with its writer, over a time window
    or a range of revisions.
 
@@ -97,15 +97,7 @@ type edge = {
   reason : string;
 }
 
-type conflict = {
-  from_fact_id <json name="fromFactId"> : string;
-  to_fact_id <json name="toFactId"> : string;
-  reason : string;
-  members : claim list;
-}
-
 type digest = {
-  sha256 : string;
   text : string;
   fact_count <json name="factCount"> : int;
 }
@@ -115,7 +107,6 @@ type world_memory = {
   digest : digest nullable;
   claims : claim list;
   edges : edge list;
-  conflicts : conflict list;
   writers : writers nullable;
 }
 

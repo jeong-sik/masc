@@ -9,7 +9,6 @@ function claim(claimId: string, fields: Partial<WorldClaimRow> = {}): WorldClaim
     stage: 'working',
     supportingKeepers: [],
     supportCount: 0,
-    hasSourceBound: false,
     category: null,
     scope: null,
     facets: [],
@@ -19,16 +18,11 @@ function claim(claimId: string, fields: Partial<WorldClaimRow> = {}): WorldClaim
 }
 
 describe('indexWorldMemoryParticipation', () => {
-  it('counts a Keeper once per claim across repeated records and provenance', () => {
+  it('counts a Keeper once per claim across repeated records', () => {
     const result = indexWorldMemoryParticipation([
-      claim('wf-one', {
-        supportingKeepers: [' atlas ', 'atlas', '', ' \t', 'sentry' ],
-        provenance: { kind: 'proposed_by', keeperId: ' atlas ', sourceFactIds: [] },
-      }),
+      claim('wf-one', { supportingKeepers: [' atlas ', 'atlas', '', ' \t', 'sentry' ] }),
       claim('wf-one', { supportingKeepers: ['sentry', 'forge'] }),
-      claim('wf-two', {
-        provenance: { kind: 'proposed_by', keeperId: 'forge', sourceFactIds: ['private-source'] },
-      }),
+      claim('wf-two', { supportingKeepers: ['forge'] }),
     ])
 
     expect(result.byClaim.get('wf-one')).toEqual(new Set(['atlas', 'sentry', 'forge']))
@@ -40,18 +34,9 @@ describe('indexWorldMemoryParticipation', () => {
     ])
   })
 
-  it('uses observed Keeper IDs only, including every proposal of a claim several Keepers proposed', () => {
+  it('takes no Keeper from what a claim says or from its scope', () => {
     const result = indexWorldMemoryParticipation([
-      claim('wf-known', {
-        supportingKeepers: ['atlas'],
-        provenance: {
-          kind: 'proposed_by_keepers',
-          proposals: [
-            { keeperId: 'atlas', sourceFactIds: [] },
-            { keeperId: 'sentry', sourceFactIds: [] },
-          ],
-        },
-      }),
+      claim('wf-known', { supportingKeepers: ['atlas', 'sentry'] }),
       claim('wf-unknown', {
         claim: 'A contribution from @forge',
         scope: 'keeper:forge',

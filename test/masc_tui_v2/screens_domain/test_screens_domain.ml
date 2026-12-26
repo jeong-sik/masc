@@ -500,10 +500,6 @@ let make_rich_model ~lang ~cols ~rows =
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "9f86d081884c";
-      claims_count = 1025;
-      facts_count = 1134;
-      conflicts_count = 2;
       claims =
         [
           {
@@ -517,27 +513,30 @@ let make_rich_model ~lang ~cols ~rows =
           };
         ];
       edges = [];
-      active_conflicts =
+      conflicts =
         [
           {
-            conflict_id = "conf-01";
-            description = "main CI trigger policy mismatch";
-            member_count = 2;
-            competing_claims =
-              [
-                {
-                  keeper_id = "e-masc-the-leader";
-                  claim_sha256 = "1111aaaa";
-                  claim = "cron-minimal every 30m only";
-                  origin = "derived:board:p-1";
-                };
-                {
-                  keeper_id = "ci-watcher";
-                  claim_sha256 = "2222bbbb";
-                  claim = "full PR trigger on push";
-                  origin = "derived:board:p-2";
-                };
-              ];
+            from_claim =
+              {
+                claim_id = "1111aaaa";
+                claim = "cron-minimal every 30m only";
+                stage = "consolidated";
+                supporting_keepers = [ "e-masc-the-leader"; "code-reviewer" ];
+                support_count = 2;
+                category = "constraint";
+                scope = "workspace";
+              };
+            to_claim =
+              {
+                claim_id = "2222bbbb";
+                claim = "full PR trigger on push";
+                stage = "working";
+                supporting_keepers = [ "ci-watcher" ];
+                support_count = 1;
+                category = "constraint";
+                scope = "workspace";
+              };
+            reason = "main CI trigger policy mismatch";
           };
         ];
       briefing =
@@ -1431,6 +1430,28 @@ let test_knowledge_all_tabs_and_dives () =
             ])
         langs)
     sizes
+
+let test_a_competing_claim_names_who_supports_it () =
+  let conflict ~cols ~rows =
+    let m = make_rich_model ~lang:Say.Lang_en ~cols ~rows in
+    let model =
+      {
+        m with
+        knowledge = Knowledge_store.set_tab Nav.Knowledge_memory m.knowledge;
+      }
+    in
+    render_into ~cols ~rows (fun ~cache ~rect g ->
+        Screen_knowledge.render ~model ~cache ~rect g)
+    |> grid_all_text
+  in
+  Alcotest.(check bool) "every Keeper where a claim has a line of its own" true
+    (contains_sub ~needle:"A · @e-masc-the-leader · @code-reviewer"
+       ~haystack:(conflict ~cols:140 ~rows:40));
+  let narrow = conflict ~cols:90 ~rows:28 in
+  Alcotest.(check bool) "the first one and how many more beside the claim" true
+    (contains_sub ~needle:"A · @e-masc-the-leader +1: cron-minimal" ~haystack:narrow);
+  Alcotest.(check bool) "and the only one" true
+    (contains_sub ~needle:"B · @ci-watcher: full PR trigger" ~haystack:narrow)
 
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
@@ -3608,6 +3629,8 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
+          Alcotest.test_case "Memory: a competing claim names who supports it"
+            `Quick test_a_competing_claim_names_who_supports_it;
           Alcotest.test_case "Studio tab opens the workbench" `Quick
             test_studio_navigation_renders_workbench;
           Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"

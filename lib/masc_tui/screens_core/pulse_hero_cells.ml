@@ -339,9 +339,7 @@ let memory t =
   match t.model.knowledge.world_memory with
   | Observed.Value { data; _ } ->
       anchor t
-        (counted t data.claims_count ~ko:" 주장" ~en:" claims"
-        ^ Typography.sep_dot
-        ^ counted t data.facts_count ~ko:" 사실" ~en:" facts")
+        (counted t (List.length data.claims) ~ko:" 주장" ~en:" claims")
   | Observed.Failed _ ->
       status t Theme.Status_critical
         (marked Glyph.Live_failing
@@ -361,11 +359,11 @@ let memory t =
 
 let memory_note t =
   match t.model.knowledge.world_memory with
-  | Observed.Value { data = { conflicts_count = 0; _ }; _ } ->
+  | Observed.Value { data = { conflicts = []; _ }; _ } ->
       status t Theme.Status_ok
         (marked Glyph.Live_healthy (counted t 0 ~ko:" 충돌" ~en:" conflicts"))
   | Observed.Value { data; _ } ->
-      status t Theme.Status_attention (conflicts t data.conflicts_count)
+      status t Theme.Status_attention (conflicts t (List.length data.conflicts))
   | Observed.Failed { reason; _ } -> status t Theme.Status_critical reason
   | Observed.Loading _ | Observed.Unreported | Observed.Absent -> whisper t ""
 
@@ -384,10 +382,10 @@ let memory_in_short t =
         match String.trim (Text_util.sanitize_single_line reason) with
         | "" -> (memory, None)
         | reason -> ({ memory with text = memory.text ^ ": " ^ reason }, None))
-    | Observed.Value { data = { conflicts_count = n; _ }; _ } when n > 0 ->
-        (memory, Some (conflicts t n))
-    | Observed.Value _ | Observed.Loading _ | Observed.Unreported
-    | Observed.Absent ->
+    | Observed.Value { data = { conflicts = (_ :: _ as found); _ }; _ } ->
+        (memory, Some (conflicts t (List.length found)))
+    | Observed.Value { data = { conflicts = []; _ }; _ }
+    | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
         (memory, None)
   in
   match Option.to_list conflicting @ Option.to_list (unattributed_candles t) with

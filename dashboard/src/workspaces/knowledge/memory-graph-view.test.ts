@@ -116,8 +116,8 @@ describe('MemoryGraphView', () => {
     vi.stubGlobal('cancelIdleCallback', (id: number) => pending.delete(id))
     const layout = (claimId: string) => buildWorldRelationGraphLayout({
       claims: [{ claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact',
-        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1 }],
-      edges: [], activeConflicts: [],
+        scope: 'workspace', supportingKeepers: [], supportCount: 1, facets: [], revision: 1 }],
+      edges: [],
     })
     const chronologyPane = html`<p>Time record</p>`
     const mount = (claimId: string, prewarmWorldBundles: () => void) => render(html`
@@ -157,14 +157,13 @@ describe('MemoryGraphView', () => {
     const layout = buildWorldRelationGraphLayout({
       claims: ['anchor', 'destination'].map((claimId) => ({
         claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact',
-        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false,
+        scope: 'workspace', supportingKeepers: [], supportCount: 1,
         facets: [], revision: 1,
       })),
       edges: [{
         fromFactId: 'destination', toFactId: 'anchor', kind: 'refines',
-        reason: 'Recorded refinement', createdSeq: 1, createdAt: null, actor: null,
+        reason: 'Recorded refinement', createdSeq: 1,
       }],
-      activeConflicts: [],
     })
     const chronologyPane = html`<p>Time record</p>`
     const mount = (focusRequest: { rawId: string; seq: number } | null, snapshot = layout) => render(html`
@@ -198,13 +197,12 @@ describe('MemoryGraphView', () => {
     const populated = buildWorldRelationGraphLayout({
       claims: [{
         claimId: 'anchor', claim: 'Recorded memory', stage: 'canonical', category: 'fact',
-        scope: 'workspace', supportingKeepers: [], supportCount: 1, hasSourceBound: false,
+        scope: 'workspace', supportingKeepers: [], supportCount: 1,
         facets: [], revision: 1,
       }],
       edges: [],
-      activeConflicts: [],
     })
-    const empty = buildWorldRelationGraphLayout({ claims: [], edges: [], activeConflicts: [] })
+    const empty = buildWorldRelationGraphLayout({ claims: [], edges: [] })
     const mount = (layout: typeof populated) => render(html`
       <${MemoryGraphView} primaryLayout=${layout} defaultTab="categories"
         chronologyPane=${html`<p>Recorded time</p>`} />`, { container })
@@ -235,18 +233,18 @@ describe('MemoryGraphView', () => {
     const next = Array.from({ length: 10 }, (_, index) => `next-${index}`)
     const claims = [root, ...prior, ...next, 'counterclaim'].map((claimId) => ({
       claimId, claim: `Claim ${claimId}`, stage: 'canonical', category: 'fact', scope: 'workspace',
-      supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1,
+      supportingKeepers: [], supportCount: 1, facets: [], revision: 1,
     }))
     const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
       fromFactId, toFactId, kind, reason: `Recorded reason for ${fromFactId} and ${toFactId}`,
-      createdSeq: null, createdAt: null, actor: null,
+      createdSeq: null,
     })
     const edges = [
       ...prior.map((id) => edge(root, id, 'refines')),
       ...next.map((id) => edge(id, root, 'refines')),
       edge('counterclaim', root, 'contradicts'),
     ]
-    const layout = buildWorldRelationGraphLayout({ claims, edges, activeConflicts: [] })
+    const layout = buildWorldRelationGraphLayout({ claims, edges })
     const onChange = vi.fn()
     const mount = (claimId: string, snapshot = layout) => render(html`
       <${MemoryGraphView} primaryLayout=${snapshot} defaultTab="tree"
@@ -268,7 +266,7 @@ describe('MemoryGraphView', () => {
     const firstOutgoing = relation(outgoing, 'next-0')
     firstOutgoing?.focus()
     const refreshed = buildWorldRelationGraphLayout({
-      claims, edges: [...edges.slice(0, 10), edges[11]!, edges[10]!, ...edges.slice(12)], activeConflicts: [],
+      claims, edges: [...edges.slice(0, 10), edges[11]!, edges[10]!, ...edges.slice(12)],
     })
     mount(root, refreshed)
     expect(relation(outgoing, 'next-0')).toBe(firstOutgoing)
@@ -290,7 +288,7 @@ describe('MemoryGraphView', () => {
     const focusedPage = lane('후속 기억').querySelector<HTMLButtonElement>('nav button:last-of-type')!
     focusedPage.focus()
     expect(document.activeElement).toBe(focusedPage)
-    mount(root, buildWorldRelationGraphLayout({ claims, edges: [], activeConflicts: [] }))
+    mount(root, buildWorldRelationGraphLayout({ claims, edges: [] }))
     expect(lane('후속 기억')).toBeNull()
     expect(document.activeElement === container.querySelector('[data-testid="mg-inspector"] .mg-inspector-claim')).toBe(true)
   })
@@ -302,7 +300,6 @@ describe('MemoryGraphView', () => {
       stage: 'canonical',
       supportingKeepers: [],
       supportCount: 1,
-      hasSourceBound: false,
       category: 'fact',
       scope: 'workspace',
       facets: [],
@@ -314,14 +311,11 @@ describe('MemoryGraphView', () => {
       kind: 'refines',
       reason: `Recorded relation to ${claimId}`,
       createdSeq: null,
-      createdAt: null,
-      actor: null,
     }))
-    const layout = buildWorldRelationGraphLayout({ claims, edges, activeConflicts: [] })
+    const layout = buildWorldRelationGraphLayout({ claims, edges })
     const refreshed = buildWorldRelationGraphLayout({
       claims: claims.map((claim) => ({ ...claim })),
       edges: edges.map((edge) => ({ ...edge })),
-      activeConflicts: [],
     })
     const onChange = vi.fn()
     const onReveal = vi.fn()
@@ -351,7 +345,7 @@ describe('MemoryGraphView', () => {
     const relationsPager = hub.querySelector('[aria-label="기억 fact-0의 관계 페이지"]')!
     const lastRelationPage = button(relationsPager, '마지막')
     const hubDetails = button(hub, '선택됨')
-    const withoutRelations = buildWorldRelationGraphLayout({ claims, edges: [], activeConflicts: [] })
+    const withoutRelations = buildWorldRelationGraphLayout({ claims, edges: [] })
     lastRelationPage.focus()
     mount('fact-0', withoutRelations)
     expect(treeRows()[0]).toBe(hub)
@@ -369,7 +363,6 @@ describe('MemoryGraphView', () => {
     const regrouped = buildWorldRelationGraphLayout({
       claims: claims.map((claim) => claim.claimId === 'fact-0' ? { ...claim, category: 'decision' } : claim),
       edges: [],
-      activeConflicts: [],
     })
     button(hub.querySelector('[aria-label="기억 fact-0의 관계 페이지"]')!, '마지막').focus()
     mount('fact-0', regrouped)
@@ -401,7 +394,7 @@ describe('MemoryGraphView', () => {
 
     button(pager, '마지막').click()
     await vi.waitFor(() => expect(treeRows().at(-1)?.querySelector('p')?.textContent).toBe('Recorded claim 59'))
-    const trimmed = buildWorldRelationGraphLayout({ claims: claims.slice(0, 47), edges, activeConflicts: [] })
+    const trimmed = buildWorldRelationGraphLayout({ claims: claims.slice(0, 47), edges })
     mount('fact-0', trimmed)
     expect(treeRows().at(-1)?.querySelector('p')?.textContent).toBe('Recorded claim 46')
     mount('fact-0', refreshed)
@@ -416,7 +409,7 @@ describe('MemoryGraphView', () => {
 
     const last = button(pager, '마지막')
     last.focus()
-    const singlePage = buildWorldRelationGraphLayout({ claims: claims.slice(0, 20), edges: [], activeConflicts: [] })
+    const singlePage = buildWorldRelationGraphLayout({ claims: claims.slice(0, 20), edges: [] })
     mount('fact-0', singlePage)
     expect(document.activeElement).toBe(last)
     expect(last.getAttribute('aria-disabled')).toBe('true')
@@ -555,12 +548,12 @@ describe('MemoryGraphView', () => {
     const retainedIds = [...anchorIds, rootId, 'wf-successor']
     const edge = (result: string, source: string): WorldMemoryEdge => ({
       fromFactId: result, toFactId: source, kind: 'refines', reason: '',
-      createdAt: null, createdSeq: null, actor: null,
+      createdSeq: null,
     })
     const input = {
       claims: [...retainedIds, 'wf-before', 'wf-peer'].map((claimId) => ({
         claimId, claim: claimId === rootId ? 'Shared foundation' : claimId, category: 'fact',
-        supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1, hasSourceBound: false,
+        supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1,
         scope: 'workspace', facets: [], revision: 1,
       })),
       edges: [
@@ -568,7 +561,6 @@ describe('MemoryGraphView', () => {
         edge('wf-successor', rootId),
         edge('wf-peer', 'wf-before'),
       ],
-      activeConflicts: [],
     }
     const initialLayout = buildWorldRelationGraphLayout(input)
     const filteredLayout = buildWorldRelationGraphLayout({ ...input, claimIds: new Set(retainedIds) })
@@ -603,19 +595,18 @@ describe('MemoryGraphView', () => {
 
   it('hides a map label that overlaps a memory and keeps the relation in the inspector', async () => {
     const relation = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
-      fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
+      fromFactId, toFactId, kind, reason: '', createdSeq: null,
     })
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: ['first', 'middle', 'last'].map((claimId) => ({
         claimId, claim: claimId, category: 'fact', supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1,
-        hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        scope: 'workspace', facets: [], revision: 1,
       })),
       edges: [
         relation('middle', 'first', 'refines'),
         relation('last', 'middle', 'refines'),
         relation('last', 'first', 'supersedes'),
       ],
-      activeConflicts: [],
     })
 
     const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1600)
@@ -643,12 +634,11 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: chains.flat().map((claimId) => ({
         claimId, claim: `Recorded ${claimId}`, category: 'fact', supportingKeepers: ['atlas'],
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       })),
       edges: chains.flatMap((chain) => chain.slice(1).map((fromFactId, rank): WorldMemoryEdge => ({
-        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdSeq: null,
       }))),
-      activeConflicts: [],
     })
     const worldParticipants = new Map([['wf-1-0', new Set(['atlas', 'support'])]])
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} worldParticipants=${worldParticipants} />`, { container })
@@ -685,12 +675,11 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: chains.flat().map((claimId) => ({
         claimId, claim: `Recorded ${claimId}`, category: 'fact', supportingKeepers: ['atlas'],
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       })),
       edges: chains.flatMap((chain) => chain.slice(1).map((fromFactId, rank): WorldMemoryEdge => ({
-        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+        fromFactId, toFactId: chain[rank]!, kind: 'refines', reason: '', createdSeq: null,
       }))),
-      activeConflicts: [],
     })
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-atlas-overview"]')).not.toBeNull())
@@ -712,15 +701,14 @@ describe('MemoryGraphView', () => {
   it('starts on a readable surface and retains focused map and catalogue through resize', async () => {
     const claims = Array.from({ length: 80 }, (_, index) => ({
       claimId: `claim-${index}`, claim: `Recorded claim ${index}`, category: 'fact', supportingKeepers: ['atlas'],
-      stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+      stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
     }))
     const primaryLayout = buildWorldRelationGraphLayout({
       claims,
       edges: Array.from({ length: 40 }, (_, index): WorldMemoryEdge => ({
         fromFactId: claims[2 * index + 1]!.claimId, toFactId: claims[2 * index]!.claimId,
-        kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+        kind: 'refines', reason: '', createdSeq: null,
       })),
-      activeConflicts: [],
     })
     const graph = layoutMemoryDependencies(primaryLayout)
     const width = Math.ceil(graph.width * 0.48) + 24
@@ -775,12 +763,11 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: ids.map((claimId) => ({
         claimId, claim: claimId, category: 'fact', supportingKeepers: ['atlas'], stage: 'canonical',
-        supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       })),
       edges: ids.slice(1).map((fromFactId, index): WorldMemoryEdge => ({
-        fromFactId, toFactId: ids[index]!, kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+        fromFactId, toFactId: ids[index]!, kind: 'refines', reason: '', createdSeq: null,
       })),
-      activeConflicts: [],
     })
     let measure = () => {}
     const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function(this: Element) {
@@ -839,10 +826,9 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: [{
         claimId: 'wf-focus', claim: 'Keyboard-accessible memory', category: 'fact', supportingKeepers: ['atlas'],
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       }],
       edges: [],
-      activeConflicts: [],
     })
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
@@ -877,10 +863,9 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: [{
         claimId: 'wf-touch', claim: 'Touch territory', category: 'fact', supportingKeepers: ['atlas'],
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       }],
       edges: [],
-      activeConflicts: [],
     })
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
@@ -913,10 +898,9 @@ describe('MemoryGraphView', () => {
     const primaryLayout = buildWorldRelationGraphLayout({
       claims: [{
         claimId: 'wf-pinch', claim: 'Pinch target', category: 'fact', supportingKeepers: ['atlas'],
-        stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+        stage: 'canonical', supportCount: 1, scope: 'workspace', facets: [], revision: 1,
       }],
       edges: [],
-      activeConflicts: [],
     })
     render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, { container })
     const canvas = container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')!
@@ -1090,13 +1074,12 @@ describe('MemoryGraphView', () => {
     const layout = buildWorldRelationGraphLayout({
       claims: [root, ...neighbors].map((claimId) => ({
         claimId, claim: `Recorded ${claimId}`, stage: 'canonical', category: 'fact', scope: 'workspace',
-        supportingKeepers: [], supportCount: 1, hasSourceBound: false, facets: [], revision: 1,
+        supportingKeepers: [], supportCount: 1, facets: [], revision: 1,
       })),
       edges: neighbors.map((fromFactId, index) => ({
         fromFactId, toFactId: root, kind: 'refines',
-        reason: 'Recorded relationship', createdSeq: index + 1, createdAt: null, actor: null,
+        reason: 'Recorded relationship', createdSeq: index + 1,
       })),
-      activeConflicts: [],
     })
     const focus = { rawId: root, seq: 1 }
     render(html`<${MemoryGraphView} primaryLayout=${layout} defaultTab="categories" focusRequest=${focus}

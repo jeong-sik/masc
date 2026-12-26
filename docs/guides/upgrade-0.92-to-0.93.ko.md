@@ -30,9 +30,9 @@
    설치하는 폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
    멤버에게 권한 묶음을 붙인 적이 있으면 켜기 전에 [권한 묶음을 쓴 작업 공간](#권한-묶음을-쓴-작업-공간)을 봅니다.
 5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930),
-   Keeper의 기억 상태 (#62932), 기억에서 바뀐 것 (#64013)을 읽지 못하고, Goal의 완료를
-   확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드
-   탭은 새로 고칩니다.
+   Keeper의 기억 상태 (#62932), 공유 기억 (#64015), 기억에서 바뀐 것 (#64013)을 읽지
+   못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다.
+   열려 있던 대시보드 탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
 
@@ -95,6 +95,7 @@ grep -rnE \
   -e 'paused-work([^-]|$)' \
   -e 'keeper_tool_call' \
   -e '(memory/diff|memoryDiff([^a-zA-Z]|$))' \
+  -e 'worldMemory([^a-zA-Z]|$)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -204,6 +205,11 @@ grep -rnE \
 | 추가된 기억의 `addedAtRev`, `atUnix` | 없습니다. 처음 적힌 때는 `firstSeen`입니다 |
 | 근거가 없어져 빠진 기억의 목록 `invalidated` | 철회된 기억 가운데 `missingPremiseIds`가 있는 것 |
 | `coverage` | `partialHistory`. 기록을 빠짐없이 읽었으면 `null`입니다 |
+
+**GraphQL `worldMemory`에서 같은 내용을 두 번 말하던 칸이 없어집니다** (#64015). `conflicts` 대신
+`edges`에서 `kind`가 `CONTRADICTS`인 것을 읽습니다. 서로 어긋나는 두 기억은 `fromFactId`와 `toFactId`로 `claims`에서
+찾습니다. 기억을 제안한 Keeper는 `proposals` 대신 `supportingKeepers`에 있습니다. `indexCount`와 `digest`의
+`sha256`, `canonicalCount`, `artifactCount`, `resourceCount`도 없어집니다.
 
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.

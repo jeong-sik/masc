@@ -81,7 +81,7 @@ const BASE_EVENTS: readonly KeeperGraphEvent[] = [
 
 const edge = (
   fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind'], createdSeq: number | null, reason = '',
-): WorldMemoryEdge => ({ fromFactId, toFactId, kind, reason, createdSeq, createdAt: null, actor: null })
+): WorldMemoryEdge => ({ fromFactId, toFactId, kind, reason, createdSeq })
 
 describe('memory-graph-model', () => {
   it('keeps dated ticks and undated identities separate', () => {
@@ -194,7 +194,6 @@ describe('memory-graph-model', () => {
           stage: 'canonical',
           supportingKeepers: ['atlas'],
           supportCount: 1,
-          hasSourceBound: true,
           category: 'constraint',
           scope: 'workspace',
           facets: [],
@@ -206,7 +205,6 @@ describe('memory-graph-model', () => {
           stage: 'consolidated',
           supportingKeepers: ['atlas', 'ocaml-dev'],
           supportCount: 2,
-          hasSourceBound: false,
           category: 'validated_approach',
           scope: 'workspace',
           facets: [],
@@ -214,7 +212,6 @@ describe('memory-graph-model', () => {
         },
       ],
       edges,
-      activeConflicts: [],
     })
     expect(worldLayout.nodes).toHaveLength(2)
     expect(worldLayout.edges).toMatchObject([
@@ -226,13 +223,13 @@ describe('memory-graph-model', () => {
 
     const claimRows = worldLayout.nodes.map((node) => ({
         claimId: node.rawId, claim: node.fullClaim, category: node.category,
-        stage: node.badge, supportingKeepers: [], supportCount: 0, hasSourceBound: false,
+        stage: node.badge, supportingKeepers: [], supportCount: 0,
         scope: null, facets: [], revision: null,
     }))
     const filtered = buildWorldRelationGraphLayout({
       claims: [...claimRows, { ...claimRows[1]!, claimId: 'wf-3' }, { ...claimRows[1]!, claimId: 'unrelated' }],
       edges: [...edges, { ...edges[0]!, kind: 'refines', fromFactId: 'wf-3', toFactId: 'wf-2' }],
-      activeConflicts: [], categoryFilter: 'constraint',
+      categoryFilter: 'constraint',
     })
     expect(filtered.nodes.map((node) => node.rawId)).toEqual(['wf-1', 'wf-2', 'wf-3'])
     expect(filtered.edges[1]).toMatchObject({ fromId: 'wc:wf-2', toId: 'wc:wf-3', kind: 'refines' })
@@ -243,8 +240,7 @@ describe('memory-graph-model', () => {
     const claims = ['a', 'b', quotedId, 'hidden'].map((claimId) => ({
       claimId, claim: `Original ${claimId}`, category: claimId === 'b' ? 'decision' : 'fact',
       stage: 'canonical', supportingKeepers: ['atlas'], supportCount: 1,
-      hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
-      provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
+      scope: 'workspace', facets: [], revision: 1,
     }))
     const edges = [
       edge('b', 'a', 'refines', 22, 'Later duplicate'),
@@ -252,11 +248,7 @@ describe('memory-graph-model', () => {
       edge('b', 'a', 'refines', 3, 'Original reason'),
       edge('hidden', 'a', 'refines', 4, 'Outside scope'),
     ]
-    const activeConflicts = [
-      { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
-      { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
-    ]
-    const input = { claims, edges, activeConflicts }
+    const input = { claims, edges }
     const snapshot = prepareWorldRelationGraph(input)
     const visible = new Set(['a', 'b', quotedId, 'unknown'])
     const projected = snapshot.project(visible)
@@ -267,8 +259,6 @@ describe('memory-graph-model', () => {
       { fromId: 'wc:a', toId: 'wc:b', reason: 'Original reason' },
       { id: 'we:' + JSON.stringify(['wc:' + quotedId, 'wc:a', 'contradicts']),
         fromId: 'wc:' + quotedId, toId: 'wc:a', reason: 'Recorded contradiction' },
-      { id: 'we-cf:' + JSON.stringify(['wc:b', 'wc:' + quotedId]),
-        fromId: 'wc:b', toId: 'wc:' + quotedId, reason: 'Legacy evidence' },
     ])
     expect(projected.nodes.every((node) => !('x' in node))).toBe(true)
     expect(projected.edges.every((edge) => !('pathD' in edge))).toBe(true)
@@ -283,13 +273,12 @@ describe('memory-graph-model', () => {
     expect(snapshot.project(visible).edges[0]?.reason).toBe('Original reason')
   })
 
-  it('preserves placement, relation evidence, and fallback conflicts through a transferred atlas packet', () => {
+  it('preserves placement and relation evidence through a transferred atlas packet', () => {
     const quotedId = 'c"\\눈'
     const claims = ['a', 'b', quotedId, 'isolated', 'other-one', 'other-two'].map((claimId) => ({
       claimId, claim: `Original ${claimId}`.repeat(5), category: claimId === 'b' ? 'decision' : 'fact',
       stage: 'canonical', supportingKeepers: ['atlas'], supportCount: 1,
-      hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
-      provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
+      scope: 'workspace', facets: [], revision: 1,
     }))
     const edges = [
       edge('b', 'a', 'supersedes', 22, 'Later duplicate'),
@@ -298,11 +287,7 @@ describe('memory-graph-model', () => {
       edge('unknown', 'b', 'refines', 4),
       edge('other-two', 'other-one', 'refines', 5),
     ]
-    const activeConflicts = [
-      { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
-      { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
-    ]
-    const source = { claims, edges, activeConflicts }
+    const source = { claims, edges }
     for (const snapshot of [source, { ...source, claims: [] }]) {
       const topology = prepareWorldRelationGraph(snapshot).layout
       for (const compact of [false, true]) {

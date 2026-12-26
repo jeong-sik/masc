@@ -294,24 +294,26 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
 
   (* Knowledge_memory: 4 conflicts on pane 0, 1 diff entry on pane 1 *)
   let conflicts4 =
+    let claim side i : Wire_world_memory.world_claim =
+      {
+        claim_id = Printf.sprintf "%s-%d" side i;
+        claim = "Claim";
+        stage = "working";
+        supporting_keepers = [ "alpha" ];
+        support_count = 1;
+        category = "fact";
+        scope = "workspace";
+      }
+    in
     List.init 4 (fun i : Wire_world_memory.memory_conflict ->
-        {
-          conflict_id = Printf.sprintf "cf-%d" i;
-          description = "Conflict";
-          member_count = 2;
-          competing_claims = [];
-        })
+        { from_claim = claim "from" i; to_claim = claim "to" i; reason = "Conflict" })
   in
   let world_mem : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = None;
-      claims_count = 0;
-      facts_count = 0;
-      conflicts_count = 4;
       claims = [];
       edges = [];
-      active_conflicts = conflicts4;
+      conflicts = conflicts4;
       briefing =
         {
           status = Wire_world_memory.Briefing_current;

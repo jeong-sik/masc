@@ -5,8 +5,8 @@
  * form open, so the text can be changed, sent again or copied. The list behind
  * it is read again meanwhile; the form keeps the memory it was opened on.
  *
- * A save that is on its way belongs to the session. Closing the form does not
- * take it back, and its answer comes as a toast.
+ * The form stays open while a save is pending. If navigation unmounts it,
+ * the save still belongs to the session and its answer comes as a toast.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
@@ -116,7 +116,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
   }
 
   // Escape and a press outside the form do not throw typed text away.
-  const dismiss = () => { if (text === fact.claim) onClose() }
+  const dismiss = () => { if (!saving && text === fact.claim) onClose() }
 
   return createPortal(html`
     <${DialogOverlay} labelledBy=${heading} describedBy=${hint} initialFocusRef=${field}
@@ -137,7 +137,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
         <button type="button" className="btn-primary" disabled=${!canSave} onClick=${() => void save()}>
           ${saving ? html`<${InlineSpinner} size="xs" /> 저장 중…` : '저장'}
         </button>
-        <button type="button" className="btn-ghost" onClick=${onClose}>${saving ? '닫기' : '그만두기'}</button>
+        <button type="button" className="btn-ghost" disabled=${saving} onClick=${onClose}>그만두기</button>
       </div>
     <//>
   `, document.body)

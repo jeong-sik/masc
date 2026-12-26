@@ -271,27 +271,27 @@ describe('correcting a memory', () => {
     expect(sent.map(({ claim }) => claim)).toEqual(['Caches live on the old host.', 'Builds run on the new host.'])
   })
 
-  it('finishes a save whose form was closed and leaves the next form open', async () => {
-    const other = fact('d', 'Tests run at night.')
-    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.'), other] }
+  it('keeps the draft open during a save and after a refusal', async () => {
+    const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })
-    const sent = serve(memory, async (correction) => {
+    const sent = serve(memory, async () => {
       await held
-      memory.revision = 8
-      memory.facts = [fact('b', correction.claim), other]
-      return corrected(correction)
+      return json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503)
     })
     const page = await openForm('The key is in the vault.')
     page.type('The key is in the team vault.')
     fireEvent.click(page.button('저장'))
     await waitFor(() => expect(sent).toHaveLength(1))
-    fireEvent.click(page.button('닫기'))
-    await page.correct('Tests run at night.')
+    expect(page.button('그만두기').disabled).toBe(true)
+    page.button('그만두기').click()
+    fireEvent.keyDown(page.field(), { key: 'Escape' })
+    expect(page.field().value).toBe('The key is in the team vault.')
     release()
 
-    await page.table.findByText('The key is in the team vault.')
-    expect(page.field().value).toBe('Tests run at night.')
+    await page.form().findByRole('alert')
+    expect(page.field().value).toBe('The key is in the team vault.')
+    expect(page.button('그만두기').disabled).toBe(false)
   })
 
   it('closes on Escape only while nothing was typed', async () => {

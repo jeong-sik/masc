@@ -1,5 +1,5 @@
-(* Ordinary CI tests the boundary of the live trial without opening an Apple
-   guest. Only an explicit command-line option selects a real image. *)
+(* Ordinary CI runs the trial on private directories with GNU tools. Only
+   an explicit command-line option selects a real Apple image. *)
 module T = Trial_volumes
 module Vm = Masc.Keeper_sandbox_microvm
 module Claims = Masc.Keeper_sandbox_microvm_volume_claims
@@ -9,7 +9,7 @@ module Copying = Masc.Keeper_microvm_volume_copying
 module Asking = Masc.Keeper_microvm_volume_asking
 module Removal = Masc.Keeper_microvm_old_volume_removal
 
-let with_folders ~image use =
+let with_folders ?apple_image use =
   let root = Unix.realpath (Filename.temp_dir "masc-volume-trial-" "") in
   T.with_cleanup ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let keeper_name =
@@ -24,11 +24,19 @@ let with_folders ~image use =
       base_path
     in
     let base_path = workspace "first" and second = workspace "second" in
-    use (T.plan ~base_path ~second ~keeper_name ~image) second)
+    let storage, image =
+      match apple_image with
+      | Some image -> T.Apple, image
+      | None ->
+        let directory = Filename.concat root "volumes" in
+        Unix.mkdir directory 0o700;
+        T.Folders directory, "unused"
+    in
+    use (T.plan ~base_path ~second ~keeper_name ~image ~storage) second)
 ;;
 
 let test_no_adoption () =
-  with_folders ~image:"unused" (fun t _ ->
+  with_folders (fun t _ ->
     let listed = [ t.source ] in
     Alcotest.(check bool) "an existing name stops setup" false (T.reserve t ~listed);
     let unexpected ~timeout_sec:_ _ = Alcotest.fail "create reached the runtime" in
@@ -45,7 +53,7 @@ let test_no_adoption () =
 ;;
 
 let test_cleanup_scope () =
-  with_folders ~image:"unused" (fun t _ ->
+  with_folders (fun t _ ->
     let exec ~timeout_sec:_ _ = Unix.WEXITED 0, "", "" in
     ignore (T.ok (T.create t ~list:(fun () -> []) ~exec t.copy));
     let delete volume_name = Vm.apple_volume_delete_argv ~volume_name in
@@ -149,7 +157,7 @@ test ! -e unfinished|}
    | None -> Alcotest.fail "no interrupted copy on disk");
   T.ok (Copying.go_on_without_copy ~run:(T.run t ~allow:[ copy ]) ~timeout_sec ~base_path
           ~keeper_name ~created_at ~record:pending);
-  Alcotest.(check bool) "no unfinished destination" false (List.mem copy (T.listed ()));
+  Alcotest.(check bool) "no unfinished destination" false (List.mem copy (T.listed t ()));
   boot base_path source;
   read source original;
   Printf.printf "Recovered the original after an interruption following allocation.\n%!";
@@ -176,19 +184,29 @@ test ! -e work/after-copy|}
   Printf.printf "Verified guest files and restart selections after deleting the old source.\n%!"
 ;;
 
-let live image =
-  if Unix.getuid () = 0 then invalid_arg "run as the non-root Keeper host user";
-  if String.trim image = "" || String.starts_with ~prefix:"-" image
-  then invalid_arg "expected an installed Apple sandbox image";
+let trial ?apple_image () =
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Process_eio.init ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
       ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
     T.with_cleanup ~finally:(fun () -> Process_eio.reset_for_testing (); Fs_compat.clear_fs ())
-      (fun () -> with_folders ~image (fun t second ->
+      (fun () -> with_folders ?apple_image (fun t second ->
         Printf.printf "Trial volumes: %s\n%!" (String.concat ", " (T.names t));
         T.with_volumes t (fun () -> exercise t second))));
   Printf.printf "Verified cleanup of the three trial names.\n%!"
+;;
+
+let live image =
+  if Unix.getuid () = 0 then invalid_arg "run as the non-root Keeper host user";
+  if String.trim image = "" || String.starts_with ~prefix:"-" image
+  then invalid_arg "expected an installed Apple sandbox image";
+  trial ~apple_image:image ()
+;;
+
+let test_in_folders () =
+  if Sys.command "find --version >/dev/null 2>&1 && stat --version >/dev/null 2>&1" <> 0
+  then Alcotest.skip ();
+  trial ()
 ;;
 
 let () =
@@ -200,6 +218,7 @@ let () =
         [ Alcotest.test_case "no adoption or late create" `Quick test_no_adoption
         ; Alcotest.test_case "delete only a created and selected volume" `Quick test_cleanup_scope
         ; Alcotest.test_case "report trial and cleanup failures" `Quick test_both_failures
+        ; Alcotest.test_case "interrupt, return, copy and remove on folders" `Quick test_in_folders
         ]
       ]
 ;;

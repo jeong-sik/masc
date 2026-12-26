@@ -12,7 +12,6 @@ let ok = function Ok value -> value | Error detail -> Alcotest.fail detail
 let timeout_sec = 120.
 let size = string_of_int (256 * 1024 * 1024)
 let at = "2026-12-26T00:00:00Z"
-let command ~timeout_sec argv = Process_eio.run_argv_with_status_split ~timeout_sec argv
 
 (* Reporting a failed cleanup must not hide the operation which failed first. *)
 let with_cleanup ~finally work =
@@ -33,8 +32,11 @@ let require_success operation = function
     Alcotest.failf "%s failed: %s" operation detail
 ;;
 
+type storage = Folders of string | Apple
+
 type t =
   { keeper_name : string
+  ; storage : storage
   ; base_path : string
   ; image : string
   ; source : string
@@ -45,8 +47,9 @@ type t =
 
 let names t = [ t.source; t.copy; t.other ]
 
-let plan ~base_path ~second ~keeper_name ~image =
+let plan ~base_path ~second ~keeper_name ~image ~storage =
   { keeper_name
+  ; storage
   ; base_path
   ; image
   ; source = ok (Vm.work_volume_name ~keeper_name)
@@ -56,7 +59,15 @@ let plan ~base_path ~second ~keeper_name ~image =
   }
 ;;
 
-let listed () = ok (Probe.list_apple_volumes ~run:command ~timeout_sec)
+let command t action ~timeout_sec argv =
+  match t.storage with
+  | Apple -> Process_eio.run_argv_with_status_split ~timeout_sec argv
+  | Folders root -> Trial_folders.run root action ~timeout_sec argv
+;;
+
+let listed t () =
+  ok (Probe.list_apple_volumes ~run:(command t Trial_folders.List_volumes) ~timeout_sec)
+;;
 let owned t volume = List.mem volume t.created
 
 let reserve t ~listed =
@@ -85,55 +96,63 @@ let removable t ~allow argv =
     t.created
 ;;
 
-let require_absent guest_name =
-  match Inventory.read ~backend:Backend.Apple_container ~guest_name ~timeout_sec with
-  | Ok Inventory.Absent -> ()
-  | Ok Inventory.Present -> Alcotest.failf "guest %s already exists" guest_name
-  | Error error -> Alcotest.fail (Inventory.error_message error)
+let require_absent t guest_name =
+  match t.storage with
+  | Folders _ -> ()
+  | Apple ->
+    (match Inventory.read ~backend:Backend.Apple_container ~guest_name ~timeout_sec with
+     | Ok Inventory.Absent -> ()
+     | Ok Inventory.Present -> Alcotest.failf "guest %s already exists" guest_name
+     | Error error -> Alcotest.fail (Inventory.error_message error))
 ;;
 
 let require_owned t volume =
-  if not (owned t volume && List.mem volume (listed ()))
+  if not (owned t volume && List.mem volume (listed t ()))
   then Alcotest.failf "refusing a mount without a confirmed test volume: %s" volume
+;;
+
+let create_new t name =
+  create t ~list:(listed t) ~exec:(command t (Trial_folders.Create (name, size))) name
 ;;
 
 let run t ~allow ~timeout_sec argv =
   let { keeper_name; base_path; image; source = volume_name; copy; _ } = t in
   let claimant = Record.workspace_of ~base_path in
   let helper = Helper.helper_name ~base_path ~keeper_name in
-  let exec () = command ~timeout_sec argv in
+  let exec action = command t action ~timeout_sec argv in
   match removable t ~allow argv with
   | Some name ->
-    let result = exec () in
+    let result = exec (Trial_folders.Delete name) in
     (* The product checks the resulting inventory. Even a lost reply retires
        our permission, so cleanup cannot retry against a replacement. *)
     t.created <- List.filter (fun volume -> not (String.equal volume name)) t.created;
     result
   | None ->
-    if argv = Vm.apple_volume_list_argv () || argv = Vm.apple_container_list_argv ()
-    then exec ()
+    if argv = Vm.apple_volume_list_argv () then exec Trial_folders.List_volumes
+    else if argv = Vm.apple_container_list_argv () then exec Trial_folders.List_guests
     else if argv = Vm.delete_force_argv_for Backend.Apple_container ~container_name:helper
     then (
       (* The helper runs synchronously with --rm. Never stop an existing guest. *)
-      require_absent helper;
+      require_absent t helper;
       Unix.WEXITED 1, "", "no helper to stop")
     else if argv = Vm.apple_volume_create_argv ~volume_name:copy ~size
-    then ok (create t ~list:listed ~exec:command copy)
-    else if
-      List.mem argv
-        [ Vm.apple_volume_inspect_argv ~volume_name
+    then ok (create_new t copy)
+    else (
+      let allowed =
+        [ Vm.apple_volume_inspect_argv ~volume_name, Trial_folders.Inspect volume_name
         ; Marker.apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image
+          , Trial_folders.Claim (volume_name, Marker.volume_workspaces_read_script_with)
         ; Marker.apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant
+          , Trial_folders.Claim (volume_name, Marker.volume_claim_add_script_with)
         ; Marker.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
             ~reason:(Record.answer_to_string Record.Copy) ~at
+          , Trial_folders.Claim (volume_name, Marker.volume_leave_script_with)
         ]
-    then (
-      require_owned t volume_name;
-      exec ())
-    else (
-      match argv with
-      | [ "du"; "-k"; _ ] -> exec ()
-      | _ -> Alcotest.fail "unexpected command in the volume trial")
+      in
+      match List.assoc_opt argv allowed, argv with
+      | Some action, _ -> require_owned t volume_name; exec action
+      | None, [ "du"; "-k"; _ ] -> exec (Trial_folders.Usage volume_name)
+      | None, _ -> Alcotest.fail "unexpected command in the volume trial")
 ;;
 
 let copy_helper t argv =
@@ -142,8 +161,8 @@ let copy_helper t argv =
   then Alcotest.fail "unexpected copy helper";
   require_owned t source;
   require_owned t copy;
-  require_absent (Helper.helper_name ~base_path ~keeper_name);
-  command ~timeout_sec argv
+  require_absent t (Helper.helper_name ~base_path ~keeper_name);
+  command t (Trial_folders.Copy_to (source, copy)) ~timeout_sec argv
 ;;
 
 (* Keeper exec uses the launching user's uid:gid. Only preparing a new work
@@ -171,20 +190,23 @@ let guest t ~volume operation =
       ; "--volume"; volume ^ ":/trial" ^ mode
       ; t.image; "-eu"; "-c"; "cd /trial\n" ^ script ]
   in
-  require_success ("guest on " ^ volume) (command ~timeout_sec argv)
+  require_success ("guest on " ^ volume)
+    (command t (Trial_folders.In_volume (volume, script)) ~timeout_sec argv)
 ;;
 
 let with_volumes t use =
-  ok (Vm.image_present_for Backend.Apple_container ~name:None ~image:t.image ~timeout_sec);
-  if not (reserve t ~listed:(listed ())) then Alcotest.fail "test volume collision";
+  (match t.storage with
+   | Apple -> ok (Vm.image_present_for Backend.Apple_container ~name:None ~image:t.image ~timeout_sec)
+   | Folders _ -> ());
+  if not (reserve t ~listed:(listed t ())) then Alcotest.fail "test volume collision";
   let cleanup () =
     let volume_names = t.created in
     ok (Vm.remove_apple_volumes_by_names ~run:(run t ~allow:volume_names) ~timeout_sec ~volume_names);
-    if not (reserve t ~listed:(listed ())) then Alcotest.fail "test volumes remain"
+    if not (reserve t ~listed:(listed t ())) then Alcotest.fail "test volumes remain"
   in
   with_cleanup ~finally:cleanup (fun () ->
     List.iter
-      (fun name -> ignore (ok (create t ~list:listed ~exec:command name)))
+      (fun name -> ignore (ok (create_new t name)))
       [ t.source; t.other ];
     use ())
 ;;

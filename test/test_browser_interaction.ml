@@ -108,6 +108,16 @@ let test_invalid_actions () =
      fields "click" @ ["selector", `String "#query"; "script", `String "arbitrary()"];
      fields "click" @ ["selector", `String "#query"; "tabId", `Int 9];
      fields "evaluate"]
+(* The caller is a model: it can only mend a call whose refusal says what is
+   wrong with it. *)
+let test_a_refusal_names_the_argument () =
+  List.iter (fun (name,input) -> match Interaction.parse (`Assoc input) with
+    | Ok _ -> fail (name ^ " was accepted")
+    | Error refusal -> check bool (name ^ " is named") true (String_util.contains_substring refusal name))
+    ["durationMs",fields "click" @ ["selector",`String "#query";"durationMs",`Int 1];
+     "text",fields "fill" @ ["selector",`String "#query"];
+     "expectedUrl",fields "hover" @ ["selector",`String "#query"];
+     "clientId",fields "activate_tab" @ ["expectedUrl",`String "https://example.org"]]
 let test_scroll_axis_left_out () =
   let scroll args = (parsed (fields "scroll" @ args)).action in
   check bool "y alone leaves x at 0" true
@@ -373,6 +383,7 @@ let () = run "browser interaction" ["typed boundary", [
   test_case "observed semantic pointer targets" `Quick test_semantic_pointer_actions;
   test_case "swipe path and timing contract" `Quick test_swipe_options;
   test_case "explicit live tab activation" `Quick test_activate_tab;
+  test_case "a refusal names the argument" `Quick test_a_refusal_names_the_argument;
   test_case "screenshot pointer actions" `Quick test_pointer_actions;
   test_case "set_viewport takes both sides in bounds or neither" `Quick test_set_viewport;
   test_case "click button parses and round trips" `Quick test_click_button;

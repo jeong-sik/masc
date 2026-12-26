@@ -3,262 +3,39 @@ type request = { route : Browser_selection.preference; tab_id : int;
   expected_url : string option; action : Browser_lane.interaction }
 open Result.Syntax
 let route_names = ["clientId"]
-let wire_fields = ["tabId"; "expectedUrl"; "action"; "selector"; "text"; "x"; "y"; "documentId"; "nodeId"; "point"; "from"; "to"; "viewport"; "button"; "source"; "destination"; "via"; "durationMs"; "key"; "modifiers"; "width"; "height"; "value"; "values"; "target"]
+let wire_fields = "tabId" :: "expectedUrl" :: "action" :: Browser_interaction_arguments.names
+
+(* An action on what the caller saw names the page it was seen on. A selector,
+   a scene node and a scroll of the page stand on their own. *)
+let needs_expected_url : Browser_lane.interaction -> bool = function
+  | Click _ | Click_node _ | Fill _ | Fill_node _ | Select_option _ | Scroll _ -> false
+  | Click_target _ | Fill_target _ | Hover_target _ | Double_click_target _
+  | Double_click _ | Hover _ | Drag_to _ | Follow_link _ | Type_text _ | Press_key _
+  | Click_at _ | Double_click_at _ | Hover_at _ | Scroll_at _ | Tap_at _ | Swipe _
+  | Set_viewport _ | Activate_tab -> true
+
 let parse json =
-    (* The Add-on wire, the HTTP view and the ego worker also name the live
-       lane; a Keeper names only the client (see [route_names]). *)
-    let allowed = "lane" :: route_names @ wire_fields in
-    let* fields = Json_decode_fields.object_fields ~context:"browser interaction" ~required:[] ~optional:allowed json in
-    let* base = Browser_surface.parse_capture_request
-      (`Assoc (List.filter (fun (key, _) -> List.mem key ["lane"; "tabId"; "clientId"]) fields)) in
-    let* tab_id = match base.tab_id with Some id -> Ok id | None -> Error "tabId is required" in
-    let* expected_url = match List.assoc_opt "expectedUrl" fields with
-      | None -> Ok None
-      | Some (`String url) when String.trim url <> "" -> Ok (Some url)
-      | _ -> Error "expectedUrl must be a nonempty string" in
-    let selector () = match List.assoc_opt "selector" fields with
-      | Some (`String value) when String.trim value <> "" -> Ok value
-      | _ -> Error "selector must be a nonempty CSS selector" in
-    let node_target () =
-      match List.assoc_opt "documentId" fields, List.assoc_opt "nodeId" fields with
-      | None, None -> Ok None
-      | Some (`String document_id), Some (`String node_id)
-        when document_id <> "" && node_id <> "" && not (List.mem_assoc "selector" fields) ->
-          Ok (Some ({document_id;node_id} : Browser_lane.node_ref))
-      | _ -> Error "provide documentId and nodeId together, without selector"
-    in
-    let integer key = match List.assoc_opt key fields with
-      | Some (`Int value) when Int64.abs (Int64.of_int value) <= 9007199254740991L -> Ok value
-      | _ -> Error (key ^ " must be a JavaScript-safe integer") in
-    (* A scroll distance is a CSS-pixel delta, so a delta left out moves
-       nothing on that axis. The tool schema never required x or y, yet
-       scroll with y alone was refused as "x must be a JavaScript-safe
-       integer": 19 times between 2026-11-02 and 11-09, and 18 of them were
-       followed within 25 seconds by the same call with x set to 0. At least
-       one axis has to be named. *)
-    let scroll_deltas () =
-      let delta key = match List.assoc_opt key fields with
-        | None -> Ok 0
-        | Some _ -> integer key in
-      if List.mem_assoc "x" fields || List.mem_assoc "y" fields
-      then let* x = delta "x" in let* y = delta "y" in Ok (x, y)
-      else Error "scroll and scroll_at take x, y or both as CSS-pixel deltas; an axis left out does not move" in
-    let pointer_target fields =
-      match fields with
-      | ["selector", `String selector] when String.trim selector <> "" ->
-        Ok (Browser_lane.Selector selector)
-      | fields when List.length fields = 2 ->
-        (match List.assoc_opt "documentId" fields, List.assoc_opt "nodeId" fields with
-         | Some (`String document_id), Some (`String node_id) when document_id <> "" && node_id <> "" ->
-           Ok (Browser_lane.Scene_node {document_id;node_id})
-         | _ -> Error "pointer target requires selector or documentId/nodeId")
-      | _ -> Error "pointer target requires selector or documentId/nodeId" in
-    let excludes keys =
-      let keys = (match List.assoc_opt "action" fields with
-        | Some (`String "press_key") -> keys
-        | _ -> "key" :: "modifiers" :: keys) in
-      let keys = match List.assoc_opt "action" fields with
-        | Some (`String "drag_to") -> "via" :: "durationMs" :: keys
-        | Some (`String "swipe") -> "source" :: "destination" :: keys
-        | _ -> "source" :: "destination" :: "via" :: "durationMs" :: keys in
-      let keys = match List.assoc_opt "action" fields with
-        | Some (`String "click_at") -> keys
-        | _ -> "button" :: keys in
-      let keys = match List.assoc_opt "action" fields with
-        | Some (`String "set_viewport") -> keys
-        | _ -> "width" :: "height" :: keys in
-      let keys = match List.assoc_opt "action" fields with
-        | Some (`String "select_option") -> keys
-        | _ -> "value" :: "values" :: keys in
-      let keys = match List.assoc_opt "action" fields with
-        | Some (`String ("click" | "fill" | "hover" | "double_click")) -> keys
-        | _ -> "target" :: keys in
-      if List.exists (fun key -> List.mem_assoc key fields) keys
-      then Error "arguments do not match the selected interaction action" else Ok () in
-    (* An ego snapshot target, given alone and on a page the caller observed. *)
-    let snapshot_target () = match List.assoc_opt "target" fields with
-      | None -> Ok None
-      | Some raw ->
-        let* () = if List.exists (fun key -> List.mem_assoc key fields) ["selector";"documentId";"nodeId"]
-          then Error "give target alone, without selector or documentId/nodeId" else Ok () in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "a snapshot target requires expectedUrl" in
-        Result.map Option.some (Browser_lane.snapshot_target_of_json raw) in
-    let required key = match List.assoc_opt key fields with
-      | Some value -> Ok value
-      | None -> Error ("pointer action requires " ^ key) in
-    let geometry parser key =
-      let* value = required key in
-      parser value in
-    let swipe_options () =
-      let* via = match List.assoc_opt "via" fields with
-        | None -> Ok []
-        | Some (`List points) ->
-          let rec parse acc = function
-            | [] -> Ok (List.rev acc)
-            | raw::rest -> let* point = Browser_lane.Pointer.point_of_json raw in parse (point::acc) rest in
-          parse [] points
-        | Some _ -> Error "via must be a list of normalized viewport points" in
-      let* duration_ms = match List.assoc_opt "durationMs" fields with
-        | None -> Ok 0
-        | Some (`Int value) when value >= 0 && Int64.of_int value <= 9007199254740991L -> Ok value
-        | Some _ -> Error "durationMs must be a nonnegative JavaScript-safe integer" in
-      Ok (via,duration_ms) in
-    let* action = match List.assoc_opt "action" fields with
-      | Some (`String "set_viewport") ->
-        let* () = excludes ["selector";"text";"documentId";"nodeId";"x";"y";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "set_viewport requires expectedUrl" in
-        let side key =
-          let* value = integer key in
-          if value >= Browser_lane.viewport_side_min_px && value <= Browser_lane.viewport_side_max_px then Ok value
-          else Error (Printf.sprintf "%s must be between %d and %d" key
-            Browser_lane.viewport_side_min_px Browser_lane.viewport_side_max_px) in
-        (match List.mem_assoc "width" fields, List.mem_assoc "height" fields with
-         | false, false -> Ok (Browser_lane.Set_viewport Browser_lane.Browser_default)
-         | true, true ->
-           let* width = side "width" in
-           let* height = side "height" in
-           Ok (Browser_lane.Set_viewport (Browser_lane.Fit {width;height}))
-         | true, false | false, true -> Error "set_viewport takes width and height together, or neither to restore the browser's size")
-      | Some (`String ("type_text" | "press_key" as action)) ->
-        let* () = excludes (["selector";"nodeId";"x";"y";"point";"from";"to";"viewport"] @
-          if action = "press_key" then ["text"] else []) in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "native keyboard input requires expectedUrl" in
-        let* document_id = match List.assoc_opt "documentId" fields with
-          | Some (`String id) when id <> "" -> Ok id | _ -> Error "native keyboard input requires observed documentId" in
-        if action = "type_text" then
-          let* text = match List.assoc_opt "text" fields with Some (`String text) -> Ok text
-            | _ -> Error "type_text requires string text" in
-          let* () = Browser_lane.Keyboard.validate_text text in
-          Ok (Browser_lane.Type_text {document_id;text})
-        else
-          let* key = match List.assoc_opt "key" fields with Some (`String key) -> Ok key
-            | _ -> Error "press_key requires key" in
-          let* modifiers = match List.assoc_opt "modifiers" fields with
-            | None -> Ok []
-            | Some (`List values) ->
-              let rec strings = function [] -> Ok [] | `String value::rest ->
-                let* rest = strings rest in Ok (value::rest)
-                | _ -> Error "modifiers must contain strings" in strings values
-            | Some _ -> Error "modifiers must be an array" in
-          let* key = Browser_lane.Keyboard.of_wire ~key ~modifiers in
-          Ok (Browser_lane.Press_key {document_id;key})
-      | Some (`String "double_click") ->
-        let* () = excludes ["text";"x";"y";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "double_click requires expectedUrl" in
-        let* snapshot = snapshot_target () in
-        (match snapshot with Some target -> Ok (Browser_lane.Double_click_target target)
-        | None -> let* target = pointer_target (List.filter (fun (key,_) ->
-          List.mem key ["selector";"documentId";"nodeId"]) fields) in
-        Ok (Browser_lane.Double_click target))
-      | Some (`String "hover") ->
-        let* () = excludes ["text";"x";"y";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "hover requires expectedUrl" in
-        let* snapshot = snapshot_target () in
-        (match snapshot with Some target -> Ok (Browser_lane.Hover_target target)
-        | None -> let* target = pointer_target (List.filter (fun (key,_) ->
-          List.mem key ["selector";"documentId";"nodeId"]) fields) in
-        Ok (Browser_lane.Hover target))
-      | Some (`String "drag_to") ->
-        let* () = excludes ["selector";"documentId";"nodeId";"text";"x";"y";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "drag_to requires expectedUrl" in
-        let selector key = match List.assoc_opt key fields with
-          | Some (`Assoc ["selector", `String selector]) when String.trim selector <> "" -> Ok selector
-          | _ -> Error ("drag_to requires " ^ key ^ " as {selector}") in
-        let* source = selector "source" in let* destination = selector "destination" in
-        Ok (Browser_lane.Drag_to {source;destination})
-      | Some (`String "follow_link") ->
-        let* () = excludes ["selector";"text";"x";"y";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "follow_link requires expectedUrl" in
-        let* target = node_target () in
-        (match target with Some target -> Ok (Browser_lane.Follow_link target)
-         | None -> Error "follow_link requires an observed documentId/nodeId")
-      | Some (`String "activate_tab") ->
-        let* () = excludes ["selector";"text";"x";"y";"documentId";"nodeId";"point";"from";"to";"viewport"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "activate_tab requires expectedUrl" in
-        let* () = match base.route with
-          | Browser_selection.Exact (Browser_lane.Live_route _) -> Ok ()
-          | Browser_selection.Automatic ->
-              Error "activate_tab requires the observed clientId" in
-        Ok Browser_lane.Activate_tab
-      | Some (`String "click") ->
-        let* () = excludes ["text"; "x"; "y"; "point"; "from"; "to"; "viewport"] in
-        let* snapshot = snapshot_target () in
-        (match snapshot with
-         | Some target -> Ok (Browser_lane.Click_target target)
-         | None ->
-           let* target = node_target () in
-           (match target with Some target -> Ok (Browser_lane.Click_node target)
-            | None -> let* selector = selector () in Ok (Browser_lane.Click selector)))
-      | Some (`String "fill") ->
-        let* () = excludes ["x"; "y"; "point"; "from"; "to"; "viewport"] in
-        let* snapshot = snapshot_target () in
-        let* target = match snapshot with None -> node_target () | Some _ -> Ok None in
-        (match List.assoc_opt "text" fields with
-         | Some (`String text) -> (match snapshot, target with
-             | Some target, _ -> Ok (Browser_lane.Fill_target {target;text})
-             | None, Some target -> Ok (Browser_lane.Fill_node {target;text})
-             | None, None -> let* selector = selector () in Ok (Browser_lane.Fill {selector;text}))
-         | _ -> Error "fill requires string text (empty text clears the input)")
-      | Some (`String "select_option") ->
-        let* () = excludes ["text"; "documentId"; "nodeId"; "x"; "y"; "point"; "from"; "to"; "viewport"] in
-        let* selector = selector () in
-        let* selection = match List.assoc_opt "value" fields, List.assoc_opt "values" fields with
-          | Some (`String value), None -> Ok (Browser_lane.Single_option value)
-          | None, Some (`List values) ->
-            let rec strings acc = function
-              | [] -> Ok (Browser_lane.Multiple_options (List.rev acc))
-              | `String value :: rest when not (List.mem value acc) -> strings (value :: acc) rest
-              | `String _ :: _ -> Error "select_option values must be distinct"
-              | _ :: _ -> Error "select_option values must contain only strings" in
-            strings [] values
-          | _ -> Error "select_option requires exactly one of string value or string array values ([] clears a multiple select)" in
-        Ok (Browser_lane.Select_option {selector;selection})
-      | Some (`String "scroll") ->
-        let* () = excludes ["selector"; "text"; "documentId"; "nodeId"; "point"; "from"; "to"; "viewport"] in
-        let* x, y = scroll_deltas () in Ok (Browser_lane.Scroll {x; y})
-      | Some (`String "scroll_at") ->
-        let* () = excludes ["selector";"text";"documentId";"nodeId";"from";"to"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "pointer actions require expectedUrl" in
-        let* viewport = geometry Browser_lane.Pointer.viewport_of_json "viewport" in
-        let* point = geometry Browser_lane.Pointer.point_of_json "point" in
-        let* x, y = scroll_deltas () in
-        Ok (Browser_lane.Scroll_at {point;viewport;x;y})
-      | Some (`String "tap_at") ->
-        let* () = excludes ["selector";"text";"documentId";"nodeId";"x";"y";"from";"to"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "tap_at requires expectedUrl" in
-        let* viewport = geometry Browser_lane.Pointer.viewport_of_json "viewport" in
-        let* point = geometry Browser_lane.Pointer.point_of_json "point" in
-        Ok (Browser_lane.Tap_at {point;viewport})
-      | Some (`String "swipe") ->
-        let* () = excludes ["selector";"text";"documentId";"nodeId";"x";"y";"point"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "swipe requires expectedUrl" in
-        let* viewport = geometry Browser_lane.Pointer.viewport_of_json "viewport" in
-        let* from = geometry Browser_lane.Pointer.point_of_json "from" in
-        let* to_ = geometry Browser_lane.Pointer.point_of_json "to" in
-        let* via,duration_ms = swipe_options () in
-        Ok (Browser_lane.Swipe {from;to_;viewport;via;duration_ms})
-      | Some (`String ("hover_at" | "double_click_at" as action)) ->
-        let* () = excludes ["selector";"text";"documentId";"nodeId";"x";"y";"from";"to"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error (action ^ " requires expectedUrl") in
-        let* viewport = geometry Browser_lane.Pointer.viewport_of_json "viewport" in
-        let* point = geometry Browser_lane.Pointer.point_of_json "point" in
-        Ok (if action = "double_click_at" then Browser_lane.Double_click_at {point;viewport}
-          else Browser_lane.Hover_at {point;viewport})
-      | Some (`String "click_at") ->
-        let* () = excludes ["selector"; "text"; "documentId"; "nodeId"; "x"; "y"; "from"; "to"] in
-        let* () = match expected_url with Some _ -> Ok () | None -> Error "pointer actions require expectedUrl" in
-        let* viewport = geometry Browser_lane.Pointer.viewport_of_json "viewport" in
-        let* point = geometry Browser_lane.Pointer.point_of_json "point" in
-        let* button = match List.assoc_opt "button" fields with
-          | None -> Ok Browser_lane.Pointer.Primary
-          | Some (`String raw) ->
-            (match Browser_lane.Pointer.button_of_string raw with
-             | Some button -> Ok button
-             | None -> Error "button must be primary, middle or secondary")
-          | Some _ -> Error "button must be primary, middle or secondary" in
-        Ok (Browser_lane.Click_at {point;viewport;button})
-      | _ -> Error "action must be set_viewport, activate_tab, tap_at, swipe, click, double_click, double_click_at, type_text, press_key, follow_link, fill, scroll, click_at, scroll_at, hover, hover_at or drag_to" in
-    Ok { route = base.route; tab_id; expected_url; action }
+  (* The Add-on wire, the HTTP view and the ego worker also name the live
+     lane; a Keeper names only the client (see [route_names]). *)
+  let* fields = Json_decode_fields.object_fields ~context:"browser interaction" ~required:[]
+    ~optional:("lane" :: route_names @ wire_fields) json in
+  let place, rest = List.partition (fun (key, _) -> List.mem key ["lane"; "tabId"; "clientId"]) fields in
+  let* { Browser_surface.route; tab_id } = Browser_surface.parse_request (`Assoc place) in
+  let* tab_id = Option.to_result ~none:"tabId is required" tab_id in
+  let* expected_url = match List.assoc_opt "expectedUrl" rest with
+    | None -> Ok None
+    | Some (`String url) when String.trim url <> "" -> Ok (Some url)
+    | Some _ -> Error "expectedUrl must be a nonempty string" in
+  let* action = match List.assoc_opt "action" rest with
+    | Some (`String action) ->
+      List.filter (fun (key, _) -> not (List.mem key ["expectedUrl"; "action"])) rest
+      |> Browser_interaction_arguments.read ~action
+    | None | Some _ -> Error "action must be text" in
+  let refused reason = Error (Browser_lane.interaction_verb action ^ " requires " ^ reason) in
+  match action, expected_url, route with
+  | Activate_tab, _, Automatic -> refused "the observed clientId"
+  | _, None, _ when needs_expected_url action -> refused "expectedUrl, the URL of the page you observed"
+  | _ -> Ok { route; tab_id; expected_url; action }
 
 let script = {js|function interactInPage(args) {
   let effectStarted = false;

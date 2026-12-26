@@ -1,7 +1,7 @@
 (test
  (name test_browser_interaction)
  (modules test_browser_interaction)
- (libraries masc masc.browser_lane alcotest yojson))
+ (libraries masc masc.browser_lane masc.string_util alcotest yojson))
 
 (rule
  (alias runtest-test_browser_scene_resource)

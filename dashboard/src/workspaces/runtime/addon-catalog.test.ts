@@ -30,7 +30,7 @@ function makeAsk(declarationId: string, askId: string): LaneAddonAskRow {
   return {
     declaration_id: declarationId,
     ask_id: askId,
-    asked_at: 100,
+    asked_at: 1_798_000_000,
     title: `Ask ${askId}`,
     context: null,
     keeper: null,

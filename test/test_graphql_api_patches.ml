@@ -349,6 +349,29 @@ max_output_tokens = 123|} order)
     "PatchValidationFailure" (save admin (named "gone"));
   Alcotest.(check string) "spelling is part of an order's name"
     "PatchValidationFailure" (save admin (named " codex "));
+  let invalid_fields =
+    [ "timeout_s = nan"; "timeout_s = 0"; "timeout_s = -1"
+    ; "web_tools = 1"; "max_output_tokens = 2147483648"; "max_output_tokens = 0"
+    ; {|order = " "|}; "min_answered = 2"; "surprise = true" ]
+  in
+  List.iter (fun field ->
+    let malformed = Str.replace_first (Str.regexp_string {|seat = "proposal"|})
+        ("seat = \"proposal\"\n" ^ field) original in
+    Alcotest.(check string) ("the invalid panel field is refused: " ^ field)
+      "PatchValidationFailure" (save admin malformed)) invalid_fields;
+  let blank_instructions =
+    Str.replace_first (Str.regexp "instructions = [^\n]+") {|instructions = " "|} original in
+  Alcotest.(check string) "a blank prompt cannot be saved"
+    "PatchValidationFailure" (save admin blank_instructions);
+  let no_output =
+    let connected (c : Patchbay_signal.cable) =
+      not (matches terminal (seat "FUSION_OUTPUT" `Null) c) in
+    { edited with cables = List.filter connected edited.cables }
+  in
+  Alcotest.(check string) "an active panel cannot lose its output" "PatchValidationFailure"
+    (save admin (Patchbay_toml.to_toml_string no_output));
+  Alcotest.(check string) "the same edit can be saved as a disabled draft" "SavePatchSuccess"
+    (save admin (Patchbay_toml.to_toml_string { no_output with enabled = false }));
   Alcotest.(check string) "an operator can save a directed edit" "SavePatchSuccess"
     (save admin (named "codex"));
   Alcotest.(check string) "a Keeper cannot edit a protected graph" "PatchAuthorityDenied"

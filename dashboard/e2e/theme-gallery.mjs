@@ -1,12 +1,14 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One Chromium process. Each viewport has its own storage, media and session.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { ROUTE, keeperPath } from '../src/routes/paths.ts'
+import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData, gqlScheduledAutomationDetailData } from '../src/test-support/gate-graphql.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
@@ -221,6 +223,290 @@ async function scenario(origin, mobile) {
   }
 }
 
+// Probe-only data for the browser. No writes reach an operator's workspace.
+const post = {
+  postId: 'post-1', author: 'dawn', title: '연구 기록', body: '첫 번째 글', origin: null, hearth: null,
+  postKind: 'HUMAN', visibility: 'PUBLIC', audience: null, pinned: false, votes: 0, currentVote: null, replyCount: 0,
+  createdAtIso: '2026-12-01T01:00:00Z', updatedAtIso: '2026-12-01T01:00:00Z',
+  reactions: [], supportedReactionEmojis: [], attachments: [], metaJson: null, closed: null,
+  successionChainRootId: null, chainDepth: 0, isSignal: true,
+}
+const task = {
+  id: btoa('Task:task-1'), taskId: 'task-1', title: '작업 결과 확인', description: '진행 중인 일',
+  priority: 2, createdAt: '2026-12-01T01:00:00Z', lastTransitionAt: '2026-12-01T01:00:00Z',
+  goalId: null, lifecycle: { __typename: 'TaskInProgress', assigneeName: 'dawn' },
+  unansweredRejection: null, flawRejections: [], handoff: null,
+}
+const schedule = gqlScheduleRequestFromRest({
+  schedule_id: 'sched-1', status: 'pending', payload_keeper_name: 'dawn', payload_summary: '작업 예약 확인',
+  due_at: 1795478400, due_at_iso: '2026-11-24T00:00:00Z',
+})
+const answers = {
+  BoardTabPostsQuery: { boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [post] } },
+  BoardTabPostQuery: { boardPost: { __typename: 'BoardPostFound', post, comments: [],
+    commentPage: { offset: 0, returned: 0, total: 0, nextOffset: null }, commentContext: [] } },
+  TaskSourcesExecutionQuery: { tasks: { __typename: 'TasksSnapshot', currentTasks: [task],
+    backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } },
+  ScheduledAutomationPageQuery: gqlScheduledAutomationPageData([schedule]),
+  ScheduledAutomationDetailQuery: gqlScheduledAutomationDetailData(schedule),
+}
+const screens = [
+  ['keeper', keeperPath('dawn', 'chat')],
+  ['tasks', ROUTE.workTasks, 'Task', task.title], ['schedule', ROUTE.workSchedules, '예약', '작업 예약 확인'],
+  ['board', ROUTE.knowledgeBoard, '게시글', post.title],
+]
+async function exercise(origin, viewport, phone, [name, path, label, title]) {
+  const c = await browser.newContext({ viewport, screen: viewport, reducedMotion: 'reduce', timezoneId: 'Asia/Seoul',
+    isMobile: phone, hasTouch: phone, serviceWorkers: 'block' })
+  const p = await c.newPage()
+  p.setDefaultTimeout(10000)
+  const prefix = name + '-' + viewport.width
+  const log = { name, viewport, phone, views: {}, clicks: [], uploads: [], pickers: 0, operations: [], passed: false }
+  log.returns = []
+  await p.addInitScript(() => {
+    const events = window.__paneEvents = []
+    const ids = new WeakMap()
+    let id = 0
+    const identify = node => {
+      if (!(node instanceof Element)) return null
+      if (!ids.has(node)) ids.set(node, ++id)
+      return node.localName + '.' + node.classList[0] + '@' + ids.get(node)
+    }
+    let opener
+    const focus = HTMLElement.prototype.focus
+    HTMLElement.prototype.focus = function (...args) {
+      const result = Reflect.apply(focus, this, args)
+      if (this.closest('.md-split')) {
+        const style = getComputedStyle(this)
+        events.push({ type: 'focus()', target: identify(this), active: identify(document.activeElement),
+          visible: style.visibility, display: style.display, inert: !!this.closest('[inert]'), disabled: this.disabled,
+          rects: this.getClientRects().length, transition: style.transitionProperty,
+          caller: new Error().stack?.split('\n').slice(2, 5) })
+      }
+      return result
+    }
+    function record(type, target) {
+      if (type === 'click' && target instanceof Element && target.closest('[data-opens-detail]')) {
+        opener = target.closest('[data-opens-detail]')
+      }
+      const split = document.querySelector('.md-split')
+      if (!split) return
+      events.push({ type, pane: split.dataset.pane, target: identify(target), active: identify(document.activeElement),
+        opener: identify(opener), mounted: opener?.isConnected, current: identify(split.querySelector('.md-master [data-opens-detail]')),
+        master: getComputedStyle(split.querySelector('.md-master')).visibility })
+    }
+    for (const event of ['keydown', 'click', 'focusin', 'focusout']) {
+      document.addEventListener(event, e => record(e.key ?? event, e.target), true)
+    }
+    const observer = new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.type === 'attributes') record('pane', change.target)
+        if (opener && [...change.removedNodes].some(node => node.contains(opener))) record('removed', change.target)
+      }
+    })
+    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-pane'] })
+  })
+  const step = value => { log.step = value }
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=', 'base64')
+  const sha = createHash('sha256').update(bytes).digest('hex')
+  const id = 'att_' + sha
+  const filename = 'sample.png'
+  let resume
+  const firstUpload = new Promise(resolve => { resume = resolve })
+  log.messages = 0
+  p.on('request', req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/keepers/chat/stream') log.messages++
+  })
+  p.on('filechooser', () => { log.pickers++ })
+  await c.route('**/*', route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname.endsWith('/graphql')) {
+      const operation = graphqlOperation(req.url(), { body: req.postData() })
+      if (operation && Object.hasOwn(answers, operation)) {
+        log.operations.push(operation)
+        return route.fulfill({ status: 200, json: { data: answers[operation] } })
+      }
+    }
+    if (url.pathname === '/api/v1/attachments' && req.method() === 'POST') {
+      log.uploads.push({ type: req.headers()['content-type'], matches: bytes.equals(req.postDataBuffer()) })
+      if (log.uploads.length === 1) return firstUpload.then(() => route.fulfill({ status: 507, json: { ok: false, error: '공간이 부족합니다' } }))
+      return route.fulfill({ status: 201, json: { ok: true, data: {
+        id, attachment_id: id, sha256: sha, url: '/api/v1/attachments/' + id,
+        mime_type: 'image/png', kind: 'image', bytes: bytes.length, width: 1, height: 1, filename, origin: 'user_upload',
+      } } })
+    }
+    return route.continue()
+  })
+  const take = async (key, control) => {
+    await control.scrollIntoViewIfNeeded()
+    await capture(p, prefix + '-' + key)
+    log.views[key] = await control.evaluate(el => {
+      const rect = node => {
+        const { x, y, width, height } = node.getBoundingClientRect()
+        return { x, y, width, height, overflow: node.scrollWidth - node.clientWidth }
+      }
+      const pane = el.closest('.md-master,.md-detail') ?? el.closest('[data-testid=attachment-composer]')
+      return { control: rect(el), pane: rect(pane), root: rect(document.documentElement),
+        visible: getComputedStyle(pane).visibility, focused: pane.contains(document.activeElement) }
+    })
+  }
+  const activate = button => phone ? button.tap() : button.click()
+  try {
+    step('visit')
+    await p.goto(origin + '/dashboard/#' + path, { waitUntil: 'domcontentloaded' })
+    const submitBlocked = async (zone, input) => {
+      const status = zone.locator('[aria-live=polite][aria-atomic=true]').filter({ hasText: '업로드' })
+      await status.waitFor({ state: 'attached' })
+      await input.press(name === 'keeper' ? 'Enter' : 'Control+Enter')
+      log.pending = { live: await status.textContent(), alerts: await zone.getByRole('alert').count() }
+      assert.equal(log.pending.alerts, 0)
+      resume()
+    }
+    if (name === 'keeper') {
+      const picker = p.getByRole('button', { name: '첨부', exact: true })
+      const zone = p.getByTestId('attachment-composer').filter({ has: picker })
+      const input = zone.locator('textarea')
+      await input.fill('전송 전 확인')
+      step('choose')
+      const [chooser] = await Promise.all([p.waitForEvent('filechooser'), activate(picker)])
+      await chooser.setFiles({ name: filename, mimeType: 'image/png', buffer: bytes })
+      step('uploading')
+      await submitBlocked(zone, input)
+      const retry = zone.getByRole('button', { name: filename + ' 재시도', exact: true })
+      await retry.waitFor()
+      step('failure')
+      await input.press('Enter')
+      await take('failure', retry)
+      assert.equal(await zone.getByRole('alert').count(), 1)
+      assert.equal(log.messages, 0)
+      await activate(retry)
+      step('retry')
+      await zone.locator('[data-testid=attachment-chip][data-status=ready]').waitFor()
+      const remove = zone.getByRole('button', { name: filename + ' 첨부 제거', exact: true })
+      await take('ready', remove)
+      assert.equal(await zone.getByRole('alert').count(), 0)
+      await activate(remove)
+      step('removed')
+      await zone.getByTestId('attachment-chip').waitFor({ state: 'detached' })
+      assert.equal(await input.inputValue(), '전송 전 확인')
+      assert.equal(await zone.getByRole('alert').count(), 0)
+      assert.equal(log.pickers, 1)
+      assert.equal(log.messages, 0)
+      assert.deepEqual(log.uploads, Array(2).fill({ type: 'image/png', matches: true }))
+      await take('removed', picker)
+      for (const { root, pane } of Object.values(log.views)) {
+        assert.equal(root.overflow, 0)
+        assert.equal(pane.overflow, 0)
+      }
+      log.passed = true
+      return
+    }
+    const master = p.getByRole('region', { name: label + ' 목록', exact: true })
+    const row = master.getByRole('button').filter({ has: p.getByText(title, { exact: true }) })
+    const detail = p.getByRole('region', { name: label + ' 상세', exact: true })
+    const heading = detail.getByRole('heading', { name: title, level: 2, exact: true })
+    const back = p.getByRole('button', { name: label + ' 목록', exact: true })
+    step('list')
+    await row.waitFor()
+    await p.locator('.md-detail h2').filter({ hasText: title }).waitFor({ state: 'attached' })
+    await take('list', row)
+    if (name === 'schedule') {
+      step('day')
+      await activate(master.locator('.wk-schedule-day'))
+      assert.equal(await row.isVisible(), true)
+      log.dayStayed = true
+    }
+    if (name === 'board') {
+      step('open')
+      await activate(master.getByRole('button', { name: /새 글/ }))
+      const box = master.getByPlaceholder('제목', { exact: true })
+      const body = master.getByPlaceholder(/Markdown/)
+      await box.fill('다음 글')
+      await body.fill('첨부를 지워도 같은 폼입니다')
+      const postButton = master.getByRole('button', { name: '게시', exact: true })
+      step('choose')
+      const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
+        activate(master.getByRole('button', { name: /이미지 · 파일 첨부/ }))])
+      await chooser.setFiles({ name: filename, mimeType: 'image/png', buffer: bytes })
+      const chip = master.getByTestId('attachment-chip')
+      step('uploading')
+      await submitBlocked(master, body)
+      const retry = chip.getByRole('button', { name: filename + ' 재시도', exact: true })
+      step('failed')
+      await retry.waitFor()
+      await body.press('Control+Enter')
+      assert.equal(await master.getByRole('alert').count(), 1)
+      assert.equal(await postButton.isEnabled(), false)
+      await take('failed', retry)
+      step('retry')
+      await activate(retry)
+      await master.locator('[data-testid=attachment-chip][data-status=ready]').waitFor()
+      assert.equal(await postButton.isEnabled(), true)
+      assert.equal(await master.getByRole('alert').count(), 0)
+      const remove = chip.getByRole('button', { name: filename + ' 첨부 제거', exact: true })
+      await take('ready', remove)
+      step('remove')
+      await activate(remove)
+      await chip.waitFor({ state: 'detached' })
+      assert.equal(await postButton.isVisible(), true)
+      assert.equal(await postButton.isEnabled(), true)
+      assert.equal(await box.inputValue(), '다음 글')
+      assert.equal(await body.inputValue(), '첨부를 지워도 같은 폼입니다')
+      assert.equal(log.pickers, 1)
+      assert.deepEqual(log.uploads, Array(2).fill({ type: 'image/png', matches: true }))
+      log.kept = true
+      log.attachmentAlerts = await master.getByRole('alert').allTextContents()
+      assert.deepEqual(log.attachmentAlerts, [])
+      await take('removed', postButton)
+      await activate(master.getByRole('button', { name: phone ? '새 글 닫기' : '닫기', exact: true }))
+    }
+    step('pointer-open')
+    await activate(row)
+    await heading.waitFor()
+    if (phone) assert.equal(await master.isVisible(), false)
+    log.clicks.push(phone ? 'tap' : 'click')
+    await take('opened', heading)
+    step('return')
+    if (phone) await activate(back)
+    else await detail.press('Escape')
+    await row.waitFor()
+    for (const key of ['Enter', 'Space']) {
+      step('open-' + key)
+      await row.press(key)
+      await heading.waitFor()
+      await detail.and(p.locator(':focus')).waitFor()
+      step('return-' + key)
+      await p.keyboard.press('Escape')
+      await row.waitFor()
+      await master.and(p.locator(':focus-within')).waitFor()
+      log.returns.push({ key, rowFocused: await row.evaluate(el => el === document.activeElement) })
+      log.clicks.push(key + '/Escape')
+    }
+    await take('returned', row)
+    step('geometry')
+    for (const { pane, control, root, visible } of Object.values(log.views)) {
+      assert.equal(visible, 'visible')
+      assert.equal(root.overflow, 0)
+      assert.ok(pane.width > 0 && control.width > 0 && control.height > 0)
+      assert.ok(control.x >= 0 && control.x + control.width <= viewport.width + .5)
+    }
+    assert.deepEqual(log.returns.filter(entry => !entry.rowFocused), [])
+    if (name === 'board') assert.deepEqual(log.attachmentAlerts, [])
+    log.passed = true
+  } catch (e) {
+    log.error = e.message.slice(0, 440)
+    await capture(p, prefix + '-error').catch(() => {})
+    throw e
+  } finally {
+    resume()
+    log.events = await p.evaluate(() => window.__paneEvents)
+    await writeFile(join(directory, prefix + '.json'), JSON.stringify(log, null, 2))
+    await c.close()
+  }
+}
+
 try {
   const local = { host: '127.0.0.1', port: 0 }
   if (process.argv.includes('--built')) {
@@ -231,11 +517,13 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const mobile of [false, true]) {
-    try {
-      await scenario(origin, mobile)
-    } catch (error) {
-      errors.push(error instanceof Error ? error.stack : String(error))
+  for (const [width, height, phone] of [[320, 784, true], [390, 844, true], [1280, 900, false]]) {
+    for (const screen of screens) {
+      try {
+        await exercise(origin, { width, height }, phone, screen)
+      } catch (error) {
+        errors.push(error instanceof Error ? error.stack : String(error))
+      }
     }
   }
   assert.deepEqual(errors, [])

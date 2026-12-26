@@ -56,6 +56,8 @@ val reached : int -> int option -> bool
 
 val too_old : int -> piece -> bool
 
+val expires : int -> piece -> piece option -> bool
+
 val never_played : int -> piece -> bool
 
 type state =
@@ -85,6 +87,8 @@ val next_turn : int list -> int
 val undecided : state -> bool
 
 val decides : state -> state -> bool
+
+val answered : state -> bool
 
 val said_by : ask -> string -> piece -> bool
 

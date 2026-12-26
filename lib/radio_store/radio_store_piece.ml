@@ -40,6 +40,7 @@ let status_of_string text =
 
 let sound_is_kept = 7. *. 86400.
 let oldest ~now = Instant.parts (now -. sound_is_kept)
+let expired = "queue_expired"
 
 (* -- Rows. -- *)
 

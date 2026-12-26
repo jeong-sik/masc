@@ -819,10 +819,19 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
           | Patchbay_drop_board.Drag_cable_from_card src_module ),
           ( Patchbay_drop_board.Snap_in_jack { FC.target = dst_module; FC.port = _ }
           | Patchbay_drop_board.Snap_in_card dst_module ) ) ->
+          let paired =
+            let open Patchbay_drop_board in
+            match subject, target with
+            | Drag_cable_from_card src, Snap_in_card dst ->
+                Patchbay_port_candidate.paired_outputs ~ctx ~src ~dst
+            | Drag_cable_from_card _,
+              (Snap_in_jack _ | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _)
+            | (Drag_cable_from_jack _ | Drag_module_bound _ | Drag_module_template _), _ -> None
+          in
           let resolve_src = function
             | Patchbay_drop_board.Drag_cable_from_jack j -> Ok j
             | Patchbay_drop_board.Drag_cable_from_card a -> (
-                let raw_opts =
+                let raw_opts () =
                   Patchbay_port_candidate.candidate_out_options ~place:(Patchbay_port_candidate.At_an_end_facing dst_module) ctx
                     a
                 in
@@ -830,12 +839,13 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                   match target with
                   | Patchbay_drop_board.Snap_in_jack in_j ->
                       Patchbay_port_candidate.filter_out_options_for_in ~cables:ctx.Patchbay_drop_board.cables a in_j
-                        raw_opts
-                  | Patchbay_drop_board.Snap_in_card _
+                        (raw_opts ())
+                  | Patchbay_drop_board.Snap_in_card _ ->
+                      (match paired with Some opts -> opts | None -> raw_opts ())
                   | Patchbay_drop_board.Snap_bay_gap _
                   | Patchbay_drop_board.Snap_bay_slot _
                   | Patchbay_drop_board.Snap_cable_splice _ ->
-                      raw_opts
+                      raw_opts ()
                 in
                 match (opts, List.assoc_opt "out_port" answers) with
                 | [ single ], None ->
@@ -854,7 +864,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                   (Patchbay_drop_intake.Commit_refused
                      (Patchbay_drop_board.Refuse_invalid_subject_target_pair "expected cable subject"))
           in
-          let resolve_dst = function
+          let resolve_dst from_j = function
             | Patchbay_drop_board.Snap_in_jack j -> Ok j
             | Patchbay_drop_board.Snap_in_card a -> (
                 match
@@ -863,14 +873,15 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
                 with
                 | Patchbay_port_candidate.In_available { options; default_key; _ } -> (
                     let filtered =
-                      match subject with
-                      | Patchbay_drop_board.Drag_cable_from_jack out_j ->
+                      match subject, paired with
+                      | Patchbay_drop_board.Drag_cable_from_jack _, _
+                      | Patchbay_drop_board.Drag_cable_from_card _, Some _ ->
                           fst
-                            (Patchbay_port_candidate.filter_in_options_for_out ~cables:ctx.Patchbay_drop_board.cables out_j a
+                            (Patchbay_port_candidate.filter_in_options_for_out ~cables:ctx.Patchbay_drop_board.cables from_j a
                                options default_key)
-                      | Patchbay_drop_board.Drag_cable_from_card _
-                      | Patchbay_drop_board.Drag_module_bound _
-                      | Patchbay_drop_board.Drag_module_template _ ->
+                      | Patchbay_drop_board.Drag_cable_from_card _, None
+                      | Patchbay_drop_board.Drag_module_bound _, _
+                      | Patchbay_drop_board.Drag_module_template _, _ ->
                           options
                     in
                     match (filtered, List.assoc_opt "in_port" answers) with
@@ -908,7 +919,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
           in
           outcome_of_result
             (Result.bind (resolve_src subject) (fun from_j ->
-                 Result.bind (resolve_dst target) (fun to_j ->
+                 Result.bind (resolve_dst from_j target) (fun to_j ->
                      commit_direct_cable ~ctx ~from_j ~to_j ~answers)))
       | (Patchbay_drop_board.Drag_module_bound _ | Patchbay_drop_board.Drag_module_template _), (Patchbay_drop_board.Snap_in_jack _ | Patchbay_drop_board.Snap_in_card _)
       | ( (Patchbay_drop_board.Drag_cable_from_jack _ | Patchbay_drop_board.Drag_cable_from_card _),

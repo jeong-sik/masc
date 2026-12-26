@@ -19,9 +19,11 @@ val check_cycles_with_edges :
   (Patchbay_first_class.module_addr * Patchbay_first_class.module_addr) list ->
   (unit, Patchbay_drop_board.refusal_reason) result
 
-val check_payload_refs :
+val check_pair :
   Patchbay_first_class.out_jack -> Patchbay_first_class.in_jack ->
   (unit, Patchbay_drop_board.refusal_reason) result
+
+val requires_same_keeper : Patchbay_first_class.out_jack -> bool
 
 val validate_cable_jacks :
   utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
@@ -47,6 +49,12 @@ val legacy_output : Patchbay_first_class.out_jack -> bool
 val candidate_out_options :
   place:cable_place -> Patchbay_drop_board.patch_context -> Patchbay_first_class.module_addr ->
   Patchbay_drop_intake.intake_option list
+
+val paired_outputs :
+  ctx:Patchbay_drop_board.patch_context -> src:Patchbay_first_class.module_addr ->
+  dst:Patchbay_first_class.module_addr -> Patchbay_drop_intake.intake_option list option
+(** [Some choices] when each offered output leads to a single input.
+    [None] leaves both ends to the ordinary card questions. *)
 
 type in_candidates_result =
   | In_output_only

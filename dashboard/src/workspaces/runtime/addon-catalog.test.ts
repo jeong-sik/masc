@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseToml } from 'smol-toml'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
@@ -255,8 +259,21 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   function serveCatalogPackage(entry: Record<string, unknown>) {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const writes: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const submitted: { source_text: string } = JSON.parse(String(init.body))
+        writes.push(submitted.source_text)
+        return jsonRes({ error: 'Already registered' }, 409)
+      }
+      if (url.startsWith('/api/v1/lane-addons/package-preview?')) {
+        return jsonRes({
+          manifest_path: entry.manifest_path, execution_revision: 'preview-revision',
+          package: { id: entry.id, revision: entry.revision, title: entry.title, binding_schema: null },
+          execution: { kind: 'host_process' },
+        })
+      }
       if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
         return jsonRes({
           root: '/ws/.masc/packages',
@@ -278,7 +295,81 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
       return jsonRes({})
     }) as typeof fetch
+    return writes
   }
+
+  it.each([false, true])('posts a table addressed by the actual campaign preset (preview=%s)', async preview => {
+    const writes = serveCatalogPackage({
+      id: 'trpg-table', title: 'TRPG table', revision: '1', carried: 'trpg-table',
+      manifest_path: '/ws/.masc/packages/table/lane.toml',
+      registration: { run_id: 'trpg-table', arguments: [] },
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    if (preview) fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    fireEvent.click(await view.findByTestId(preview ? 'addon-preview-create-declaration' : 'addon-catalog-create-declaration'))
+    expect(writes).toEqual([])
+    fireEvent.click(view.getByTestId('addon-create-declaration-submit'))
+    await view.findByTestId('addon-create-declaration-error')
+    expect(writes).toHaveLength(1)
+    const submitted = parseToml(writes[0]!)
+    expect(submitted.package).toBe('trpg-table')
+    expect(submitted.arguments).toBeUndefined()
+    const path = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../config/patch-templates/preset-trpg-table/patch.toml')
+    const preset = parseToml(readFileSync(path, 'utf8'))
+    const address = `addon:${submitted.run_id}/${submitted.id}`
+    expect(preset.cables).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: `${address}.out.scene` }),
+      expect.objectContaining({ from: `${address}.out.campaigns` }),
+    ]))
+  })
+
+  it('keeps the Studio workspace path with Studio and respects a group chosen in preview', async () => {
+    const args = ['--project-root', '/data/"my songs"/.masc/music/projects']
+    const writes = serveCatalogPackage({
+      id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',
+      manifest_path: '/ws/.masc/packages/music/lane.toml',
+      registration: { run_id: 'music-studio', arguments: args },
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    const group = await view.findByLabelText('바로 실행할 그룹') as HTMLInputElement
+    expect(group.value).toBe('music-studio')
+    fireEvent.input(group, { target: { value: 'other-run' } })
+    fireEvent.click(view.getByTestId('addon-preview-create-declaration'))
+    const packages = view.getByLabelText('내장 패키지')
+    const draft = () => parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value)
+    expect(draft()).toMatchObject({ package: 'music-studio', run_id: 'other-run' })
+    expect(draft().arguments).toBeUndefined()
+    fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
+    expect(draft().arguments).toBeUndefined()
+    expect(draft().run_id).toBe('other-run')
+    fireEvent.change(packages, { target: { value: 'music-studio' } })
+    fireEvent.input(view.getByLabelText('묶음 run_id'), { target: { value: 'music-studio' } })
+    expect(draft().arguments).toEqual(args)
+    fireEvent.input(view.getByLabelText('설치 id'), { target: { value: 'side-studio' } })
+    expect(draft().arguments).toBeUndefined()
+    fireEvent.input(view.getByLabelText('설치 id'), { target: { value: 'music-studio' } })
+    fireEvent.click(view.getByTestId('addon-create-declaration-submit'))
+    await view.findByTestId('addon-create-declaration-error')
+    expect(parseToml(writes[0]!)).toMatchObject({
+      package: 'music-studio', id: 'music-studio', run_id: 'music-studio', arguments: args,
+    })
+  })
+
+  it('refuses malformed catalog suggestions before a registration can run', async () => {
+    const writes = serveCatalogPackage({
+      id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',
+      manifest_path: '/ws/.masc/packages/music/lane.toml',
+      registration: { run_id: 'music-studio', arguments: ['--project-root', null] },
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    await view.findByText(/패키지 카탈로그 조회 실패/)
+    expect(view.queryByTestId('addon-catalog-create-declaration')).toBeNull()
+    expect(writes).toEqual([])
+  })
 
   it('names the carried package instead of the folder that holds it', async () => {
     serveCatalogPackage({

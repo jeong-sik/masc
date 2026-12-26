@@ -21,6 +21,7 @@ type question =
       }
   | Copy_unfinished of
       { source : string
+      ; copy : string
       ; source_present : bool
       ; can_keep : bool
       }
@@ -111,14 +112,14 @@ let on_recorded_volume
       else own_or_new ())
   else
     match record.Record.copying_to, state with
-    | Some _, (Record.Making | Record.In_use) ->
+    | Some copy, (Record.Making | Record.In_use) ->
       if moved && present
       then Ok (Ask (Moved { volume; from = record.Record.workspace }))
       else
         Ok
           (Ask
              (Copy_unfinished
-                { source = volume; source_present = present; can_keep = not moved }))
+                { source = volume; copy; source_present = present; can_keep = not moved }))
     | None, Record.Making when not present ->
       if moved then own_or_new () else Ok (Make volume)
     | None, Record.In_use when not present -> Ok (Ask (Missing { volume }))

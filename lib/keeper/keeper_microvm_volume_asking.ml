@@ -74,9 +74,9 @@ let prompt question =
   | Choice.Removed_keeper { volume; must_copy = _ } ->
     Printf.sprintf "볼륨 %s에 같은 이름으로 전에 있던 Keeper의 파일이 남아 있을 수 있습니다.%s"
       volume must_choose
-  | Choice.Copy_unfinished { source; source_present = true; can_keep = _ } ->
+  | Choice.Copy_unfinished { source; source_present = true; _ } ->
     Printf.sprintf "볼륨 %s의 복사가 끝나지 않았습니다. 원본은 그대로 있습니다.%s" source must_choose
-  | Choice.Copy_unfinished { source; source_present = false; can_keep = _ } ->
+  | Choice.Copy_unfinished { source; source_present = false; _ } ->
     Printf.sprintf "볼륨 %s의 복사가 끝나지 않았고, 이제 원본 볼륨도 보이지 않습니다.%s" source
       must_choose
   | Choice.Missing { volume } ->
@@ -225,8 +225,8 @@ let family t ~record question =
     | Choice.Moved { volume; from } -> [ "moved"; volume; from ]
     | Choice.Removed_keeper { volume; must_copy } ->
       [ "removed_keeper"; volume; string_of_bool must_copy ]
-    | Choice.Copy_unfinished { source; source_present; can_keep } ->
-      [ "copy_unfinished"; source; string_of_bool source_present; string_of_bool can_keep ]
+    | Choice.Copy_unfinished { source; copy; source_present; can_keep } ->
+      [ "copy_unfinished"; source; copy; string_of_bool source_present; string_of_bool can_keep ]
     | Choice.Missing { volume } -> [ "missing"; volume ]
   in
   id_family ~prefix:id_prefix (t.created_at :: last_choice_at record :: about)
@@ -305,17 +305,17 @@ let write_ask ~base_path ~keeper_name ~ask_id ~failure ~context questions =
   Log.Keeper.info ~keeper_name "asked which work volume to use: %s" ask_id
 ;;
 
-let ask t ~record ~ask_id ~failure question =
+let offered_copy t = function
+  | Choice.Copy_unfinished { copy; _ } ->
+    if Names.is_copy_work_volume_name ~base_path:t.base_path ~keeper_name:t.keeper_name copy
+    then Some copy
+    else None
+  | Choice.Shared _ | Choice.Moved _ | Choice.Removed_keeper _ | Choice.Missing _ -> None
+;;
+
+let ask t ~ask_id ~failure question =
   let open Result.Syntax in
-  let unfinished =
-    match question, record with
-    | Choice.Copy_unfinished _, Some { Record.copying_to = Some copy; _ }
-      when Names.is_copy_work_volume_name ~base_path:t.base_path ~keeper_name:t.keeper_name copy ->
-      Some copy
-    | ( ( Choice.Shared _ | Choice.Moved _ | Choice.Removed_keeper _ | Choice.Copy_unfinished _
-        | Choice.Missing _ )
-      , (Some _ | None) ) -> None
-  in
+  let unfinished = offered_copy t question in
   let* about_volume = volume_question t ~going:unfinished question in
   let* questions =
     match unfinished with
@@ -391,7 +391,7 @@ let ask_next t ~record ~rows ~failure question =
     | Some { number; ask_id = _; resolution = _ } -> number + 1
   in
   let ask_id = family ^ string_of_int number in
-  let* () = ask t ~record ~ask_id ~failure question |> Result.map_error asking_failed in
+  let* () = ask t ~ask_id ~failure question |> Result.map_error asking_failed in
   withdraw_others ~base_path:t.base_path ~keeper_name:t.keeper_name ~keep:(Some ask_id) rows;
   Error (choice_waits ask_id)
 ;;
@@ -417,10 +417,10 @@ let answer_given question answers =
       (Choice.answers question))
 ;;
 
-let delete_unfinished_copies t =
+let delete_unfinished_copy t copy =
   match
     Copying.delete_unfinished ~run:t.run ~timeout_sec:t.timeout_sec ~base_path:t.base_path
-      ~keeper_name:t.keeper_name
+      ~keeper_name:t.keeper_name ~copy
   with
   | Ok () -> ()
   | Error detail ->
@@ -596,7 +596,7 @@ let rec settle t ~spent ~failure =
          | None ->
            ask_again
              ~failure:(Some "보기에 있는 답이 아니었습니다. 보기에서 골라 주세요.")
-         | Some answer -> carry_out t ~ask_id ~listed ~answers question answer))
+         | Some answer -> carry_out t ~ask_id ~record ~listed ~answers question answer))
 
 (* The volume in use is clear, and the operator may have chosen another one. *)
 and use_or_change t ~spent ~failure ~record ~listed ~rows ~current =
@@ -633,30 +633,30 @@ and use_or_change t ~spent ~failure ~record ~listed ~rows ~current =
       | Other.Nothing_chosen -> stay ~keep:None
       | Other.Not_offered_now ->
         stay_and_say (Some "고른 볼륨이 이제 없습니다. 지금 볼륨을 계속 씁니다.")
-      | Other.Chosen Other.Copy_it -> copy_in_background t ~ask_id ~source ~question:None
+      | Other.Chosen Other.Copy_it -> copy_in_background t ~ask_id ~source ~record ~question:None
       | Other.Chosen Other.Stay ->
-        change_record t ~ask_id ~after:ignore
+        change_record t ~ask_id ~record ~after:ignore
           (Record.staying ~base_path ~created_at ~volume:current ~shared_with:[])
       | Other.Chosen (Other.Switch_to volume) ->
-        change_record t ~ask_id ~after:ignore
+        change_record t ~ask_id ~record ~after:ignore
           (Record.switching ~base_path ~created_at ~source ~volume)
       | Other.Chosen Other.Start_empty ->
         let* volume = Choice.new_volume ~base_path ~keeper_name ~listed in
-        change_record t ~ask_id ~after:ignore
+        change_record t ~ask_id ~record ~after:ignore
           (Record.starting_empty ~base_path ~created_at ~source:(Some source) ~volume))
 
-and change_record t ~ask_id ~after change =
+and change_record t ~ask_id ~record ~after change =
   let open Result.Syntax in
   let { base_path; keeper_name; _ } = t in
   let* legacy_work = Names.work_volume_name ~keeper_name in
   let* () =
-    Record.update ~base_path ~keeper_name (fun record ->
+    Record.update ~base_path ~keeper_name ~expected:record (fun record ->
       Some (change ~legacy_work ~at:(Keeper_meta_contract.now_iso ()) record))
   in
   after ();
   settle t ~spent:(Some ask_id) ~failure:None
 
-and carry_out t ~ask_id ~listed ~answers question answer =
+and carry_out t ~ask_id ~record ~listed ~answers question answer =
   let open Result.Syntax in
   let { base_path; keeper_name; created_at; _ } = t in
   let source = Choice.source question in
@@ -665,13 +665,13 @@ and carry_out t ~ask_id ~listed ~answers question answer =
       Option.equal String.equal
         (chosen_id ~question_id:unfinished_question_id answers)
         (Some delete_choice_id)
-    then delete_unfinished_copies t
+    then Option.iter (delete_unfinished_copy t) (offered_copy t question)
   in
   match (answer : Record.answer) with
-  | Record.Copy -> copy_in_background t ~ask_id ~source ~question:(Some question)
+  | Record.Copy -> copy_in_background t ~ask_id ~source ~record ~question:(Some question)
   | Record.Start_empty ->
     let* volume = Choice.new_volume ~base_path ~keeper_name ~listed in
-    change_record t ~ask_id ~after
+    change_record t ~ask_id ~record ~after
       (Record.starting_empty ~base_path ~created_at
          ~source:(if List.mem source listed then Some source else None)
          ~volume)
@@ -682,15 +682,15 @@ and carry_out t ~ask_id ~listed ~answers question answer =
       | Choice.Moved _ | Choice.Removed_keeper _ | Choice.Copy_unfinished _ | Choice.Missing _ ->
         []
     in
-    change_record t ~ask_id ~after
+    change_record t ~ask_id ~record ~after
       (Record.staying ~base_path ~created_at ~volume:source ~shared_with)
 
 (* How long a copy takes depends on the files, so no turn waits for it. Without
    a [question] that holds the Keeper up, it goes on when the copy stops. *)
-and copy_in_background t ~ask_id ~source ~question =
+and copy_in_background t ~ask_id ~source ~record ~question =
   let { base_path; keeper_name; created_at; image; _ } = t in
   let key = key ~base_path ~keeper_name in
-  let before = Record.load ~base_path ~keeper_name in
+  let before = Ok record in
   let failed detail =
     Log.Keeper.warn ~keeper_name "%s" detail;
     if not (removed_since ~before (Record.load ~base_path ~keeper_name))
@@ -713,7 +713,7 @@ and copy_in_background t ~ask_id ~source ~question =
     match
       Copying.copy ~run:t.run ~run_helper:t.run_helper ~available_bytes:t.available_bytes
         ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at
-        ~now:Keeper_meta_contract.now_iso ~source ~image
+        ~now:Keeper_meta_contract.now_iso ~source ~image ~expected:record
         ~while_working:(Option.is_none question)
     with
     | Ok copy ->

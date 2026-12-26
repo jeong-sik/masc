@@ -22,11 +22,13 @@ val copy :
   now:(unit -> string) ->
   source:string ->
   image:string ->
+  expected:Keeper_microvm_volume_record.t option ->
   while_working:bool ->
   (string, string) result
 (** Copies [source] and returns the name of the copy, which is then the
     Keeper's volume. [source] is the volume the record names as last used, or
-    any when it names none. It is only read.
+    any when it names none. It is only read. [expected] is the record the
+    operator answered about. A retry cannot clear a different destination.
 
     [run_helper] runs the copy itself and has no time limit: how long it takes
     depends on the files. [available_bytes] is the room left on the disk that
@@ -60,9 +62,10 @@ val room :
     left, and as nothing when that cannot be read. *)
 
 val delete_unfinished :
-  run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> (unit, string) result
-(** Deletes the copies of this workspace that did not finish and are on the list
-    of leftovers. Nothing while a copy is being made. *)
+  run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> copy:string ->
+  (unit, string) result
+(** Deletes only [copy], and only if it is still an unfinished leftover
+    of this workspace and no copy is being made. *)
 
 val go_on_without_copy :
   run:run ->

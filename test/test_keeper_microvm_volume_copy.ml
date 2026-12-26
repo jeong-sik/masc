@@ -261,7 +261,7 @@ let copying_with ?(source = legacy) ?(run = run) ~run_helper machine =
       Ok machine.free)
     ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ~created_at
     ~now:(fun () -> copied_at)
-    ~source ~image:"image" ~while_working:false
+    ~source ~image:"image" ~expected:(record machine) ~while_working:false
 ;;
 
 let copying ?source machine = copying_with ?source ~run_helper:(run_helper machine) machine
@@ -329,7 +329,11 @@ let test_a_copy_that_stopped_starts_over () =
            (decide machine
             = Choice.Ask
                 (Choice.Copy_unfinished
-                   { source = legacy; source_present = true; can_keep = true }));
+                   { source = legacy
+                   ; copy = copy_name ~base_path:machine.base_path 1
+                   ; source_present = true
+                   ; can_keep = true
+                   }));
          let left = List.filter (fun volume -> volume <> legacy) machine.volumes in
          machine.stop <- Never;
          let copy = ok (copying machine) in
@@ -359,6 +363,29 @@ let test_a_keeper_whose_removal_stopped_can_copy () =
     mark_removed machine;
     let copy = ok (copying machine) in
     Alcotest.(check bool) "it starts on the copy" true (decide machine = Choice.Use copy))
+;;
+
+let test_forgetting_one_copy_keeps_an_earlier_one () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let first = copy_name ~base_path 1 in
+    let second = copy_name ~base_path 2 in
+    let retained = Some (Record.partial_copy_left ~base_path ~copy:first None) in
+    ok (Record.update ~base_path ~keeper_name (fun _ -> retained));
+    machine.volumes <- first :: machine.volumes;
+    let stop_before_publication argv =
+      let result = run_helper machine argv in
+      (* Removal did not see the new volume. Only the earlier leftover remains
+         on the record when the helper reports back. *)
+      ok (Record.update ~base_path ~keeper_name (fun _ -> retained));
+      result
+    in
+    Alcotest.(check bool) "the second copy cannot be published" true
+      (Result.is_error (copying_with ~run_helper:stop_before_publication machine));
+    Alcotest.(check (list string)) "only the unrecorded copy was removed" [ second ] machine.deleted;
+    Alcotest.(check (list string)) "the first remains on disk" [ first; legacy ] machine.volumes;
+    Alcotest.(check (list string)) "the first remains on the record" [ first ]
+      (Record.partial_copies (record machine)))
 ;;
 
 let test_a_copy_for_a_removed_keeper_is_not_used () =
@@ -646,6 +673,8 @@ let () =
             test_the_record_says_first_that_a_copy_is_made
         ; Alcotest.test_case "a copy that stopped starts over" `Quick
             test_a_copy_that_stopped_starts_over
+        ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
+            test_forgetting_one_copy_keeps_an_earlier_one
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
             test_a_keeper_whose_removal_stopped_can_copy
         ; Alcotest.test_case "a copy for a removed Keeper is not used" `Quick

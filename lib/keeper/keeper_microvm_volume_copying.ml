@@ -76,35 +76,29 @@ let free_copy_name ~base_path ~keeper_name ~listed =
 
 let check condition detail = if condition then Ok () else Error (detail ())
 
-let delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which =
+let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
   let open Result.Syntax in
-  let* record = Record.load ~base_path ~keeper_name in
-  match Record.of_this_folder ~base_path record with
-  | None | Some { Record.copying_to = Some _; _ } -> Ok ()
-  | Some { Record.copying_to = None; _ } as record ->
+  let* expected = Record.load ~base_path ~keeper_name in
+  match Record.of_this_folder ~base_path expected with
+  | Some ({ Record.copying_to = None; used; _ } as record)
+    when Names.is_copy_work_volume_name ~base_path ~keeper_name copy
+         && List.mem copy (Record.partial_copies (Some record))
+         && not (Option.fold ~none:false ~some:(fun current -> String.equal current.Record.volume copy) used) ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-    let unfinished =
-      List.filter
-        (fun volume ->
-           which volume && Names.is_copy_work_volume_name ~base_path ~keeper_name volume)
-        (Record.partial_copies record)
-    in
+    let* current = Record.load ~base_path ~keeper_name in
+    let* () = check (current = expected) (fun () -> "the record changed before the copy was deleted") in
     let (_ : Unix.process_status * string * string) =
       run ~timeout_sec
         (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
            ~container_name:(Helper.helper_name ~base_path ~keeper_name))
     in
     let* () =
-      match List.filter (fun volume -> List.mem volume listed) unfinished with
-      | [] -> Ok ()
-      | volume_names -> Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names
+      if List.mem copy listed
+      then Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ copy ]
+      else Ok ()
     in
-    Record.update ~base_path ~keeper_name (fun record ->
-      List.fold_left (fun record volume -> Record.deleted ~volume record) record unfinished)
-;;
-
-let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
-  delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which:(fun _ -> true)
+    Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume:copy)
+  | None | Some _ -> Ok ()
 ;;
 
 (* A helper of a server that stopped may still write to the copy. It goes with
@@ -115,9 +109,9 @@ let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
   match Record.stopped_while_working ~base_path ~created_at record with
   | None -> Ok ()
   | Some { Record.copy; working_on = _ } ->
-    let+ () = Record.update ~base_path ~keeper_name Record.copy_given_up in
+    let+ () = Record.update ~base_path ~keeper_name ~expected:record Record.copy_given_up in
     (match
-       delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which:(String.equal copy)
+       delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
      with
      | Ok () -> ()
      | Error detail ->
@@ -136,10 +130,10 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
     then Ok ()
     else
       let* () =
-        Record.update ~base_path ~keeper_name (fun record ->
+        Record.update ~base_path ~keeper_name ~expected:record (fun record ->
           Some (Record.partial_copy_left ~base_path ~copy record))
       in
-      delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name
+      delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
   in
   match forgotten with
   | Ok () -> ()
@@ -149,13 +143,14 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
 ;;
 
 let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
-      ~source ~image ~while_working =
+      ~source ~image ~expected ~while_working =
   let open Result.Syntax in
   let list () = Probe.list_apple_volumes ~run ~timeout_sec in
   let done_ =
     let* legacy_work = Names.work_volume_name ~keeper_name in
-    let* record = Record.load ~base_path ~keeper_name in
     let* listed = list () in
+    let* record = Record.load ~base_path ~keeper_name in
+    let* () = check (record = expected) (fun () -> "the volume record changed after the choice") in
     let* () =
       check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
     in

@@ -98,9 +98,11 @@ val load : base_path:string -> keeper_name:string -> (t option, string) result
     used meanwhile. *)
 
 val update :
-  base_path:string -> keeper_name:string -> (t option -> t option) -> (unit, string) result
+  base_path:string -> keeper_name:string -> ?expected:t option -> (t option -> t option) ->
+  (unit, string) result
 (** Reads, changes and writes the record, or writes nothing when it stays the
-    same. A record with no volume in it is deleted. *)
+    same. With [expected], refuses the change if the read no longer matches
+    the decision. A record with no volume in it is deleted. *)
 
 val of_this_folder : base_path:string -> t option -> t option
 (** [None] for a record that came with a copy of another folder: its path is

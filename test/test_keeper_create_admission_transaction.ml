@@ -626,7 +626,7 @@ activation_mode = "manual"
     (Option.is_none (Masc.Keeper_registry.get ~base_path:config.base_path keeper_name))
 ;;
 
-let check_name_conflict result =
+let check_name_conflict (result : Tool_result.result) =
   (match result with
    | Tool_result.Failed { effect_disposition = Proven_pre_effect; _ } -> ()
    | _ -> fail "the conflict did not confirm that the write was refused");

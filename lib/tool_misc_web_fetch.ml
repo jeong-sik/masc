@@ -384,6 +384,47 @@ and read_row before children =
       let after_bar = function "" -> "|" | cell -> "| " ^ cell in
       add_line (Row (String.concat " " (List.map after_bar cells))) before
 
+(* [Uri.of_string] raises on a host that starts with more digits than an [int]
+   holds. *)
+let resolve_link ~base href =
+  match Uri.of_string (String.trim href) with
+  | link -> Some (Uri.resolve "" base link)
+  | exception Failure _ -> None
+
+(* A page writes most of its links from its own address. Whoever reads the text
+   here asks for the next page by its whole address, so a link to another page
+   gets one. *)
+let whole_address ~page ~base href =
+  let same_page address =
+    Uri.equal (Uri.with_fragment address None) (Uri.with_fragment page None)
+  in
+  match resolve_link ~base href with
+  | Some address when not (valid_url href || same_page address) -> Uri.to_string address
+  | Some _ | None -> href
+
+let rec with_whole_addresses ~page ~base = function
+  | Markup_document.Text _ as text -> text
+  | Markup_document.Element element ->
+    let attribute = function
+      | (("", "href") as name), href when String.equal element.name "a" ->
+        name, whole_address ~page ~base href
+      | attribute -> attribute
+    in
+    Markup_document.Element
+      { element with
+        attributes = List.map attribute element.attributes
+      ; children = List.map (with_whole_addresses ~page ~base) element.children
+      }
+
+(* The links of a page start from its own address, unless its first
+   [<base href>] names another. *)
+let link_base ~page document =
+  let base =
+    Markup_document.elements_named "base" document
+    |> List.find_map (Markup_document.attribute "href")
+  in
+  Option.value (Option.bind base (resolve_link ~base:page)) ~default:page
+
 let render mode nodes =
   let reading = List.fold_left (read mode) nothing_read nodes in
   match mode with
@@ -426,24 +467,34 @@ type page =
   ; source : extraction_source
   }
 
-let read_page ~extract_mode ~content_kind body =
+let read_html ~extract_mode ~url text =
+  let document = Markup_document.parse_html_text text in
+  let readable, source = select_readable_nodes document in
+  let page = Uri.of_string url in
+  let base = link_base ~page document in
+  { title = title_of document
+  ; description = description_of document
+  ; text = render extract_mode (List.map (with_whole_addresses ~page ~base) readable)
+  ; source
+  }
+
+(* Indentation and blank lines are part of a source file. Only its line ends are
+   made alike. *)
+let read_source text =
+  let text =
+    String_util.replace_substring ~needle:"\r\n" ~by:"\n" text
+    |> String.drop_last_while Char.Ascii.is_white
+  in
+  { title = None; description = None; text; source = Raw_text }
+
+(* [Error name] is a page in an encoding that is not read here. *)
+let read_page ~extract_mode ~content_kind ~content_type ~url body =
   match content_kind with
   | Html ->
-    let document = Markup_document.parse_html body in
-    let readable, source = select_readable_nodes document in
-    { title = title_of document
-    ; description = description_of document
-    ; text = render extract_mode readable
-    ; source
-    }
-  | Plain_text | Json_text | Xml_text ->
-    (* Indentation and blank lines are part of a source file. Only its line
-       ends are made alike. *)
-    let text =
-      String_util.replace_substring ~needle:"\r\n" ~by:"\n" body
-      |> String.drop_last_while Char.Ascii.is_white
-    in
-    { title = None; description = None; text; source = Raw_text }
+    Page_encoding.read_markup ~content_type body |> Result.map (read_html ~extract_mode ~url)
+  | Xml_text -> Page_encoding.read_markup ~content_type body |> Result.map read_source
+  | Plain_text | Json_text ->
+    Page_encoding.read_text ~content_type body |> Result.map read_source
 
 (* Deterministic truncation, following the head/tail window Hermes uses
    for web extracts: keep the opening three quarters and the closing
@@ -855,6 +906,7 @@ type fetch_failure =
   | Invalid_redirect of string  (* redirect target is not a typed HTTP(S) URL *)
   | Redirect_limit_exceeded
   | Unsupported_content_type of string
+  | Unsupported_encoding of string
   | Destination_refused of Outbound_address.host_refusal
       (* the host's resolved addresses, or its lookup, did not admit it *)
   | Resolution_unavailable      (* no network context to resolve the host *)
@@ -893,6 +945,8 @@ let fetch_failure_to_string = function
       Printf.sprintf "redirect limit exceeded (max %d)" max_redirects
   | Unsupported_content_type content_type ->
       Printf.sprintf "unsupported content type: %s" content_type
+  | Unsupported_encoding name ->
+      Printf.sprintf "the page is in %s, a character encoding this tool does not read" name
   | Destination_refused refusal ->
       "destination refused: " ^ Outbound_address.host_refusal_to_string refusal
   | Resolution_unavailable -> "fetch failed: no network context to resolve the host"
@@ -904,9 +958,9 @@ let fetch_failure_class : fetch_failure -> Tool_result.tool_failure_class =
   | No_http_status -> Tool_result.Runtime_failure
   | Invalid_redirect _ -> Tool_result.Workflow_rejection
   | Redirect_limit_exceeded -> Tool_result.Runtime_failure
-  (* The address answered, and what it holds is not text. Another address or
-     another tool can succeed. *)
-  | Unsupported_content_type _ -> Tool_result.Workflow_rejection
+  (* The address answered, and what it holds is not text, or not text that can
+     be read here. Another address or another tool can succeed. *)
+  | Unsupported_content_type _ | Unsupported_encoding _ -> Tool_result.Workflow_rejection
   (* A name that resolves where the boundary forbids is the same caller-input
      violation as that address written as a literal. A name that does not
      resolve is what curl's own lookup reported as exit 6. *)
@@ -1082,31 +1136,34 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
               let on_pool job =
                 Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ job
               in
-              let page, total_chars =
+              match
                 on_pool (fun () ->
-                  let page = read_page ~extract_mode ~content_kind response.body in
-                  page, String_util.utf8_length page.text)
-              in
-              let offload =
-                offload_full_text ?base_path ~source_url:response.final_url
-                  ~title:page.title ~fetched_at_unix
-              in
-              let shown =
-                if total_chars <= max_chars
-                then Whole { text = page.text; stored = None }
-                else
-                  let offloaded = offload page.text in
-                  on_pool (fun () ->
-                    Window (cut (stored_text ~offloaded page.text) ~max_chars))
-              in
-              Ok (response, status, content_kind, page, shown, offload))
+                  read_page ~extract_mode ~content_kind ~content_type:response.content_type
+                    ~url:response.final_url response.body
+                  |> Result.map (fun page -> page, String_util.utf8_length page.text))
+              with
+              | Error name -> Error (Unsupported_encoding name)
+              | Ok (page, total_chars) ->
+                let offload =
+                  offload_full_text ?base_path ~source_url:response.final_url
+                    ~title:page.title ~fetched_at_unix
+                in
+                let shown =
+                  if total_chars <= max_chars
+                  then Whole { text = page.text; stored = None }
+                  else
+                    let offloaded = offload page.text in
+                    on_pool (fun () ->
+                      Window (cut (stored_text ~offloaded page.text) ~max_chars))
+                in
+                Ok (response, status, content_kind, page, shown, offload))
       | Some status -> Error (Http_status status)
       | None -> Error No_http_status)
 
 (* Typed result.
    Failure-class assignments live with construction:
    - [Workflow_rejection]: caller-input violation (invalid URL), or a URL
-                           whose content is not text.
+                           whose content is not text that can be read.
    - [Dependency_unavailable]: transport failure or an upstream HTTP response
                            without the requested representation. The class
                            does not establish that retry will succeed.
@@ -1207,7 +1264,8 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                  Some (`Assoc [ "upstream_http_status", `Int status ])
              | Transport_error _ | No_http_status | Invalid_redirect _
              | Redirect_limit_exceeded | Unsupported_content_type _
-             | Destination_refused _ | Resolution_unavailable -> None
+             | Unsupported_encoding _ | Destination_refused _
+             | Resolution_unavailable -> None
            in
            Error
              (Tool_result.make_err

@@ -1,0 +1,41 @@
+; Page_encoding — the text of a web page, whatever encoding its bytes are in.
+;
+; Each .txt file has the letters of one encoding. They are the index files of the
+; Encoding Standard (https://encoding.spec.whatwg.org/#indexes, 2024-09-18), laid
+; out by byte as read_table in page_encoding.ml describes: gbk.txt is
+; index-gb18030.txt, shift-jis.txt is index-jis0208.txt, and the others keep the
+; name of their file there.
+
+(include_subdirs no)
+
+(library
+ (name masc_page_encoding)
+ (public_name masc.page_encoding)
+ (wrapped false)
+ (modules page_encoding page_encoding_tables)
+ (private_modules page_encoding_tables)
+ (flags
+  (:standard -w +4 -w +33))
+ (libraries masc.markup_document masc.string_util))
+
+(rule
+ (target page_encoding_tables.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (progn
+    (echo "let big5 = {table|")
+    (cat %{dep:big5.txt})
+    (echo "|table}\nlet euc_kr = {table|")
+    (cat %{dep:euc-kr.txt})
+    (echo "|table}\nlet gbk = {table|")
+    (cat %{dep:gbk.txt})
+    (echo "|table}\nlet iso_8859_15 = {table|")
+    (cat %{dep:iso-8859-15.txt})
+    (echo "|table}\nlet shift_jis = {table|")
+    (cat %{dep:shift-jis.txt})
+    (echo "|table}\nlet windows_1251 = {table|")
+    (cat %{dep:windows-1251.txt})
+    (echo "|table}\nlet windows_1252 = {table|")
+    (cat %{dep:windows-1252.txt})
+    (echo "|table}\n")))))

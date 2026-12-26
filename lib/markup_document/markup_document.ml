@@ -103,10 +103,17 @@ let with_character_numbers source =
   copy 0 0;
   Buffer.contents fixed
 
-let html_signals source =
-  source |> with_character_numbers |> Markup.string |> Markup.parse_html |> Markup.signals
+let html_signals ?encoding source =
+  source
+  |> with_character_numbers
+  |> Markup.string
+  |> Markup.parse_html ?encoding
+  |> Markup.signals
 
-let parse_html source = source |> html_signals |> trees ~element:html_element
+let parse_html source = trees ~element:html_element (html_signals source)
+
+let parse_html_text text =
+  trees ~element:html_element (html_signals ~encoding:Markup.Encoding.utf_8 text)
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of

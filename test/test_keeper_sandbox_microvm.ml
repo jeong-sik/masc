@@ -1178,8 +1178,6 @@ let test_live_turn_runtime_cat () =
 
 (* A workspace whose config root exists, as the Docker lane mounts it. *)
 
-let env_container_root = "/keeper"
-
 let with_config_base f =
   let root =
     Filename.concat

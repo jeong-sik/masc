@@ -1,6 +1,6 @@
 /** A draft where it is small: one leaf of a bundle, or a sheet of its own. */
 
-import { useEffect, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import type { Shelf } from './design-pictures'
@@ -17,6 +17,15 @@ export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | und
       ${picture?.kind === 'failed' && html`<span>${picture.say}</span>`}
       ${children}
     </span>`
+}
+
+const places = new Map<string, number>()
+
+/** What the person scrolls. Whoever comes back from something that lies on it finds it at the same place. */
+export function useTable(name: string) {
+  const table = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { table.current?.scrollTo({ top: places.get(name) ?? 0, behavior: 'instant' }) }, [name])
+  return { table, onScroll() { if (table.current !== null) places.set(name, table.current.scrollTop) } }
 }
 
 /** Which of these pictures the person has come near to, by less than a screen. */

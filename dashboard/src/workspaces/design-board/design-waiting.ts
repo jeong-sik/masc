@@ -1,6 +1,6 @@
 /** 「볼 것」: the questions that wait for a person, and below them every design there is. */
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
@@ -8,7 +8,7 @@ import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
-import { Leaf, useNear } from './design-leaf'
+import { Leaf, useNear, useTable } from './design-leaf'
 import { troubleIn } from './design-store'
 
 /** The frame in which the question opens: its pictures are here by then. */
@@ -53,7 +53,7 @@ export function DesignWaiting({ board }: { board: Board }) {
   const known = front.kind === 'known' ? front.value : undefined
   const waiting = known?.waiting.filter(counter.waits) ?? []
   const designs = known?.designs ?? []
-  const table = useRef<HTMLDivElement>(null)
+  const { table, onScroll } = useTable(installationId)
 
   useEffect(() => store.watchFront(), [store])
   // Those of the questions come whether they are in view or not: whoever opens one finds them there.
@@ -62,7 +62,7 @@ export function DesignWaiting({ board }: { board: Board }) {
   useEffect(() => shelf.want(pictures), [shelf, pictures.join()])
 
   return html`
-    <div ref=${table} className="db-table">
+    <div ref=${table} className="db-table" onScroll=${onScroll}>
       <header className="db-title">
         <a className="db-sign db-out" href=${`#${entityPath(ROUTE.lanesAddons, installationId)}`} aria-label="플러그인 보기" title="플러그인 보기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

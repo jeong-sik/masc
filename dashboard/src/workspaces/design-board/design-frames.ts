@@ -1,8 +1,11 @@
-/** The frames in which the drafts of a question were drawn. */
+/** The frames in which drafts were drawn. */
 
 import type { Draft, Round, Shot } from './design-answers'
 
 export interface Frame { readonly name: string; readonly width: number }
+
+/** Drafts of one design as they lie before a person, from the left. */
+export type Lot = Pick<Round, 'design' | 'order' | 'shown'>
 
 /** How a draft is called while the person chooses: by its turn in the lot, never by its number. */
 export const nameOf = (index: number) => `${index + 1}번`
@@ -10,14 +13,14 @@ export const nameOf = (index: number) => `${index + 1}번`
 /** A page may be this much wider than the window: beside another one it is drawn smaller in any case. */
 const WIDER = 1.2
 
-export const shotOf = (round: Round, draft: number, frame: string): Shot | undefined =>
-  round.shown[draft]?.find(shot => shot.frame === frame)
+export const shotOf = ({ shown }: Lot, draft: number, frame: string): Shot | undefined =>
+  shown[draft]?.find(shot => shot.frame === frame)
 
 /** Every frame that one of the drafts has, the narrowest first. */
-export function framesOf(round: Round): readonly Frame[] {
+export function framesOf({ order, shown }: Lot): readonly Frame[] {
   const widths = new Map<string, number>()
-  for (const draft of round.order) {
-    for (const { frame, width } of round.shown[draft] ?? []) widths.set(frame, Math.max(width, widths.get(frame) ?? 0))
+  for (const draft of order) {
+    for (const { frame, width } of shown[draft] ?? []) widths.set(frame, Math.max(width, widths.get(frame) ?? 0))
   }
   return [...widths].map(([name, width]) => ({ name, width })).sort((one, other) => one.width - other.width)
 }
@@ -42,5 +45,5 @@ export function whyNoPicture({ state, why = '' }: Draft): string | null {
 }
 
 /** The pictures of these frames, all drafts of one frame before those of the next. */
-export const picturesIn = (round: Round, frames: readonly (Frame | undefined)[]): readonly string[] =>
-  frames.flatMap(frame => round.order.flatMap(draft => (frame && shotOf(round, draft, frame.name)?.picture) ?? []))
+export const picturesIn = (lot: Lot, frames: readonly (Frame | undefined)[]): readonly string[] =>
+  frames.flatMap(frame => lot.order.flatMap(draft => (frame && shotOf(lot, draft, frame.name)?.picture) ?? []))

@@ -15,7 +15,9 @@ const UNDER_THE_END = 88
 /** One draft on the stage. */
 export interface Sheet {
   readonly draft: number
+  /** How it is called here, and the number that stands for that where there is little room. */
   readonly name: string
+  readonly number: number
   /** Its page in the frame on display. */
   readonly shot: Shot | undefined
 }

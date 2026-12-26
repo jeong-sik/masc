@@ -1,15 +1,15 @@
 /** 「내력」: how a design came to be, the newest first. */
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { designBoardPath, designQuestionLink } from '../../routes/paths'
+import { designBoardPath, designDraftLink, designQuestionLink } from '../../routes/paths'
 import type { Draft, Facet, Release, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, Reasons, saidIn } from './design-hand'
-import { Leaf, useNear } from './design-leaf'
+import { Leaf, useNear, useTable } from './design-leaf'
 import { sayingOf } from './design-marks'
 import { glassOf } from './design-pinning'
 import { troubleIn, type Design } from './design-store'
@@ -42,22 +42,25 @@ const placeOf = (design: string, address: string) =>
   (address.startsWith(`${design}/`) ? `시안 ${address.slice(design.length + 1)}` : address)
 
 function Drawn({ board, design: { design, drafts }, draft }: { board: Board; design: Design; draft: Draft }) {
-  const { shelf, pins } = board
+  const { installationId, shelf, pins } = board
   const from = drafts.find(({ n }) => n === draft.from)
   const missing = whyNoPicture(draft)
   const words = pins.of(design).filter(word => word.draft === draft.n && word.way.kind === 'kept')
+  const link = (n: number) => `#${designDraftLink(installationId, design, n)}`
   return html`
     <li className="db-drawn">
-      <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(draft)} /></span>
+      <a className="db-leaves db-loose" href=${link(draft.n)} aria-label=${`시안 ${draft.n} 보기`}>
+        <${Leaf} shelf=${shelf} shot=${faceOf(draft)} />
+      </a>
       <div>
         <h2>시안 <b>${draft.n}</b></h2>
         ${missing !== null && html`<p>${missing}</p>`}
         ${draft.note !== '' && html`<p>${draft.note}</p>`}
         ${draft.from !== null && html`
-          <p className="db-from">
+          <a className="db-from" href=${link(draft.from)}>
             ${from !== undefined && html`<span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(from)} /></span>`}
             시안 ${draft.from}에서 고침
-          </p>`}
+          </a>`}
         ${draft.wears !== null && html`<p>바탕은 ${placeOf(design, draft.wears)}에서</p>`}
         ${(Object.entries(draft.took) as [Facet, string][]).map(([facet, address]) => html`
           <p key=${facet} className="db-from">
@@ -118,7 +121,7 @@ function Out({ release: { version, draft, chosen, who, at } }: { release: Releas
 
 export function DesignStory({ board, design: name }: { board: Board; design: string }) {
   const { installationId, store, shelf } = board
-  const table = useRef<HTMLDivElement>(null)
+  const { table, onScroll } = useTable(`${installationId}/${name}`)
   const known = store.design(name).value
   const design = known.kind === 'known' ? known.value : undefined
   const story = design === undefined ? [] : storyOf(design)
@@ -130,7 +133,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
   useEffect(() => shelf.want(near), [shelf, near.join()])
 
   return html`
-    <div ref=${table} className="db-table">
+    <div ref=${table} className="db-table" onScroll=${onScroll}>
       <header className="db-title">
         <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

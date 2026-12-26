@@ -56,6 +56,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+@media (hover: hover) {
+  .db-drawn > a:hover {
+    transform: translateY(-4px);
+  }
+
+  a.db-from:hover {
+    text-decoration: underline;
+  }
+}
+
 /* What it comes from: the sheet before it, or a strap that was cut from another one. */
 .db-from {
   display: flex;

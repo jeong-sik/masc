@@ -3,9 +3,9 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
 import './design-look.css'
 import { html } from '../../lib/html'
-import type { Round } from './design-answers'
-import { nameOf, shotOf, type Frame } from './design-frames'
+import type { Frame } from './design-frames'
 import type { Shelf } from './design-pictures'
+import type { Sheet } from './design-stage'
 import type { Stand } from './design-stand'
 
 /** A tap brings a draft. A finger that stays this long only looks at it, and lets it go when it lifts. */
@@ -35,12 +35,11 @@ function useTapOrStay(tap: () => void, stay: () => void, letGo: () => void) {
   }
 }
 
-function Thumb({ shelf, sha, index, stand, held }: {
-  shelf: Shelf; sha: string | undefined; index: number; stand: Stand; held: boolean
+function Thumb({ shelf, sheet: { name, number, shot }, index, stand, held }: {
+  shelf: Shelf; sheet: Sheet; index: number; stand: Stand; held: boolean
 }) {
-  const picture = sha === undefined ? undefined : shelf.picture(sha).value
+  const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
-  const name = nameOf(index)
   const stands = stand.standing.includes(index)
   const thumb = useRef<HTMLButtonElement>(null)
   // On a phone a long row of them goes along with the swiping.
@@ -53,21 +52,18 @@ function Thumb({ shelf, sha, index, stand, held }: {
       <span className="db-thumb-face">
         ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
       </span>
-      <span className="db-thumb-name" aria-hidden="true">${index + 1}</span>
+      <span className="db-thumb-name" aria-hidden="true">${number}</span>
     </button>`
 }
 
 /** `tied` is what is marked on all of them together. */
-export function DesignThumbs({ shelf, round, frame, stand, chosen, tied }: {
-  shelf: Shelf; round: Round; frame: string; stand: Stand; chosen: number | null; tied: 'alike' | 'none' | undefined
+export function DesignThumbs({ shelf, sheets, stand, chosen, tied }: {
+  shelf: Shelf; sheets: readonly Sheet[]; stand: Stand; chosen: number | null; tied?: 'alike' | 'none' | undefined
 }) {
   return html`
     <div className="db-thumbs" role="group" aria-label="시안 고르기" data-tied=${tied}>
-      ${round.order.map((draft, index) => html`
-        <${Thumb}
-          key=${draft} shelf=${shelf} sha=${shotOf(round, draft, frame)?.picture} index=${index} stand=${stand}
-          held=${chosen === index}
-        />`)}
+      ${sheets.map((sheet, index) => html`
+        <${Thumb} key=${sheet.draft} shelf=${shelf} sheet=${sheet} index=${index} stand=${stand} held=${chosen === index} />`)}
     </div>`
 }
 

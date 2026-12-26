@@ -1,0 +1,46 @@
+/* What the engine found in a draft: its promises, and its own words. */
+
+.db-findings {
+  color: var(--db-ink);
+  line-height: 1.55;
+}
+
+.db-findings h2 {
+  font-size: var(--fs-16);
+  font-weight: 700;
+}
+
+.db-findings ul {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  list-style: none;
+}
+
+.db-findings :is(li, pre) {
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+}
+
+.db-findings strong {
+  display: block;
+  color: var(--db-ink);
+  font-weight: 600;
+}
+
+.db-findings pre {
+  margin-top: var(--sp-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.db-bar > .db-key {
+  margin-left: auto;
+}
+
+@container db-room (width >= 1000px) {
+  .db-room .db-hand.db-findings {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}

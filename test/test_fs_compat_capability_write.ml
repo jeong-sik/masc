@@ -2962,6 +2962,18 @@ let () =
             (test_create_primary_failure_survives_cleanup_cancellation ~fs)
         ; test_case "precommit cancellation" `Quick
             (test_precommit_cancellation_cleans_staging ~stage:Fs_compat.Write_payload ~fs)
+        ; test_case "cancellation as the stage directory is made" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Create_staging_directory
+               ~fs)
+        ; test_case "cancellation before the stage directory is looked at" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Inspect_staging_directory
+               ~fs)
+        ; test_case "cancellation before the stage directory is opened" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Acquire_staging_directory
+               ~fs)
         ; test_case "cancellation as the payload is made" `Quick
             (test_precommit_cancellation_cleans_staging
                ~stage:Fs_compat.Inspect_open_resource

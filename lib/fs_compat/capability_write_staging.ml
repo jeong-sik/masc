@@ -1,41 +1,13 @@
-(** What a publication keeps beside its target until the rename.
-
-    A write makes one stage directory in the target's own parent and puts its
-    payload there. The recovery record is written first, so a process that dies
-    leaves a record that names whatever is still on disk. Every change to the
-    disk is noted in {!t} before anything can stop the write, for
-    [Capability_write_cleanup] to undo.
-
-    This module is private to [fs_compat_internal] and has no interface file. *)
-
 open Capability_write_model
 open Capability_write_step
 
 type path = Eio.Fs.dir_ty Eio.Path.t
 
-(* [identity] is [None] until the write has looked at the file it made. *)
 type file =
   { entry : path
   ; mutable identity : resource_identity option
   }
 
-type directory =
-  { path : path
-  ; leaf : string
-  ; mutable created : resource_identity option
-  ; handle : Eio.File.ro_ty Eio.Resource.t option ref
-  ; mutable gone : bool (* removed, or renamed to the target *)
-  ; mutable parent_synced : bool (* since the last change of its name *)
-  }
-
-type stage =
-  | Unnamed
-  | Named of path (* recorded, and no mkdir of ours has answered yet *)
-  | Made of directory
-
-(* A file is written as an entry of the stage directory. For a directory
-   payload the stage directory is itself what will be renamed, and [seal] is a
-   second handle on it, to change its mode and to sync it. *)
 type staged_directory =
   { root : path
   ; root_identity : resource_identity
@@ -49,12 +21,32 @@ type staged =
   | Staged_file of file
   | Staged_directory of staged_directory
 
-type record =
-  | No_record
+type progress =
   | Prepared of Recovery.prepared
-  | Binding (* the store may hold either record *)
-  | Bound of Recovery.bound
+  | Binding
+  | Bound of
+      { bound : Recovery.bound
+      ; staged : staged option
+      }
   | Discharging
+
+type directory =
+  { path : path
+  ; leaf : string
+  ; handle : Eio.File.ro_ty Eio.Resource.t option ref
+  ; mutable identity : resource_identity option
+  ; mutable progress : progress
+  ; mutable gone : bool
+  ; mutable parent_synced : bool
+  }
+
+type stage =
+  | Unnamed
+  | Named of
+      { path : path
+      ; prepared : Recovery.prepared
+      }
+  | Made of directory
 
 type t =
   { before_stage : capability_write_stage -> unit
@@ -66,8 +58,6 @@ type t =
   ; store : Recovery.store
   ; target_effect : capability_write_target_effect ref
   ; mutable stage : stage
-  ; mutable staged : staged option
-  ; mutable record : record
   ; writer : Eio.File.rw_ty Eio.Resource.t option ref
   ; sealer : Eio.File.ro_ty Eio.Resource.t option ref
   }
@@ -82,18 +72,29 @@ let create ~before_stage ~sw ~parent ~target ~publication ~payload ~store ~targe
   ; store
   ; target_effect
   ; stage = Unnamed
-  ; staged = None
-  ; record = No_record
   ; writer = ref None
   ; sealer = ref None
   }
 ;;
 
+let staged t =
+  match t.stage with
+  | Made { progress = Bound { staged; _ }; _ } -> staged
+  | Made { progress = Prepared _ | Binding | Discharging; _ } | Unnamed | Named _ -> None
+;;
+
+let note_gone (directory : directory) = directory.gone <- true
+let note_parent_synced (directory : directory) = directory.parent_synced <- true
+
 let transition t ~stage ~recovery_phase operation =
   run_recovery_transition ~before_stage:t.before_stage ~stage ~recovery_phase operation
 ;;
 
-(** {1 The stage directory} *)
+(* {1 The stage directory} *)
+
+let require_directory ~stage (stat : Eio.File.Stat.t) =
+  if stat.kind <> `Directory then raise_failure stage (Unexpected_resource_kind stat.kind)
+;;
 
 let preserve_collision t prepared path =
   let found =
@@ -112,6 +113,46 @@ let preserve_collision t prepared path =
   ()
 ;;
 
+type made =
+  { directory : directory
+  ; made_identity : resource_identity
+  ; prepared : Recovery.prepared
+  }
+
+(* [None] when the name is taken. The caller keeps a cancellation from coming
+   between the mkdir and the look at what it made: without its identity the
+   cleanup cannot tell the directory from another and has to leave it. *)
+let make_named_directory t prepared ~path ~leaf =
+  let before_stage = t.before_stage in
+  let mkdir () =
+    match Eio.Path.mkdir ~perm:staging_directory_permissions path with
+    | () ->
+      let directory =
+        { path
+        ; leaf
+        ; handle = ref None
+        ; identity = None
+        ; progress = Prepared prepared
+        ; gone = false
+        ; parent_synced = false
+        }
+      in
+      t.stage <- Made directory;
+      Some directory
+    | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) -> None
+  in
+  run_stage ~before_stage Create_staging_directory mkdir
+  |> Option.map (fun directory ->
+    let made_identity =
+      run_stage ~before_stage Inspect_staging_directory (fun () ->
+        let found = Eio.Path.stat ~follow:false path in
+        require_directory ~stage:Inspect_staging_directory found;
+        resource_identity_of_stat found)
+    in
+    directory.identity <- Some made_identity;
+    { directory; made_identity; prepared })
+;;
+
 (* The record names the directory, so a name that is taken needs a new record.
    The old one is kept as evidence of what was found there. *)
 let rec make_directory t ~locator =
@@ -127,40 +168,18 @@ let rec make_directory t ~locator =
            ~locator
            ~permissions:t.target.permissions)
   in
-  t.record <- Prepared prepared;
   let leaf = Recovery.stage_name (Recovery.prepared_operation_id prepared) in
   let path = Eio.Path.(t.parent / leaf) in
-  t.stage <- Named path;
-  let made =
-    Eio.Cancel.protect (fun () ->
-      run_stage ~before_stage:t.before_stage Create_staging_directory (fun () ->
-        match Eio.Path.mkdir ~perm:staging_directory_permissions path with
-        | () ->
-          let directory =
-            { path
-            ; leaf
-            ; created = None
-            ; handle = ref None
-            ; gone = false
-            ; parent_synced = false
-            }
-          in
-          t.stage <- Made directory;
-          Some directory
-        | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) -> None))
-  in
-  match made with
-  | Some directory -> prepared, directory
+  t.stage <- Named { path; prepared };
+  match Eio.Cancel.protect (fun () -> make_named_directory t prepared ~path ~leaf) with
+  | Some made ->
+    Eio.Fiber.check ();
+    made
   | None ->
     preserve_collision t prepared path;
-    t.record <- No_record;
     t.stage <- Unnamed;
     Eio.Fiber.check ();
     make_directory t ~locator
-;;
-
-let require_directory ~stage (stat : Eio.File.Stat.t) =
-  if stat.kind <> `Directory then raise_failure stage (Unexpected_resource_kind stat.kind)
 ;;
 
 type opened =
@@ -169,15 +188,8 @@ type opened =
   ; opened_identity : resource_identity
   }
 
-let open_directory t directory =
+let open_directory t { directory; made_identity = identity; _ } =
   let before_stage = t.before_stage in
-  let identity =
-    run_stage ~before_stage Inspect_staging_directory (fun () ->
-      let lexical = Eio.Path.stat ~follow:false directory.path in
-      require_directory ~stage:Inspect_staging_directory lexical;
-      resource_identity_of_stat lexical)
-  in
-  directory.created <- Some identity;
   let within, file =
     run_stage ~before_stage Acquire_staging_directory (fun () ->
       let within : path = Eio.Path.open_dir ~sw:t.sw directory.path in
@@ -200,8 +212,8 @@ let open_directory t directory =
 ;;
 
 (* From here the record also says which directory it is. *)
-let bind t prepared opened =
-  t.record <- Binding;
+let bind t { directory; prepared; _ } opened =
+  directory.progress <- Binding;
   let bound =
     transition t ~stage:Bind_recovery_obligation ~recovery_phase:Recovery_bind (fun () ->
       Recovery.bind
@@ -210,15 +222,15 @@ let bind t prepared opened =
         ~stage_identity:
           (recovery_identity ~stage:Bind_recovery_obligation opened.opened_identity))
   in
-  t.record <- Bound bound;
+  directory.progress <- Bound { bound; staged = None };
   bound
 ;;
 
-(** {1 The payload} *)
+(* {1 The payload} *)
 
 let payload_leaf = "payload"
 
-let verify_file ~before_stage ~stage file =
+let verify_file ~before_stage ~stage (file : file) =
   verify_path_identity
     ~before_stage
     ~stage
@@ -257,7 +269,7 @@ let set_final_directory_mode ~before_stage t seal =
   sync_open_directory_file ~before_stage ~stage:Sync_payload seal
 ;;
 
-let write_directory t directory opened captured =
+let write_directory t directory ~note opened captured =
   let before_stage = t.before_stage in
   let staged =
     Eio.Cancel.protect (fun () ->
@@ -282,7 +294,7 @@ let write_directory t directory opened captured =
           ; files = []
           }
         in
-        t.staged <- Some (Staged_directory staged);
+        note (Staged_directory staged);
         set_open_directory_permissions ~before_stage seal;
         staged))
   in
@@ -298,14 +310,15 @@ let write_directory t directory opened captured =
   staged
 ;;
 
-let write_payload t directory opened =
+let write_payload t directory opened bound =
+  let note staged = directory.progress <- Bound { bound; staged = Some staged } in
   match t.payload with
   | File_payload content ->
-    let own file = t.staged <- Some (Staged_file file) in
+    let own file = note (Staged_file file) in
     let entry = Eio.Path.(opened.within / payload_leaf) in
     Staged_file (write_file t ~own ~permissions:t.target.permissions entry content)
   | Directory_payload captured ->
-    Staged_directory (write_directory t directory opened captured)
+    Staged_directory (write_directory t directory ~note opened captured)
 ;;
 
 let verify_staged ~before_stage ~stage = function
@@ -336,7 +349,7 @@ let check_sealed t staged =
   set_final_directory_mode ~before_stage t staged.seal
 ;;
 
-(** {1 After the rename} *)
+(* {1 After the rename} *)
 
 let remove_empty_directory t directory opened =
   let before_stage = t.before_stage in
@@ -346,10 +359,10 @@ let remove_empty_directory t directory opened =
     ~stage:Verify_staging_directory_identity
     ~expected_kind:`Directory
     directory.path
-    directory.created;
+    directory.identity;
   run_stage ~before_stage Remove_staging_directory (fun () ->
     Eio.Path.rmdir directory.path);
-  directory.gone <- true
+  note_gone directory
 ;;
 
 let settle t staged directory opened bound =
@@ -357,12 +370,12 @@ let settle t staged directory opened bound =
   (match staged with
    | Staged_file _ -> remove_empty_directory t directory opened
    | Staged_directory _ ->
-     directory.gone <- true;
+     note_gone directory;
      close_open_resource ~before_stage ~stage:Close_payload t.sealer);
   close_open_resource ~before_stage ~stage:Close_staging_directory directory.handle;
   sync_parent_capability ~before_stage ~stage:Sync_parent ~sw:t.sw t.parent;
-  directory.parent_synced <- true;
-  t.record <- Discharging;
+  note_parent_synced directory;
+  directory.progress <- Discharging;
   let (_ : Recovery.discharge_outcome) =
     transition
       t

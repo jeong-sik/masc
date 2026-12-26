@@ -121,8 +121,9 @@ let hold_target ~sw ~before_stage ~publication ~parent (target : capability_publ
   { path; parent_identity; before; locator = locate target ~parent_identity ~before }
 ;;
 
-(* A new entry of the parent waits for replacements that are being renamed, so
-   a replacement says when it is at that point. *)
+(* No new entry of the parent may be written while a replacement beside it is
+   being renamed, so a replacement says when it is at that point. Whichever
+   comes second is refused. *)
 let with_publication_lease (t : Staging.t) held publish =
   match held.before with
   | Recovery.Absent -> publish ()
@@ -199,10 +200,12 @@ let publish (t : Staging.t) ~before_publish held staged directory opened =
 ;;
 
 let write (t : Staging.t) ~before_publish held =
-  let prepared, directory = Staging.make_directory t ~locator:held.locator in
-  let opened = Staging.open_directory t directory in
-  let bound = Staging.bind t prepared opened in
-  let staged = Staging.write_payload t directory opened in
+  let ({ Staging.directory; _ } as made) =
+    Staging.make_directory t ~locator:held.locator
+  in
+  let opened = Staging.open_directory t made in
+  let bound = Staging.bind t made opened in
+  let staged = Staging.write_payload t directory opened bound in
   Eio.Fiber.check ();
   Eio.Cancel.protect (fun () ->
     Staging.verify_staged

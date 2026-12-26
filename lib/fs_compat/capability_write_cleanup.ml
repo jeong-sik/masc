@@ -49,12 +49,14 @@ let sync_parent_after_cleanup t =
       t.parent)
 ;;
 
+(* A directory that was never opened holds nothing of this write to sync. *)
 let sync_stage t directory =
-  let stage = Cleanup_sync_staging_directory in
-  capture_cleanup ~before_stage:t.before_stage stage (fun () ->
-    match !(directory.handle) with
-    | None -> raise_failure stage Resource_identity_unavailable
-    | Some file -> sync_open_directory_file ~before_stage:no_stage ~stage file)
+  match !(directory.handle) with
+  | None -> []
+  | Some file ->
+    let stage = Cleanup_sync_staging_directory in
+    capture_cleanup ~before_stage:t.before_stage stage (fun () ->
+      sync_open_directory_file ~before_stage:no_stage ~stage file)
 ;;
 
 let verify_stage t directory =
@@ -65,7 +67,7 @@ let verify_stage t directory =
       ~stage
       ~expected_kind:`Directory
       directory.path
-      directory.created)
+      directory.identity)
 ;;
 
 let remove_stage t directory =
@@ -78,7 +80,7 @@ let remove_stage t directory =
          ~stage:Cleanup_verify_staging_directory_identity
          ~expected_kind:`Directory
          directory.path
-         directory.created);
+         directory.identity);
     Eio.Path.rmdir directory.path)
 ;;
 
@@ -98,7 +100,7 @@ let remove t =
   try
     close Cleanup_close t.writer;
     let emptied =
-      match t.staged with
+      match staged t with
       | Some staged when not (published t) ->
         passed
           (capture_cleanup ~before_stage Cleanup_verify_identity (fun () ->
@@ -116,9 +118,9 @@ let remove t =
        close Cleanup_close_staging_directory directory.handle;
        let ours = (not standing) || passed (verify_stage t directory) in
        if standing && emptied && synced && ours && passed (remove_stage t directory)
-       then directory.gone <- true;
+       then note_gone directory;
        if (not directory.parent_synced) && passed (sync_parent_after_cleanup t)
-       then directory.parent_synced <- true);
+       then note_parent_synced directory);
     !failures
   with
   | Eio.Cancel.Cancelled reason as cancellation ->
@@ -140,19 +142,16 @@ let remove t =
 (* A write that stopped before its mkdir answered may still have made the
    directory. Its record goes only when the name is absent and the parent is
    synced. *)
-let confirm_absent t name =
+let confirm_absent t path =
   let absent = ref false in
   let inspection =
     capture_cleanup
       ~before_stage:t.before_stage
       Cleanup_verify_staging_directory_identity
       (fun () ->
-         match name with
-         | None -> ()
-         | Some path ->
-           (match Eio.Path.stat ~follow:false path with
-            | (_ : Eio.File.Stat.t) -> ()
-            | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> absent := true))
+         match Eio.Path.stat ~follow:false path with
+         | (_ : Eio.File.Stat.t) -> ()
+         | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> absent := true)
   in
   if !absent
   then (
@@ -162,14 +161,14 @@ let confirm_absent t name =
 ;;
 
 let discharge t =
-  match t.record with
-  | Bound bound ->
+  match t.stage with
+  | Made { progress = Bound { bound; _ }; _ } ->
     capture_recovery_cleanup ~recovery_phase:Recovery_discharge_bound (fun () ->
       Recovery.discharge_bound ~store:t.store ~bound)
-  | Prepared prepared ->
+  | Named { prepared; _ } | Made { progress = Prepared prepared; _ } ->
     capture_recovery_cleanup ~recovery_phase:Recovery_discharge_prepared (fun () ->
       Recovery.discharge_prepared ~store:t.store ~prepared)
-  | No_record | Binding | Discharging -> []
+  | Unnamed | Made { progress = Binding | Discharging; _ } -> []
 ;;
 
 (* The record is the last thing to go. It stays while anything of this write
@@ -179,8 +178,8 @@ let run t =
     let failures = remove t in
     let failures, gone =
       match failures, t.stage with
-      | [], Unnamed -> confirm_absent t None
-      | [], Named path -> confirm_absent t (Some path)
+      | [], Unnamed -> [], false
+      | [], Named { path; _ } -> confirm_absent t path
       | [], Made directory -> [], directory.gone && directory.parent_synced
       | _ :: _, (Unnamed | Named _ | Made _) -> failures, false
     in

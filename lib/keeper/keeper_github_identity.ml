@@ -521,25 +521,25 @@ let logins_of_hosts_file ~config_dir hosts_path =
 let stored_token ~config ~keeper_name ~hostname =
   let config_dir = config_dir ~config ~keeper_name in
   let hosts_path = Filename.concat config_dir "hosts.yml" in
-  match Fs_compat.load_owned_regular_file ~ownership_root:config_dir hosts_path with
-  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
-  | Ok None ->
+  (* Not [gh auth login]: typed as it stands, it logs in the person who types
+     it and leaves the Keeper as it was. *)
+  let not_logged_in state =
     Error
       (Printf.sprintf
-         "keeper %S has no GitHub CLI identity; authenticate it via the dashboard Keeper Identity panel or 'gh auth login' first"
-         keeper_name)
+         "keeper %S has %s; log it in with 'masc keeper-github login --keeper %s --hostname %s' or on its dashboard page under Messengers, Services & Secrets"
+         keeper_name
+         state
+         keeper_name
+         hostname)
+  in
+  match Fs_compat.load_owned_regular_file ~ownership_root:config_dir hosts_path with
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> not_logged_in "no GitHub CLI identity"
   | Ok (Some content) ->
     let* logins = logins_of_hosts_yml content in
     (match List.find_opt (fun { host; _ } -> String.equal host hostname) logins with
      | Some { token; _ } -> Ok token
-     | None ->
-       Error
-         (Printf.sprintf
-            "keeper %S has a GitHub CLI identity but none for %s; log it in with 'masc keeper-github login --keeper %s --hostname %s' or on its dashboard page under Messengers, Services & Secrets"
-            keeper_name
-            hostname
-            keeper_name
-            hostname))
+     | None -> not_logged_in ("a GitHub CLI identity but none for " ^ hostname))
 ;;
 
 let inspect_optional_directory path =

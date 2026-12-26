@@ -1336,6 +1336,20 @@ automatic catalog selection. The voice cache keeps seven days of recordings.
 The playlist, scripts, discussion history and station masters remain in place.
 A guest can withdraw a recording earlier.
 
+### Play a past programme
+
+The page lists the programmes whose talk is still kept, for seven days after
+they aired. `/replays` names them, `/replays/<programme>` returns one in the
+order it aired, and `/replays/voice/<line>.mp3` returns one line.
+
+A line is played only while its script is public in `/scripts` and it aired to
+the end. The station stops returning a line once it is withdrawn. News is left out, since a bulletin was
+true for its hour. Songs appear by title and are not played, because each
+listener hears them through their own music account.
+
+Starting a replay turns live listening off, so it adds nothing to the listener
+counts. Live listening comes back at the end if it was on.
+
 ### Review a completed programme
 
 Use `radio_shifts(action="list", channel="main", date="2026-12-14")` for the

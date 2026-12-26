@@ -93,6 +93,8 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_page.py",
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
+            "addons/tests/radio_nacre.test.cjs",
+            "addons/tests/radio_replay.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",

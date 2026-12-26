@@ -113,6 +113,8 @@
 
     // Lock-screen and headphone controls.
     function updateMediaSession(song) {
+      // A replay owns the lock screen and headset keys until it ends.
+      if (window.RadioReplay?.session?.active) return;
       const session = window.navigator?.mediaSession;
       if (!session) return;
       const press = whenTuned => () => { if (now().tuned === whenTuned) toggleTune(); };

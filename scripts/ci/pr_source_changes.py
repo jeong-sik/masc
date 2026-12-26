@@ -80,7 +80,8 @@ CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_sourc
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and
 # runs the receiver's Node tests beside it (radio_player.test.cjs,
-# radio_report.test.cjs). test_radio_receiver_version.py checks the version
+# radio_report.test.cjs, radio_nacre.test.cjs, radio_replay.test.cjs).
+# test_radio_receiver_version.py checks the version
 # report a public receiver sends and the page a receiver follows. The Python
 # packages they install come from addons/tests/radio_ci_requirements.txt. No
 # other workflow runs them (#60629), so a change to any of these, or to the
@@ -100,6 +101,8 @@ RADIO_TEST_FIXTURES = (
     "addons/tests/radio_page.py",
     "addons/tests/radio_player.test.cjs",
     "addons/tests/radio_report.test.cjs",
+    "addons/tests/radio_nacre.test.cjs",
+    "addons/tests/radio_replay.test.cjs",
     "addons/tests/radio_ci_requirements.txt",
 )
 RADIO_READ = ("addons/protocol.py", "addons/tests/test_radio_addon.py",

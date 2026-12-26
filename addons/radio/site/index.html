@@ -128,6 +128,22 @@
       </div>
     </div>
 
+    <section id="replay" class="replay" aria-labelledby="replay-title" hidden>
+      <div class="replay-head">
+        <span class="kind-badge" id="replay-badge">PAST BROADCAST</span>
+        <strong id="replay-title"></strong>
+      </div>
+      <div class="replay-controls">
+        <button type="button" id="replay-back" class="btn-secondary">Previous line</button>
+        <button type="button" id="replay-pause" class="btn-primary">Pause</button>
+        <button type="button" id="replay-next" class="btn-secondary">Next line</button>
+        <button type="button" id="replay-close" class="btn-secondary">Back to live</button>
+      </div>
+      <p id="replay-status" role="status"></p>
+      <ol id="replay-lines" class="rows replay-lines"></ol>
+      <audio id="replay-audio" preload="none" hidden></audio>
+    </section>
+
     <div class="band">
       <section class="show-head">
         <div class="freq-tag" id="channel-freq">CH 1</div>
@@ -139,7 +155,10 @@
           <button type="button" class="chip" data-react="talk"><span id="react-talk">Talk</span> <span id="rc-talk">0</span></button>
         </div>
       </section>
-      <p id="cabinet-note" class="cabinet-note" aria-live="polite" hidden></p>
+      <div class="band-drawer">
+        <p id="cabinet-note" class="cabinet-note" aria-live="polite" hidden></p>
+        <div id="replay-picks" class="replay-picks" hidden></div>
+      </div>
       <div class="band-tools">
         <details class="listener-mix" id="listener-mix">
           <summary><span id="mix-label">My mixer</span><span id="mix-count"></span></summary>
@@ -272,6 +291,12 @@
         </section>
       </div>
 
+      <details class="card replay-card" id="replay-card">
+        <summary id="replay-heading">Past broadcasts</summary>
+        <p id="replay-about" class="muted">Talk from the last seven days. Songs show their titles only.</p>
+        <div id="replay-list"></div>
+      </details>
+
       <details class="card schedule-card">
         <summary id="schedule-heading">Channel Schedule</summary>
         <div id="shows" class="shows"></div>
@@ -288,6 +313,7 @@
   <script src="/player.js" defer></script>
   <script src="/report.js" defer></script>
   <script src="/nacre.js" defer></script>
+  <script src="/replay.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

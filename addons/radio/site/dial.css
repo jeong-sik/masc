@@ -1323,8 +1323,134 @@ body {
   font: 400 24px/1.25 var(--display);
 }
 
+.band-drawer {
+  display: grid;
+  gap: 14px;
+}
+
+.band-drawer:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
 .stages {
   padding-inline: 20px;
+}
+
+/* ---- A past programme, line by line ---- */
+
+.replay {
+  padding: 16px max(20px, calc((100% - 1240px) / 2)) 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.replay-head,
+.replay-controls,
+.replay-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.replay-head strong,
+.replay-picks strong {
+  flex-basis: 100%;
+  font: 400 24px/1.25 var(--display);
+}
+
+.replay-controls {
+  margin: 12px 0 4px;
+}
+
+.replay-controls button,
+.replay-picks .chip {
+  min-height: 44px;
+}
+
+.replay-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#replay-status:empty {
+  display: none;
+}
+
+.replay-lines {
+  margin-top: 12px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.replay-lines button {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.replay-lines button:hover,
+.replay-rows button:hover {
+  background: var(--panel-alt);
+}
+
+.replay-lines .is-current button {
+  background: var(--panel-alt);
+  box-shadow: inset 4px 0 0 var(--accent);
+  padding-left: 12px;
+}
+
+.replay-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 6px;
+}
+
+.replay-days .chip {
+  min-height: 40px;
+  padding-inline: 14px;
+}
+
+.replay-days .chip[aria-pressed="true"] {
+  border-color: var(--text);
+  background: var(--text);
+  color: #fff;
+}
+
+.replay-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  column-gap: 34px;
+}
+
+.replay-rows button {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.replay-rows .row-title {
+  font: 400 1.2rem/1.3 var(--display);
+}
+
+/* A play mark. The row's own words name what it plays. */
+.replay-rows button::after {
+  content: "";
+  grid-area: 1 / 3 / 3 / 4;
+  border-style: solid;
+  border-width: 7px 0 7px 12px;
+  border-color: transparent transparent transparent var(--accent);
 }
 
 /* ---- The pale half of the page ---- */
@@ -1348,16 +1474,17 @@ body {
 }
 
 .card h3,
-.schedule-card summary {
+.card > summary {
   margin: 0 0 8px;
   font: 400 26px/1.25 var(--display);
 }
 
-.schedule-card {
+.schedule-card,
+.replay-card {
   margin-top: 30px;
 }
 
-.schedule-card summary {
+.card > summary {
   cursor: pointer;
 }
 
@@ -1658,7 +1785,7 @@ a.row-title:hover {
 body.is-mini .nacre-scene,
 body.is-mini .nacre-tide,
 body.is-mini .hero-cabinet,
-body.is-mini .cabinet-note,
+body.is-mini .band-drawer,
 body.is-mini .pearl {
   display: none !important;
 }
@@ -1702,7 +1829,7 @@ body.is-mini .np-title {
 
 /* One column: what a drawer holds shows right under the cabinet. */
 @media (max-width: 760px) {
-  .cabinet-note {
+  .band-drawer {
     order: -1;
   }
 }

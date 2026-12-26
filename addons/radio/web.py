@@ -52,6 +52,7 @@ from models import (
     video_id,
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
+import replay
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
 from song_rotation import expand
@@ -388,6 +389,7 @@ def build_app(
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
+    replay_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_resolve_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # Sized from listener_tab_limit on each report, so a reload takes effect.
@@ -1692,6 +1694,44 @@ def build_app(
             raise web.HTTPNotFound()
         return voice_response(request, data)
 
+    def replay_since() -> float:
+        # An older recording may already be deleted.
+        return store.queue_cutoff(float(air.clock()))
+
+    async def handle_replays(request: web.Request) -> web.Response:
+        if not replay_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        name = config.station.channel(cid).name
+        rows = await asyncio.to_thread(replay.airings, store.db_path, cid, replay_since())
+        return web.json_response({
+            "channel": cid, "programmes": [{**row, "title": row["title"] or name} for row in rows],
+        })
+
+    async def handle_replay(request: web.Request) -> web.Response:
+        if not replay_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        items = await asyncio.to_thread(
+            replay.lines, store.db_path, cid, request.match_info["programme"], replay_since(),
+        )
+        if not items:
+            raise web.HTTPNotFound()
+        return web.json_response({"channel": cid, "items": items})
+
+    async def handle_replay_voice(request: web.Request) -> web.StreamResponse:
+        found = replay.recording(store.db, segment := request.match_info["segment"], replay_since())
+        if found is None:
+            raise web.HTTPNotFound()
+        channel, name = found
+        resolve_channel_id(channel, require_enabled=True)
+        async with media_sem:
+            loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
+        # The line may be retracted while its file is read.
+        if loaded is None or replay.recording(store.db, segment, replay_since()) != found:
+            raise web.HTTPNotFound()
+        return voice_response(request, loaded[1])
+
     def voice_response(request: web.Request, data: bytes) -> web.StreamResponse:
         total = len(data)
         range_hdr = request.headers.get("Range")
@@ -1733,6 +1773,9 @@ def build_app(
     app.router.add_post("/listening", handle_listening)
     app.router.add_get("/voice/{name}", handle_voice)
     app.router.add_get("/voice-buffer/{segment:[0-9a-f]{64}}", handle_voice_buffer, allow_head=False)
+    app.router.add_get("/replays", handle_replays)
+    app.router.add_get("/replays/{programme:[0-9a-f]{64}}", handle_replay)
+    app.router.add_get("/replays/voice/{segment:[0-9a-f]{64}}.mp3", handle_replay_voice)
     app.router.add_get("/track/{track_id}", handle_local_track)
     app.router.add_get("/interval/{digest}.mp3", handle_interval)
     app.router.add_get("/media/{asset_id}", handle_media)

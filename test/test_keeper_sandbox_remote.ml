@@ -428,9 +428,13 @@ let test_openssh_probe_stays_one_word () =
       (Keeper_sandbox_remote.workspace_root state);
     check string "Keeper control root" "/srv/masc/playground/keeper-a"
       (Keeper_sandbox_remote.keeper_control_root state);
-    (match List.rev (snd (process_argvs state)) with
-     | last :: _ -> check string "probe word" "masc-exec-shim --probe" last
-     | [] -> fail "empty probe argv");
+    (match Keeper_sandbox_remote.carrier state with
+     | Keeper_sandbox_remote.Ssh_client { probe; _ } ->
+       (match List.rev probe with
+        | last :: _ -> check string "probe word" "masc-exec-shim --probe" last
+        | [] -> fail "empty probe argv")
+     | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+       fail "ssh carries an OpenSSH endpoint");
     check string "lane prefix" "remote_ssh"
       (Keeper_sandbox_remote.lane_prefix (Keeper_sandbox_remote.transport state))
 ;;

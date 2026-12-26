@@ -488,11 +488,11 @@ let test_a_connection_that_never_opened_sent_nothing () =
   check bool "it does not end the turn" false
     (Keeper_tool_failure_boundary.ends_turn Keeper_tool_descriptor.Tool_execute
        result.failure_effect_disposition);
-  check bool "the Keeper reads what ssh said" true
-    (String_util.contains_substring result.raw_output "connection refused");
   let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
   check string "the result says it was not sent" "request_not_sent"
     (field "status" payload |> text "outcome");
+  check bool "the Keeper reads what ssh said" true
+    (String_util.contains_substring (text "output" payload) "connection refused");
   check string "and what stopped it" "connection_not_ready"
     (match field "shim_execution_evidence" payload |> field "receipts" with
      | `List [receipt] -> text "reason" receipt

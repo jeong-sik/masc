@@ -3,6 +3,7 @@ import { readLine } from './questions.ts'
 import { Refused } from './refused.ts'
 import type { Answers, Ask, Hello, No, Question } from '../protocol.ts'
 import { BrowserGone } from '../eyes/browser.ts'
+import { reason } from '../reason.ts'
 import { type Answerer } from './answers.ts'
 
 export interface Studio { readonly hello: Answers['hello']; readonly answers: Answerer }
@@ -10,7 +11,9 @@ export interface Studio { readonly hello: Answers['hello']; readonly answers: An
 const no = (problem: unknown): No => {
   if (problem instanceof Refused) return { why: problem.why, say: problem.say }
   if (problem instanceof BrowserGone) return { why: 'browser_ended', say: [`the browser ended while it was at work (${problem.message}); ask again`] }
-  return { why: 'fault', say: (problem instanceof Error ? problem.stack ?? problem.message : String(problem)).split('\n') }
+  // Where it went wrong is for whoever mends this program, and stands in its log.
+  console.error(problem)
+  return { why: 'fault', say: reason(problem).split('\n') }
 }
 
 /**

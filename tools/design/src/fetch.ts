@@ -3,6 +3,7 @@
 // down on this machine, so what a sheet says is told to nobody.
 import { families, type Family } from './faces.ts'
 import { type FontFolder, same, type Style, styleFor, type Unfetched } from './fonts.ts'
+import { reason } from './reason.ts'
 import { type Font, glyphOf, openFont } from './sfnt.ts'
 import type { Wanted } from './wanted.ts'
 
@@ -30,10 +31,10 @@ async function get(url: string, ending: AbortSignal | undefined): Promise<Buffer
   return Buffer.from(await answer.arrayBuffer())
 }
 
-/** What went wrong. A failed fetch keeps it in its cause. */
-function reason(problem: unknown): string {
-  if (!(problem instanceof Error)) return String(problem)
-  return problem.cause instanceof Error ? `${problem.message}, ${problem.cause.message}` : problem.message
+/** Which file of the folder it was stands in the log alone. */
+function unusable(problem: unknown): never {
+  console.error(`the font folder cannot be used: ${String(problem)}`)
+  throw new Error(`the font folder cannot be used, ${reason(problem)}`)
 }
 
 interface Listing { readonly manifest: { readonly files: readonly { filename: string; contents: string }[]; readonly fileRefs: readonly { filename: string; url: string }[] } }
@@ -73,7 +74,7 @@ export function openFetcher(folder: FontFolder, ending?: AbortSignal): Fetcher {
   const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Font[]> => {
     const there: { style: Style; font: Font | undefined }[] = []
     for (const style of stylesOf(family, wanted)) {
-      const font = await folder.find(family, style)
+      const font = await folder.find(family, style).catch(unusable)
       if (!font && !may) throw new Error(`a draft brings in ${FAMILIES} families at most, and the one that asked for it names more`)
       there.push({ style, font })
     }
@@ -89,7 +90,7 @@ export function openFetcher(folder: FontFolder, ending?: AbortSignal): Fetcher {
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
       if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
       const fresh = openFont(await get(ref.url, ending))
-      await folder.add(family, style, fresh, licence)
+      await folder.add(family, style, fresh, licence).catch(unusable)
       return fresh
     }))
   }

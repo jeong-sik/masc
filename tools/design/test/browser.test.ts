@@ -5,12 +5,14 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { PROTOCOL } from '../src/protocol.ts'
 import { greet, openEyes } from '../src/serve/browser.ts'
 import { within } from '../src/serve/limits.ts'
 import { Refused } from '../src/serve/refused.ts'
-import { start } from './program.ts'
+import { openStore } from '../src/store.ts'
+import { sources, start } from './program.ts'
 
 /** A browser that tells its version, or nothing when it has none, and ends with the first page it is asked for. */
 async function standIn(t: TestContext) {
@@ -100,12 +102,40 @@ test('a missing browser is reported at greeting without stopping text questions'
   assert.deepEqual((await told({ ask: 'frames', frames: ['390'] })).frames, ['390'])
 })
 
+test('which browser cannot be used is told to the log, and whoever asked hears why', { timeout: 60_000 }, async t => {
+  const { program, become } = await standIn(t), folder = dirname(program), log = t.mock.method(console, 'error', () => undefined)
+  // It refuses to work. Beside it lies a file that is no program, and one more name stands for nothing at all.
+  await become('refuse')
+  for (const named of [program, join(folder, 'version'), join(folder, 'missing')]) {
+    const { none } = await greet('engine', openEyes(named, new AbortController().signal, () => undefined))
+    assert.equal(none?.why, 'no_browser')
+    assert.ok(!none.say.join().includes(folder), none.say.join())
+    assert.ok(log.mock.calls.at(-1)?.arguments.join().includes(named))
+  }
+})
+
+test('no answer of the engine names a file or a folder of this machine, whatever is wrong with them', { timeout: 60_000 }, async t => {
+  const here = await mkdtemp(join(tmpdir(), 'design-astray-')), at = (name: string) => join(here, name), kept = openStore(at('kept'))
+  t.after(() => rm(here, { recursive: true, force: true }))
+  // Files lie where the folder of the fonts should be, and one of those that hold the bytes.
+  const sheet = await kept.put('<p style="font-family: Dongle">빵'), unreadable = 'ab'.padEnd(sheet.length, '0')
+  for (const file of ['fonts', 'kept/ab']) await writeFile(at(file), '')
+  const { ask } = await start(t), draft = (page: string) => ({ lang: 'ko', order: [], sheet: page, parts: [], pictures: [] })
+  const hello = await ask({ ask: 'hello', protocol: PROTOCOL, kept: at('kept'), drawn: at('drawn'), fonts: at('fonts'), browser: at('fonts') })
+  const fonts = await ask({ ask: 'fonts', draft: draft(sheet) }), bytes = await ask({ ask: 'fonts', draft: draft(unreadable) })
+  assert.equal('ok' in hello && hello.ok.none?.why, 'no_browser')
+  assert.deepEqual('ok' in fonts && fonts.ok.missing.map(m => m.family), ['Dongle'])
+  assert.equal('no' in bytes && bytes.no.why, 'fault')
+  for (const answer of [hello, fonts, bytes].map(one => JSON.stringify(one))) for (const folder of [tmpdir(), dirname(sources)]) assert.ok(!answer.includes(folder), answer)
+})
+
 test('a browser that never says a word is stopped, and nothing waits for it any longer', { timeout: 60_000 }, async t => {
   const { program, become } = await standIn(t), never = new AbortController().signal
   await become('')
   const { none } = await greet('engine', openEyes(program, never, () => undefined, 500))
   assert.equal(none?.why, 'browser_ended')
   assert.match(none.say.join(), /said nothing for 0.5 s; ask again/)
+  assert.ok(!none.say.join().includes(program))
   // Nothing is wrong with one that was still starting when the engine had to end.
   const ending = new AbortController(), why = new Error('the next one can be asked'), last = openEyes(program, ending.signal, () => undefined).look()
   ending.abort(why)

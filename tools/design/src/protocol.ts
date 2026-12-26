@@ -2,7 +2,9 @@
 // line, each way. A question has an id of its own and answers come in any
 // order. The program remembers nothing between two questions. A question names
 // every text that it needs by the SHA-256 of its bytes, so asking again after a
-// lost answer or a killed process is harmless.
+// lost answer or a killed process is harmless. No answer names a file or a
+// folder of this machine. What went wrong with one is written to stderr, for
+// whoever runs this program.
 //
 // This side measures and never decides. It hands over every number that it
 // found with the bound it is held to, also where all is well. Whether a promise
@@ -308,7 +310,7 @@ export type Why =
   | 'no_place'
   /** Kept bytes are gone or are not what their name says. */
   | 'bytes_differ'
-  /** Something in this program is wrong. The words are for whoever mends it. */
+  /** Something in this program is wrong. Its log says where. */
   | 'fault'
 
 export interface No { readonly why: Why; /** For whoever asked, a line each. */ readonly say: readonly string[] }

@@ -5,6 +5,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
+import { reason } from '../reason.ts'
 
 type Json = Record<string, unknown>
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
@@ -116,7 +117,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     left()
   }
   // A program that never ran has no exit. One that was told to end has both.
-  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
+  child.once('error', problem => { if (child.pid === undefined) end(reason(problem)) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
   write?.on('error', () => undefined)
 

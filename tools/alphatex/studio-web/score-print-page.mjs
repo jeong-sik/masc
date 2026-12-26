@@ -38,6 +38,8 @@ function stave(sheet, part, barNumbers) {
     ['.ms-sheet-dynamic,.ms-sheet-bar-number,.ms-sheet-tuplet', { 'font-family': 'Georgia,serif', 'font-style': 'italic', 'font-weight': 600 }],
     ['.ms-sheet-dynamic', { 'font-size': 14 }],
     ['.ms-sheet-tab', { 'font-size': 15, 'font-weight': 700 }],
+    ['.ms-sheet-degree', { 'font-size': 18, 'font-weight': 600 }],
+    ['.ms-sheet-alter', { 'font-size': 15, 'font-weight': 500 }],
     ['.ms-sheet-harmony', { 'font-weight': 600 }],
     ['.ms-sheet-number,.ms-sheet-unplaced', {
       'font-family': 'monospace', 'font-weight': 600, 'font-size': 13, stroke: 'white',

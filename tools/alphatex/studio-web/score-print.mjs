@@ -20,6 +20,8 @@ function controls(dialog) {
           <option value="score-tab">오선보 + TAB</option>
           <option value="score">오선보</option>
           <option value="tab">TAB</option>
+          <option value="numbered">숫자보</option>
+          <option value="slash">리듬 슬래시</option>
         </select></label>
         <div class="ms-print-track-head"><strong>트랙</strong>
           <button data-print="current">현재 트랙</button><button data-print="all">전체</button>

@@ -54,7 +54,7 @@ function combine(part, positions, width) {
   const top = layout.rows[0].top, left = rows[0].left
   const depth = (from, to) => Math.max(...rows.map(row => row[to] - row[from]))
   const bottomLine = top + depth('top', 'bottomLine')
-  const tabTop = layout.staff ? bottomLine + depth('bottomLine', 'tabTop') : top + depth('top', 'tabTop')
+  const tabTop = layout.staff || layout.compact ? bottomLine + depth('bottomLine', 'tabTop') : top + depth('top', 'tabTop')
   const tabBottom = tabTop + depth('tabTop', 'tabBottom')
   const bottom = tabBottom + depth('tabBottom', 'bottom')
   const bars = rows.map((row, i) => ({ ...row.bars[0], ...positions[i] }))
@@ -105,7 +105,7 @@ export function printLayout({ song, tracks, horizon, range }, { paper, orientati
   if (!size || !['portrait', 'landscape'].includes(orientation)) throw new Error('용지와 방향을 선택하세요.')
   if (!Number.isFinite(staff) || staff <= 0 || !Number.isSafeInteger(perLine) || perLine < 1)
     throw new Error('오선 높이와 한 단의 마디 수를 확인하세요.')
-  if (!['score', 'tab', 'score-tab'].includes(profile)) throw new Error('악보 형식을 선택하세요.')
+  if (!['score', 'tab', 'score-tab', 'slash', 'numbered'].includes(profile)) throw new Error('악보 형식을 선택하세요.')
   if (!['all', 'selected'].includes(scope) || scope === 'selected' && !range) throw new Error('마디를 선택하세요.')
   if (!tracks.length) throw new Error('출력할 트랙을 하나 이상 고르세요.')
   const [widthMm, heightMm] = orientation === 'landscape' ? [size[1], size[0]] : size

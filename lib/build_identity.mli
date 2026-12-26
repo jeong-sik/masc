@@ -117,71 +117,6 @@ val resolved_executable_path : string
     {!current} reports as [executable_path]. Reading it performs no repository
     probe and no executable hash. *)
 
-(** The package managers a dashboard build receipt may name. *)
-type package_manager_kind =
-  | Pnpm
-  | Corepack
-
-val package_manager_kind_to_string : package_manager_kind -> string
-
-val dashboard_build_mode : string
-(** The only build mode a dashboard build receipt may name; the receipt check
-    refuses any other, so a verified identity carries no mode field. *)
-
-val dashboard_build_producer : string
-(** The only producer a dashboard build receipt may name, refused otherwise. *)
-
-type executable_provenance = {
-  binary_commit : string;
-  build_input_fingerprint : string;
-  source_root : string;
-  source_root_device : int;
-  source_root_inode : int;
-  dashboard_assets : dashboard_assets_provenance option;
-  executable_sha256 : string;
-  executable_device : int;
-  executable_inode : int;
-}
-
-and dashboard_asset_entry = {
-  relative_path : string;
-  size : int;
-  sha256 : string;
-}
-
-and dashboard_assets_provenance = {
-  source_root : string;
-  snapshot_root : string;
-  snapshot_device : int;
-  snapshot_inode : int;
-  tree_sha256 : string;
-  build_source_commit : string;
-  build_head_tree : string;
-  build_index_tree : string;
-  build_input_sha256 : string;
-  build_input_file_count : int;
-  build_input_matches_head : bool;
-  build_lock_sha256 : string;
-  build_environment_path : string;
-  build_environment_path_identity_sha256 : string;
-  build_environment_path_executable_sha256 : string;
-  build_environment_path_executable_count : int;
-  build_environment_profile_sha256 : string;
-  build_node_executable : string;
-  build_node_executable_sha256 : string;
-  build_node_version : string;
-  build_node_platform : string;
-  build_node_arch : string;
-  build_package_manager_kind : package_manager_kind;
-  build_package_manager_executable : string;
-  build_package_manager_executable_sha256 : string;
-  build_pnpm_version : string;
-  build_vite_version : string;
-  build_installed_graph_metadata_sha256 : string;
-  build_installed_graph_metadata_count : int;
-  files : dashboard_asset_entry list;
-}
-
 type source_root_invalid_reason =
   | Source_root_unreadable
   | Source_root_not_canonical
@@ -220,18 +155,6 @@ type dashboard_asset_resolution =
     }
 
 
-val parse_executable_provenance :
-  expected_binary_commit:string ->
-  expected_executable_sha256:string ->
-  expected_executable_device:int ->
-  expected_executable_inode:int ->
-  string ->
-  (executable_provenance, string) result
-(** Decode the exact sidecar bound to a content-addressed local executable.
-    The sidecar is accepted only when its commit, source-root identity,
-    executable digest, device, and inode match the independently observed
-    values. *)
-
 val bind_executable_provenance :
   path:string -> sha256:string -> device:int -> inode:int -> (unit, string) result
 (** Bind a content-addressed provenance sidecar to this process exactly once.
@@ -255,7 +178,7 @@ val resolve_dashboard_asset : string -> dashboard_asset_resolution
     launches fail closed on source/snapshot replacement and return the exact
     expected byte identity for manifested files. *)
 
-val dashboard_manifest_identity : unit -> dashboard_assets_provenance option
+val dashboard_manifest_identity : unit -> Executable_provenance.dashboard option
 (** Frozen launch manifest identity without current-path validity inference.
     This remains inspectable after source/snapshot replacement; callers must
     pair it with [resolve_dashboard_asset] for current serving validity. *)
@@ -315,14 +238,12 @@ module For_testing : sig
     expected_sidecar_sha256:string ->
     expected_sidecar_device:int ->
     expected_sidecar_inode:int ->
-    expected_binary_commit:string ->
-    expected_executable_sha256:string ->
-    expected_executable_device:int ->
-    expected_executable_inode:int ->
-    (executable_provenance, string) result
+    binary_commit:string ->
+    executable:Executable_provenance.executable ->
+    (Executable_provenance.t, string) result
   val observe_probe_failure : site:string -> exn -> unit
   val probe_commit_unix_ts : string option -> float option
   val runtime_cwd : unit -> string
   val resolve_dashboard_asset :
-    executable_provenance -> string -> dashboard_asset_resolution
+    Executable_provenance.t -> string -> dashboard_asset_resolution
 end

@@ -362,23 +362,23 @@ let test_asset_error_http_status_preserves_identity_failures () =
 
 let test_safe_asset_relative_path_accepts_normal () =
   check bool "normal asset path allowed" true
-    (Web_dashboard.is_safe_asset_relative_path "index-Dt8oKM_U.js")
+    (Web_dashboard.is_public_asset_relative_path "index-Dt8oKM_U.js")
 
 let test_safe_asset_relative_path_rejects_parent_traversal () =
   check bool "parent traversal rejected" false
-    (Web_dashboard.is_safe_asset_relative_path "../secrets.txt")
+    (Web_dashboard.is_public_asset_relative_path "../secrets.txt")
 
 let test_safe_asset_relative_path_rejects_nested_parent_traversal () =
   check bool "nested parent traversal rejected" false
-    (Web_dashboard.is_safe_asset_relative_path "js/../../etc/passwd")
+    (Web_dashboard.is_public_asset_relative_path "js/../../etc/passwd")
 
 let test_safe_asset_relative_path_rejects_empty_segment () =
   check bool "double slash rejected" false
-    (Web_dashboard.is_safe_asset_relative_path "js//bundle.js")
+    (Web_dashboard.is_public_asset_relative_path "js//bundle.js")
 
 let test_safe_asset_relative_path_rejects_absolute () =
   check bool "absolute path rejected" false
-    (Web_dashboard.is_safe_asset_relative_path "/etc/passwd")
+    (Web_dashboard.is_public_asset_relative_path "/etc/passwd")
 
 (* The health projection reads actual served identity bytes. Deliberately
    unrelated stamp times must not alter source equality. *)

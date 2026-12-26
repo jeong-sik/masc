@@ -239,10 +239,8 @@ let fixture_dashboard_tree_sha256 () =
 ;;
 
 let executable_provenance_json
-      ?(extra = [])
       ?source_root
       ?dashboard_snapshot_root
-      ?(executable_inode = 2)
       ~commit
       ~fingerprint
       ~sha256
@@ -315,203 +313,168 @@ let executable_provenance_json
       ]
   in
   `Assoc
-    ([ "schema", `String "masc.run-local-executable-identity.v2"
-     ; "binary_commit", `String commit
-     ; "build_input_fingerprint", `String fingerprint
-     ; "source_root", `String source_root
-     ; "source_root_device", `Int source_root_stat.st_dev
-     ; "source_root_inode", `Int source_root_stat.st_ino
-     ; "dashboard_assets", dashboard_assets
-     ; "executable_sha256", `String sha256
-     ; "executable_device", `Int 1
-     ; "executable_inode", `Int executable_inode
-     ]
-     @ extra)
+    [ "schema", `String "masc.run-local-executable-identity.v2"
+    ; "binary_commit", `String commit
+    ; "build_input_fingerprint", `String fingerprint
+    ; "source_root", `String source_root
+    ; "source_root_device", `Int source_root_stat.st_dev
+    ; "source_root_inode", `Int source_root_stat.st_ino
+    ; "dashboard_assets", dashboard_assets
+    ; "executable_sha256", `String sha256
+    ; "executable_device", `Int 1
+    ; "executable_inode", `Int 2
+    ]
   |> Yojson.Safe.to_string
 ;;
 
+let sidecar_commit = String.make 40 'a'
+let sidecar_fingerprint = String.make 64 'b'
+
+let sidecar_executable : Executable_provenance.executable =
+  { sha256 = String.make 64 'c'; device = 1; inode = 2 }
+;;
+
+let accepted_sidecar () =
+  executable_provenance_json
+    ~commit:sidecar_commit
+    ~fingerprint:sidecar_fingerprint
+    ~sha256:sidecar_executable.sha256
+    ()
+;;
+
+let parse_sidecar =
+  Executable_provenance.parse ~binary_commit:sidecar_commit ~executable:sidecar_executable
+;;
+
 let test_executable_provenance_requires_exact_identity () =
-  let commit = String.make 40 'a' in
-  let fingerprint = String.make 64 'b' in
-  let sha256 = String.make 64 'c' in
-  let raw = executable_provenance_json ~commit ~fingerprint ~sha256 () in
-  let expected : Build_identity.executable_provenance =
-    let source_root = Unix.realpath (Sys.getcwd ()) in
-    let source_root_stat = Unix.stat source_root in
-    let dashboard_assets : Build_identity.dashboard_assets_provenance =
-      { source_root = Filename.concat source_root "assets/dashboard"
-      ; snapshot_root = source_root
-      ; snapshot_device = source_root_stat.st_dev
-      ; snapshot_inode = source_root_stat.st_ino
-      ; tree_sha256 = fixture_dashboard_tree_sha256 ()
-      ; build_source_commit = commit
-      ; build_head_tree = String.make 40 'f'
-      ; build_index_tree = String.make 40 'e'
-      ; build_input_sha256 = String.make 64 'a'
-      ; build_input_file_count = 12
-      ; build_input_matches_head = true
-      ; build_lock_sha256 = String.make 64 'b'
-      ; build_environment_path = "/verified"
-      ; build_environment_path_identity_sha256 = String.make 64 '4'
-      ; build_environment_path_executable_sha256 = String.make 64 '5'
-      ; build_environment_path_executable_count = 73
-      ; build_environment_profile_sha256 = String.make 64 'c'
-      ; build_node_executable = "/verified/node"
-      ; build_node_executable_sha256 = String.make 64 '1'
-      ; build_node_version = "v24.0.0"
-      ; build_node_platform = "darwin"
-      ; build_node_arch = "arm64"
-      ; build_package_manager_kind = Build_identity.Pnpm
-      ; build_package_manager_executable = "/verified/pnpm"
-      ; build_package_manager_executable_sha256 = String.make 64 '2'
-      ; build_pnpm_version = "10.0.0"
-      ; build_vite_version = "7.0.0"
-      ; build_installed_graph_metadata_sha256 = String.make 64 '3'
-      ; build_installed_graph_metadata_count = 42
-      ; files =
-          [ { Build_identity.relative_path = "index.html"
-            ; size = 9
-            ; sha256 = String.make 64 'd'
-            } ]
-      }
-    in
-    { binary_commit = commit
-    ; build_input_fingerprint = fingerprint
-    ; source_root
-    ; source_root_device = source_root_stat.st_dev
-    ; source_root_inode = source_root_stat.st_ino
-    ; dashboard_assets = Some dashboard_assets
-    ; executable_sha256 = sha256
-    ; executable_device = 1
-    ; executable_inode = 2
+  let root = Unix.realpath (Sys.getcwd ()) in
+  let stat = Unix.stat root in
+  let directory : Executable_provenance.directory =
+    { path = root; device = stat.st_dev; inode = stat.st_ino }
+  in
+  let expected : Executable_provenance.t =
+    { binary_commit = sidecar_commit
+    ; build_input_fingerprint = sidecar_fingerprint
+    ; source_root = directory
+    ; executable = sidecar_executable
+    ; dashboard =
+        Some
+          { snapshot = directory
+          ; tree_sha256 = fixture_dashboard_tree_sha256 ()
+          ; files = [ { relative_path = "index.html"; size = 9; sha256 = String.make 64 'd' } ]
+          ; build =
+              { source_commit = sidecar_commit
+              ; head_tree = String.make 40 'f'
+              ; index_tree = String.make 40 'e'
+              ; input_sha256 = String.make 64 'a'
+              ; input_file_count = 12
+              ; input_matches_head = true
+              ; lock_sha256 = String.make 64 'b'
+              ; environment_profile_sha256 = String.make 64 'c'
+              ; environment_path_identity_sha256 = String.make 64 '4'
+              ; environment_path_executable_sha256 = String.make 64 '5'
+              ; environment_path_executable_count = 73
+              ; node_version = "v24.0.0"
+              ; node_platform = "darwin"
+              ; node_arch = "arm64"
+              ; package_manager = Executable_provenance.Pnpm
+              ; pnpm_version = "10.0.0"
+              ; vite_version = "7.0.0"
+              ; installed_graph_metadata_sha256 = String.make 64 '3'
+              ; installed_graph_metadata_count = 42
+              }
+          }
     }
   in
-  Alcotest.(check (result (testable (fun ppf (value : Build_identity.executable_provenance) ->
-    Format.fprintf ppf "%s/%s/%s"
-      value.Build_identity.binary_commit
-      value.build_input_fingerprint
-      value.executable_sha256) ( = )) string))
-    "exact sidecar accepted"
-    (Ok expected)
-    (Build_identity.parse_executable_provenance
-       ~expected_binary_commit:commit
-       ~expected_executable_sha256:sha256
-       ~expected_executable_device:1
-       ~expected_executable_inode:2
-       raw)
+  match parse_sidecar (accepted_sidecar ()) with
+  | Error refusal -> Alcotest.fail ("the exact sidecar was refused: " ^ refusal)
+  | Ok read -> Alcotest.(check bool) "every value is read" true (read = expected)
+;;
+
+(* The sidecar with another value in one field, found by the names of the
+   objects it lies in. *)
+let rec with_field path value (json : Yojson.Safe.t) : Yojson.Safe.t =
+  match path, json with
+  | [], _ -> value
+  | name :: inner, `Assoc fields when List.mem_assoc name fields ->
+    `Assoc
+      (List.map
+         (fun (key, old) ->
+            key, if String.equal key name then with_field inner value old else old)
+         fields)
+  | name :: _, _ -> Alcotest.fail ("the fixture has no field " ^ name)
 ;;
 
 let test_executable_provenance_rejects_mismatches () =
-  let commit = String.make 40 'a' in
-  let fingerprint = String.make 64 'b' in
-  let sha256 = String.make 64 'c' in
-  let parse raw =
-    Build_identity.parse_executable_provenance
-      ~expected_binary_commit:commit
-      ~expected_executable_sha256:sha256
-      ~expected_executable_device:1
-      ~expected_executable_inode:2
-      raw
+  let exact = Yojson.Safe.from_string (accepted_sidecar ()) in
+  let parse json = parse_sidecar (Yojson.Safe.to_string json) in
+  Alcotest.(check bool) "the unchanged sidecar is read" true (Result.is_ok (parse exact));
+  let refuses label json = Alcotest.(check bool) label true (Result.is_error (parse json)) in
+  let top transform =
+    match exact with
+    | `Assoc fields -> `Assoc (transform fields)
+    | _ -> Alcotest.fail "the fixture is not an object"
   in
-  let check_error label expected raw =
-    match parse raw with
-    | Error actual -> Alcotest.(check string) label expected actual
-    | Ok _ -> Alcotest.fail (label ^ ": malformed sidecar was accepted")
-  in
-  let map_top_fields transform raw =
-    match Yojson.Safe.from_string raw with
-    | `Assoc fields -> `Assoc (transform fields) |> Yojson.Safe.to_string
-    | _ -> Alcotest.fail "fixture provenance is not an object"
-  in
-  check_error
-    "digest mismatch"
-    "executable provenance executable digest differs"
-    (executable_provenance_json
-       ~commit
-       ~fingerprint
-       ~sha256:(String.make 64 'd')
-       ());
-  check_error
-    "invalid build fingerprint"
-    "executable provenance build-input fingerprint is invalid"
-    (executable_provenance_json ~commit ~fingerprint:"not-a-digest" ~sha256 ());
-  check_error
-    "replacement inode"
-    "executable provenance executable inode differs"
-    (executable_provenance_json
-       ~commit
-       ~fingerprint
-       ~sha256
-       ~executable_inode:3
-       ());
-  check_error
-    "unknown fields"
-    "executable provenance has unsupported fields"
-    (executable_provenance_json
-       ~extra:[ "unexpected", `Bool true ]
-       ~commit
-       ~fingerprint
-       ~sha256
-       ());
-  let exact = executable_provenance_json ~commit ~fingerprint ~sha256 () in
-  check_error
-    "same-count unknown field"
-    "executable provenance has unsupported fields"
-    (map_top_fields
+  refuses "a field that is not known" (top (List.cons ("unexpected", `Bool true)));
+  refuses "a field under another name"
+    (top
        (List.map (fun (name, value) ->
-          if String.equal name "source_root_inode" then "unexpected", value else name, value))
-       exact);
-  check_error
-    "missing field"
-    "executable provenance has unsupported fields"
-    (map_top_fields
-       (List.filter (fun (name, _) -> not (String.equal name "source_root_inode")))
-       exact);
-  check_error
-    "duplicate field"
-    "executable provenance has unsupported fields"
-    (map_top_fields
-       (fun fields -> ("binary_commit", `String commit) :: fields)
-       exact);
-  (* The build receipt names one producer, one build mode and one of two
-     package managers. The parser reads the package manager into a type and
-     keeps neither of the other two, so a refusal here is the only place their
-     spelling is checked. *)
-  let map_receipt_field name value raw =
-    let replace_in (fields : (string * Yojson.Safe.t) list) key f =
-      List.map (fun (field, v) -> if String.equal field key then field, f v else field, v) fields
-    in
-    map_top_fields
-      (fun fields ->
-        replace_in fields "dashboard_assets" (function
-          | `Assoc asset_fields ->
-            `Assoc
-              (replace_in asset_fields "build_receipt" (function
-                 | `Assoc receipt_fields -> `Assoc (replace_in receipt_fields name (fun _ -> value))
-                 | _ -> Alcotest.fail "fixture build receipt is not an object"))
-          | _ -> Alcotest.fail "fixture dashboard assets is not an object"))
-      raw
+          (if String.equal name "source_root_inode" then "unexpected" else name), value)));
+  refuses "a missing field"
+    (top (List.filter (fun (name, _) -> not (String.equal name "source_root_inode"))));
+  refuses "a repeated field" (top (List.cons ("binary_commit", `String sidecar_commit)));
+  let dashboard field = [ "dashboard_assets"; field ] in
+  let receipt field = [ "dashboard_assets"; "build_receipt"; field ] in
+  let file ?(size = 9) path =
+    `Assoc
+      [ "path", `String path; "size", `Int size; "sha256", `String (String.make 64 'd') ]
   in
-  check_error
-    "unknown package manager"
-    "executable provenance dashboard package-manager kind is invalid"
-    (map_receipt_field "package_manager_kind" (`String "npm") exact);
-  check_error
-    "non-production build"
-    "executable provenance dashboard build mode is unsupported"
-    (map_receipt_field "build_mode" (`String "development") exact);
-  check_error
-    "other producer"
-    "executable provenance dashboard build producer is unsupported"
-    (map_receipt_field "producer" (`String "make dashboard") exact);
-  match parse (map_receipt_field "package_manager_kind" (`String "corepack") exact) with
-  | Ok { Build_identity.dashboard_assets = Some assets; _ } ->
-    (match assets.build_package_manager_kind with
-     | Build_identity.Corepack -> ()
-     | Build_identity.Pnpm -> Alcotest.fail "a corepack receipt was read as pnpm")
-  | Ok { Build_identity.dashboard_assets = None; _ } ->
-    Alcotest.fail "a corepack receipt lost its dashboard assets"
-  | Error message -> Alcotest.fail ("a corepack receipt was refused: " ^ message)
+  List.iter
+    (fun (label, path, value) -> refuses label (with_field path value exact))
+    [ "another executable", [ "executable_sha256" ], `String (String.make 64 'd')
+    ; "another executable inode", [ "executable_inode" ], `Int 3
+    ; "another commit", [ "binary_commit" ], `String (String.make 40 'b')
+    ; "a fingerprint that is no digest", [ "build_input_fingerprint" ], `String "not-a-digest"
+    ; "a relative source root", [ "source_root" ], `String "checkout"
+    ; "a state that is not known", dashboard "state", `String "stale"
+    ; "assets of another checkout", dashboard "source_root", `String "/elsewhere/assets/dashboard"
+    ; "a count that is not the files'", dashboard "file_count", `Int 2
+    ; "a file the tree digest does not name", dashboard "files", `List [ file ~size:10 "index.html" ]
+    ; "a path that leaves the assets", dashboard "files", `List [ file "../index.html" ]
+    ; "a receipt of another commit", receipt "source_commit", `String (String.make 40 'b')
+    ; "a receipt of another checkout", receipt "source_root_inode", `Int 0
+    ; "a receipt of another output", receipt "output_tree_sha256", `String (String.make 64 '9')
+    ; "a search path with a relative entry", receipt "environment_path", `String "/bin:bin"
+    ; "a search path that repeats an entry", receipt "environment_path", `String "/bin:/bin"
+    ; "a package manager that is not known", receipt "package_manager_kind", `String "npm"
+    ; "a build that is not for production", receipt "build_mode", `String "development"
+    ; "another producer", receipt "producer", `String "make dashboard"
+    ]
+;;
+
+let test_executable_provenance_reads_each_dashboard_state () =
+  let parse path value =
+    Yojson.Safe.from_string (accepted_sidecar ())
+    |> with_field path value
+    |> Yojson.Safe.to_string
+    |> parse_sidecar
+  in
+  (match
+     parse
+       [ "dashboard_assets"; "build_receipt"; "package_manager_kind" ]
+       (`String "corepack")
+   with
+   | Ok { dashboard = Some { build = { package_manager = Corepack; _ }; _ }; _ } -> ()
+   | Ok _ -> Alcotest.fail "a corepack receipt was read as another"
+   | Error refusal -> Alcotest.fail ("a corepack receipt was refused: " ^ refusal));
+  match
+    parse
+      [ "dashboard_assets" ]
+      (`Assoc [ "state", `String "unavailable"; "reason", `String "build_receipt_missing" ])
+  with
+  | Ok { dashboard = None; _ } -> ()
+  | Ok { dashboard = Some _; _ } -> Alcotest.fail "a dashboard came from no receipt"
+  | Error refusal -> Alcotest.fail ("a build without a receipt was refused: " ^ refusal)
 ;;
 
 let test_executable_provenance_binding_rejects_replacement_and_forgery () =
@@ -550,10 +513,8 @@ let test_executable_provenance_binding_rejects_replacement_and_forgery () =
           ~expected_sidecar_sha256:digest
           ~expected_sidecar_device:sidecar.st_dev
           ~expected_sidecar_inode:sidecar.st_ino
-          ~expected_binary_commit:commit
-          ~expected_executable_sha256:sha256
-          ~expected_executable_device:1
-          ~expected_executable_inode:2
+          ~binary_commit:commit
+          ~executable:{ sha256; device = 1; inode = 2 }
       in
       Alcotest.(check bool) "exact inode binding accepted" true (Result.is_ok (validate ()));
       (* Keep the original inode allocated: unlink/recreate can reuse it and
@@ -610,10 +571,8 @@ let test_executable_provenance_binding_rejects_source_root_replacement () =
           ~expected_sidecar_sha256:digest
           ~expected_sidecar_device:sidecar.st_dev
           ~expected_sidecar_inode:sidecar.st_ino
-          ~expected_binary_commit:commit
-          ~expected_executable_sha256:sha256
-          ~expected_executable_device:1
-          ~expected_executable_inode:2
+          ~binary_commit:commit
+          ~executable:{ sha256; device = 1; inode = 2 }
       in
       Alcotest.(check bool) "original source root accepted" true (Result.is_ok (validate ()));
       Unix.rename source_root displaced_root;
@@ -648,11 +607,9 @@ let test_dashboard_resolution_is_bound_and_fails_closed_after_replacement () =
       ()
   in
   let provenance =
-    Build_identity.parse_executable_provenance
-      ~expected_binary_commit:commit
-      ~expected_executable_sha256:sha256
-      ~expected_executable_device:1
-      ~expected_executable_inode:2
+    Executable_provenance.parse
+      ~binary_commit:commit
+      ~executable:{ sha256; device = 1; inode = 2 }
       raw
     |> Result.get_ok
   in
@@ -671,7 +628,7 @@ let test_dashboard_resolution_is_bound_and_fails_closed_after_replacement () =
       (match Build_identity.For_testing.resolve_dashboard_asset provenance "assets/missing.js" with
        | Build_identity.Dashboard_asset_not_manifested -> ()
        | _ -> Alcotest.fail "unmanifested asset did not fail closed");
-      let unavailable = { provenance with dashboard_assets = None } in
+      let unavailable = { provenance with dashboard = None } in
       (match Build_identity.For_testing.resolve_dashboard_asset unavailable "index.html" with
        | Build_identity.Dashboard_assets_unavailable -> ()
        | _ -> Alcotest.fail "receipt-less bound launch did not stay unavailable");
@@ -832,6 +789,8 @@ let () =
             test_executable_provenance_requires_exact_identity;
           Alcotest.test_case "executable provenance rejects mismatches" `Quick
             test_executable_provenance_rejects_mismatches;
+          Alcotest.test_case "executable provenance reads each dashboard state" `Quick
+            test_executable_provenance_reads_each_dashboard_state;
           Alcotest.test_case "executable provenance rejects replacement and forgery" `Quick
             test_executable_provenance_binding_rejects_replacement_and_forgery;
           Alcotest.test_case "executable provenance rejects source root replacement" `Quick

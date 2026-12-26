@@ -178,6 +178,7 @@
   (re_export masc.keeper_tool_call_index)
   ;; Execution policy leaf sub-library.
   (re_export masc.exec_policy)
+  (re_export masc.executable_provenance)
   (re_export masc.keeper_registry)
   (re_export masc.skill_snapshot)
   (re_export masc.sse_event)

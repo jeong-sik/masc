@@ -346,6 +346,13 @@ Keeper 관리용 개인 액세스 토큰(PAT)으로는 운영자 전용 설치�
 같은 ID의 새 설치가 더 넓은 범위에 답을 전달할 수 없다.
 Keeper가 대신 질문했다면 답을 받을 Keeper를 제출 전에 보여 준다.
 
+갱신 전에 일반 Add-on이 낸 질문에 공개 범위가 없을 수 있다.
+공유 설치나 Keeper 전용 설치가 그 질문을 같은 ID로 다시 내면 `request_id_reused`를 받는다.
+이때 운영자가 옛 질문에 답해도 그 설치에는 답이 전달되지 않는다.
+아직 열린 옛 질문은 패키지가 `withdraw_ask`로 철회한다.
+그런 다음 패키지가 새 `request_id`로 다시 물어야 한다.
+이미 답한 질문은 철회할 수 없다. 답이 필요하면 새 질문으로 받는다.
+
 패키지는 masc 와 같이 바뀐다. 새 masc 를 깔면 설치가 `masc carried-addon-setup --declared` 를 다시 불러 새 `operator-quiz-<revision>-<digest>/` 폴더를 쓴다. 선언은 바꾸지 않는다. 설치 ID 와 패키지 ID 가 그대로라 상태 폴더도 그대로다.
 
 `0.7.0` 은 worker 를 Python 컨테이너에서 OCaml host process 로 옮겼다. 컨테이너로 돌던 설치를 옮기는 법은 아래 「컨테이너 설치에서 넘어오기」에 있다.

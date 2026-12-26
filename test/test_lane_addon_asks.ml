@@ -96,7 +96,19 @@ let test_a_question_stored_without_a_keeper_is_for_nobody () =
     let question = stored store "quiz-2" in
     check bool "for nobody in particular" true (question.Asks.asked_for = None);
     check bool "without an audience only the operator may read" true
-      (question.Asks.visibility = Masc.Lane_addon_visibility.Operator_only))
+      (question.Asks.visibility = Masc.Lane_addon_visibility.Operator_only);
+    let shared id = asked ~id ~visibility:Masc.Lane_addon_visibility.Shared () in
+    check bool "a public installation cannot take over a question without an audience" true
+      (Asks.record store (shared "quiz-2") = Ok Asks.Id_reused);
+    check bool "the package can withdraw its old open question" true
+      (Asks.withdraw store ~declaration_id:"quiz" ~ask_id:"quiz-2" ~reason:"new audience"
+         ~now:2.0 = Ok Asks.Withdrawn);
+    check bool "withdrawal does not release the old id to a new audience" true
+      (Asks.record store (shared "quiz-2") = Ok Asks.Id_reused);
+    check bool "a new id opens a separate question with today's audience" true
+      (Asks.record store (shared "quiz-3") = Ok Asks.Recorded
+       && resolution store "quiz-3" = Ask.Open
+       && (stored store "quiz-3").Asks.visibility = Masc.Lane_addon_visibility.Shared))
 
 (* The message is the person's own, and what a turn may do without asking
    depends on whose words it holds. *)

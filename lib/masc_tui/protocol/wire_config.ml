@@ -818,6 +818,19 @@ type patch_response = {
   validation_warnings : string list;
 }
 
+let keeper_config_file name = Printf.sprintf "keepers/%s.toml" name
+
+(* The request selects a Keeper, while the response names the file whose
+   contents were compared. A save also returns a diff. *)
+let is_keeper_preview ~name ~target (response : patch_response) =
+  match target with
+  | Target_keeper selected ->
+      String.equal selected name
+      && response.dry_run && not response.applied
+      && String.equal response.target (keeper_config_file name)
+      && (response.diff_hunks <> [] || not (String.equal (String.trim response.unified_diff) ""))
+  | Target_runtime | Target_keeper_create -> false
+
 let encode_target = function
   | Target_runtime -> `String "runtime"
   | Target_keeper name -> `String ("keeper:" ^ name)

@@ -4,10 +4,11 @@
 
     A keeper-private fact never appears here, in a fact list, an edge or a
     change. Neither does a fact of a Keeper this reader may not read
-    ({!World_memory_types.fact_readable}), and the count of changes leaves it
-    out. Three things are those of the whole store, and they are numbers and no
-    words: the newest sequence, [index_count] and the line a digest commit
-    leaves in the log. [Query.worldMemory] answers from {!read}. *)
+    ({!World_memory_types.fact_readable}). Every aggregate, summary, and cursor
+    ([index_count], [digest], [last_committed_seq], [committed_changes_count],
+    and [recent]) is derived solely from reader-visible facts, edges, index
+    entries, and changes so mutations to unreadable records leave the view
+    unchanged. [Query.worldMemory] answers from {!read}. *)
 
 type conflict =
   { from_fact_id : string
@@ -70,6 +71,22 @@ val shared_facts_and_conflict_endpoints :
   reads_fact:(World_memory_types.world_fact -> bool)
   -> World_memory_store.consistent_snapshot
   -> World_memory_types.world_fact list * (string * string) list
+
+(** The index entries in [snapshot] visible to [reads_keeper] against the
+    reader-visible active shared [facts]. *)
+val readable_index_entries :
+  reads_keeper:(string -> bool)
+  -> facts:World_memory_types.world_fact list
+  -> World_memory_store.consistent_snapshot
+  -> World_memory_types.index_entry list
+
+(** Reader predicate for index entries against the reader-visible active shared
+    [facts]. *)
+val index_entry_readable_for_facts :
+  reads_keeper:(string -> bool)
+  -> facts:World_memory_types.world_fact list
+  -> World_memory_types.index_entry
+  -> bool
 
 (** [Missing] when {!World_memory_store.presence} is [Absent], else the
     database read. [Error] when the database exists but cannot be read, at

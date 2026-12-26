@@ -459,7 +459,14 @@ let for_reader ~reads_keeper (report : recovery_report) =
     readable subject
     && Option.for_all (fun entry -> not (String_set.mem entry withheld_entries)) subject.entry
   in
-  Ok { report with committed_changes = List.filter shown changes |> List.map fst }
+  let committed_changes = List.filter shown changes |> List.map fst in
+  let last_committed_seq =
+    List.fold_left
+      (fun acc (change : change_entry) -> max acc change.seq)
+      0
+      committed_changes
+  in
+  Ok { report with committed_changes; last_committed_seq }
 
 let log_path ~base_path =
   Filename.concat

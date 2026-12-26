@@ -58,7 +58,8 @@ val inventory :
   (Yojson.Safe.t, string) result
 (** Availability, counts and ordinary fact absence from that ledger snapshot,
     without memory bodies. Store discovery failures and partial ordinary reads
-    remain explicit; reasons for absence are not inferred. *)
+    remain explicit; reasons for absence are not inferred. Only the stores of
+    Keepers accepted by [reads_keeper] contribute to the absence counts. *)
 
 val search :
   reads_keeper:(string -> bool) ->

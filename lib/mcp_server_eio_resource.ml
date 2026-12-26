@@ -205,8 +205,19 @@ let read_world_memory_mvcc_claims_json ~sender ~base_path =
            && Set_util.StringSet.mem e.to_fact_id readable_ids)
         edges
     in
+    let shared_active_facts =
+      List.filter
+        (fun (f : World_memory_types.world_fact) ->
+           not (World_memory_types.is_private_scope f.scope))
+        active_facts
+    in
+    let reads_entry =
+      World_memory_view.index_entry_readable_for_facts
+        ~reads_keeper:(reads_keeper ~sender)
+        ~facts:shared_active_facts
+    in
     let digest_json =
-      match World_memory_store.digest_for_reader ~reads_fact snapshot with
+      match World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot with
       | None -> no_digest_yet
       | Some d ->
         `Assoc
@@ -233,8 +244,15 @@ let read_world_memory_digest_json ~sender ~base_path =
   match World_memory_store.read_snapshot ~base_path () with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok snapshot ->
+    let reads_fact = reads_fact ~sender in
+    let facts, (_ : int) = World_memory_view.shared_facts_and_conflict_count ~reads_fact snapshot in
+    let reads_entry =
+      World_memory_view.index_entry_readable_for_facts
+        ~reads_keeper:(reads_keeper ~sender)
+        ~facts
+    in
     let status, digest_json =
-      match World_memory_store.digest_for_reader ~reads_fact:(reads_fact ~sender) snapshot with
+      match World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot with
       | None -> "missing", `Null
       | Some digest -> "available", World_memory_types.world_digest_to_json digest
     in
@@ -246,10 +264,18 @@ let read_world_memory_digest_json ~sender ~base_path =
          ])
 ;;
 
-let read_world_memory_index_json ~base_path =
-  match World_memory_store.list_index ~base_path () with
+let read_world_memory_index_json ~sender ~base_path =
+  match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
-  | Ok entries ->
+  | Ok snapshot ->
+    let reads_fact = reads_fact ~sender in
+    let facts, (_ : int) = World_memory_view.shared_facts_and_conflict_count ~reads_fact snapshot in
+    let entries =
+      World_memory_view.readable_index_entries
+        ~reads_keeper:(reads_keeper ~sender)
+        ~facts
+        snapshot
+    in
     Ok
       (`Assoc
          [ "status", `String (if entries = [] then "empty" else "available")
@@ -283,8 +309,10 @@ let read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path =
      one. The newest sequence cannot say it: every change up to it may be one
      that is left out. *)
   match
-    World_memory_store.read_change_log ~reads_fact:(reads_fact ~sender) ~base_path ~since_seq
-      ~limit:(limit + 1)
+    World_memory_store.read_change_log
+      ~reads_keeper:(reads_keeper ~sender)
+      ~reads_fact:(reads_fact ~sender)
+      ~base_path ~since_seq ~limit:(limit + 1)
   with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok (events, last_seq) ->
@@ -1485,7 +1513,7 @@ let handle_read_resource_eio ~sender state id params =
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | World_memory_index ->
-              (match read_world_memory_index_json ~base_path:config.base_path with
+              (match read_world_memory_index_json ~sender ~base_path:config.base_path with
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | World_memory_fact fact_id ->

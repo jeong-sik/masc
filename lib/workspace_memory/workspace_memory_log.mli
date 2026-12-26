@@ -68,8 +68,9 @@ val for_reader
   -> (recovery_report, error) result
 (** The report as one reader is shown it. A committed change goes when it names a
     Keeper the reader may not read, or when it is about a claim or a conflict
-    that another change ties to such a Keeper. Sequence numbers and batches
-    stay. A payload the curator does not write is an error. *)
+    that another change ties to such a Keeper. [last_committed_seq] is derived
+    from the reader's visible committed changes ([0] when none). A payload the
+    curator does not write is an error. *)
 
 val log_path : base_path:string -> string
 (** Default log path under [<base_path>/.masc/workspace-memory/log.jsonl]. *)

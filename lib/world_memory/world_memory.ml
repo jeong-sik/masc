@@ -61,6 +61,7 @@ let fold_shared_claims ~base_path =
 let read_index_snapshot_for_librarian ~reads_keeper ~base_path =
   match
     Store.read_index_snapshot
+      ~reads_keeper
       ~reads_fact:(World_memory_types.fact_readable ~reads_keeper)
       ~base_path
   with

@@ -829,12 +829,19 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
   let original = whole () in
   Alcotest.(check bool) "same snapshot on a warm read" true (original == whole ());
   let second = publish ~base_path ~scope:"keeper:writer" 102. "personal" in
+  let refreshed = whole () in
+  Alcotest.(check bool) "cache invalidated on external commit" false (original == refreshed);
+  (match snd refreshed with
+   | Ok (_, store_max_seq) ->
+     Alcotest.(check int) "underlying store observed new sequence" second.updated_seq store_max_seq
+   | Error err -> Alcotest.fail (World_store.error_to_string err));
   let private_added = read () in
   Alcotest.(check bool) "new private fact stays private"
     true (List.map (fun (f : World.world_fact) -> f.fact_id) private_added.facts = [first.fact_id]);
   (match private_added.log with
    | Log_available { last_committed_seq; committed_changes_count; _ } ->
-     Alcotest.(check int) "new sequence observed" second.updated_seq last_committed_seq;
+     Alcotest.(check int) "private write does not advance visible cursor"
+       first.updated_seq last_committed_seq;
      Alcotest.(check int) "only shared changes" 1 committed_changes_count
    | Log_unavailable _ -> Alcotest.fail "expected a complete change page");
   let set_kind kind =
@@ -906,7 +913,7 @@ let test_a_world_view_is_cut_for_its_reader () = with_base @@ fun base_path ->
     match view.log with
     | Log_available { committed_changes_count; _ } -> committed_changes_count
     | Log_unavailable error -> Alcotest.fail (World_store.error_to_string error) in
-  Alcotest.(check int) "its own fact and the digest commit are counted" 2 (counted cut);
+  Alcotest.(check int) "only its own fact change is counted (digest commits stay out)" 1 (counted cut);
   (* The other Keeper's fact then changes far more often. *)
   let theirs =
     List.find (fun (fact : World.world_fact) -> String.equal fact.claim other_sentence)
@@ -917,8 +924,105 @@ let test_a_world_view_is_cut_for_its_reader () = with_base @@ fun base_path ->
         INSERT INTO world_change_log(seq, kind, target_id, summary, actor, recorded_at) \
         SELECT 1000 + n, '%s', '%s', 'later', 'other', 108.0 FROM later"
        (World.change_event_kind_to_string World.Fact_upserted) theirs.fact_id);
-  Alcotest.(check int) "another Keeper's changes do not push the reader's own out" 2
+  Alcotest.(check int) "another Keeper's changes do not push the reader's own out" 1
     (counted (view reads_writer))
+
+(* Adding and retracting unreadable records (facts, edges, unreadable index
+   entries, and store-wide digest commits) must leave every aggregate, count,
+   summary, and cursor identical for an unauthorized reader. *)
+let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
+  with_base @@ fun base_path ->
+  let module V = Masc.World_memory_view in
+  let reads_writer = String.equal "writer" in
+  let view reads_keeper =
+    match V.read ~reads_keeper ~base_path |> require_world with
+    | V.Available v -> v
+    | V.Missing -> Alcotest.fail "expected World database"
+  in
+  let mine = publish ~base_path 101. writer_sentence in
+  ignore
+    (World_store.upsert_index_entry ~base_path ~now:102. ~actor:"writer"
+       ~entry_id:"wiki:harbour" ~kind:World.Wiki_page ~title:"Harbour Guide"
+       ~uri:"masc://wiki/harbour" ~summary:"Public harbour guide" ~facets:[ "wiki" ]
+       ~sha256:None
+     |> require_world);
+  ignore (World_store.commit_digest ~base_path ~now:103. ~actor:"writer" () |> require_world);
+  let before = view reads_writer in
+  let before_whole = view reads_all in
+  Alcotest.(check int) "baseline visible index_count" 1 before.index_count;
+  (match before.log with
+   | V.Log_available { last_committed_seq; committed_changes_count; _ } ->
+     Alcotest.(check bool) "baseline visible cursor > 0" true (last_committed_seq > 0);
+     Alcotest.(check int) "baseline visible changes (fact + public wiki index)" 2
+       committed_changes_count
+   | V.Log_unavailable err -> Alcotest.fail (World_store.error_to_string err));
+  (* Mutate ONLY unreadable records: add hidden Keeper's fact, edge, hidden index
+     entries, and commit a new store-wide digest. *)
+  let hidden = publish ~base_path ~proposers:[ "other" ] 104. other_sentence in
+  ignore
+    (World_store.add_edge ~base_path ~now:105. ~actor:"other"
+       ~from_fact_id:hidden.fact_id ~to_fact_id:mine.fact_id
+       ~kind:World.Contradicts ~reason:edge_sentence
+     |> require_world);
+  ignore
+    (World_store.upsert_index_entry ~base_path ~now:106. ~actor:"other"
+       ~entry_id:"resource:other-memory" ~kind:World.Mcp_resource
+       ~title:"Other Keeper Memory" ~uri:"masc://keepers/other/memory"
+       ~summary:"Private Keeper resource" ~facets:[ "keeper:other" ] ~sha256:None
+     |> require_world);
+  ignore
+    (World_store.upsert_index_entry ~base_path ~now:107. ~actor:"other"
+       ~entry_id:"resource:hidden-fact" ~kind:World.Mcp_resource
+       ~title:"Hidden Fact" ~uri:("masc://world-memory/facts/" ^ hidden.fact_id)
+       ~summary:"Hidden fact link" ~facets:[] ~sha256:None
+     |> require_world);
+  ignore (World_store.commit_digest ~base_path ~now:108. ~actor:"other" () |> require_world);
+  let after_add = view reads_writer in
+  let after_add_whole = view reads_all in
+  Alcotest.(check bool) "authorized reader sees higher index_count after unreadable add" true
+    (after_add_whole.index_count > before_whole.index_count);
+  Alcotest.(check bool) "unauthorized view is identical after adding unreadable records" true
+    (before = after_add);
+  (* Retract the hidden fact and commit another store-wide digest. *)
+  ignore
+    (World_store.transition_fact_lifecycle ~base_path ~now:109. ~actor:"other"
+       ~fact_id:hidden.fact_id ~to_lifecycle:World.Molted ~reason:retired_sentence
+     |> require_world);
+  ignore (World_store.commit_digest ~base_path ~now:110. ~actor:"other" () |> require_world);
+  let after_retract = view reads_writer in
+  Alcotest.(check bool) "unauthorized view is identical after retracting unreadable record" true
+    (before = after_retract);
+  (* Also verify Curator ledger inventory/summary invariance when an unreadable
+     Keeper's claim is added and removed. *)
+  let writer_only = ledger [ writer_sentence ] in
+  Ledger.save ~base_path writer_only |> require;
+  let inv () = View.inventory ~now:200. ~reads_keeper:reads_writer ~base_path () |> require in
+  let sum () = View.summary ~reads_keeper:reads_writer ~base_path |> require in
+  let inv_before = Yojson.Safe.to_string (inv ()) in
+  let sum_before = Yojson.Safe.to_string (sum ()) in
+  let with_other =
+    let other_row : Ledger.pending_fact =
+      { Ledger.fact = Ledger.Ordinary { keeper_id = "other"; claim_sha256 = Agent_core_sha256.hex other_sentence }
+      ; claim = other_sentence
+      }
+    in
+    match
+      Ledger.apply writer_only ~selected:[ other_row ]
+        [ { Ledger.fact = other_row.fact; decision = Ledger.Create_claim other_sentence } ]
+    with
+    | Ok value -> value
+    | Error err -> Alcotest.fail (Ledger.apply_error_to_string err)
+  in
+  Ledger.save ~base_path with_other |> require;
+  Alcotest.(check string) "Curator inventory unchanged when unreadable claim added"
+    inv_before (Yojson.Safe.to_string (inv ()));
+  Alcotest.(check string) "Curator summary unchanged when unreadable claim added"
+    sum_before (Yojson.Safe.to_string (sum ()));
+  Ledger.save ~base_path writer_only |> require;
+  Alcotest.(check string) "Curator inventory unchanged when unreadable claim retracted"
+    inv_before (Yojson.Safe.to_string (inv ()));
+  Alcotest.(check string) "Curator summary unchanged when unreadable claim retracted"
+    sum_before (Yojson.Safe.to_string (sum ()))
 
 let test_a_world_diff_is_cut_for_its_reader () = with_base @@ fun base_path ->
   let open Yojson.Safe.Util in
@@ -1133,6 +1237,8 @@ let () = Alcotest.run "workspace memory ledger view"
         test_a_ledger_read_is_cut_for_its_reader;
       Alcotest.test_case "a World view is cut for its reader" `Quick
         test_a_world_view_is_cut_for_its_reader;
+      Alcotest.test_case "unreadable add/retract leaves World and Curator aggregates unchanged" `Quick
+        test_unreadable_records_leave_aggregates_and_cursors_unchanged;
       Alcotest.test_case "short Korean and ASCII queries remain retrievable" `Quick
         test_short_queries_remain_retrievable;
       Alcotest.test_case "index failure preserves matches without filler" `Quick

@@ -530,12 +530,13 @@ let test_a_report_is_cut_for_its_reader () =
     in
     match Log.for_reader ~reads_keeper report with
     | Ok shown ->
-      ( List.map (fun (entry : Log.change_entry) -> entry.seq) shown.committed_changes
+      ( shown.last_committed_seq
+      , List.map (fun (entry : Log.change_entry) -> entry.seq) shown.committed_changes
       , String.concat "\n" (List.map encoded shown.committed_changes) )
     | Error err -> Alcotest.fail (Log.error_to_string err)
   in
-  let cut_seqs, cut = answer (String.equal "writer") in
-  let (_ : int list), whole = answer (Fun.const true) in
+  let cut_last_seq, cut_seqs, cut = answer (String.equal "writer") in
+  let whole_last_seq, (_ : int list), whole = answer (Fun.const true) in
   List.iter
     (fun sentence ->
        Alcotest.(check (pair bool bool))
@@ -545,6 +546,8 @@ let test_a_report_is_cut_for_its_reader () =
          , String_util.contains_substring cut sentence ))
     [ theirs; joint ];
   Alcotest.(check (list int)) "a reader keeps the change of its own Keeper" [ 1 ] cut_seqs;
+  Alcotest.(check (pair int int)) "last_committed_seq follows reader-visible changes"
+    (1, 5) (cut_last_seq, whole_last_seq);
   (* Nobody can say whose words a payload of an unknown kind holds. *)
   match
     Log.for_reader ~reads_keeper:(Fun.const true)

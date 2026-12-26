@@ -1717,6 +1717,124 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     [ "Gantry"; "Gantry at" ]
 ;;
 
+(* Adding and retracting unreadable facts, edges, unreadable index entries, and
+   store-wide digest commits must leave Keeper_workspace_memory_read responses
+   (Inventory counts, Index entries, Briefing digest) and Librarian snapshots
+   identical for an unauthorized Keeper. *)
+let test_unreadable_records_leave_keeper_memory_read_unchanged () =
+  Eio_main.run @@ fun env ->
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:(fun () ->
+    match old_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "fleet-scribe"; "fleet-reader" ]
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+    ~keeper_id:"personal" ~engine_name:"personal";
+  with_temp_dir @@ fun base_path ->
+  let remember ~now ~keeper_id claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    match
+      WM_store.upsert_fact ~base_path ~now ~actor:"curator" ~fact_id ~claim
+        ~category:Types.Fact ~facets:[] ~scope:"workspace"
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
+        ~lifecycle:Canonical
+    with
+    | Ok (_ : WM_types.world_fact) -> fact_id
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let own = "Gantry seven opens at dawn." in
+  let own_id = remember ~now:1.0 ~keeper_id:"personal" own in
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:2.0 ~actor:"curator"
+       ~entry_id:"wiki:dock" ~kind:WM_types.Wiki_page ~title:"Dock Schedule"
+       ~uri:"masc://wiki/dock" ~summary:"Public dock guide" ~facets:[ "wiki" ] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:3.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let read_raw ~keeper_name args =
+    let answer =
+      Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
+    in
+    match answer.disposition with
+    | Tool_result.Completed () -> answer.raw_output
+    | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
+  in
+  let capture_personal () =
+    ( read_raw ~keeper_name:"personal" []
+    , read_raw ~keeper_name:"personal" [ "view", `String "index" ]
+    , read_raw ~keeper_name:"personal" [ "view", `String "briefing" ]
+    , WM.read_index_snapshot_for_librarian
+        ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of "personal")
+        ~base_path )
+  in
+  let inv_before, idx_before, brief_before, lib_before = capture_personal () in
+  let open Yojson.Safe.Util in
+  let index_count_of raw =
+    Yojson.Safe.from_string raw |> member "workspace_memory" |> member "index_count" |> to_int
+  in
+  check int "personal baseline index_count includes public wiki entry" 1 (index_count_of inv_before);
+  (* Add unreadable fleet fact, edge, unreadable index entries, and digest commit. *)
+  let hidden_claim = "Basalt ledgers sleep under the pier." in
+  let hidden_id = remember ~now:4.0 ~keeper_id:"fleet-scribe" hidden_claim in
+  (match
+     WM_store.add_edge ~base_path ~now:5.0 ~actor:"curator"
+       ~from_fact_id:hidden_id ~to_fact_id:own_id ~kind:Contradicts ~reason:"hidden conflict"
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:6.0 ~actor:"curator"
+       ~entry_id:"resource:fleet-memory" ~kind:WM_types.Mcp_resource
+       ~title:"Fleet Scribe Memory" ~uri:"masc://keepers/fleet-scribe/memory"
+       ~summary:"Operator keeper memory" ~facets:[ "keeper:fleet-scribe" ] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:7.0 ~actor:"curator"
+       ~entry_id:"resource:hidden-fact" ~kind:WM_types.Mcp_resource
+       ~title:"Hidden Fleet Fact" ~uri:("masc://world-memory/facts/" ^ hidden_id)
+       ~summary:"Link to hidden fleet fact" ~facets:[] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:8.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let inv_after_add, idx_after_add, brief_after_add, lib_after_add = capture_personal () in
+  let fleet_inv = read_raw ~keeper_name:"fleet-reader" [] in
+  check int "fleet-reader sees all 3 readable index entries" 3 (index_count_of fleet_inv);
+  check string "personal inventory unchanged after unreadable add" inv_before inv_after_add;
+  check string "personal index unchanged after unreadable add" idx_before idx_after_add;
+  check string "personal briefing unchanged after unreadable add" brief_before brief_after_add;
+  check (option string) "personal Librarian snapshot unchanged after unreadable add"
+    lib_before lib_after_add;
+  (* Retract the unreadable fleet fact and commit another digest. *)
+  (match
+     WM_store.transition_fact_lifecycle ~base_path ~now:9.0 ~actor:"curator"
+       ~fact_id:hidden_id ~to_lifecycle:Molted ~reason:"fleet retired"
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:10.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let inv_after_retract, idx_after_retract, brief_after_retract, lib_after_retract =
+    capture_personal ()
+  in
+  check string "personal inventory unchanged after unreadable retract" inv_before inv_after_retract;
+  check string "personal index unchanged after unreadable retract" idx_before idx_after_retract;
+  check string "personal briefing unchanged after unreadable retract"
+    brief_before brief_after_retract;
+  check (option string) "personal Librarian snapshot unchanged after unreadable retract"
+    lib_before lib_after_retract
+;;
+
 let () =
   run "stack_c_living_memory_circulation"
     [ ( "e2e"
@@ -1738,6 +1856,8 @@ let () =
             test_world_reader_selection
         ; test_case "a turn reads what its Keeper may read" `Quick
             test_a_turn_reads_what_its_keeper_may_read
+        ; test_case "unreadable add/retract leaves keeper workspace memory read unchanged" `Quick
+            test_unreadable_records_leave_keeper_memory_read_unchanged
         ] )
     ]
 ;;

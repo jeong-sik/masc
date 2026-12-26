@@ -5207,6 +5207,14 @@ let test_world_memory_is_cut_for_its_reader () =
          (true, false)
          (tells admin uri fleets, tells member uri fleets))
     [ "claims"; "digest"; "facts/" ^ fleets_id; "log" ];
+  (* Capture the Admin's exact responses before the unshared personal Keeper
+     adds, indexes, and retracts records. Every aggregate, summary, and cursor
+     returned to the Admin must stay identical. *)
+  let snapshot_admin () =
+    List.map (fun uri -> uri, Yojson.Safe.to_string (admin uri))
+      [ "claims"; "digest"; "index"; "log" ]
+  in
+  let admin_before = snapshot_admin () in
   let refusal fact_id = error_code_exn (member ("facts/" ^ fact_id)) in
   Alcotest.(check int) "a fact a Member may not read answers like one nobody has"
     (refusal ("wf-" ^ String.make 64 '0'))
@@ -5222,7 +5230,27 @@ let test_world_memory_is_cut_for_its_reader () =
   (* The spelling of the scope does not make the note a shared one. *)
   let note = "Salt the north stairs before six." in
   let (_ : string) = remember ~scope:("Keeper:" ^ personal) (by personal) note in
+  let (_ : WM_types.index_entry) =
+    WM_store.upsert_index_entry ~base_path ~now:12.5 ~actor:"curator"
+      ~entry_id:"resource:personal-memory" ~kind:WM_types.Mcp_resource
+      ~title:"Personal Keeper Memory" ~uri:("masc://keepers/" ^ personal ^ "/memory")
+      ~summary:"Personal keeper memory" ~facets:[ "keeper:" ^ personal ] ~sha256:None
+    |> Result.get_ok
+  in
   commit_digest ();
+  Alcotest.(check (list (pair string string)))
+    "admin claims/digest/index/log are unchanged after unshared personal add"
+    admin_before (snapshot_admin ());
+  let temp_hidden_id = remember (by personal) "Temporary personal note to retract." in
+  let (_ : WM_types.world_fact) =
+    WM_store.transition_fact_lifecycle ~base_path ~now:12.8 ~actor:"curator"
+      ~fact_id:temp_hidden_id ~to_lifecycle:Molted ~reason:"personal retracted"
+    |> Result.get_ok
+  in
+  commit_digest ();
+  Alcotest.(check (list (pair string string)))
+    "admin claims/digest/index/log are unchanged after unshared personal retract"
+    admin_before (snapshot_admin ());
   let own_fact = "facts/" ^ own_id in
   List.iter
     (fun uri ->

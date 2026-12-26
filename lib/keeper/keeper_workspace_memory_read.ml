@@ -44,6 +44,8 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
   | Inventory ->
     with_snapshot (fun snapshot ->
       let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count ~reads_fact snapshot in
+      let reads_entry = World_memory_view.index_entry_readable_for_facts ~reads_keeper ~facts in
+      let visible_entries = List.filter reads_entry snapshot.entries in
       let canonical_count =
         List.fold_left
           (fun n (f : World_memory_types.world_fact) -> if f.lifecycle = Canonical then n + 1 else n)
@@ -54,16 +56,17 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         ; "fact_count", `Int (List.length facts)
         ; "canonical_count", `Int canonical_count
         ; "conflict_count", `Int conflict_count
-        ; "index_count", `Int (List.length snapshot.entries)
+        ; "index_count", `Int (List.length visible_entries)
         ; ( "digest"
           , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json
-              (World_memory_store.digest_for_reader ~reads_fact snapshot) )
+              (World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot) )
         ])
   | Index ->
     with_snapshot (fun snapshot ->
       let facts, conflicts =
         World_memory_view.shared_facts_and_conflict_endpoints ~reads_fact snapshot
       in
+      let visible_entries = World_memory_view.readable_index_entries ~reads_keeper ~facts snapshot in
       let endpoints (from_fact_id, to_fact_id) =
         `Assoc [ "from_fact_id", `String from_fact_id; "to_fact_id", `String to_fact_id ]
       in
@@ -71,18 +74,20 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
         [ "status", `String "available"
         ; "claims", `List (List.map fact_json facts)
         ; "conflicts", `List (List.map endpoints conflicts)
-        ; "index", `List (List.map World_memory_types.index_entry_to_json snapshot.entries)
+        ; "index", `List (List.map World_memory_types.index_entry_to_json visible_entries)
         ])
   | Briefing ->
     with_snapshot (fun snapshot ->
+      let facts, (_ : int) = World_memory_view.shared_facts_and_conflict_count ~reads_fact snapshot in
+      let reads_entry = World_memory_view.index_entry_readable_for_facts ~reads_keeper ~facts in
       let status, briefing =
-        match World_memory_store.digest_for_reader ~reads_fact snapshot with
+        match World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot with
         | None -> "pending", `Null
         | Some digest -> "available", World_memory_types.world_digest_to_json digest
       in
       `Assoc [ "status", `String status; "briefing", briefing ])
   | Search query ->
-    (match World_memory_store.search_fts ~reads_fact ~base_path ~query ~limit:search_limit with
+    (match World_memory_store.search_fts ~reads_keeper ~reads_fact ~base_path ~query ~limit:search_limit with
      | Ok hits ->
        ok_data
          (`Assoc

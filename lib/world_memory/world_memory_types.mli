@@ -214,6 +214,17 @@ type index_entry =
   ; updated_seq : int
   }
 
+val index_entry_readable
+  :  reads_keeper:(string -> bool)
+  -> readable_fact_id:(string -> bool)
+  -> index_entry
+  -> bool
+(** Whether a reader gets [entry]. Workspace-wide entries (Wiki pages,
+    published artifacts, and workspace MCP resources) stay visible; entries
+    whose URI targets a Keeper ([masc://keepers/<keeper>/...]) or a World fact
+    ([masc://world-memory/facts/<fact_id>]), or whose [entry_id] or [facets]
+    name a private Keeper scope, require the corresponding reader access. *)
+
 val index_entry_to_json : index_entry -> Yojson.Safe.t
 
 type world_digest =

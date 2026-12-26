@@ -109,11 +109,11 @@ let observe ~base_path =
 
 let for_reader ~reads_keeper = function
   | Ledger_missing -> Ledger_missing
-  | Ledger_available { ledger_sha256; source_resolution; ledger; facts } ->
+  | Ledger_available { ledger_sha256 = _; source_resolution; ledger; facts } ->
     let ledger = Ledger.for_reader ~reads_keeper ledger in
     let facts =
       List.filter (fun row -> Option.is_some (Ledger.disposition ledger row.fact)) facts in
-    Ledger_available { ledger_sha256; source_resolution; ledger; facts }
+    Ledger_available { ledger_sha256 = Ledger.sha256 ledger; source_resolution; ledger; facts }
 
 let view_to_json = function
   | Ledger_missing -> `Assoc ["status", `String "missing"]
@@ -208,19 +208,24 @@ let summary_with_load ~load ~reads_keeper ~base_path =
     let* ledger = load_observed ~load ~base_path
         ~ledger_sha256:descriptor.ledger_sha256 in
     let shown = Ledger.for_reader ~reads_keeper ledger in
-    Ok (summary_projection ~ledger_sha256:descriptor.ledger_sha256 (Ledger.to_json shown))
+    Ok (summary_projection ~ledger_sha256:(Ledger.sha256 shown) (Ledger.to_json shown))
 
 let summary ~reads_keeper ~base_path =
   summary_with_load ~load:Ledger.load ~reads_keeper ~base_path
 
 let schema = "workspace.memory.inventory.v1"
 
-let ordinary_absence_json ~base_path ledger =
+let ordinary_absence_json ~reads_keeper ~base_path ledger =
   match Context.collect ~base_path with
   | Error detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
   | Ok context ->
+    let keepers =
+      List.filter
+        (fun (row : Context.keeper) -> reads_keeper row.keeper_id)
+        (Context.keepers context)
+    in
     let status, (counts : Ledger.ordinary_absence_counts), extra =
-      match Ledger.ordinary_absence ledger (Context.keepers context) with
+      match Ledger.ordinary_absence ledger keepers with
       | Ledger.Complete counts -> "complete", counts, []
       | Ledger.Partial { counts; unavailable_stores } ->
         "partial", counts, ["unavailable_stores", `Int unavailable_stores] in
@@ -232,7 +237,7 @@ let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
   match Ledger.observe_curator ~base_path with
   | Ledger.Missing ->
     let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:(Ledger.sha256 Ledger.empty) in
-    let absence = "ordinary_absence", ordinary_absence_json ~base_path ledger in
+    let absence = "ordinary_absence", ordinary_absence_json ~reads_keeper ~base_path ledger in
     Ok
       (`Assoc
         [ "schema", `String schema
@@ -244,7 +249,7 @@ let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
   | Ledger.Available descriptor ->
     let* ledger = load_observed ~load:Ledger.load ~base_path ~ledger_sha256:descriptor.ledger_sha256 in
     let shown = Ledger.for_reader ~reads_keeper ledger in
-    let absence = "ordinary_absence", ordinary_absence_json ~base_path shown in
+    let absence = "ordinary_absence", ordinary_absence_json ~reads_keeper ~base_path shown in
     let dispositions = Ledger.dispositions shown in
     let excluded = List.filter (fun (_, disposition) ->
       match disposition with
@@ -256,7 +261,7 @@ let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
         ; "generated_at", `Float now
         ; "status", `String "available"
         ; "semantic_verification", `String "not_performed"
-        ; "ledger_sha256", `String descriptor.ledger_sha256
+        ; "ledger_sha256", `String (Ledger.sha256 shown)
         ; "claim_count", `Int (List.length (Ledger.claims shown))
         ; "conflict_count", `Int (List.length (Ledger.conflicts shown))
         ; "excluded_count", `Int (List.length excluded)

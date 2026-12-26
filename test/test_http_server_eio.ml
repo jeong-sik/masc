@@ -1122,9 +1122,6 @@ let worker_json_responders =
           Alcotest.(check bool) "lazy body stays on owner domain" true
             (owner = Domain.self ());
           worker_json_body) reqd)
-  ; "HTML", (fun reqd ->
-      Response.html_cached ~etag:"snapshot"
-        ~request:(Masc.Http_reqd.request reqd) worker_json_body reqd)
   ]
 
 let test_json_worker_wire_parity () =

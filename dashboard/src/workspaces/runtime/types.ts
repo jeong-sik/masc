@@ -645,16 +645,7 @@ export interface BrowserClientRow {
   readonly clientId: string
   readonly browser: string
   readonly version: string
-  readonly engineVersion?: string
-  readonly transport: string
-  readonly space?: { readonly id: number; readonly name: string } | null
-  readonly interactions?: readonly {
-    readonly requestId: string
-    readonly actor: string | null
-    readonly action: string
-    readonly tabId: number | null
-    readonly phase: string
-  }[]
+  readonly space: { readonly id: number; readonly name: string } | null
 }
 
 export interface BrowserClientsPayload {
@@ -667,7 +658,6 @@ export interface BrowserClientsPayload {
     readonly message?: string
     readonly space?: string
   }[]
-  readonly automatic?: { readonly browse: { readonly ok: boolean; readonly data?: unknown; readonly error?: unknown } }
 }
 
 export interface BrowserTabRow {
@@ -675,8 +665,6 @@ export interface BrowserTabRow {
   readonly title: string
   readonly url: string
   readonly active: boolean
-  readonly windowId?: number | null
-  readonly openedBy?: string | null
 }
 
 // ── Quota Billing Honesty Classifier & Currency Formatters ──
@@ -1082,7 +1070,7 @@ export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
   const ctx = 'GET /api/v1/models/metrics/stream'
   const rec = expectWireRecord(raw, ctx)
   const rowsOf = (record: Record<string, unknown>, field: string, at: string) =>
-    expectRecordElements<Record<string, unknown>>(expectRequiredArrayField<unknown>(record, field, at), field, at)
+    expectRecordElements(expectRequiredArrayField(record, field, at), field, at)
   const outcomesOf = (row: Record<string, unknown>, at: string) => ({
     entry_count: expectRequiredNumberField(row, 'entry_count', at),
     success_count: expectRequiredNumberField(row, 'success_count', at),

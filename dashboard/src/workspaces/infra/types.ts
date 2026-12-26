@@ -44,8 +44,6 @@ export interface RepoActivityChange {
 }
 
 export interface RepoActivityData {
-  readonly repo_id: string
-  readonly window_hours: number
   readonly incomplete: number
   readonly unattributed: number
   readonly changes: readonly RepoActivityChange[]

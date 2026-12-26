@@ -284,7 +284,7 @@ related: []
   - masc 클라이언트는 tool 행을 지금처럼 occurrence 로 고른다. 행이 가진 provider id 는 admission, 결과 준비, 기록 행과 맞대는 데 쓴다.
     - AG-UI `TOOL_CALL_*` frame 에서는 그 값을 `metadata.masc.providerToolCallId` 에서 읽는다. frame 의 `toolCallId` 는 읽지 않는다.
     - Dashboard 에서 frame 을 받는 곳은 `workspaces/keepers/chat-stream-frames.ts` 의 stream dispatcher(`createChatStreamFrameDispatcher`)의 `TOOL_CALL_START`·`ARGS`·`END` 갈래 하나다.
-    - 이 reader 는 `schemas/sse.ts` 의 `keeperChatEventFields`(`:109`)가 올린 모양을 읽는다. 올릴 때 `metadata.masc.providerToolCallId` 를 도메인 `toolCallId` 자리에 넣고, frame 의 `toolCallId` 는 버린다. 그래서 reader 와 `KeeperChatStreamEvent` 의 뜻은 그대로다.
+    - 이 dispatcher 는 `schemas/sse.ts` 의 `decodeKeeperChatEvent` 가 frame 에서 읽은 `KeeperChatStreamEvent` 를 받는다. 이벤트의 `toolCallId` 는 `metadata.masc.providerToolCallId` 다.
     - Dashboard 에서 그 값을 맞대는 곳: dispatcher 의 admission(`:2445`)과 결과 준비(`:2454`) 갈래가 `keeper-chat-tab.ts` 의 `onToolAdmitted`(`:1427`)·`onToolResultReady`(`:1495`)를 부르고, 둘 다 `workspaces/keepers/chat-blocks.ts` 의 `findToolCallIndex`(`:584`)로 행을 고른다.
     - TUI 의 `resolve_tool_reference`(`lib/masc_tui/protocol/wire_fleet.ml:3332`)는 `TOOL_CALL_START` frame, CUSTOM value, snake_case chunk 를 같이 읽는다. frame 을 읽는 갈래를 나눠 `metadata.masc.providerToolCallId` 를 읽게 한다. value 와 chunk 는 지금처럼 `toolCallId` 를 읽는다.
   - CUSTOM value 의 `toolCallId`·`tool_call_id` 는 그대로 provider id 다.
@@ -351,7 +351,7 @@ related: []
 
 - 옛 모양 reader 는 두지 않는다(hard cut). 아래는 CUSTOM 이름, `RUN_STARTED`, `timestamp` 를 읽는 곳을 `rg` 로 모은 목록이다. 시험 파일은 뺐다.
 - 서버: `lib/ag_ui/ag_ui.ml`·`.mli`, `lib/server/server_keeper_chat_agui_projection.ml`, `lib/server/server_routes_http_keeper_stream.ml`, `lib/server/server_keeper_chat_replay.ml`, `lib/server/server_sse_response.ml`, `lib/server/server_mcp_transport_http_agui.ml`, `lib/keeper/keeper_chat_broadcast.ml`, `lib/keeper/keeper_chat_events.mli`, `lib/keeper/keeper_chat_types.ml`, `lib/keeper_chat_operations/keeper_chat_operation.mli`.
-- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`:890` 수락 모양 검사, `:952` timestamp 검사), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/chat-stream-frames.ts`.
+- Dashboard(`dashboard/src/`): `api/attachments.ts`, `lib/keeper-chat-stream-contract.ts`, `schemas/sse.ts`(`decodeKeeperChatEvent`), `workspaces/keepers/keeper-chat-tab.ts`, `workspaces/keepers/chat-stream-frames.ts`.
 - TUI: `lib/masc_tui/app/cmd_executor.ml`(SSE 위치 디코드), `lib/masc_tui/protocol/wire_fleet.ml`·`.mli`, `lib/masc_tui/protocol/wire_observer.ml`, `lib/masc_tui/screens_ops/keeper_dive.ml`, `lib/masc_tui/store/fleet_store.ml`·`.mli`.
 - 스크립트: `scripts/keeper-first-turn-smoke.py:214-229`.
   - 지금은 수락 → `RUN_STARTED` → `KEEPER_REPLY_DETAILS` → `RUN_FINISHED` 순서를 단언한다.

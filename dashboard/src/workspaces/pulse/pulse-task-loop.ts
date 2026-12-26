@@ -20,12 +20,17 @@ import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { formatDuration } from '../../lib/format-time'
-import { isRecord } from '../../lib/type-guards'
 import { tasksRouteForFilter } from '../../routes/work-tasks-view'
 import type { pulseTaskLoopQuery } from '../../__generated__/pulseTaskLoopQuery.graphql'
 import type { pulseTaskLoopResult_result$key } from '../../__generated__/pulseTaskLoopResult_result.graphql'
-import type { pulseTaskLoopPrimary_snapshot$key } from '../../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
-import type { pulseTaskLoopDetails_snapshot$key } from '../../__generated__/pulseTaskLoopDetails_snapshot.graphql'
+import type {
+  pulseTaskLoopPrimary_snapshot$data,
+  pulseTaskLoopPrimary_snapshot$key,
+} from '../../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
+import type {
+  pulseTaskLoopDetails_snapshot$data,
+  pulseTaskLoopDetails_snapshot$key,
+} from '../../__generated__/pulseTaskLoopDetails_snapshot.graphql'
 import { taskLoopReadOf } from './pulse-task-loop-reads'
 
 const pulseTaskLoopQueryNode = graphql`
@@ -73,7 +78,6 @@ const pulseTaskLoopPrimaryFragment = graphql`
 const pulseTaskLoopDetailsFragment = graphql`
   fragment pulseTaskLoopDetails_snapshot on TaskLoopSnapshot {
     verdictsWithoutSubmission
-    unreadableRows
     rejectionToNextMove {
       samples
       p50Seconds
@@ -94,58 +98,6 @@ const pulseTaskLoopDetailsFragment = graphql`
   }
 `
 
-export interface TaskLoopDurations {
-  readonly samples: number
-  readonly p50S: number
-  readonly p90S: number
-}
-
-/** What became of the window's rejections, by the next move of each Task. */
-export interface TaskLoopAfterRejection {
-  readonly resubmitted: number
-  readonly released: number
-  readonly cancelled: number
-  readonly completed: number
-  readonly unanswered: number
-}
-
-export interface TaskLoopReading {
-  readonly approved: number
-  readonly rejected: number
-  /** Verdicts whose submission is older than the days read: counted, not timed. */
-  readonly verdictsWithoutSubmission: number
-  readonly afterRejection: TaskLoopAfterRejection
-  /** Rows of the event log that did not read and took no part. */
-  readonly unreadableRows: number
-}
-
-function count(raw: Record<string, unknown>, key: string): number {
-  const value = raw[key]
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw new Error(`검증 루프 응답의 ${key} 값을 읽을 수 없습니다.`)
-  }
-  return value
-}
-
-function seconds(raw: Record<string, unknown>, key: string): number {
-  const value = raw[key]
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`검증 루프 응답의 ${key} 값을 읽을 수 없습니다.`)
-  }
-  return value
-}
-
-function durations(raw: Record<string, unknown>, key: string): TaskLoopDurations | null {
-  const value = raw[key]
-  if (value === null) return null
-  if (!isRecord(value)) throw new Error(`검증 루프 응답의 ${key} 값을 읽을 수 없습니다.`)
-  return {
-    samples: count(value, 'samples'),
-    p50S: seconds(value, 'p50Seconds'),
-    p90S: seconds(value, 'p90Seconds'),
-  }
-}
-
 export interface TaskLoopRow {
   readonly id: 'verdicts' | 'submit_to_verdict' | 'rejection_to_next_move' | 'rejection_to_resubmission' | 'after_rejection'
   readonly label: string
@@ -155,19 +107,19 @@ export interface TaskLoopRow {
 const PERCENT = 100
 const NOT_MEASURED = '—'
 
-function durationsText(measured: TaskLoopDurations | null): string {
-  if (measured === null) return NOT_MEASURED
-  return `p50 ${formatDuration(measured.p50S)} · p90 ${formatDuration(measured.p90S)} (${measured.samples}건)`
+function durationsText(measured: pulseTaskLoopPrimary_snapshot$data['submitToVerdict']): string {
+  if (!measured) return NOT_MEASURED
+  return `p50 ${formatDuration(measured.p50Seconds)} · p90 ${formatDuration(measured.p90Seconds)} (${measured.samples}건)`
 }
 
 /** Whether the window holds no verdict. A rejection is a verdict, so a window
  *  with nothing to follow up is one with no verdict at all. */
-export function taskLoopIsEmpty(reading: Pick<TaskLoopReading, 'approved' | 'rejected'>): boolean {
+export function taskLoopIsEmpty(reading: Pick<pulseTaskLoopPrimary_snapshot$data, 'approved' | 'rejected'>): boolean {
   return reading.approved + reading.rejected === 0
 }
 
 /** What the rows leave out, said in a sentence each. */
-export function taskLoopNotes(reading: Pick<TaskLoopReading, 'afterRejection' | 'verdictsWithoutSubmission' | 'unreadableRows'>): readonly string[] {
+export function taskLoopNotes(reading: Pick<pulseTaskLoopDetails_snapshot$data, 'afterRejection' | 'verdictsWithoutSubmission'>): readonly string[] {
   const notes: string[] = []
   // The waits are measured from rejections that were moved on from. One nobody
   // has answered yet has no wait to measure, however long it has sat.
@@ -177,19 +129,13 @@ export function taskLoopNotes(reading: Pick<TaskLoopReading, 'afterRejection' | 
   if (reading.verdictsWithoutSubmission > 0) {
     notes.push(`판정 ${reading.verdictsWithoutSubmission}건은 제출 기록이 이 기간보다 앞이라 시간을 재지 못했습니다.`)
   }
-  if (reading.unreadableRows > 0) {
-    notes.push(`이벤트 ${reading.unreadableRows}줄을 읽지 못해 빠졌습니다.`)
-  }
   return notes
 }
 
 function PulseTaskLoopPrimary(props: {
   readonly snapshotRef: pulseTaskLoopPrimary_snapshot$key
 }) {
-  const data = useFragment(pulseTaskLoopPrimaryFragment, props.snapshotRef)
-  const approved = count(data as unknown as Record<string, unknown>, 'approved')
-  const rejected = count(data as unknown as Record<string, unknown>, 'rejected')
-  const submitToVerdict = durations(data as unknown as Record<string, unknown>, 'submitToVerdict')
+  const { approved, rejected, submitToVerdict } = useFragment(pulseTaskLoopPrimaryFragment, props.snapshotRef)
   const verdicts = approved + rejected
   const rejectedShare = verdicts > 0 ? ` (반려 ${Math.round((rejected / verdicts) * PERCENT)}%)` : ''
   const primaryRows: readonly TaskLoopRow[] = [
@@ -210,38 +156,19 @@ function PulseTaskLoopPrimary(props: {
 
 function PulseTaskLoopDetails(props: {
   readonly snapshotRef: pulseTaskLoopDetails_snapshot$key
-  readonly unreadableNote: string | null
 }) {
   const data = useFragment(pulseTaskLoopDetailsFragment, props.snapshotRef)
-  const raw = data as unknown as Record<string, unknown>
-  const afterRaw = raw.afterRejection
-  if (!isRecord(afterRaw)) throw new Error('검증 루프 응답에 afterRejection 이 없습니다.')
-  const after: TaskLoopAfterRejection = {
-    resubmitted: count(afterRaw, 'resubmitted'),
-    released: count(afterRaw, 'released'),
-    cancelled: count(afterRaw, 'cancelled'),
-    completed: count(afterRaw, 'completed'),
-    unanswered: count(afterRaw, 'unanswered'),
-  }
-  const rejectionToNextMove = durations(raw, 'rejectionToNextMove')
-  const rejectionToResubmission = durations(raw, 'rejectionToResubmission')
-  const verdictsWithoutSubmission = count(raw, 'verdictsWithoutSubmission')
-  const unreadableRows = count(raw, 'unreadableRows')
-
+  const after = data.afterRejection
   const detailRows: readonly TaskLoopRow[] = [
-    { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: durationsText(rejectionToNextMove) },
-    { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: durationsText(rejectionToResubmission) },
+    { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: durationsText(data.rejectionToNextMove) },
+    { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: durationsText(data.rejectionToResubmission) },
     {
       id: 'after_rejection',
       label: '반려 뒤',
       value: `재제출 ${after.resubmitted} · 놓음 ${after.released} · 취소 ${after.cancelled} · 완료 ${after.completed} · 답 없음 ${after.unanswered}`,
     },
   ]
-  const detailNotes = taskLoopNotes({
-    afterRejection: after,
-    verdictsWithoutSubmission,
-    unreadableRows,
-  }).filter((note) => note !== props.unreadableNote)
+  const detailNotes = taskLoopNotes(data)
 
   return html`
     <details className="ap-disclosure" data-testid="pulse-task-loop-details">
@@ -272,22 +199,17 @@ function PulseTaskLoopResultBody(props: {
   const result = useFragment(pulseTaskLoopResultFragment, props.resultRef)
 
   if (result.__typename === 'TaskLoopUnreadable') {
-    const reason = typeof result.error === 'string' && result.error !== '' ? result.error : '이유 없음'
-    throw new Error(`이벤트 기록을 읽지 못했습니다: ${reason}`)
+    throw new Error(`이벤트 기록을 읽지 못했습니다: ${result.error}`)
   }
   if (result.__typename !== 'TaskLoopSnapshot') {
     throw new Error('검증 루프 응답의 __typename 값을 확인할 수 없습니다.')
   }
 
-  const raw = result as unknown as Record<string, unknown>
-  const approved = count(raw, 'approved')
-  const rejected = count(raw, 'rejected')
-  const unreadableRows = count(raw, 'unreadableRows')
-  const unreadableNote = unreadableRows > 0
-    ? `이벤트 ${unreadableRows}줄을 읽지 못해 빠졌습니다.`
+  const unreadableNote = result.unreadableRows > 0
+    ? `이벤트 ${result.unreadableRows}줄을 읽지 못해 빠졌습니다.`
     : null
 
-  if (taskLoopIsEmpty({ approved, rejected })) {
+  if (taskLoopIsEmpty(result)) {
     return html`
       ${props.refreshError !== null && html`
         <div className="ap-error" role="status" data-testid="pulse-task-loop-refresh-error">
@@ -319,7 +241,7 @@ function PulseTaskLoopResultBody(props: {
         ${unreadableNote}
       </div>
     `}
-    <${PulseTaskLoopDetails} snapshotRef=${result.details} unreadableNote=${unreadableNote} />
+    <${PulseTaskLoopDetails} snapshotRef=${result.details} />
   `
 }
 

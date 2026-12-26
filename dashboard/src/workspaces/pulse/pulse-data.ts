@@ -629,7 +629,7 @@ export type RelayPulseGoalsUnion =
       readonly __typename: 'GoalTaskLinksUnavailable'
       readonly detail: string
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 function requireNonNegInt(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -640,33 +640,22 @@ function requireNonNegInt(value: number, label: string): number {
 
 export function mapRelayPulseGoals(raw: RelayPulseGoalsUnion): PulseGoalsSnapshot {
   if (raw.__typename === 'ApprovalQueueUnavailable') {
-    const u = raw as { readonly title: string; readonly operatorDetail: string }
-    return { state: 'approval_queue_unavailable', title: u.title, detail: u.operatorDetail }
+    return { state: 'approval_queue_unavailable', title: raw.title, detail: raw.operatorDetail }
   }
   if (raw.__typename === 'GoalStoreUnavailable') {
-    throw relayGoalStoreUnavailableError(
-      raw as {
-        readonly reason: string
-        readonly field: string | null | undefined
-        readonly file: string
-        readonly mirror: { readonly status: string; readonly goalCount: number | null | undefined }
-        readonly resetStep: string
-      },
-    )
+    throw relayGoalStoreUnavailableError(raw)
   }
   if (raw.__typename === 'GoalTaskLinksUnavailable') {
-    const u = raw as { readonly detail: string }
-    if (u.detail.trim().length === 0) {
+    if (raw.detail.trim().length === 0) {
       throw new GoalStoreEnvelopeError('goal_task_links_unavailable carries no error line')
     }
-    throw new GoalSourceUnavailableError({ kind: 'links_unavailable', detail: u.detail })
+    throw new GoalSourceUnavailableError({ kind: 'links_unavailable', detail: raw.detail })
   }
   if (raw.__typename !== 'GoalsSnapshot') {
     throw new Error(`알 수 없는 GoalsResult 분기: ${raw.__typename}`)
   }
-  const snap = raw as Extract<RelayPulseGoalsUnion, { readonly __typename: 'GoalsSnapshot' }>
-  const pendingApprovalTotal = requireNonNegInt(snap.pendingApprovalsTotal, 'pendingApprovalsTotal')
-  const goals: PulseGoalSummary[] = snap.goals.map((g) => {
+  const pendingApprovalTotal = requireNonNegInt(raw.pendingApprovalsTotal, 'pendingApprovalsTotal')
+  const goals: PulseGoalSummary[] = raw.goals.map((g) => {
     let phase: string | null
     try {
       phase = mapRelayPhaseKind(g.phase.kind)

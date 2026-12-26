@@ -270,14 +270,14 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       if (!stillShown()) return
       if (res.controlToken) setControlToken(res.controlToken)
       if (res.accepted) {
-        const accepted = acceptedReplyState(res.state ?? '')
+        const accepted = acceptedReplyState(res.state)
         settleRows(accepted.delivery, accepted.detail ?? undefined)
         refresh('queue', 'waiting')
         chat.onMutated()
       } else if (gaveUp) {
         return
       } else if (res.rejected) {
-        settleRows('Failed', res.error ?? '대기열 등록 실패')
+        settleRows('Failed', res.error)
       } else {
         // A transport break cannot establish whether the server recorded
         // the request. Observe the same ID without interrupting the live turn.

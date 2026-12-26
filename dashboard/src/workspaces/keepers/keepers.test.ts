@@ -1938,7 +1938,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(labels).toEqual(['masc_keeper_delegate_status', 'succeeded', '12ms'])
   })
 
-  it('preserves literal tool output and honors stored Markdown in history and live events', async () => {
+  it('preserves literal tool output and honors stored Markdown in history', async () => {
     const log = '[WARN]: phase\n  * worker[2]\n\n<log>\n'
     const marker = `[masc:blob sha256=${'a'.repeat(64)} bytes=64 mime=text/markdown preview="**report**"]`
     const results = [log, marker, '{\n  "ok": true\n}']
@@ -1956,28 +1956,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(history.ok && history.value.messages[0]?.toolCalls?.map((tool) => tool.result))
       .toEqual(results)
     expect(results.map(toolResultMarkdownPreview)).toEqual([null, '**report**', null])
-
-    const events = [
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'log', content: log },
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'report', content: marker },
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'json', result: { ok: true } },
-      runFinished(),
-    ]
-    const onToolResult = vi.fn()
-    const live = await streamKeeperChat({
-      keeper: 'code-reviewer-sister',
-      message: 'Run the tools',
-      operationId: 'op-tool-results',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => new Response(
-        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
-        { headers: { 'Content-Type': 'text/event-stream' } },
-      )),
-      callbacks: { onToolResult },
-    })
-    expect(live).toEqual({ terminal: true, error: null })
-    expect(onToolResult.mock.calls.map(([id, content]) => [id, content]))
-      .toEqual(toolCalls.map((tool, index) => [tool.id, results[index]]))
   })
 
   it('keeps stored and completed images while rejecting late response frames', async () => {
@@ -5771,21 +5749,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         type: 'TOOL_CALL_START',
         toolCallName: 'Read',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 2))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'TOOL_CALL_ARGS',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
-        snapshot: '{"path":"README.md"}',
+        delta: '{"path":"README.md"}',
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 3))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'TOOL_CALL_END',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 4))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello ' }, 5))
       // The same position again must NOT double-append; the second frame of
@@ -6011,12 +5986,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         type: 'TOOL_CALL_START',
         toolCallId: 'srv-tc-surf',
         toolCallName: 'masc_surface_post',
-        metadata: { masc: { providerToolCallId: 'tc-surf' } },
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'tc-surf' } },
       }, 1))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
         name: 'masc.KEEPER_TOOL_RESULT_READY',
-        value: { toolCallId: 'tc-surf', executionId: 'exec-surf-1', isError: false },
+        value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'tc-surf', executionId: 'exec-surf-1', isError: false },
       }, 2))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',

@@ -26,7 +26,6 @@
       {!graphql_csp_header}).
     - {b Asset / file utilities}
       ({!asset_content_type},
-      {!dashboard_etag_of_body},
       {!dashboard_index_cache_control},
       {!favicon_svg}).
     - {b Server-state helpers}
@@ -87,14 +86,6 @@ val asset_content_type : string -> string
     extension (.css / .js / .html / .svg / .png / etc.).
     Defaults to [application/octet-stream] for unknown
     extensions. *)
-
-val dashboard_etag_hex_chars : int
-(** Number of hex digest characters included in the
-    dashboard index ETag. *)
-
-val dashboard_etag_of_body : string -> string
-(** Content-derived ETag digest for dashboard [index.html]
-    response bytes, truncated to [dashboard_etag_hex_chars]. *)
 
 val dashboard_index_cache_control : string
 (** Cache-control header value for the dashboard index

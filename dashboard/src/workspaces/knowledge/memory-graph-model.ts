@@ -1364,19 +1364,6 @@ function archivedConflictEndpoints(conflict: WorldConflictInput) {
   return conflict.conflictId.split(':')
 }
 
-export function matchesWorldAtlasEndpoints(
-  snapshot: WorldRelationSnapshot, ordinal: number, from: string, to: string,
-): boolean {
-  if (ordinal < 0) {
-    const conflict = snapshot.activeConflicts[-ordinal - 1]
-    if (!conflict) return false
-    const [source, target] = archivedConflictEndpoints(conflict)
-    return source === from && target === to
-  }
-  const relation = snapshot.edges[ordinal]
-  return relation !== undefined && relationSourceId(relation) === from && relationTargetId(relation) === to
-}
-
 /** A nonnegative ordinal addresses a recorded relation. A negative one addresses a fallback conflict. */
 export function readWorldAtlasRelation(
   snapshot: WorldRelationSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,

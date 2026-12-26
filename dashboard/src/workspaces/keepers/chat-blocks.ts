@@ -14,6 +14,7 @@ import { Marked } from 'marked'
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
+import type { KeeperNativeToolCompletion, KeeperNativeToolProgress } from '../../lib/keeper-chat-stream-contract'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
@@ -637,15 +638,13 @@ export interface ToolCallMatchRef {
 /**
  * Matches a streaming tool call in a turn's `toolCalls` list without cross-
  * contaminating parallel tool calls. Prefers `(toolStreamScope, toolCallBlockIndex)`
- * (`streamKey`), then `toolCallId`, and only falls back to the last entry when
- * neither identifier was supplied by the event.
+ * (`streamKey`), then `toolCallId`.
  */
 export function findToolCallIndex(
   list: readonly ChatToolBlock[],
   ref: ToolCallMatchRef,
 ): number {
-  const sk = ref.streamKey?.trim() || undefined
-  const id = ref.toolCallId?.trim() || undefined
+  const { streamKey: sk, toolCallId: id } = ref
   if (sk) {
     const byKey = list.findIndex((t) => t.streamKey === sk)
     if (byKey >= 0) return byKey
@@ -676,11 +675,8 @@ export function findToolCallIndex(
         }
         if (latestMatch < 0) latestMatch = i
       }
-      if (latestMatch >= 0) return latestMatch
+      return latestMatch
     }
-  }
-  if (!sk && !id && list.length > 0) {
-    return list.length - 1
   }
   return -1
 }
@@ -733,45 +729,36 @@ export function toolStatusMeta(
   }
 }
 
-export function formatNativeProgressLabel(progress: Record<string, unknown>): string | null {
-  const kind = typeof progress.kind === 'string' ? progress.kind : null
-  if (!kind) return null
-  if (kind === 'message_reported' && typeof progress.message === 'string' && progress.message.trim()) {
-    return summarizeCompact(progress.message, 80)
+export function formatNativeProgressLabel(progress: KeeperNativeToolProgress): string | null {
+  switch (progress.kind) {
+    case 'message_reported':
+      return progress.message.trim() ? summarizeCompact(progress.message, 80) : null
+    case 'heartbeat_reported':
+      return `실행 중 (${progress.elapsed_seconds}s)`
+    case 'output_observed':
+      return `출력 ${progress.byte_count.toLocaleString('en-US')}B`
+    case 'retry_reported': {
+      const category = progress.error_category
+      return `재시도 ${progress.attempt}/${progress.max_retries}${category ? ` · ${category}` : ''}`
+    }
+    case 'retry_cleared':
+      return '재시도 복구됨'
   }
-  if (kind === 'heartbeat_reported' && typeof progress.elapsed_seconds === 'number') {
-    return `실행 중 (${progress.elapsed_seconds}s)`
-  }
-  if (kind === 'output_observed' && typeof progress.byte_count === 'number') {
-    return `출력 ${progress.byte_count.toLocaleString('en-US')}B`
-  }
-  if (kind === 'retry_reported') {
-    const attempt = typeof progress.attempt === 'number' ? progress.attempt : null
-    const maxRetries = typeof progress.max_retries === 'number' ? progress.max_retries : null
-    const cat = typeof progress.error_category === 'string' ? progress.error_category : ''
-    const seq = attempt !== null && maxRetries !== null ? `${attempt}/${maxRetries}` : ''
-    return `재시도 ${seq}${cat ? ` · ${cat}` : ''}`.trim()
-  }
-  if (kind === 'retry_cleared') {
-    return '재시도 복구됨'
-  }
-  return null
 }
 
 export function formatNativeCompletionSummary(
-  completion: Record<string, unknown>,
+  completion: KeeperNativeToolCompletion,
 ): { readonly status: 'completed' | 'error'; readonly summary?: string } {
-  const kind = typeof completion.kind === 'string' ? completion.kind : 'end_observed'
-  const exitCode = typeof completion.exit_code === 'number' ? completion.exit_code : null
+  const { kind, exit_code: exitCode } = completion
   const isError =
     kind === 'error_reported'
     || kind === 'decline_reported'
-    || (kind === 'result_received' && completion.is_error === true)
+    || (completion.kind === 'result_received' && completion.is_error === true)
     || (exitCode !== null && exitCode !== 0)
   const parts: string[] = []
   if (kind === 'error_reported') parts.push('오류 보고됨')
   else if (kind === 'decline_reported') parts.push('거절됨')
-  else if (kind === 'unrecognized_status' && typeof completion.status === 'string') parts.push(completion.status)
+  else if (completion.kind === 'unrecognized_status') parts.push(completion.status)
   if (exitCode !== null) parts.push(`exit ${exitCode}`)
   return {
     status: isError ? 'error' : 'completed',

@@ -1,7 +1,6 @@
-import { isRecord } from '../../lib/type-guards'
 import { placeWorldTerritories } from './memory-dependency-layout'
 import {
-  matchesWorldAtlasEndpoints, prepareWorldAtlasTopology, prepareWorldRelationGraph, worldAtlasClaimTitle, worldAtlasGraphNode, worldAtlasSubtitle,
+  prepareWorldAtlasTopology, prepareWorldRelationGraph, worldAtlasClaimTitle, worldAtlasGraphNode, worldAtlasSubtitle,
   type GraphClusterBox, type GraphEdgePath, type GraphNodeBox,
   type MemoryGraphLayout, type MemoryGraphStats, type WorldAtlasGeometrySnapshot, type WorldEdgeKind, type WorldRelationSnapshot,
 } from './memory-graph-model'
@@ -83,7 +82,7 @@ export function buildWorldAtlasPacket(job: WorldAtlasJob): WorldAtlasPacket {
   placed.nodes.forEach(({ rawId, clusterId, x, y, w, h }, ordinal) => {
     const offset = ordinal * NODE_ROW_WIDTH
     positions[offset] = claimOrdinals.get(rawId)!
-    positions[offset + 1] = clusterId === null ? -1 : clusterOrdinals.get(clusterId)!
+    positions[offset + 1] = clusterOrdinals.get(clusterId)!
     positions[offset + 2] = x
     positions[offset + 3] = y
     positions[offset + 4] = w
@@ -113,47 +112,11 @@ export function buildWorldAtlasPacket(job: WorldAtlasJob): WorldAtlasPacket {
   }
 }
 
-export function isWorldAtlasPacket(value: unknown, snapshot: WorldRelationSnapshot): value is WorldAtlasPacket {
-  if (!isRecord(value)) return false
-  const { width, height, positions, relations, memberships, clusters, bundles, stats } = value
-  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0
-    || typeof height !== 'number' || !Number.isFinite(height) || height <= 0
-    || !(positions instanceof Float64Array) || positions.length !== snapshot.claims.length * NODE_ROW_WIDTH
-    || !(relations instanceof Int32Array) || relations.length % RELATION_ROW_WIDTH !== 0
-    || relations.length > (snapshot.edges.length + snapshot.activeConflicts.length) * RELATION_ROW_WIDTH
-    || !(memberships instanceof Int32Array) || memberships.length !== snapshot.claims.length
-    || !Array.isArray(clusters) || !Array.isArray(bundles) || !isRecord(stats)) return false
-  const conflicts = stats.conflictsOrInvalidations
-  const edges = relations.length / RELATION_ROW_WIDTH
-  return stats.clusters === clusters.length && stats.nodes === snapshot.claims.length && stats.edges === edges
-    && typeof conflicts === 'number' && Number.isSafeInteger(conflicts) && conflicts >= 0 && conflicts <= edges
-    && stats.mergesOrRevisions === edges - conflicts
-}
-
-const malformedAtlas = () => new Error('Invalid World Memory atlas packet')
-
-function validBounds(x: number, y: number, w: number, h: number) {
-  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h)
-    && x >= 0 && y >= 0 && w > 0 && h > 0
-}
-
 export function unpackWorldAtlasBundles(snapshot: WorldRelationSnapshot, packet: WorldAtlasPacket): WorldMemoryBundleIndex {
   const bundleByClaim = new Map<string, string>()
-  const bundleIds = new Set<string>()
-  for (const bundle of packet.bundles) {
-    if (!isRecord(bundle) || typeof bundle.id !== 'string' || !bundle.id || bundleIds.has(bundle.id)
-      || typeof bundle.label !== 'string' || !Number.isSafeInteger(bundle.nodeCount) || bundle.nodeCount <= 0) throw malformedAtlas()
-    bundleIds.add(bundle.id)
-  }
-  const counts = new Uint32Array(packet.bundles.length)
   packet.memberships.forEach((ordinal, claim) => {
-    if (ordinal === -1) return
-    const bundle = packet.bundles[ordinal]
-    if (!bundle) throw malformedAtlas()
-    counts[ordinal]! += 1
-    bundleByClaim.set(snapshot.claims[claim]!.claimId, bundle.id)
+    if (ordinal !== -1) bundleByClaim.set(snapshot.claims[claim]!.claimId, packet.bundles[ordinal]!.id)
   })
-  if (packet.bundles.some((bundle, ordinal) => counts[ordinal] !== bundle.nodeCount)) throw malformedAtlas()
   return { bundles: packet.bundles, bundleByClaim }
 }
 
@@ -163,29 +126,18 @@ export function* hydrateWorldAtlasLayout(
   snapshot: WorldRelationSnapshot, topology: AtlasLayoutCaption, packet: WorldAtlasPacket,
 ): Generator<undefined, MemoryGraphLayout, undefined> {
   const nodesByClaim = new Array<GraphNodeBox>(snapshot.claims.length)
-  const clusterIds = new Set<string>()
-  const clusters = packet.clusters.map((cluster) => {
-    if (!isRecord(cluster) || typeof cluster.id !== 'string' || !cluster.id || clusterIds.has(cluster.id)
-      || typeof cluster.label !== 'string' || typeof cluster.subtitle !== 'string'
-      || !validBounds(cluster.x, cluster.y, cluster.w, cluster.h)) throw malformedAtlas()
-    clusterIds.add(cluster.id)
-    return { ...cluster, nodeIds: [] as string[] }
-  })
+  const clusters = packet.clusters.map((cluster) => ({ ...cluster, nodeIds: [] as string[] }))
   const nodes: GraphNodeBox[] = []
-  const positionedLabels = new Uint8Array(snapshot.claims.length + 1)
   const { positions, relations } = packet
   for (let offset = 0; offset < positions.length; offset += NODE_ROW_WIDTH) {
     const ordinal = positions[offset]!
-    const claim = snapshot.claims[ordinal]
-    const cluster = clusters[positions[offset + 1]!]
+    const claim = snapshot.claims[ordinal]!
+    const cluster = clusters[positions[offset + 1]!]!
     const x = positions[offset + 2]!
     const y = positions[offset + 3]!
     const w = positions[offset + 4]!
     const h = positions[offset + 5]!
     const label = positions[offset + 6]!
-    if (!claim || nodesByClaim[ordinal] !== undefined || !cluster || !validBounds(x, y, w, h)
-      || !Number.isInteger(label) || label < 1 || positionedLabels[label] !== 0) throw malformedAtlas()
-    positionedLabels[label] = 1
     const node = { ...worldAtlasGraphNode(claim, label), clusterId: cluster.id, x, y, w, h }
     cluster.nodeIds.push(node.id)
     nodesByClaim[ordinal] = node
@@ -193,15 +145,10 @@ export function* hydrateWorldAtlasLayout(
     yield undefined
   }
   const edges: GraphEdgePath[] = []
-  const placedRelations = new Set<number>()
   for (let offset = 0; offset < relations.length; offset += RELATION_ROW_WIDTH) {
     const ordinal = relations[offset]!
-    const from = nodesByClaim[relations[offset + 1]!]
-    const to = nodesByClaim[relations[offset + 2]!]
-    if (!from || !to || placedRelations.has(ordinal) || !matchesWorldAtlasEndpoints(snapshot, ordinal, from.rawId, to.rawId)) {
-      throw malformedAtlas()
-    }
-    placedRelations.add(ordinal)
+    const from = nodesByClaim[relations[offset + 1]!]!
+    const to = nodesByClaim[relations[offset + 2]!]!
     edges.push(new WorldAtlasPlacedRelation({ snapshot, ordinal }, from, to))
     yield undefined
   }

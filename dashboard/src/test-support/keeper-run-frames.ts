@@ -8,7 +8,11 @@ const THREAD_ID = 'keeper:fixture'
 const RUN_ID = 'keeper-operation-run-fixture'
 const TIMESTAMP_MS = 1_795_821_563_250
 
-export function runStarted(acceptance: KeeperRunAcceptance) {
+export function runStarted(acceptance: {
+  readonly operationId: string
+  readonly state: KeeperRunAcceptance['state']
+  readonly queuedCount: number
+}) {
   return {
     type: 'RUN_STARTED',
     timestamp: TIMESTAMP_MS,

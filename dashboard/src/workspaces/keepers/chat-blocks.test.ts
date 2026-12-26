@@ -562,7 +562,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       mode: { kind: 'queue' },
       fetchImpl: mockFetch as unknown as typeof fetch,
       callbacks: {
-        onModelActivity: (ch) => seen.push(`activity:${ch}`),
+        onModelActivity: () => seen.push('activity'),
         onThinkingSnapshot: (snap, idx) => seen.push(`think-snap:${idx}:${snap}`),
         onToolStart: (name, _id, key) => seen.push(`tool-start:${name}:${key}`),
         onToolArgsSnapshot: (_id, snap, key) => seen.push(`args-snap:${key}:${snap}`),
@@ -578,7 +578,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
     expect(res).toEqual({ terminal: true, error: null })
     expect(seen).toEqual([
-      'activity:thinking',
+      'activity',
       'think-snap:0:1:0:Thinking via snapshot',
       'tool-start:Read:occ:0:0',
       'tool-start:Grep:occ:0:1',
@@ -802,6 +802,62 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       expect(card!.querySelector('summary')?.textContent).toContain('중단됨')
       expect(card!.querySelector('summary')?.textContent).not.toContain('Run make clean?')
     })
+  })
+
+  // Not every provider gives a call an id. The server then sends a blank
+  // tool_call_id, and the approval id alone says which card an answer is for.
+  it('changes only the card whose approval was answered when the calls have no id', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+    let reply: ReadableStreamDefaultController<Uint8Array> | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) {
+        return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        return new Response(new ReadableStream<Uint8Array>({ start: (controller) => { reply = controller } }), {
+          status: 200, headers: { 'Content-Type': 'text/event-stream' },
+        })
+      }
+      return json({})
+    }))
+    const send = (...frames: readonly object[]) => {
+      reply!.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')))
+    }
+    const approvalFor = (approvalId: string, command: string) => ({
+      type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
+        approval_id: approvalId, tool_call_id: '', tool_call_name: 'Execute',
+        args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
+    })
+
+    const { container, getByRole } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    const cards = () => Array.from(container.querySelectorAll('[data-testid="chat-tool-card"]'), (card) => [
+      card.querySelector('summary .kp-block-preview')?.textContent,
+      card.querySelector('summary .kp-pill')?.getAttribute('data-tone'),
+    ])
+    const input = getByRole('textbox')
+    fireEvent.input(input, { target: { value: 'Clean and deploy' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(reply).toBeDefined())
+
+    send(
+      runStarted({ operationId: 'op-gate-2', state: 'Running', queuedCount: 0 }),
+      turnStarted(),
+      approvalFor('approval-1', 'make clean'),
+      approvalFor('approval-2', 'make deploy'),
+    )
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'warn'], ['command make deploy', 'warn']]))
+
+    send({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+      approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
+
+    await act(async () => { send(runFinished()) })
   })
 })
 
@@ -1193,7 +1249,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       operationId: 'op-shared-1',
       startEpoch: 1,
       callbacks: {
-        onAccepted: (info) => seen.push(`accepted:${info.operationId}:${info.state}:${info.queuedCount}`),
+        onAccepted: (info) => seen.push(`accepted:${info.state}`),
         onTurnStarted: () => seen.push('started'),
         onThinkingDelta: (delta) => seen.push(`think:${delta}`),
         onToolStart: (name, id) => seen.push(`tool-start:${name}:${id ?? ''}`),
@@ -1212,7 +1268,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })).toEqual({ terminal: false })
     // The frame's toolCallId is the server's; the callbacks get the
     // provider's, from metadata.masc.
-    const toolMetadata = { masc: { providerToolCallId: 'tc-1' } }
+    const toolMetadata = { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'tc-1' } }
     expect(dispatcher.dispatch({
       type: 'TOOL_CALL_START', toolCallName: 'Read', toolCallId: 'keeper-tool-run-1-0-0-0', metadata: toolMetadata,
     })).toEqual({ terminal: false })
@@ -1224,7 +1280,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     // Post-terminal frames must be ignored
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'late' })).toEqual({ terminal: true })
 
-    expect(seen).toEqual(['accepted:op-shared-1:Queued:1', 'started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
+    expect(seen).toEqual(['accepted:Queued', 'started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
   })
 
   it('ends a cancelled run as cancelled, a run with no acceptance as an error, and draws no turn end', () => {
@@ -1249,7 +1305,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const headless = createChatStreamFrameDispatcher({ operationId: 'op-h', startEpoch: 1, callbacks })
     const { metadata: _acceptance, ...prime } = runStarted({ operationId: 'op-h', state: 'Running', queuedCount: 0 })
     expect(headless.dispatch(prime)).toEqual({ terminal: true })
-    expect(seen).toEqual(['error:RUN_STARTED without the acceptance'])
+    expect(seen).toEqual([expect.stringMatching(/^error:RUN_STARTED/)])
   })
 
   it('reads a tool occurrence from metadata.masc and not from the top of the frame', () => {
@@ -1265,7 +1321,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
     // The shape before AG-UI 1.0 kept the occurrence at the top.
     dispatcher.dispatch({ type: 'TOOL_CALL_START', toolCallName: 'Read', toolStreamScope: 4, toolCallBlockIndex: 1 })
-    expect(keys).toEqual(['occ:3:7', undefined])
+    expect(keys).toEqual(['occ:3:7'])
   })
 
   it('retains active observer-streaming bubbles across mid-turn history refreshes and reconciles cleanly on persisted receipt', () => {

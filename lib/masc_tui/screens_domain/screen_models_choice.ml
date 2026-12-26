@@ -105,7 +105,7 @@ let item view choice (item : Models_items.item) =
           (service.label, say view ~ko:"현재 사용 중" ~en:"currently used")
         else
           ( say view ~ko:(service.label ^ " 제공자") ~en:("Via " ^ service.label),
-            say view ~ko:"목록에 없는 모델" ~en:"not listed" )
+            say view ~ko:"목록에 없는 이름으로 부르기" ~en:"call it by this name" )
       in
       let right =
         match size line with None -> [] | Some _ as typed -> context typed

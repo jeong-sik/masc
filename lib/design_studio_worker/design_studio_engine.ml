@@ -14,6 +14,20 @@ type trouble =
   | Broke_off of string
   | Another_build of string
 
+let words_of = function
+  | Not_here why -> why
+  | Refused no when no.why = Protocol.Fault -> "something in the engine is wrong. Its log says what"
+  | Refused no -> String.concat "; " no.say
+  | Starting -> "the engine is still starting, which can take a minute on a busy machine"
+  | Not_yet -> "the engine has not answered yet"
+  | Took_too_long seconds -> Printf.sprintf "the engine was ended after %.0f s" seconds
+  | Broke_off why -> "the engine ended twice while it was at work, the last time because " ^ why
+  | Another_build (_ : string) -> "this masc was updated and needs a restart"
+
+let is_final = function
+  | Error (Refused no) -> no.why = Protocol.Too_heavy
+  | Error (Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Another_build _) | Ok _ -> false
+
 type maker = { engine : string; browser : string }
 
 (* What an open question hears: an answer or a refusal, or why the program has
@@ -54,6 +68,12 @@ let holding semaphore act =
   Fun.protect ~finally:(fun () -> Semaphore.release semaphore) act
 
 let complain why = prerr_endline ("Design Studio's engine: " ^ why)
+
+(* What {!words_of} keeps to itself. *)
+let note_down = function
+  | Refused no when no.why = Protocol.Fault -> complain (String.concat "\n" no.say)
+  | Another_build why -> complain ("it answers in a way that this worker does not know: " ^ why)
+  | Not_here _ | Refused _ | Starting | Not_yet | Took_too_long _ | Broke_off _ -> ()
 
 (* -- One run of the program. -- *)
 
@@ -220,6 +240,7 @@ let asked engine question =
         let found = match Protocol.kind question with
           | Protocol.Drawing -> holding engine.browser put
           | Greeting | Reading | Fetching -> put () in
+        Result.iter_error note_down found;
         Hashtbl.remove engine.open_ text;
         Promise.resolve tell found;
         `Stop_daemon);
@@ -236,12 +257,17 @@ let is_starting engine = match engine.now with
   | Some now -> not (Promise.is_resolved now)
   | None -> false
 
+let understood question json =
+  let read = read question json in
+  Result.iter_error note_down read;
+  read
+
 let ask engine ~until question =
   let answer = asked engine question in
   let* { by = _; json } = Fiber.first (fun () -> Promise.await answer) (fun () ->
       Promise.await (Lazy.force until);
       Error (if is_starting engine then Starting else Not_yet)) in
-  read question json
+  understood question json
 
 let made_by ({ engine; browser } : Protocol.hello) = match browser with
   | Ok browser -> Ok { engine; browser }
@@ -249,7 +275,7 @@ let made_by ({ engine; browser } : Protocol.hello) = match browser with
 
 let drawn_by engine question =
   let* { by; json } = Promise.await (asked engine question) in
-  let* value = read question json in
+  let* value = understood question json in
   let+ maker = made_by by in
   value, maker
 

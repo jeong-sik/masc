@@ -4,78 +4,15 @@
    another browser than the one that made it. *)
 
 open Design_studio_worker
-module Fiber = Eio.Fiber
-module Promise = Eio.Promise
+open Design_studio_played
 
 let check = Alcotest.(check string)
 let texts = Alcotest.(check (list string))
 
-(* -- A clock that is turned by hand. -- *)
-
-type clock = { mutable time : float; mutable asleep : (float * unit Promise.u) list }
-
-let sleep clock seconds =
-  let woken, wake = Promise.create () in
-  clock.asleep <- (clock.time +. seconds, wake) :: clock.asleep;
-  Promise.await woken
-
-let settle () = for _ = 1 to 50 do Fiber.yield () done
-
-let pass clock seconds =
-  clock.time <- clock.time +. seconds;
-  let due, later = List.partition (fun (at, _) -> at <= clock.time) clock.asleep in
-  clock.asleep <- later;
-  List.iter (fun (_, wake) -> Promise.resolve wake ()) due;
-  settle ()
-
-(* -- The engine, played. -- *)
-
-type asked = { run : int; id : int; ask : string; question : Yojson.Safe.t }
-
-type played = {
-  mutable runs : int;
-  mutable browser : string option;
-  mutable heard : asked list;  (* The last one first. Without the hellos. *)
-  mutable says : (string, string) result Eio.Stream.t;  (* Of the run that is there. *)
-  mutable stopped : int list;
-}
-
-let get key = function
-  | `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null
-  | _ -> Alcotest.failf "no object holds %s" key
-
-let answers played id answer =
-  Eio.Stream.add played.says (Ok (Yojson.Safe.to_string (`Assoc [ "id", `Int id; "ok", answer ])))
-
-let refuses played id why =
-  Eio.Stream.add played.says (Ok (Yojson.Safe.to_string (
-      `Assoc [ "id", `Int id; "no", `Assoc [ "why", `String why; "say", `List [ `String ("it says " ^ why) ] ] ])))
-
-let ends played = Eio.Stream.add played.says (Error "it ended")
-
-let start played () =
-  played.runs <- played.runs + 1;
-  let run = played.runs and says = Eio.Stream.create max_int in
-  played.says <- says;
-  Ok { Line_program.send = (fun line ->
-      let question = Yojson.Safe.from_string line in
-      (match get "id" question, get "ask" question with
-       | `Int id, `String "hello" ->
-         let seen = match played.browser with
-           | Some version -> "browser", `String version
-           | None -> "none", `String "there is no Chromium" in
-         answers played id (`Assoc [ "engine", `String "engine-1"; seen ])
-       | `Int id, `String ask -> played.heard <- { run; id; ask; question } :: played.heard
-       | _ -> Alcotest.fail "a question without a number");
-      Ok ());
-       next_line = (fun () -> Eio.Stream.take says);
-       stop = (fun () -> played.stopped <- run :: played.stopped) }
-
 let with_engine ?(start = start) run () =
   Eio_mock.Backend.run (fun () ->
       Eio.Switch.run (fun sw ->
-          let clock = { time = 0.; asleep = [] } in
-          let played = { runs = 0; browser = Some "Chromium/1"; heard = []; says = Eio.Stream.create 0; stopped = [] } in
+          let clock = clock () and played = create (fun _ -> Waits) in
           let hello = Protocol.hello ~kept:"/kept" ~drawn:"/drawn" ~fonts:"/fonts" ~browser:None in
           let engine = Engine.create ~sw ~sleep:(sleep clock) ~start:(start played) ~hello in
           run ~sw clock played engine))
@@ -90,13 +27,9 @@ let said = function
   | Error (Broke_off why) -> "broke off: " ^ why
   | Error (Another_build (_ : string)) -> "another build"
 
-(* What comes of a question, in a fiber of its own. *)
 let later ~sw act =
-  let answer = Fiber.fork_promise ~sw act in
-  settle ();
-  fun () -> settle (); match Promise.peek answer with
-    | Some answer -> said (Result.get_ok answer)
-    | None -> "open"
+  let answer = later ~sw act in
+  fun () -> Option.fold (answer ()) ~none:"open" ~some:said
 
 let page = String.make 64 'a'
 let element mark = Protocol.element ~sheet:page ~parts:[] mark
@@ -116,10 +49,6 @@ let picture : Yojson.Safe.t =
 let marks played = List.rev_map (fun asked -> match get "mark" asked.question, get "frame" asked.question with
     | `String mark, _ | _, `String mark -> Printf.sprintf "%d: %s" asked.run mark
     | _ -> asked.ask) played.heard
-
-let last played = match played.heard with
-  | asked :: _ -> asked.id
-  | [] -> Alcotest.fail "nothing was asked"
 
 (* -- Questions and answers. -- *)
 
@@ -141,14 +70,14 @@ let a_question_outlives_an_engine_that_ends ~sw _ played engine =
   ends played;
   check "it is asked again" "open" (answer ());
   texts "of the next one" [ "1: e1"; "2: e1" ] (marks played);
-  answers played (last played) (markup "빵");
+  answers played (last played).id (markup "빵");
   check "and answered" "빵" (answer ());
   let twice = ask ~sw engine "e2" in
   ends played; settle (); ends played;
   check "not a third time" "broke off: it ended" (twice ());
   Alcotest.(check int) "three were started" 3 played.runs;
   let next = ask ~sw engine "e3" in
-  answers played (last played) (markup "다음");
+  answers played (last played).id (markup "다음");
   check "the next question has a new one" "다음" (next ())
 
 let a_drawing_that_hangs_ends_the_engine ~sw clock played engine =
@@ -175,50 +104,50 @@ let a_drawing_that_hangs_ends_the_engine ~sw clock played engine =
 let a_drawing_is_of_the_browser_that_made_it ~sw _ played engine =
   let drawing = draw ~sw engine "390" in
   played.browser <- Some "Chromium/2";
-  refuses played (last played) "browser_ended";
+  refuses played (last played).id "browser_ended";
   check "it is asked again" "open" (drawing ());
-  answers played (last played) picture;
+  answers played (last played).id picture;
   check "of the new one" "Chromium/2" (drawing ());
   let again = draw ~sw engine "1440" in
-  refuses played (last played) "browser_ended"; settle ();
-  refuses played (last played) "browser_ended";
+  refuses played (last played).id "browser_ended"; settle ();
+  refuses played (last played).id "browser_ended";
   check "not a third time" "it says browser_ended" (again ());
   let heavy = draw ~sw engine "1080x1350" in
-  refuses played (last played) "too_heavy";
+  refuses played (last played).id "too_heavy";
   check "a page that is too heavy is not asked for again" "it says too_heavy" (heavy ())
 
 let a_browser_can_come_later ~sw _ played engine =
   played.browser <- None;
   let text = ask ~sw engine "e1" in
   check "nothing to draw with" "there is no Chromium" (draw ~sw engine "390" ());
-  answers played (last played) (markup "빵");
+  answers played (last played).id (markup "빵");
   check "texts need none, and are not thrown back" "빵" (text ());
   Alcotest.(check int) "of the first one" 1 played.runs;
   played.browser <- Some "Chromium/1";
   let drawing = draw ~sw engine "390" in
-  answers played (last played) picture;
+  answers played (last played).id picture;
   check "somebody installed one" "Chromium/1" (drawing ())
 
 let another_build_is_told ~sw _ played engine =
   let odd = ask ~sw engine "e1" in
-  answers played (last played) (`Assoc [ "html", `String "<p>" ]);
+  answers played (last played).id (`Assoc [ "html", `String "<p>" ]);
   check "an answer with other fields" "another build" (odd ());
   let refused = ask ~sw engine "e1" in
-  refuses played (last played) "no_place";
+  refuses played (last played).id "no_place";
   check "a refusal keeps its words" "it says no_place" (refused ());
   let unknown = ask ~sw engine "e2" in
-  refuses played (last played) "tired";
+  refuses played (last played).id "tired";
   check "a reason that is not known" "another build" (unknown ());
   let noise = ask ~sw engine "e3" in
   Eio.Stream.add played.says (Ok "a warning"); settle ();
-  answers played (last played) (markup "빵");
+  answers played (last played).id (markup "빵");
   check "a line that is no answer ends the run" "빵" (noise ())
 
 let one_that_does_not_start_is_tried_again ~sw _ played engine =
   check "it is not there" "not here: node is not on PATH" (ask ~sw engine "e1" ());
   check "it ends before it says hello" "not here: it ended" (ask ~sw engine "e1" ());
   let answer = ask ~sw engine "e1" in
-  answers played (last played) (markup "빵");
+  answers played (last played).id (markup "빵");
   check "somebody installed it" "빵" (answer ())
 
 let missing_at_first played =

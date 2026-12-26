@@ -40,6 +40,8 @@ val open_board_comment_for_selected : Model.t -> Model.t * Cmd.t list
 val open_keeper_lifecycle_modal :
   Model.t -> keeper:string -> default_action:string -> Model.t * Cmd.t list
 
+val open_addon_detach_modal : Model.t -> instance_id:string -> Model.t * Cmd.t list
+
 val open_addon_attach_modal :
   [ `Manual | `Path of string * string | `Package of Wire_lane_addon_packages.addon_package_preview ] ->
   Model.t -> Model.t * Cmd.t list

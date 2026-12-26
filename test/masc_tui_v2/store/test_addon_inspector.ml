@@ -185,6 +185,13 @@ let test_connection_changes () =
   let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
   let ready, _ = reply loaded answer in
   let confirmation, commands = press ready "x" in
+  let slash id = Update.execute_slash ~now ready (Slash.Addon (Slash.Addon_detach id)) in
+  let same, cmds = slash current.instance_id in
+  Alcotest.(check bool) "slash detach also discards old counts for this worker" true
+    (same.runtime.addon_detail = None && has same (Get_addon_impact target) cmds);
+  let other, cmds = slash manual.instance_id in
+  Alcotest.(check bool) "a different worker does not borrow this installation's connections" false
+    (has other (Get_addon_impact target) cmds);
   Alcotest.(check bool) "detach checks the current wiring, even for an unchanged file" true
     (Option.is_some confirmation.inline_modal && has confirmation (Get_addon_impact target) commands
      && match confirmation.runtime.addon_detail with

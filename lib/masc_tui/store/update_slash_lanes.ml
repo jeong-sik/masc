@@ -40,8 +40,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] ))
   | Slash.Addon_detach instance_id ->
-      Nav_forms.open_inline_modal m
-        (Nav.Addon_detach_confirm { instance_id; title = instance_id })
+      open_addon_detach_modal m ~instance_id
   | Slash.Addon_observe instance_id ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("Add-on 관측 중: " ^ instance_id)

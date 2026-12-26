@@ -6,7 +6,7 @@ import { expectNullableStringField, expectRequiredArrayField, expectRequiredStri
 import { decodeImageIssue, type PackagePreview } from './addon-attach'
 import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import { recordFields } from './addon-inputs'
-import { QUIZ_PACKAGE, startingRecords, type StudyInstall } from './study-install'
+import { QUIZ_PACKAGE, startingRecords, studyZoneOf, type StudyInstall } from './study-install'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
 
@@ -235,7 +235,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
   const study = input.source.kind === 'package' && input.source.packageName === QUIZ_PACKAGE ? input.study : undefined
   const binding = study ? [
     `language = ${tomlBasicString(study.language.trim())}`,
-    `timezone = ${tomlBasicString(study.timezone.trim())}`,
+    `timezone = ${tomlBasicString(studyZoneOf(study.timezone) ?? study.timezone.trim())}`,
     ...startingRecords(study).flatMap((spec) => [
       '', '[[binding.records]]', `source_id = ${tomlBasicString(spec.kind)}`,
       ...Object.entries(recordFields(spec)).map(([key, value]) =>

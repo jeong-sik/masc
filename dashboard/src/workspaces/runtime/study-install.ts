@@ -25,19 +25,22 @@ export function newStudyInstall(): StudyInstall {
   return { language: 'ko', timezone: new Intl.DateTimeFormat().resolvedOptions().timeZone, sources: [] }
 }
 
+// Browser lookups ignore case. Workers open a case-sensitive IANA zone file.
+export function studyZoneOf(input: string): string | null {
+  const timeZone = input.trim()
+  if (!timeZone || /^[+-]/.test(timeZone)) return null
+  try {
+    return new Intl.DateTimeFormat('ko', { timeZone }).resolvedOptions().timeZone
+  } catch (error) {
+    if (error instanceof RangeError) return null
+    throw error
+  }
+}
+
 export function installationProblem(settings: StudyInstall): string | null {
   if (!settings.sources.length) return '문제를 만들 자료를 골라 주세요.'
   if (!settings.language.trim()) return '문제를 쓸 언어를 적어 주세요.'
-  const zone = settings.timezone.trim()
-  if (zone && !/^[+-]/.test(zone)) {
-    try {
-      new Intl.DateTimeFormat('ko', { timeZone: zone })
-      return null
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error
-    }
-  }
-  return '지역 시간대를 확인하세요. 예시 Asia/Seoul'
+  return studyZoneOf(settings.timezone) === null ? '지역 시간대를 확인하세요. 예시 Asia/Seoul' : null
 }
 
 export function startingRecords(settings: StudyInstall): readonly RecordSpec[] {

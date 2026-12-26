@@ -13,6 +13,8 @@ import { isRecord } from '../../lib/type-guards'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { StudyControl, studyInstallation } from './study-control'
+import type { LaneAddonInstanceRow } from './types'
 import { readStudyRows } from './study-results'
 import { openQuestion, progressOf, studyWindow } from './study-session'
 
@@ -156,6 +158,33 @@ describe('an operator in another workspace tab', () => {
       stream.close()
       await observer
     }
+  })
+
+  it.each(['outcome_unknown', 'unconfirmed'])('leaves %s visible without resending or locking a future command', async (state) => {
+    const source: LaneAddonInstanceRow = {
+      ...instance, runtime_presence: 'live', configuration: { id: quiz.declaration_id, revision: 'v1' },
+      package: { presentation: { study: address, description: null, readings: [] } },
+      binding: { timezone: 'Asia/Seoul' }, addon_id: 'quiz', title: quiz.title, incarnation: 'worker-1',
+      run_id: 'study', revision: 'v1', observation_seq: 1, rows_count: 0, action_schema: null, phase: { kind: 'attached' },
+    }
+    const study = studyInstallation(source, quiz.declaration_id, [])
+    expect(study?.kind).toBe('study')
+    const send = vi.fn(async (action: Record<string, unknown>) => {
+      if (state === 'unconfirmed') return { kind: 'unconfirmed', requestId: 'lost' } as const
+      return { kind: 'accepted', requestId: 'lost', receipt: {
+        action, state, instance_id: source.instance_id, incarnation: source.incarnation, request_id: 'lost',
+      } } as const
+    })
+    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
+    const newRound = view.getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
+    fireEvent.click(newRound)
+    const prepare = await view.findByRole('button', { name: /새 회차 준비/ })
+    expect(newRound.disabled).toBe(true)
+    expect(send).toHaveBeenCalledTimes(1)
+    fireEvent.click(prepare)
+    expect(view.getByText('lost')).toBeTruthy()
+    expect(newRound.disabled).toBe(false)
+    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('defers only the named installation and drops private drafts at a session change', async () => {

@@ -22,13 +22,14 @@ describe('study modes', () => {
     const body = { request_id: 'r', instance_id: 'worker', incarnation: 'v', action, state: 'confirmed', result: { review: 'empty' } }
     expect(readStudyReceipt({ ...body, state: 'queued', result: null }, request)).toEqual({ kind: 'pending' })
     expect(readStudyReceipt(body, request)).toEqual({ kind: 'empty' })
+    expect(readStudyReceipt({ ...body, state: 'outcome_unknown', result: null }, request)).toEqual({ kind: 'outcome_unknown' })
     for (const patch of [{ instance_id: 'other' }, { incarnation: 'old' }, { request_id: 'r2' },
       { action: { ...action, mode: 'mixed' } }, { result: null }]) {
       expect(readStudyReceipt({ ...body, ...patch }, request)).toEqual({ kind: 'unknown' })
     }
     expect(readStudyReceipt({ ...body, result: { session_id: 's', review: 'asked' } }, request))
       .toEqual({ kind: 'started', session: 's' })
-    expect(readStudyReceipt({ ...body, state: 'failed_before_effect', result: { refused: 'disabled' } }, request))
+    expect(readStudyReceipt({ ...body, state: 'failed_before_effect', detail: 'outcome reported by the package', result: { reason: 'disabled', request_id: request.id } }, request))
       .toEqual({ kind: 'failed', detail: 'disabled' })
   })
 })

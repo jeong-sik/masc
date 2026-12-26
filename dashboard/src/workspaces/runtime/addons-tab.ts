@@ -140,6 +140,7 @@ import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
+import { randomUuid } from '../../lib/uuid'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
 
@@ -956,7 +957,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (!window.confirm(`${inst.title} · 새 작업을 여시겠습니까?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
     }
     const startEpoch = currentSessionEpoch()
-    const requestId = `req-${Date.now()}`
+    const requestId = `req-${randomUuid()}`
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/actions', {
       instance_id: inst.instance_id,
       expected_incarnation: inst.incarnation,

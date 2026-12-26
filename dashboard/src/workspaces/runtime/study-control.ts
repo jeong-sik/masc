@@ -42,7 +42,7 @@ interface Request {
   readonly action: Record<string, unknown>
 }
 type Answer =
-  | { readonly kind: 'pending' | 'unknown' | 'empty' }
+  | { readonly kind: 'pending' | 'unknown' | 'outcome_unknown' | 'empty' }
   | { readonly kind: 'started'; readonly session: string }
   | { readonly kind: 'failed'; readonly detail: string }
 
@@ -57,8 +57,10 @@ export function readStudyReceipt(raw: unknown, request: Request): Answer {
   const result = isRecord(raw.result) ? raw.result : null
   switch (raw.state) {
     case 'queued': case 'running': return { kind: 'pending' }
+    case 'outcome_unknown': return { kind: 'outcome_unknown' }
     case 'failed_before_effect':
-      return { kind: 'failed', detail: typeof result?.refused === 'string' ? result.refused
+      if (result?.request_id !== undefined && result.request_id !== request.id) return unknown
+      return { kind: 'failed', detail: typeof result?.reason === 'string' ? result.reason
         : typeof raw.detail === 'string' ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
     case 'confirmed':
       if (request.action.mode === 'review' && result?.review === 'empty') return { kind: 'empty' }
@@ -71,6 +73,7 @@ export function readStudyReceipt(raw: unknown, request: Request): Answer {
 function message(answer: Answer) {
   switch (answer.kind) {
     case 'pending': return '출제를 요청했습니다. 질문이 오면 화면 위에 알려 드립니다.'
+    case 'outcome_unknown': return '실행은 끝났지만 결과가 불확실합니다. 이미 도착한 문제와 실행 기록을 확인하세요.'
     case 'unknown': return '요청 결과를 확인하지 못했습니다. 다시 보내기 전에 실행 기록을 확인하세요.'
     case 'empty': return '지금 다시 낼 수 있는 문제가 없습니다.'
     case 'started': return '회차를 열었습니다. 문제가 준비되면 어디서든 풀 수 있습니다.'
@@ -100,14 +103,17 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   const [problem, setProblem] = useState<string | null>(null)
   const [attempt, setAttempt] = useState<{ request: Request; answer: Answer } | null>(null)
   const [check, setCheck] = useState(0)
+  const [unresolved, setUnresolved] = useState<readonly string[]>([])
   const { results, target } = study
   const command = studyAction(plan)
-  const pending = attempt?.answer.kind === 'pending' || attempt?.answer.kind === 'unknown'
+  const needsRead = attempt?.answer.kind === 'pending' || attempt?.answer.kind === 'unknown'
+  const uncertain = attempt?.answer.kind === 'unknown' || attempt?.answer.kind === 'outcome_unknown'
+  const pending = needsRead || uncertain
   const request = attempt?.request
   const reload = useRef(refresh)
   reload.current = refresh
   useEffect(() => {
-    if (!request || !pending) return
+    if (!request || !needsRead) return
     const epoch = currentSessionEpoch()
     const controller = new AbortController()
     const query = new URLSearchParams({ instance_id: request.instance, request_id: request.id })
@@ -118,7 +124,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
         setAttempt((prev) => prev?.request === request ? { request, answer } : prev)
       })
     return () => controller.abort()
-  }, [pending, request, check, instance.observation_seq])
+  }, [needsRead, request, check, instance.observation_seq])
   useEffect(() => {
     if (attempt?.answer.kind === 'started') {
       reload.current()
@@ -174,9 +180,19 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
         ${message(attempt.answer)}
         ${pending && html`
           <code>${attempt.request.id}</code>
-          <button type="button" className="btn-ghost" onClick=${() => setCheck(n => n + 1)}>요청 확인</button>
+          ${needsRead && html`<button type="button" className="btn-ghost" onClick=${() => setCheck(n => n + 1)}>요청 확인</button>`}
+          ${uncertain && html`
+            <button type="button" className="btn-ghost" onClick=${() => {
+              setUnresolved((ids) => [...ids, attempt.request.id])
+              setAttempt(null)
+            }}>기록을 확인했어요 · 새 회차 준비</button>
+          `}
         `}
       </div>`}
+      ${unresolved.length > 0 && html`<details>
+        <summary>결과가 불확실한 요청 ${unresolved.length}개</summary>
+        <ul>${unresolved.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+      </details>`}
     </section>
   `
 }

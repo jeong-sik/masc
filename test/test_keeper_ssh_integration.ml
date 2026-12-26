@@ -235,7 +235,8 @@ let test_preflight_ready_and_unreachable () =
   let ready = state fixture in
   Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
   check (result unit string) "fixture ready" (Ok ())
-    (Keeper_sandbox_remote.check_preflight ~force:true ready);
+    (Keeper_sandbox_remote.check_preflight ~force:true ready
+     |> Result.map_error Keeper_sandbox_remote.preflight_failure_text);
   let stopped_endpoint =
     { (endpoint fixture) with
       name = "stopped-port"
@@ -252,9 +253,11 @@ let test_preflight_ready_and_unreachable () =
     | Error error -> fail error
   in
   match Keeper_sandbox_remote.check_preflight ~force:true stopped with
-  | Error error ->
+  | Error (Keeper_sandbox_remote.Preflight_unanswered error) ->
     check bool "unreachable is named" true
       (String.starts_with ~prefix:"remote_ssh_endpoint_unreachable:" error)
+  | Error (Keeper_sandbox_remote.Preflight_refused error) ->
+    fail ("a closed port answered: " ^ error)
   | Ok () -> fail "stopped endpoint passed preflight"
 ;;
 

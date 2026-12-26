@@ -54,9 +54,10 @@ let action_of_failure = function
 
 (* A failed probe is what the endpoint answered at [at], not a hold on the
    Keeper's next call. That call asks the endpoint again: an OpenSSH Execute
-   through its preflight (which reuses its own refusal only for
-   ssh_preflight_ttl_sec), any remote Execute through [wire_major] while no
-   probe has answered. Its own result is the newer observation (#52292). *)
+   through its preflight (which reuses only what the endpoint refused, and
+   only for ssh_preflight_ttl_sec), any remote Execute through [wire_major]
+   while no probe has answered. Its own result is the newer observation
+   (#52292). *)
 let probe_failed_action =
   "At at_unix the endpoint did not answer a probe: it was unreachable, or its \
    shim spoke a protocol this server does not. This read does not ask again, \

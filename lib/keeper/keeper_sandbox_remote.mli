@@ -200,12 +200,29 @@ type access =
       (** The call may write: Write, Edit, a checkout, an Execute that
           requests an effect, and an operator admitting a Keeper. *)
 
-val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) result
+(** Why an endpoint did not pass its preflight. *)
+type preflight_failure =
+  | Preflight_refused of string
+      (** The endpoint answered, and its answer is why. *)
+  | Preflight_unanswered of string
+      (** The endpoint gave no answer: the connection could not be opened or
+          was cut, or the time ran out. *)
+
+val preflight_failure_text : preflight_failure -> string
+
+val preflight_failure_name : preflight_failure -> string
+(** ["refused"] or ["unanswered"]. *)
+
+val check_preflight :
+  ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
     roots, and free disk. [force=true] refreshes the cached result. A
     [Read_only] call that the cached pass let through reuses it
-    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; a refusal and every
-    [Read_write] call reuse it for [Env_config_sandbox.Preflight.ssh_ttl_sec].
+    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; what the endpoint
+    refused, and what a [Read_write] call relies on, are reused for
+    [Env_config_sandbox.Preflight.ssh_ttl_sec]. A check the endpoint did not
+    answer is not reused: the callers already waiting for it share its result,
+    and the next caller asks again.
 
     [access] defaults to [Read_write], which checks all of that. [Read_only]
     leaves out the free-disk floor and nothing else: a host under the floor

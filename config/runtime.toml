@@ -299,7 +299,8 @@ microvm_cpus = 4
 # <docker_playground_root>/<keeper>/ inside the container.
 docker_playground_root = "/home/keeper/playground"
 # Seconds an SSH endpoint's readiness observation is reused for a refusal and
-# for a call that may write, 0 or more; 0 turns the reuse off.
+# for a call that may write, 0 or more; 0 turns the reuse off. A check the
+# endpoint did not answer is never reused.
 ssh_preflight_ttl_sec = 60
 # Seconds a read-only call reuses an observation that found the endpoint
 # readable, 0 or more. A value below ssh_preflight_ttl_sec has no effect, and

@@ -410,10 +410,14 @@ own login.
 A workspace preflight pass is reused between calls. Read, Grep, a read authority
 and Execute with `intent=auto` reuse a successful result for
 `ssh_preflight_read_ttl_sec` seconds under `[sandbox]` in runtime.toml,
-default 300. A refusal and every call that may write reuse it for
-`ssh_preflight_ttl_sec` seconds, default 60, so a freed disk or a repaired
-workspace is noticed within that time. A cold workspace check uses up to six
-SSH connections. Admission
+default 300. What the endpoint refused, and every call that may write, reuse
+it for `ssh_preflight_ttl_sec` seconds, default 60, so a freed disk or a
+repaired workspace is noticed within that time. A check the endpoint did not
+answer is not reused: the connection could not be opened or was cut, or the
+time ran out. The next call asks again, so an endpoint that is back is used at
+once, and while it is down each call waits for the connect timeout. A failed
+`Execute` says which of the two it was in `preflight`: `refused` or
+`unanswered`. A cold workspace check uses up to six SSH connections. Admission
 checks the login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime

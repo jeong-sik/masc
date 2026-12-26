@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { exportMidiSource, importMidiSource, meterEvent, midiSourceFromTracks, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
+import { studioCommand } from '../studio-command.mjs'
+import { emptySheet, stringsFor, withSection } from '../studio-sheet.mjs'
+import { applySourceEdits, performanceMidi } from '../studio-performance.mjs'
+import { editBars, pageOf, scoreSong, writtenEnd } from '../studio-web/score-bars.mjs'
+import { checkedDraft, fingering, scoreBody, sourceEditsFor } from '../studio-web/score-draft.mjs'
+import { stepTo, stepsAfterSave, takenIn } from '../studio-web/song-merge.mjs'
+
+async function workspace(t) {
+  const root = await mkdtemp(join(tmpdir(), 'masc-sheet-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return command => studioCommand(root, command)
+}
+
+const draftOf = ({ tracks, parts, sheet }) => ({ tracks, parts, ...(sheet ? { sheet } : {}) })
+const note = (id, tick, pitch, duration) => ({ id, tick, duration, pitch, velocity: 80 })
+const measure = (startTick, endTick) => ({ startTick, endTick })
+const chord = { tonic: 'F', scale: 'major', chord: 'Fmaj7' }
+const dataOf = bytes => Buffer.from(bytes).toString('base64')
+const pattern = bytes => midiSourcePattern(importMidiSource(bytes))
+const read = async (run, id) => pattern(Buffer.from((await run({ op: 'export', id, format: 'midi' })).data, 'base64'))
+const played = music => music.notes.map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[1] - b[1] || a[0] - b[0])
+const save = (run, song, draft) => run({ op: 'save', ...scoreBody(song, checkedDraft(song, draft)) })
+
+test('a silent bar and a string choice survive the library, a later Keeper save and a copy', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Study' })
+  const bar = 4 * song.ppq, range = measure(0, bar)
+  const lead = { ...song.parts[0], program: 27, notes: [note('held', 0, 64, bar)] }
+  const bass = { id: 'bass', name: 'Bass', program: 33, channel: 1, notes: [note('root', 0, 40, bar)] }
+  const draft = fingering({ tracks: [], parts: [lead, bass] }, lead, 'held', 2)
+  const sheet = withSection(draft.sheet, range, chord)
+  const blank = editBars(song, { ...draft, sheet }, range, { kind: 'insert', count: 1, after: true })
+  const inserted = await save(run, song, blank.draft)
+  assert.equal(inserted.ticks, 2 * bar)
+  assert.equal((await read(run, inserted.id)).ticks, 2 * bar)
+  const fromKeeper = await run({ op: 'save', id: song.id, revision: inserted.revision, parts: [lead, { ...bass, pan: 44 }] })
+  const copy = await run({ op: 'save-as', id: song.id, revision: fromKeeper.revision, title: 'Study 2' })
+  const opened = await run({ op: 'open', id: copy.id })
+  assert.equal(opened.parts[1].pan, 44)
+  assert.equal(stringsFor(opened.sheet, opened.parts[0]).get('held'), 2)
+  assert.deepEqual(opened.sheet.sections, [{ ...range, ...chord }])
+  assert.deepEqual(played(await read(run, copy.id)), [[40, 0, bar], [64, 0, bar]])
+  const removed = await run({ op: 'save', id: copy.id, revision: copy.revision, parts: [{ ...lead, notes: [] }, bass] })
+  assert.equal(stringsFor(removed.sheet, lead).size, 0)
+  assert.deepEqual(removed.sheet.sections, opened.sheet.sections)
+  await assert.rejects(save(run, song, draft), { studioCode: 'conflict' })
+})
+
+test('failed string, timing and section changes leave the same revision and sounding notes', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Atomic edits' })
+  const lead = { ...song.parts[0], notes: [note('e', 0, 64, 480), note('g', 240, 67, 480)] }
+  const valid = fingering({ tracks: [], parts: [lead] }, lead, 'e', 1)
+  assert.throws(() => fingering(valid, lead, 'g', 1))
+  const staff = valid.sheet.staves[0]
+  for (const patch of [
+    { staves: [{ ...staff, positions: [{ id: 'e', string: 7 }] }] },
+    { endTick: -1 }, { sections: [{ ...chord, ...measure(5, 4) }] },
+    { sections: [{ ...chord, ...measure(0, 20) }, { ...chord, ...measure(10, 30) }] },
+    { sections: [{ ...chord, ...measure(0, 20), scale: 'unknown' }] },
+    { clock: { tempos: song.tempos, meters: song.meters, moves: [{ id: 'foreign', tick: 7 }] } },
+  ]) {
+    await assert.rejects(save(run, song, { ...valid, sheet: { ...valid.sheet, ...patch } }))
+    assert.equal((await run({ op: 'revision', id: song.id })).revision, song.revision)
+  }
+  assert.deepEqual(played(await read(run, song.id)), [])
+})
+
+const midi = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+const meta = (tick, type, ...data) => ({ tick, kind: 'meta', type, data })
+const smf = tracks => exportMidiSource(midiSourceFromTracks(tracks, { ppq: 120 }))
+const clock = performance => performance.events.map(event => meterEvent(event) ?? tempoEvent(event)).filter(Boolean)
+  .map(e => [e.tick, e.value ?? e.numerator + '/' + e.denominator]).sort((a, b) => a[0] - b[0])
+
+test('insert across a held note and a change of meter, then delete and undo on the saved revision', async t => {
+  const run = await workspace(t)
+  const raw = smf([
+    [meta(480, 0x58, 3, 2, 36, 8), meta(840, 0x51, 6, 26, 128), meta(1200, 0x2f)],
+    [midi(360, 0x90, 62, 75), midi(600, 0x80, 62, 11), midi(840, 0xb0, 7, 76), midi(840, 0x90, 64, 84),
+      midi(960, 0x80, 64, 9), meta(1200, 0x2f)],
+  ])
+  const song = await run({ op: 'import', name: 'meter.mid', data: dataOf(raw) })
+  const part = { id: 'counter', name: 'Keys', channel: 1, notes: [note('a', 480, 59, 120)] }
+  const first = song.tracks[0].notes[0]
+  const held = fingering({ tracks: song.tracks, parts: [part] }, song.tracks[0], first.id, 3)
+  const before = { ...held, sheet: withSection(held.sheet, measure(0, 1200), chord) }
+  const insert = editBars(song, before, measure(480, 840), { kind: 'insert', count: 1, after: false })
+  const current = scoreSong(song, insert.draft)
+  const preview = await performanceMidi(current, applySourceEdits(song.kind, song.midi, sourceEditsFor(song, insert.draft)), insert.draft.parts)
+  const saved = await save(run, song, insert.draft)
+  const opened = await run({ op: 'open', id: saved.id })
+  const sound = await read(run, saved.id)
+  assert.equal(sound.ticks, 1560)
+  assert.deepEqual(played(sound), [[62, 360, 120], [59, 840, 120], [62, 840, 120], [64, 1200, 120]])
+  assert.deepEqual(played(pattern(preview)), played(sound))
+  assert.equal(sound.events.find(event => event.bytes?.[0] === 0xb0).tick, 1200)
+  assert.deepEqual(clock(sound).filter(([tick]) => tick === 1200), [[1200, 150]])
+  assert.equal(stringsFor(opened.sheet, opened.tracks[0]).size, 2)
+  assert.deepEqual(opened.sheet.sections.map(s => [s.startTick, s.endTick]), [[0, 480], [840, 1560]])
+  assert.deepEqual(pageOf(opened, 840, writtenEnd(opened, draftOf(opened)), 8).map(b => b.startTick), [0, 480, 840, 1200])
+  const shortened = editBars(opened, draftOf(opened), measure(840, 1200), { kind: 'delete' })
+  const deleted = await save(run, opened, shortened.draft)
+  assert.deepEqual(played(await read(run, song.id)), [[62, 360, 120], [64, 840, 120]])
+  const undo = stepsAfterSave({ past: [stepTo(draftOf(opened))], future: [] }, deleted,
+    draftOf(opened), draftOf(deleted), shortened.draft).past[0]()
+  await save(run, deleted, undo)
+  assert.deepEqual(played(await read(run, song.id)), played(sound))
+  assert.equal((await run({ op: 'export', format: 'original', id: song.id })).data, dataOf(raw))
+})
+
+test('duplicate bars, change their meter, and set a tempo only over the selection', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Time' })
+  const lead = { ...song.parts[0], notes: [note('e', 0, 64, 960), note('c', 3840, 60, 960)] }
+  const original = { tracks: [], parts: [lead], sheet: withSection(emptySheet, measure(0, 3840), chord) }
+  const duplicate = editBars(song, original, measure(0, 3840), { kind: 'duplicate' }).draft
+  const meter = editBars(scoreSong(song, duplicate), duplicate, measure(3840, 7680), { kind: 'meter', numerator: 6, denominator: 8 }).draft
+  const tempo = editBars(scoreSong(song, meter), meter, measure(3840, 6720), { kind: 'tempo', bpm: 96 }).draft
+  const saved = await save(run, song, tempo)
+  const sound = await read(run, song.id)
+  assert.deepEqual(played(sound), [[64, 0, 960], [64, 3840, 720], [60, 6720, 960]])
+  assert.equal(saved.tempos.findLast(row => row.tick <= 3840).bpm, 96)
+  assert.equal(saved.tempos.findLast(row => row.tick <= 6720).bpm, 120)
+  assert.equal(saved.meters.findLast(row => row.tick <= 3840).numerator, 6)
+  assert.equal(saved.meters.findLast(row => row.tick <= 6720).numerator, 4)
+  assert.deepEqual(saved.sheet.sections.map(s => [s.startTick, s.endTick]), [[0, 3840], [3840, 6720]])
+  const other = { ...original, parts: [{ ...lead, name: 'changed' }] }
+  assert.equal(takenIn(song, original, tempo, other), undefined)
+  assert.deepEqual(takenIn(song, original, original, draftOf(saved)), draftOf(saved))
+})

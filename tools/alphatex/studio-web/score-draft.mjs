@@ -1,0 +1,73 @@
+import { applySourceEdits, trackSounds } from '../studio-performance.mjs'
+import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
+
+export const fields = ['tick', 'duration', 'pitch', 'velocity']
+function noteValues(note) {
+  return Object.fromEntries(fields.map((k) => [k, note[k]]))
+}
+function editList(original, edited) {
+  const removed = [], result = []
+  const [saved, here] = [original, edited].map((tracks) => new Map(tracks.map((t) => [t.id, t])))
+  for (const id of new Set([...saved.keys(), ...here.keys()])) {
+    const before = saved.get(id), after = here.get(id), track = after ?? before
+    if (before === after) continue
+    const old = new Map(before?.notes.map((n) => [n.id, n]))
+    for (const n of after?.notes ?? []) {
+      const prev = old.get(n.id)
+      if (prev) {
+        old.delete(n.id)
+        if (fields.some((f) => n[f] !== prev[f])) result.push({ kind: 'change', id: n.id, ...noteValues(n) })
+      } else
+        result.push({
+          kind: 'insert',
+          id: n.id,
+          track: track.index,
+          channel: n.channel ?? track.channel,
+          ...noteValues(n),
+        })
+    }
+    for (const id of old.keys()) removed.push({ kind: 'remove', id })
+  }
+  return removed.concat(result)
+}
+
+export function sourceEditsFor(song, draft) {
+  if (!['midi', 'dawproject'].includes(song.kind)) return []
+  // A tie must observe its two attacks as they stood at that edit,
+  // including the notes inserted in this draft.
+  const checkpoint = draft.sourceTie
+  const changes = editList(checkpoint?.tracks ?? song.tracks, draft.tracks)
+  return checkpoint ? checkpoint.edits.concat(changes) : changes
+}
+
+export function scoreBody(song, draft) {
+  return { id: song.id, revision: song.revision, parts: draft.parts, edits: sourceEditsFor(song, draft),
+    sounds: trackSounds(draft.tracks), ...(song.sheet || draft.sheet ? { sheet: draft.sheet ?? null } : {}) }
+}
+
+// A structural edit touches every track. Check it against the actual
+// note-on/off pairs before replacing any part of the current revision.
+export function checkedDraft(song, draft) {
+  applySourceEdits(song.kind, song.midi, sourceEditsFor(song, draft))
+  return draft
+}
+
+export function fingering(draft, track, id, string) {
+  const sheet = draft.sheet ?? emptySheet, strings = stringsFor(sheet, track)
+  if (string === null) strings.delete(id)
+  else strings.set(id, string)
+  return { ...draft, sheet: withStaff(sheet, track, instrumentFor(sheet, track), strings) }
+}
+
+export function retuned(draft, track, instrument) {
+  const sheet = draft.sheet ?? emptySheet, strings = stringsFor(sheet, track)
+  for (const note of track.notes) {
+    if (!playable(instrument, strings.get(note.id), note.pitch)) strings.delete(note.id)
+  }
+  return { ...draft, sheet: withStaff(sheet, track, instrument, strings) }
+}
+
+export function keptNotation(draft) {
+  const sheet = keepStaves(draft.sheet, [...draft.tracks, ...draft.parts])
+  return sheet === draft.sheet ? draft : { ...draft, sheet }
+}

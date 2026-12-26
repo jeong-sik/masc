@@ -8,38 +8,10 @@ import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
 import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
+import { fields, sourceEditsFor, scoreBody } from './score-draft.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
-const fields = ['tick', 'duration', 'pitch', 'velocity']
-function noteValues(note) {
-  return Object.fromEntries(fields.map((k) => [k, note[k]]))
-}
-function editList(original, edited) {
-  const removed = [], result = []
-  const [saved, here] = [original, edited].map((tracks) => new Map(tracks.map((t) => [t.id, t])))
-  for (const id of new Set([...saved.keys(), ...here.keys()])) {
-    const before = saved.get(id), after = here.get(id), track = after ?? before
-    if (before === after) continue
-    const old = new Map(before?.notes.map((n) => [n.id, n]))
-    for (const n of after?.notes ?? []) {
-      const prev = old.get(n.id)
-      if (prev) {
-        old.delete(n.id)
-        if (fields.some((f) => n[f] !== prev[f])) result.push({ kind: 'change', id: n.id, ...noteValues(n) })
-      } else
-        result.push({
-          kind: 'insert',
-          id: n.id,
-          track: track.index,
-          channel: n.channel ?? track.channel,
-          ...noteValues(n),
-        })
-    }
-    for (const id of old.keys()) removed.push({ kind: 'remove', id })
-  }
-  return removed.concat(result)
-}
 const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
   const url = URL.createObjectURL(new Blob([decode(file.data)], { type }))
@@ -451,16 +423,11 @@ export function mountStudio(host, bridge) {
     updateArrangement()
   }
   function sourceEdits() {
-    if (!['midi', 'dawproject'].includes(song.kind)) return []
-    // Coalesce nudges and inspector edits between ties. A tie must observe its two
-    // attacks as they stood at that edit, including notes inserted in this draft.
-    const checkpoint = draft.sourceTie
-    const changes = editList(checkpoint?.tracks ?? song.tracks, draft.tracks)
-    return checkpoint ? checkpoint.edits.concat(changes) : changes
+    return sourceEditsFor(song, draft)
   }
   function body() {
     if (song.kind === 'audio') return { id: song.id, revision: song.revision, audioEdit: draft.audioEdit }
-    return { id: song.id, revision: song.revision, parts: draft.parts, edits: sourceEdits(), sounds: trackSounds(draft.tracks) }
+    return scoreBody(song, draft)
   }
   function play() {
     if (!song || busy) return

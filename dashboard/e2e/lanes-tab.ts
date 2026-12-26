@@ -14,6 +14,8 @@ import { html } from '../src/lib/html'
 import { initUserPrefs, userPrefs } from '../src/lib/user-prefs'
 import { currentRoute, navigate } from '../src/routes/router'
 import { installViewportListener, isMobileViewport, viewportWidth, viewportHeight, screenShortSide } from '../src/shell/shell-state'
+import { hitlSourceStatus, pendingAsks } from '../src/shell/shell-state'
+import { sample } from '../src/flow-views/kit/scenes.test-fixture'
 import { makeSignedInSession } from '../src/test-support/auth-session'
 import { graphqlOperation } from '../src/test-support/graphql-request'
 import {
@@ -23,6 +25,8 @@ import { WorkflowsTab } from '../src/workspaces/lanes/workflows-tab'
 import { makePatches } from './lanes-patches'
 
 const transfer = new URL(location.href).searchParams.has('transfer') ? makePatches() : null
+const full = new URL(location.href).searchParams.has('ambient')
+const now = Math.floor(Date.now() / 1000)
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } })
 const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => ({
   name, group: transfer && name === 'morning-editor' ? 'press' : null,
@@ -31,6 +35,17 @@ const fetchAsset = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input)
   if (isKeepersRosterGqlUrl(url, init)) return json(makeKeepersRosterGqlEnvelope({ keepers }))
+  if (full && isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({
+    keepers: keepers.map(({name}, i) => ({
+      keeper_name: name, status: 'ok',
+      active_turn: i ? null : { lane:'CHAT_OPERATION', turn_ref:'turn-1', started_at_unix:now - 120 },
+    })),
+  }))
+  if (full && graphqlOperation(input,init) === 'TaskSourcesExecutionQuery') return json({
+    data: { tasks: { __typename:'TasksSnapshot', currentTasks:[], backlog: {
+      todo:0, claimed:0, inProgress:0, awaitingVerification:0, done:0, cancelled:0,
+    } } },
+  })
   if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
   if (graphqlOperation(input, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
   if (new URL(url, location.href).pathname.startsWith('/assets/')) return fetchAsset(input, init)
@@ -39,6 +54,17 @@ window.fetch = async (input, init) => {
 const stop = installViewportListener()
 const prefs = initUserPrefs()
 authSession.value = makeSignedInSession({ role: 'admin' })
+if (full) {
+  pendingAsks.value = (sample(3,1).asks ?? []).map((q, i) => ({
+    askId:q.id, keeper:q.keeper, askedAt:now - (2-i)*90, context:null, prompt:q.text, questionCount:1,
+    questions: [{ questionId:'q-'+i, header:'편집부', prompt:q.text, mode:'single', freeTextHint:null,
+      choices: (i ? ['왼쪽','오른쪽'] : ['지금 보내기','나중에 보내기']).map((label,index) => ({
+        choiceId: String(index), label, description:null,
+      })) }],
+    revision:'1', returnsTo:'KEEPER', pushedToOperator:null, viewerCanAnswer:true, workspaceId:'default',
+  }))
+  hitlSourceStatus.value={...hitlSourceStatus.peek(),asks:{kind:'ok'}}
+}
 function Page() {
   return html`<div className="ap-shell" style=${{height: '100%', display: 'block'}} data-mobile=${isMobileViewport.value}>
     <${WorkflowsTab} route=${currentRoute.value} subroute="workflows" onNavigate=${navigate}

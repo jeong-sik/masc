@@ -1,6 +1,6 @@
 // Run from dashboard/ with a destination outside the source tree. No application server or credentials.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { saveGallery } from './lanes-gallery.mjs'
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -791,7 +791,7 @@ async function run(engine, url, tab) {
   const browser = engine === chromium ? chrome : await engine.launch()
   try {
     const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
-    try { await isolated(browser, new URL('?transfer', tab), page => chooseDirectly(page,engine.name())) }
+    try { await isolated(browser, new URL('?transfer&ambient', tab), page => chooseDirectly(page,engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' direct: ' + error.message); console.error(error) }
     for (const id of ['quiet', 'dusk']) {
       try { await isolated(browser, url, page => checkAmbient(page, id, engine.name())) }
@@ -815,7 +815,13 @@ async function run(engine, url, tab) {
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     try { await isolated(browser, url, page => liveQuestion(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' question: ' + error.message); console.error(error) }
-    if (engine !== chromium) return
+    if (engine !== chromium) {
+      if (report.failures.length === 0) {
+        const names = await isolated(browser, url, page => page.evaluate(() => window.probe.entries))
+        await saveGallery(browser, out, report, names)
+      }
+      return
+    }
     const heading = '.lk-card[data-kind="flow"] .lk-head'
     const solid = heading + ' { background-color: oklch(var(--glass)) !important }'
     for (const [name, css, context] of [
@@ -863,23 +869,6 @@ async function run(engine, url, tab) {
 const isolatedRoot = await mkdtemp(resolve('.flow-views-'))
 let server
 try {
-  // Generate the very first picker assets from these drawings on a clean
-  // runner. The main application and standalone app below use the real catalogue.
-  if (!existsSync('src/flow-views/quiet/small.webp') || !existsSync('src/flow-views/dusk/small.webp')) {
-    const outDir = join(dist, 'previews')
-    await build({ configFile: false, resolve: { alias: { '../src/flow-views/catalogue': resolve('e2e/lanes-images.ts') } },
-      build: { outDir, minify: false, rollupOptions: { input: resolve('e2e/lanes-stage.html') }, assetsInlineLimit: 0, target: 'es2022' } })
-    const temp = await preview({ configFile:false, build:{outDir}, preview:{host:'127.0.0.1',port:0,headers:{'Content-Security-Policy':policy}} })
-    try {
-      const url = new URL('e2e/lanes-stage.html', temp.resolvedUrls.local[0])
-      for (const id of ['quiet','dusk','najeon']) {
-        const start = report.results.length
-        await isolated(chrome, url, page => exercise(page, id, 1600,900,59,17))
-        report.results.splice(start)
-        await cp(join(out, id + '.webp'), 'src/flow-views/' + id + '/small.webp')
-      }
-    } finally { await temp.close() }
-  }
   // The same Relay and virtual modules as the dashboard unit tests, with Vite's real fonts and CSS.
   await build({ configFile: resolve('vitest.config.ts'), plugins: [tailwind()], build: {
     outDir: dist, minify: false, rollupOptions: { input: resolve('e2e/lanes-tab.html') },

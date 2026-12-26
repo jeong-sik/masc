@@ -1,0 +1,135 @@
+// GPIF stores IDs in separate tables. A beat, note or rhythm may be shared
+// by several occurrences. Detach only the path the musician is changing.
+export const one = (parent, tag) => parent && Array.from(parent.children).find(node => node.localName === tag)
+export const children = (parent, tag) => parent ? Array.from(parent.children).filter(node => node.localName === tag) : []
+export const textOf = (parent, tag) => one(parent, tag)?.textContent ?? ''
+export const words = text => text.trim() ? text.trim().split(/\s+/u) : []
+export const refs = (node, tag) => words(textOf(node, tag))
+export const attr = (node, name) => node?.getAttribute(name) ?? ''
+export function append(parent, tag, value) {
+  const node = parent.ownerDocument.createElement(tag)
+  if (value !== undefined) node.textContent = String(value)
+  parent.appendChild(node)
+  return node
+}
+export function child(parent, tag) {
+  return one(parent, tag) ?? append(parent, tag)
+}
+export function field(parent, tag, value) {
+  if (value === null) {
+    one(parent, tag)?.remove()
+    return
+  }
+  const node = child(parent, tag)
+  node.textContent = String(value)
+  return node
+}
+export function property(node, name) {
+  return children(one(node, 'Properties'), 'Property').find(p => attr(p, 'name') === name)
+}
+export function setProperty(node, name, tag, value) {
+  let prop = property(node, name)
+  if (value === null) {
+    prop?.remove()
+    return
+  }
+  if (!prop) {
+    prop = append(child(node, 'Properties'), 'Property')
+    prop.setAttribute('name', name)
+  }
+  return field(prop, tag, value)
+}
+export function integer(value, lo, hi, name) {
+  if (!Number.isInteger(value) || value < lo || value > hi)
+    throw new Error(name + ' 값은 ' + lo + '부터 ' + hi + ' 사이의 정수여야 합니다.')
+  return value
+}
+
+const names = { Tracks: 'Track', Bars: 'Bar', Voices: 'Voice', Beats: 'Beat', Notes: 'Note', Rhythms: 'Rhythm' }
+const owners = { Bars: 'MasterBar', Voices: 'Bar', Beats: 'Voice', Notes: 'Beat', Rhythms: 'Beat' }
+
+export function gpTree(doc) {
+  const root = doc.documentElement
+  if (root?.localName !== 'GPIF' || doc.doctype || doc.getElementsByTagName('parsererror').length)
+    throw new Error('GP 악보의 XML 구조를 읽을 수 없습니다.')
+  const tables = new Map(), next = new Map()
+  const masters = children(one(root, 'MasterBars'), 'MasterBar')
+  const order = refs(one(root, 'MasterTrack'), 'Tracks')
+  if (!masters.length || !order.length) throw new Error('악보에 마디와 트랙이 필요합니다.')
+  function table(key) {
+    if (!tables.has(key)) {
+      const byId = new Map()
+      let high = -1
+      for (const node of children(one(root, key), names[key])) {
+        const id = attr(node, 'id')
+        if (!id || byId.has(id)) throw new Error(key + ' 표에서 항목을 구별할 수 없습니다.')
+        byId.set(id, node)
+        if (Number.isSafeInteger(Number(id))) high = Math.max(high, Number(id))
+      }
+      tables.set(key, byId)
+      next.set(key, high + 1)
+    }
+    return tables.get(key)
+  }
+  function row(key, id) {
+    if (!id || id === '-1') return null
+    const node = table(key).get(id)
+    if (!node) throw new Error(key + ' 표에서 ' + id + ' 항목을 찾을 수 없습니다.')
+    return node
+  }
+  function create(key, original) {
+    const entries = table(key), index = next.get(key), id = String(index)
+    if (!Number.isSafeInteger(index) || entries.has(id)) throw new Error('새 기호의 번호를 만들 수 없습니다.')
+    const node = original ? original.cloneNode(true) : doc.createElement(names[key])
+    node.setAttribute('id', id)
+    child(root, key).appendChild(node)
+    entries.set(id, node)
+    next.set(key, index + 1)
+    return node
+  }
+  function links(node, key) {
+    return key === 'Rhythms' ? [attr(one(node, 'Rhythm'), 'ref')] : refs(node, key)
+  }
+  function setLinks(node, key, ids) {
+    if (key === 'Rhythms') child(node, 'Rhythm').setAttribute('ref', ids[0])
+    else field(node, key, ids.length ? ids.join(' ') : null)
+  }
+  function shared(key, id) {
+    let count = 0
+    for (const owner of doc.getElementsByTagName(owners[key]))
+      for (const link of links(owner, key)) if (link === id && ++count > 1) return true
+    return false
+  }
+  function at(parent, key, index, edit = false) {
+    if (!parent) return null
+    const ids = links(parent, key), id = ids[index], node = row(key, id)
+    if (!node || !edit || !shared(key, id)) return node
+    const copy = create(key, node)
+    ids[index] = attr(copy, 'id')
+    setLinks(parent, key, ids)
+    return copy
+  }
+  return { doc, root, order, masters, row, create, at, setLinks }
+}
+
+// XML voice slots can have gaps (-1). The renderer numbers only occupied
+// voices. Translate that index once, including for the active note marker.
+export function gpPlace(tree, score, pos, depth = 'read') {
+  const { track, staff, bar, voice, beat, note } = pos
+  const t = score.tracks[track]
+  if (!t?.staves[staff] || !tree.masters[bar]) throw new Error('트랙과 보표, 마디를 다시 선택하세요.')
+  const staffSlot = score.tracks.slice(0, track).reduce((sum, item) => sum + item.staves.length, staff)
+  const master = tree.masters[bar], id = tree.order[track]
+  const part = tree.row('Tracks', id)
+  const measure = tree.at(master, 'Bars', staffSlot, ['bar','voice','beat','note','rhythm'].includes(depth))
+  const occupied = (node, tag) => refs(node, tag).flatMap((id, index) => id === '-1' ? [] : [index])
+  const voices = occupied(measure, 'Voices')
+  const line = tree.at(measure, 'Voices', voices[voice], ['voice','beat','note','rhythm'].includes(depth))
+  const beats = occupied(line, 'Beats')
+  const pulse = tree.at(line, 'Beats', beats[beat], ['beat','note','rhythm'].includes(depth))
+  const notes = occupied(pulse, 'Notes')
+  const head = tree.at(pulse, 'Notes', notes[note], depth === 'note')
+  const rhythm = tree.at(pulse, 'Rhythms', 0, depth === 'rhythm')
+  return { master, part, measure, line, pulse, head, rhythm, voices, beats, notes, staffSlot,
+    staff: t.staves[staff], bar: t.staves[staff].bars[bar] }
+}

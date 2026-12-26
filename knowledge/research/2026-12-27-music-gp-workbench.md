@@ -27,3 +27,17 @@
 제조사 음색과 온라인 악보 서비스는 별도 제품 자산이다.
 로컬 악기와 직접 만든 연습용 입력으로 검사한다.
 외부 앱에서 다시 열어 보지 않은 파일은 그 앱에서 검증했다고 쓰지 않는다.
+
+## 악기 입력과 튜닝
+
+- [박별 MIDI 입력](https://www.guitar-pro.com/docs/gp8/tools/midi-capture)에서
+  화음을 묶는 간격과 기타의 채널별 줄 지정을 확인했다.
+  [Web MIDI](https://www.w3.org/TR/webmidi/)의 입력 포트는 명시적으로 열고 닫는다.
+  같은 이름의 다른 기기로 저절로 전환하지 않는다.
+- [마이크 권한 요청](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)은
+  응답을 받기 전에 창이 닫힐 수 있다. 뒤늦게 열린 입력도 중단해야 한다.
+- [튜너](https://www.guitar-pro.com/docs/gp8/tools/tuner)는 트랙의 튜닝을 기준으로
+  한 줄과 여러 줄을 확인한다. 단음에는 [YIN](https://pubmed.ncbi.nlm.nih.gov/12002874/)의
+  주기 추정 방식을 참고한다. 여러 줄은 [Web Audio의 주파수 분석](https://www.w3.org/TR/webaudio/#fft-windowing-and-smoothing-over-time)
+  결과에서 각 개방현 주파수 근처의 봉우리를 찾는다.
+  한 마이크로 같은 음높이의 두 줄이나 서로 겹치는 배음을 구분할 수 없다.

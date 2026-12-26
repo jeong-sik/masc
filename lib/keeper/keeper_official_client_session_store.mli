@@ -285,7 +285,8 @@ val load_for_runtime :
 
 val retained_bindings : base_path:string -> keeper_name:string -> (t list, read_error) result
 (** All retained per-runtime bindings currently preserved for [keeper_name],
-    sorted deterministically by client kind and runtime identity. Reads only. *)
+    sorted deterministically by client kind and runtime identity. Reads only.
+    A file found but unavailable at open makes the whole read fail. *)
 
 type stored_binding =
   { keeper_name : string

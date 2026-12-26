@@ -1016,12 +1016,29 @@ let load_for_runtime ~base_path ~keeper_name ~client_kind ~runtime_id =
     load_retained_for_runtime ~state_dir:directory ~client_kind ~runtime_id
 ;;
 
-let retained_bindings ~base_path ~keeper_name =
+(* Absence is a valid answer to an optional lookup. Once [lstat] or [readdir]
+   has found a binding, an open that returns ENOENT can also mean a broken link
+   or a concurrent move. Neither proves that the session can be discarded. *)
+let discovered_binding path loaded =
+  let* binding = loaded in
+  match binding with
+  | Some binding -> Ok binding
+  | None -> Error (Unreadable { path; detail = "binding unavailable after discovery" })
+;;
+
+let binding_copies ~base_path ~keeper_name =
   let* directory =
     state_dir ~base_path ~keeper_name
     |> Result.map_error (fun detail -> Invalid_path detail)
   in
-  let* primary = load_path (Filename.concat directory filename) in
+  let primary_path = Filename.concat directory filename in
+  let* primary =
+    match Unix.lstat primary_path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+    | exception Unix.Unix_error (cause, _, _) ->
+      Error (Unreadable { path = primary_path; detail = Unix.error_message cause })
+    | _ -> discovered_binding primary_path (load_path primary_path) |> Result.map Option.some
+  in
   let rdir = retained_dir ~state_dir:directory in
   let* from_retained =
     match Unix.lstat rdir with
@@ -1041,8 +1058,10 @@ let retained_bindings ~base_path ~keeper_name =
          |> List.fold_left
               (fun acc name ->
                  let* acc = acc in
-                 let* loaded = load_retained_path ~rdir ~name in
-                 Ok (match loaded with None -> acc | Some b -> b :: acc))
+                 let* binding =
+                   discovered_binding (Filename.concat rdir name) (load_retained_path ~rdir ~name)
+                 in
+                 Ok (binding :: acc))
               (Ok [])
          |> Result.map List.rev)
     | { Unix.st_kind = Unix.(S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
@@ -1050,6 +1069,11 @@ let retained_bindings ~base_path ~keeper_name =
         (Unreadable
            { path = rdir; detail = "retained official-client runtimes path is not a directory" })
   in
+  Ok (primary, from_retained)
+;;
+
+let retained_bindings ~base_path ~keeper_name =
+  let* primary, from_retained = binding_copies ~base_path ~keeper_name in
   let merged =
     match primary with
     | None -> from_retained
@@ -1800,12 +1824,10 @@ let forgotten_sessions ~before ~after =
     then Same_client session_ids
     else Other_client { client_kind = before.client_kind; runtime_id = before.runtime_id; session_ids }
 
-(* [retained_bindings] gives the retained copy of the primary's runtime in place
-   of the primary. A write that stopped between the two files leaves that copy
-   older, so the primary is read for itself. *)
+(* A write that stopped between the two files can leave the retained copy
+   older. Count both copies even when their runtime is the same. *)
 let named_sessions ~base_path ~keeper_name ~client_kind =
-  let* primary = load ~base_path ~keeper_name in
-  let* retained = retained_bindings ~base_path ~keeper_name in
+  let* primary, retained = binding_copies ~base_path ~keeper_name in
   Ok
     (Option.to_list primary @ retained
      |> List.filter (fun (binding : t) -> binding.client_kind = client_kind)

@@ -749,7 +749,7 @@ let test_a_live_muse_host_keeps_its_home () =
     check bool "a host of another runtime starts without it" false (exists saved))
 ;;
 
-let test_an_unreadable_binding_keeps_every_muse_session () =
+let test_an_unreadable_binding_keeps_every_muse_session damage =
   let keeper_name = "muse-unreadable" in
   with_muse_home keeper_name (fun ~clock:_ ~base_path ~cwd_marker:_ ~home ~start ->
     let binding =
@@ -758,10 +758,23 @@ let test_an_unreadable_binding_keeps_every_muse_session () =
       | Error detail -> fail detail
     in
     Fs_compat.mkdir_p (Filename.dirname binding);
-    Out_channel.with_open_bin binding (fun output -> output_string output "{}");
+    damage binding;
     let saved = save_muse_session ~home unnamed_muse_session in
+    let index = Filename.concat home ".local/share/muse/session-index.db" in
+    Out_channel.with_open_bin index ignore;
     let (_ : Keeper_acp_host.pool_entry) = start () in
-    check bool "the session may be one it names" true (exists saved))
+    check bool "the session may be one it names" true (exists saved);
+    check bool "the index stays with it" true (exists index))
+;;
+
+let leave_broken_link path =
+  Unix.symlink (path ^ ".missing") path
+;;
+
+let leave_broken_retained_link primary =
+  let runtimes = Filename.concat (Filename.dirname primary) "runtimes" in
+  Fs_compat.mkdir_p runtimes;
+  leave_broken_link (Filename.concat runtimes "retained.json")
 ;;
 
 (* A turn cancelled while its host starts leaves that host in no pool, and the
@@ -1725,7 +1738,12 @@ let () =
                (test_muse_resume_cleanup ~saved:false)
            ; test_case "a live host keeps its home" `Quick test_a_live_muse_host_keeps_its_home
            ; test_case "an unreadable binding keeps every session" `Quick
-               test_an_unreadable_binding_keeps_every_muse_session
+               (test_an_unreadable_binding_keeps_every_muse_session (fun path ->
+                 Out_channel.with_open_bin path (fun output -> output_string output "{}")))
+           ; test_case "a broken primary link keeps every session" `Quick
+               (test_an_unreadable_binding_keeps_every_muse_session leave_broken_link)
+           ; test_case "a broken retained link keeps every session" `Quick
+               (test_an_unreadable_binding_keeps_every_muse_session leave_broken_retained_link)
            ; test_case "a host that is still ending keeps its home" `Quick
                test_a_muse_host_that_is_still_ending_keeps_its_home
            ] ]

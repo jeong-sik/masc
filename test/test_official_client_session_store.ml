@@ -2505,6 +2505,15 @@ let test_named_sessions_are_those_of_every_binding () =
     List.iter (fun (file, content) -> write_file file content) at_the_claim;
     check (result (list string) string) "the record counts when its retained copy is older"
       (Ok [ "muse-1"; "muse-2" ]) (named Acp);
+    let broken = Filename.concat retained "missing.json" in
+    Unix.symlink (broken ^ ".target") broken;
+    Fun.protect ~finally:(fun () -> Unix.unlink broken) (fun () ->
+      match named_sessions ~base_path ~keeper_name ~client_kind:Acp with
+      | Error (Unreadable { path; _ }) -> check string "the unreadable copy" broken path
+      | Error error -> fail (read_error_to_string error)
+      | Ok _ -> fail "a partial list could discard a session");
+    check (result (list string) string) "all readable copies count again"
+      (Ok [ "muse-1"; "muse-2" ]) (named Acp);
     write_file (Filename.concat retained "unreadable.json") "{}";
     check bool "which sessions are named is unknown while a binding cannot be read" true
       (Result.is_error (named Acp)))

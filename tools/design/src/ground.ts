@@ -13,11 +13,11 @@ const ON_THE_PAGE = {
 
 export function ground(values: Values): string {
   const page = Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : []))
+  // A word is cut where it would run out of its box, and not to make a box narrower. With `anywhere` a column of a grid can shrink to one letter.
   return `@layer ground {
   *, ::before, ::after { box-sizing: border-box; margin: 0; font-synthesis: none; }
   html { -webkit-text-size-adjust: 100%; }
-  body { ${[...page, 'overflow-wrap: anywhere'].join('; ')}; }
-  :where([data-wrap="words"]) { overflow-wrap: break-word; }
+  body { ${[...page, 'overflow-wrap: break-word'].join('; ')}; }
   :lang(ko) { word-break: keep-all; }
   h1, h2, h3, h4, h5, h6 { font: inherit; letter-spacing: inherit; text-wrap: balance; }
   p, li, dd, figcaption, blockquote { text-wrap: pretty; }

@@ -82,17 +82,7 @@ let infra_detail_max_scroll (m : Model.t) =
           match Infra_store.change_preview_rows fc with
           | [] -> 0
           | rows ->
-              let _, right_rect =
-                if zoomed then (Rect.empty, br)
-                else
-                  let left_ratio =
-                    Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w
-                      ~base:0.42 m
-                  in
-                  Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                    ~left_ratio ~top_ratio:0.46 bp br
-              in
-              let inner = Surface_frame.ui_card_inner right_rect in
+              let inner = Surface_frame.ui_card_inner (Infra_panes.repos ~bp br m).change in
               if Rect.is_empty inner then 0
               else
                 let band_h = if inner.h >= 5 then 2 else 1 in

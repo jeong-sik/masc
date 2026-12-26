@@ -134,54 +134,6 @@ let company_spend_or_turns ~done_24h (g : Keeper_companies.company_group) =
         Format_val.format_value Format_val.Count (float_of_int total_t) ^ "t"
       else Glyph.to_utf8 Glyph.Missing_absent
 
-let live_failing_keepers_of_groups (groups : Keeper_companies.company_group list) =
-  List.concat_map
-    (fun (g : Keeper_companies.company_group) ->
-      List.filter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          match k.health with
-          | Wire_keepers_roster.Keeper_failing -> true
-          | Wire_keepers_roster.Keeper_healthy
-          | Wire_keepers_roster.Keeper_working
-          | Wire_keepers_roster.Keeper_idle
-          | Wire_keepers_roster.Keeper_degraded
-          | Wire_keepers_roster.Keeper_recovering
-          | Wire_keepers_roster.Keeper_paused
-          | Wire_keepers_roster.Keeper_offline
-          | Wire_keepers_roster.Keeper_booting ->
-              false)
-        g.keepers)
-    groups
-
-let resting_keepers_of_groups ~(fleet : Fleet_state.t)
-    (groups : Keeper_companies.company_group list) =
-  List.concat_map
-    (fun (g : Keeper_companies.company_group) ->
-      List.filter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          Option.is_some (Fleet_roster.path_rest_for ~keeper:k fleet))
-        g.keepers)
-    groups
-
-let companies_panel_height ~(model : Model.t) ~live_failing_keepers
-    ~resting_keepers (groups : Keeper_companies.company_group list) ~bp =
-  let n = Int.max 1 (List.length groups) in
-  let has_fail_banner =
-    live_failing_keepers <> []
-    || resting_keepers <> []
-    || model.fleet.unreadable_keepers <> []
-  in
-  let fail_rows = if has_fail_banner then 1 else 0 in
-  match bp with
-  | Layout.Compact | Layout.Micro ->
-      (* 2 card borders + 1 table header + optional 1-row live fault banner *)
-      Layout.adaptive_list_height ~items:n ~overhead:(3 + fail_rows) ~min_h:6
-        ~max_h:(9 + fail_rows) ()
-  | Layout.Wide | Layout.Standard ->
-      (* 2 card borders + 1 table header + 1 hairline sep + optional 1-row live fault banner *)
-      Layout.adaptive_list_height ~items:n ~overhead:(4 + fail_rows) ~min_h:8
-        ~max_h:(12 + fail_rows) ()
-
 let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~(groups : Keeper_companies.company_group list)
     ~live_failing_keepers ~resting_keepers ~bp =

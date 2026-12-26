@@ -38,7 +38,7 @@ type company_spend_group = {
   members : keeper_spend_row list;
 }
 
-let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
+let best_cache_hit_pct_of ~models_metrics ~runtime_metrics =
   let first_val xs =
     List.find_opt Observed.is_value xs
     |> Option.value ~default:Observed.unreported
@@ -53,32 +53,7 @@ let best_cache_hit_pct_of ~models_metrics ~runtime_metrics ~efficiency =
     | Some (m : Wire_model_metrics.models_metrics_snapshot) -> m.fleet_cache_hit_pct
     | None -> Observed.unreported
   in
-  let eff_pct =
-    match Observed.to_option efficiency with
-    | Some (e : Wire_keeper_efficiency.efficiency_month) -> e.fleet.fleet_cache_hit_pct
-    | None -> Observed.unreported
-  in
-  first_val [ rt_pct; mdl_pct; eff_pct ]
-
-let sync_efficiency_cache_pct t =
-  let best =
-    best_cache_hit_pct_of ~models_metrics:t.Runtime_state.models_metrics
-      ~runtime_metrics:t.Runtime_state.runtime_metrics ~efficiency:t.Runtime_state.efficiency
-  in
-  if not (Observed.is_value best) then t
-  else
-    let efficiency =
-      Observed.map
-        (fun (eff : Wire_keeper_efficiency.efficiency_month) ->
-          if Observed.is_value eff.fleet.fleet_cache_hit_pct then eff
-          else
-            {
-              eff with
-              fleet = { eff.fleet with fleet_cache_hit_pct = best };
-            })
-        t.Runtime_state.efficiency
-    in
-    { t with Runtime_state.efficiency }
+  first_val [ rt_pct; mdl_pct ]
 
 let apply_keeper_costs ~observed_at keeper_costs t =
   {
@@ -93,7 +68,6 @@ let apply_efficiency ~observed_at efficiency t =
     Runtime_state.efficiency =
       Observed.settle (Observed.answer ~observed_at efficiency) t.Runtime_state.efficiency;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_models_metrics ~observed_at models_metrics t =
   {
@@ -101,7 +75,6 @@ let apply_models_metrics ~observed_at models_metrics t =
     Runtime_state.models_metrics =
       Observed.settle (Observed.answer ~observed_at models_metrics) t.Runtime_state.models_metrics;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_runtime_metrics ~observed_at runtime_metrics t =
   {
@@ -109,7 +82,6 @@ let apply_runtime_metrics ~observed_at runtime_metrics t =
     Runtime_state.runtime_metrics =
       Observed.settle (Observed.answer ~observed_at runtime_metrics) t.Runtime_state.runtime_metrics;
   }
-  |> sync_efficiency_cache_pct
 
 let apply_runtime_resolved ~observed_at (snap : Wire_runtime_resolved.runtime_resolved_snapshot) t =
   {
@@ -121,7 +93,7 @@ let map_models f t = { t with Runtime_state.models = f t.Runtime_state.models }
 
 let effective_cache_hit_pct t =
   best_cache_hit_pct_of ~models_metrics:t.Runtime_state.models_metrics
-    ~runtime_metrics:t.Runtime_state.runtime_metrics ~efficiency:t.Runtime_state.efficiency
+    ~runtime_metrics:t.Runtime_state.runtime_metrics
 
 type spend_24h_source =
   | Spend_provider_24h

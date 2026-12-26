@@ -103,17 +103,6 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
           mk_eff "mid-1" 8.0 40;
           mk_eff "high-1" 10.0 50;
         ];
-      fleet =
-        {
-          turns_total = 50;
-          calls_per_turn = 3.0;
-          tool_s_per_turn = 1.2;
-          output_tokens_per_turn = 50.0;
-          input_tokens_per_turn = 1000.0;
-          cost_usd_per_turn = 0.52;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:t0 80.0;
-        };
       velocity = [];
     }
   in

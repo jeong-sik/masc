@@ -13,6 +13,7 @@ let () =
        [ Test_server_login_http_browser.suites
        ; Test_server_login_http_mcp.suites
        ; Test_server_login_http_patch_plan.suites
+       ; Test_server_login_http_patch_samples.suites
        ; Test_server_login_http_keys.suites
        ; Test_server_login_http_access.suites
        ; Test_server_login_http_observers.suites

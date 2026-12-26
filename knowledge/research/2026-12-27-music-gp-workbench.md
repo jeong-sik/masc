@@ -8,6 +8,8 @@
 |---|---|---|
 | 악보 편집 | [성부](https://www.guitar-pro.com/docs/gp8/score/voices), [반복과 이동](https://www.guitar-pro.com/docs/gp8/score/directions) | 두 번 연주하는 한 마디를 한 번만 적고, 한 성부를 바꿔도 다른 성부를 유지한다. |
 | 주법 | [주법 목록](https://www.guitar-pro.com/docs/gp8/playeffects), [벤드](https://www.guitar-pro.com/docs/gp8/playeffects/touch-effects/bends) | 음표에 붙는 기호와 박 전체 표기를 구분한다. 벤드는 시점별 음높이를 기록한다. |
+| 표시 | [표기 방식](https://www.guitar-pro.com/docs/gp8/display-options/notations), [숫자보](https://www.guitar-pro.com/docs/gp8/score/note/jianpu) | 숫자보의 1은 으뜸음, 0은 쉼표다. 옥타브 점과 음가 밑줄, 연장선을 구분한다. 슬래시로 바꿔도 녹음한 높이는 보존한다. |
+| 조표 | [표준 MIDI 파일 형식 1.0, 12쪽](https://lzzet.com/api/static/pdf/StandardMIDIFiles.pdf#page=12) | 조표 메타 이벤트의 첫 바이트는 올림표·내림표 수, 둘째는 장조·단조를 뜻한다. 연주 순서에 맞춰 변화 시점을 확인한다. |
 | 연습 | [속도 설정](https://www.guitar-pro.com/docs/gp8/audio/playback/speed) | 반복할 때 연주 속도만 바꾼다. 악보의 템포 지도는 바꾸지 않는다. |
 | 연주 입력 | [박별 MIDI 입력](https://www.guitar-pro.com/docs/gp8/tools/midi-capture), [튜너](https://www.guitar-pro.com/docs/gp8/tools/tuner) | 화음을 한 번에 입력한다. 튜닝과 녹음은 별개다. |
 | 조판 | [트랙 표시](https://www.guitar-pro.com/docs/gp8/display-options/track-visibility), [페이지](https://www.guitar-pro.com/docs/gp8/display-options/design-mode), [인쇄](https://www.guitar-pro.com/docs/gp8/import-export/print) | 같은 구간의 다른 트랙에서 마디선을 맞춘다. 빈 마디도 출력한다. |

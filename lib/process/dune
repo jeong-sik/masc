@@ -16,6 +16,7 @@
   posix_spawn_process_mgr
   linux_proc_stat
   posix_spawn_detached
+  kernel_boot
   process_group_members
   process_exit_text
   process_eio_detached
@@ -45,4 +46,9 @@
   threads)
  (foreign_stubs
   (language c)
-  (names posix_spawn_stubs process_memory_stubs file_lock_stubs unix_process_capture_stubs)))
+  (names
+   posix_spawn_stubs
+   process_memory_stubs
+   file_lock_stubs
+   unix_process_capture_stubs
+   kernel_boot_stubs)))

@@ -512,14 +512,22 @@ module FileSystem = struct
     owner: string;
     acquired_at: float;
     expires_at: float;
+    writer_tenure: Backend_writer_tenure.t option;
   }
 
+  let writer_tenure_field = "writer_tenure"
+
   let lock_info_to_json info =
-    Yojson.Safe.to_string (`Assoc [
+    let writer_tenure =
+      match info.writer_tenure with
+      | Some tenure -> [ (writer_tenure_field, Backend_writer_tenure.to_json tenure) ]
+      | None -> []
+    in
+    Yojson.Safe.to_string (`Assoc ([
       ("owner", `String info.owner);
       ("acquired_at", `Float info.acquired_at);
       ("expires_at", `Float info.expires_at);
-    ])
+    ] @ writer_tenure))
 
   let lock_info_of_json json =
     match Yojson.Safe.from_string json with
@@ -534,7 +542,13 @@ module FileSystem = struct
         (match String_assoc.unique "owner" fields, timestamp "acquired_at", timestamp "expires_at" with
          | Some (`String owner), Some acquired_at, Some expires_at
            when Float.is_finite acquired_at && Float.is_finite expires_at ->
-             Some { owner; acquired_at; expires_at }
+             (* A tenure that cannot be read is no reason to drop the record:
+                a dropped record blocks nobody, and its writer may live. *)
+             let writer_tenure =
+               Option.bind (String_assoc.unique writer_tenure_field fields)
+                 Backend_writer_tenure.of_json
+             in
+             Some { owner; acquired_at; expires_at; writer_tenure }
          | _ -> None)
     | _ -> None
     | exception Yojson.Json_error _ -> None
@@ -556,8 +570,10 @@ module FileSystem = struct
       Opening and closing another descriptor cannot release that lock. The
       kernel releases it on the last close, including after a holder exits.
 
-      A lease's TTL still decides when an idle lease may be taken over.
-      The fence keeps the decision and its write together. *)
+      A lease's TTL decides when an idle lease may be taken over, except that
+      the record of a server that has ended waits for nothing
+      ({!Backend_writer_tenure}). The fence keeps the decision and its write
+      together. *)
 
   (* The directory this backend stores under, resolved by the filesystem:
      [realpath] of the base directory. Two backend values created for a link
@@ -642,9 +658,12 @@ module FileSystem = struct
     | Error ((AlreadyExists _ | IOError _ | InvalidKey _) as e) -> Error e
 
   (* Expiry permits another acquisition. Until then, a recorded owner
-     can still renew or publish under the fence. *)
+     can still renew or publish under the fence, unless the server that wrote
+     the record has ended: then nobody is left to do either. *)
   let blocks_acquisition ~now = function
-    | Recorded info -> info.expires_at >= now
+    | Recorded info ->
+        info.expires_at >= now
+        && not (Backend_writer_tenure.writer_has_ended info.writer_tenure)
     | Missing | Malformed -> false
 
   type lease_counts = { held : int; expired : int; malformed : int }
@@ -677,8 +696,15 @@ module FileSystem = struct
         set t lock_key
           (lock_info_to_json
              { owner; acquired_at = now;
-               expires_at = now +. float_of_int ttl_seconds })
+               expires_at = now +. float_of_int ttl_seconds;
+               writer_tenure = Backend_writer_tenure.current () })
       in
+      (match current with
+       | Recorded left when left.expires_at >= now ->
+           Log.Backend.info
+             "lock %s taken over from %s: a server that has ended left it behind"
+             key left.owner
+       | Recorded _ | Missing | Malformed -> ());
       Ok true
 
   let acquire_lock t ~key ~owner ~ttl_seconds =

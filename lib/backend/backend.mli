@@ -66,13 +66,19 @@ module FileSystem : sig
     owner: string;
     acquired_at: float;
     expires_at: float;
+    writer_tenure: Backend_writer_tenure.t option;
+        (** The server that wrote the record. [None] for a program that is
+            not the server of a workspace: its end cannot be told, so its
+            record blocks until it expires. *)
   }
 
   val lock_info_to_json : lock_info -> string
   val lock_info_of_json : string -> lock_info option
   (** Require a single owner and one finite value for each timestamp.
       Accept numeric strings from older records and ignore extension fields.
-      An invalid record cannot authorize a publication or block recovery. *)
+      An invalid record cannot authorize a publication or block recovery. A
+      [writer_tenure] that cannot be read leaves the rest of the record valid
+      and gives [None]. *)
 
   val acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
   val try_acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
@@ -86,7 +92,11 @@ module FileSystem : sig
       file. A lease record
       therefore cannot change hands between an owner check and the write
       that depended on it, across fibers, backend values and processes on
-      the host. *)
+      the host.
+
+      [acquire_lock] and [try_acquire_lock] take a lease that has expired, and
+      one that a server that has ended left behind
+      ({!Backend_writer_tenure.writer_has_ended}). *)
 
   type lease_counts = { held : int; expired : int; malformed : int }
 
@@ -96,7 +106,9 @@ module FileSystem : sig
       the expiry instant. An expired record can still be renewed by its
       owner before another acquisition. A removed record is skipped and a
       read fault returns an error. This is a read-only view across keys,
-      with no authority to acquire, renew or release one.
+      with no authority to acquire, renew or release one. A record that a
+      server left behind when it ended counts as [expired] before its expiry
+      too: it prevents no acquisition.
       @raise Invalid_argument if [now] is not finite. *)
 
   type lease_lost = { holder : string option }

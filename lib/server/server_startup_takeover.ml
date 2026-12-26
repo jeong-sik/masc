@@ -442,6 +442,33 @@ let keep_store_facts lease =
       Store_facts_kept
     | Some (Active_lease _) | Some (Failed_close _) | None -> Lease_not_held)
 
+type writer_tenure =
+  | Writer_tenure_begun
+  | Writer_lease_not_held
+  | Kernel_boot_unnamed
+
+(* Only the lease this process holds, as in [keep_store_facts]: the record of
+   another server is taken over on the word of the kernel that nobody else
+   holds this lock. *)
+let begin_writer_tenure lease =
+  Mutex.protect base_path_lease_mu (fun () ->
+    match Hashtbl.find_opt base_path_leases lease.file with
+    | Some (Active_lease current) when current == lease ->
+      (match Kernel_boot.id () with
+       | Some boot ->
+         let (Lease_file (device, inode)) = lease.file in
+         Backend_writer_tenure.begin_
+           { Backend_writer_tenure.process = Build_identity.runtime_instance_id
+           ; lease = { Backend_writer_tenure.boot; device; inode }
+           };
+         Writer_tenure_begun
+       | None -> Kernel_boot_unnamed)
+    | Some (Active_lease _) | Some (Failed_close _) | None -> Writer_lease_not_held)
+
+let end_writer_tenure (Lease_file (device, inode)) =
+  Backend_writer_tenure.end_under ~device ~inode
+;;
+
 let release_base_path_lease lease =
   Mutex.protect base_path_lease_mu (fun () ->
     let owns_table_entry =
@@ -466,6 +493,9 @@ let release_base_path_lease lease =
          close_announcement_fd ~path:(announcement_path held.server lease.path) held.fd;
          Hashtbl.remove announcements lease.file
        | None -> ());
+      (* From the unlock on another server can hold this lease, and it takes
+         a record written under it for one that was left behind. *)
+      end_writer_tenure lease.file;
       (try
          let (_ : int) = Unix.lseek lease.fd 0 Unix.SEEK_SET in
          Unix.lockf lease.fd Unix.F_ULOCK 0

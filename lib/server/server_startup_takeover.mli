@@ -212,6 +212,28 @@ val keep_store_facts : base_path_lease -> store_facts
     lease they run under, and do not release that lease before they exit or
     hand it to the image they exec. *)
 
+type writer_tenure =
+  | Writer_tenure_begun
+  | Writer_lease_not_held
+      (** The lease is not the one this process holds, as in
+          [Lease_not_held]. *)
+  | Kernel_boot_unnamed
+      (** The platform names no boot of its kernel ([Kernel_boot.id]), so
+          this lease cannot be told from one under another kernel. *)
+
+val begin_writer_tenure : base_path_lease -> writer_tenure
+(** Say that this process is the server of the workspace from here until it
+    ends ([Backend_writer_tenure]). Its lock records name it, and it takes a
+    record that an earlier server left behind under the same lease without
+    waiting for the expiry. Unless the answer is [Writer_tenure_begun]
+    nothing was said: the lock records of this process name no server, and
+    every record blocks it until that record expires.
+
+    The two servers of {!keep_store_facts} each call this once, before they
+    open a store, and under the same contract. A server that released the
+    lease while it still held a lock would lose that lock to the next one.
+    {!release_base_path_lease} ends what this began. *)
+
 (** Preserve an active lease across the caller's next [exec]. POSIX record
     locks survive [exec] in the same process, but the lease descriptor is
     normally opened close-on-exec. The replacement runtime must immediately

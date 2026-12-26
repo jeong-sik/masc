@@ -5,10 +5,10 @@
 let operation_name = "TuiPublishedArtifactChecksQuery"
 
 let query =
-  "query TuiPublishedArtifactChecksQuery {\n  publishedArtifactChecks {\n    __typename\n    ... on ArtifactChecksListing {\n      checks {\n        id\n        revision\n        bodySha256\n        state\n        changeId\n        changedBy\n        changedAt\n      }\n    }\n    ... on ArtifactChecksUnavailable {\n      detail\n    }\n  }\n}\n"
+  "query TuiPublishedArtifactChecksQuery {\n  publishedArtifactChecks {\n    __typename\n    ... on ArtifactChecksListing {\n      checks {\n        id\n        revision\n        bodySha256\n        state\n        changeId\n        changedBy\n        changedAt\n      }\n      diagnostics {\n        file\n        error\n      }\n    }\n    ... on ArtifactChecksUnavailable {\n      detail\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiPublishedArtifactChecksQuery{publishedArtifactChecks{__typename ... on ArtifactChecksListing{checks{id revision bodySha256 state changeId changedBy changedAt}}... on ArtifactChecksUnavailable{detail}}}"
+  "query TuiPublishedArtifactChecksQuery{publishedArtifactChecks{__typename ... on ArtifactChecksListing{checks{id revision bodySha256 state changeId changedBy changedAt}diagnostics{file error}}... on ArtifactChecksUnavailable{detail}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiPublishedArtifactChecksQuery%7BpublishedArtifactChecks%7B__typename%20...%20on%20ArtifactChecksListing%7Bchecks%7Bid%20revision%20bodySha256%20state%20changeId%20changedBy%20changedAt%7D%7D...%20on%20ArtifactChecksUnavailable%7Bdetail%7D%7D%7D"
+  "/graphql?query=query%20TuiPublishedArtifactChecksQuery%7BpublishedArtifactChecks%7B__typename%20...%20on%20ArtifactChecksListing%7Bchecks%7Bid%20revision%20bodySha256%20state%20changeId%20changedBy%20changedAt%7Ddiagnostics%7Bfile%20error%7D%7D...%20on%20ArtifactChecksUnavailable%7Bdetail%7D%7D%7D"

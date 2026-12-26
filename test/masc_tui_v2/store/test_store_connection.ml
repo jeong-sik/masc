@@ -340,6 +340,61 @@ let test_cancelled_run_raises_no_incident () =
   Alcotest.(check int) "no incident" 0 (Incidents.count m1.incidents);
   Alcotest.(check int) "no request" 0 (List.length cmds)
 
+(* A checkpoint delete or purge can answer ok and still leave something behind.
+   The toast goes away, so the incident list has to hold what it was. *)
+let test_checkpoint_problems_are_incidents () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let incidents reply =
+    let m, _ =
+      Update.step ~now:t1 m0 (Msg.Http_reply { epoch = m0.epoch; reply })
+    in
+    m.incidents.entries
+  in
+  let decoded decode body =
+    decode (Yojson.Safe.from_string body)
+    |> Result.map_error (fun detail -> Msg.Decode_error detail)
+  in
+  let deleted body =
+    incidents
+      (Msg.Reply_keeper_checkpoint_delete
+         {
+           keeper = "alpha";
+           result =
+             decoded Wire_keeper_checkpoints.decode_checkpoint_delete_result body;
+         })
+  in
+  let purged body =
+    incidents
+      (Msg.Reply_keeper_checkpoint_purge
+         {
+           keeper = "alpha";
+           result =
+             decoded Wire_keeper_checkpoints.decode_checkpoint_purge_result body;
+         })
+  in
+  let held words (entries : Health.incident list) =
+    match entries with
+    | [ { source = Health.Source_keeper "alpha"; detail; _ } ] ->
+        List.filter (fun needle -> Text_util.contains_ci ~needle detail) words
+    | _ ->
+        Alcotest.failf "expected one incident of alpha, got %d"
+          (List.length entries)
+  in
+  Alcotest.(check (list string)) "a delete holds the names it left"
+    [ "snap-2"; "snap-3" ]
+    (held [ "snap-1"; "snap-2"; "snap-3" ]
+       (deleted
+          {|{"deleted_snapshot_ids":["snap-1"],"failed_snapshot_ids":["snap-2"],"refused_snapshot_ids":["snap-3"]}|}));
+  Alcotest.(check (list string)) "a purge holds every warning of the server"
+    [ "lock kept"; "snap-4 kept" ]
+    (held [ "lock kept"; "snap-4 kept" ]
+       (purged
+          {|{"keeper":"alpha","applied":true,"report":{},"warnings":["lock kept","snap-4 kept"]}|}));
+  Alcotest.(check int) "a complete delete raises no incident" 0
+    (List.length (deleted {|{"deleted_snapshot_ids":["snap-1"]}|}));
+  Alcotest.(check int) "a complete purge raises no incident" 0
+    (List.length (purged {|{"keeper":"alpha","applied":true,"report":{}}|}))
+
 let test_exact_settlement_releases_last_attention_selection () =
   let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let inbox = { m with nav = { m.nav with workspace = Nav.Work; sidebar_focused = false };
@@ -1770,6 +1825,8 @@ let suites =
             test_three_channel_separation
       ; Alcotest.test_case "a cancelled run raises no incident" `Quick
             test_cancelled_run_raises_no_incident
+      ; Alcotest.test_case "what a checkpoint delete or purge left is an incident"
+            `Quick test_checkpoint_problems_are_incidents
       ; Alcotest.test_case "exact settlement releases the last selected approval" `Quick
             test_exact_settlement_releases_last_attention_selection
       ] )

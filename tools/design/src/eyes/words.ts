@@ -131,7 +131,8 @@ export function readWords(tools: Inside): Words {
       const s = style(a)
       if (a !== document.body && /auto|scroll|hidden|clip/.test(s.overflowX)) break
       if (!/^(inline|contents)/.test(s.display)) ends.push(a.getBoundingClientRect().right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight))
-      if (a === last || /absolute|fixed/.test(s.position) || parseFloat(s.left) || parseFloat(s.marginLeft) < 0 || parseFloat(s.marginRight) < 0 || [s.transform, s.translate].some(moved => moved !== 'none')) break
+      const isMoved = !!parseFloat(s.left) || Math.min(parseFloat(s.marginLeft), parseFloat(s.marginRight)) < 0 || [s.transform, s.translate, s.rotate, s.scale].some(by => by !== 'none')
+      if (a === last || isMoved || /absolute|fixed/.test(s.position)) break
     }
     return ends
   }

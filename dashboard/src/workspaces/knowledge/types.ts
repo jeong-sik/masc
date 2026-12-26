@@ -10,13 +10,12 @@
  */
 
 import { memoryInstant } from './memory-time'
-import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
+import type { AttachmentRef } from '../../api/attachments'
+import type { BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
-import { asFiniteNumber, asNonBlankStrings, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
-import { firstLineTitle } from '../../lib/first-line-title'
+import { asFiniteNumber, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -82,7 +81,6 @@ export interface BoardPostItem {
   readonly commentCount: number
   readonly createdAt: string
   readonly updatedAt: string
-  readonly tags: readonly string[]
   readonly reactions: readonly BoardReactionSummary[]
   readonly supportedReactionEmojis: readonly string[]
   readonly attachments: readonly AttachmentRef[]
@@ -206,160 +204,6 @@ export function foldSuccessionChains(posts: readonly BoardPostItem[]): readonly 
       head,
       predecessors: folded.filter((other) => other.head === head && other.post !== head).map((other) => other.post),
     }))
-}
-
-export function decodeBoardAudience(raw: unknown): BoardAudience | null {
-  if (!isRecord(raw)) return null
-  const kind = asNonEmptyString(raw.kind)?.toLowerCase()
-  if (kind === 'targets') {
-    const targets = asNonBlankStrings(raw.targets)
-    return { kind: 'targets', targets }
-  }
-  if (kind === 'broadcast') return { kind: 'broadcast' }
-  if (kind === 'thread_participants') return { kind: 'thread_participants' }
-  if (kind === 'discoverable') return { kind: 'discoverable' }
-  return null
-}
-
-function wireTimestampToIso(val: unknown): string {
-  if (typeof val === 'string') return val
-  if (typeof val === 'number' && Number.isFinite(val)) {
-    const ms = val < 1_000_000_000_000 ? val * 1000 : val
-    return new Date(ms).toISOString()
-  }
-  return ''
-}
-
-function decodeBoardAttachments(raw: Record<string, unknown>): readonly AttachmentRef[] {
-  const candidates = Array.isArray(raw.attachments)
-    ? raw.attachments
-    : Array.isArray(raw.attachment_refs)
-      ? raw.attachment_refs
-      : []
-  const decoded: AttachmentRef[] = []
-  for (const item of candidates) {
-    const ref = decodeAttachmentRef(item)
-    if (ref) decoded.push(ref)
-  }
-  return dedupeAttachments(decoded)
-}
-export function decodeBoardPost(raw: unknown): BoardPostItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const author = asNonEmptyString(raw.author)
-  if (!id || !author) return null
-  const body = asString(raw.body, '')
-  const title = asNonEmptyString(raw.title) ?? firstLineTitle(body)
-  const rawKind = asString(raw.post_kind, '').toLowerCase()
-  const postKind =
-    rawKind === 'human' || rawKind === 'direct' ? 'direct'
-    : rawKind === 'automation' ? 'automation'
-    : rawKind === 'system' ? 'system'
-    : null
-  const hearth = asNonEmptyString(raw.hearth)
-  const votesUp = asFiniteNumber(raw.votes_up) ?? 0
-  const votesDown = asFiniteNumber(raw.votes_down) ?? 0
-  const votes = asFiniteNumber(raw.votes) ?? (votesUp - votesDown)
-  const currentVote = raw.current_vote === 'up' || raw.current_vote === 'down' ? raw.current_vote : null
-
-  const reactions: BoardReactionSummary[] = []
-  if (Array.isArray(raw.reactions)) {
-    for (let i = 0; i < raw.reactions.length; i++) {
-      const r = raw.reactions[i]
-      if (!isRecord(r)) continue
-      const emoji = asNonEmptyString(r.emoji)
-      if (!emoji) continue
-      reactions.push({
-        emoji,
-        count: asFiniteNumber(r.count) ?? 0,
-        reacted: r.reacted === true,
-      })
-    }
-  }
-
-  let closed: BoardPostCloseState | null = null
-  if (isRecord(raw.closed) && asNonEmptyString(raw.closed.closed_by)) {
-    closed = {
-      closedBy: asString(raw.closed.closed_by, ''),
-      closedAt: String(raw.closed.closed_at ?? ''),
-      successorId: asNonEmptyString(raw.closed.successor_id),
-      summary: asNonEmptyString(raw.closed.summary),
-    }
-  }
-
-  const createdRaw = raw.created_at_iso ?? raw.created_at
-  const updatedRaw = raw.updated_at_iso ?? raw.updated_at ?? createdRaw
-  const origin = isRecord(raw.origin) ? raw.origin : null
-
-  return {
-    id,
-    title,
-    body,
-    author,
-    originatingTurn: asNonEmptyString(origin?.turn_ref),
-    keeperAuthored: origin?.source === 'masc_board_post',
-    hearth,
-    postKind,
-    visibility: asNonEmptyString(raw.visibility),
-    audience: decodeBoardAudience(raw.audience),
-    pinned: raw.pinned === true,
-    votes,
-    currentVote,
-    commentCount: asFiniteNumber(raw.comment_count) ?? asFiniteNumber(raw.reply_count) ?? 0,
-    createdAt: wireTimestampToIso(createdRaw),
-    updatedAt: wireTimestampToIso(updatedRaw),
-    tags: asNonBlankStrings(raw.tags),
-    reactions,
-    supportedReactionEmojis: asNonBlankStrings(raw.supported_reaction_emojis),
-    attachments: decodeBoardAttachments(raw),
-    typedMedia: boardTypedMedia(normalizeBoardAttachments(isRecord(raw.meta) ? raw.meta.attachments : undefined)),
-    closed,
-    successionChainRootId: null,
-    chainDepth: 0,
-    isSignal: typeof raw.is_signal === 'boolean' ? raw.is_signal : null,
-  }
-}
-
-export function decodeBoardComment(raw: unknown): BoardCommentItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const author = asNonEmptyString(raw.author)
-  if (!id || !author) return null
-  const votesUp = asFiniteNumber(raw.votes_up) ?? 0
-  const votesDown = asFiniteNumber(raw.votes_down) ?? 0
-  const votes = asFiniteNumber(raw.votes) ?? (votesUp - votesDown)
-  const reactions: BoardReactionSummary[] = []
-  if (Array.isArray(raw.reactions)) {
-    for (const r of raw.reactions) {
-      if (!isRecord(r)) continue
-      const emoji = asNonEmptyString(r.emoji)
-      if (!emoji) continue
-      reactions.push({
-        emoji,
-        count: asFiniteNumber(r.count) ?? 0,
-        reacted: r.reacted === true,
-      })
-    }
-  }
-  const createdRaw = raw.created_at
-  const createdAt = typeof createdRaw === 'string'
-    ? createdRaw
-    : typeof createdRaw === 'number' && Number.isFinite(createdRaw)
-      ? new Date(createdRaw < 1_000_000_000_000 ? createdRaw * 1000 : createdRaw).toISOString()
-      : ''
-  return {
-    id,
-    postId: asString(raw.post_id, ''),
-    parentId: asNonEmptyString(raw.parent_id),
-    author,
-    content: asString(raw.content, ''),
-    createdAt,
-    votes,
-    currentVote: raw.current_vote === 'up' || raw.current_vote === 'down' ? raw.current_vote : null,
-    reactions,
-    attachments: decodeBoardAttachments(raw),
-    audience: decodeBoardAudience(raw.audience),
-  }
 }
 
 // ── 2. Librarian Wiki Types (`#36`, V2Envelope) & CAS Conflict Diff ───────
@@ -486,31 +330,6 @@ export interface ArtifactDocumentData {
     readonly sha256: string
   }[]
   readonly share: ArtifactShareState
-}
-
-export function decodePublishedArtifactItem(raw: unknown): PublishedArtifactItem | null {
-  if (!isRecord(raw)) return null
-  const id = asNonEmptyString(raw.id)
-  const title = asNonEmptyString(raw.title)
-  if (!id || !title) return null
-  const format = raw.format === 'html' ? 'html' : 'markdown'
-  const bodyObj = isRecord(raw.body) ? raw.body : null
-  const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
-  const sha256 = (blobObj ? asNonEmptyString(blobObj.sha256) : null) ?? asString(raw.sha256, '')
-  const bytes = blobObj ? asSafeInt(blobObj.bytes) : asSafeInt(raw.bytes)
-  return {
-    id,
-    revision: asSafeInt(raw.revision) ?? 1,
-    title,
-    summary: asString(raw.summary, ''),
-    format,
-    author: asString(raw.author, 'unknown'),
-    createdAt: asString(raw.created_at, ''),
-    sha256,
-    bytes,
-    taskId: asNonEmptyString(raw.task_id),
-    goalId: asNonEmptyString(raw.goal_id),
-  }
 }
 
 // ── 4. World Memory & Librarian Recovery Types (`#36`) ────────────────────

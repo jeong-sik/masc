@@ -432,6 +432,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [snapshot, props.keeperNames, liveGroups],
   )
   const wizardGroups = useMemo(() => liveGroups.map((g) => ({ id: g.id, name: g.name })), [liveGroups])
+  // A Keeper is in one group at most, so its name finds the group.
+  const groupByKeeper = useMemo(
+    () => new Map(liveGroups.flatMap((g) => g.members.map((m) => [m.name, g] as const))),
+    [liveGroups],
+  )
   // The server moves a Keeper between groups by writing its profile file, so
   // only a Keeper that has one can be put in a group. `null` when the snapshot
   // does not say which Keepers have one: the server then answers for each.
@@ -755,7 +760,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       qualificationOf,
       saving,
       seatsOf: (group) => (transport.setKeeperGroup !== undefined && changesGroup(group)
-        ? groupSeats(group, liveGroups, workspaceKeeperNames, canJoinGroup, qualificationOf)
+        ? groupSeats(group, groupByKeeper, workspaceKeeperNames, canJoinGroup, qualificationOf)
         : null),
       onMoveKeeper: (keeperName, groupId) => void groupChanges.moveKeeper(keeperName, groupId),
       onDelete: changesGroups ? (groupId) => void groupChanges.remove(groupId) : null,

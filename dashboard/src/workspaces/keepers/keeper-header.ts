@@ -226,8 +226,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const deleteModalRef = useRef<HTMLDivElement>(null)
   const deleteInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
-  const activeKeeperRef = useRef(keeper.name)
-  activeKeeperRef.current = keeper.name
 
   useEffect(() => {
     mountedRef.current = true
@@ -249,11 +247,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setDeleteError(null)
   }
   const backdrop = useBackdropPress(closeDeleteModal)
-
-  useEffect(() => {
-    setStatusMessage(null)
-    closeDeleteModal()
-  }, [keeper.name])
 
   useEffect(() => {
     if (!deleteOpen) return
@@ -398,12 +391,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       return
     }
     const label = resolveCopy(action)
-    const targetKeeper = keeper.name
     const startEpoch = currentSessionEpoch()
     setBusyAction(label)
     setStatusMessage(null)
     const res = await fn()
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusyAction(null)
     if (!res.ok) {
       setStatusMessage({ tone: 'bad', text: say(`「${label}」 요청이 실패했습니다: ${res.error.message}`, `${label} failed: ${res.error.message}`) })
@@ -428,7 +420,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       forgetKeeperChatDraft(keeperChatDraftScope(keeper, cur, startEpoch))
       forgetKeeperEdits(targetKeeper, keeperEdits(targetKeeper))
     }
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusyAction(null)
     if (!res.ok) {
       const msg = `삭제 실패: ${res.error.message}`

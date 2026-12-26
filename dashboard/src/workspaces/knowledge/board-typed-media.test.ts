@@ -3,15 +3,44 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
+import type { BoardTabPostsQuery } from '../../__generated__/BoardTabPostsQuery.graphql'
+import { WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS } from '../../components/attachments/audio-waveform'
+import { BOARD_WAVEFORM_BAR_COUNT, BoardTypedMediaList } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { decodeBoardPost } from './types'
+import { mapRelayBoardPost } from './board-tab'
 
 const SHA = 'c'.repeat(64)
 
-function rawPost(attachments: unknown) {
-  return { id: 'post-typed-1', title: '데모', body: '들어보세요', author: 'sangsu', meta: { attachments } }
+const POST_ROW: BoardTabPostsQuery['response']['boardPosts']['posts'][number] = {
+  postId: 'post-typed-1',
+  author: 'sangsu',
+  title: '데모',
+  body: '들어보세요',
+  origin: null,
+  hearth: null,
+  postKind: 'HUMAN',
+  visibility: 'PUBLIC',
+  audience: null,
+  pinned: false,
+  votes: 0,
+  currentVote: null,
+  replyCount: 0,
+  createdAtIso: '2026-11-27T01:00:00Z',
+  updatedAtIso: '2026-11-27T01:00:00Z',
+  reactions: [],
+  supportedReactionEmojis: [],
+  attachments: [],
+  metaJson: null,
+  closed: null,
+  successionChainRootId: null,
+  chainDepth: 0,
+  isSignal: true,
+}
+
+/** The post the Board shows for a row that holds these entries in `meta.attachments`. */
+function typedPost(attachments: unknown) {
+  return mapRelayBoardPost({ ...POST_ROW, metaJson: JSON.stringify({ attachments }) })
 }
 
 const STORED_WAV = {
@@ -49,9 +78,6 @@ function installOfflineAudioContext(decodeAudioData: () => Promise<unknown>, thr
     }
   }
   vi.stubGlobal('OfflineAudioContext', FakeOfflineAudioContext)
-  // The component resolves the constructor off `window`; stubGlobal covers
-  // the global binding, this pins the window property both ways.
-  ;(window as unknown as { OfflineAudioContext?: unknown }).OfflineAudioContext = FakeOfflineAudioContext
 }
 
 function stubOfflineAudioContext(channels: Float32Array[] | { reject: Error }, duration?: number) {
@@ -80,7 +106,7 @@ async function loadStoredAudioView() {
     createObjectURL: vi.fn(() => 'blob:stored-audio'),
     revokeObjectURL: vi.fn(),
   }))
-  const post = decodeBoardPost(rawPost([STORED_WAV]))
+  const post = typedPost([STORED_WAV])
   const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
   fireEvent.click(view.getByText('불러오기'))
   await waitFor(() => {
@@ -111,17 +137,16 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
-  delete (window as unknown as { OfflineAudioContext?: unknown }).OfflineAudioContext
 })
 
 describe('Board typed audio and MIDI attachments', () => {
   it('decodes audio and midi from meta.attachments and leaves image out', () => {
-    const post = decodeBoardPost(rawPost([
+    const post = typedPost([
       STORED_WAV,
       { kind: 'midi', url: 'https://example.com/theme.mid' },
       { kind: 'image', url: 'https://example.com/a.png' },
       { kind: 'audio', url: 'http://example.com/insecure.mp3' },
-    ]))
+    ])
 
     expect(post?.typedMedia).toEqual([
       { kind: 'audio', label: 'take-1.wav', source: { kind: 'artifact', sha256: SHA, bytes: 4 } },
@@ -137,7 +162,7 @@ describe('Board typed audio and MIDI attachments', () => {
   it('gives a URL audio entry playback controls without fetching it first', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }]))
+    const post = typedPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }])
 
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
@@ -155,7 +180,7 @@ describe('Board typed audio and MIDI attachments', () => {
       createObjectURL: vi.fn(() => 'blob:stored-audio'),
       revokeObjectURL: vi.fn(),
     }))
-    const post = decodeBoardPost(rawPost([STORED_WAV]))
+    const post = typedPost([STORED_WAV])
 
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     fireEvent.click(view.getByText('불러오기'))
@@ -170,7 +195,7 @@ describe('Board typed audio and MIDI attachments', () => {
     const before = authSession.value
     authSession.value = makePlayerSession()
     try {
-      const post = decodeBoardPost(rawPost([STORED_WAV, { kind: 'audio', url: 'https://example.com/a.mp3' }]))
+      const post = typedPost([STORED_WAV, { kind: 'audio', url: 'https://example.com/a.mp3' }])
       const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
       expect(view.container.querySelector('audio')).toBeNull()
@@ -185,7 +210,7 @@ describe('Board typed audio and MIDI attachments', () => {
 
   it('does not blame admin login for an external server refusing a MIDI URL', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })))
-    const post = decodeBoardPost(rawPost([{ kind: 'midi', url: 'https://example.com/theme.mid' }]))
+    const post = typedPost([{ kind: 'midi', url: 'https://example.com/theme.mid' }])
 
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     fireEvent.click(view.getByText('불러오기'))
@@ -198,7 +223,7 @@ describe('Board typed audio and MIDI attachments', () => {
 
   it('says so when the stored file needs admin', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })))
-    const post = decodeBoardPost(rawPost([STORED_WAV]))
+    const post = typedPost([STORED_WAV])
 
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     fireEvent.click(view.getByText('불러오기'))
@@ -220,13 +245,13 @@ describe('Board typed video and YouTube attachments', () => {
   }
 
   it('decodes video and youtube entries and leaves image, link and file kinds out', () => {
-    const post = decodeBoardPost(rawPost([
+    const post = typedPost([
       { kind: 'video', url: 'https://example.com/a.mp4' },
       { kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' },
       { kind: 'image', url: 'https://example.com/a.png' },
       { kind: 'external_link', url: 'https://example.com/' },
       { kind: 'file', url: 'https://example.com/a.pdf' },
-    ]))
+    ])
 
     expect(post?.typedMedia).toEqual([
       {
@@ -244,7 +269,7 @@ describe('Board typed video and YouTube attachments', () => {
   })
 
   it('does not take a stored file for a YouTube entry', () => {
-    const post = decodeBoardPost(rawPost([storedMp4, { kind: 'youtube', artifact: storedMp4.artifact }]))
+    const post = typedPost([storedMp4, { kind: 'youtube', artifact: storedMp4.artifact }])
 
     expect(post?.typedMedia.map((media) => media.kind)).toEqual(['video'])
   })
@@ -252,7 +277,7 @@ describe('Board typed video and YouTube attachments', () => {
   it('shows a YouTube URL as a click-to-play card that loads nothing before the click', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' }]))
+    const post = typedPost([{ kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' }])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
     expect(view.container.querySelector('[data-testid="board-typed-youtube"]')).not.toBeNull()
@@ -268,7 +293,7 @@ describe('Board typed video and YouTube attachments', () => {
 
   it('keeps a YouTube URL the strict parser rejects as a plain link card', () => {
     const url = 'https://www.youtube.com/playlist?list=PL1'
-    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url }]))
+    const post = typedPost([{ kind: 'youtube', url }])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
     expect(view.queryByTestId('youtube-play-btn')).toBeNull()
@@ -280,7 +305,7 @@ describe('Board typed video and YouTube attachments', () => {
   it('gives a URL video entry a player that does not fetch it first', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'video', url: 'https://example.com/a.mp4' }]))
+    const post = typedPost([{ kind: 'video', url: 'https://example.com/a.mp4' }])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
     const video = view.container.querySelector('video')
@@ -298,7 +323,7 @@ describe('Board typed video and YouTube attachments', () => {
       createObjectURL: vi.fn(() => 'blob:stored-video'),
       revokeObjectURL: vi.fn(),
     }))
-    const post = decodeBoardPost(rawPost([storedMp4]))
+    const post = typedPost([storedMp4])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     expect(view.container.querySelector('video')).toBeNull()
 
@@ -315,10 +340,10 @@ describe('Board typed video and YouTube attachments', () => {
   it('offers no player for non-member sessions on video and YouTube, and enables playback for signed-in members', () => {
     const before = authSession.value
     try {
-      const post = decodeBoardPost(rawPost([
+      const post = typedPost([
         { kind: 'video', url: 'https://example.com/a.mp4' },
         { kind: 'youtube', url: YOUTUBE_URL },
-      ]))
+      ])
 
       authSession.value = makePlayerSession()
       const lockedView = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
@@ -350,17 +375,17 @@ describe('Board stored audio waveform', () => {
 
     const wave = await waitFor(() => {
       const el = view.getByTestId('board-typed-waveform')
-      expect(el.children).toHaveLength(WAVEFORM_BAR_COUNT)
+      expect(el.children).toHaveLength(BOARD_WAVEFORM_BAR_COUNT)
       return el
     })
     expect(decodeAudioData).toHaveBeenCalledTimes(1)
     const heights = Array.from(wave.children)
       .map((bar) => Number((bar as HTMLElement).style.height.replace('%', '')))
-    expect(Math.max(...heights.slice(0, WAVEFORM_BAR_COUNT / 2))).toBe(8)
-    expect(Math.max(...heights.slice(WAVEFORM_BAR_COUNT / 2))).toBe(50)
+    expect(Math.max(...heights.slice(0, BOARD_WAVEFORM_BAR_COUNT / 2))).toBe(8)
+    expect(Math.max(...heights.slice(BOARD_WAVEFORM_BAR_COUNT / 2))).toBe(50)
 
     // A URL entry is never fetched by us, so it stays without a waveform.
-    const urlPost = decodeBoardPost(rawPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }]))
+    const urlPost = typedPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }])
     const urlView = render(html`<${BoardTypedMediaList} media=${urlPost!.typedMedia} />`)
     expect(urlView.container.querySelector('audio')).not.toBeNull()
     // Scoped to this render: queries search all of document.body, which
@@ -388,7 +413,7 @@ describe('Board stored audio waveform', () => {
     clock.currentTime = 6
     fireEvent(audio, new Event('timeupdate'))
     await waitFor(() => expect(view.getByText('0:06 / 0:12')).toBeTruthy())
-    expect(wave.querySelectorAll('.att-wave-bar.is-played')).toHaveLength(WAVEFORM_BAR_COUNT / 2)
+    expect(wave.querySelectorAll('.att-wave-bar.is-played')).toHaveLength(BOARD_WAVEFORM_BAR_COUNT / 2)
   })
 
   it('seeks with arrow and Home/End keys on the waveform', async () => {
@@ -425,7 +450,7 @@ describe('Board stored audio waveform', () => {
       artifact: { _blob: { sha256: 'd'.repeat(64), bytes: WAVEFORM_MAX_FILE_BYTES + 1, mime: 'audio/wav', preview: '' } },
       name: 'big.wav',
     }
-    const post = decodeBoardPost(rawPost([big]))
+    const post = typedPost([big])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     fireEvent.click(view.getByText('불러오기'))
     await waitFor(() => {
@@ -549,7 +574,7 @@ describe('Board stored audio waveform', () => {
       artifact: { _blob: { sha256: 'e'.repeat(64), bytes: 4, mime: 'audio/midi', preview: '' } },
       name: 'a-minor.mid',
     }
-    const post = decodeBoardPost(rawPost([midi]))
+    const post = typedPost([midi])
     const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
     fireEvent.click(view.getByText('불러오기'))
     await waitFor(() => {
@@ -558,29 +583,5 @@ describe('Board stored audio waveform', () => {
     })
     expect(view.queryByTestId('board-typed-waveform')).toBeNull()
     expect(decodeAudioData).not.toHaveBeenCalled()
-  })
-})
-
-describe('waveformPeaks', () => {
-  it('buckets samples per bar, skips NaN and clamps', () => {
-    const data = new Float32Array(100)
-    data[50] = 0.25
-    data[51] = Number.NaN
-    data[99] = 2
-    const peaks = waveformPeaks([data], 10)
-    expect(peaks).toHaveLength(10)
-    expect(Math.max(...peaks.slice(0, 5))).toBe(0)
-    expect(peaks[5]).toBeCloseTo(0.25)
-    expect(peaks[9]).toBe(1)
-  })
-
-  it('takes the loudest channel', () => {
-    const peaks = waveformPeaks([new Float32Array(10).fill(0.1), new Float32Array(10).fill(0.9)], 4)
-    expect(peaks.map((peak) => Number(peak.toFixed(4)))).toEqual([0.9, 0.9, 0.9, 0.9])
-  })
-
-  it('returns flat silence for empty input', () => {
-    expect(waveformPeaks([], 8)).toEqual(new Array(8).fill(0))
-    expect(waveformPeaks([new Float32Array(0)], 8)).toEqual(new Array(8).fill(0))
   })
 })

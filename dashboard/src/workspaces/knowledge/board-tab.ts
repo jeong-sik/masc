@@ -719,7 +719,7 @@ function mapRelayAttachmentOrigin(
 function mapRelayBoardAttachments(
   rows: readonly RelayBoardAttachment[] | null | undefined,
 ): readonly AttachmentRef[] {
-  if (!rows || !Array.isArray(rows)) return []
+  if (!rows || !Array.isArray(rows as unknown)) return []
   const decoded: AttachmentRef[] = []
   for (const row of rows) {
     const url = asNonEmptyString(row.url)
@@ -729,7 +729,6 @@ function mapRelayBoardAttachments(
     const sha256 = asNonEmptyString(row.sha256) ?? sha256FromId
     const mimeType = asNonEmptyString(row.mimeType) ?? 'application/octet-stream'
     const kind = mapRelayAttachmentKind(row.kind, mimeType)
-    const bytes = Math.max(0, Math.trunc(asFiniteNumber(row.bytes) ?? 0))
     const width = typeof row.width === 'number' && Number.isInteger(row.width) && row.width > 0
       ? row.width
       : null
@@ -747,7 +746,7 @@ function mapRelayBoardAttachments(
       url,
       mime_type: mimeType,
       kind,
-      bytes,
+      bytes: row.bytes,
       ...(width !== null ? { width } : {}),
       ...(height !== null ? { height } : {}),
       ...(filename !== null ? { filename } : {}),
@@ -774,14 +773,14 @@ function parseRelayTypedMedia(metaJson: string | null | undefined): readonly Boa
 function mapRelayBoardReactions(
   rows: readonly RelayBoardReaction[] | null | undefined,
 ): readonly BoardReactionSummary[] {
-  if (!rows || !Array.isArray(rows)) return []
+  if (!rows || !Array.isArray(rows as unknown)) return []
   const reactions: BoardReactionSummary[] = []
   for (const r of rows) {
     const emoji = asNonEmptyString(r.emoji)
     if (!emoji) continue
     reactions.push({
       emoji,
-      count: asFiniteNumber(r.count) ?? 0,
+      count: r.count,
       reacted: r.reacted === true,
     })
   }
@@ -789,7 +788,7 @@ function mapRelayBoardReactions(
 }
 
 /** The open post is read without its place in a chain, which only the list folds by. */
-function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
+export function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
   if (!raw) return null
   const id = asNonEmptyString(raw.postId)
   const author = asNonEmptyString(raw.author)
@@ -824,12 +823,11 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
     visibility: mapRelayBoardVisibility(raw.visibility),
     audience: mapRelayBoardAudience(raw.audience),
     pinned: raw.pinned === true,
-    votes: asFiniteNumber(raw.votes) ?? 0,
+    votes: raw.votes,
     currentVote: mapRelayBoardVoteDirection(raw.currentVote),
-    commentCount: asFiniteNumber(raw.replyCount) ?? 0,
+    commentCount: raw.replyCount,
     createdAt,
     updatedAt,
-    tags: [],
     reactions: mapRelayBoardReactions(raw.reactions),
     supportedReactionEmojis: asNonBlankStrings(raw.supportedReactionEmojis),
     attachments: mapRelayBoardAttachments(raw.attachments),
@@ -841,7 +839,7 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
   }
 }
 
-function mapRelayBoardComment(
+export function mapRelayBoardComment(
   raw: RelayBoardComment | null | undefined,
 ): BoardCommentItem | null {
   if (!raw) return null
@@ -855,7 +853,7 @@ function mapRelayBoardComment(
     author,
     content: asString(raw.content, ''),
     createdAt: asString(raw.createdAtIso, ''),
-    votes: asFiniteNumber(raw.votes) ?? 0,
+    votes: raw.votes,
     currentVote: mapRelayBoardVoteDirection(raw.currentVote),
     reactions: mapRelayBoardReactions(raw.reactions),
     attachments: mapRelayBoardAttachments(raw.attachments),
@@ -1069,7 +1067,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         if (rawHearths && Array.isArray(rawHearths as unknown)) {
           for (const h of rawHearths) {
             const name = asNonEmptyString(h.name)
-            if (name) hearths.push({ name, count: asSafeInt(h.count) ?? 0 })
+            if (name) hearths.push({ name, count: h.count })
           }
         } else {
           filterFailures.push(
@@ -1099,7 +1097,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                       name: asString(sb.name, slug),
                       description: asString(sb.description, ''),
                       access: mapRelaySubBoardAccess(sb.access),
-                      postCount: asSafeInt(sb.postCount) ?? 0,
+                      postCount: sb.postCount,
                     })
                   }
                 } else {
@@ -1126,7 +1124,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           hearths,
           subBoards,
           hasMore: boardPosts.hasMore === true,
-          filteredOutCount: asSafeInt(boardPosts.filteredOutCount) ?? 0,
+          filteredOutCount: boardPosts.filteredOutCount,
           signalScanTruncated: boardPosts.signalScanTruncated === true,
           filterError: filterFailures.length > 0 ? filterFailures.join(' · ') : null,
         })

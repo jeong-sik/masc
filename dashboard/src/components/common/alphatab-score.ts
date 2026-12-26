@@ -722,15 +722,6 @@ class SimpleEmitterOfT<T> {
   }
 }
 
-function resolveAudioContextCtor(): (new (options: AudioContextOptions) => AudioContext) | null {
-  if (typeof window === 'undefined') return null
-  const w = window as unknown as {
-    AudioContext?: new (options: AudioContextOptions) => AudioContext
-    webkitAudioContext?: new (options: AudioContextOptions) => AudioContext
-  }
-  return w.AudioContext ?? w.webkitAudioContext ?? null
-}
-
 /**
  * Self-contained Web Audio `ISynthOutput` backed by `AudioBufferSourceNode`
  * scheduling. Runs without external AudioWorklet/Worker script URLs so it works
@@ -756,13 +747,12 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   readonly sampleRate = SYNTH_SAMPLE_RATE
 
   open(bufferTimeInMilliseconds: number): void {
-    const AudioCtx = resolveAudioContextCtor()
-    if (!AudioCtx) {
+    if (typeof AudioContext === 'undefined') {
       throw new Error('이 환경에서는 Web Audio API(AudioContext)를 사용할 수 없습니다.')
     }
     if (!this.ctx) {
       // Speakers often run at another rate. The browser converts to it.
-      this.ctx = new AudioCtx({ sampleRate: this.sampleRate })
+      this.ctx = new AudioContext({ sampleRate: this.sampleRate })
     }
     this.targetBufferFrames = Math.max(
       AUDIO_CHUNK_FRAMES * 2,
@@ -1019,7 +1009,7 @@ function useMidiSynthPlayer(
       synthRef.current.playPause()
       return
     }
-    if (!resolveAudioContextCtor()) {
+    if (typeof AudioContext === 'undefined') {
       setStatus('error')
       setError('이 브라우저/환경에서는 Web Audio 재생을 지원하지 않습니다.')
       return

@@ -100,10 +100,6 @@ export function useChatSidePanel(owner: {
     const recorded = evidence && recordedEvidence(evidence, entries)
     if (recorded) setOpened((current) => (current === evidence ? { ...evidence, ...recorded } : current))
   }, [evidence, entries])
-  useEffect(() => {
-    setCompanionTurn(null)
-    setOpened(null)
-  }, [keeperName, epoch])
 
   const closeEvidence = useCallback(() => {
     setOpened(null)

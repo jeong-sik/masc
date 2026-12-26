@@ -6,8 +6,8 @@
  * that the keys keep their size. A turn that starts or ends changes who is lit and moves nobody.
  */
 
-import { hold, whoStays } from '../kit/places'
-import { directKeeper, MUCH_BACKLOG, isPresent, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { hold, needsQueueSpace, whoStays } from '../kit/places'
+import { directKeeper, isPresent, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
 import type { Thickness } from './cables'
 import { clamp, type Rect } from './type'
 
@@ -80,8 +80,6 @@ const unitsOf = (rows: 1 | 2): number => rows === 1 ? 1.22 : 2
 
 interface Want { readonly name: string; readonly here: boolean; readonly brought: number }
 interface District { readonly fed: readonly Want[]; readonly unfed: readonly Want[] }
-
-const isHot = (k: SceneKeeper): boolean => (k.backlog ?? 0) >= MUCH_BACKLOG
 
 /** Only a personal address can rank a Keeper by their delivery count. */
 export function broughtBy(flow: SceneFlow): ReadonlyMap<string, number> {
@@ -223,7 +221,7 @@ function layOut(scene: FlowScene, flows: readonly SceneFlow[], region: Rect, uni
   // The fullest queues stay large even when everybody works, unless the keys are too narrow for it.
   const leastBig = keys.length <= most ? 2 : 0
   const spareLots = few ? 3 : Math.floor((most * 0.96 - keys.length) / 3)
-  const big = new Set(here.filter((k) => (few && here.length <= 3) || isHot(k)).sort((a, b) => (b.backlog ?? 0) - (a.backlog ?? 0)).slice(0, clamp(leastBig, spareLots, 4)).map((k) => k.name))
+  const big = new Set(here.filter((k) => (few && here.length <= 3) || needsQueueSpace(k)).sort((a, b) => (b.backlog ?? 0) - (a.backlog ?? 0)).slice(0, clamp(leastBig, spareLots, 4)).map((k) => k.name))
   const wanted = new Map(keys.map((k): [string, Want] => [k.name, { name: k.name, here: isPresent(k), brought: brought.get(k.name) ?? 0 }]))
   const districts = districtsOf(scene, flows, wanted)
 
@@ -290,7 +288,7 @@ function seated(held: HeldBoard, scene: FlowScene, flows: readonly SceneFlow[], 
 /** Somebody with a very full queue has a small key while a large one stands idle, or a third more keys do nothing than at first. */
 function isUntidy(held: HeldBoard, seats: readonly (string | null)[], active: ReadonlySet<string>, keepers: readonly SceneKeeper[]): boolean {
   const big = held.bands.flatMap((b) => b.columns.flatMap((c) => c.slots.map((s) => s.make === 'big')))
-  const hot = new Set(keepers.filter(isHot).map((k) => k.name)), inBig = seats.filter((_, i) => big[i])
+  const hot = new Set(keepers.filter((k) => needsQueueSpace(k)).map((k) => k.name)), inBig = seats.filter((_, i) => big[i])
   const small = seats.some((name, i) => name !== null && !big[i] && hot.has(name)), free = inBig.some((name) => name === null || !hot.has(name))
   const idle = seats.filter((name) => name === null || !active.has(name)).length
   return (small && free) || (inBig.length === 0 && hot.size > 0) || (idle - held.idle) * 3 > seats.length

@@ -408,6 +408,7 @@ let abort_settlement = function
 type publication =
   | Recorded of R.Kind.t
   | Held
+  | Stopped of uncertain
 
 type subscriber = { heard : publication -> unit }
 
@@ -562,12 +563,26 @@ let in_both_zones ~store ~log f =
   | Error stop -> Error (Store_stopped stop)
 ;;
 
+let tell_if_stopped t =
+  match read t with
+  | Ok (_ : trusted) -> ()
+  | Error uncertain -> tell (Stopped uncertain)
+;;
+
 let commit_with t draft ~before_write =
   let result =
-    in_both_zones ~store:t.store ~log:t.log (fun store_writer (_ : S.State.t) log_writer head ->
-      let* settled = entered_to_add (H.settle_on_entry (Atomic.get t.probe)) in
-      in_zone t draft store_writer log_writer head settled ~before_write
-        ~finish:(fun snapshot record_hash -> { snapshot; record_hash; settled }))
+    match
+      in_both_zones ~store:t.store ~log:t.log (fun store_writer (_ : S.State.t) log_writer head ->
+        let* settled = entered_to_add (H.settle_on_entry (Atomic.get t.probe)) in
+        in_zone t draft store_writer log_writer head settled ~before_write
+          ~finish:(fun snapshot record_hash -> { snapshot; record_hash; settled }))
+    with
+    | result -> result
+    | exception exn ->
+      (* A write that raises stops its file as well. *)
+      let backtrace = Printexc.get_raw_backtrace () in
+      tell_if_stopped t;
+      Printexc.raise_with_backtrace exn backtrace
   in
   (* A caller that answers a person gives [error_to_string], which leaves the
      reason of a failure out. The operator reads it here, written once, after
@@ -580,7 +595,8 @@ let commit_with t draft ~before_write =
       | Failure ->
         Log.Auth.warn
           "a record was not committed to the authorization zone: %s"
-          (error_detail error)));
+          (error_detail error);
+        tell_if_stopped t));
   result
 ;;
 

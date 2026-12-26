@@ -238,18 +238,16 @@ val auth_refusal_response :
   | `Too_many_requests
   | `Unauthorized ]
   * string
-(** Log the refusal and any credential store diagnostic, and return the public
-    status and body. {!respond_auth_error} builds its response from here, so it
-    cannot answer without a line; what the gate refuses leaves its line in
-    {!Server_auth_context.respond}. The status stays row-polymorphic so each
-    protocol narrows it to [Httpun.Status.t] or [H2.Status.t] at the use
-    site. *)
+(** Log the protocol, route label, HTTP status and error category. Return the
+    public status and body. A credential store failure is recorded as
+    [unavailable]. If the account store stops, [Server_accounts_stopped.tell_operator]
+    reports the cause separately. The status stays row-polymorphic so each
+    protocol narrows it to [Httpun.Status.t] or [H2.Status.t] at the use site. *)
 
 val respond_auth_error :
   Httpun.Request.t -> Http_reqd.t -> Masc_domain.masc_error -> unit
-(** Compose [http_status_of_auth_error] + the public error body + generic Bearer
-    challenge + CORS, and log the refused path and status once for both
-    protocols. *)
+(** Use {!auth_refusal_response} once per request and add the Bearer challenge
+    and CORS headers for both protocols. *)
 
 val agent_rl_key_of_request : Httpun.Request.t -> string option
 (** Extract a per-agent rate-limit key from the request.  Prefers the

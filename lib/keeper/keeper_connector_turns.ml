@@ -175,7 +175,7 @@ let calls_until (turn : finished) =
   Keeper_turn_log_finished.calls_until ~opened_at:turn.started_at ~closed_at:turn.at.closed_at
 ;;
 
-let turns_looked_at = 400
+let turns_looked_at = Keeper_turn_log_finished.page_size
 let candidates_per_log = turns_looked_at + 1
 
 (* Only the log's newest window is shared. What a page reads of a file is kept

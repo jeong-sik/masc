@@ -2,6 +2,8 @@ module Turn_log = Keeper_turn_log
 module Store = Keeper_turn_log_store
 module Scan = Private_jsonl_scan
 
+let page_size = 400
+
 (* A call and the close can share a timestamp. A clock adjustment can
    put the closing line before the opening line. *)
 let calls_until ~opened_at ~closed_at = Float.succ (Float.max opened_at closed_at)

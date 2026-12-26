@@ -30,8 +30,7 @@ import {
 import {
   AttachmentComposer,
   AttachmentGallery,
-  hasFailedAttachments,
-  hasUploadingAttachments,
+  attachmentsBlockSend,
   readyAttachmentsOf,
   revokeComposerPreviews,
   type ComposerAttachmentItem,
@@ -111,12 +110,6 @@ import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonBlankStrings, asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
 import { firstLineTitle } from '../../lib/first-line-title'
-
-// A shortcut and the submit button obey the same gate. Upload progress
-// and failures remain on the files they describe.
-function waitingForFiles(items: readonly ComposerAttachmentItem[]): boolean {
-  return hasUploadingAttachments(items) || hasFailedAttachments(items)
-}
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
@@ -1679,7 +1672,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     e.preventDefault()
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
-    if (waitingForFiles(postAttachmentsRef.current)) return
+    if (attachmentsBlockSend(postAttachmentsRef.current)) return
     const readyAtts = readyAttachmentsOf(postAttachmentsRef.current)
     if (!newTitle.trim() || !newBody.trim()) {
       setCreateError('제목과 본문을 입력하세요.')
@@ -1723,7 +1716,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
     const view = replyViewRef.current
-    if (waitingForFiles(replyAttachmentsRef.current)) return
+    if (attachmentsBlockSend(replyAttachmentsRef.current)) return
     if (!activePost || view?.postId !== activePost.id) return
     if (!replyText.trim()) {
       setFeedback({ kind: 'err', message: '댓글 본문을 입력하세요.' })
@@ -2106,7 +2099,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             <button
               type="submit"
               className="btn-primary"
-              disabled=${busy || !newTitle.trim() || !newBody.trim() || waitingForFiles(postAttachments)}
+              disabled=${busy || !newTitle.trim() || !newBody.trim() || attachmentsBlockSend(postAttachments)}
             >
               게시
             </button>
@@ -2470,7 +2463,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 <button
                   type="submit"
                   className="btn-primary"
-                  disabled=${busy || !replyText.trim() || waitingForFiles(replyAttachments)}
+                  disabled=${busy || !replyText.trim() || attachmentsBlockSend(replyAttachments)}
                 >
                   댓글 등록
                 </button>

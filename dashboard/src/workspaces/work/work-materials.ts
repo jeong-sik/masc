@@ -10,8 +10,7 @@ import {
 } from 'react'
 import {
   AttachmentComposer,
-  hasFailedAttachments,
-  hasUploadingAttachments,
+  attachmentsBlockSend,
   readyAttachmentsOf,
   revokeComposerPreviews,
   type ComposerAttachmentItem,
@@ -118,9 +117,7 @@ export function WorkMaterials({ target, onNavigate }: {
 
   if (!readable) return null
   const publishing = publication === 'publishing'
-  const uploading = hasUploadingAttachments(attachments)
-  const failed = hasFailedAttachments(attachments)
-  const canPublish = writable && publication === 'idle' && !uploading && !failed
+  const canPublish = writable && publication === 'idle' && !attachmentsBlockSend(attachments)
     && (body.trim() !== '' || attachments.length > 0)
   const opened = linked.find((artifact) => artifact.id === active) ?? linked[0]
 

@@ -99,7 +99,7 @@ function decodeQuestion(raw: unknown, context: string): AskQuestionItem {
     freeTextHint: freeText.hint === undefined
       ? null
       : asNonEmptyString(expectNullableStringField(freeText, 'hint', `${context}.free_text`)),
-    choices: expectRequiredArrayField<unknown>(question, 'choices', context)
+    choices: expectRequiredArrayField(question, 'choices', context)
       .map((choice, index) => decodeChoice(choice, `${context}.choices[${index}]`)),
   }
 }
@@ -125,13 +125,13 @@ function decodeUntoldKeeper(raw: unknown): { readonly keeper: string; readonly d
 
 export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const route = `GET ${ASK_PATH}`
-  const asks = expectRequiredArrayField<unknown>(expectWireRecord(raw, route), 'asks', route)
+  const asks = expectRequiredArrayField(expectWireRecord(raw, route), 'asks', route)
   return {
     asks: asks.map((row, index): LaneAddonAskRow => {
       const context = `${route} asks[${index}]`
       const ask = expectWireRecord(row, context)
       const study = ask.study === undefined ? null : expectWireRecord(ask.study, `${context}.study`)
-      const questions = expectRequiredArrayField<unknown>(ask, 'questions', context)
+      const questions = expectRequiredArrayField(ask, 'questions', context)
         .map((question, at) => decodeQuestion(question, `${context}.questions[${at}]`))
       if (questions.length === 0 || new Set(questions.map((q) => q.questionId)).size !== questions.length) {
         throw new Error(`${context}에서 답할 질문을 구분할 수 없습니다.`)

@@ -52,7 +52,7 @@ export interface StudyResults {
 
 type Fields = Record<string, unknown>
 const record = (raw: unknown) => expectWireRecord(raw, 'study')
-const array = (f: Fields, key: string) => expectRequiredArrayField<unknown>(f, key, 'study')
+const array = (f: Fields, key: string) => expectRequiredArrayField(f, key, 'study')
 const child = (f: Fields, key: string) => expectRequiredRecordField(f, key, 'study')
 const text = (f: Fields, key: string) => expectRequiredStringField(f, key, 'study')
 const number = (f: Fields, key: string) => expectRequiredNumberField(f, key, 'study')

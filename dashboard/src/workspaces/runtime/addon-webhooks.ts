@@ -1575,7 +1575,7 @@ export function validateWebhookDraft(
     : readConditionRows(draft.conditions)
   if (!delivery.ok) return delivery
   const deliverWhen = delivery.value
-  const eventKey = draftEventKey(draft, held, deliverWhen)
+  const eventKey = draftEventKey(draft, deliverWhen)
   if (!eventKey.ok) return eventKey
   return ok({
     webhookId: checked.value.webhookId,

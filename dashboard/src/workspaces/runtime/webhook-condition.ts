@@ -1,4 +1,5 @@
 import { expectWireRecord } from '../../lib/wire-decode'
+import { parseJsonOrNull } from '../../lib/json-coerce'
 import { err, ok, type Result } from '../../lib/result'
 
 const marks = { gt: '>', gte: '≥', lt: '<', lte: '≤' } as const
@@ -10,14 +11,20 @@ export type WebhookCondition = Readonly<Record<string, Predicate>>
 
 export interface ConditionDraft {
   readonly pointer: string
-  readonly comparison: 'exact' | Operator
+  readonly comparison: 'exact' | 'json-string' | Operator
   readonly value: string
 }
 
-/** Non-root pointers accepted by Json_pointer.parse, including '/' for
- *  a property whose name is empty. Whitespace is part of a property name. */
-export function isWebhookPointer(text: string): boolean {
-  return /^\/(?:[^~]|~[01])*$/.test(text)
+/** One reversible spelling per line, even if the field itself crosses lines. */
+export function pointerText(pointer: string): string {
+  return pointer.trimEnd() !== pointer || /[\r\n]/.test(pointer) ? JSON.stringify(pointer) : pointer
+}
+
+/** A raw pointer starts with a slash. A quoted one is a JSON string.
+ *  The root is excluded. '/' names a property whose name is empty. */
+export function readPointer(text: string): string | null {
+  const pointer = text.startsWith('"') ? parseJsonOrNull(text) : text
+  return typeof pointer === 'string' && /^\/(?:[^~]|~[01])*$/.test(pointer) ? pointer : null
 }
 
 function isOperator(name: string): name is Operator {
@@ -25,24 +32,34 @@ function isOperator(name: string): name is Operator {
 }
 
 export function isComparison(name: string): name is ConditionDraft['comparison'] {
-  return name === 'exact' || isOperator(name)
+  return name === 'exact' || name === 'json-string' || isOperator(name)
 }
 
 export function conditionRows(condition: WebhookCondition): readonly ConditionDraft[] {
-  return Object.entries(condition).map(([pointer, test]) => typeof test === 'string'
-    ? { pointer, comparison: 'exact', value: test }
-    : { pointer, comparison: test.operator, value: String(test.threshold) })
+  return Object.entries(condition).map(([path, test]) => {
+    const pointer = pointerText(path)
+    if (typeof test !== 'string') return { pointer, comparison: test.operator, value: String(test.threshold) }
+    // A textarea changes carriage returns to line feeds as soon as it is edited.
+    return test.includes('\r')
+      ? { pointer, comparison: 'json-string', value: JSON.stringify(test) }
+      : { pointer, comparison: 'exact', value: test }
+  })
 }
 
 export function readConditionRows(rows: readonly ConditionDraft[]): Result<WebhookCondition, string> {
   const parsed = new Map<string, Predicate>()
-  for (const [index, { pointer, comparison, value }] of rows.entries()) {
-    if (!isWebhookPointer(pointer)) {
+  for (const [index, { pointer: path, comparison, value }] of rows.entries()) {
+    const pointer = readPointer(path)
+    if (pointer === null) {
       return err(`전달 조건 ${index + 1}의 경로는 /로 시작해야 합니다. 이름 안의 ~는 ~0, /는 ~1로 적으세요.`)
     }
     if (parsed.has(pointer)) return err(`전달 조건에 같은 경로를 두 번 적었습니다. ${pointer}`)
     if (comparison === 'exact') {
       parsed.set(pointer, value)
+    } else if (comparison === 'json-string') {
+      const text = parseJsonOrNull(value)
+      if (typeof text !== 'string') return err(`${path}의 비교 값은 큰따옴표로 감싼 JSON 문자열이어야 합니다.`)
+      parsed.set(pointer, text)
     } else {
       // Parsing a fractional token first can round it to an integer.
       const digits = value.trim()
@@ -82,7 +99,7 @@ export function conditionFields(condition: WebhookCondition) {
 
 export function webhookConditionLabel(condition: WebhookCondition): string | null {
   const clauses = Object.entries(condition).map(([pointer, test]) => typeof test === 'string'
-    ? `${pointer} = ${JSON.stringify(test)}`
-    : `${pointer} ${marks[test.operator]} ${test.threshold}`)
+    ? `${pointerText(pointer)} = ${JSON.stringify(test)}`
+    : `${pointerText(pointer)} ${marks[test.operator]} ${test.threshold}`)
   return clauses.length === 0 ? null : clauses.join(' · ')
 }

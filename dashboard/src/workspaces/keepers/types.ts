@@ -574,6 +574,8 @@ export interface CheckpointInventoryData {
   readonly keeper: string
   readonly trace_id: string
   readonly current_status: 'available' | 'missing' | 'unavailable'
+  /** Why the current checkpoint could not be read, in the server's words. */
+  readonly current_error: string | null
   readonly current: {
     readonly snapshot_id: string
     readonly message_count: number
@@ -586,6 +588,8 @@ export interface CheckpointInventoryData {
     readonly created_at: number
     readonly latest_preview: string | null
   }[]
+  /** Older checkpoints that could not be read. They are not in `history`. */
+  readonly unreadable_history: number
 }
 
 // ── Memory OS ─────────────────────────────────────────────────────────────

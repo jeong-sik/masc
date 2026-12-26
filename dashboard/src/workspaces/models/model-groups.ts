@@ -223,11 +223,21 @@ export const unfitServices = (services: readonly ModelService[], listings: Listi
     return offer !== undefined && !serves(offer, uses) && partlyFit(service, listings, model, uses) === null
   })
 
-/** The models that match, and at the end the typed text itself through each service that does not list it: it may still take it. */
+/** What stands before the first dash of a name. The models of one maker mostly share it. */
+const family = (model: string): string | undefined => model.split('-', 1)[0]
+
+const listsKinOf = (service: ModelService, model: string): boolean => service.offers.some((offer) => family(offer.model) === family(model))
+
+/**
+ * The models that match, and at the end the typed text itself through each service that does not list it: it may still
+ * take it. Those that list others of its family come first, since the first row is what Enter chooses.
+ */
 export function groupsFor(settings: ModelSettings, now: number, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const { services } = settings
   const typed = query.trim()
-  const others = typed.length < 2 || /\s/.test(typed) ? [] : services.filter((service) => !known(service, listings, typed))
+  const others = typed.length < 2 || /\s/.test(typed) ? [] : services
+    .filter((service) => !known(service, listings, typed))
+    .sort((one, other) => Number(listsKinOf(other, typed)) - Number(listsKinOf(one, typed)))
   return [
     ...services.flatMap((service) => offered(service, now, listings, query, uses)),
     ...services.flatMap((service) => more(settings, service, listings, query, uses)),

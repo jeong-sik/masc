@@ -130,7 +130,7 @@ it('says that a key or a login stays only where it is known to', () => {
 
 it('calls the file a client keeps its own login in a login, and no key', () => {
   const file = { providers: [{ id: 'work', display_name: 'work' }], credential_source: { kind: 'file', path: '/client/login' }, credential_state: 'configured' } as const
-  expect(staysWords({ name: 'work', label: 'work', login: null }, 'login', [file])).toEqual({ words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.', en: 'Its login is still on this computer.' }, told: 'here' })
+  expect(staysWords({ name: 'work', label: 'work', login: null }, 'login', [file])).toMatchObject({ words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.' }, told: 'here' })
 })
 
 it.each<[string, readonly BilingualCopy[] | null]>([

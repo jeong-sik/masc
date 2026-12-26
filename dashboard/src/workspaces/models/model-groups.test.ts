@@ -77,3 +77,12 @@ it('knows it of each step a found model replaces another in: within a service a 
   const nova = withModel(aside, null, { service: 'box', model: 'nova', listed: model('nova'), foundOn: ['b'] })
   expect(placesOfModel(aside, 'box', 'sol').map((place) => foundApartAt(aside, place, nova))).toEqual([null, 'calls_none', 'calls_none'])
 })
+
+it('puts a name nobody lists first through the service that lists others of its family', () => {
+  const both = makeSettings({ services: [
+    makeService('claude', [makeAccount('one', 0)], { offers: [makeOffer('claude-opus-5-6')] }),
+    makeService('codex', [makeAccount('two', 0)], { offers: [makeOffer('gpt-6.2-sol')] }),
+  ] })
+  const through = (typed: string) => groupsFor(both, 0, new Map(), typed, ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' && row.isTyped ? [row.service] : []))
+  expect([through('gpt-nova-7'), through('claude-nova-7'), through('nova')]).toEqual([['codex', 'claude'], ['claude', 'codex'], ['claude', 'codex']])
+})

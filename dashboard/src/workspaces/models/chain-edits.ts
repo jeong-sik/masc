@@ -8,7 +8,7 @@ import { heldBy, holdSame, spotOf, type Target } from './parts'
 import { isOfTheModel, placeOf } from './refusals'
 import type { Unsaved } from './save-line'
 import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
-import { chainWords, modelWords } from './words'
+import { chainWords, modelWords, tokenWords } from './words'
 
 type Steps = readonly ModelStep[]
 
@@ -166,6 +166,12 @@ export function moveStep(chain: ChainRef, at: StepAt, step: ModelStep, to: numbe
   )
 }
 
+/** What a person wrote down of the models along with the steps. */
+const withSizes = (says: BilingualCopy, drafts: readonly StepDraft[]): BilingualCopy =>
+  [...new Map(drafts.map(({ model, described }) => [model, described?.window ?? null]))].reduce(({ ko, en }, [model, window]) => (window === null
+    ? { ko, en }
+    : { ko: `${ko} ${model} 모델의 컨텍스트 크기는 ${tokenWords(window)}입니다.`, en: `${en} The context size of ${model} is ${tokenWords(window)}.` }), says)
+
 /** `was` is the step as it stood in the editor before the person changed it. */
 export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: StepDraft): Edit {
   const where = chainWords(chain)
@@ -174,9 +180,9 @@ export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: Step
   return chainEdit(
     chain,
     {
-      says: before.ko === model.ko
+      says: withSizes(before.ko === model.ko
         ? { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` }
-        : { ko: `${where.ko}의 ${at.index + 1}번을 바꿨습니다. ${before.ko} → ${model.ko}.`, en: `Changed number ${at.index + 1} of ${where.en}: ${before.en} → ${model.en}.` },
+        : { ko: `${where.ko}의 ${at.index + 1}번을 바꿨습니다. ${before.ko} → ${model.ko}.`, en: `Changed number ${at.index + 1} of ${where.en}: ${before.en} → ${model.en}.` }, [draft]),
       deed: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장한 것`, en: `saving number ${at.index + 1} of ${where.en} as ${model.en}` },
     },
     (steps, settings) => {
@@ -209,7 +215,7 @@ export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
   return chainEdit(
     chain,
     {
-      says: { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
+      says: withSizes({ ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` }, drafts),
       deed: addingWords(chain, drafts),
     },
     (steps, settings) => [...steps, ...drafts.map((draft) => drawStep(settings, draft))],

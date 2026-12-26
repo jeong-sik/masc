@@ -156,20 +156,6 @@ let test_keeper_up_accepts_network_mode () =
       "expected masc_keeper_up to accept network_mode, got %s"
       (Yojson.Safe.to_string (Tool_result.data result))
 
-let test_tool_execute_empty_program_not_promoted () =
-  let program, argv =
-    tool_execute_argv_form
-      (`Assoc
-        [ "argv"
-        , `List [ `String ""; `String "find"; `String "-type"; `String "f" ]
-        ])
-  in
-  Alcotest.(check string) "empty program preserved" "" program;
-  Alcotest.(check (list string))
-    "argv0 command is not promoted"
-    [ "find"; "-type"; "f" ]
-    argv
-
 let schema_required_fields schema =
   match Yojson.Safe.Util.member "required" schema with
   | `List values ->
@@ -895,8 +881,5 @@ let suites =
         test_oneof_null_const_matches_null_branch
       ; Alcotest.test_case "null const: non-null branch matches" `Quick
         test_oneof_null_const_matches_non_null_branch
-      ] )
-  ; ( "defined but never registered until task-1768"
-    , [ Alcotest.test_case "tool execute empty program not promoted" `Quick test_tool_execute_empty_program_not_promoted
       ] )
   ]

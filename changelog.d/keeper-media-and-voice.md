@@ -1,8 +1,8 @@
 ### Fixed
 
-- A Docker Keeper that runs a command in a directory that does not exist now
-  gets a refusal naming the directories that are there. Before, its turn ended
-  with an unknown outcome.
+- A Docker Keeper keeps its turn when a command changes into a directory that
+  does not exist: the shell answers for it (#62886). Before, the turn ended with
+  an unknown outcome.
 - `masc voice-local-setup --model` no longer replaces a speech recognition
   endpoint named `whisper-local` that uses another provider: it says that the
   name is taken and writes nothing.

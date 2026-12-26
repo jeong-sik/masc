@@ -1,17 +1,17 @@
 module Shell_gate = Masc_exec_command_gate.Shell_command_gate
 
 type command = {
-  shell : string;
+  shell : Masc_exec.Exec_program.t;
   text : string;
 }
 
-(* POSIX, because a command that says nothing should get the shell every image
-   has. A caller that needs bash says so, and a normalised costume says what
-   its argv said. *)
-let default_command_shell = "sh"
+type process = {
+  program : Masc_exec.Exec_program.t;
+  arguments : string list;
+}
 
 type source =
-  | Argv of string list
+  | Argv of process
   | Command of command
 
 type intent = Auto | Request_effect
@@ -19,24 +19,30 @@ type intent = Auto | Request_effect
 type execute_input = {
   intent : intent;
   source : source;
-  cwd : string option;
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
   stdin_result : string option;
 }
 
-type validation_error =
-  | Empty_argv
-  | Empty_program
-  | Directory_change_is_not_a_program of { requested : string }
-  | Argv_contains_nul of {
-      index : int;
-      token : string;
-    }
-  | Command_contains_nul
-  | Cwd_contains_nul
-  | Cwd_not_absolute of string
+let argv_of_process { program; arguments } =
+  Masc_exec.Exec_program.to_string program :: arguments
+;;
+
+(* What a call runs. A [Command] is a shell with the line as its command
+   string, which is what [argv:["bash";"-c";S]] has always been, so the two
+   fields produce the same child for the same text.
+
+   The caller's argv stays whole. Rebuilding it as [shell; "-c"; script] from
+   the recognised costume dropped every token that was not the shell, the [-c]
+   or the script: the options before [-c] ([-n], [-e]), the positional
+   arguments after the script, and the program's directory. [sh -n -c S] then
+   ran S instead of only checking it, and a directory-qualified program lost
+   its path (#39692). *)
+let process_of_source = function
+  | Argv process -> process
+  | Command { shell; text } -> { program = shell; arguments = [ "-c"; text ] }
+;;
 
 (* JSON Schema type names, which split integers from other numbers — the
    typed-input errors below quote the schema's own vocabulary. The wire-level
@@ -150,6 +156,75 @@ let required_string_list ~path fields key =
   | None -> result_errorf "%s.%s is required" path key
 ;;
 
+(* An argument, a command text and a directory each reach the kernel as one
+   C string, which ends at the first NUL. *)
+let contains_nul text = String.contains text '\000'
+
+(* [cd] is the shell's own directory, not a program. Spawned, it changes the
+   directory of a child that exits immediately, so whatever the caller chained
+   after it never runs. It also ignores the extra arguments and exits zero, so
+   the call comes back successful with no output -- an empty answer that reads
+   like a real one. Measured: 60 such calls, 56 of them reported successful and
+   empty. Refusing it is not a judgement about argv content; there is no
+   invocation of [cd] as a program that does anything. *)
+let directory_change_program = "cd"
+
+let process_of_argv argv =
+  match argv with
+  | [] ->
+    Error
+      "argv is empty — provide a non-empty process vector, e.g. \
+       argv=[\"cat\",\"file.txt\"]"
+  | name :: arguments ->
+    (match
+       ( Masc_exec.Exec_program.of_string name
+       , List.find_mapi
+           (fun index token -> if contains_nul token then Some (index, token) else None)
+           argv )
+     with
+     | Error (`Unknown _), _ ->
+       Error "argv[0] is empty — provide a non-empty program token"
+     | Ok _, _ when String.equal (Filename.basename name) directory_change_program ->
+       result_errorf
+         "cd is the shell's own directory, not a program: %S would change the \
+          directory of a child that exits immediately, and anything chained after \
+          it would not run. Put the directory in the cwd field instead, and if you \
+          meant to run one command after another put the whole line in the \
+          command field."
+         (String.concat " " argv)
+     | Ok _, Some (index, token) ->
+       result_errorf
+         "argv[%d]=%S contains NUL; typed Execute argv strings cannot contain NUL \
+          bytes"
+         index
+         token
+     | Ok program, None -> Ok { program; arguments })
+;;
+
+(* POSIX, because a command that says nothing should get the shell every image
+   has. A caller that needs bash says so. *)
+let default_command_shell = "sh"
+
+(* A closed list of bare names, the same one [Masc_exec.Shell_invocation] reads
+   an argv's program by. The Gate classifies [command] as a script that a shell
+   runs, so a string outside the list would run an arbitrary program on that
+   text, and a name written with a directory an arbitrary file. *)
+let shell_of_fields ~path fields =
+  let open Result.Syntax in
+  let* name = optional_string ~path fields "shell" in
+  (* DET-OK: an omitted shell is the schema's declared default ([shell] in
+     config/tools/tool_execute.toml), not a guess. *)
+  let name = Option.value name ~default:default_command_shell in
+  match Masc_exec.Exec_program.of_string name with
+  | Ok shell when Masc_exec.Shell_invocation.is_shell_name name -> Ok shell
+  | Ok _ | Error (`Unknown _) ->
+    result_errorf
+      "%s.shell is %S; a command runs under one of: %s"
+      path
+      name
+      (String.concat ", " Masc_exec.Shell_invocation.shells)
+;;
+
 (* The schema's [oneOf] and this function are the same rule stated twice: a
    call names one form. Stating it here is what makes [source] a sum rather
    than two optional fields a validator has to reconcile. *)
@@ -164,35 +239,22 @@ let source_of_fields ~path fields =
   | true, true ->
     result_errorf "%s names both command and argv; a call takes one form" path
   | true, false ->
-    let* command = optional_string ~path fields "command" in
+    let* text = optional_string ~path fields "command" in
     (* [named "command"] is what put us in this arm, so the field is present;
        a default here would turn "not a string" into an empty command. *)
-    (match command with
+    (match text with
      | None -> result_errorf "%s.command must be a string" path
-     | Some command ->
-       if String.trim command = ""
-       then result_errorf "%s.command is empty" path
-       else
-         let* shell = optional_string ~path fields "shell" in
-         (* DET-OK: an omitted shell is the schema's declared default
-            ([shell] in config/tools/tool_execute.toml), not a guess. *)
-         let shell = Option.value shell ~default:default_command_shell in
-         (* A closed list of bare names, the same one
-            [Masc_exec.Shell_invocation] reads an argv's program by. The Gate
-            classifies [command] as a script that a shell runs, so a string
-            outside the list would run an arbitrary program on that text, and
-            a name written with a directory an arbitrary file. *)
-         if not (Masc_exec.Shell_invocation.is_shell_name shell)
-         then
-           result_errorf
-             "%s.shell is %S; a command runs under one of: %s"
-             path
-             shell
-             (String.concat ", " Masc_exec.Shell_invocation.shells)
-         else Ok (Command { shell; text = command }))
+     | Some text when String.trim text = "" -> result_errorf "%s.command is empty" path
+     | Some text when contains_nul text ->
+       Error
+         "command contains NUL; typed Execute command text cannot contain NUL bytes"
+     | Some text ->
+       let* shell = shell_of_fields ~path fields in
+       Ok (Command { shell; text }))
   | false, true ->
     let* argv = required_string_list ~path fields "argv" in
-    Ok (Argv argv)
+    let* process = process_of_argv argv in
+    Ok (Argv process)
   | false, false -> result_errorf "%s.argv or %s.command is required" path path
 ;;
 
@@ -208,14 +270,25 @@ let endpoint_of_fields ~path fields =
   | Some name -> Ok (Some name)
 ;;
 
-(* Read before anything else is known about the call, so it answers only what
-   it is asked. A call that is not an object named no endpoint; [of_json]
-   refuses that call later, where the refusal can say where it would have
-   run. *)
-let requested_endpoint (json : Yojson.Safe.t) =
+(* Read before anything else is known about the call, so each answers only what
+   it is asked. A call that is not an object names no endpoint and no
+   directory; [of_json] refuses that call later, where the refusal can say
+   where it would have run. *)
+let fields_or_none (json : Yojson.Safe.t) =
   match json with
-  | `Assoc fields -> endpoint_of_fields ~path:"$" fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
+  | `Assoc fields -> fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
+;;
+
+let requested_endpoint json = endpoint_of_fields ~path:"$" (fields_or_none json)
+
+let requested_cwd json =
+  let open Result.Syntax in
+  let* cwd = optional_string ~path:"$" (fields_or_none json) "cwd" in
+  match cwd with
+  | Some cwd when contains_nul cwd ->
+    Error "cwd contains NUL; typed Execute cwd cannot contain NUL bytes"
+  | Some _ | None -> Ok cwd
 ;;
 
 (* Only the form of the id is read here. Whether the store holds it is the
@@ -238,6 +311,7 @@ let stdin_result_of_fields ~path fields =
 let of_json (json : Yojson.Safe.t) =
   let open Result.Syntax in
   let* fields = assoc_fields ~path:"$" json in
+  (* [cwd] is admitted here and read by [requested_cwd]. *)
   let* () =
     reject_unknown_fields
       ~path:"$"
@@ -259,7 +333,6 @@ let of_json (json : Yojson.Safe.t) =
     | Some (`String "request_effect") -> Ok Request_effect
     | _ -> Error "$.intent must be auto or request_effect"
   in
-  let* cwd = optional_string ~path:"$" fields "cwd" in
   let* timeout_sec = optional_positive_float ~path:"$" fields "timeout_sec" in
   let* background = optional_bool ~path:"$" fields "run_in_background" in
   (* DET-OK: an omitted run_in_background is the schema's declared default
@@ -268,7 +341,7 @@ let of_json (json : Yojson.Safe.t) =
   let* endpoint = endpoint_of_fields ~path:"$" fields in
   let* stdin_result = stdin_result_of_fields ~path:"$" fields in
   let* source = source_of_fields ~path:"$" fields in
-  Ok { source; cwd; timeout_sec; intent; background; endpoint; stdin_result }
+  Ok { source; timeout_sec; intent; background; endpoint; stdin_result }
 ;;
 
 let requests_background json =
@@ -283,184 +356,27 @@ let reads_stored_result json =
   | Error _ -> false
 ;;
 
-let check_argv argv =
-  let rec loop i = function
-    | [] -> Ok ()
-    | token :: _ when String.contains token '\000' ->
-      Error (Argv_contains_nul { index = i; token })
-    | _ :: rest -> loop (i + 1) rest
-  in
-  loop 0 argv
-;;
-
-(* The directory reaches the kernel as a path, so a NUL in it is cut short
-   the same way one in an argument is. *)
-let check_cwd = function
-  | None -> Ok ()
-  | Some path when String.contains path '\000' -> Error Cwd_contains_nul
-  | Some path when String.length path > 0 && path.[0] = '/' -> Ok ()
-  | Some path -> Error (Cwd_not_absolute path)
-;;
-
-(* [cd] is the shell's own directory, not a program. Spawned, it changes the
-   directory of a child that exits immediately, so whatever the caller chained
-   after it never runs. It also ignores the extra arguments and exits zero, so
-   the call comes back successful with no output -- an empty answer that reads
-   like a real one. Measured: 60 such calls, 56 of them reported successful and
-   empty. Refusing it is not a judgement about argv content; there is no
-   invocation of [cd] as a program that does anything. *)
-let directory_change_program = "cd"
-
-let check_exec ~argv ~cwd =
-  let open Result.Syntax in
-  match argv with
-  | [] -> Error Empty_argv
-  | program :: _ when String.equal program "" -> Error Empty_program
-  | program :: _ when String.equal (Filename.basename program) directory_change_program ->
-    Error (Directory_change_is_not_a_program { requested = String.concat " " argv })
-  | _ ->
-    let* () = check_argv argv in
-    check_cwd cwd
-;;
-
-let validate
-      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _; stdin_result = _ }
-  =
-  let open Result.Syntax in
-  let* () = check_cwd cwd in
-  match source with
-  | Command { text; _ } ->
-      (* The shell receives the text as one argument of its own, so it crosses
-         the same process boundary an argv token does. *)
-      if String.contains text '\000' then Error Command_contains_nul else Ok ()
-  | Argv argv -> check_exec ~argv ~cwd:None
-;;
-
-let shell_bin = function
-  | [] -> Error Empty_argv
-  | program :: argv ->
-    (match Masc_exec.Exec_program.of_string program with
-     | Ok bin -> Ok (bin, argv)
-     | Error (`Unknown _) -> Error Empty_program)
-;;
-
-let shell_simple ?(sandbox = Masc_exec.Sandbox_target.host ()) ?cwd argv =
-  let open Result.Syntax in
-  let* bin, arguments = shell_bin argv in
-  Ok
-    (Keeper_tooling.Execute_shell_ir.simple_bin
-       ?cwd_raw:cwd
-       ~sandbox
-       bin
-       arguments)
-;;
-
-(* Through the gate, not around it. [Bash.parse_string] ownership sits inside
-   the command-gate library on purpose -- its own interface says so, and a
-   ratchet counts the caller files -- so the shell form crosses the same
-   boundary a shell frontend would. *)
 (* [argv:["sh";"-c";S]] reaches the gate as one opaque program with two literal
-   arguments, so whatever S contains is counted as nothing at all.  This walks
-   the staged form, recognises the ones that are a script in an argv costume,
-   and says what the gate would have made of each.
+   arguments, so whatever S contains is counted as nothing at all. This
+   recognises a call that is a script in an argv costume and says what the gate
+   would have made of the script. A [Command] is read the same way, as the
+   process it runs.
 
-   Recognition and classification only: nothing here changes what runs.
-
-   The [Command] source is walked too, as [shell; "-c"; text]. It used to
-   yield nothing on the grounds that it "already crossed the gate", which was
-   true while crossing the gate decided whether it ran. It no longer does. A
-   command that says [<<EOF] gets no advice any more: the stdin field is gone
-   from the schema and the shell runs the heredoc as written, so the finding
-   is recognition and classification only. *)
+   Recognition and classification only: nothing here changes what runs. *)
 let hidden_script_findings ~sandbox { source; _ } =
   let gate_sandbox = { Shell_gate.target = sandbox } in
   let syntax_policy =
     { Shell_gate.redirect_allowed = true; allow_pipes = true }
   in
-  let of_costume costume =
-    ( costume.Keeper_tooling.Shell_costume.shell
-    , Keeper_tooling.Shell_costume.classify ~syntax_policy ~sandbox:gate_sandbox costume )
-  in
-  match source with
-  | Command { shell; text } ->
-    (* Through [of_argv], not around it: the classifier's idea of a shell form
-       is the one the normalisation in [to_shell_ir_unvalidated] uses, and two
-       of them would drift. *)
-    (match Keeper_tooling.Shell_costume.of_argv [ shell; "-c"; text ] with
-     | None -> []
-     | Some costume -> [ of_costume costume ])
-  | Argv argv ->
-    Option.to_list (Option.map of_costume (Keeper_tooling.Shell_costume.of_argv argv))
+  match Keeper_tooling.Shell_costume.of_argv (argv_of_process (process_of_source source)) with
+  | None -> []
+  | Some costume ->
+    [ ( costume.Keeper_tooling.Shell_costume.shell
+      , Keeper_tooling.Shell_costume.classify ~syntax_policy ~sandbox:gate_sandbox costume )
+    ]
 ;;
 
-(* The command goes to a real shell on
-   the far side of the keeper's boundary, which is what [argv:["bash";"-c";S]]
-   has always reached. [shell_simple] builds the same [Simple] that form
-   builds, so the two fields produce the same child for the same text. *)
-let command_to_shell ~sandbox ~cwd { shell; text } =
-  shell_simple ~sandbox ?cwd [ shell; "-c"; text ]
-;;
-
-let to_shell_ir_unvalidated
-      ?(sandbox = Masc_exec.Sandbox_target.host ())
-      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _; stdin_result = _ }
-  =
-  (* An argv whose program is a
-     shell with [-c] is a command line wearing an argv costume: it takes the
-     same shell path the [command] field does, so there is no second way to
-     reach one. Nothing is classified here any more. Whether the subset can
-     represent the text decided which of two execution models it got, and that
-     decision is now the field's, so the classifier speaks as a judge
-     (telemetry, [escaped_shell] advice) rather than as a router.
-
-     The caller's argv goes to [shell_simple] whole. Rebuilding it as
-     [shell; "-c"; script] from the recognised costume dropped every token
-     that was not the shell, the [-c] or the script: the options before [-c]
-     ([-n], [-e]), the positional arguments after the script, and the
-     program's directory. [sh -n -c S] then ran S instead of only checking it,
-     and a directory-qualified program lost its path (#39692). *)
-  match source with
-  | Command command -> command_to_shell ~sandbox ~cwd command
-  | Argv argv -> shell_simple ~sandbox ?cwd argv
-;;
-
-let to_shell_ir ?sandbox input =
-  let open Result.Syntax in
-  let* () = validate input in
-  to_shell_ir_unvalidated ?sandbox input
-;;
-
-let pp_validation_error ppf = function
-  | Directory_change_is_not_a_program { requested } ->
-    Format.fprintf
-      ppf
-      "cd is the shell's own directory, not a program: %S would change the \
-       directory of a child that exits immediately, and anything chained after \
-       it would not run. Put the directory in the cwd field instead, and if you \
-       meant to run one command after another put the whole line in the \
-       command field."
-      requested
-  | Empty_argv ->
-    Format.pp_print_string ppf
-      "argv is empty — provide a non-empty process vector, \
-       e.g. argv=[\"cat\",\"file.txt\"]"
-  | Empty_program ->
-    Format.pp_print_string ppf
-      "argv[0] is empty — provide a non-empty program token"
-  | Argv_contains_nul { index; token } ->
-    Format.fprintf
-      ppf
-      "argv[%d]=%S contains NUL; typed Execute argv strings \
-       cannot contain NUL bytes"
-      index
-      token
-  | Command_contains_nul ->
-      Format.pp_print_string ppf
-        "command contains NUL; typed Execute command text \
-         cannot contain NUL bytes"
-  | Cwd_contains_nul ->
-      Format.pp_print_string ppf
-        "cwd contains NUL; typed Execute cwd cannot contain NUL bytes"
-  | Cwd_not_absolute path ->
-    Format.fprintf ppf "cwd %S is not absolute" path
+let to_shell_ir ~sandbox ~cwd { source; _ } =
+  let { program; arguments } = process_of_source source in
+  Keeper_tooling.Execute_shell_ir.simple_bin ~cwd_raw:cwd ~sandbox program arguments
 ;;

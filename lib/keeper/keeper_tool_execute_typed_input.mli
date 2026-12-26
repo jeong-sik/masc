@@ -2,9 +2,12 @@
 
     {2 Design constraints}
 
-    - **No shell-string parsing**.  Validation is structural only:
-      argv/cwd shape is checked here, while external-effect authorization is
-      handled by the product-neutral Gate.
+    - **Read once**.  {!of_json} applies every rule of the call's form and
+      answers a value that needs no second look: the types below are private,
+      so an {!execute_input} is one {!of_json} accepted, and {!to_shell_ir}
+      cannot fail.
+    - **No shell-string parsing**.  The rules are structural only: whether a
+      call may have an external effect is the product-neutral Gate's question.
     - **Single command SSOT**.  [argv] is a non-empty process vector whose
       first token is the executable and whose remaining tokens are its
       arguments.  There is no second [executable] field that can disagree
@@ -23,28 +26,36 @@
       cannot be represented at the process boundary. The [command] text and
       [cwd] are refused for the same reason. Standalone [|], [|&],
       redirection-looking tokens, wildcard characters, and repeated argument
-      tokens remain caller-authored literal argv.
-    - **Cwd is a string for now**.  Path SSOT does not yet expose a
-      [Path.t] type.  Absolute-path enforcement happens in {!validate}. *)
+      tokens remain caller-authored literal argv. *)
 
-type command = {
-  shell : string;
+type process = private {
+  program : Masc_exec.Exec_program.t;
+      (** [argv\[0\]] as written. Never [cd]: that is the shell's own directory,
+          so run as a program it changes the directory of a child that exits
+          at once and reports success with no output. *)
+  arguments : string list;  (** none of them holds a NUL *)
+}
+(** One process, typed, reaching no shell. *)
+
+val argv_of_process : process -> string list
+(** The vector the caller wrote. *)
+
+type command = private {
+  shell : Masc_exec.Exec_program.t;
       (** the shell that runs [text]: one of
           {!Masc_exec.Shell_invocation.shells}, written with no directory. *)
-  text : string;  (** handed to that shell after [-c] *)
+  text : string;
+      (** handed to that shell after [-c]; not blank and without a NUL *)
 }
 (** A command line and the shell that runs it.
 
-    The shell is carried rather than fixed because
-    [argv:\["bash";"-c";S\]] normalises to this form and must keep the shell it
-    named. Resolving a bash expansion under a container's [sh] is dash, and
-    the corpus has 656 of them. *)
+    The shell is carried rather than fixed because resolving a bash expansion
+    under a container's [sh] is dash, and the corpus has 656 of them. *)
 
 type source =
-  | Argv of string list
-      (** one process, typed, reaching no shell. Piping, redirecting and
-          running one command after another are a shell's job, so they are
-          written as a [command]. *)
+  | Argv of process
+      (** Piping, redirecting and running one command after another are a
+          shell's job, so they are written as a [command]. *)
   | Command of command
       (** one command line, run by a real shell inside the keeper's sandbox.
 
@@ -54,28 +65,27 @@ type source =
           but as a judge — for path classification, telemetry, and the rewrite
           advice that rides back — rather than as the thing that runs. *)
 (** Where the work comes from. The schema says [argv] and [command] exclude
-    each other; saying it here too makes "both" and "neither" unrepresentable
-    rather than something {!validate} has to catch. *)
+    each other; saying it here too makes "both" and "neither"
+    unrepresentable. *)
 
 type intent = Auto | Request_effect
 
-type execute_input = {
+type execute_input = private {
   intent : intent;
   source : source;
-  cwd : string option;
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
   stdin_result : string option;
 }
-(** [cwd] applies to the command. [timeout_sec] is the caller's explicit
+(** [timeout_sec] is the caller's explicit
     execution boundary. Absence is not unbounded: this module leaves the
     field alone, and {!Keeper_tool_execute_input.typed_input_timeout_budget}
     resolves [None] to {!Keeper_tool_execute_input.default_timeout_sec},
     which every dispatch route applies. [background] is the caller's
     [run_in_background]: the dispatcher starts the command on the server and
-    returns at once. The command, [cwd] and [timeout_sec] mean the same in
-    both modes. [endpoint] is the registered SSH endpoint the caller named
+    returns at once. The command and [timeout_sec] mean the same in both
+    modes. [endpoint] is the registered SSH endpoint the caller named
     for this one call, trimmed and non-empty; [None] is the Keeper's own
     sandbox. Whether the name is declared, and whether this Keeper may use
     it, is the dispatcher's question, not this module's. [stdin_result] is the
@@ -83,32 +93,14 @@ type execute_input = {
     [None] is an empty input. The id is well formed; whether the store holds
     it is the dispatcher's question too. *)
 
-type validation_error =
-  | Empty_argv
-  | Empty_program
-  | Directory_change_is_not_a_program of { requested : string }
-      (** [cd] changes the shell's own directory. Run as a program it changes
-          the directory of a child that exits immediately, so the command the
-          caller meant never runs — and [cd] ignores its extra arguments and
-          exits zero, so the call is reported successful with no output. Use
-          the [cwd] field. *)
-  | Argv_contains_nul of {
-      index : int;
-      token : string;
-    }
-  | Command_contains_nul
-      (** The command text reaches its shell as one argument, so a NUL in it
-          would be cut short there the way one in an argv token would. *)
-  | Cwd_contains_nul
-  | Cwd_not_absolute of string
-
 val of_json : Yojson.Safe.t -> (execute_input, string) result
-(** Parse the typed Execute JSON boundary.
+(** Read the typed Execute JSON boundary.
 
     [{argv}] is one process; [{command, shell?}] is one command line for a
-    shell. Both together and any other field are rejected here; the refusal
+    shell. Both together and any other field are refused here; the refusal
     lists the accepted fields. No compatibility normalization is applied at
-    parse time. *)
+    parse time, and no argv token is inferred or rewritten. The [cwd] field is
+    admitted and left to {!requested_cwd}. *)
 
 val requested_endpoint : Yojson.Safe.t -> (string option, string) result
 (** The [endpoint] field alone, read the way {!of_json} reads it. The
@@ -118,6 +110,11 @@ val requested_endpoint : Yojson.Safe.t -> (string option, string) result
     here; that refusal is {!of_json}'s. Arguments that are not an object name
     no endpoint and answer [Ok None] for the same reason. *)
 
+val requested_cwd : Yojson.Safe.t -> (string option, string) result
+(** The [cwd] field alone, as the caller wrote it: a string without a NUL, or
+    nothing. The directory the call runs in is what
+    {!Keeper_tool_execute_path} makes of it. *)
+
 val requests_background : Yojson.Safe.t -> bool
 (** [true] iff {!of_json} accepts the arguments and they set
     [run_in_background] to [true]. Arguments {!of_json} refuses are [false]
@@ -126,21 +123,6 @@ val requests_background : Yojson.Safe.t -> bool
 val reads_stored_result : Yojson.Safe.t -> bool
 (** [true] iff {!of_json} accepts the arguments and they name a
     [stdin_result]. A call {!of_json} refuses runs nothing and reads nothing. *)
-
-val validate : execute_input -> (unit, validation_error) result
-(** Run all structural checks against [input].  Returns [Ok ()] on
-    success, or the first {!validation_error} encountered.  No argv token is
-    inferred, rejected as shell syntax, or rewritten.  No side effects, no
-    exceptions. *)
-
-val to_shell_ir_unvalidated :
-  ?sandbox:Masc_exec.Sandbox_target.t ->
-  execute_input ->
-  (Masc_exec.Shell_ir.t, validation_error) result
-(** Lower [input] into {!Masc_exec.Shell_ir.t} without structural validation.
-    Callers that use the Shell IR facade ([Shell_command_gate.gate_typed])
-    may use this entrypoint when the boundary has already been checked.  Argv
-    is preserved byte-for-byte. *)
 
 val hidden_script_findings
   :  sandbox:Masc_exec.Sandbox_target.t
@@ -165,16 +147,12 @@ val hidden_script_findings
     which constructs the subset rewrites first. *)
 
 val to_shell_ir :
-  ?sandbox:Masc_exec.Sandbox_target.t ->
+  sandbox:Masc_exec.Sandbox_target.t ->
+  cwd:string ->
   execute_input ->
-  (Masc_exec.Shell_ir.t, validation_error) result
-(** Validate and lower [input] into {!Masc_exec.Shell_ir.t}.  Embedded pipe
-    characters and standalone shell-looking tokens inside argv remain ordinary
-    argument data.  [sandbox] defaults to host execution; keeper callers may
-    provide Docker runtime targets after sandbox/profile resolution. *)
-
-val pp_validation_error : Format.formatter -> validation_error -> unit
-(** Human-readable formatter for {!validation_error}.  Callers may rely on
-    the message structure for log classification.  ERROR text intentionally
-    lacks the retired path-tokenizer prefix so the 4-layer log amplification
-    is severed. *)
+  Masc_exec.Shell_ir.t
+(** Lower the call into {!Masc_exec.Shell_ir.t}: one process that starts in
+    [cwd] on [sandbox].  [cwd] is the absolute path of the folder there, which
+    is not always the name this host has for it.  Embedded pipe characters and
+    standalone shell-looking tokens inside argv remain ordinary argument
+    data. *)

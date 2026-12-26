@@ -152,6 +152,8 @@ let test_cd_operand_is_judged_by_its_path () =
       ; "a folder tar makes", script "tar xf a.tgz && cd a && rm build.log"
       ; "back to the folder before", script "cd a && cd - && ls"
       ; "a step behind a cd that ends the line when it fails", script "cd a || exit 1; rm ../build.log"
+      ; ( "a folder made when the cd fails"
+        , script "cd a || mkdir -p a && cd a && rm ../build.log" )
       ];
     List.iter
       (fun (label, ir) ->
@@ -174,6 +176,10 @@ let test_cd_operand_is_judged_by_its_path () =
         , script ("true || cd a; rm " ^ etc_seen_from_the_workdir ^ "/passwd") )
       ; ( "a step behind a cd that runs when the one in front fails"
         , script "cd a && false || cd /tmp && rm ../etc/passwd" )
+      ; ( "a step behind the one that runs when the cd fails"
+        , script ("cd a || true && rm " ^ etc_seen_from_the_workdir ^ "/passwd") )
+      ; ( "a path out of a folder that is entered after it was made"
+        , script ("cd a || mkdir -p a && cd a && rm ../" ^ etc_seen_from_the_workdir ^ "/passwd") )
       ])
 ;;
 

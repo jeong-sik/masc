@@ -1,4 +1,4 @@
-(** Typed Execute input projections (quote, render, validate). *)
+(** Typed Execute input projections (quote, render). *)
 
 val assoc_upsert : string -> Yojson.Safe.t -> Yojson.Safe.t -> Yojson.Safe.t
 val typed_input_command_text : Keeper_tool_execute_typed_input.execute_input -> string
@@ -30,7 +30,3 @@ val typed_input_timeout_budget
 val typed_input_timeout_sec : Keeper_tool_execute_typed_input.execute_input -> float
 (** The call's wall-clock budget. An absent [timeout_sec] resolves to
     {!default_timeout_sec} here, so nothing downstream can run unbounded. *)
-
-val typed_validation_error_text
-  :  Keeper_tool_execute_typed_input.validation_error
-  -> string

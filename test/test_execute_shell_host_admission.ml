@@ -85,42 +85,14 @@ let test_refusals_match_outside_eio () =
   check (list (pair string string)) "the same refusals on the host thread" outside inside
 ;;
 
-(* The refusal of a missing directory names the directories that are there, in
-   a sentence the prompt registry holds. The server runs with the mutex guard
-   on, and the host thread has to read that sentence all the same. *)
-let test_missing_directory_is_refused_with_its_neighbours () =
-  Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
-  let workdir = Filename.temp_dir "masc_admission" "" in
-  let neighbour = Filename.concat workdir "neighbour" in
-  Unix.mkdir neighbour 0o700;
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.rmdir neighbour;
-      Unix.rmdir workdir)
-    (fun () ->
-       with_eio (fun () ->
-         Eio_guard.enable ();
-         Fun.protect ~finally:Eio_guard.disable (fun () ->
-           match
-             Adapter.dispatch
-               ~workdir
-               ~sandbox:(host ())
-               (echo ~cwd:(Masc_exec.Path_scope.of_raw "absent") "x")
-           with
-           | Error (Adapter.Path_reject reason) ->
-             check bool "the directory that is there is named" true
-               (String_util.contains_substring reason (Filename.basename neighbour))
-           | Error error -> fail ("refused for another reason: " ^ refusal_tag error)
-           | Ok _ -> fail "the command ran in a missing directory")))
+let lowered (cwd, input) =
+  Format.asprintf
+    "%a"
+    Masc_exec.Shell_ir.pp
+    (Typed.to_shell_ir ~sandbox:(host ()) ~cwd input)
 ;;
 
-let lowered input =
-  match Typed.to_shell_ir ~sandbox:(host ()) input with
-  | Ok ir -> Format.asprintf "%a" Masc_exec.Shell_ir.pp ir
-  | Error error -> Format.asprintf "error:%a" Typed.pp_validation_error error
-;;
-
-let findings input =
+let findings (_cwd, input) =
   Typed.hidden_script_findings ~sandbox:(host ()) input
   |> List.map (fun (shell, finding) ->
     shell ^ ":" ^ Keeper_tooling.Shell_costume.finding_tag finding)
@@ -128,11 +100,11 @@ let findings input =
 
 let inputs () =
   List.map
-    (fun json -> Typed.of_json json |> Result.get_ok)
-    [ `Assoc [ "command", `String "echo hi > out.txt"; "cwd", `String "/tmp" ]
-    ; `Assoc [ "argv", `List [ `String "bash"; `String "-c"; `String "cat < in.txt" ]
-             ; "cwd", `String "/masc_46410_absent/dir" ]
-    ; `Assoc [ "argv", `List [ `String "ls"; `String "-la" ] ]
+    (fun (cwd, json) -> cwd, Typed.of_json json |> Result.get_ok)
+    [ "/tmp", `Assoc [ "command", `String "echo hi > out.txt" ]
+    ; ( "/masc_46410_absent/dir"
+      , `Assoc [ "argv", `List [ `String "bash"; `String "-c"; `String "cat < in.txt" ] ] )
+    ; "/tmp", `Assoc [ "argv", `List [ `String "ls"; `String "-la" ] ]
     ]
 ;;
 
@@ -161,8 +133,6 @@ let () =
     [ ( "host thread"
       , [ test_case "an allowed command runs" `Quick test_allowed_command_runs
         ; test_case "refusals match outside Eio" `Quick test_refusals_match_outside_eio
-        ; test_case "a missing directory is refused with its neighbours" `Quick
-            test_missing_directory_is_refused_with_its_neighbours
         ; test_case "lowering matches outside Eio" `Quick test_lowering_matches_outside_eio
         ] )
     ]

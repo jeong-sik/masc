@@ -88,6 +88,14 @@ let string_list ~name items =
 
 let webhook_id_key = "id"
 
+let delivery_condition value =
+  let* condition =
+    Lane_webhook_condition.parse value |> Result.map_error (fun reason -> Invalid_request reason)
+  in
+  Ok (Editor.Inline_table
+        (Lane_webhook_condition.fields ~exact:(fun text -> Editor.String text)
+           ~integer:(fun op n -> Editor.Inline_table [op, Editor.Int n]) condition))
+
 let inline_table ~name pairs =
   let names = List.map fst pairs in
   if List.length names <> List.length (List.sort_uniq String.compare names)
@@ -115,7 +123,10 @@ let entry_fields ~forbidden_key ~owner_field ~allow_inline_tables json =
       else
         List.fold_left (fun result (name, value) ->
           let* parsed = result in
-          match value with
+          if allow_inline_tables && String.equal name "deliver_when" then
+            let* table = delivery_condition value in
+            Ok ((name, table) :: parsed)
+          else match value with
           | `String text -> Ok ((name, Editor.String text) :: parsed)
           | `Int number -> Ok ((name, Editor.Int number) :: parsed)
           | `Float number when Float.is_finite number -> Ok ((name, Editor.Float number) :: parsed)

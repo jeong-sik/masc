@@ -107,8 +107,8 @@ val request_of_json : Yojson.Safe.t -> (request, refusal) result
     [{"kind": "set_run_id", "run_id"}] for [Set_run_id], or
     [{"kind": "set_operator_authority", "operator_authority"}] for
     [Set_operator_authority]. Webhook [fields] additionally allow flat
-    string-valued JSON objects rendered as TOML inline tables (such as
-    [identity]). *)
+    string-valued JSON objects such as [identity]. The [deliver_when] table
+    follows {!Lane_webhook_condition.parse}, including integer comparisons. *)
 
 val edit : string -> change -> (string, refusal) result
 (** The text with the change applied. The form of the text is judged before

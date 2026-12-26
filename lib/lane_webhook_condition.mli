@@ -20,6 +20,11 @@ val parse : Yojson.Safe.t -> (t, string) result
 (** A nonempty object with distinct pointers. Each value is a string or
     one of [gt], [gte], [lt], [lte] with a JSON safe integer threshold. *)
 
+val fields :
+  exact:(string -> 'a) -> integer:(string -> int -> 'a) -> t -> (string * 'a) list
+(** Encode each validated field for JSON or the TOML declaration editor.
+    [integer] receives the operator name and its threshold. *)
+
 val to_json : t -> Yojson.Safe.t
 (** The object {!parse} reads, in declaration order. *)
 

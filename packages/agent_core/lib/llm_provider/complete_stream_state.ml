@@ -358,7 +358,26 @@ type answer =
   ; tool_calls : int (** Kept calls, readable or not. *)
   }
 
+(* Responses assigns output positions independently of the order in which
+   blocks open. Take each named block once, before parsing arguments assigns
+   a tool ordinal. Unnamed blocks are allowed only if they produce nothing. *)
+let blocks_in_output_order state =
+  match state.response_output_items with
+  | None -> Ok (Blocks.bindings state.blocks, Blocks.empty)
+  | Some { groups; _ } ->
+    let rec take ordered remaining = function
+      | [] -> Ok (List.rev_append ordered (Blocks.bindings remaining), remaining)
+      | index :: rest ->
+        (match Blocks.find_opt index remaining with
+         | None -> Error "responses_replay:invalid_block_identity"
+         | Some block ->
+           take ((index, block) :: ordered) (Blocks.remove index remaining) rest)
+    in
+    take [] state.blocks (List.concat_map snd groups)
+;;
+
 let read_blocks state stop_reason =
+  let* blocks, unnamed = blocks_in_output_order state in
   let incomplete_calls =
     match state.response_output_items with
     | None -> Indices.empty
@@ -382,65 +401,51 @@ let read_blocks state stop_reason =
           ~tool_use_ordinal:answer.tool_calls
           block
       in
-      let answer =
-        match content with
-        | None -> answer
-        | Some (Stream_block.Block item) ->
-          { answer with content = (index, item) :: answer.content }
-        | Some (Stream_block.Tool_call { id; name; input }) ->
-          { answer with
-            content = (index, Types.ToolUse { id; name; input }) :: answer.content
-          ; tool_calls = answer.tool_calls + 1
-          }
-        | Some (Stream_block.Unreadable_tool_call call) ->
-          { answer with
-            unreadable_tool_uses = call :: answer.unreadable_tool_uses
-          ; tool_calls = answer.tool_calls + 1
-          }
-      in
-      read answer rest
+      (match content with
+       | None -> read answer rest
+       | Some _ when Blocks.mem index unnamed -> Error "responses_replay:uncovered_content"
+       | Some (Stream_block.Block item) ->
+         read { answer with content = (index, item) :: answer.content } rest
+       | Some (Stream_block.Tool_call { id; name; input }) ->
+         read
+           { answer with
+             content = (index, Types.ToolUse { id; name; input }) :: answer.content
+           ; tool_calls = answer.tool_calls + 1
+           }
+           rest
+       | Some (Stream_block.Unreadable_tool_call call) ->
+         read
+           { answer with
+             unreadable_tool_uses = call :: answer.unreadable_tool_uses
+           ; tool_calls = answer.tool_calls + 1
+           }
+           rest)
   in
-  read
-    { content = []; unreadable_tool_uses = []; tool_calls = 0 }
-    (Blocks.bindings state.blocks)
+  read { content = []; unreadable_tool_uses = []; tool_calls = 0 } blocks
 ;;
 
-(* A Responses answer names the blocks of each output item. Every index it
-   names must be a block of this stream, once, and every kept block must be
-   named. A named block may have been dropped: it was empty, or a call that was
-   cut off. *)
+(* The answer is already ordered. A dropped or unreadable call occupies no
+   position in the replay, even when the agent has to answer it separately. *)
 let group_content state content =
   match state.response_output_items with
   | None -> Ok (List.map snd content, None)
   | Some { groups; _ } ->
-    let named = List.concat_map snd groups in
-    let distinct = Indices.of_list named in
-    let is_block index = Blocks.mem index state.blocks in
-    if
-      Indices.cardinal distinct <> List.length named
-      || not (Indices.for_all is_block distinct)
-    then Error "responses_replay:invalid_block_identity"
-    else if not (List.for_all (fun (index, _) -> Indices.mem index distinct) content)
-    then Error "responses_replay:uncovered_content"
-    else (
-      let kept = Blocks.of_list content in
-      let items =
-        List.map
-          (fun (kind, indices) ->
-             kind, List.filter_map (fun index -> Blocks.find_opt index kept) indices)
-          groups
+    let kept = Indices.of_list (List.map fst content) in
+    let group_of ((kind : Types.Response_replay.kind), indices) =
+      let content_count =
+        List.fold_left
+          (fun count index -> if Indices.mem index kept then count + 1 else count)
+          0
+          indices
       in
-      let group_of ((kind : Types.Response_replay.kind), blocks) =
-        match kind, blocks with
-        | (Reasoning | Function_call | Image_generation), [] -> None
-        | (Message _ | Reasoning | Function_call | Image_generation), _ ->
-          Some { Types.Response_replay.kind; content_count = List.length blocks }
-      in
-      let content = List.concat_map snd items in
-      let+ replay =
-        Types.Response_replay.make ~content (List.filter_map group_of items)
-      in
-      content, Some replay)
+      match kind, content_count with
+      | (Reasoning | Function_call | Image_generation), 0 -> None
+      | (Message _ | Reasoning | Function_call | Image_generation), _ ->
+        Some { Types.Response_replay.kind; content_count }
+    in
+    let content = List.map snd content in
+    let+ replay = Types.Response_replay.make ~content (List.filter_map group_of groups) in
+    content, Some replay
 ;;
 
 (* The carrier names blocks by their index on the wire; the replay names them

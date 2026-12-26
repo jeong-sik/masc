@@ -794,7 +794,39 @@ let test_incomplete_call_block_identity () =
   in
   invalid [ Incomplete_function_call 0; cut; broken ];
   invalid [ message; cut; broken; Incomplete_function_call 9 ];
-  invalid [ message; cut; Replay_item (Response_replay.Function_call, [ 1 ]); broken ]
+  invalid [ message; cut; Replay_item (Response_replay.Function_call, [ 1 ]); broken ];
+  (match finish [ message; cut ] with
+   | Error (Stream_parse_failed { reason = "responses_replay:uncovered_content"; _ }) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "an unreadable call still needs an output item")
+;;
+
+let test_responses_unreadable_call_order () =
+  let tool index id =
+    ContentBlockStart
+      { index; content_type = "tool_use"; tool_id = Some id; tool_name = Some "lookup" }
+  in
+  let call index = Replay_item (Response_replay.Function_call, [ index ]) in
+  let acc = Acc.create_stream_acc () in
+  List.iter
+    (Acc.accumulate_event acc)
+    [ MessageStart { id = "resp"; model = "gpt-5.5"; usage = None }
+    ; tool 0 "cut"
+    ; tool 1 "last"
+    ; ContentBlockDelta { index = 1; delta = InputJsonDelta "{" }
+    ; tool 2 "first"
+    ; tool 3 "middle"
+    ; ContentBlockDelta { index = 3; delta = InputJsonDelta "[" }
+    ; ResponsesOutputItems [ Incomplete_function_call 0; call 2; call 3; call 1 ]
+    ; MessageDelta { stop_reason = Some StopToolUse; usage = None }
+    ; MessageStop
+    ];
+  match Acc.finalize_stream_acc acc with
+  | Ok { content = [ ToolUse { id = "first"; _ } ]; unreadable_tool_uses; _ } ->
+    Alcotest.(check (list (pair string int)))
+      "repairs follow the finished calls, including readable siblings"
+      [ "middle", 1; "last", 2 ]
+      (List.map (fun call -> call.tool_use_id, call.tool_use_ordinal) unreadable_tool_uses)
+  | Ok _ | Error _ -> Alcotest.fail "a reordered stream lost the readable call"
 ;;
 
 let test_responses_stream_uncovered_content_fails_closed () =
@@ -1054,6 +1086,8 @@ let suites =
             test_responses_stream_reasoning_identity_cases
       ; test_case "an incomplete item can only withdraw its own tool block"
           `Quick test_incomplete_call_block_identity
+      ; test_case "argument failures follow the output order after an unfinished call"
+          `Quick test_responses_unreadable_call_order
       ; test_case
             "uncovered content fails closed"
             `Quick

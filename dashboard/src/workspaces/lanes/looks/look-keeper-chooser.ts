@@ -9,7 +9,9 @@ import { Face } from './look-parts'
 import type { Faces } from './open-stage'
 import type { SceneKeeper } from './scene'
 
-export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose }: {
+export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose, label, autoFocus = true }: {
+  readonly label: string
+  readonly autoFocus?: boolean
   readonly keepers: readonly SceneKeeper[]
   readonly faces: Faces
   /** Why this Keeper cannot be chosen. Null when it can. */
@@ -19,7 +21,7 @@ export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose }: {
 }) {
   const [query, setQuery] = useState('')
   const field = useRef<HTMLInputElement>(null)
-  useEffect(() => { field.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => { if (autoFocus) field.current?.focus({ preventScroll: true }) }, [autoFocus])
   // The card hangs by a corner, so a list that grows shorter would pull the field away from the hand.
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => { if (list.current !== null) list.current.style.minHeight = `${list.current.offsetHeight}px` }, [])
@@ -31,12 +33,14 @@ export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose }: {
   const free = rows.filter((row) => row.refused === null)
   const refused = rows.filter((row) => row.refused !== null)
   const reasons = new Set(refused.map((row) => row.refused))
-  const first = free[0]
+  // The disabled results still count. A blocked exact name must never
+  // submit its first enabled neighbour, even if that neighbour is alone.
+  const target = rows.length === 1 ? rows[0] : rows.find(row => row.name === asked)
   return html`
     <div
       className="lk-chooser"
       role="group"
-      aria-label="이을 Keeper"
+      aria-label=${label}
       onKeyDown=${(event: ReactKeyboardEvent) => {
         if (!isDismissEscape(event)) return
         event.preventDefault()
@@ -52,10 +56,10 @@ export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose }: {
         value=${query}
         onInput=${(event: SyntheticEvent<HTMLInputElement>) => setQuery(event.currentTarget.value)}
         onKeyDown=${(event: ReactKeyboardEvent) => {
-          if (asked === '' || first === undefined || !isSubmitEnter(event)) return
+          if (!isSubmitEnter(event)) return
           // The focus moves to a button now, and this Enter would press it.
           event.preventDefault()
-          onChoose(first.name)
+          if (!event.repeat && asked !== '' && target?.refused === null) onChoose(target.name)
         }}
       />
       <div ref=${list}>${free.length === 0 && reasons.size === 1

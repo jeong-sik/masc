@@ -254,6 +254,36 @@ describe('LookFrame', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('returns to the move button on Escape and closes the card on the next Escape', async () => {
+    const { press, moves } = await opened()
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: '받는 곳 옮기기' }))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Keeper 이름' }))
+    key('Escape')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '받는 곳 옮기기' }))
+    key('Escape')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(moves.move).not.toHaveBeenCalled()
+  })
+
+  it('never sends a broad search or a disabled exact match to the first available Keeper', async () => {
+    const { press, moves, scene } = await opened()
+    act(() => { scene.value = sceneOf({ keepers: [keeper('ada'), keeper('ada-review'), keeper('ada-edit')] }) })
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 잇기' }))
+    const field = screen.getByRole('textbox')
+    for (const value of ['a', 'ada', 'ada-']) {
+      fireEvent.input(field, { target: { value } })
+      key('Enter')
+    }
+    fireEvent.input(field, { target: { value: 'ada-edit' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true, keyCode: 229 })
+    fireEvent.keyDown(field, { key: 'Enter', repeat: true })
+    expect(moves.connect).not.toHaveBeenCalled()
+    key('Enter')
+    expect(moves.connect).toHaveBeenCalledExactlyOnceWith(NEWS, 'ada-edit')
+  })
+
   it('leaves a switch where the hand put it until the server has answered', async () => {
     const { press, moves } = await opened()
     press(NEWS)

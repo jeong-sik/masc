@@ -1,8 +1,9 @@
 /** The card of a flow: what it delivered in its day, its lines, its switch, and a line to one more Keeper. */
 
 import type { ReadonlySignal } from '@preact/signals-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { html } from '../../../lib/html'
+import { isDismissEscape } from '../../../lib/keyboard'
 import { patchbayPath } from '../../../routes/paths'
 import { formatRelativeTimeKo } from '../patchbay-model'
 import type { LaneMoves } from './lane-moves'
@@ -10,7 +11,7 @@ import { KeeperChooser } from './look-keeper-chooser'
 import { digits, flowWaitingText, GONE, lineWaitingText, lostText, ownerText, silentText } from './look-card-words'
 import { DayBars, Face } from './look-parts'
 import type { Faces } from './open-stage'
-import { isGone, type LanesScene, type SceneFlow, type SceneLine } from './scene'
+import { isGone, type LanesScene, type SceneEnd, type SceneFlow, type SceneLine } from './scene'
 import './look-card-flow.css'
 
 /** How many members of a group show their face on its line. */
@@ -90,6 +91,70 @@ function FlowSwitch({ flow, moves }: { readonly flow: SceneFlow; readonly moves:
   `
 }
 
+function nameOf(end: SceneEnd) {
+  if (end.kind === 'group') return end.title + ' (그룹)'
+  if (isGone(end)) return end.title + ' (' + GONE + ')'
+  return end.title
+}
+
+/** The end, not a row index or the first current member, is the unit the
+ * planner can move. It asks which cables to take when several end there. */
+function MoveReceiver({ flow, scene, faces, moves, close }: {
+  readonly flow: SceneFlow
+  readonly scene: LanesScene
+  readonly faces: Faces
+  readonly moves: LaneMoves
+  readonly close: () => void
+}) {
+  const [selected, select] = useState(() => flow.receivers.length === 1 ? flow.receivers[0]?.end.key ?? '' : '')
+  const control = useRef<HTMLSelectElement>(null)
+  const ends = flow.receivers.map(r => r.end)
+  const current = ends.find(end => end.key === selected)
+  const counts = new Map<string, number>()
+  for (const end of ends) counts.set(nameOf(end), (counts.get(nameOf(end)) ?? 0) + 1)
+  const grip = current ? { kind: 'end' as const, flow: flow.id, end: current.key } : null
+  useEffect(() => {
+    if (!current) { select(''); control.current?.focus() }
+  }, [current])
+  return html`
+    <div className="lk-chooser">
+      <label className="lk-from-end">
+        현재 받는 곳
+        <select
+          className="lk-field"
+          ref=${control}
+          value=${current?.key ?? ''}
+          onChange=${(e: ChangeEvent<HTMLSelectElement>) => select(e.currentTarget.value)}
+          onKeyDown=${(e: ReactKeyboardEvent) => {
+            if (isDismissEscape(e)) { e.preventDefault(); close() }
+          }}
+        >
+          <option value="" disabled>받는 곳 선택</option>
+          ${ends.map(end => {
+            const label = nameOf(end)
+            const unique = counts.get(label) === 1
+            return html`<option key=${end.key} value=${end.key}>${unique ? label : label + ' · ' + end.key}</option>`
+          })}
+        </select>
+      </label>
+      ${grip === null
+        ? html`<footer className="lk-foot"><button type="button" className="lk-quiet" onClick=${close}>취소</button></footer>`
+        : html`
+          <${KeeperChooser}
+            key=${grip.end}
+            label="옮겨 받을 Keeper"
+            autoFocus=${ends.length === 1}
+            keepers=${scene.keepers}
+            faces=${faces}
+            refusal=${(keeper: string) => moves.refusal(grip, keeper)}
+            onChoose=${(keeper: string) => { close(); moves.move(grip.flow, grip.end, keeper) }}
+            onClose=${close}
+          />
+        `}
+    </div>
+  `
+}
+
 export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said }: {
   readonly flow: SceneFlow
   readonly scene: LanesScene
@@ -102,11 +167,15 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
   /** Which words about this flow the screen said last. */
   readonly said: number | null
 }) {
-  const [choosing, setChoosing] = useState(false)
-  const chose = useRef(false)
+  const [choosing, setChoosing] = useState<'connect' | 'move' | null>(null)
+  const chose = useRef(choosing)
   const choose = useRef<HTMLButtonElement>(null)
+  const change = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (chose.current && !choosing) choose.current?.focus({ preventScroll: true })
+    if (chose.current && !choosing) {
+      const opener = chose.current === 'move' ? change : choose
+      opener.current?.focus({ preventScroll: true })
+    }
     chose.current = choosing
   }, [choosing])
   const [leaving, setLeaving] = useState<string | null>(null)
@@ -122,6 +191,10 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
   const laying = scene.laying.filter((line) => line.flow === flow.id)
   // Rules alone have no switch: off, they would stop without a word on this screen.
   const mayChange = canWrite && flow.canChange && hasLines
+  const mayMove = mayChange && flow.receivers.length > 0
+  useEffect(() => {
+    if (!mayChange || (choosing === 'move' && !mayMove)) setChoosing(null)
+  }, [mayChange, mayMove, choosing])
   return html`
     <header className="lk-head">
       <div>
@@ -133,14 +206,17 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
         ? html`<${FlowSwitch} flow=${flow} moves=${moves} />`
         : !flow.on && hasLines && html`<p className="lk-off">꺼짐</p>`}
     </header>
-    ${choosing
+    ${choosing === 'move' && mayMove
+      ? html`<${MoveReceiver} flow=${flow} scene=${scene} faces=${faces} moves=${moves} close=${() => setChoosing(null)} />`
+      : choosing === 'connect' && mayChange
       ? html`
           <${KeeperChooser}
+            label="이을 Keeper"
             keepers=${scene.keepers}
             faces=${faces}
             refusal=${(keeper: string) => moves.refusal({ kind: 'flow', id: flow.id }, keeper)}
-            onChoose=${(keeper: string) => { setChoosing(false); moves.connect({ kind: 'flow', id: flow.id }, keeper) }}
-            onClose=${() => setChoosing(false)}
+            onChoose=${(keeper: string) => { setChoosing(null); moves.connect({ kind: 'flow', id: flow.id }, keeper) }}
+            onClose=${() => setChoosing(null)}
           />
         `
       : html`
@@ -183,7 +259,8 @@ export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, sa
             </div>
           `}
           <footer className="lk-foot">
-            ${mayChange && html`<button ref=${choose} type="button" className="lk-press" onClick=${() => setChoosing(true)}>Keeper 잇기</button>`}
+            ${mayChange && html`<button ref=${choose} type="button" className="lk-press" onClick=${() => setChoosing('connect')}>Keeper 잇기</button>`}
+            ${mayMove && html`<button ref=${change} type="button" className="lk-quiet" onClick=${() => setChoosing('move')}>받는 곳 옮기기</button>`}
             <a className="lk-link" href=${`#${patchbayPath(flow.id)}`}>패치베이에서 열기</a>
           </footer>
         `}

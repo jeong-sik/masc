@@ -161,7 +161,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   } else if (opened?.kind === 'flow') {
     const flow = now.flows?.find(({ id }) => id === opened.id)
     if (flow !== undefined) {
-      content = html`<${FlowCard} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
+      content = html`<${FlowCard} key=${flow.id} flow=${flow} scene=${now} clock=${clock} until=${until.flows} faces=${faces} moves=${made} canWrite=${canWrite} said=${moves.words.value.find((one) => one.flow?.id === flow.id)?.id ?? null} />`
       label = flow.name
     }
   } else if (askOpen !== null && AskCard !== null) {

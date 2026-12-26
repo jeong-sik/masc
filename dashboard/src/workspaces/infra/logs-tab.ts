@@ -522,6 +522,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
       title: `${entry.kind} · ${entry.module || entry.source}`,
       subtitle: `${formatUnixTs(entry.tsUnix)} · ${entry.level}${entry.seq !== null ? ` · #${entry.seq}` : ''}`,
       kind: 'infra_log_entry',
+      itemId: entry.id,
       data: entry,
       render: () => html`
         <div data-testid="logs-kv-inspector" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>

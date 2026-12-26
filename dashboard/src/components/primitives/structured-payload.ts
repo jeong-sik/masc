@@ -739,10 +739,9 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     [defaultCollapsed, parsedPayload.formatted, collapseThresholdLines, collapseThresholdChars],
   )
 
-  const [collapsed, setCollapsed] = useState(autoCollapse)
-  const [mode, setMode] = useState<'tree' | 'raw'>(() =>
-    defaultMode ?? (parsedPayload.isJson ? 'tree' : 'raw'),
-  )
+  // Null until the reader picks one. A pick outlasts a payload read again; without one the view follows the payload.
+  const [pickedCollapsed, setPickedCollapsed] = useState<boolean | null>(null)
+  const [pickedMode, setPickedMode] = useState<'tree' | 'raw' | null>(null)
   const [wrap, setWrap] = useState(true)
   const [redactSecrets, setRedactSecrets] = useState(initialRedactSecrets)
   const [searchQuery, setSearchQuery] = useState('')
@@ -765,14 +764,8 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
     }
   }, [])
 
-  useEffect(() => {
-    setCollapsed(autoCollapse)
-    setMode(defaultMode ?? (parsedPayload.isJson ? 'tree' : 'raw'))
-    setCopied(false)
-    setSearchQuery('')
-  }, [parsedPayload.formatted, autoCollapse, defaultMode, parsedPayload.isJson])
-
-  const effectiveMode = parsedPayload.isJson ? mode : 'raw'
+  const collapsed = pickedCollapsed ?? autoCollapse
+  const effectiveMode = parsedPayload.isJson ? pickedMode ?? defaultMode ?? 'tree' : 'raw'
 
   const displayedFormatted = useMemo(() => {
     if (!parsedPayload.formatted) return ''
@@ -859,7 +852,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
                 className=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'tree' ? 'on' : ''}`}
                 aria-pressed=${effectiveMode === 'tree' ? 'true' : 'false'}
                 data-testid="spv-mode-tree"
-                onClick=${() => setMode('tree')}
+                onClick=${() => setPickedMode('tree')}
               >
                 Tree
               </button>
@@ -868,7 +861,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
                 className=${`ap-viewbtn spv-seg-btn ${effectiveMode === 'raw' ? 'on' : ''}`}
                 aria-pressed=${effectiveMode === 'raw' ? 'true' : 'false'}
                 data-testid="spv-mode-raw"
-                onClick=${() => setMode('raw')}
+                onClick=${() => setPickedMode('raw')}
               >
                 Raw
               </button>
@@ -927,7 +920,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
             className="btn-ghost btn-compact"
             aria-expanded=${!collapsed ? 'true' : 'false'}
             data-testid="spv-collapse-toggle"
-            onClick=${() => setCollapsed((c) => !c)}
+            onClick=${() => setPickedCollapsed(!collapsed)}
           >
             ${collapsed ? '펼치기' : '접기'}
           </button>
@@ -963,7 +956,7 @@ export function StructuredPayloadView(props: StructuredPayloadViewProps) {
               type="button"
               className="spv-collapsed-preview mono"
               data-testid=${bodyTestId ? `${bodyTestId}-preview` : 'spv-collapsed-preview'}
-              onClick=${() => setCollapsed(false)}
+              onClick=${() => setPickedCollapsed(false)}
               title="클릭하여 전체 내용 펼치기"
             >
               <span className="spv-preview-text">${summary}</span>

@@ -15,6 +15,7 @@ import { getRelayEnvironment } from './core/relay-environment'
 import { CodeLoadError, createPreloadableLazy, loadFailureShown } from './lib/lazy-component'
 import {
   Component,
+  Fragment,
   type ReactNode,
   type ReactElement,
   Suspense,
@@ -668,6 +669,8 @@ function QuickPeekHost(): ReactElement | null {
   }
 
   const { payload } = overlay
+  // What a reader folded, searched or unmasked in one item does not carry over to the next.
+  const itemKey = JSON.stringify([payload.kind, payload.itemId, payload.title, payload.subtitle])
   return html`
     <${Suspense} fallback=${null}>
       <${LazyQuickPeekDrawer}
@@ -676,13 +679,15 @@ function QuickPeekHost(): ReactElement | null {
         subtitle=${payload.subtitle}
         onClose=${closeActiveOverlay}
       >
-        ${payload.render
-          ? payload.render()
-          : html`<${LazyStructuredPayloadView}
-              value=${payload.data ?? {}}
-              defaultCollapsed=${false}
-              testId="quick-peek-inspect-payload"
-            />`}
+        <${Fragment} key=${itemKey}>
+          ${payload.render
+            ? payload.render()
+            : html`<${LazyStructuredPayloadView}
+                value=${payload.data ?? {}}
+                defaultCollapsed=${false}
+                testId="quick-peek-inspect-payload"
+              />`}
+        <//>
       <//>
     <//>
   `

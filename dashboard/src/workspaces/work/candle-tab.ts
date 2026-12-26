@@ -662,6 +662,7 @@ export function CandleTab(props: WorkspaceViewProps) {
             ${goalCandleError && html`<div className="wk-notice wk-notice--err" role="alert">${goalCandleError}</div>`}
             ${currentObservation && html`
               <${StructuredPayloadView}
+                key=${currentObservation.goalId}
                 value=${currentObservation.data}
                 label="Candle 관측 JSON"
                 defaultCollapsed=${true}

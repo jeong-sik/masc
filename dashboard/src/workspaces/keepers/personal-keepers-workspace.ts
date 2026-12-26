@@ -48,6 +48,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
+import { accessLost } from '../../core/transport'
 import {
   KEEPER_TIMELINE, keeperScreenCopy,
   parseKeeperEntityTab,
@@ -185,7 +186,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     setKeepersLoading(false)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      setKeepers([])
+      // The last list stays, and with it the open chat and the message typed in it.
+      if (accessLost(res.error)) setKeepers([])
       setKeepersError(formatPersonalKeeperError(res.error, 'list'))
       return
     }
@@ -585,8 +587,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }
 
   const mobile = isMobileViewport.value
-  // The count is unknown until the first read lands, and after a failed one.
-  const count = (keepersLoading && keepers.length === 0) || keepersError ? null : keepers.length
+  // The count is unknown until a list was read.
+  const count = keepers.length === 0 && (keepersLoading || keepersError) ? null : keepers.length
   // The first Keeper is asked for in words, as in the operator's list.
   const isFirst = count === 0 && !mobile
   const createButton = html`
@@ -652,9 +654,15 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           ${matchCount}
         </div>
 
+        ${keepersError && activeKeeper !== null && html`
+          <div className="kp-notice kp-read-notice" data-tone="warn" data-testid="ma-keepers-list-error">
+            <span role="status">마지막 목록 · 갱신 실패 · ${keepersError}</span>
+            <button type="button" className="btn-ghost" onClick=${retryRoster}>목록 다시 불러오기</button>
+          </div>
+        `}
         ${keepersLoading && keepers.length === 0
           ? html`<div className="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
-          : keepersError
+          : keepersError && keepers.length === 0
             ? !props.entityId && listFailure
             : filteredKeepers.length === 0
               ? html`

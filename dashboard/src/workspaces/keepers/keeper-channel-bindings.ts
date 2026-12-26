@@ -52,6 +52,7 @@ export const keeperChannelBindingsQuery = graphql`
             phase
             connected
           }
+          folderError
         }
       }
     }
@@ -82,7 +83,7 @@ export interface KeeperChannel {
   readonly ownApp?: true
 }
 
-/** A connector whose bindings the server could not read: none of its Keepers can be marked. */
+/** A connector the server could not read in full: a Keeper it leads to can be without its mark. */
 export interface UnreadChannelConnector {
   readonly connectorId: string
   readonly displayName: string
@@ -130,7 +131,8 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
   for (const row of payload) {
     const connection = decodeChannelConnection(row.connection, row.connectorId)
     if (!connection.ok) return connection
-    for (const app of row.gateway?.slackApps?.apps ?? []) {
+    const slackApps = row.gateway?.slackApps
+    for (const app of slackApps?.apps ?? []) {
       if (app.keeperName.trim() === '') {
         return err(`${row.connectorId}: Slack app row is missing keeperName`)
       }
@@ -145,6 +147,10 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
         servers: 0,
         ownApp: true,
       })
+    }
+    // While the folder of app files does not read, the apps above are not all of them.
+    if (slackApps?.folderError != null) {
+      unread.push({ connectorId: row.connectorId, displayName: row.displayName, reason: slackApps.folderError })
     }
     // A connector without binding rows (Slack) answers null.
     const bindings = row.bindings

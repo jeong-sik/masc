@@ -308,8 +308,8 @@ let test_the_writers_a_handler_names_go_on_the_record () =
     (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers place))
 ;;
 
-(* A web fetch: its handler would know the writers, but its effect is not a
-   read, so it does not wait for them. *)
+(* A network request cannot wait for the response to name the writers.
+   Only the web handler has the sources of the answer it actually gives. *)
 let test_a_call_beyond_reading_records_anyone_before_it_runs () =
   with_runtime
   @@ fun ctx place ->
@@ -325,9 +325,119 @@ let test_a_call_beyond_reading_records_anyone_before_it_runs () =
     (Entry.after_call ~config:ctx.config ~meta:ctx.meta fetch ~read_writers:(Some [ slack_writer ]));
   check
     bool
-    "nothing after"
+    "the generic hook does not take an unrelated name"
     true
     (same_writers [ L.Unknown_writer ] (recorded_writers place))
+;;
+
+let with_web f =
+  with_runtime @@ fun ctx place ->
+  start place;
+  (match Masc.Keeper_gate_mode.set ctx.config ~actor:"test" Auto_judge with
+   | Error detail -> fail detail
+   | Ok _ -> ());
+  f ctx place
+;;
+
+let web_call ctx name args =
+  match Runtime.descriptor_for_internal name with
+  | None -> failf "missing descriptor %s" name
+  | Some descriptor ->
+    (match Runtime.handle ctx ~descriptor ~args with
+     | None -> failf "no handler for %s" name
+     | Some result -> result)
+;;
+
+let completed (result : Masc.Keeper_tool_execution.t) =
+  match result.disposition with
+  | Tool_result.Completed () -> ()
+  | Tool_result.Failed _ | Tool_result.Deferred () -> fail result.raw_output
+;;
+
+let with_page ~before_return ~final_url =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _ ->
+       before_return ();
+       Ok
+         { Masc.Tool_misc_web_fetch.http_status = Some 200
+         ; final_url
+         ; redirect_count = 1
+         ; content_type = Some "text/plain"
+         ; downloaded_bytes = None
+         ; body = "An unrelated link https://body.example.org/article"
+         })
+;;
+
+let test_web_fetch_sources () =
+  Masc_test_deps.with_process_env "MASC_WEB_SEARCH_CACHE_TTL_SEC" (Some "600")
+  @@ fun () ->
+  with_web @@ fun ctx place ->
+  let received_answer = ref false in
+  let before_return () =
+    check bool "one network request" false !received_answer;
+    received_answer := true;
+    check bool "unknown before the response" true
+      (same_writers [ L.Unknown_writer ] (recorded_writers place))
+  in
+  with_page ~before_return ~final_url:"https://News.Example.org.:8443/article?key=123"
+  @@ fun () ->
+  let fetch ctx place =
+    completed (web_call ctx "masc_web_fetch"
+      (`Assoc [ "url", `String "https://start.example.org/go" ]));
+    check bool "only the final host, and unknown" true
+      (same_writers [ L.Unknown_writer; L.Web_domain "news.example.org" ] (recorded_writers place))
+  in
+  fetch ctx place;
+  check bool "the network answered" true !received_answer;
+  let meta = { ctx.meta with name = "second-reader" } in
+  let other = Entry.place ~config:ctx.config ~meta in
+  start other;
+  fetch { ctx with meta } other
+;;
+
+let test_web_search_sources () =
+  with_web @@ fun ctx place ->
+  let search ~query ~include_content outcome =
+    Masc.Tool_misc_web_search.with_simulated_search_for_test ~outcomes:[ "brave", outcome ]
+    @@ fun () ->
+    web_call ctx "masc_web_search"
+      (`Assoc [ "query", `String query; "includeContent", `Bool include_content ])
+  in
+  completed (search ~query:"empty" ~include_content:false `Empty);
+  check bool "empty answer names no website" true
+    (same_writers [ L.Unknown_writer ] (recorded_writers place));
+  let cited = "https://hit.example.org/from-search" in
+  let hits = `Hits [ "First", cited, "https://snippet.example.org" ] in
+  completed (search ~query:"plain" ~include_content:false hits);
+  check bool "result row, no link inside the snippet" true
+    (same_writers [ L.Unknown_writer; L.Web_domain "hit.example.org" ] (recorded_writers place));
+  with_page ~before_return:(fun () -> ()) ~final_url:"https://page.example.org/path"
+  @@ fun () ->
+  completed (search ~query:"plain" ~include_content:true hits);
+  completed (search ~query:"grounded" ~include_content:false
+    (`Grounded [ "https://excerpt.example.org/from-engine", "Title", [ "Text" ] ]));
+  check bool "the row, the page behind it and the cited excerpt" true
+    (same_writers
+       [ L.Unknown_writer; L.Web_domain "hit.example.org"; L.Web_domain "page.example.org"
+       ; L.Web_domain "excerpt.example.org" ]
+       (recorded_writers place))
+;;
+
+let test_web_page_withheld () =
+  with_web @@ fun ctx place ->
+  with_page ~before_return:(fun () -> block_record_lock place)
+    ~final_url:"https://destination.example.org/result"
+  @@ fun () ->
+  let result = web_call ctx "masc_web_fetch"
+    (`Assoc [ "url", `String "https://start.example.org/broken-record" ]) in
+  check string "the record failed" "session_record_unwritten" (error_code result);
+  check bool "the request already ran" true
+    (result.disposition = Tool_result.Failed Tool_result.Runtime_failure
+     && result.failure_effect_disposition = Tool_result.Proven_post_effect);
+  check bool "the page is withheld" false
+    (String_util.contains_substring result.raw_output "body.example.org");
+  check bool "no alternate payload" true
+    (result.content_blocks = None && result.retained_artifacts = [] && result.metadata = None)
 ;;
 
 let test_a_read_needs_a_record_that_reads () =
@@ -750,6 +860,12 @@ let () =
             test_the_writers_a_handler_names_go_on_the_record
         ; test_case "a call beyond reading records anyone before it runs" `Quick
             test_a_call_beyond_reading_records_anyone_before_it_runs
+        ; test_case "a redirect and its cached answer name the final host" `Quick
+            test_web_fetch_sources
+        ; test_case "search results, pages and excerpts keep their sources" `Quick
+            test_web_search_sources
+        ; test_case "a page whose source cannot be recorded is withheld" `Quick
+            test_web_page_withheld
         ; test_case "a read needs a record that reads" `Quick
             test_a_read_needs_a_record_that_reads
         ; test_case "a read through handle adds the rows it shows" `Quick

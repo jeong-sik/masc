@@ -42,6 +42,10 @@ paths = ["changelog.d/"]
 # source_id = "goals"
 # kind = "goals"
 #
+# [[binding.records]]
+# source_id = "world_memory"
+# kind = "world_memory"
+#
 # A github_pulls read waits until the [repositories] github_token_file token
 # can read GitHub,
 # and the session waits with it.

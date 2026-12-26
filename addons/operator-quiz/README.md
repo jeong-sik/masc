@@ -1,7 +1,8 @@
 # Operator quiz
 
 Choose the sources the operator wants to study. The host can read Board,
-Wiki, published text Artifacts, Task and Goal snapshots, registered repository
+Wiki, published text Artifacts, Task and Goal snapshots, active shared
+World Memory claims with retained change evidence, registered repository
 paths and GitHub pull requests. Only selected grants supply the author and
 grader. The operator sees new questions in the Dashboard and TUI without
 having to visit the installation. The Inbox links to each installation and

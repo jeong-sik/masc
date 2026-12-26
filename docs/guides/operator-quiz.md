@@ -136,10 +136,19 @@ source_id = "goals"
 kind = "goals"
 
 [[binding.records]]
+source_id = "world_memory"
+kind = "world_memory"
+
+[[binding.records]]
 source_id = "masc-prs"
 kind = "github_pulls"
 repository_id = "masc"
 ```
+
+공개 범위는 새로 자료를 읽을 때 확인한다. 이미 읽은 자료와 인용은 설치에 남는다.
+나중에 원문을 비공개로 바꿔도 설치의 기록 권한이 같으면 이전 문제는 복습과 모델 입력에 쓰일 수 있다.
+이전 문제를 더 이상 모델에 보내지 않으려면 해당 기록 권한을 뺀다.
+이미 모델에 전달한 자료는 회수할 수 없다.
 
 - `artifacts`는 게시된 텍스트의 버전을 읽는다. 초안과 미디어는 제외한다.
   공유 문서는 `shared`, 비공개 문서는 `private`를 직접 적는다.
@@ -147,6 +156,11 @@ repository_id = "masc"
 - `tasks`와 `goals`는 현재 상태와 직전에 읽은 값을 비교한다.
   두 조회 사이에 바뀌었다가 원래대로 돌아온 상태는 알 수 없다.
   인용문은 출제 당시 값이다. 연결된 화면은 현재 상태를 보여 준다.
+- `world_memory`는 World Memory가 보관하는 최근 변경에서 **현재 활성 상태인 공유 항목**을 읽는다.
+  변경 당시 기록과 지금 원문이 일치해야 한다. Keeper 개인 메모와 그 출처 ID는 제외한다.
+  첫 조회 기간은 해당 변경의 기록 시각으로 계산한다.
+  보관 범위를 벗어난 변경, 철회된 항목과 중간 버전은 읽지 않는다.
+  출제 당시 인용문과 현재 항목은 다를 수 있다. 풀이의 링크는 현재 항목을 연다.
 - `wiki` 는 page 마다 지금 본문을 읽는다. 인용 pin 은 `이름@revision` 이다.
 - `github_pulls` 는 기본 브랜치 커밋을 merge 한 PR 과 그 리뷰, 리뷰 댓글을 GitHub 에서 읽는다. runtime.toml `[repositories] github_token_file` 의 토큰으로 GitHub 을 읽을 수 없으면 그 읽기는 `source_unavailable` 로 기다리고, 세션도 함께 기다린다.
 - 인용 pin 은 기록 종류마다 모양이 정해져 있다: 커밋은 40자(또는 64자) SHA, PR 은 `번호@merge 커밋`, 리뷰는 `번호/r리뷰id`, 리뷰 댓글은 `번호/c댓글id`. 모양이 다른 pin 은 log 에 쓰지 않는다.

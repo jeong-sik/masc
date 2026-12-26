@@ -778,7 +778,7 @@ kind = "board"
 visibilities = ["public", "unlisted"]
 ```
 
-- `kind`는 `board`, `repository`, `wiki`, `artifacts`, `tasks`, `goals`, `github_pulls` 중에서 고른다.
+- `kind`는 `board`, `repository`, `wiki`, `artifacts`, `tasks`, `goals`, `world_memory`, `github_pulls` 중에서 고른다.
 - `board`에는 `visibilities`가 필요하다. `public`, `unlisted`, `internal`, `direct` 중에서 읽을 범위를 적는다. 기본값은 없다.
 - 요청은 `{"kind": "read_records", "request_id", "source_id", "after"}` 다. `after` 는 이전 결과의 `next_cursor` 이거나, 처음부터 읽을 때는 없거나 `null` 이다.
 - 첫 요청에 `since`(Unix 시각, 초)를 보내면 그때부터 읽는다. 이때 `after`는 생략하거나 `null`로 둔다.
@@ -835,15 +835,24 @@ kind = "tasks"
 [[binding.records]]
 source_id = "targets"
 kind = "goals"
+
+[[binding.records]]
+source_id = "memory"
+kind = "world_memory"
 ```
 
 - `artifacts`에는 `visibilities`가 필요하다. 외부 공유를 켠 문서는 `shared`, 끈 문서는 `private`이다. 둘 다 읽으려면 `["shared", "private"]`를 적는다.
 - 본문을 고를 때 문서의 현재 공유 상태를 확인한다. 허용된 문서는 발행된 각 버전의 제목과 본문을 읽는다. 초안과 본문이 가리키는 미디어 파일은 읽지 않는다.
 - `tasks`는 현재 작업 목록에서 제목, 설명, 상태, 담당자와 우선순위를 읽는다. 완료 메모나 취소 사유가 있으면 함께 읽는다. 인수인계 내용과 검증 요청 원문은 제외한다.
 - `goals`는 목표의 제목, 단계, 우선순위, 성공 기준과 측정 절차를 읽는다. 마감일과 최근 검토 메모가 있으면 함께 읽는다.
+- `world_memory`는 `World_memory_store.max_change_log_rows` 범위에서 공유 항목의 추가와 수정을 읽는다.
+  같은 시점의 원문과 변경 당시 버전이 같고, 현재도 활성 상태여야 한다.
+  Keeper 개인 메모와 출처 ID는 보내지 않는다. 기록 시각이 `since`와 같거나 뒤일 때만 처음 읽는다.
+  저장소가 없으면 빈 목록, 읽을 수 없으면 `source_unavailable`로 답한다.
+  `world_fact`에는 분류, 단계, 버전과 공유 문장을 담는다. 인용은 항목 ID와 읽은 내용의 해시로 고정한다.
 - `since`는 발행 시각, Task의 마지막 상태 변경 시각, Goal의 수정 시각과 비교한다. 같은 초에 쓴 기록도 포함한다. `Todo`인 Task는 생성 시각을 쓴다.
 - 다음 요청에는 받은 커서를 그대로 쓴다. 발행물은 문서별 버전, Task와 Goal은 항목별 내용을 비교한다. 두 번 읽는 사이에 사라진 항목과 중간 상태는 Task·Goal 자료에 남지 않는다.
-- 커서는 해당 출처와 읽기 범위로만 쓸 수 있다. 세 종류 모두 `read_records`로 읽는다. `read_file`은 `not_allowed`로 거절된다.
+- 커서는 해당 출처와 읽기 범위로만 쓸 수 있다. 네 종류 모두 `read_records`로 읽는다. `read_file`은 `not_allowed`로 거절된다.
 
 `github_pulls` 권한은 등록된 저장소에 merge 된 pull request 를 GitHub 에서 읽는다.
 

@@ -1,0 +1,180 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+
+let now = Clock.Mono.of_ns 1_000_000_000L
+
+let initial session =
+  let m = Model.initial ~auth_session:session ~cols:140 ~rows:40 () in
+  { m with nav = { m.nav with workspace = Nav.Runtime; pane_index = 0; sidebar_focused = false };
+           runtime = Runtime_state.set_tab Nav.Runtime_addons_browser m.runtime }
+
+let reply (m : Model.t) reply =
+  Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
+
+let press m text =
+  let key : Keymap.Input.key_event =
+    { key = Char text; mods = { ctrl = false; alt = false; shift = false } }
+  in
+  Update.step ~now m (Msg.Key_event key)
+
+let has (m : Model.t) req commands =
+  List.mem (Cmd.Http_get { epoch = m.epoch; req }) (Cmd.flatten commands)
+
+let declaration id instance_id : Wire_lane_addons.addon_declaration =
+  { id; title = "Same package"; source_path = id ^ ".toml"; enabled = Option.is_some instance_id;
+    source_revision = "source-" ^ id; desired_revision = "desired-" ^ id;
+    applied_revision = Option.map (fun _ -> "desired-" ^ id) instance_id;
+    instance_id; application_kind = (if Option.is_some instance_id then Applied else Inactive);
+    application_messages = []; ui_category = None }
+
+let active = declaration "a & b" (Some "current")
+let disabled = declaration "package" None
+let target = Wire_addon_impact.target active
+
+let worker instance_id config_declaration_id runtime_presence : Wire_lane_addons.addon_instance =
+  { instance_id; config_declaration_id; runtime_presence;
+    addon_id = "package"; title = "Same package"; revision = "1.2";
+    phase = (match runtime_presence with Addon_live -> Addon_attached | Addon_retained -> Addon_detached);
+    execution_kind = None; resolved_image = None; observation_seq = 1; rows_count = 0;
+    observation_pending = false; visibility_kind = None; visibility_keeper = None;
+    host_cycles = None; host_waiting_count = 0; host_issue_kind = None; action_names = [] }
+
+let current = worker "current" (Some active.id) Addon_live
+let previous = worker "older" (Some active.id) Addon_retained
+let manual = worker "manual" None Addon_live
+
+let inventory declarations : Wire_lane_addons.lane_addons_snapshot =
+  { configuration_complete = true; declarations; instances = [previous; manual; current]; issues = [] }
+
+let load m declarations = reply m (Reply_lane_addons (Ok (inventory declarations)))
+
+let picked (m : Model.t) =
+  Option.map (fun (r : Wire_lane_addons.addon_instance) -> r.instance_id)
+    (Runtime_addons_store.selected_addon_instance m.runtime)
+
+let test_inventory () =
+  let start = initial Rbac.admin_session in
+  let reqs = View_fetches.fetches_for_current_view ~force:true start in
+  Alcotest.(check bool) "only current inventory on entry" true
+    (has start Get_lane_addons reqs && not (has start Get_addon_history reqs)
+     && not (has start Get_browser_lane reqs));
+  let loaded, cmds = load start [active; disabled] in
+  Alcotest.(check bool) "read the selected declaration" true (has loaded (Get_addon_impact target) cmds);
+  Alcotest.(check (option string)) "pair by instance and owner" (Some "current") (picked loaded);
+  let reordered, _ = load loaded [disabled; active] in
+  Alcotest.(check (option string)) "keep the selection across reorder" (Some "current") (picked reordered);
+  let off, cmds = press reordered "k" in
+  Alcotest.(check bool) "inspect a disabled installation" true
+    (has off (Get_addon_impact (Wire_addon_impact.target disabled)) cmds);
+  Alcotest.(check (option string)) "an inactive declaration has no action target" None (picked off);
+  let _, observation = press off "D" in
+  Alcotest.(check bool) "do not broaden an absent worker to a workspace read" false
+    (has off (Get_lane_addon_slice {run_id = None; instance_id = None; lane_id = None}) observation);
+  let unmatched, _ = press loaded "j" |> fun (off, _) -> press off "j" in
+  Alcotest.(check (option string)) "manual run is still selectable" (Some "manual") (picked unmatched);
+  Alcotest.(check bool) "a matching package name does not assign an owner" true
+    (Option.is_none (Runtime_addon_rows.declaration unmatched.runtime));
+  let changed, _ = load loaded [{active with applied_revision = Some "old"}] in
+  Alcotest.(check (option string)) "an old revision cannot receive the current action" None (picked changed);
+  let gone, _ = load loaded [disabled] in
+  Alcotest.(check bool) "no neighbouring action target after removal" true
+    (Option.is_none (Runtime_addon_rows.selected gone.runtime))
+
+let test_history_and_browser () =
+  let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
+  let history, cmds = press loaded "H" in
+  Alcotest.(check bool) "history is an explicit full read" true (has history Get_addon_history cmds);
+  let history, _ = reply history (Reply_addon_history (Ok (inventory [active]))) in
+  Alcotest.(check (option string)) "past runs are not action targets" None (picked history);
+  let _, slice = press history "D" in
+  Alcotest.(check bool) "inspect the recorded worker, not the replacement" true
+    (has history (Get_lane_addon_slice {run_id = None; instance_id = Some "older"; lane_id = None}) slice);
+  let restored, _ = press history "H" in
+  let late, _ = reply restored (Reply_addon_history (Ok (inventory []))) in
+  Alcotest.(check (option string)) "late history cannot replace the current list" (Some "current") (picked late);
+  let catalog, cmds = press late "p" in
+  Alcotest.(check bool) "browse packages without touching the browser" true
+    (has catalog Get_addon_package_catalog cmds && not (has catalog Get_browser_lane cmds));
+  let browser, cmds = press catalog "t" in
+  Alcotest.(check bool) "browser inventory is opt-in" true
+    (browser.runtime.addon_view = Browser && has browser Get_browser_lane cmds)
+
+let test_detail () =
+  let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
+  let next, _ = press loaded "j" in
+  let impact : Wire_addon_impact.t = { complete = true; items = [] } in
+  let old_impact = Msg.Reply_addon_impact {target; started_at = now; result = Ok impact} in
+  let other, _ = reply next old_impact in
+  Alcotest.(check bool) "ignore the previous selection's impact" true
+    (other.runtime.addon_detail = next.runtime.addon_detail);
+  let edited, cmds = load loaded [{active with source_revision = "changed"}] in
+  let newer = { target with source_revision = "changed" } in
+  Alcotest.(check bool) "same ID, new revision triggers a new read" true
+    (has edited (Get_addon_impact newer) cmds);
+  let edited_after, _ = reply edited old_impact in
+  Alcotest.(check bool) "ignore earlier source revision" true
+    (edited_after.runtime.addon_detail = edited.runtime.addon_detail);
+  let current, _ = reply loaded old_impact in
+  Alcotest.(check bool) "the matching impact populates its own slot" true
+    (match current.runtime.addon_detail with
+     | Some (Impact (key, slot)) -> key = target && Observed.to_option slot = Some impact
+     | Some (Journal _) | None -> false);
+  let journal, cmds = press loaded "L" in
+  Alcotest.(check bool) "admin can request logs for this installation" true
+    (has journal (Get_addon_logs target) cmds);
+  let first, _ = press journal "L" in
+  let late, _ = reply first
+      (Reply_addon_logs { target; started_at = now; result = Ok { unreadable_rows = 0; entries = [] } }) in
+  Alcotest.(check bool) "a late log cannot overwrite the impact" true
+    (late.runtime.addon_detail = first.runtime.addon_detail);
+  let worker_view, _ = load (initial Rbac.worker_session) [active] in
+  let denied, cmds = press worker_view "L" in
+  Alcotest.(check bool) "non-admin never asks for logs" true
+    (denied.runtime.addon_view = Installations && not (has denied (Get_addon_logs target) cmds))
+
+let test_routes () =
+  let route req = Cmd.get_request_path req in
+  Alcotest.(check string) "current inventory excludes retained" "/api/v1/lane-addons?include_retained=false"
+    (route Get_lane_addons);
+  Alcotest.(check string) "history reads the original inventory" "/api/v1/lane-addons"
+    (route Get_addon_history);
+  Alcotest.(check string) "installation is one URL parameter" "/api/v1/lane-addons/impact?installation_id=a%20%26%20b"
+    (route (Get_addon_impact target));
+  let body = Yojson.Safe.from_string
+      {|{"installation_id":"a & b","source_revision":"source-a & b","desired_revision":"desired-a & b",
+         "complete":false,"items":[{"kind":"patch_in","name":"capture","detail":null,"effect":"provided"},
+         {"kind":"patch","name":"cable","detail":"other","effect":"dependent"},
+         {"kind":"storage","name":"records","detail":null,"effect":"retained"}]}|} in
+  let decode key = Wire_addon_impact.decode_installation key body in
+  Alcotest.(check bool) "same revision, typed disconnection and retention" true
+    (match decode target with
+     | Ok impact -> not impact.complete && List.map (fun (item : Wire_addon_impact.item) -> item.effect)
+                       impact.items = [Provided; Dependent; Retained]
+     | Error _ -> false);
+  Alcotest.(check bool) "different desired revision fails" true
+    (Result.is_error (decode { target with desired_revision = "another" }));
+  let logs installation row =
+    `Assoc [ "source", `String "system_log_daily_files";
+             "query", `Assoc ["installation", `String installation; "unreadable_rows", `Int 1];
+             "entries", `List [`Assoc ["seq", `Int 13; "ts", `String "2026-12-26T01:00:00Z";
+               "level", `String "warn"; "source", `String "server"; "module", `String "worker";
+               "message", `String "warning"; "details", `Assoc ["installation_id", `String row]]] ]
+    |> Wire_addon_impact.decode_logs target
+  in
+  Alcotest.(check bool) "a different installation's log cannot enter this view" true
+    (Result.is_error (logs target.installation_id "other")
+     && Result.is_error (logs "other" target.installation_id));
+  Alcotest.(check bool) "valid installation logs preserve torn row accounting" true
+    (match logs target.installation_id target.installation_id with
+     | Ok answer -> answer.unreadable_rows = 1 && List.exists
+         (fun (row : Wire_infra.system_log_entry) -> row.seq = 13) answer.entries
+     | Error _ -> false)
+
+let () =
+  Alcotest.run "Add-on inspector"
+    [ "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
+                     Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
+      "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;
+                  Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]

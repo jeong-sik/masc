@@ -1266,7 +1266,11 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   let addon_snap : Wire_lane_addons.lane_addons_snapshot =
     {
       configuration_complete = true;
-      declarations = [];
+      declarations =
+        [ { id = "decl-browser"; title = sample_inst.title; enabled = true;
+            source_path = "browser.toml"; source_revision = "s1"; desired_revision = "d1";
+            applied_revision = Some "d1"; instance_id = Some sample_inst.instance_id;
+            application_kind = Applied; application_messages = []; ui_category = Some "browser" } ];
       instances = [ sample_inst ];
       issues = [];
     }
@@ -1423,6 +1427,21 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   let m_ask_sel, _ =
     Update.step ~now:t0 m_ask_open (Msg.Key_event (char_key "a"))
   in
+  let unrelated = { addon_ask with declaration_id = "another-browser" } in
+  let other_only (m : Model.t) =
+    { m with runtime = Runtime_addons_store.apply_lane_addon_asks
+        ~observed_at:t1 [unrelated] m.runtime }
+  in
+  let acting, _ = Update.step ~now:t1 (other_only m_addons) (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "an unrelated ask cannot take over the selected action" true
+    (match acting.inline_modal with
+     | Some { kind = Nav.Addon_act_form { instance_id = "inst-browser-1"; _ }; _ } -> true
+     | _ -> false);
+  let _, stale = Attention_answers.submit_ask_modal ~now:t1 (other_only m_ask_sel) in
+  Alcotest.(check bool) "same ask id in a different installation cannot revive an answer" false
+    (List.exists (function
+       | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
+       | _ -> false) (Cmd.flatten stale));
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in

@@ -6,7 +6,8 @@
  (private_modules
   rocq_inspector
   nav_scroll
-  runtime_table_rows
+  runtime_list_rows
+  work_list_rows
   keeper_context_scroll_limits
   update_nav_move_overlay
   update_nav_move_keepers

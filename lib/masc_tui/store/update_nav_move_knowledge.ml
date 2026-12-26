@@ -16,7 +16,7 @@ let memory_reading_is_open (m : Model.t) =
          (Knowledge_memory_reading.memory_reading_matches_scope
             ~keeper_opt:m.knowledge.memory_diff_keeper)
 
-let moved ~delta ~viewport_rows (m : Model.t) =
+let moved ~delta (m : Model.t) =
   let pane_index = focused_pane m in
   if memory_diagram_is_open m then
     Knowledge_memory_store.scroll_memory_diagram ~delta m.knowledge
@@ -49,15 +49,16 @@ let moved ~delta ~viewport_rows (m : Model.t) =
     let max_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
     Knowledge_memory_store.move_memory_subview_scroll ~max_scroll ~delta m.knowledge
   else
-    Knowledge_store.move_selection ~pane_index ~viewport_rows ~delta m.knowledge
+    Knowledge_store.move_selection ~pane_index ~delta m.knowledge
+      ~viewport_rows:(Knowledge_list_rows.shown m)
       ~max_detail_scroll:
         (lazy
           (if memory_reading_is_open m then
              Knowledge_scroll_limits.memory_reading_max_scroll m
            else Knowledge_scroll_limits.knowledge_detail_max_scroll m))
 
-let settle ~viewport_rows (m : Model.t) =
-  { m with knowledge = moved ~delta:0 ~viewport_rows m }
+let settle (m : Model.t) =
+  { m with knowledge = moved ~delta:0 m }
 
 (* Asks for what the list now names, when that is not what the detail holds. *)
 let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Model.t)
@@ -132,7 +133,7 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
   | Nav.Knowledge_memory, _ ->
       (next0, [])
 
-let apply_move ~delta ~viewport_rows (m : Model.t) =
+let apply_move ~delta (m : Model.t) =
   let prev_mem_keeper = m.knowledge.memory_diff_keeper in
   (* The Board post the detail shows: an uncached jump target until the list
      selection moves off its row. *)
@@ -142,7 +143,10 @@ let apply_move ~delta ~viewport_rows (m : Model.t) =
     | Some a -> Some a.id
     | None -> None
   in
-  let knowledge = moved ~delta ~viewport_rows m in
-  let next0 = { m with knowledge } in
-  reads_for_selection ~eff_pane:(focused_pane m) ~knowledge ~next0 ~prev_art_id
+  let eff_pane = focused_pane m in
+  let next0 = { m with knowledge = moved ~delta m } in
+  (* The first page or artifact to be opened puts the row of open documents over the
+     list, which then shows one row less than it did for the move. *)
+  let next0 = if eff_pane = 0 then settle next0 else next0 in
+  reads_for_selection ~eff_pane ~knowledge:next0.knowledge ~next0 ~prev_art_id
     ~prev_mem_keeper ~prev_post_id m

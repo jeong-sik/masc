@@ -49,6 +49,11 @@ let ui_card_inner (r : Rect.t) =
     Rect.make ~x:(r.x + 1) ~y:(r.y + 1) ~w:(r.w - 2) ~h:(r.h - 2)
   else Rect.empty
 
+let table_rows ~bp rect columns =
+  Masc_tui_ui.Table.data_rows
+    ~col_gap:(Masc_tui_ui.Layout.table_col_gap bp)
+    ~rect columns
+
 let ui_pad_content ~bp ?(pad_y = 0) (r : Rect.t) =
   Masc_tui_ui.Card.pad_inner
     ~pad_x:(Masc_tui_ui.Layout.card_pad_x_for_width bp r.w)

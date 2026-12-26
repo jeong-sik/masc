@@ -119,10 +119,17 @@ let body_rect m =
 
 let work_pipeline_has_linked_card m = Work_panes.has_linked_card (body_rect m) m
 
+let layout_breakpoint m =
+  match m.Model.breakpoint with
+  | Model.Wide -> Masc_tui_ui.Layout.Wide
+  | Model.Standard -> Masc_tui_ui.Layout.Standard
+  | Model.Compact -> Masc_tui_ui.Layout.Compact
+  | Model.Micro -> Masc_tui_ui.Layout.Micro
+
 let work_pipeline_verifs_visible m =
-  work_pipeline_has_linked_card m
-  && Work_store.filtered_verifications m.Model.work <> []
-  && inner_body_height m >= 18
+  let bp = layout_breakpoint m in
+  let ({ linked; _ } : Work_panes.goals) = Work_panes.goals ~bp (body_rect m) m in
+  Goal_links_layout.request_rows ~bp linked m > 0
 
 let is_work_goal_zoomed m =
   Option.is_none m.Model.nav.Model.overlay
@@ -205,13 +212,6 @@ let detail_visible m =
 
 let dive_panes m = Work_dive_panes.panes ~width:(inner_body_width m) m
 let focused_dive_pane m = List.nth_opt (dive_panes m) m.Model.nav.Model.pane_index
-
-let layout_breakpoint m =
-  match m.Model.breakpoint with
-  | Model.Wide -> Masc_tui_ui.Layout.Wide
-  | Model.Standard -> Masc_tui_ui.Layout.Standard
-  | Model.Compact -> Masc_tui_ui.Layout.Compact
-  | Model.Micro -> Masc_tui_ui.Layout.Micro
 
 let card_pad_x m ~width =
   Masc_tui_ui.Layout.card_pad_x_for_width (layout_breakpoint m) width

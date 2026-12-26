@@ -133,6 +133,7 @@ let test_infra () =
   check "Activity & Logs" Nav.Infra_activity_logs;
   check "Activity & Logs beside who acts" ~acting_rail_open:true Nav.Infra_activity_logs
 
+let rows_in_list = 90
 let skill_name = Printf.sprintf "skill-%02d"
 
 let skills ~rejections ~shadows : Wire_skills.skills_snapshot =
@@ -148,27 +149,67 @@ let skills ~rejections ~shadows : Wire_skills.skills_snapshot =
   {
     state = "ready";
     snapshot_revision = None;
-    surfaces = List.init 90 surface;
+    surfaces = List.init rows_in_list surface;
     shadows;
     rejections;
   }
 
-let skills_drawn (m : Model.t) =
+let render_screen (m : Model.t) =
+  match m.nav.workspace with
+  | Nav.Knowledge -> Screen_knowledge.render ~model:m
+  | Nav.Runtime -> Screen_runtime.render ~model:m
+  | Nav.Infra -> Screen_infra.render ~model:m
+  | Nav.Pulse | Nav.Work | Nav.Keepers ->
+      Alcotest.fail "drawn by another library"
+
+(* The rows the focused card shows, by the number in their names. *)
+let listed ~name (m : Model.t) =
   let rect = Pane_layout.body_rect m in
   let grid = Cell_grid.create ~cols:(Rect.right rect) ~rows:(Rect.bottom rect) in
-  Screen_runtime.render ~model:m ~cache:(Card.Cache.create ()) ~rect grid;
+  render_screen m ~cache:(Card.Cache.create ()) ~rect grid;
+  let card =
+    match Pane_layout.pane_rects m with
+    | [ whole ] -> whole
+    | panes -> List.nth panes m.nav.pane_index
+  in
   let line y =
-    String.init rect.w (fun x ->
-        match (Cell_grid.get grid ~x:(rect.x + x) ~y:(rect.y + y)).glyph with
+    String.init card.w (fun x ->
+        match (Cell_grid.get grid ~x:(card.x + x) ~y:(card.y + y)).glyph with
         | Cell_grid.Ascii c -> c
         | Cell_grid.Empty | Cell_grid.Braille _ | Cell_grid.Utf8 _
         | Cell_grid.Continuation ->
             ' ')
   in
-  let lines = List.init rect.h line in
+  let lines = List.init card.h line in
   List.filter
-    (fun i -> List.exists (Text_util.contains_ci ~needle:(skill_name i)) lines)
-    (List.init 90 Fun.id)
+    (fun i -> List.exists (Text_util.contains_ci ~needle:(name i)) lines)
+    (List.init rows_in_list Fun.id)
+
+let press key m = fst (Update_nav_move.apply_move m key)
+
+(* Down to the last row that is drawn, and from the end back up to the first,
+   the list stays where it is. The first row to leave is [heading], if there is
+   one over the list. *)
+let check_list ?(heading = false) ~label ~name m =
+  let times n key m = List.fold_left (fun m _ -> press key m) m (List.init n Fun.id) in
+  let first = listed ~name m in
+  let shown = List.length first in
+  Alcotest.(check bool) (label "some rows are drawn, not all") true
+    (shown > 0 && shown < rows_in_list);
+  let on_last = times (shown - 1) Keymap.Down m in
+  Alcotest.(check (list int))
+    (label "the last row that is drawn does not slide the list")
+    first (listed ~name on_last);
+  Alcotest.(check (list int))
+    (label "the row after it slides the list by one")
+    (if heading then first @ [ shown ] else List.map succ first)
+    (listed ~name (press Keymap.Down on_last));
+  let at_end = press Keymap.End m in
+  Alcotest.(check (list int))
+    (label "up to its first row from the end, the list stays")
+    (listed ~name at_end)
+    (listed ~name (times (shown - 1) Keymap.Up at_end));
+  on_last
 
 let test_skills_slide_at_the_last_row () =
   List.iter
@@ -190,27 +231,13 @@ let test_skills_slide_at_the_last_row () =
             };
         }
       in
-      let down times =
-        List.fold_left
-          (fun m _ -> fst (Update_nav_move.apply_move m Keymap.Down))
-          m (List.init times Fun.id)
-      in
       let label what = Printf.sprintf "%dx%d zoomed %b: %s" cols rows zoomed what in
-      let first = skills_drawn m in
-      let shown = List.length first in
-      Alcotest.(check (list int))
-        (label "the last row that is drawn does not slide the list")
-        first
-        (skills_drawn (down (shown - 1)));
+      let on_last = check_list ~label ~name:skill_name m in
       let card = List.nth (Pane_layout.pane_rects m) (if zoomed then 0 else 1) in
       Alcotest.(check (list int))
-        (label "nor does a click on its card")
-        first
-        (skills_drawn (click (down (shown - 1)) ~x:(card.x + 1) ~y:(card.y + 1)));
-      Alcotest.(check (list int))
-        (label "the row after it slides the list by one")
-        (List.map succ first)
-        (skills_drawn (down shown)))
+        (label "nor does a click on its card slide it")
+        (listed ~name:skill_name m)
+        (listed ~name:skill_name (click on_last ~x:(card.x + 1) ~y:(card.y + 1))))
     (List.concat_map
        (fun size ->
          List.concat_map
@@ -221,6 +248,407 @@ let test_skills_slide_at_the_last_row () =
              ])
            [ false; true ])
        sizes)
+
+let addon_name = Printf.sprintf "addon-%02d"
+let client_name = Printf.sprintf "client-%02d"
+let tab_name = Printf.sprintf "page-%02d"
+let package_name = Printf.sprintf "package-%02d"
+
+(* The lists of the Add-ons tab, each as long as [rows_in_list]. *)
+let addons_and_browser (runtime : Runtime_state.t) =
+  let known v = Observed.known ~observed_at:Clock.Mono.zero v in
+  let addon i : Wire_lane_addons.addon_instance =
+    {
+      runtime_presence = Wire_lane_addons.Addon_live;
+      instance_id = addon_name i;
+      addon_id = addon_name i;
+      title = addon_name i;
+      revision = "r1";
+      phase = Wire_lane_addons.Addon_observing;
+      execution_kind = None;
+      resolved_image = None;
+      observation_seq = 0;
+      rows_count = 0;
+      observation_pending = false;
+      visibility_kind = None;
+      visibility_keeper = None;
+      host_cycles = None;
+      host_waiting_count = 0;
+      host_issue_kind = None;
+      action_names = [];
+      config_declaration_id = None;
+    }
+  in
+  let client i : Wire_browser_lane.browser_client_row =
+    {
+      client_id = client_name i;
+      browser = "Ego";
+      version = "1";
+      engine_version = "1";
+      transport = "ego";
+      space = None;
+      ownership = None;
+      presence_state = None;
+      presence_reason = None;
+      interactions = [];
+      last_activities = [];
+    }
+  in
+  let tab i : Wire_browser_lane.browser_tab_row =
+    {
+      id = i;
+      title = tab_name i;
+      url = "about:blank";
+      active = false;
+      window_id = None;
+      opened_by = None;
+      label = None;
+      dialog_present = false;
+      dialog_kind = None;
+    }
+  in
+  let addons : Wire_lane_addons.lane_addons_snapshot =
+    {
+      configuration_complete = true;
+      declarations = [];
+      instances = List.init rows_in_list addon;
+      issues = [];
+    }
+  in
+  let browser : Wire_browser_lane.browser_lane_status =
+    {
+      ok = true;
+      available = true;
+      inventory_complete = true;
+      client_count = rows_in_list;
+      issue_count = 0;
+      automatic_browse_ok = true;
+      detail = None;
+      clients = List.init rows_in_list client;
+      issues = [];
+    }
+  in
+  let tabs : Wire_browser_lane.browser_tabs_response =
+    {
+      client_id = Some (client_name 0);
+      tabs = List.init rows_in_list tab;
+      complete = true;
+      unavailable_count = 0;
+      error = None;
+    }
+  in
+  let packages : Wire_lane_addon_packages.addon_package_catalog =
+    {
+      root = "/";
+      entries =
+        List.init rows_in_list (fun i ->
+            Wire_lane_addon_packages.Catalog_issue
+              { path = package_name i; message = "unreadable" });
+    }
+  in
+  {
+    runtime with
+    active_tab = Nav.Runtime_addons_browser;
+    lane_addons = known addons;
+    browser_lane = known browser;
+    browser_tabs = Runtime_state.String_map.singleton (client_name 0) (known tabs);
+    addon_package_catalog = known packages;
+  }
+
+let at_every_size what check =
+  List.iter
+    (fun (cols, rows) ->
+      let label text = Printf.sprintf "%s at %dx%d: %s" what cols rows text in
+      check ~label
+        (Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
+           ~lang:Say.Lang_en ()))
+    sizes
+
+let check_runtime_list ?heading what ~pane_index ~name set =
+  at_every_size what (fun ~label (m : Model.t) ->
+      ignore
+        (check_list ?heading ~label ~name
+           {
+             m with
+             nav = { m.nav with workspace = Nav.Runtime; pane_index };
+             runtime = set m.runtime;
+           }))
+
+let test_addons_slide_at_the_last_row () =
+  let check what ~pane_index ~name set =
+    check_runtime_list what ~pane_index ~name (fun runtime ->
+        set (addons_and_browser runtime))
+  in
+  check "Add-ons" ~pane_index:0 ~name:addon_name Fun.id;
+  check "Packages" ~pane_index:0 ~name:package_name (fun runtime ->
+      { runtime with addon_catalog_mode = true });
+  check "Browser clients" ~pane_index:1 ~name:client_name (fun runtime ->
+      { runtime with browser_right_focus = `Clients });
+  check "Browser tabs" ~pane_index:1 ~name:tab_name (fun runtime ->
+      { runtime with browser_right_focus = `Tabs })
+
+let connector_name = Printf.sprintf "conn-%02d"
+let channel_name = Printf.sprintf "chan-%02d"
+let mcp_name = Printf.sprintf "mcp-%02d"
+
+(* The lists of the Connectors tab. The first connector has them all, under what
+   its gateway says. *)
+let connectors ~server_directory (runtime : Runtime_state.t) =
+  let gateway : Wire_connectors.connector_gateway =
+    {
+      gateway_state = Wire_connectors.Gateway_connected;
+      bot_token_present = Some true;
+      config_state = Wire_connectors.Config_enabled;
+      trigger_policy = "mention_only";
+      last_ready_at = None;
+      server_directory;
+    }
+  in
+  let binding i : Wire_connectors.connector_binding =
+    {
+      target = Wire_connectors.Channel_target (channel_name i);
+      keeper_name = "alpha";
+      stance = None;
+    }
+  in
+  let connector i : Wire_connectors.connector_row =
+    {
+      connector_id = connector_name i;
+      display_name = connector_name i;
+      connection = Wire_connectors.Connector_connected;
+      enabled = true;
+      config_state = Wire_connectors.Config_enabled;
+      error = None;
+      configured_bindings =
+        Some (Wire_connectors.Bindings_read (List.init rows_in_list binding));
+      gateway = Some gateway;
+    }
+  in
+  let client i : Wire_mcp_clients.mcp_client_row =
+    {
+      name = mcp_name i;
+      agent_type = "agent";
+      keeper_name = None;
+      keeper_id = None;
+      status = "active";
+      current_task = None;
+      session_bound_at_unix = None;
+      last_seen_unix = None;
+      capabilities = [];
+    }
+  in
+  let observed_at = Clock.Mono.zero in
+  { runtime with active_tab = Nav.Runtime_connectors }
+  |> Runtime_connectors_store.apply_connectors ~observed_at
+       (List.init rows_in_list connector)
+  |> Runtime_mcp_store.apply_mcp_clients ~observed_at
+       { clients = List.init rows_in_list client; read_failures = [] }
+
+let test_connectors_slide_at_the_last_row () =
+  let directory : Wire_connectors.server_directory =
+    {
+      bot_user_name = None;
+      guild_count = 1;
+      directory_state = Wire_connectors.Directory_complete;
+      authentication_failed = [];
+      permission_denied = [];
+      directory_errors = [];
+    }
+  in
+  List.iter
+    (fun server_directory ->
+      let check what ~pane_index ~name =
+        check_runtime_list what ~pane_index ~name (connectors ~server_directory)
+      in
+      check "Connectors" ~pane_index:0 ~name:connector_name;
+      check "Bindings" ~pane_index:1 ~name:channel_name;
+      check "MCP clients" ~pane_index:2 ~name:mcp_name)
+    [ None; Some directory ]
+
+let spender_name = Printf.sprintf "spender-%02d"
+
+(* The first spends the most, so the table keeps this order. *)
+let spenders : Wire_keeper_costs.keeper_costs_window =
+  let row i : Wire_keeper_costs.keeper_cost_row =
+    {
+      keeper_name = spender_name i;
+      sample_count = 1;
+      total_tokens = Observed.known ~observed_at:Clock.Mono.zero 1;
+      total_cost_usd =
+        Observed.known ~observed_at:Clock.Mono.zero (float_of_int (rows_in_list - i));
+      tokens_reported_samples = 1;
+      tokens_missing_samples = 0;
+      cost_reported_samples = 1;
+      cost_missing_samples = 0;
+      rows_unread = false;
+    }
+  in
+  {
+    generated_at_unix = 0.;
+    window_minutes = 1440;
+    rows = List.init rows_in_list row;
+  }
+
+let test_spend_slides_at_the_last_row () =
+  check_runtime_list ~heading:true "Spend" ~pane_index:0 ~name:spender_name
+    (fun runtime ->
+      { runtime with active_tab = Nav.Runtime_efficiency_spend }
+      |> Runtime_spend_store.apply_keeper_costs ~observed_at:Clock.Mono.zero spenders)
+
+let post_name = Printf.sprintf "post-%02d"
+let leaf_name = Printf.sprintf "leaf-%02d"
+let artifact_name = Printf.sprintf "work-%02d"
+
+let board_feed : Wire_board.board_feed =
+  let post i : Wire_board.board_post =
+    {
+      id = post_name i;
+      title = post_name i;
+      body = "";
+      author = "alpha";
+      hearth = None;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
+      created_at_unix = 0.;
+      updated_at_unix = None;
+      score = 0;
+      comment_count = 0;
+      author_karma = Observed.unreported;
+      succession_chain_root_id = None;
+      chain_depth = None;
+      is_signal = true;
+      pinned = false;
+      attachments = [];
+      typed_media = [];
+    }
+  in
+  {
+    posts = List.init rows_in_list post;
+    count = rows_in_list;
+    sort_by = "recent";
+    signal_only = true;
+  }
+
+(* All under one topic. *)
+let wiki_index ~duplicates ~orphans : Wire_wiki.wiki_index =
+  let page i : Wire_wiki.wiki_page_summary =
+    {
+      slug = leaf_name i;
+      file = leaf_name i;
+      title = leaf_name i;
+      summary = "";
+      source = Wire_wiki.Source_research;
+      author = "alpha";
+      created = "2026-12-01";
+      updated = "2026-12-01";
+      revision = 1;
+      tags = [ "topic" ];
+      backlink_count = 0;
+      outgoing_link_count = 0;
+      sources_count = 0;
+      hearsay_count = 0;
+      sha256 = "";
+    }
+  in
+  {
+    pages_total = rows_in_list;
+    pages = List.init rows_in_list page;
+    lint =
+      {
+        counts =
+          {
+            broken_link = 0;
+            unsupported_link = 0;
+            broken_media_embed = 0;
+            broken_wiki_embed = 0;
+            broken_artifact_embed = 0;
+            invalid_embed = 0;
+            unsupported_embed = 0;
+            orphan = List.length orphans;
+            orphan_unconfirmed = 0;
+            missing_sources = 0;
+            hearsay_only = 0;
+            unreadable_page = 0;
+            revision_log_gap = 0;
+            revision_log_hole = 0;
+            duplicate_title_candidates = List.length duplicates;
+          };
+        orphans;
+        duplicate_title_candidates = duplicates;
+      };
+  }
+
+let wiki_log ~entries : Wire_wiki.wiki_log_response =
+  let entry idx : Wire_wiki.wiki_log_entry =
+    {
+      idx;
+      written_at_unix = 0.;
+      action = "edit";
+      revision = 1;
+      page = "other";
+      author = None;
+      note = None;
+    }
+  in
+  {
+    total_lines = entries;
+    entries = List.init entries entry;
+    unknown_action = 0;
+    unreadable_line = 0;
+    limit = entries;
+  }
+
+let artifact i : Wire_artifacts.artifact_entry =
+  {
+    id = artifact_name i;
+    revision = 1;
+    title = artifact_name i;
+    summary = "";
+    author = "alpha";
+    created_at_unix = 0.;
+    body = { sha256 = artifact_name i; bytes = 1; mime = "text/markdown" };
+  }
+
+let test_knowledge_slides_at_the_last_row () =
+  let observed_at = Clock.Mono.zero in
+  let check ?heading what ~name active_tab read =
+    at_every_size what (fun ~label (m : Model.t) ->
+        let opened =
+          {
+            m with
+            nav = { m.nav with workspace = Nav.Knowledge; pane_index = 0 };
+            knowledge = read { m.knowledge with active_tab };
+          }
+        in
+        (* The first page or artifact to be selected adds the row of open
+           documents over the list. *)
+        let at_end = press Keymap.End opened in
+        Alcotest.(check (list int))
+          (label "the first key goes to the end and the next one does not slide it")
+          (listed ~name at_end)
+          (listed ~name (press Keymap.Up at_end));
+        opened |> press Keymap.Down |> press Keymap.Up
+        |> check_list ?heading ~label ~name
+        |> ignore)
+  in
+  check "Board" ~name:post_name Nav.Knowledge_board
+    (Knowledge_board_store.apply_board ~observed_at board_feed);
+  check "Artifacts" ~name:artifact_name Nav.Knowledge_artifacts
+    (Knowledge_documents_store.apply_artifacts ~observed_at
+       (List.init rows_in_list artifact));
+  let twin : Wire_wiki.wiki_duplicate_candidate =
+    { page_a = "a"; title_a = "A"; page_b = "b"; title_b = "B"; reason = "title" }
+  in
+  List.iter
+    (fun (duplicates, orphans, entries) ->
+      check ~heading:true "Wiki" ~name:leaf_name Nav.Knowledge_wiki
+        (fun knowledge ->
+          knowledge
+          |> Knowledge_documents_store.apply_wiki_index ~observed_at
+               (wiki_index ~duplicates ~orphans)
+          |> Knowledge_documents_store.apply_wiki_log ~observed_at
+               (wiki_log ~entries)))
+    [ ([], [], 0); ([ twin ], [], 1); ([ twin; twin; twin ], [ "alone" ], 9) ]
 
 let world_graph ~scroll : Knowledge_state.memory_diagram_state =
   {
@@ -279,7 +707,16 @@ let () =
           Alcotest.test_case "Infra" `Quick test_infra;
         ] );
       ( "a list slides at its last row"
-      , [ Alcotest.test_case "Skills" `Quick test_skills_slide_at_the_last_row ] );
+      , [
+          Alcotest.test_case "Skills" `Quick test_skills_slide_at_the_last_row;
+          Alcotest.test_case "Add-ons and browser" `Quick
+            test_addons_slide_at_the_last_row;
+          Alcotest.test_case "Connectors" `Quick
+            test_connectors_slide_at_the_last_row;
+          Alcotest.test_case "Spend" `Quick test_spend_slides_at_the_last_row;
+          Alcotest.test_case "Knowledge" `Quick
+            test_knowledge_slides_at_the_last_row;
+        ] );
       ( "a click leaves the text where it was"
       , [
           Alcotest.test_case "Memory diagram" `Quick

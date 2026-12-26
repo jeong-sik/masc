@@ -91,64 +91,6 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                  ~en:"No scheduled automations · Press [n] to create one"
              else Say.make ~ko:"등록된 예약이 없습니다" ~en:"No scheduled automations")
       else
-        let cols : Table.column list =
-          [
-            {
-              id = "st";
-              header = Say.make ~ko:"상태" ~en:"Status";
-              priority = 0;
-              min_width = 9;
-              max_width = Some 13;
-              weight = 1;
-              align = Table.Left;
-            };
-            {
-              id = "target";
-              header = Say.make ~ko:"Keeper/대상" ~en:"Keeper";
-              priority = 0;
-              min_width = 12;
-              max_width = Some 20;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "due";
-              header = Say.make ~ko:"예정 시각" ~en:"Due time";
-              priority = 0;
-              min_width = 16;
-              max_width = Some 26;
-              weight = 3;
-              align = Table.Left;
-            };
-            {
-              id = "rec";
-              header = Say.make ~ko:"주기" ~en:"Recurrence";
-              priority = 2;
-              min_width = 10;
-              max_width = Some 18;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "wake";
-              header = Say.make ~ko:"최근 회차" ~en:"Latest run";
-              priority = 1;
-              min_width = 14;
-              max_width = Some 26;
-              weight = 3;
-              align = Table.Left;
-            };
-            {
-              id = "out";
-              header = Say.make ~ko:"출력 요약" ~en:"Output Summary";
-              priority = 3;
-              min_width = 14;
-              max_width = None;
-              weight = 4;
-              align = Table.Left;
-            };
-          ]
-        in
         let rows =
           List.map
             (fun (sc : Wire_schedules.schedule_row) ->
@@ -198,7 +140,8 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           (Table.draw grid ~rect:s_inner ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.work.schedules_scroll_offset
              ?selected:sched_sel_opt ~focused:(Pane_focus.pane_focused model 0)
-             ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
+             ~col_gap:(Layout.table_col_gap bp)
+             ~columns:Work_table_columns.schedules rows)
     end;
     if not (Rect.is_empty detail_rect) then begin
       let sel_sched = Work_store.schedule_detail_row ~history:(Model.is_zoomed_active model) model.work in

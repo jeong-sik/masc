@@ -44,6 +44,9 @@ type layout_result = {
   selected_visible : bool;
 }
 
+let column ?max_width ?(align = Left) ~header ~priority ~min_width ~weight id : column =
+  { id; header; priority; min_width; max_width; weight; align }
+
 let text_cell ?fg ?(attrs = Attr.none) text = Text { text; fg; attrs }
 
 let selection_gutter = 2

@@ -475,7 +475,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 (fun (w : Wire_world_memory.librarian_writer_row) ->
                   w.available_act_tokens)
                 keepers
-              |> Knowledge_board_view.unique_strings
+              |> Text_util.unique_strings
         in
         let keeper_diff_tokens =
           match Observed.to_option (Knowledge_memory_store.current_memory_diff k) with
@@ -494,7 +494,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   [])
         in
         let available_tokens =
-          Knowledge_board_view.unique_strings (available_tokens @ keeper_diff_tokens)
+          Text_util.unique_strings (available_tokens @ keeper_diff_tokens)
         in
         if !y < bottom then begin
           let act_specs =

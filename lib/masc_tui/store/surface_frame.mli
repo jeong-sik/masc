@@ -16,6 +16,13 @@ val ui_card_inner : Rect.t -> Rect.t
 (** A rect without a one-cell border; empty when the rect is under two cells
     wide or high. *)
 
+val table_rows :
+  bp:Masc_tui_ui.Layout.breakpoint ->
+  Rect.t ->
+  Masc_tui_ui.Table.column list ->
+  int
+(** How many rows of data a table of these columns shows in the rect. *)
+
 val ui_pad_content :
   bp:Masc_tui_ui.Layout.breakpoint -> ?pad_y:int -> Rect.t -> Rect.t
 (** A card's content rect: the horizontal padding for [bp] and the rect's

@@ -95,8 +95,32 @@ export interface WorkshopDelivery {
   readonly publication: typeof publications[number]
   readonly job: string | null
   readonly previewBytes?: number
+  readonly serviceRun?: string
 }
+export interface Round {
+  readonly kind: 'gate' | 'review'
+  readonly ok: boolean
+  readonly steps: number
+  readonly failed: number
+}
+
+function readRounds(value: unknown): readonly Round[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return
+  const rounds: Round[] = []
+  for (const row of value) {
+    if (!isRecord(row) || (row.kind !== 'gate' && row.kind !== 'review') || typeof row.ok !== 'boolean'
+      || typeof row.steps !== 'number' || !Number.isSafeInteger(row.steps) || row.steps < 0
+      || typeof row.failed_steps !== 'number' || !Number.isSafeInteger(row.failed_steps)
+      || row.failed_steps < 0 || row.failed_steps > row.steps || (row.ok && row.failed_steps > 0)) return
+    rounds.push({ kind: row.kind, ok: row.ok, steps: row.steps, failed: row.failed_steps })
+  }
+  return rounds
+}
+
 export interface Progress {
+  readonly askId?: string
+  readonly views?: number
+  readonly rounds?: readonly Round[]
   readonly preview?: string
   readonly delivery?: WorkshopDelivery
   readonly deliveryUnreadable?: boolean
@@ -196,7 +220,9 @@ function readDelivery(raw: unknown, fields: Json, published: boolean): WorkshopD
   const bytes = raw.preview_bytes
   const file = upload === 'uploaded' && fields.dry === false && raw.page && job &&
     typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 ? { previewBytes: bytes } : {}
-  return { service: raw.service, page: raw.page, gate, review, upload, publication, job, ...file }
+  const serviceRun = publicLink(raw.run_url)
+  return { service: raw.service, page: raw.page, gate, review, upload, publication, job, ...file,
+    ...(serviceRun && serviceRun !== job ? { serviceRun } : {}) }
 }
 
 // A job receipt and a passing review are independent facts. Decode the
@@ -233,8 +259,11 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const delivery = readDelivery(raw.delivery, fields, published)
   const preview = delivery?.page !== false && isRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
     && /^[a-f0-9]{64}$/.test(raw.preview.revision) ? raw.preview.revision : undefined
+  const count = isRecord(raw.preview) ? raw.preview.view_count : undefined
+  const views = typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined
   const scope = reportedScope(fields)
-  const local = { step, kind, failed: failure !== null, preview, scope,
+  const local = { step, kind, failed: failure !== null,
+    preview: count === undefined || views ? preview : undefined, views, scope, rounds: readRounds(raw.rounds),
     deliveryUnreadable: 'delivery' in raw && !delivery,
     discord: milestone && discord ? { milestone, delivery: discord } : null }
   // Keep local work and the independent review visible, even in history.
@@ -242,9 +271,11 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   if (scope === 'conflict') return { ...local, deliveryConflict: true, href: null, headline: failure ?? '제출 상태 확인 필요',
     detail: '제출 설정과 전송 기록이 다릅니다. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
   const url = published && (!('delivery' in raw) || delivery?.publication === 'published') ? publicLink(raw.public_url) : null
-  return { ...local, headline: failure ?? headline, delivery,
+  const askId = kind === 'waiting' && delivery?.page && delivery.gate === 'passed' && delivery.review === 'passed'
+    && delivery.publication !== 'published' ? line(raw.ask_id) : null
+  return { ...local, headline: failure ?? headline, delivery, ...(askId ? { askId } : {}),
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,
-    href: url !== delivery?.job ? url : null }
+    href: url !== delivery?.job && url !== delivery?.serviceRun ? url : null }
 }
 
 export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopRun[] {

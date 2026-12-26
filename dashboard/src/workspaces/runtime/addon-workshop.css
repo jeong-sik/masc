@@ -251,6 +251,13 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
   border-bottom: 1px solid var(--line-1);
 }
 .lw-preview-head b { margin-right: auto; }
+.lw-preview-head { flex-wrap: wrap; }
+.lw-plates { display: flex; align-items: center; gap: var(--sp-2); font-variant-numeric: tabular-nums; }
+.lw-plates button { min-height: 36px; }
+.lw-view-count { margin-left: var(--sp-2); padding-left: var(--sp-2); border-left: 1px solid currentColor; }
+@media (max-width: 640px) {
+  .lw-plates { order: 1; justify-content: space-between; width: 100%; }
+}
 .lw-preview-head button { flex: none; }
 .lw-phone[aria-pressed="true"] { color: var(--ok-fg); background: var(--bg-2); }
 /* The frame shows an authored page. Keep the preview's own canvas intact. */

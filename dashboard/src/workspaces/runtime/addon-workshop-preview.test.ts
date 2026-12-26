@@ -182,6 +182,33 @@ it('keeps archived reports visible when private reads are not available', () => 
   expect(request).not.toHaveBeenCalled()
 })
 
+it('requests only the selected view and refuses a reply from another view of the same revision', async () => {
+  const entry = { ...row, fields: { ...row.fields, workshop: { ...progress, preview: { ...preview, view_count: 2 } } } }
+  request.mockImplementationOnce(async () => answer({ ...reply, view_count: 2, view: 0 }))
+    .mockImplementationOnce(async () => answer({ ...reply, view_count: 2, view: 0 }))
+  render(mount([entry]))
+  fireEvent.click(screen.getByRole('button', { name: /전체 페이지 미리보기/ }))
+  await openFrame()
+  fireEvent.click(screen.getByRole('button', { name: '다음 그림' }))
+  await screen.findByRole('alert')
+  expect(screen.queryByTitle('전체 페이지 미리보기')).toBeNull()
+  expect(request.mock.calls.map(([, init]) => JSON.parse(String(init.body)).arguments.arguments)).toEqual(
+    [0, 1].map(view => ({ operation: 'read', run: 'one', expected_revision: preview.revision, view })))
+})
+
+it('keeps a submission and the service run separate from the live page and never exposes a verdict as a decision', () => {
+  const entry = { ...row, fields: { ...row.fields, publication: 'published', status: 'ok',
+    workshop: { ...progress, ask_id: 'closed-card', delivery: {
+      ...delivery, review: 'passed', publication: 'published', run_url: 'https://example.invalid/runs/new',
+    } } } }
+  const run = workshopRuns('studio', [entry])[0]!
+  expect(run.progress.askId).toBeUndefined()
+  render(mount([entry]))
+  for (const href of [page, 'https://example.invalid/runs/new', delivery.job_url]) {
+    expect(screen.getAllByRole('link').some(link => link.getAttribute('href') === href)).toBe(true)
+  }
+})
+
 it('loads only after an administrator clicks and verifies the exact target before isolating markup', async () => {
   const view = render(mount())
   expect(request).not.toHaveBeenCalled()

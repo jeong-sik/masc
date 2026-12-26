@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
 import {
-  downloadAttachment, downloadDocumentRenditionPdf, fetchAttachmentBlob,
+  downloadAttachment, downloadDocumentRenditionPdf, fetchAttachmentBlob, fetchAttachmentPlayback,
   fetchDocumentPageBlob, uploadAttachment,
 } from './attachments'
 
@@ -22,6 +22,65 @@ afterEach(() => {
 })
 
 describe('Attachment session ownership', () => {
+  it('binds playback only after a one-byte same-origin read and does not buffer the probe', async () => {
+    workspaceTargets.value = [{ id: 'default', label: 'Default', baseUrl: '/ws/studio' }]
+    const cancelled = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes.slice(0, 1)) }, cancel: cancelled,
+    })
+    const response = new Response(body, {
+      status: 206, headers: { 'Content-Type': 'audio/mpeg', 'Content-Range': 'bytes 0-0/9372214' },
+    })
+    const buffer = vi.spyOn(response, 'arrayBuffer')
+    const fetchImpl = vi.fn<typeof fetch>(async () => response)
+    const result = await fetchAttachmentPlayback(file.url, 'audio', { fetchImpl })
+    const [url, init] = fetchImpl.mock.calls[0]!
+    expect(String(url)).toBe(new URL('/ws/studio' + file.url, location.origin).href)
+    expect(init).toMatchObject({ credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' })
+    expect(new Headers(init?.headers).get('range')).toBe('bytes=0-0')
+    expect(cancelled).toHaveBeenCalledOnce()
+    expect(buffer).not.toHaveBeenCalled()
+    expect(result).toEqual({ ok: true, value: { playbackUrl: url, totalBytes: 9372214 } })
+  })
+
+  it('uses a full response to a range request once on a server without range support', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes, { headers: { 'Content-Type': 'video/webm' } }))
+    const result = await fetchAttachmentPlayback(file.url, 'video', { fetchImpl })
+    expect(result).toMatchObject({ ok: true, value: { blob: { size: bytes.length, type: 'video/webm' } } })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [206, 'bytes 0-0/12', 'text/html'], [206, 'bytes 0-0/10', 'audio/mp4'],
+    [206, 'bytes 2-2/10', 'video/mp4'], [206, 'bytes 0-0/*', 'video/mp4'],
+    [206, 'bytes 0-0/0', 'video/webm'], [403, '', 'application/json'], [416, 'bytes */0', 'text/plain'],
+  ] as const)('rejects an unusable media response %s %s %s without a second read', async (status, range, type) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes, {
+      status, headers: { 'Content-Type': type, 'Content-Range': range },
+    }))
+    expect((await fetchAttachmentPlayback(file.url, 'video', { fetchImpl })).ok).toBe(false)
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('checks the session again while releasing a successful probe', async () => {
+    const fetchImpl = async () => new Response(new ReadableStream<Uint8Array>({
+      cancel() { bumpSessionEpoch() },
+    }), { status: 206, headers: { 'Content-Type': 'video/webm', 'Content-Range': 'bytes 0-0/23' } })
+    expect(await fetchAttachmentPlayback(file.url, 'video', { fetchImpl }))
+      .toMatchObject({ ok: false, error: { kind: 'epoch_stale' } })
+  })
+
+  it('never hands a legacy, derived or off-site path directly to a player', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes))
+    for (const path of [file.url + '?download=1', '/api/v1/media/' + id.slice(4)]) {
+      expect(await fetchAttachmentPlayback(path, 'audio', { fetchImpl }))
+        .toMatchObject({ ok: true, value: { blob: { size: bytes.length } } })
+    }
+    const rejected = await fetchAttachmentPlayback('https://external.invalid' + file.url, 'audio', { fetchImpl })
+    expect(rejected.ok).toBe(false)
+    expect(fetchImpl.mock.calls.map(([, init]) => new Headers(init?.headers).get('range'))).toEqual([null, null])
+  })
+
   it.each(['preview', 'thumbnail', 'download', 'page', 'pdf'] as const)(
     'stops a %s when the session changes while reading a successful body', async kind => {
       const response = new Response(bytes, { headers: { 'Content-Type': 'image/png' } })

@@ -595,15 +595,24 @@ export interface FetchAttachmentBlobOptions {
 }
 
 type AttachmentBytes = { readonly blob: Blob; readonly contentType: string; readonly disposition: string | null }
+type ByteRead = 'file' | 'thumbnail' | 'page' | 'pdf'
+type Playable = 'audio' | 'video'
+type AttachmentPlayback = AttachmentBytes | { readonly playbackUrl: string; readonly totalBytes: number }
 
 // Each caller has already checked the attachment ID and built its path.
 // A thumbnail and a document page must be raster images. Only rendition
 // endpoints return a structured document error.
+function readAttachmentBytes(
+  path: string, kind: ByteRead, opts: DocumentFetchOptions,
+): Promise<Result<AttachmentBytes, ApiError>>
+function readAttachmentBytes(
+  path: string, kind: Playable, opts: DocumentFetchOptions,
+): Promise<Result<AttachmentPlayback, ApiError>>
 async function readAttachmentBytes(
   path: string,
-  kind: 'file' | 'thumbnail' | 'page' | 'pdf',
+  kind: ByteRead | Playable,
   opts: DocumentFetchOptions,
-): Promise<Result<AttachmentBytes, ApiError>> {
+): Promise<Result<AttachmentPlayback, ApiError>> {
   const destination = parseUrl(resolveWorkspaceUrl(path), window.location.origin)
   if (!destination || destination.origin !== window.location.origin) {
     return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 첨부는 불러올 수 없습니다.', retryable: false })
@@ -613,12 +622,17 @@ async function readAttachmentBytes(
     const cancelled = transfer.interruption()
     if (cancelled) return err(cancelled)
     const fetchImpl = opts.fetchImpl ?? globalThis.fetch
+    const headers = buildAttachmentAuthHeaders('GET')
+    // A native player can send same-origin cookies but cannot reproduce
+    // custom request headers. Never put credentials in a media URL.
+    const probe = (kind === 'audio' || kind === 'video') && Object.keys(headers).length === 0
     const response = await fetchImpl(destination.href, {
       method: 'GET',
       credentials: 'same-origin',
       mode: 'same-origin',
       redirect: 'error',
-      headers: buildAttachmentAuthHeaders('GET'),
+      headers: probe ? { Range: 'bytes=0-0' } : headers,
+      ...(probe ? { cache: 'no-store' as const } : {}),
       signal: transfer.signal,
     })
     const afterHeaders = transfer.interruption()
@@ -638,6 +652,18 @@ async function readAttachmentBytes(
     const contentType = kind === 'pdf'
       ? 'application/pdf'
       : response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
+    if (probe && response.status === 206) {
+      const range = /^bytes 0-0\/([1-9]\d*)$/i.exec(response.headers.get('content-range') ?? '')
+      const totalBytes = Number(range?.[1])
+      await response.body?.cancel().catch(() => {})
+      const stopped = transfer.interruption()
+      if (stopped) return err(stopped)
+      if (!Number.isSafeInteger(totalBytes) || inferAttachmentKind(contentType) !== kind || response.redirected) {
+        return err({ kind: 'decode', status: response.status, code: 'invalid_playback_range',
+          message: '첨부 파일의 종류나 재생 구간을 확인할 수 없습니다.', retryable: false })
+      }
+      return ok({ playbackUrl: destination.href, totalBytes })
+    }
     if ((kind === 'thumbnail' || kind === 'page') && !isWorkspaceRasterMime(contentType)) {
       await response.body?.cancel().catch(() => {})
       return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 이미지 형식: ${contentType}`, retryable: false })
@@ -683,6 +709,17 @@ export async function fetchAttachmentBlob(
   }
   if (opts.download) queryParams.download = 1
   return readAttachmentBytes(appendAttachmentQuery(path, queryParams), opts.requireRasterImage ? 'thumbnail' : 'file', opts)
+}
+
+/** Probe only raw attachment paths. A server that ignores Range returns
+ *  the full file once, which the existing blob player can use directly. */
+export function fetchAttachmentPlayback(
+  path: string, kind: Playable, opts: DocumentFetchOptions = {},
+): Promise<Result<AttachmentPlayback, ApiError>> {
+  if (!isWorkspaceAttachmentPath(path) || path.includes('?') || path.includes('#')) {
+    return fetchAttachmentBlob(path, opts)
+  }
+  return readAttachmentBytes(path, kind, opts)
 }
 
 function defaultFilenameForMime(id: string, mimeType: string): string {

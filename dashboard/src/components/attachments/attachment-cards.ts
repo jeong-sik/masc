@@ -3,7 +3,7 @@
  * Markdown inline embeds (`markdown-embed-runtime.ts`), Chat, Board, Wiki, and
  * Published Artifacts.
  *
- * - `<AudioAttachmentCard>`: authenticated blob + Web Audio `<AudioWaveform>`
+ * - `<AudioAttachmentCard>`: session playback + Web Audio `<AudioWaveform>`
  *   peak scrubber (with abort, size, and duration guards), duration readout,
  *   Download, Copy ID, and retry.
  * - `<VideoAttachmentCard>`: authenticated `<video controls playsInline>` with
@@ -31,6 +31,7 @@ import {
 import {
   downloadAttachment,
   fetchAttachmentBlob,
+  fetchAttachmentPlayback,
   type AttachmentRef,
 } from '../../api/attachments'
 import { MusicOpenButton } from '../common/music-open'
@@ -40,6 +41,8 @@ import { copyToClipboard } from '../common/copyable-code'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { previewTrigger } from '../primitives/chat-preview-modal'
 import { MediaLightbox } from '../common/media-lightbox'
+import { useWorkspacePlayback } from '../common/use-workspace-playback'
+import { isWorkspaceAttachmentPath } from '../../lib/keeper-media'
 import {
   AudioWaveform,
   WAVEFORM_MAX_FILE_BYTES,
@@ -292,8 +295,8 @@ function playbackCard({ attachment, workspaceEpoch }: PlaybackCardProps, player:
 function usePlaybackUrl() {
   const active = useRef<string | null>(null)
   const [url, setUrl] = useState<string | null>(null)
-  const replace = useCallback((blob: Blob | null) => {
-    const next = blob && URL.createObjectURL(blob)
+  const replace = useCallback((source: Blob | string | null) => {
+    const next = typeof source === 'string' ? source : source && URL.createObjectURL(source)
     revokeUrlSafe(active.current)
     active.current = next
     setUrl(next)
@@ -311,11 +314,24 @@ export function AudioAttachmentCard(props: AudioAttachmentCardProps) {
   return playbackCard(props, AudioPlayer)
 }
 
+type Waveform =
+  | { readonly kind: 'available' | 'unavailable' }
+  | { readonly kind: 'loading'; readonly source: Blob | string }
+  | { readonly kind: 'ready'; readonly peaks: readonly number[] }
+
+async function waveformPeaks(source: Blob | string, signal: AbortSignal) {
+  const read = typeof source === 'string' ? await fetchAttachmentBlob(source, { signal }) : null
+  const blob = typeof source === 'string' ? (read?.ok ? read.value.blob : null) : source
+  if (signal.aborted || !blob || !blob.size || blob.size > WAVEFORM_MAX_FILE_BYTES) return null
+  const buffer = await blob.arrayBuffer()
+  return signal.aborted ? null : decodeAudioWaveformPeaks(buffer)
+}
+
 function AudioPlayer({ attachment, epoch }: PlaybackSource) {
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
-  const audioRef = useRef<HTMLAudioElement>(null)
   const [srcUrl, setAudio] = usePlaybackUrl()
-  const [wavePeaks, setWavePeaks] = useState<readonly number[] | null>(null)
+  const audioRef = useWorkspacePlayback<HTMLAudioElement>(srcUrl, epoch)
+  const [waveform, setWaveform] = useState<Waveform | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
   const [durationSec, setDurationSec] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
@@ -329,25 +345,26 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
     const ctrl = new AbortController()
     setLoading(true)
     setError(null)
-    setWavePeaks(null)
+    setWaveform(null)
     setCurrentTime(0)
     setDurationSec(null)
 
-    void fetchAttachmentBlob(attachment.url, { signal: ctrl.signal })
+    void fetchAttachmentPlayback(attachment.url, 'audio', { signal: ctrl.signal })
       .then((res) => {
-        if (ctrl.signal.aborted) return
+        if (ctrl.signal.aborted || !isEpochCurrent(epoch)) return
         if (!res.ok) {
           setError(res.error.message)
           return
         }
-        const blob = res.value.blob
-        setAudio(blob)
-        if (blob.size > 0 && blob.size <= WAVEFORM_MAX_FILE_BYTES && typeof blob.arrayBuffer === 'function') {
-          void blob.arrayBuffer().then(async (buf) => {
-            if (ctrl.signal.aborted) return
-            const peaks = await decodeAudioWaveformPeaks(buf)
-            if (!ctrl.signal.aborted && peaks) setWavePeaks(peaks)
-          }).catch(() => undefined)
+        if ('playbackUrl' in res.value) {
+          setAudio(res.value.playbackUrl)
+          // Decoding a waveform needs the whole file. Keep that separate
+          // from starting or seeking a range-backed player.
+          if (res.value.totalBytes <= WAVEFORM_MAX_FILE_BYTES) setWaveform({ kind: 'available' })
+        } else {
+          const { blob } = res.value
+          setAudio(blob)
+          if (blob.size <= WAVEFORM_MAX_FILE_BYTES) setWaveform({ kind: 'loading', source: blob })
         }
       })
       .catch((err) => {
@@ -359,6 +376,17 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
       })
     return () => ctrl.abort()
   }, [attachment.url, epoch, inView, attempt, setAudio])
+
+  useEffect(() => {
+    if (waveform?.kind !== 'loading' || !isEpochCurrent(epoch)) return
+    const ctrl = new AbortController()
+    void waveformPeaks(waveform.source, ctrl.signal).catch(() => null).then(peaks => {
+      if (ctrl.signal.aborted || !isEpochCurrent(epoch)) return
+      if (peaks) setWaveform({ kind: 'ready', peaks })
+      else setWaveform(typeof waveform.source === 'string' ? { kind: 'unavailable' } : null)
+    })
+    return () => ctrl.abort()
+  }, [waveform, epoch])
 
   const badge = audioFormatBadge(attachment.mime_type, attachment.filename)
   const origin = formatAttachmentOrigin(attachment.origin)
@@ -427,23 +455,32 @@ function AudioPlayer({ attachment, epoch }: PlaybackSource) {
           ref=${audioRef}
           className="att-audio-player"
           controls
-          src=${srcUrl}
           preload="metadata"
           onLoadedMetadata=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onDurationChange=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onTimeUpdate=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onError=${() => {
             setAudio(null)
-            setWavePeaks(null)
+            setWaveform(null)
             setDurationSec(null)
             setError('브라우저에서 이 오디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
           }}
         />
       `}
-      ${srcUrl && wavePeaks && html`
+      ${srcUrl && waveform?.kind === 'available' && html`
+        <button type="button" className="btn-ghost btn-compact"
+          onClick=${() => setWaveform({ kind: 'loading', source: attachment.url })}>파형 보기</button>
+      `}
+      ${srcUrl && waveform?.kind === 'loading' && typeof waveform.source === 'string' && html`
+        <span role="status">파형을 불러오는 중…</span>
+      `}
+      ${srcUrl && waveform?.kind === 'unavailable' && html`
+        <span role="status">파형을 표시할 수 없습니다.</span>
+      `}
+      ${srcUrl && waveform?.kind === 'ready' && html`
         <${AudioWaveform}
           audioRef=${audioRef}
-          peaks=${wavePeaks}
+          peaks=${waveform.peaks}
           currentTime=${currentTime}
           duration=${durationSec ?? 0}
         />
@@ -460,11 +497,11 @@ export function VideoAttachmentCard(props: VideoAttachmentCardProps) {
 
 function VideoPlayer({ attachment, epoch }: PlaybackSource) {
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
-  const videoRef = useRef<HTMLVideoElement>(null)
   const retry = useRef<HTMLButtonElement>(null)
   const cardTitle = useRef<HTMLDivElement>(null)
   const returnToRetry = useRef(false)
   const [videoUrl, setVideo] = usePlaybackUrl()
+  const videoRef = useWorkspacePlayback<HTMLVideoElement>(videoUrl, epoch)
   const [posterUrl, setPoster] = usePlaybackUrl()
   const [naturalDims, setNaturalDims] = useState<{ readonly w: number; readonly h: number } | null>(
     attachment.width && attachment.height ? { w: attachment.width, h: attachment.height } : null,
@@ -494,14 +531,14 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
     setLoading(true)
     setError(null)
 
-    void fetchAttachmentBlob(attachment.url, { signal: ctrl.signal })
+    void fetchAttachmentPlayback(attachment.url, 'video', { signal: ctrl.signal })
       .then((res) => {
-        if (ctrl.signal.aborted) return
+        if (ctrl.signal.aborted || !isEpochCurrent(epoch)) return
         if (!res.ok) {
           setError(res.error.message)
           return
         }
-        setVideo(res.value.blob)
+        setVideo('playbackUrl' in res.value ? res.value.playbackUrl : res.value.blob)
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return
@@ -511,6 +548,12 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
         if (!ctrl.signal.aborted) setLoading(false)
       })
 
+    return () => ctrl.abort()
+  }, [attachment.url, epoch, inView, attempt, setVideo])
+
+  useEffect(() => {
+    if (!videoUrl || !isEpochCurrent(epoch) || !isWorkspaceAttachmentPath(attachment.url)) return
+    const ctrl = new AbortController()
     void fetchAttachmentBlob(attachment.url, {
       maxPx: 640,
       format: 'png',
@@ -518,13 +561,13 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
       signal: ctrl.signal,
     })
       .then((res) => {
-        if (ctrl.signal.aborted || !res.ok) return
+        if (ctrl.signal.aborted || !isEpochCurrent(epoch) || !res.ok) return
         setPoster(res.value.blob)
       })
       .catch(() => undefined)
 
     return () => ctrl.abort()
-  }, [attachment.url, epoch, inView, attempt, setPoster, setVideo])
+  }, [attachment.url, epoch, videoUrl, setPoster])
 
   const handleDownload = useCallback(async () => {
     if (downloading) return
@@ -570,7 +613,6 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
                   controls
                   playsInline
                   preload="metadata"
-                  src=${videoUrl}
                   poster=${posterUrl ?? undefined}
                   onLoadedMetadata=${(e: SyntheticEvent) => {
                     const el = e.currentTarget as HTMLVideoElement
@@ -663,7 +705,7 @@ function VideoPlayer({ attachment, epoch }: PlaybackSource) {
         <${MediaLightbox}
           title=${title}
           subtitle=${meta}
-          content=${{ kind: 'video', src: videoUrl, poster: posterUrl }}
+          content=${{ kind: 'video', src: videoUrl, poster: posterUrl, workspaceEpoch: epoch }}
           errorBanner=${error}
           actions=${html`
             <button type="button" className="btn-ghost btn-compact" aria-disabled=${downloading}

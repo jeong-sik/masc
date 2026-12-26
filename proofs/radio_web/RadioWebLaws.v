@@ -614,8 +614,16 @@ Theorem offers_stay_in_bounds :
     discover usual most blank asked = Search_for count ->
     1 <= count <= most.
 Proof.
-  intros usual most [] [] count H E; cbn [discover] in E;
-    inversion E; subst; lia.
+  intros usual most blank asked n [low high] E.
+  assert (room : 1 <= most) by (exact (Nat.le_trans _ _ _ low high)).
+  unfold discover in E. destruct blank; [discriminate E |].
+  destruct asked as [| | |amount].
+  - injection E as E. subst n. split; assumption.
+  - discriminate E.
+  - injection E as E. subst n. split; [reflexivity | exact room].
+  - injection E as E. subst n.
+    split; [apply Nat.le_max_l |].
+    apply Nat.max_lub; [exact room | apply Nat.le_min_r].
 Qed.
 
 (** The page can carry a video in addition to the typed request. A

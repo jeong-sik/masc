@@ -352,6 +352,26 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     expect(where('mine')).not.toContain('person_5f2c')
   })
 
+  it('keeps counts, lamps and the active card in sync when a turn stops being observable', () => {
+    const row = makeKeeper('idle', { active_turn: runningTurn({ taskId: null, tail: '작업 끝' }) })
+    const facts = { tasks: [], goals: [], rack: null }
+    const current = buildLanesList({ ...facts, keepers: [row] })
+    expect(current.activityByKeeper.get(row.name)).toBe('turning')
+    expect(current.keepers[0]?.statusKind).toBe('running')
+    for (const unseen of [
+      buildLanesList({ ...facts, keepers: [row], turns: 'unseen' }),
+      buildLanesList({ ...facts, keepers: [{ ...row, turn_unread: true }] }),
+    ]) {
+      expect(unseen.activityByKeeper.get(row.name)).toBe('unobserved')
+      expect(unseen.keepers).toEqual([])
+      expect(unseen.summary).toMatchObject({ runningKeeperCount: 0, unreadTurnCount: 1 })
+    }
+    const mixed = buildLanesList({ ...facts, keepers: [row, makeKeeper('running', { turn_unread: true }),
+      makeKeeper('paused', { turn_unread: true, paused: true })] })
+    expect(mixed.summary).toMatchObject({ runningKeeperCount: 1, unreadTurnCount: 1, keeperCount: 3 })
+    expect(mixed.activityByKeeper.get('paused')).toBe('down')
+  })
+
   it('gives a card to a Keeper that runs a turn or holds work, and none to one that only waits', () => {
     const snap = buildLanesList({
       keepers: [

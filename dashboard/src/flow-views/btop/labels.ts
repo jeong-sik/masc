@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, amountParts, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
-import { DAY_SLOTS, HALF_HOUR_SEC, sourcesOf, type FlowScene, type SceneFlow } from '../scene'
+import { activityCount, DAY_SLOTS, HALF_HOUR_SEC, sourcesOf, type FlowScene, type SceneFlow } from '../scene'
 import { heat, shade } from './colours'
 import { chipNumber, chipSays, mustSay, type FlowChip, type FlowRow } from './flow-rows'
 import type { AskPlace } from './head'
@@ -104,12 +104,13 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
     place(scene, plan) {
       const { head, width, side, column } = plan
       asks.sync(head.asks)
-      const total = scene.keepers.length, order = ['turning', 'down', 'idle', 'resting', 'unobserved'], unseen = scene.keepers.filter((k) => k.activity === 'unobserved').length
+      const total = scene.keepers.length, order = ['turning', 'down', 'idle', 'resting', 'unobserved']
+      const { running: turning, unread: unseen, kind } = activityCount(scene.keepers)
       numbers.style.right = `${side}px`
       numbers.classList.toggle('small', head.numbers.small)
-      const number = working.querySelector('.num'), turning = scene.keepers.filter((k) => k.activity === 'turning').length
+      const number = working.querySelector('.num')
       // A stopped Keeper is known to be stopped even when no turn could be read. That nobody works is said only when every turn was read.
-      const said = turning > 0 || unseen === 0, count = amount(said ? turning : total)
+      const said = kind !== 'unknown', count = amount(said ? turning : total)
       working.hidden = total === 0
       put(working.querySelector('.what'), !said ? 'Keeper · 작업 모름' : unseen > 0 ? `일합니다 · ${amount(unseen)}명 모름` : '일합니다')
       if (number?.firstChild?.nodeType === Node.TEXT_NODE) number.firstChild.textContent = count

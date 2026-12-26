@@ -6,7 +6,7 @@
  * not say. A look leaves it out or marks it as unknown. It never draws it as 0.
  */
 
-import type { KeeperActivity } from '../lib/keeper-activity'
+import { countActivity, type KeeperActivity } from '../lib/keeper-activity'
 
 export const HALF_HOUR_SEC = 1800
 /** Half hours in the last day, the one still running among them. */
@@ -160,6 +160,9 @@ export interface FlowScene {
   /** Lines a hand just laid. The server has not answered yet. */
   readonly laying: readonly { readonly flow: string; readonly keeper: string }[]
 }
+
+export const activityCount = (keepers: readonly SceneKeeper[]) =>
+  countActivity(keepers.map(keeper => keeper.activity))
 
 /** A Keeper with at least this much work waiting is worth a large place. */
 export const MUCH_BACKLOG = 20

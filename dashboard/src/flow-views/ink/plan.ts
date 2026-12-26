@@ -3,7 +3,8 @@
 import type { Grip, Ground } from '../kit/hand'
 import { amount, type Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
-import type { FlowScene, SceneAsk, SceneFlow } from '../scene'
+import { runningCount } from '../../lib/keeper-activity'
+import { activityCount, type FlowScene, type SceneAsk, type SceneFlow } from '../scene'
 import { shapeOf, type Candle } from './candle'
 import type { Area } from './easel'
 import { FONT } from './faces'
@@ -46,9 +47,9 @@ const roomOf = ({ width: w, height: h }: Pick<StageSize, 'width' | 'height'>, sc
 
 export function planOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, held: Held | null, candle: (keeper: string) => Candle | null, textHeight: (ask: SceneAsk, width: number) => number, measure: Measure): { readonly plan: Plan; readonly held: Held } {
   const fresh = roomOf(size, scene), room = held === null ? fresh : { ...fresh, foot: held.foot }, flows = scene.flows ?? []
-  // Somebody who is down is known to be down even when nobody's turns could be read.
-  const { k } = room, blind = scene.keepers.some((one) => one.activity === 'unobserved') && scene.keepers.every((one) => one.activity === 'unobserved' || one.activity === 'down')
-  const works = blind ? '?' : amount(scene.keepers.filter((one) => one.activity === 'turning').length), all = `/${amount(scene.keepers.length)}`, high = 62 * Math.max(k, 0.8)
+  const { k } = room, { kind, running: turning, unread } = activityCount(scene.keepers)
+  const works = kind === 'unknown' ? '?' : runningCount(turning, unread, amount)
+  const all = `/${amount(scene.keepers.length)}`, high = 62 * Math.max(k, 0.8)
   const head = { works, all, size: high, area: { x: 28 * k + 6, y: 22 * k, w: numberWidth(works.padStart(2, '0'), high) + numberWidth(all, high * 0.64) + 8, h: high + 40 * Math.max(k, 0.8) } }
   // On a day on which nothing ran there would be no mountains at all, so then all of them stand there as bare stone.
   // A line that is being laid runs from a mountain, whatever the flow has brought.

@@ -64,6 +64,7 @@ import {
   type KeeperCards,
 } from './patchbay-keeper-cards'
 import { Judges } from './patchbay-judges'
+import { ModelSeats } from './patchbay-model-seats'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
@@ -71,9 +72,10 @@ import {
   filterPatchByGoal,
   formatCableRecordKo,
   judgesToolCalls,
-  parseOutJack,
+  isFusionSeat,
   renderPatchToml,
   shortJackLabel,
+  type PanelMemberKind,
   type PatchbayAddonPort,
   type PatchbayGroup,
   type PatchbayJudge,
@@ -1135,6 +1137,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       `}
 
+      ${!inWalkthrough && draft && utilities.some(isFusionSeat) && html`
+        <${ModelSeats}
+          key=${`panel:${draft.id}`}
+          utilities=${utilities}
+          editable=${isAdmin && !rights.shapeLocked && !owned}
+          onChange=${modules.changeSeat}
+          onAdd=${(panel: string, kind: PanelMemberKind) => {
+            showRackView('shelf')
+            modules.addMember(panel, kind)
+          }}
+          onRemove=${modules.removeControl}
+          onRemovePanel=${modules.removePanel}
+        />
+      `}
+
       ${showToml && draft !== null && html`
         <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
@@ -1187,7 +1204,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRosterOf(groups, draft?.cables ?? NO_CABLES, keeperCards)}
-          fusionAvailable=${isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
+          fusionAvailable=${isAdmin && utilities.some(isFusionSeat)}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
           webhookByAddress=${webhooks.byModule}

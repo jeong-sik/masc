@@ -7,7 +7,6 @@ const SWITCH_OF: Readonly<Record<string, string>> = {
   'workspace_cleanup.builds_retention_sec': 'workspace_cleanup.builds',
   'workspace_cleanup.remote_retention_sec': 'workspace_cleanup.remote',
   'workspace_cleanup.remote_timeout_sec': 'workspace_cleanup.remote',
-  fusion: 'fusion.enabled',
   otel: 'otel.enabled',
   process_memory_log: 'process_memory_log.enabled',
   typesafeai: 'typesafeai.enabled',

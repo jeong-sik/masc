@@ -8,7 +8,6 @@ type catalog =
   ; keepers : string list
   ; groups : FC.slug list
   ; goals : string list
-  ; fusions : FC.slug list
   ; sub_boards : FC.slug list
   ; schedules : string list
   ; tools : string list
@@ -67,7 +66,7 @@ let context ~is_admin ~catalog ~peers (doc : Patchbay_toml.patch_doc) :
   ; known_keepers = catalog.keepers
   ; known_groups = catalog.groups
   ; known_goals = catalog.goals
-  ; known_fusions = catalog.fusions
+  ; known_fusions = Patchbay_fusion_wiring.presets ~utilities:doc.utilities
   ; known_sub_boards = catalog.sub_boards
   ; known_schedules = catalog.schedules
   ; known_tools = catalog.tools
@@ -97,7 +96,7 @@ let utility_after ~(doc : Patchbay_toml.patch_doc) (decl : Patchbay_drop_board.u
   | Some declared -> Ok declared
   | None -> (
       match decl.kind with
-      | FC.Util_fusion_seat -> Error "a Fusion seat must come from its configured preset"
+      | FC.Util_fusion_seat -> Error "a panel seat needs its declaration in the patch"
       | FC.Util_switch branches ->
           Ok
             ( decl.id

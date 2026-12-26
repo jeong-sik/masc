@@ -9,7 +9,7 @@ import { shownScope } from './patchbay-hidden-modules'
 import {
   DOMAIN_SOURCES,
   isGoalSource,
-  parseInJack,
+  isFusionSeat,
   parseOutJack,
   type PatchbayAddonPort,
   type PatchbayCable,
@@ -54,11 +54,6 @@ export interface GoalSource {
   readonly jacks: ReadonlySet<string>
   /** The server offers it now. A saved cable keeps the socket of a goal that is gone. */
   readonly offered: boolean
-}
-
-export interface FusionProfile {
-  readonly id: string
-  readonly outputs: ReadonlySet<string>
 }
 
 export interface ShelfKeeper {
@@ -117,36 +112,6 @@ function goalSourcesOf(
   for (const { jack } of outJacks) add(jack, true)
   for (const cable of cables) add(cable.fromJack, false)
   return [...sources.values()]
-}
-
-function fusionProfilesOf(
-  mounted: readonly string[],
-  outJacks: readonly PatchbayOutJack[],
-  cables: readonly PatchbayCable[],
-): readonly FusionProfile[] {
-  const profiles = new Map<string, Set<string>>()
-  const ports = (id: string) => {
-    const existing = profiles.get(id)
-    if (existing) return existing
-    const outputs = new Set<string>()
-    profiles.set(id, outputs)
-    return outputs
-  }
-  for (const address of mounted) {
-    const owner = parseModuleAddr(address)
-    if (owner?.kind === 'fusion') ports(owner.id)
-  }
-  for (const output of outJacks) {
-    const out = parseOutJack(output.jack)
-    if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
-  }
-  for (const cable of cables) {
-    const out = parseOutJack(cable.fromJack)
-    const input = parseInJack(cable.toJack)
-    if (out?.owner.kind === 'fusion') ports(out.owner.id).add(out.portName)
-    if (input?.target.kind === 'fusion') ports(input.target.id)
-  }
-  return [...profiles].map(([id, outputs]) => ({ id, outputs }))
 }
 
 function scheduleIdsOf(mounted: readonly string[], cables: readonly PatchbayCable[]): readonly string[] {
@@ -228,7 +193,7 @@ export interface ShelfModules {
   readonly sources: readonly DomainSource[]
   readonly goalSources: readonly GoalSource[]
   readonly schedules: readonly string[]
-  readonly fusions: readonly FusionProfile[]
+  readonly fusions: readonly string[]
   readonly topAddons: readonly PatchbayAddonPort[]
   readonly botAddons: readonly PatchbayAddonPort[]
   /** Null when the tools card is off the shelf. In 편집 it stays when no tool matches the search, to say so. */
@@ -296,7 +261,7 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
   const outJacks = snapshot?.outJacks ?? NO_OUT_JACKS
   const goalSources = useMemo(() => goalSourcesOf(outJacks, cables), [outJacks, cables])
   const domainSources = useMemo(() => domainSourcesOf(wiredModuleKeys), [wiredModuleKeys])
-  const fusions = useMemo(() => fusionProfilesOf(mounted ?? [], outJacks, cables), [mounted, outJacks, cables])
+  const fusions = useMemo(() => [...new Set(draft?.utilities.filter(isFusionSeat).map((seat) => seat.fusionPreset))], [draft?.utilities])
   const schedules = useMemo(() => scheduleIdsOf(mounted ?? [], cables), [mounted, cables])
   const directKeepers = useMemo(
     () => directKeepersOf(groups, keeperNames, cables, wiredModuleKeys),
@@ -319,7 +284,7 @@ export function useShelfModules(input: ShelfModulesInput): ShelfModules {
     sources: drawn(showDomain, domainSources, (d) => d.address),
     goalSources: drawn(showDomain, goalSources, (goal) => goal.address),
     schedules: drawn(all, schedules, scheduleKey),
-    fusions: drawn(showPlugins, fusions, (profile) => fusionKey(profile.id)),
+    fusions: drawn(showPlugins, fusions, fusionKey),
     topAddons: drawn(showPlugins, addons.top, addonKey),
     botAddons: drawn(showPlugins, addons.bot, addonKey),
     tools: showTools && (!viewing || tools.length > 0) ? tools : null,

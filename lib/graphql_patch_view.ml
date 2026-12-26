@@ -55,11 +55,17 @@ type switch_branch_view = {
   branch_filter : string;
 }
 
+type model_seat = {
+  model : Patchbay_panel.model;
+  min_answered : int option;
+}
+
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
   fusion_preset : string option;
   fusion_member : string option;
+  model_seat : model_seat option;
   utility_gate : string option;
   branches : switch_branch_view list;
   utility_out_jacks : Offered_jacks.out_jack_view list;
@@ -346,24 +352,24 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
             (Patchbay_signal.utility_out_ports spec)
         in
         match spec with
-        | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
-            let utility_kind, fusion_member =
+        | `Fusion_seat (seat : Patchbay_panel.t) ->
+            let utility_kind, fusion_member, model_seat =
               match seat.role with
-              | Patchbay_signal.Fusion_input -> (Utility_fusion_input, None)
-              | Patchbay_signal.Fusion_panel id ->
-                  (Utility_fusion_panel, Some id)
-              | Patchbay_signal.Fusion_first_judge id ->
-                  (Utility_fusion_judge, Some id)
-              | Patchbay_signal.Fusion_final_judge ->
-                  (Utility_fusion_final, None)
-              | Patchbay_signal.Fusion_output -> (Utility_fusion_output, None)
+              | Input -> Utility_fusion_input, None, None
+              | Panel (id, model) ->
+                  Utility_fusion_panel, Some id, Some { model; min_answered = None }
+              | First_judge (id, model) ->
+                  Utility_fusion_judge, Some id, Some { model; min_answered = None }
+              | Final_judge (model, minimum) ->
+                  Utility_fusion_final, None, Some { model; min_answered = Some minimum }
+              | Output -> Utility_fusion_output, None, None
             in
             {
               utility_id;
               utility_kind;
-              fusion_preset =
-                Some (Patchbay_first_class.slug_to_string seat.preset);
+              fusion_preset = Some (Patchbay_first_class.slug_to_string seat.preset);
               fusion_member;
+              model_seat;
               utility_gate = None;
               branches = [];
               utility_out_jacks;
@@ -374,6 +380,7 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               utility_kind = Utility_gate;
               fusion_preset = None;
               fusion_member = None;
+              model_seat = None;
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
               utility_out_jacks;
@@ -393,6 +400,7 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               utility_kind = Utility_switch;
               fusion_preset = None;
               fusion_member = None;
+              model_seat = None;
               utility_gate = None;
               branches;
               utility_out_jacks;

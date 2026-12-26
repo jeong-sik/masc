@@ -59,7 +59,6 @@ type order = {
   steps : step list;
   answers_now <json name="answersNow"> : position nullable;
   resumes_at <json name="resumesAt"> : float nullable;
-  fusion_seats <json name="fusionSeats"> : string list;
   goes_on_to_spare <json name="goesOnToSpare"> : bool;
   spare_unreached <json name="spareUnreached"> : int list;
 }

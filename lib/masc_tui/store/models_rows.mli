@@ -55,8 +55,7 @@ val first : section -> t list -> int option
 type orders = {
   used : order list;  (** The default first and the spare last. *)
   unused : order list;
-      (** No Keeper walks it, no Fusion seat names it, and it is neither the
-          default nor the spare. *)
+      (** No Keeper walks it, and it is neither the default nor the spare. *)
 }
 
 val orders : Wire_models.t -> orders

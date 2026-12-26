@@ -71,11 +71,6 @@ val build_invocation :
   prompt:string ->
   (patchbay_fusion_invocation, string) result
 
-(** Select the configured profile for this Patchbay address while preserving
-    the admitted request and prompt. *)
-val with_configured_preset :
-  patchbay_fusion_invocation -> Fusion_policy.Validated_preset.t -> patchbay_fusion_invocation
-
 (** Downstream output port of a [fusion:<slug>] module. *)
 type emit_port =
   | Emit_settled

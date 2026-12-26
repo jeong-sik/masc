@@ -376,7 +376,7 @@ let () =
    with
    | Ok () -> ()
    | Error (first, rest) -> error (String.concat "; " (first :: rest)));
-  let config_path = Masc.Fusion_config_loader.runtime_toml_path ~base_path in
+  let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let cfg =
     if String.trim cfg.prompt <> "" then cfg
     else

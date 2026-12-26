@@ -5,12 +5,7 @@
    a parsed value destroys operator documentation. This module edits the original
    text at line granularity: it locates a target table by header, replaces or
    appends exactly the key line(s) being changed, and passes every other line —
-   comments, blanks, other keys, other tables — through unchanged.
-
-   The primitives originate from the runtime.toml routing/assignment editor in
-   [Runtime]; they are hoisted here as the single home for comment-preserving TOML
-   editing so the fusion settings writer can reuse them without
-   depending on the runtime library. [Runtime] delegates to these. *)
+   comments, blanks, other keys, other tables — through unchanged. *)
 
 open Result.Syntax
 

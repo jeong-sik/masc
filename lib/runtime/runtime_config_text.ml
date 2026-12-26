@@ -7,7 +7,6 @@ let runtime_table = Runtime_toml_namespace.(key Runtime)
 let egress_table = Runtime_toml_namespace.(key Egress)
 let assignments_path = [ runtime_table; "assignments" ]
 let assignments_table = String.concat "." assignments_path
-let fusion_presets_table = Runtime_toml_namespace.(path Fusion) "presets"
 
 (* Every writer below replaces a span it located by structural lines. A value
    left open runs that span to the end of the file, and a stray bracket in a
@@ -167,26 +166,17 @@ let remove_egress_allow_text content ~keeper_name =
   Ok (Toml_line_editor.join_lines updated_lines ~trailing_newline:true)
 ;;
 
-(* A place in runtime.toml that names an order: a keeper's route is its
-   assignment or, without one, the default, an operator Keeper's turn walks the
-   spare after its route, and a Fusion run finds each seat's order when it
-   reaches it. A job and a media seat hold their own steps, so they are not
-   here. *)
+(* A Keeper asks its assigned order, or the default when unassigned.
+   An operator Keeper can then ask the spare. *)
 type route_reference =
   | Keeper_assignment of string
   | Default_runtime
   | Spare_lane
-  | Fusion_seat of
-      { preset : string
-      ; seat : Fusion_policy.seat_kind
-      }
 
 let route_reference_to_string = function
   | Keeper_assignment keeper_name -> Printf.sprintf "[%s].%s" assignments_table keeper_name
   | Default_runtime -> "[runtime].default, which every keeper without an assignment walks"
   | Spare_lane -> "[runtime].spare, which operator keeper turns walk after their own route"
-  | Fusion_seat { preset; seat } ->
-    Printf.sprintf "[%s.%s].%s" fusion_presets_table preset (Fusion_policy.seat_kind_key seat)
 ;;
 
 (* The id is quoted exactly when TOML requires it: a bare key is
@@ -260,110 +250,15 @@ let remove_own_exec_ssh_endpoint_text content (config : Runtime_schema.config) ~
         | Toml_line_editor.Table_removal_refused refusal -> Error refusal))
 ;;
 
-(* Every place the config names an order, with the name. The Fusion
-   seats come from [Fusion_config.seat_routes_of_toml], which reads them
-   without validating the presets. *)
-let route_references (config : Runtime_schema.config) seats =
-  List.map (fun (keeper_name, target) -> Keeper_assignment keeper_name, target)
-    config.keeper_assignments
-  @ (match config.default_runtime_id with
-     | Some id -> [ Default_runtime, id ]
-     | None -> [])
-  @ (match config.spare_lane_id with
-     | Some id -> [ Spare_lane, id ]
-     | None -> [])
-  @ List.map
-      (fun (preset, seat, route) -> Fusion_seat { preset; seat }, String.trim route)
-      seats
-;;
-
-(* A preset naming the lane at two panel seats is one reference to report. *)
-let lane_references config seats ~lane_id =
-  List.fold_left
-    (fun found (reference, route) ->
-       if String.equal route lane_id && not (List.mem reference found)
-       then found @ [ reference ]
-       else found)
-    []
-    (route_references config seats)
-;;
-
-let fusion_seats references =
-  List.filter_map
-    (function
-      | Fusion_seat { preset; seat } -> Some (preset ^ "." ^ Fusion_policy.seat_kind_key seat)
-      | Keeper_assignment _ | Default_runtime | Spare_lane -> None)
-    references
-;;
-
-let lane_edit_toml content =
-  Result.map_error
-    (fun detail -> "runtime config parse failed: " ^ detail)
-    (Otoml.Parser.from_string_result content)
-;;
-
-(* The seats are read from the text under the lock, without validating the
-   presets: a preset that does not validate still names what it names, so an
-   error in another preset does not block a lane edit. Only a [fusion] whose
-   values have the wrong TOML type hides its seats, and then a lane edit
-   refuses rather than leave them pointing at a name that is gone. *)
-let lane_fusion_seats toml ~lane_id =
-  Fusion_config.seat_routes_of_toml toml
-  |> Result.map_error (fun error ->
-    Printf.sprintf
-      "lane %S cannot be edited while the seats of [fusion] cannot be read (%s): \
-       they may name the lane. Fix [fusion] first"
-      lane_id
-      (Fusion_config.config_error_message error))
-;;
-
-(* A seat is a route, so a rename rewrites every preset with a seat on the
-   lane through the Fusion writer, in the same text as the header. The writer
-   takes validated presets, so this needs [fusion] to load -- but only when a
-   seat names the lane; otherwise [fusion] is not read. A preset the writer
-   cannot address refuses the rename, and the refusal says the lane rename is
-   what reached it. *)
-let rename_fusion_seats text toml references ~lane_id ~new_lane_id =
-  let seat_presets =
-    List.filter_map
-      (function
-        | Fusion_seat { preset; _ } -> Some preset
-        | Keeper_assignment _ | Default_runtime | Spare_lane -> None)
-      references
+let order_references (config : Runtime_schema.config) ~order =
+  let names_order = String.equal order in
+  let named_by reference = function
+    | Some id when names_order id -> [ reference ]
+    | Some _ | None -> []
   in
-  match seat_presets with
-  | [] -> Ok text
-  | _ :: _ ->
-    let* (fusion : Fusion_policy.t) =
-      Fusion_config.of_toml toml
-      |> Result.map_error (fun errors ->
-        Printf.sprintf
-          "renaming order %S rewrites Fusion seats that name it, and [fusion] does not \
-           load (%s). Fix [fusion] first"
-          lane_id
-          (String.concat "; " (List.map Fusion_config.config_error_message errors)))
-    in
-    List.fold_left
-      (fun acc validated ->
-         let* text = acc in
-         let preset = Fusion_policy.Validated_preset.preset validated in
-         if not (List.mem preset.name seat_presets)
-         then Ok text
-         else (
-           let rename route =
-             if String.equal (String.trim route) lane_id then new_lane_id else route
-           in
-           let* renamed =
-             Fusion_policy.Validated_preset.of_preset
-               (Fusion_policy.map_seat_routes rename preset)
-             |> Result.map_error (fun invalid ->
-               Printf.sprintf "preset %s %s after the rename" preset.name
-                 (Fusion_policy.Validated_preset.invalid_to_string invalid))
-           in
-           Fusion_config_writer.upsert_preset text renamed
-           |> Result.map_error (fun error ->
-             Printf.sprintf "renaming order %S rewrites a seat of preset %s, and %s"
-               lane_id preset.name (Fusion_config_writer.error_message error))))
-      (Ok text)
-      fusion.presets
+  List.filter_map
+    (fun (keeper, target) -> if names_order target then Some (Keeper_assignment keeper) else None)
+    config.keeper_assignments
+  @ named_by Default_runtime config.default_runtime_id
+  @ named_by Spare_lane config.spare_lane_id
 ;;

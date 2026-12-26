@@ -8,13 +8,9 @@ val equal_node : node -> node -> bool
 val node_to_string : node -> string
 
 val nodes : Fusion_policy.Validated_preset.t -> node list
-val default : Fusion_policy.Validated_preset.t -> t
-(** Without first judges each panel feeds the preset judge. With first judges
-    each receives all panels, and their syntheses feed the preset judge. *)
 
 type error =
-  | Policy_denied of Fusion_types.deny_reason
-  | Profile_unavailable of string
+  | Invalid_declaration of string
   | Unknown_seat of Fusion_types.seat
   | Invalid_cable of cable
   | Duplicate_cable of cable
@@ -42,6 +38,5 @@ type plan = private {
 }
 
 val validate_preset : Fusion_policy.Validated_preset.t -> t -> (plan, error) result
-val validate : policy:Fusion_policy.t -> preset:string -> t -> (plan, error) result
 (** Every cable is checked. A seat runs only if it lies on a path from Input
     to Output. Each judge receives its own wired inputs in cable order. *)

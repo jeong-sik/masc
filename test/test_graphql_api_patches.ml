@@ -273,43 +273,35 @@ let test_patchbay_fusion_template_edit_and_save () =
   let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
   Masc_test_deps.with_workspace base_path @@ fun () ->
   mkdir_p config_root;
-  let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
-  write_raw runtime {|[fusion]
-enabled = true
-[fusion.presets.workshop]
-panel = ["review-one", "review-two"]
-panel_system_prompt = "Private panel prompt."
-judge = "review-final"
-judge_system_prompt = "Private judge prompt."
-[[fusion.presets.workshop.judges]]
-label = "left"
-model = "review-judge"
-system_prompt = "Left lens."
-[[fusion.presets.workshop.judges]]
-label = "right"
-model = "review-judge"
-system_prompt = "Right lens."
-|};
+  let recipient = "lead" in
+  declare_keeper ~base_path recipient;
+  let before = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore before) @@ fun () ->
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_raw config_path runtime_accounts_toml;
+  ok_or_fail "load only model orders" (Runtime.init_default ~config_path);
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let list_templates caller =
     exec_ok ~config ~caller {|{ patchbay { templates { templateId patch { toml
       utilities { id kind fusionPreset fusionMember } } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "templates" |> gql_list in
-  let is_workshop row = gql_member "templateId" row = `String "fusion-workshop" in
-  let row = List.find is_workshop (list_templates admin) |> gql_member "patch" in
-  Alcotest.(check bool) "raw operator Fusion catalog stays scoped" false
-    (List.exists is_workshop (list_templates worker));
+  let is_panel row = gql_member "templateId" row = `String "fusion-quorum" in
+  let row = List.find is_panel (list_templates admin) |> gql_member "patch" in
+  Alcotest.(check bool) "only operators receive model templates" false
+    (List.exists is_panel (list_templates worker));
   let seats = gql_list (gql_member "utilities" row) in
-  let seat kind member = List.find (fun u -> gql_member "kind" u = `String kind
-    && gql_member "fusionMember" u = member && gql_member "fusionPreset" u = `String "workshop") seats
+  let seat kind member =
+    List.find (fun u -> gql_member "kind" u = `String kind
+      && gql_member "fusionMember" u = member && gql_member "fusionPreset" u = `String "quorum") seats
     |> gql_member "id" |> gql_string in
-  let panel = seat "FUSION_PANEL" (`String "review-one") in
-  let judge = seat "FUSION_JUDGE" (`String (Fusion_policy.panelist_id ~label:"left" ~model:"review-judge")) in
+  let panel = seat "FUSION_PANEL" (`String "proposal") in
+  let judge = seat "FUSION_JUDGE" (`String "evidence") in
   let terminal = seat "FUSION_FINAL" `Null in
   let original = gql_member "toml" row |> gql_string in
-  let doc = match Patchbay_toml.parse_toml ~id:"editable-workshop" original with
+  let parse text = match Patchbay_toml.parse_toml ~id:"editable-workshop" text with
     | Ok doc -> doc | Error e -> Alcotest.fail (Patchbay_toml.parse_error_to_string e) in
+  let doc = parse original in
   let wire_from key = "utility:" ^ key ^ ".out.fire" and wire_to key = "utility:" ^ key ^ ".in.trigger" in
   let matches a b (c:Patchbay_signal.cable) =
     Patchbay_first_class.out_jack_to_string c.from_jack = wire_from a
@@ -318,33 +310,108 @@ system_prompt = "Right lens."
     (List.exists (matches panel judge) doc.cables);
   Alcotest.(check bool) "first judge feeds the configured final judge" true
     (List.exists (matches judge terminal) doc.cables);
-  let asker = "keeper:asker.in.inbox" in
-  let into (c:Patchbay_signal.cable) = Patchbay_first_class.in_jack_to_string c.to_jack in
-  Alcotest.(check (list string)) "both ends of the deliberation wait for a Keeper"
-    ["fusion:workshop.out.settled"; "fusion:workshop.out.degraded"]
-    (List.filter (fun c -> String.equal asker (into c)) doc.cables
-     |> List.map (fun (c:Patchbay_signal.cable) -> Patchbay_first_class.out_jack_to_string c.from_jack));
-  let seat_the_asker (c:Patchbay_signal.cable) =
-    if String.equal asker (into c)
-    then { c with to_jack = { c.to_jack with Patchbay_first_class.target = Patchbay_first_class.Mod_keeper "lead" } }
+  let module FC = Patchbay_first_class in
+  let preset = ok_or_fail "panel name" (FC.validate_slug "quorum") in
+  let from_panel (c : Patchbay_signal.cable) =
+    FC.equal_module_addr c.from_jack.owner (FC.Mod_fusion preset) in
+  let check_recipient name (patch : Patchbay_toml.patch_doc) =
+    let outputs = List.filter from_panel patch.cables in
+    let sends port (c : Patchbay_signal.cable) =
+      FC.equal_out_port c.from_jack.port port
+      && FC.equal_module_addr c.to_jack.target (FC.Mod_keeper name)
+      && FC.equal_in_port c.to_jack.port FC.In_keeper_inbox in
+    Alcotest.(check bool) ("both outcomes go only to " ^ name) true
+      (List.length outputs = 2
+       && List.exists (sends FC.Out_fusion_settled) outputs
+       && List.exists (sends FC.Out_fusion_degraded) outputs) in
+  check_recipient "asker" doc;
+  let seat_recipient (c : Patchbay_signal.cable) =
+    if from_panel c then
+      { c with to_jack = { c.to_jack with target = FC.Mod_keeper recipient } }
     else c in
-  let edited = { doc with enabled=true;
-    cables=List.filter (fun c -> not (matches panel judge c)) doc.cables |> List.map seat_the_asker } in
-  let toml = Patchbay_toml.to_toml_string edited in
-  let save caller = exec_ok ~config ~caller ~variables_json:(`Assoc ["t",`String toml])
-    {|mutation($t:String!) { savePatch(id:"editable-workshop",toml:$t) { __typename
-        ... on SavePatchSuccess {patch {toml}} ... on PatchValidationFailure {reason} } }|}
-    |> gql_member "data" |> gql_member "savePatch" in
-  let admitted = save admin in
-  Alcotest.(check string) "operator saves an edited effective graph" "SavePatchSuccess"
-    (gql_string (gql_member "__typename" admitted));
-  let saved = exec_ok ~config ~caller:admin "{ patchbay { patches {id toml} } }"
+  let cables = List.filter (fun c -> not (matches panel judge c)) doc.cables
+    |> List.map seat_recipient in
+  let edited = { doc with enabled = true; cables } in
+  let named order =
+    Str.replace_first (Str.regexp_string {|seat = "proposal"|})
+      (Printf.sprintf {|seat = "proposal"
+order = %S
+web_tools = true
+timeout_s = 2.5
+max_output_tokens = 123|} order)
+      (Patchbay_toml.to_toml_string edited) in
+  let save caller toml =
+    exec_ok ~config ~caller ~variables_json:(`Assoc ["t",`String toml])
+      {|mutation($t:String!) { savePatch(id:"editable-workshop",toml:$t) { __typename
+        ... on SavePatchSuccess {patch {id}} ... on PatchValidationFailure {reason} } }|}
+    |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename" |> gql_string in
+  Alcotest.(check string) "an unknown order cannot take the default's place"
+    "PatchValidationFailure" (save admin (named "gone"));
+  Alcotest.(check string) "spelling is part of an order's name"
+    "PatchValidationFailure" (save admin (named " codex "));
+  let invalid_fields =
+    [ "timeout_s = nan"; "timeout_s = 0"; "timeout_s = -1"
+    ; "web_tools = 1"; "max_output_tokens = 2147483648"; "max_output_tokens = 0"
+    ; {|order = " "|}; "min_answered = 2"; "surprise = true" ]
+  in
+  List.iter (fun field ->
+    let malformed = Str.replace_first (Str.regexp_string {|seat = "proposal"|})
+        ("seat = \"proposal\"\n" ^ field) original in
+    Alcotest.(check string) ("the invalid panel field is refused: " ^ field)
+      "PatchValidationFailure" (save admin malformed)) invalid_fields;
+  let blank_instructions =
+    Str.replace_first (Str.regexp "instructions = [^\n]+") {|instructions = " "|} original in
+  Alcotest.(check string) "a blank prompt cannot be saved"
+    "PatchValidationFailure" (save admin blank_instructions);
+  let no_output =
+    let connected (c : Patchbay_signal.cable) =
+      not (matches terminal (seat "FUSION_OUTPUT" `Null) c) in
+    { edited with cables = List.filter connected edited.cables }
+  in
+  Alcotest.(check string) "an active panel cannot lose its output" "PatchValidationFailure"
+    (save admin (Patchbay_toml.to_toml_string no_output));
+  Alcotest.(check string) "the same edit can be saved as a disabled draft" "SavePatchSuccess"
+    (save admin (Patchbay_toml.to_toml_string { no_output with enabled = false }));
+  Alcotest.(check string) "an operator can save a directed edit" "SavePatchSuccess"
+    (save admin (named "codex"));
+  Alcotest.(check string) "a Keeper cannot edit a protected graph" "PatchAuthorityDenied"
+    (save worker original);
+  let read caller =
+    exec_ok ~config ~caller
+      {|{patchbay {patches {id toml utilities {id modelSeat {order instructions webTools maxOutputTokens timeoutS minAnswered}}}}}|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches" |> gql_list
-    |> List.find (fun patch -> gql_member "id" patch = `String "editable-workshop")
-    |> gql_member "toml" |> gql_string in
-  Alcotest.(check string) "reread keeps the edited directed cables, the exact seats and the Keeper that is told" toml saved;
-  Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
-    (gql_string (gql_member "__typename" (save worker)))
+    |> List.find_opt (fun patch -> gql_member "id" patch = `String "editable-workshop") in
+  Alcotest.(check bool) "a Keeper cannot read the instructions through a saved copy" true
+    (Option.is_none (read worker));
+  let saved = match read admin with
+    | None -> Alcotest.fail "the saved panel was lost"
+    | Some patch -> patch in
+  let config_of id =
+    gql_member "utilities" saved |> gql_list
+    |> List.find (fun u -> gql_member "id" u = `String id)
+    |> gql_member "modelSeat" in
+  let member = config_of panel in
+  Alcotest.(check bool) "the editor receives the selected order and model options" true
+    (gql_member "order" member = `String "codex"
+     && gql_member "webTools" member = `Bool true
+     && gql_member "maxOutputTokens" member = `Int 123
+     && gql_member "timeoutS" member = `Float 2.5);
+  Alcotest.(check bool) "the judge follows the default and keeps the required answers" true
+    (gql_member "order" (config_of terminal) = `Null
+     && gql_member "minAnswered" (config_of terminal) = `Int 2);
+  let reread = gql_member "toml" saved |> gql_string |> parse in
+  check_recipient recipient reread;
+  let wiring = Patchbay_fusion_wiring.of_patch ~utilities:reread.utilities ~cables:reread.cables
+      ~preset in
+  let plan = Patchbay_fusion_wiring.plan ~default_order:(Some "main") wiring
+    |> Result.map_error Fusion_seat_graph.error_to_string |> ok_or_fail "plan from disk" in
+  let who = Fusion_policy.panelist_id ~label:"proposal" ~model:"codex" in
+  let receives label =
+    List.concat plan.judge_waves
+    |> List.find (fun (s : Fusion_seat_graph.judge_step) -> String.equal s.spec.jlabel label)
+    |> fun step -> List.mem who step.panel_inputs in
+  Alcotest.(check bool) "the unplugged judge cannot read the answer" false (receives "evidence");
+  Alcotest.(check bool) "the other judge receives it on the selected order" true (receives "coverage")
 
 (* An enabled patch that breaks a wiring law is refused with the law's name and
    the walk or the Keeper it is about, so a client shows the law in its own

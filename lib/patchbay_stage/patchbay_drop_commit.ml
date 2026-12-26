@@ -211,7 +211,11 @@ let resolve_template_module (ctx : Patchbay_drop_board.patch_context) (tpl : Pat
       Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "fusion_id" answers)
         (fun raw ->
           match FC.validate_slug raw with
-          | Ok s -> Ok (FC.Mod_fusion s, None)
+          | Ok s when List.exists (FC.equal_slug s) ctx.Patchbay_drop_board.known_fusions ->
+              Ok (FC.Mod_fusion s, None)
+          | Ok _ ->
+              Error (Patchbay_drop_intake.Invalid_answer
+                { field_id = "fusion_id"; detail = "this patch has no panel of that name" })
           | Error detail ->
               Error (Patchbay_drop_intake.Invalid_answer { field_id = "fusion_id"; detail }))
   | Patchbay_drop_board.Tpl_board ->

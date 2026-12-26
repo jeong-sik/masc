@@ -147,8 +147,7 @@ type dispatched_effect =
   | Trigger_fusion_deliberate of {
       patch_id : string;
       authority : act_authority;
-      preset : Patchbay_first_class.slug;
-      graph : Fusion_seat_graph.t option;
+      wiring : Patchbay_fusion_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
@@ -455,28 +454,30 @@ let some_port_hears ~patches envelope =
       && List.exists (fun cable -> port_hears cable envelope) patch.cables)
     patches
 
-(* The walk an event came from. A walk's name holds only in the patch that
-   declares it. *)
-let walk_of_source = function
-  | Patchbay_first_class.Mod_walk walk -> Some walk
+(* The receipt supplies the patch id for a walk or panel. The source
+   address by itself cannot distinguish two declarations of one name. *)
+type source_scope = Workspace_event | Walk_end | Panel_end
+
+let source_scope = function
+  | Patchbay_first_class.Mod_walk _ -> Walk_end
+  | Patchbay_first_class.Mod_fusion _ -> Panel_end
   | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
   | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
-  | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_verifier
   | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
   | Patchbay_first_class.Mod_utility _ ->
-      None
+      Workspace_event
 
 let walk_end_cables ~(patch : Patchbay_toml.patch_doc)
     (envelope : Patchbay_signal.trigger_envelope) =
-  match walk_of_source envelope.source with
-  | None -> []
-  | Some walk ->
+  match source_scope envelope.source with
+  | Workspace_event | Panel_end -> []
+  | Walk_end ->
       List.filter_map
         (fun (cable : Patchbay_signal.cable) ->
           if
-            Patchbay_first_class.equal_module_addr cable.from_jack.owner
-              (Patchbay_first_class.Mod_walk walk)
+            Patchbay_first_class.equal_module_addr cable.from_jack.owner envelope.source
             && port_hears cable envelope
           then Some cable.id
           else None)
@@ -527,11 +528,29 @@ let effect_cables = function
   | Trigger_patch_walk { cable_id; _ } ->
       [ cable_id ]
 
-(* Which cables a routing step starts from. Every event but a walk's end
-   reaches every cable of every enabled patch. A walk's end reaches the cables
-   of its own patch that still wait for it, in one step. *)
+type step =
+  patches:Patchbay_toml.patch_doc list ->
+  rosters:group_roster list ->
+  owner_of_subject:(subject_key:string -> string option) ->
+  eval_gate:(assuming:(Patchbay_first_class.slug * string) option ->
+             Patchbay_signal.gate_condition -> gate_reading) ->
+  ?receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  ?owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
+  ?prior_delivery:(string -> prior_delivery) ->
+  ?unread_members:string list ->
+  ?unread_aliases:string list ->
+  ?source_unread:(Patchbay_first_class.slug -> string -> bool) ->
+  ?keeper_absent:(string -> bool) ->
+  ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
+  ?goal_links:Patchbay_signal.goal_links ->
+  Patchbay_signal.trigger_envelope ->
+  dispatched_effect list
+
+(* A walk's receipt lists the cables still waiting. A panel publishes to
+   all listening cables of its patch in one pass. *)
 type reach =
   | Every_cable
+  | Panel_cables of string
   | Walk_cables of { patch_id : string; cable_ids : string list }
 
 let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
@@ -968,8 +987,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                   {
                     patch_id = patch.id;
                     authority = Operator_declared;
-                    preset;
-                    graph =
+                    wiring =
                       Patchbay_fusion_wiring.of_patch
                         ~utilities:patch.utilities ~cables:patch.cables ~preset;
                     subject_key = env.subject_key;
@@ -1103,7 +1121,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                       readings
               | Some
                   ( (_ : Patchbay_first_class.slug),
-                    `Fusion_seat (_ : Patchbay_signal.fusion_seat) )
+                    `Fusion_seat (_ : Patchbay_panel.t) )
               | None ->
                   [])
         | Patchbay_first_class.In_keeper_inbox
@@ -1353,22 +1371,25 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                 effect_)
           effects
   in
+  let in_patch patch_id =
+    Patch_walk_laws.Fanout.on_patch String.equal
+      (fun (patch : Patchbay_toml.patch_doc) -> patch.id) patch_id enabled_patches
+  in
+  let cables (patch : Patchbay_toml.patch_doc) = patch.cables in
   let reached, first_cables =
-    match (reach, walk_of_source envelope.source) with
-    | Every_cable, None ->
-        (enabled_patches, fun (patch : Patchbay_toml.patch_doc) -> patch.cables)
-    | Every_cable, Some (_ : Patchbay_first_class.slug) -> ([], fun _ -> [])
-    | Walk_cables { patch_id; cable_ids }, Some (_ : Patchbay_first_class.slug)
-      ->
-        ( Patch_walk_laws.Fanout.on_patch String.equal
-            (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
-            patch_id enabled_patches,
+    match reach, source_scope envelope.source with
+    | Every_cable, Workspace_event -> enabled_patches, cables
+    | Panel_cables patch_id, Panel_end -> in_patch patch_id, cables
+    | Walk_cables { patch_id; cable_ids }, Walk_end ->
+        ( in_patch patch_id,
           fun (patch : Patchbay_toml.patch_doc) ->
             List.filter
               (fun (cable : Patchbay_signal.cable) ->
                 List.exists (String.equal cable.id) cable_ids)
               patch.cables )
-    | Walk_cables { patch_id = _; cable_ids = _ }, None -> ([], fun _ -> [])
+    | Every_cable, (Panel_end | Walk_end)
+    | Panel_cables _, (Workspace_event | Walk_end)
+    | Walk_cables _, (Workspace_event | Panel_end) -> [], cables
   in
   List.concat_map
     (fun (patch : Patchbay_toml.patch_doc) ->
@@ -1382,7 +1403,9 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     reached
   |> merge_wake_effects
 
-let step_trigger = route ~reach:Every_cable
+let step_trigger : step = route ~reach:Every_cable
 
-let step_walk_end ~patch_id ~cable_ids =
+let step_panel_end ~patch_id : step = route ~reach:(Panel_cables patch_id)
+
+let step_walk_end ~patch_id ~cable_ids : step =
   route ~reach:(Walk_cables { patch_id; cable_ids })

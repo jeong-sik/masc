@@ -253,37 +253,8 @@ type cable = {
   gate : gate_condition option;
 }
 
-type fusion_seat_role =
-  | Fusion_input | Fusion_panel of string | Fusion_first_judge of string
-  | Fusion_final_judge | Fusion_output
-
-type fusion_seat = {
-  preset : Patchbay_first_class.slug;
-  node : Fusion_seat_graph.node;
-  role : fusion_seat_role;
-}
-
-let fusion_seat ~preset node =
-  let open Fusion_seat_graph in
-  let make role = Ok {preset; node; role} in
-  match node with
-  | Input -> make Fusion_input
-  | Output -> make Fusion_output
-  | Seat (Panel_seat id | Judge_seat (First id)) when String.trim id = "" ->
-      Error "named Fusion seats require a non-blank member"
-  | Seat (Panel_seat id) -> make (Fusion_panel id)
-  | Seat (Judge_seat (First id)) -> make (Fusion_first_judge id)
-  | Seat (Judge_seat Single) -> make Fusion_final_judge
-
-let fusion_seat_fields = function
-  | Fusion_input -> ("fusion_input", None)
-  | Fusion_panel id -> ("fusion_panel", Some id)
-  | Fusion_first_judge id -> ("fusion_judge", Some id)
-  | Fusion_final_judge -> ("fusion_final", None)
-  | Fusion_output -> ("fusion_output", None)
-
 type utility_spec =
-  [ `Fusion_seat of fusion_seat
+  [ `Fusion_seat of Patchbay_panel.t
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
@@ -294,8 +265,8 @@ let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
   | `Switch branches -> FC.Util_switch (List.map fst branches)
 
 let utility_out_ports : utility_spec -> FC.out_port list = function
-  | `Fusion_seat {role=Fusion_output; _} -> []
-  | `Fusion_seat {role=(Fusion_input | Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge); _}
+  | `Fusion_seat {Patchbay_panel.role=Output; _} -> []
+  | `Fusion_seat {Patchbay_panel.role=(Input | Panel _ | First_judge _ | Final_judge _); _}
   | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
   | `Switch branches ->
       List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)

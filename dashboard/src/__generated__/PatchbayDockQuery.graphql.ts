@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<8995b62a0bb68c6c9d743e32f1d2a91e>>
- * @relayHash 983327cae415551c54dfcc1705122066
+ * @generated SignedSource<<a51dbcdf7cb8bae5fbdb62b384f116bd>>
+ * @relayHash 6d97ec589d95005996154da15e5bdae1
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a26be9f35625b807cfa3da60cff96e916b189f98b100dbce2243282ccbb96bd8
+// @relayRequestID 80eec15fd721398fbca6c27dc9c00b03f21497f057aeb50a84997143a5d12a89
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -225,52 +225,59 @@ v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "gate",
+  "name": "order",
   "storageKey": null
 },
 v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "whenFilter",
+  "name": "instructions",
   "storageKey": null
 },
 v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeper",
+  "name": "gate",
   "storageKey": null
 },
 v15 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "review",
+  "name": "whenFilter",
   "storageKey": null
 },
 v16 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "instructions",
+  "name": "keeper",
   "storageKey": null
 },
 v17 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "reason",
+  "name": "review",
   "storageKey": null
 },
 v18 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v19 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "keeperName",
   "storageKey": null
 },
-v19 = [
+v20 = [
   (v7/*:: as any*/),
   {
     "alias": null,
@@ -530,7 +537,48 @@ v19 = [
         "name": "fusionMember",
         "storageKey": null
       },
-      (v12/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PatchbayModelSeat",
+        "kind": "LinkedField",
+        "name": "modelSeat",
+        "plural": false,
+        "selections": [
+          (v12/*:: as any*/),
+          (v13/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "webTools",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "maxOutputTokens",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "timeoutS",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "minAnswered",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      },
+      (v14/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -546,7 +594,7 @@ v19 = [
             "name": "branch",
             "storageKey": null
           },
-          (v13/*:: as any*/)
+          (v15/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -561,7 +609,7 @@ v19 = [
     "name": "outsideText",
     "plural": true,
     "selections": [
-      (v14/*:: as any*/),
+      (v16/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -588,7 +636,7 @@ v19 = [
     "plural": true,
     "selections": [
       (v7/*:: as any*/),
-      (v14/*:: as any*/),
+      (v16/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -603,8 +651,8 @@ v19 = [
         "name": "memory",
         "storageKey": null
       },
-      (v15/*:: as any*/),
-      (v16/*:: as any*/)
+      (v17/*:: as any*/),
+      (v13/*:: as any*/)
     ],
     "storageKey": null
   },
@@ -617,14 +665,8 @@ v19 = [
     "plural": true,
     "selections": [
       (v7/*:: as any*/),
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "order",
-        "storageKey": null
-      },
-      (v16/*:: as any*/)
+      (v12/*:: as any*/),
+      (v13/*:: as any*/)
     ],
     "storageKey": null
   },
@@ -665,7 +707,7 @@ v19 = [
         "name": "wake",
         "storageKey": null
       },
-      (v13/*:: as any*/),
+      (v15/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -673,8 +715,8 @@ v19 = [
         "name": "excludeActor",
         "storageKey": null
       },
-      (v12/*:: as any*/),
-      (v15/*:: as any*/),
+      (v14/*:: as any*/),
+      (v17/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -712,7 +754,7 @@ v19 = [
             "name": "undelivered",
             "plural": true,
             "selections": [
-              (v17/*:: as any*/),
+              (v18/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -778,7 +820,7 @@ v19 = [
                 "name": "turns",
                 "plural": true,
                 "selections": [
-                  (v18/*:: as any*/),
+                  (v19/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -814,47 +856,47 @@ v19 = [
         "storageKey": null
       },
       (v11/*:: as any*/),
-      (v18/*:: as any*/)
+      (v19/*:: as any*/)
     ],
     "storageKey": null
   }
 ],
-v20 = {
+v21 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "focusModule",
   "storageKey": null
 },
-v21 = {
+v22 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "fieldId",
   "storageKey": null
 },
-v22 = {
+v23 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "prompt",
   "storageKey": null
 },
-v23 = {
+v24 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "required",
   "storageKey": null
 },
-v24 = {
+v25 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "detail",
   "storageKey": null
 },
-v25 = {
+v26 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -869,9 +911,9 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
+            (v24/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -900,9 +942,9 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
+            (v24/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -942,9 +984,9 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
+            (v24/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -966,9 +1008,9 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
+            (v24/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -990,9 +1032,9 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
+            (v24/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -1007,10 +1049,10 @@ v25 = {
         {
           "kind": "InlineFragment",
           "selections": [
-            (v21/*:: as any*/),
             (v22/*:: as any*/),
             (v23/*:: as any*/),
-            (v24/*:: as any*/)
+            (v24/*:: as any*/),
+            (v25/*:: as any*/)
           ],
           "type": "PatchbayDockAuthorityQuestion",
           "abstractKey": null
@@ -1026,7 +1068,7 @@ v25 = {
       "name": "rejected",
       "plural": false,
       "selections": [
-        (v21/*:: as any*/),
+        (v22/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -1034,7 +1076,7 @@ v25 = {
           "name": "refusal",
           "storageKey": null
         },
-        (v24/*:: as any*/)
+        (v25/*:: as any*/)
       ],
       "storageKey": null
     }
@@ -1042,7 +1084,7 @@ v25 = {
   "type": "PatchbayDockNeedsAnswers",
   "abstractKey": null
 },
-v26 = {
+v27 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -1052,15 +1094,15 @@ v26 = {
       "name": "code",
       "storageKey": null
     },
-    (v24/*:: as any*/)
+    (v25/*:: as any*/)
   ],
   "type": "PatchbayDockRefused",
   "abstractKey": null
 },
-v27 = {
+v28 = {
   "kind": "InlineFragment",
   "selections": [
-    (v17/*:: as any*/)
+    (v18/*:: as any*/)
   ],
   "type": "PatchValidationFailure",
   "abstractKey": null
@@ -1101,21 +1143,21 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayPatch_patch",
-                    "selections": (v19/*:: as any*/),
+                    "selections": (v20/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
                 ],
                 "storageKey": null
               },
-              (v20/*:: as any*/)
+              (v21/*:: as any*/)
             ],
             "type": "PatchbayDocked",
             "abstractKey": null
           },
-          (v25/*:: as any*/),
           (v26/*:: as any*/),
-          (v27/*:: as any*/)
+          (v27/*:: as any*/),
+          (v28/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -1154,29 +1196,29 @@ return {
                 "kind": "LinkedField",
                 "name": "patch",
                 "plural": false,
-                "selections": (v19/*:: as any*/),
+                "selections": (v20/*:: as any*/),
                 "storageKey": null
               },
-              (v20/*:: as any*/)
+              (v21/*:: as any*/)
             ],
             "type": "PatchbayDocked",
             "abstractKey": null
           },
-          (v25/*:: as any*/),
           (v26/*:: as any*/),
-          (v27/*:: as any*/)
+          (v27/*:: as any*/),
+          (v28/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "983327cae415551c54dfcc1705122066",
-    "id": "a26be9f35625b807cfa3da60cff96e916b189f98b100dbce2243282ccbb96bd8",
+    "cacheID": "6d97ec589d95005996154da15e5bdae1",
+    "id": "80eec15fd721398fbca6c27dc9c00b03f21497f057aeb50a84997143a5d12a89",
     "metadata": {},
     "name": "PatchbayDockQuery",
     "operationKind": "query",
-    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayDockQuery(\n  $patchId: String!\n  $toml: String!\n  $subject: PatchbayDockSubjectInput!\n  $target: PatchbayDockTargetInput!\n  $answers: [PatchbayDockAnswerInput!]!\n) {\n  patchbayDock(patchId: $patchId, toml: $toml, subject: $subject, target: $target, answers: $answers) {\n    __typename\n    ... on PatchbayDocked {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n      focusModule\n    }\n    ... on PatchbayDockNeedsAnswers {\n      questions {\n        __typename\n        ... on PatchbayDockTextQuestion {\n          fieldId\n          prompt\n          required\n          placeholder\n          suggestions\n          slug\n        }\n        ... on PatchbayDockSelectQuestion {\n          fieldId\n          prompt\n          required\n          options {\n            key\n            label\n          }\n          defaultKey\n        }\n        ... on PatchbayDockNumberQuestion {\n          fieldId\n          prompt\n          required\n          minNumber\n          defaultNumber\n        }\n        ... on PatchbayDockListQuestion {\n          fieldId\n          prompt\n          required\n          minItems\n          defaultItems\n        }\n        ... on PatchbayDockFlagQuestion {\n          fieldId\n          prompt\n          required\n          defaultFlag\n        }\n        ... on PatchbayDockAuthorityQuestion {\n          fieldId\n          prompt\n          required\n          detail\n        }\n      }\n      rejected {\n        fieldId\n        refusal\n        detail\n      }\n    }\n    ... on PatchbayDockRefused {\n      code\n      detail\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

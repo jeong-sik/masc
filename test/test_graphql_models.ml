@@ -174,7 +174,7 @@ let with_jobs ?(text = settings_with_jobs) f =
 let query =
   {|{ modelSettings {
       generatedAt revision running changedRevision refusal contextCap defaultOrder spareOrder
-      orders { name contextLimit window resumesAt fusionSeats goesOnToSpare spareUnreached
+      orders { name contextLimit window resumesAt goesOnToSpare spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled lastAnsweredAt
@@ -634,24 +634,6 @@ let test_a_refusal_ends_the_favour_of_its_own_marks () =
      |> member "skipped"
      |> to_list
      |> List.map (fun skip -> skip |> member "account" |> to_string))
-;;
-
-let test_an_order_names_only_the_fusion_seats_on_it () =
-  with_settings
-    ~text:
-      (settings_text
-       ^ {|
-[fusion.presets.trio]
-panel = ["main", "main"]
-judge = "backup"
-|})
-  @@ fun ~config ~config_path:_ ->
-  let settings = settings config in
-  let seats order =
-    order_of settings order |> member "fusionSeats" |> to_list |> List.map to_string
-  in
-  check (list string) "two seats of one kind are told once" [ "trio.panel" ] (seats "main");
-  check (list string) "and the seat of another order is not told" [ "trio.judge" ] (seats "backup")
 ;;
 
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
@@ -1926,10 +1908,6 @@ let () =
             "a refusal ends the favour of its own marks"
             `Quick
             test_a_refusal_ends_the_favour_of_its_own_marks
-        ; test_case
-            "an order names only the Fusion seats on it"
-            `Quick
-            test_an_order_names_only_the_fusion_seats_on_it
         ; test_case
             "the last answer names the model while the settings have it"
             `Quick

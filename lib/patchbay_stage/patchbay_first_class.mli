@@ -28,6 +28,7 @@ type module_addr =
   | Mod_tasks
   | Mod_verifier
   | Mod_fusion of slug
+      (** A panel whose seats and cables belong to the declaring patch. *)
   | Mod_board of board_scope
   | Mod_schedule of string
       (** The exact schedule ID. Only the address encodes dots, spaces and
@@ -390,8 +391,8 @@ type patch_edges = {
 val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) result
 (** Deterministic Tarjan SCC turnless-cycle check across one or more enabled
     patches. Edges incident to modules that run a Keeper turn ([Mod_keeper],
-    [Mod_group]) break cycles. [Mod_utility] and [Mod_walk] nodes are scoped
-    by [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared
-    globally across patches. Each error names in [patch_ids] the patches whose
+    [Mod_group]) break cycles. [Mod_utility], [Mod_walk] and [Mod_fusion] nodes
+    are scoped by [(patch_id, slug)]. Add-ons are shared across patches.
+    Each error names in [patch_ids] the patches whose
     cables close the cycle; a utility belongs to one patch, so a combinational
     cycle names one. A cycle through a walk is a turnless async cycle. *)

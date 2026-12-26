@@ -487,8 +487,7 @@ let typesafeai_problem switch =
 
 (* Exhaustive mapping over every top-level table of [runtime.toml]. *)
 let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category = function
-  | Runtime_toml_namespace.Runtime
-  | Runtime_toml_namespace.Fusion -> Cat_routing_failover
+  | Runtime_toml_namespace.Runtime -> Cat_routing_failover
   | Runtime_toml_namespace.Providers
   | Runtime_toml_namespace.Media_readers
   | Runtime_toml_namespace.Official_clients -> Cat_runtime_providers
@@ -552,13 +551,14 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Graphql_hive -> Cat_observability_ops
 ;;
 
-let category_of_runtime_key (full_key : string) : config_category =
+(* Only a table read by this build can offer settings. An unknown name
+   leaves the runtime in setup, where the operator can edit the raw file. *)
+let category_of_runtime_key full_key =
   match split_dotted_key_segments full_key with
   | first :: _ ->
-    (match Runtime_toml_namespace.of_key (strip_toml_quotes first) with
-     | Some ns -> category_of_runtime_namespace ns
-     | None -> Cat_runtime_providers)
-  | [] -> Cat_runtime_providers
+    Option.map category_of_runtime_namespace
+      (Runtime_toml_namespace.of_key (strip_toml_quotes first))
+  | [] -> None
 ;;
 
 let registry_reload_scope (row : Registry.setting) : reload_scope =
@@ -573,7 +573,7 @@ let saved_value_holds_at_once full_key =
   | Some { Registry.applies = Registry.After_restart; _ } | None -> false
 ;;
 
-(* By the table, never by a name inside it: a service, an order, a preset, an
+(* By the table, never by a name inside it: a service, an order, an
    SSH server and a Keeper carry the operator's own word, and one called
    [server] names no listener. A table that is not here waits for a restart. *)
 let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
@@ -583,7 +583,7 @@ let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
     | "machines" | "typesafeai" | "skills") :: _
   | "lsp" :: "servers" :: _
   (* The file is read again at each use. *)
-  | ("fusion" | "voice" | "egress") :: _
+  | ("voice" | "egress") :: _
   | "exec" :: "ssh" :: "endpoints" :: _
   (* The TUI applies its own settings as they are saved. *)
   | "tui" :: _
@@ -746,7 +746,6 @@ let classify_entity_metadata ~provider_display_names ~table ~key =
     | "runtime" :: "assignments" :: _ ->
       Section "runtime:assignments", "Keeper Assignments", None
     | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
-    | "fusion" :: _ -> Section "fusion", "Panel Deliberation", None
     | "exec" :: "ssh" :: "endpoints" :: endpoint :: _
       when not (String.equal endpoint "") ->
       Ssh_pool endpoint, "SSH: " ^ endpoint, None
@@ -1181,8 +1180,10 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        List.iter
          (fun (full_key, toml_v) ->
-            if not (Hashtbl.mem known_keys full_key)
-            then (
+            match category_of_runtime_key full_key with
+            | None -> ()
+            | Some _ when Hashtbl.mem known_keys full_key -> ()
+            | Some cat ->
               Hashtbl.replace known_keys full_key ();
               let table, key = split_table_key full_key in
               let written_whole, written_fractional =
@@ -1223,7 +1224,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   in
                   if fits then Some (Runtime_number_key.kind number) else None)
               in
-              let cat = category_of_runtime_key full_key in
               let kind =
                 if sec
                 then Config_field_kind.Secret
@@ -1271,7 +1271,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    (* A change names the table it goes into, so a value above
                       every table is changed in the file. *)
                    ~writable:(kind_is_writable kind && not (String.equal table ""))
-                   ~description:("Declared runtime.toml key " ^ full_key) ())))
+                   ~description:("Declared runtime.toml key " ^ full_key) ()))
          doc;
        (* 4. Optional descriptors for declared providers *)
        let seen_providers : (string, unit) Hashtbl.t = Hashtbl.create 16 in

@@ -32,11 +32,17 @@ type switch_branch_view = {
   branch_filter : string;
 }
 
+type model_seat = {
+  model : Patchbay_panel.model;
+  min_answered : int option;
+}
+
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
   fusion_preset : string option;
   fusion_member : string option;
+  model_seat : model_seat option;
   utility_gate : string option;
   branches : switch_branch_view list;
   utility_out_jacks : Patchbay_offered_jacks.out_jack_view list;

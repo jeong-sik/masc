@@ -31,7 +31,8 @@ export type { LaneArchetype }
 export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
 
 export type PatchbayControlKind = 'GATE' | 'SWITCH'
-export type FusionUtilityKind = 'FUSION_INPUT' | 'FUSION_PANEL' | 'FUSION_JUDGE' | 'FUSION_FINAL' | 'FUSION_OUTPUT'
+export type PanelMemberKind = 'FUSION_PANEL' | 'FUSION_JUDGE'
+export type FusionUtilityKind = 'FUSION_INPUT' | PanelMemberKind | 'FUSION_FINAL' | 'FUSION_OUTPUT'
 export type PatchbayUtilityKind = PatchbayControlKind | FusionUtilityKind
 
 export type PatchbayMemberStatus = 'IDLE' | 'BUSY' | 'STOPPED'
@@ -187,14 +188,66 @@ interface PatchbayUtilityFields {
   readonly branches: readonly string[]
 }
 
+/** A model called by this patch. An omitted order follows the workspace's default. */
+export interface PatchbayModelSeat {
+  readonly order: string | null
+  readonly instructions: string
+  readonly webTools: boolean
+  readonly maxOutputTokens: number | null
+  readonly timeoutS: number | null
+}
+
 type FusionSeatBinding =
-  | { readonly kind: 'FUSION_PANEL' | 'FUSION_JUDGE'; readonly fusionPreset: string; readonly fusionMember: string }
-  | { readonly kind: 'FUSION_INPUT' | 'FUSION_FINAL' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
+  | { readonly kind: 'FUSION_INPUT' | 'FUSION_OUTPUT'; readonly fusionPreset: string }
+  | {
+      readonly kind: PanelMemberKind
+      readonly fusionPreset: string
+      readonly fusionMember: string
+      readonly modelSeat: PatchbayModelSeat
+    }
+  | {
+      readonly kind: 'FUSION_FINAL'
+      readonly fusionPreset: string
+      readonly modelSeat: PatchbayModelSeat & { readonly minAnswered: number }
+    }
 
 export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | FusionSeatBinding)
 
+export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
+
+// The server reads these counts back through GraphQL Int.
+const MAX_GRAPHQL_INT = 2_147_483_647
+
+export function modelSeatProblem(
+  utility: ModelUtility,
+  utilities: readonly PatchbayUtility[],
+): { field: keyof PatchbayModelSeat | 'fusionMember'; reason: string } | null {
+  if ('fusionMember' in utility) {
+    if (isBlank(utility.fusionMember)) return { field: 'fusionMember', reason: '자리 이름을 적어 주세요.' }
+    if (utilities.some((u) => 'fusionMember' in u && u.kind === utility.kind && u.fusionPreset === utility.fusionPreset
+      && u.id !== utility.id && u.fusionMember === utility.fusionMember)) {
+      return { field: 'fusionMember', reason: '같은 역할에 이 이름을 쓰는 자리가 있습니다.' }
+    }
+  }
+  const seat = utility.modelSeat
+  if (isBlank(seat.instructions)) return { field: 'instructions', reason: '지시문을 적어 주세요.' }
+  if (seat.maxOutputTokens !== null && (!Number.isInteger(seat.maxOutputTokens)
+    || seat.maxOutputTokens < 1 || seat.maxOutputTokens > MAX_GRAPHQL_INT)) {
+    return { field: 'maxOutputTokens', reason: `최대 출력 토큰 수는 1부터 ${MAX_GRAPHQL_INT}까지의 정수로 적어 주세요.` }
+  }
+  if (seat.timeoutS !== null && (!Number.isFinite(seat.timeoutS) || seat.timeoutS <= 0)) {
+    return { field: 'timeoutS', reason: '답을 기다리는 시간은 0보다 길어야 합니다.' }
+  }
+  return null
+}
+
 export function isFusionSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & FusionSeatBinding {
   return utility !== undefined && 'fusionPreset' in utility
+}
+
+/** A panel needs its input, final judge and output even as a draft. */
+export function removableUtility(utility: PatchbayUtility): boolean {
+  return !isFusionSeat(utility) || 'fusionMember' in utility
 }
 
 export interface PatchbayCable {
@@ -617,6 +670,7 @@ export type JackRejectReason =
   | 'incompatible_module_port'
   | 'invalid_quorum'
   | 'undeclared_utility'
+  | 'undeclared_panel'
   | 'undeclared_switch_branch'
   | 'duplicate_cable'
   | 'combinational_cycle'
@@ -845,9 +899,11 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
   return null
 }
 
-/** Whether a cable has an end in this module. A port the module no longer offers still counts. */
-export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, moduleKey: string): boolean {
-  return splitOutJack(cable.fromJack)?.module === moduleKey || splitInJack(cable.toJack)?.module === moduleKey
+/** A port the module no longer offers still counts when removing the module. */
+export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, addresses: ReadonlySet<string>): boolean {
+  const from = splitOutJack(cable.fromJack)
+  const to = splitInJack(cable.toJack)
+  return (from !== null && addresses.has(from.module)) || (to !== null && addresses.has(to.module))
 }
 
 /** Whether a new cable starts out passing over the Keeper that caused the event: it does where the event picks one
@@ -991,7 +1047,7 @@ function turnlessNodeOf(addr: ParsedModuleAddr, scope: string): TurnlessNode | n
       // never collide with each other or with shared add-on vertices.
       return { kind: 'utility', key: `u:${scope.length}:${scope}:${addr.id}` }
     case 'fusion':
-      return { kind: 'fusion', key: `f:${addr.id}` }
+      return { kind: 'fusion', key: `f:${scope.length}:${scope}:${addr.id}` }
     case 'walk':
       // A walk is the patch's own, as a utility is, and runs without a Keeper turn.
       return { kind: 'walk', key: `w:${scope.length}:${scope}:${addr.id}` }
@@ -1209,6 +1265,11 @@ export function canConnectJacks(
 
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
+  for (const address of [from.owner, to.target]) {
+    if (address.kind === 'fusion' && !utilities.some((u) => isFusionSeat(u) && u.fusionPreset === address.id)) {
+      return { ok: false, reason: 'undeclared_panel' }
+    }
+  }
   const sourceSeat = from.owner.kind === 'utility' ? utilById.get(from.owner.id) : undefined
   const targetSeat = to.target.kind === 'utility' ? utilById.get(to.target.id) : undefined
   if (isFusionSeat(sourceSeat) || isFusionSeat(targetSeat)) {
@@ -1321,6 +1382,8 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return '합동 인원 1명 이상'
     case 'undeclared_utility':
       return '미등록 제어 모듈'
+    case 'undeclared_panel':
+      return '이 패치에 없는 패널'
     case 'undeclared_switch_branch':
       return '미등록 분기'
     case 'duplicate_cable':
@@ -1545,6 +1608,18 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push(`kind = ${quoteTomlString(util.kind.toLowerCase())}`)
         lines.push(`preset = ${quoteTomlString(util.fusionPreset)}`)
         if ('fusionMember' in util) lines.push(`seat = ${quoteTomlString(util.fusionMember)}`)
+        if ('modelSeat' in util) {
+          const { order, instructions, webTools, maxOutputTokens, timeoutS } = util.modelSeat
+          if (order !== null) lines.push(`order = ${quoteTomlString(order)}`)
+          lines.push(`instructions = ${quoteTomlString(instructions)}`, `web_tools = ${webTools}`)
+          if (maxOutputTokens !== null) lines.push(`max_output_tokens = ${maxOutputTokens}`)
+          if (timeoutS !== null) {
+            // A large whole number of seconds still has to read back as a float, outside TOML's integer range.
+            const seconds = Number.isInteger(timeoutS) && !Number.isSafeInteger(timeoutS) ? timeoutS.toExponential() : timeoutS
+            lines.push(`timeout_s = ${seconds}`)
+          }
+          if (util.kind === 'FUSION_FINAL') lines.push(`min_answered = ${util.modelSeat.minAnswered}`)
+        }
         break
       case 'SWITCH':
         lines.push('kind = "switch"')
@@ -1615,8 +1690,24 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  * so a bay left with none is removed too.
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
-  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
-  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+  const removed = patch.utilities.find((u) => u.id === utilityId)
+  if (removed === undefined || !removableUtility(removed)) return patch
+  return withoutModules(patch, new Set([moduleAddrKey({ kind: 'utility', id: utilityId })]))
+}
+
+/** A panel has an external dock and a utility for each seat inside it. */
+export function panelModuleKeys(patch: PatchbayPatch, preset: string): ReadonlySet<string> {
+  const keys = new Set<string>()
+  for (const seat of patch.utilities) {
+    if (isFusionSeat(seat) && seat.fusionPreset === preset) keys.add(moduleAddrKey({ kind: 'utility', id: seat.id }))
+  }
+  if (keys.size > 0) keys.add(moduleAddrKey({ kind: 'fusion', id: preset }))
+  return keys
+}
+
+export function removePanelFromPatch(patch: PatchbayPatch, preset: string): PatchbayPatch {
+  const addresses = panelModuleKeys(patch, preset)
+  return addresses.size === 0 ? patch : withoutModules(patch, addresses)
 }
 
 /**
@@ -1625,17 +1716,19 @@ export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string):
  * the operator chooses what reviews it. Dropping the name would send the Keeper's answers unchecked.
  */
 export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
-  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))
-  return { ...cleared, walks: cleared.walks.filter((w) => w.id !== walkId) }
+  return withoutModules(patch, new Set([moduleAddrKey({ kind: 'walk', id: walkId })]))
 }
 
-function withoutModule(patch: PatchbayPatch, address: string): PatchbayPatch {
+function withoutModules(patch: PatchbayPatch, addresses: ReadonlySet<string>): PatchbayPatch {
+  const keep = (address: string) => !addresses.has(address)
   return {
     ...patch,
-    cables: patch.cables.filter((c) => !cableTouches(c, address)),
-    mounted: (patch.mounted ?? []).filter((m) => m !== address),
+    utilities: patch.utilities.filter((u) => keep(moduleAddrKey({ kind: 'utility', id: u.id }))),
+    walks: patch.walks.filter((w) => keep(moduleAddrKey({ kind: 'walk', id: w.id }))),
+    cables: patch.cables.filter((c) => !cableTouches(c, addresses)),
+    mounted: (patch.mounted ?? []).filter(keep),
     bays: (patch.bays ?? [])
-      .map((bay) => ({ ...bay, modules: bay.modules.filter((m) => m !== address) }))
+      .map((bay) => ({ ...bay, modules: bay.modules.filter(keep) }))
       .filter((bay) => bay.modules.length > 0),
   }
 }
@@ -1816,9 +1909,9 @@ function humanTokenLabel(token: string): string {
 export function utilityKindLabel(kind: PatchbayUtilityKind): string {
   switch (kind) {
     case 'FUSION_INPUT': return '패널 심의 입력'
-    case 'FUSION_PANEL': return '심의 패널'
-    case 'FUSION_JUDGE': return '1차 판정'
-    case 'FUSION_FINAL': return '최종 판정'
+    case 'FUSION_PANEL': return '패널'
+    case 'FUSION_JUDGE': return '1차 심판'
+    case 'FUSION_FINAL': return '최종 심판'
     case 'FUSION_OUTPUT': return '패널 심의 결과'
     case 'GATE':
       return '통과 조건'

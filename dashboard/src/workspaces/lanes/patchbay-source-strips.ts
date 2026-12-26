@@ -1,5 +1,5 @@
 /**
- * The signal source cards on the top shelf: the workspace's own events, Fusion profiles,
+ * The signal source cards on the top shelf: the workspace's own events, the patch's panels,
  * schedules, and the tools Keepers run.
  */
 
@@ -33,7 +33,7 @@ import {
   wiredOutPortsFor,
   type BayPort,
 } from './patchbay-rack-helpers'
-import type { DomainSource, FusionProfile, GoalSource } from './patchbay-shelf-modules'
+import type { DomainSource, GoalSource } from './patchbay-shelf-modules'
 import { inactiveOutput } from './patchbay-rack-status'
 
 export interface DomainStripProps {
@@ -109,15 +109,16 @@ export function DomainStrip(props: DomainStripProps) {
   `
 }
 
-export function FusionStrip({ look, jacks, profile }: {
+const FUSION_OUT_PORTS = ['settled', 'degraded', 'all'] as const
+
+export function FusionStrip({ look, jacks, id }: {
   readonly look: StripLook
   readonly jacks: RackJacks
-  readonly profile: FusionProfile
+  readonly id: string
 }) {
-  const { id, outputs } = profile
   const address = fusionKey(id)
   const input = bayInPort(jacks.wired, address, 'deliberate', shortPortLabel('deliberate'), 'blue')
-  const out = [...outputs].map((port) => bayOutPort(jacks.wired, address, port, shortPortLabel(port), 'blue'))
+  const out = FUSION_OUT_PORTS.map((port) => bayOutPort(jacks.wired, address, port, shortPortLabel(port), 'blue'))
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>

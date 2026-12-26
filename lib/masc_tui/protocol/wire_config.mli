@@ -177,8 +177,8 @@ type field_entity_meta = {
 val decode_config_schema : Yojson.Safe.t -> (config_schema, string) result
 (** The settings changed in the Settings window. Accounts, models and orders
     are changed on the Models screen, so of the server's two sections about
-    them only Fusion and a Keeper's own context limit are read, as
-    {!Cat_keepers_companies}. A section with an unknown id fails.
+    them Settings keeps just a Keeper's own context limit and a new Keeper's
+    order, under {!Cat_keepers_companies}. A section with an unknown id fails.
 
     Strictly enforces secret redaction: any field marked [secret = true] or
     [type = "secret"] MUST carry a structured [{ kind = "secret_state"; ... }]

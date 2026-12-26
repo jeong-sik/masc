@@ -54,7 +54,6 @@ type refusal =
       keepers : string list;
       default : bool;
       spare : bool;
-      fusion_seats : string list;
     }
   | Order_exists of { order : string }
   | Order_absent of { order : string }

@@ -588,7 +588,7 @@ let draw_tree_row grid ~(row : Rect.t) ~(theme : Theme.t) ~lang ~selected ~focus
           else [] )
     | Config_store.Tree_section section ->
         ( 3,
-          Say.resolve lang (Config_store.section_title_say section),
+          section.title,
           Typography.primary ~bg theme,
           if section.dirty_count > 0 then [ dot, unsaved ]
           else if section.changed_count > 0 then
@@ -911,7 +911,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
       match Config_store.selected_section model.config with
       | Some sec ->
           {
-            title = Config_store.section_title_say sec;
+            title = Say.literal sec.title;
             canonical_prefix = Some sec.subtitle;
             provenance =
               section_base_provenance ~target:model.config.target sec;
@@ -1249,7 +1249,7 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Settings_layout.Fields_alone { crumb; fields } ->
           let section =
             match Config_store.selected_section model.config with
-            | Some s -> Config_store.section_title_say s
+            | Some s -> Say.literal s.title
             | None -> Nav.settings_tab_label model.config.active_tab
           in
           let where =

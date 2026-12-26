@@ -149,10 +149,7 @@ let in_shown_order settings =
 let orders settings =
   let default, others, spare = order_groups settings in
   let used, unused =
-    List.partition
-      (fun (o : order) ->
-        walkers settings o.name <> [] || o.fusion_seats <> [])
-      others
+    List.partition (fun (o : order) -> walkers settings o.name <> []) others
   in
   { used = default @ used @ spare; unused }
 

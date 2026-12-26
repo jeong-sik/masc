@@ -41,7 +41,6 @@ val fusion_delivery_target_of_yojson :
 (** Closed sum of typed terminal degrade reasons persisted when a Fusion run
     does not yield settled deliberation evidence. *)
 type degrade_reason =
-  | Gate_denied of Fusion_types.deny_reason
   | Panel_quorum_skipped of Fusion_types.skip_reason
   | Judge_failed_terminal of Fusion_types.judge_failure
   | Invalid_seat_graph of string

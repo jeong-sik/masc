@@ -46,7 +46,6 @@ type order =
     (** When [answers_now] is [None], the first of the times the providers
         stated at which a turn is answered. [None] too when that takes a
         person. *)
-  ; fusion_seats : string list
   ; goes_on_to_spare : bool
     (** Whether a turn that nobody here answers goes on in the spare order.
         [false] when there is none, for the spare order itself, when it has

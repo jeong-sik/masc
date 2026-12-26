@@ -594,6 +594,23 @@ let make_fields (type ctx)
             ~resolve:(fun _ (b : Graphql_patch_view.switch_branch_view) -> b.Graphql_patch_view.branch_filter)
         ]
   in
+  let model_seat_typ =
+    Schema.obj "PatchbayModelSeat"
+      ~fields:
+        [ Schema.field "order" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.order)
+        ; Schema.field "instructions" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.instructions)
+        ; Schema.field "webTools" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.web_tools)
+        ; Schema.field "maxOutputTokens" ~typ:Schema.int ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.max_output_tokens)
+        ; Schema.field "timeoutS" ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.timeout_s)
+        ; Schema.field "minAnswered" ~typ:Schema.int ~args:Arg.[]
+            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.min_answered)
+        ]
+  in
   let utility_typ =
     Schema.obj "PatchbayUtility"
       ~fields:
@@ -613,6 +630,8 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.fusion_member)
+        ; Schema.field "modelSeat" ~typ:model_seat_typ ~args:Arg.[]
+            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.model_seat)
         ; Schema.field "gate"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -910,7 +929,7 @@ let make_fields (type ctx)
               | Patchbay_loop.Action
                   { run_id = _; installation_id = _; action_id = _ }
               | Patchbay_loop.Refresh { run_id = _; installation_id = _ }
-              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug)
+              | Patchbay_loop.Deliberation _
               | Patchbay_loop.Walk { patch_id = _; walk_id = _ } ->
                   None)
         ]
@@ -1252,7 +1271,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (t : Graphql_patch_view.template_view) -> t.Graphql_patch_view.template_groups)
         ; Schema.field "card"
             ~doc:
-              "The folder's card.toml. Null for a template that is a patch alone, as a fusion template is; it carries no group, and the menu lists it with the server's other templates."
+              "The folder's card.toml. Null for a template that is a patch alone."
             ~typ:template_card_typ
             ~args:Arg.[]
             ~resolve:(fun _ (t : Graphql_patch_view.template_view) -> t.Graphql_patch_view.template_card)

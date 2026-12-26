@@ -50,7 +50,6 @@ module Keeper_meta_store = Masc.Keeper_meta_store
 module Keeper_owner_registry = Masc.Keeper_owner_registry
 module Paused_work_receipt = Masc.Keeper_paused_work_disposition_receipt
 module Keeper_checkpoint_store = Masc.Keeper_checkpoint_store
-module Fusion_config_loader = Masc.Fusion_config_loader
 module Keeper_lifecycle_reservation = Masc.Keeper_lifecycle_reservation
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_fs = Masc.Keeper_fs

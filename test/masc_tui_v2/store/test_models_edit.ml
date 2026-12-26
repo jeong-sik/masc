@@ -699,7 +699,6 @@ let test_an_order_that_only_others_come_to_is_told () =
         { k with order = Some "spare"; follows_default = false; next; next_after = [] }
       in
       let keepers = List.map comes settings.keepers in
-      let main = { main with fusion_seats = [] } in
       let direct = { main with name = "spare" } in
       let named (o : order) view =
         let prefix = (Models_words.owner (In_order o.name)).ko in

@@ -386,12 +386,9 @@ let on_disk_text_rebuilds_exact_output_registry ~config_path =
    A text the registry cannot be rebuilt from is refused only when the text it
    replaces can be: then the fault is this text's. When the file on disk
    cannot be rebuilt either -- a hand-edited binding the resolver refuses --
-   the fault predates this commit, and
-   refusing would stop every keeper assignment and credential save until
-   someone edits the file by hand, the way [validate_fusion_change] leaves a
-   broken [fusion] alone. That commit goes through and keeps the published
-   registry, and the receipt says it was kept and why. Pure: the preview runs
-   it as well. *)
+   the fault predates this commit. Refusing would stop every Keeper assignment
+   and credential save until someone edits the file by hand. The commit keeps
+   the published registry and the receipt says why. The preview runs this too. *)
 let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
   match prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes with
   | Error Runtime_exact_output_registry.Registry_not_published ->

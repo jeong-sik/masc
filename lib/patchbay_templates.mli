@@ -101,9 +101,3 @@ val to_refused_patch : refusal -> Patchbay_toml.refused_patch
     reason its read error maps to, and a group that is not carried gets
     [Refused_invalid_graph]. [id_or_file] is the path for
     {!Invalid_file_name} and the template id otherwise. *)
-
-(** Editable operator templates made from the effective Fusion policy. A disabled
-    policy offers none. Invalid profiles or colliding template ids have an explicit refusal. *)
-val fusion :
-  reserved:string list -> (Fusion_policy.t, string) result ->
-  Patchbay_toml.patch_doc list * Patchbay_toml.refused_patch list

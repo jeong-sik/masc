@@ -1,11 +1,16 @@
 /** Edits of the patch on the rack: its controls, its walks and the picked cable. */
 
+import { splitInJack, splitOutJack } from './patchbay-address'
 import type { CableFocus } from './patchbay-cable-focus'
 import {
   cableTouches,
   nextUniqueSlug,
+  panelModuleKeys,
+  removePanelFromPatch,
   removeUtilityFromPatch,
   removeWalkFromPatch,
+  type ModelUtility,
+  type PanelMemberKind,
   type PatchbayCable,
   type PatchbayControlKind,
   type PatchbayPatch,
@@ -18,6 +23,16 @@ import type { WalkChange } from './patchbay-walk-form'
 const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (kind === 'GATE'
   ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
   : { id, kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] })
+
+function newMember(utilities: readonly PatchbayUtility[], preset: string, kind: PanelMemberKind): ModelUtility {
+  const taken = utilities.flatMap((u) => 'fusionMember' in u && u.fusionPreset === preset && u.kind === kind
+    ? [u.id, u.fusionMember] : [u.id])
+  const id = nextUniqueSlug(kind === 'FUSION_PANEL' ? 'panel' : 'judge', taken)
+  return {
+    id, kind, fusionPreset: preset, fusionMember: id, branches: [], gate: null,
+    modelSeat: { order: null, instructions: '', webTools: false, maxOutputTokens: null, timeoutS: null },
+  }
+}
 
 export function moduleEdits(input: {
   readonly draft: PatchbayPatch | null
@@ -32,10 +47,14 @@ export function moduleEdits(input: {
 }) {
   const { draft, cables, focus, locked, writesWalks, edit } = input
   const { selectedCableId, selectCable } = focus
-  /** A module that goes takes the picked cable with it when the cable ends there. */
-  const putDownCableOf = (moduleKey: string) => {
+  /** A removed jack cannot stay picked or start a new cable. */
+  const putDownCableOf = (addresses: ReadonlySet<string>) => {
     const picked = cables.find((c) => c.id === selectedCableId)
-    if (picked !== undefined && cableTouches(picked, moduleKey)) selectCable(null)
+    if (picked !== undefined && cableTouches(picked, addresses)) selectCable(null)
+    const source = focus.armedOutJack === null ? null : splitOutJack(focus.armedOutJack)
+    const target = focus.hoveredInJack === null ? null : splitInJack(focus.hoveredInJack)
+    if (source !== null && addresses.has(source.module)) focus.dropCable()
+    else if (target !== null && addresses.has(target.module)) focus.setHoveredInJack(null)
   }
 
   return {
@@ -47,7 +66,7 @@ export function moduleEdits(input: {
     removeControl: (utilityId: string) => {
       if (locked) return
       edit((prev) => removeUtilityFromPatch(prev, utilityId))
-      putDownCableOf(utilityKey(utilityId))
+      putDownCableOf(new Set([utilityKey(utilityId)]))
     },
     setControlGate: (utilityId: string, gate: string | null) => {
       if (locked) return
@@ -55,6 +74,20 @@ export function moduleEdits(input: {
         ...prev,
         utilities: prev.utilities.map((u) => (u.id === utilityId ? { ...u, gate: gate ?? 'true' } : u)),
       }))
+    },
+
+    addMember: (preset: string, kind: PanelMemberKind) => {
+      if (locked) return
+      edit((prev) => ({ ...prev, utilities: [...prev.utilities, newMember(prev.utilities, preset, kind)] }))
+    },
+    removePanel: (preset: string) => {
+      if (locked || draft === null) return
+      edit((prev) => removePanelFromPatch(prev, preset))
+      putDownCableOf(panelModuleKeys(draft, preset))
+    },
+    changeSeat: (seat: ModelUtility) => {
+      if (locked) return
+      edit((prev) => ({ ...prev, utilities: prev.utilities.map((u) => u.id === seat.id ? seat : u) }))
     },
 
     addWalk: (walk: PatchbayWalk) => {
@@ -69,7 +102,7 @@ export function moduleEdits(input: {
     removeWalk: (walkId: string) => {
       if (!writesWalks) return
       edit((prev) => removeWalkFromPatch(prev, walkId))
-      putDownCableOf(walkKey(walkId))
+      putDownCableOf(new Set([walkKey(walkId)]))
     },
 
     changePickedCable: (fields: Partial<PatchbayCable>) => {

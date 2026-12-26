@@ -21,10 +21,10 @@ MASC의 핵심 도메인 용어와 경계를 정의한다. 같은 개념에는 �
 | **Lane Add-on** (Add-on) | `lane.toml` 매니페스트로 설치해 도구·스킬·관측·동작을 확장하는 독립 워커 패키지. 확장 패키지 명칭은 **Add-on**으로 통일한다. | `webhook`, `browser`, `radio`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `msx-machine`, `dos-machine`, `candle-appraiser`, `music-studio`, `vst-phrase` |
 | **Connector** (커넥터) | Slack, Discord, Telegram, iMessage 등 외부 메신저와 작업 공간을 잇는 양방향 입출력 경계. Add-on이나 OAuth 외부 도구 연결과 구분한다. | Slack 앱 게이트웨이, Discord 게이트웨이, iMessage 폴러 |
 
-### Patchbay와 패널 심의 (`[fusion]`)
+### Patchbay와 패널 심의
 
 - **Patchbay**는 이벤트 출력 단자와 Keeper·그룹·Add-on 입력 단자를 케이블로 연결하는 워크플로 배선 계층이다.
-- 여러 모델에 같은 질문을 보내고 심판 모델이 종합 판정하는 **패널 심의**는 독립된 별도 제품 모드가 아니라 Patchbay 안의 모듈·프리셋 구성이다(`runtime.toml`의 `[fusion]` 테이블이 패널 구성원과 심판 순서를 선언한다).
+- **패널 심의**는 여러 자리에 같은 질문을 보내고 심판이 답을 모으는 배선이다. **Fusion** 프리셋으로 시작할 수 있다. 각 자리의 모델 순서와 지시문은 패치에 저장한다.
 
 ### Account · Service · Order · Model
 

@@ -257,7 +257,6 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "steps" (all step_type) (fun (order : View.order) -> order.steps)
         ; field "answersNow" position_type (fun (order : View.order) -> order.answers_now)
         ; field "resumesAt" float (fun (order : View.order) -> order.resumes_at)
-        ; field "fusionSeats" (all string) (fun (order : View.order) -> order.fusion_seats)
         ; field "goesOnToSpare" (req bool) (fun (order : View.order) -> order.goes_on_to_spare)
         ; field "spareUnreached" (all int) (fun (order : View.order) -> order.spare_unreached)
         ]

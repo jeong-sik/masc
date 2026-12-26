@@ -1,8 +1,3 @@
-; Standalone alcotest for the pure fusion core (deterministic gate + TOML config
-; + recursion-depth guard). Links only masc.fusion_core (yojson/otoml), not the
-; main masc library — runs in seconds.
-
-(tests
- (names test_fusion test_fusion_config_writer)
- (deps ../../config/runtime.toml)
- (libraries alcotest otoml yojson masc.fusion_core))
+(test
+ (name test_fusion)
+ (libraries alcotest yojson masc.fusion_core))

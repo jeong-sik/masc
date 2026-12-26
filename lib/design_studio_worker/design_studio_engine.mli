@@ -25,6 +25,12 @@ type trouble =
   | Broke_off of string  (** The engine ended twice under it. *)
   | Another_build of string  (** It answers in a way that this worker does not know. *)
 
+val words_of : trouble -> string
+(** A clause that goes on after a colon. *)
+
+val is_final : ('a, trouble) result -> bool
+(** The page needs more than a drawing may take, and would need it again. *)
+
 (** Two drawings are held against each other only when the same ones made both. *)
 type maker = { engine : string; browser : string }
 

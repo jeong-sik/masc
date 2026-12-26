@@ -169,17 +169,18 @@ let values view (choice : Models_choice.t) line =
           ];
       ]
 
-(* What the change does, in at most this many lines. *)
-let reach_lines = 4
+(* Ordinary explanations leave room for the list of models. *)
+let explanation_lines = 4
 
-let reach ?(first = []) view choice line =
-  let warns =
-    List.map
-      (fun says : Models_sentence.t -> { urgent = true; says })
-      (Models_beyond.narrows view.settings choice line
-      @ Models_found.not_called view.settings choice line)
-    |> Window.sentences view ~most:reach_lines
+let reach ~room ~first view choice line =
+  let width = view.width - margin - 1 in
+  let wrap says = T.wrap ~width (Say.resolve view.lang says) in
+  let visible, hidden =
+    Models_reach.warnings view.settings choice line ~room
+      ~height:(fun says -> Int.max 1 (List.length (wrap says)))
   in
+  let words ink text = T.line [ T.gap margin; T.text ink text ] in
+  let warns = List.concat_map wrap visible |> List.map (words Resting) in
   let says =
     List.concat
       [
@@ -193,13 +194,12 @@ let reach ?(first = []) view choice line =
       ~ko:(Printf.sprintf "그 밖에 %d가지가 더 있습니다." count)
       ~en:(Printf.sprintf "And %d more." count)
   in
-  (* One line of what to look out for takes no room from the others. *)
-  let room = reach_lines - Int.max 0 (List.length warns - 1) in
+  let room = Int.min explanation_lines (room - List.length warns) in
   let others =
-    List.map (Say.resolve view.lang) says
-    |> T.whole_sentences ~left_out room ~width:(view.width - margin - 1)
+    if hidden <> [] || room <= 0 then []
+    else List.map (Say.resolve view.lang) says |> T.whole_sentences ~left_out room ~width
   in
-  warns @ List.map (fun words -> T.line [ T.gap margin; T.text Soft words ]) others
+  warns @ List.map (words Soft) others, List.length hidden
 
 (* Said where the effort is chosen. *)
 let about_efforts line =
@@ -328,17 +328,33 @@ let columns view =
     ~right:[ T.text Faint (say view ~ko:"컨텍스트" ~en:"Context"); T.gap 1 ]
     [ T.gap margin; T.text Faint (say view ~ko:"모델" ~en:"Model") ]
 
-let window view (choice : Models_choice.t) : Window.t =
-  let head = [ Window.title view (title view choice) ] in
+let window ~rows view (choice : Models_choice.t) : Window.t =
+  let sheet ~above ~items ~cursor ~below selected : Window.t =
+    (* The title remains visible even when no foot rows fit. One item stays
+       under the cursor whenever there is a list. *)
+    let room = rows - 1 - List.length above - Int.min 1 (List.length items) - List.length below in
+    let details, hidden =
+      match selected with
+      | None -> [], 0
+      | Some (line, first) -> reach ~room ~first view choice line
+    in
+    let heading = title view choice in
+    let heading =
+      if hidden = 0 then Window.title view heading
+      else
+        let more =
+          say view ~ko:(Printf.sprintf "경고 %d건 더 있음" hidden)
+            ~en:(Printf.sprintf "%d more %s" hidden (if hidden = 1 then "warning" else "warnings"))
+        in
+        T.line [ T.gap margin; T.text Resting more; T.gap 2; T.text Title (Say.resolve view.lang heading) ]
+    in
+    { head = heading :: above; items; cursor; foot = below @ details }
+  in
   let line = Models_choice.current view.settings choice in
   match choice.question, line with
   | Some asked, Some line ->
-      {
-        head = head @ question view choice line asked;
-        items = [];
-        cursor = None;
-        foot = reach view choice line;
-      }
+      sheet ~above:(question view choice line asked) ~items:[] ~cursor:None ~below:[]
+        (Some (line, []))
   | (Some _ | None), _ ->
       let search =
         Window.written view
@@ -375,23 +391,20 @@ let window view (choice : Models_choice.t) : Window.t =
       let nothing says =
         T.line [ T.gap margin; T.text Resting (Say.resolve view.lang says) ]
       in
-      let under_the_list =
+      let under_the_list, selected =
         match Models_choice.under_cursor view.settings choice with
-        | None when unfit <> [] -> []
-        | None -> [ nothing (Models_decision.why_nothing view.settings choice) ]
+        | None when unfit <> [] -> [], None
+        | None -> [ nothing (Models_decision.why_nothing view.settings choice) ], None
         | Some (More { service; listing; _ }) ->
-            (if Models_choice.finds_nothing view.settings choice then
-               [ nothing (Models_decision.not_found view.settings choice) ]
-             else [])
-            @ Window.sentences view ~most:reach_lines [ further service listing ]
+            let absent =
+              if Models_choice.finds_nothing view.settings choice then
+                [ nothing (Models_decision.not_found view.settings choice) ]
+              else []
+            in
+            absent @ Window.sentences view ~most:explanation_lines [ further service listing ], None
         | Some (Line line) ->
-            List.concat
-              [
-                manners view choice line; accounts view choice line; values view choice line;
-                reach
-                  ~first:(about_images view choice line @ about_efforts line)
-                  view choice line;
-              ]
+            let controls = manners view choice line @ accounts view choice line @ values view choice line in
+            controls, Some (line, about_images view choice line @ about_efforts line)
       in
       let items = Models_choice.items view.settings choice in
       let has_context = function
@@ -399,9 +412,6 @@ let window view (choice : Models_choice.t) : Window.t =
         | Line (Written _) | More _ -> false
       in
       let columns = if List.exists has_context items then [ columns view ] else [] in
-      {
-        head = (head @ [ search ]) @ columns;
-        items = List.map (item view choice) items;
-        cursor = choice.cursor;
-        foot = Window.sentences view ~most:reach_lines unfit @ under_the_list;
-      }
+      let below = Window.sentences view ~most:explanation_lines unfit @ under_the_list in
+      sheet ~above:(search :: columns) ~items:(List.map (item view choice) items)
+        ~cursor:choice.cursor ~below selected

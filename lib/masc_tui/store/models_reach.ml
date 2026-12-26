@@ -247,32 +247,31 @@ let left_behind settings choice line =
                  (String.concat ", " accounts));
         ]
 
-(* What the steps say of how hard to reason has no meaning for a model that lets
-   nobody choose it. *)
+(* A replacement can keep effort and clear thinking. The write determines
+   which setting goes, including an explicit choice to turn thinking off. *)
 let effort_goes settings (choice : Models_choice.t) line =
-  match choice.purpose, Models_choice.manners choice line with
-  | Everywhere { service; model }, [] -> (
-      let says_how (at : Models_edit.at) =
-        Option.is_some at.was.effort || Option.is_some at.was.thinking
-      in
+  match choice.purpose with
+  | Everywhere { service; model } ->
+      let replacement = Models_decision.replacement_of settings choice line in
       let steps = Models_edit.steps_calling settings ~service ~model in
-      match List.length (List.filter says_how steps) with
-      | 0 -> []
-      | count ->
-          [
-            Say.make
-              ~ko:
-                (Printf.sprintf
-                   "추론 강도 설정을 지원하지 않는 모델입니다. %d곳에 설정된 추론 강도는 삭제됩니다."
-                   count)
-              ~en:
-                (Printf.sprintf
-                   "This model does not support reasoning effort. Reasoning effort settings in %d \
-                    %s will be cleared."
-                   count
-                   (if count = 1 then "place" else "places"));
-          ])
-  | Change _, _ ->
+      let cleared change field ~ko ~en =
+        match change with
+        | Keep | Put _ -> []
+        | Clear ->
+            let present (at : Models_edit.at) = Option.is_some (field at.was) in
+            let count = List.length (List.filter present steps) in
+            if count = 0 then []
+            else
+              [
+                Say.make
+                  ~ko:(Printf.sprintf "%d개 단계에서 %s 설정이 삭제됩니다." count ko)
+                  ~en:(Printf.sprintf "%s will be cleared in %d %s." en count
+                         (if count = 1 then "step" else "steps"));
+              ]
+      in
+      cleared replacement.effort (fun was -> was.effort) ~ko:"추론 강도" ~en:"Reasoning effort"
+      @ cleared replacement.thinking (fun was -> was.thinking) ~ko:"사고 모드" ~en:"Thinking"
+  | Change _ ->
       Models_choice.manner_lost choice line
       |> Option.map (fun (manner : Say.t) ->
              Say.make
@@ -286,7 +285,7 @@ let effort_goes settings (choice : Models_choice.t) line =
                      cleared."
                     manner.en))
       |> Option.to_list
-  | Everywhere _, _ :: _ | (Add _ | First_of _ | Describe _), _ -> []
+  | Add _ | First_of _ | Describe _ -> []
 
 let released (tense : Models_drop.tense) settings =
   match List.length (Models_edit.set_apart settings) with
@@ -355,6 +354,22 @@ let along (settings : Wire_models.t) edit =
   | Start_from _ | Leave_default _ | Follow_default _ ->
       []
 
+let loses settings choice line =
+  left_behind settings choice line @ effort_goes settings choice line
+
+let warnings settings choice line ~room ~height =
+  let rec fit left shown = function
+    | [] -> List.rev shown, []
+    | sentence :: rest as pending ->
+        let needed = height sentence in
+        if needed > left then List.rev shown, pending
+        else fit (left - needed) (sentence :: shown) rest
+  in
+  fit room []
+    (Models_beyond.narrows settings choice line
+     @ loses settings choice line
+     @ Models_found.not_called settings choice line)
+
 let choice settings (choice : Models_choice.t) line =
   let settled =
     match choice.purpose, Models_choice.caller choice line with
@@ -408,11 +423,4 @@ let choice settings (choice : Models_choice.t) line =
     | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in
-  List.concat
-    [
-      left_behind settings choice line;
-      effort_goes settings choice line;
-      shared;
-      settled;
-      reaches;
-    ]
+  shared @ settled @ reaches

@@ -78,6 +78,16 @@ let missed ?(settings = settings) choice =
       Printf.sprintf "%s not called by: %s" (String.concat " " found)
         (String.concat " " (List.map place steps))
 
+let home_disabled =
+  let turned_off (account : account) =
+    if String.equal account.name home then { account with enabled = false } else account
+  in
+  let services =
+    List.map (fun (s : service) -> { s with accounts = List.map turned_off s.accounts })
+      settings.services
+  in
+  { settings with services }
+
 let test_where_a_model_was_found () =
   let choice = heard add [ (home, listed ()) ] in
   let tells says expected told = Alcotest.(check string) says expected told in
@@ -89,20 +99,8 @@ let test_where_a_model_was_found () =
   tells "a step for another account does not" ("not called: " ^ home ^ ", true")
     (missed for_the_team);
   Alcotest.(check (list string)) "and then no other is gone past" [] (others for_the_team);
-  let off =
-    let turned_off (account : account) =
-      if String.equal account.name home then { account with enabled = false } else account
-    in
-    {
-      settings with
-      services =
-        List.map
-          (fun (s : service) -> { s with accounts = List.map turned_off s.accounts })
-          settings.services;
-    }
-  in
   tells "an account that is off is told of as that" ("off: " ^ home)
-    (missed ~settings:off choice);
+    (missed ~settings:home_disabled choice);
   let everywhere =
     Models_choice.Everywhere
       { service = "openrouter"; model = "deepseek/deepseek-v4.1-flash" }
@@ -171,6 +169,59 @@ let test_where_a_turn_goes_last () =
   resort "the next step is told of as that" None
     { planner with next_after = in_the_spare };
   resort "nor when it is there already" None ~next:(List.hd in_the_spare) planner
+
+let test_a_replacement_that_clears_thinking () =
+  let service = "glm-coding" and model = "glm-5.4" in
+  let purpose = Models_choice.Everywhere { service; model } in
+  let check thinking target change expected =
+    let set_switch (step : step) =
+      if String.equal step.spec.service service && String.equal step.spec.model model then
+        { step with spec = { step.spec with thinking } }
+      else step
+    in
+    let orders =
+      List.map (fun (o : order) -> { o with steps = List.map set_switch o.steps }) settings.orders
+    in
+    let settings = { settings with orders; jobs = []; media = [] } in
+    let choice = Models_choice.start settings purpose |> Models_choice.type_text target in
+    let chosen = line ~settings choice in
+    let replacement = Models_decision.replacement_of settings choice chosen in
+    Alcotest.(check bool) "the selected model keeps effort" true
+      (replacement.effort = Keep && String.equal replacement.model target);
+    Alcotest.(check bool) "the request handles the switch independently" true
+      (replacement.thinking = change);
+    Alcotest.(check bool) "warn only when a configured switch goes away" expected
+      (Models_reach.loses settings choice chosen <> [])
+  in
+  let client = "gpt-6.2-sol" in
+  check (Some false) client Clear true;
+  check (Some true) client Clear true;
+  check None client Clear false;
+  check (Some false) "glm-5.3" Keep false
+
+let test_an_account_warning_stays_in_the_decision () =
+  let purpose = Models_choice.Everywhere { service = "claude-code"; model = "claude-sonnet-5-6" } in
+  let smaller = { (listed ~efforts:[] ()) with window = Some 16_000 } in
+  let choice = heard purpose [ home, smaller ] in
+  (* Only the disabled account reported the model. The other account still
+     takes calls, and the previous service's options and account are lost. *)
+  let settings = home_disabled in
+  let chosen = line ~settings choice in
+  Alcotest.(check bool) "the order shrinks" true
+    (Models_beyond.narrowed settings choice chosen <> []);
+  Alcotest.(check bool) "the step loses settings" true (Models_reach.loses settings choice chosen <> []);
+  let missed = Models_found.not_called settings choice chosen in
+  Alcotest.(check bool) "the only account with this model is not called" true (missed <> []);
+  let split room = Models_reach.warnings settings choice chosen ~room ~height:(fun _ -> 2) in
+  let all, rest = split max_int in
+  Alcotest.(check bool) "the full decision includes the account warning" true
+    (rest = [] && List.for_all (fun warning -> List.mem warning all) missed);
+  List.iter
+    (fun room ->
+      let visible, hidden = split room in
+      Alcotest.(check bool) "every warning is shown or reported as pending" true
+        (visible @ hidden = all && List.for_all (fun warning -> List.mem warning hidden) missed))
+    [ 0; 1; 4 ]
 
 (* {1 What goes with an account} *)
 
@@ -247,6 +298,8 @@ let () =
         [
           case "where a model was found" test_where_a_model_was_found;
           case "how hard it reasons" test_what_two_accounts_say_of_efforts;
+          case "when thinking will be cleared" test_a_replacement_that_clears_thinking;
+          case "account warnings survive a short window" test_an_account_warning_stays_in_the_decision;
         ] );
       ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
       ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);

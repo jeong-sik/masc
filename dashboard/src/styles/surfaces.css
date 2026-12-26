@@ -337,6 +337,10 @@
   min-width: 0;
 }
 
+.set-shell[data-front="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .set-full {
   grid-column: 1 / -1;
 }

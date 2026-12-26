@@ -184,7 +184,7 @@ describe('Shared folder inventory', () => {
     expect(currentRoute.value.query).toEqual({ section: 'sandbox' })
     // The settings address without a section opens the home.
     navigate(ROUTE.settings)
-    await waitFor(() => expect(nav.getByRole('link', { name: '한눈에 보기' }).getAttribute('aria-current')).toBe('page'))
+    await view.findByTestId('settings-home')
   })
 
   it('moves focus to the shared folder heading when a command opens it', async () => {

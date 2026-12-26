@@ -85,8 +85,15 @@ export function stuckWords(stored: ModelSettings, name: string, now: number): st
   const order = typeof stored.defaultOrder === 'string' ? orderNamed(stored, stored.defaultOrder) : undefined
   if (saved.followsDefault && !order?.answersNow) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
-  const none = say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
-  return back ? `${none} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}` : none
+  // The order answers and the job does not: a job leaves out the models that cannot do it.
+  const unable = saved.followsDefault && order?.answersNow ? order.steps[order.answersNow.step]?.model : undefined
+  const none = unable === undefined
+    ? say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
+    : say(`이 일에는 이 순서가 지금 부르는 모델(${unable})을 쓸 수 없습니다.`, `This job cannot use the model this order calls now (${unable}).`)
+  if (!back) return none
+  return `${none} ${unable === undefined
+    ? say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)
+    : say(`쓸 수 있는 계정은 ${back.ko}에 돌아옵니다.`, `An account it can use is back ${back.en}.`)}`
 }
 
 /** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */

@@ -966,7 +966,7 @@ describe('workspaces/settings', () => {
     const current = () => container.querySelector('nav a[aria-current="page"] span')?.textContent
     await vi.waitFor(() => { expect(current()).toBe(SETTINGS_PAGES.find(({ id }) => id === 'memory')!.title.ko) })
     navigate('/settings?section=nowhere')
-    await vi.waitFor(() => { expect(current()).toBe('한눈에 보기') })
+    await vi.waitFor(() => { expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull() })
   })
 
   // The menu counts only values that differ from this build's defaults. A
@@ -1164,7 +1164,6 @@ describe('workspaces/settings', () => {
       expect(list).not.toBeNull()
       return list!
     }, { timeout: 3000 })
-    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('한눈에 보기')
     const card = changed.querySelector('[data-change-key="server.log_level"]')!
     // The value is set against what this build ships, which the file wrote
     // over; each says which one it is.

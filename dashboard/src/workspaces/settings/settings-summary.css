@@ -2,6 +2,19 @@
 .set-home {
   display: flex;
   flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.set-home-part > h3 {
+  margin: 0;
+  padding: 0 var(--sp-2) var(--sp-1);
+  border-bottom: 1px solid var(--line-2);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.set-home-part > ul {
   margin: 0;
   padding: 0;
   list-style: none;

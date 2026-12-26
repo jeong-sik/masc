@@ -1,7 +1,8 @@
 import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schema'
 import { resolveCopy, type UiLang } from '../../lib/copy'
 import {
-  EDITED_ON_CONNECTION_CARDS, PAGE_OF_SERVER_CATEGORY, SETTINGS_PAGES, type SettingsPageId, type SettingsSectionSpec,
+  EDITED_ON_CONNECTION_CARDS, PAGE_OF_SERVER_CATEGORY, SETTINGS_PAGES, settingsGroupTitle,
+  type SettingsPageId, type SettingsPageSpec, type SettingsSectionSpec,
 } from './settings-catalog'
 import { namedInKorean } from './settings-field-names'
 
@@ -17,6 +18,8 @@ export interface SettingsPage {
   readonly id: SettingsPageId
   readonly title: string
   readonly about: string
+  /** The heading it stands under in the menu. */
+  readonly group: string | null
   readonly sections: readonly SettingsSection[]
   /** Every field of the sections, in the order the page lists them. */
   readonly fields: readonly ConfigFieldSpec[]
@@ -112,7 +115,8 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
         : { page, id: section.id, title, closed: section.closed ?? false, note: section.note ? resolveCopy(section.note, lang) : null, order }, place, field)
     }
   }
-  return SETTINGS_PAGES.map((spec) => {
+  return SETTINGS_PAGES.map((spec: SettingsPageSpec & { readonly id: SettingsPageId }) => {
+    const group = settingsGroupTitle(spec.group)
     const sections = [...buckets.values()]
       .filter((bucket) => bucket.page === spec.id)
       .sort((a, b) => a.order - b.order)
@@ -127,6 +131,7 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
       id: spec.id,
       title: resolveCopy(spec.title, lang),
       about: resolveCopy(spec.about, lang),
+      group: group === null ? null : resolveCopy(group, lang),
       sections,
       fields: sections.flatMap((section) => section.fields),
     }

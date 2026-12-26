@@ -255,10 +255,13 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect([heading(), document.title]).toEqual(['Git 저장소', 'Git 저장소 · MASC'])
 
       // A member's menu and home list the pages a member may open.
+      const menu = [...container.querySelectorAll('.set-nav-btn')].map((node) => node.firstChild?.textContent)
       act(() => navigate('/settings'))
       await waitFor(() => expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull())
       const pages = [...container.querySelectorAll('[data-testid="settings-home"] strong')].map((node) => node.textContent)
-      expect([...container.querySelectorAll('.set-nav-btn')].map((node) => node.firstChild?.textContent)).toEqual(['한눈에 보기', ...pages])
+      expect(menu.slice(1)).toEqual(pages)
+      // The home is the list of pages, so it has no second one beside it.
+      expect(container.querySelector('.set-nav-btn')).toBeNull()
       const memberPages: readonly string[] = ['connectors', 'repositories', 'prompts']
       expect(pages).toEqual(SETTINGS_PAGES.filter(({ id }) => role === 'admin' || memberPages.includes(id)).map(({ title }) => title.ko))
     },

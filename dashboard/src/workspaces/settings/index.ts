@@ -42,7 +42,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/common/fe
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
 import { SettingsCategoryNav, type CategoryChoice } from './settings-category-nav'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadAgain } from '../../components/common/read-state'
 import {
   filterSlashCommands,
   slashOptionId,
@@ -322,7 +322,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       isNear: most > 0 && most < words.length,
     }
   }, [pages, effectiveSearchQuery])
-  const foundPages = pages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, fields: [] }))
+  const foundPages = pages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, group: null, fields: [] }))
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     if (effectiveSearchQuery === '') {
       return (activePage?.sections ?? []).map((section) => ({
@@ -649,9 +649,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       label: page.title,
       href: `#${addressOfPage(page.id)}`,
       edited: page.fields.filter((field) => field.full_key in staged).length,
-      dividerBefore: page.id === 'file',
+      group: page.group,
     }))
-    return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}` }, ...choices]
+    return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}`, group: null }, ...choices]
   }, [pages, staged])
 
   const renderField = (field: ConfigField, reloadOnHeading: boolean): ReactNode => html`
@@ -773,6 +773,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const showsHive = pageId === 'records' && !searching && !adminLocked
   // A file carries the settings of every page, so it stands only where all of them are looked at.
   const wholeSettings = pageId === null || pageId === 'file'
+  // The front page lists every page itself, with what each one holds.
+  const isFront = pageId === null
   const panel = pageId === 'repositories' ? html`
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
@@ -795,7 +797,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       className="set-shell"
       data-fill=${!searching && pageId === 'prompts' ? 'true' : undefined}
       data-testid="settings-workspace"
-      data-resizable="true"
+      data-resizable=${isFront ? undefined : 'true'}
+      data-front=${isFront ? 'true' : undefined}
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
       <header className="ov-head set-full">
@@ -859,35 +862,36 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </div>
       `}
 
-      <${SettingsCategoryNav}
-        items=${pageChoices}
-        current=${effectiveSearchQuery ? '' : pageId ?? HOME_ID}
-        onSelect=${selectPage}
-      />
-
-      <${SplitHandle}
-        id="settings-nav"
-        orientation="vertical"
-        value=${navWidth}
-        defaultSize=${220}
-        min=${180}
-        max=${360}
-        cssVar="--set-nav-w"
-        targetRef=${shellRef}
-        onChange=${setNavWidth}
-        label="설정 메뉴 너비 조절"
-        className="set-split-handle"
-        testId="settings-split-handle"
-      />
+      ${!isFront && html`
+        <${SettingsCategoryNav}
+          items=${pageChoices}
+          current=${effectiveSearchQuery ? '' : pageId}
+          onSelect=${selectPage}
+        />
+        <${SplitHandle}
+          id="settings-nav"
+          orientation="vertical"
+          value=${navWidth}
+          defaultSize=${220}
+          min=${180}
+          max=${360}
+          cssVar="--set-nav-w"
+          targetRef=${shellRef}
+          onChange=${setNavWidth}
+          label="설정 메뉴 너비 조절"
+          className="set-split-handle"
+          testId="settings-split-handle"
+        />
+      `}
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
           ${searching ? heading(`「${effectiveSearchQuery}」${schemaData === null ? ' 찾기' : `${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`}`, true) : pageTitle}
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
-              ${keyPathToggle}
-              <${RefreshButton} targetLabel="설정"
-                onRefresh=${() => Promise.all([loadSchema('manual'), showsHive ? loadGraphqlHiveStatus('manual') : null])} />
+              <${ReadAgain} reads=${[schemaObs]}
+                onReread=${() => Promise.all([loadSchema('manual'), showsHive ? loadGraphqlHiveStatus('manual') : null])} />
+              ${(openFields.length > 0 || searching) && keyPathToggle}
             </div>
           `}
         </div>`}

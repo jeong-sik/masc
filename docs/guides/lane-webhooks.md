@@ -224,9 +224,8 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
   receipt. It rings no cable. The server log names its event ID, and the cable
   has no passage record for it.
 - A sender's retry keeps the decision made on first arrival.
-- The Dashboard's test signal is read the same way, and its reply says when the
-  signal was not offered. The Dashboard shows the condition and keeps it when
-  you edit another field. Change the condition itself in the TOML.
+- The Dashboard checks a test signal the same way. A matching test signal
+  can reach a connected Keeper. Its reply says when the signal was not offered.
 - Without `deliver_when`, every delivery is offered.
 
 To offer only paid orders of at least 50,000 won, use this condition on an
@@ -235,6 +234,21 @@ inbound connection whose sender reports the amount in whole won.
 ```toml
 deliver_when = { "/status" = "paid", "/amount" = { gte = 50000 } }
 ```
+
+To set this up in the Dashboard, start an inbound webhook in Patchbay and
+open **고급 설정**. For a saved connection, choose **편집** on the Webhook card.
+Under **전달 조건**, choose **조건 추가** twice and fill in both rows.
+
+| 본문 경로 | 비교 방법 | Value |
+| --- | --- | --- |
+| `/status` | 문자열 일치 | `paid` |
+| `/amount` | 정수 이상 (≥) | `50000` |
+
+Save the connection. An order with `{"status":"paid","amount":49999}`
+keeps its receipt without entering the cable. An amount of `50000` on a paid
+order reaches the cable. Delete the last condition and save to offer every
+event again. Deleting a row and leaving its value blank have different effects.
+An empty string matches only an empty string.
 
 Use one comparison per field. The choices are `gt` (greater than), `gte`
 (at least), `lt` (less than), and `lte` (at most). Thresholds must be integers

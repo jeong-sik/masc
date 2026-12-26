@@ -124,7 +124,7 @@ type LoadState =
   | { readonly kind: 'loaded'; readonly projection: ScheduleProjection }
 
 type ActiveForm =
-  | { readonly kind: 'create'; readonly time: WhenEdit }
+  | { readonly kind: 'create'; readonly time: WhenEdit; readonly copiedFrom?: string }
   | { readonly kind: 'edit'; readonly row: ScheduleRow; readonly time: WhenEdit | null }
   | { readonly kind: 'cancel'; readonly row: ScheduleRow }
 
@@ -220,6 +220,16 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     setForm({ kind: 'edit', row, time: storedWhenEdit(row, Date.now()) })
   }
 
+  const copyStudy = (row: ScheduleRow, saved: StudyPlan, time: WhenEdit) => {
+    if (!canAdmin || busy) return
+    setFormError(null)
+    setScheduleId('')
+    setPlan(saved)
+    // Editing keeps the creator. A replacement has its own ID and must
+    // explicitly send the timing even when the operator leaves it alone.
+    setForm({ kind: 'create', copiedFrom: row.scheduleId, time: { ...time, stored: null, due: null } })
+  }
+
   const openCancel = (row: ScheduleRow) => {
     if (!canAdmin || busy) return
     setFormError(null)
@@ -288,6 +298,10 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
         return
       }
       void runMutation(SCHEDULE_CANCEL_TOOL_PATH, built.value, `예약 ${form.row.scheduleId} 취소됨`, form.row.scheduleId)
+      return
+    }
+    if (form.kind === 'create' && form.copiedFrom === scheduleId.trim()) {
+      setFormError('복사한 예약과 다른 ID를 쓰거나 비워 주세요.')
       return
     }
     const compose = plan && studyAction(plan)
@@ -379,6 +393,10 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                 </span>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${closeForm}>닫기</button>
               </div>
+              ${form.kind === 'create' && form.copiedFrom && html`
+                <p>${form.copiedFrom}의 설정을 가져왔습니다. 시간과 문제 수를 확인하세요.
+                  새 예약을 등록해도 원래 예약은 남습니다. 실행할 예약만 남기고 나머지는 취소하세요.</p>
+              `}
               ${form.kind === 'create' && html`
                 <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
                   <span>schedule_id (선택)</span>
@@ -524,6 +542,8 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                 const editable = canEditLaneSchedule(row)
                 const cancellable = isActiveScheduleStatus(row.status)
                 const running = row.status === 'running'
+                const automated = saved && row.requestedByKind === 'automated_actor' && cancellable
+                const copyTime = automated && canAdmin ? storedWhenEdit(row, Date.now()) : null
                 return html`
                   <div
                     key=${scheduleKey(row)}
@@ -549,6 +569,16 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                           <span style=${{ color: TONE_COLOR[lastRun[1]] }}>최근 회차: ${lastRun[0]}</span>
                         `}
                       </div>
+                      ${automated && html`
+                        <div>
+                          요청자 ${row.requestedBy} · Keeper가 만든 예약은 이 설치에서 실행되지 않습니다.
+                          ${copyTime && saved && html`
+                            <button type="button" className="btn-ghost" disabled=${busy}
+                              aria-label=${`${row.scheduleId} 설정으로 새 예약`}
+                              onClick=${() => copyStudy(row, saved, copyTime)}>내 권한으로 새 예약</button>
+                          `}
+                        </div>
+                      `}
                       ${row.lastWake?.error && html`
                         <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
                           ${row.lastWake.error}

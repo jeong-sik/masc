@@ -215,6 +215,33 @@ describe('AddonSchedulesCard', () => {
     } })
   })
 
+  it('copies an automated study request to a new operator schedule only after confirmation', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    const prior = wireScheduleRow({ requested_by: { kind: 'automated_actor', id: 'planner' } })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
+        return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(prior)],
+          { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+      }
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'study-new' } }, 201)
+    }) as typeof fetch
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="Asia/Seoul" />`)
+    fireEvent.click(await view.findByLabelText('sched-1 설정으로 새 예약'))
+    const id = view.getByLabelText<HTMLInputElement>('예약 id')
+    expect(id.value).toBe('')
+    fireEvent.input(id, { target: { value: 'sched-1' } })
+    const submit = view.getByTestId('addon-schedule-submit-btn')
+    await act(async () => fireEvent.click(submit))
+    expect(calls).toEqual([])
+    fireEvent.input(id, { target: { value: '' } })
+    await act(async () => fireEvent.click(submit))
+    expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: {
+      installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
+      recurrence_kind: 'interval', recurrence_interval_sec: 3600, due_at_iso: expect.any(String),
+    } }])
+  })
+
   it('supports admin create, update, cancel, and preserves drafts on invalid input or server refusal', async () => {
     let rows: Record<string, unknown>[] = [
       wireScheduleRow(),

@@ -12,7 +12,6 @@ export interface Face { readonly kind: 'face'; readonly families: readonly strin
 export interface Curve { readonly kind: 'curve'; readonly points: readonly [number, number, number, number] }
 export interface Shadow { readonly kind: 'shadow'; readonly x: Span; readonly y: Span; readonly blur: Span; readonly colour: Colour }
 export type Value = Span | Paint | Face | Curve | Shadow
-export type Kind = Value['kind']
 
 export type Expression =
   | { readonly kind: 'value'; readonly value: Value }

@@ -272,3 +272,42 @@ let rec minutes_ok window = function
         0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
       (forallb (minutes_apart window m) rest))
     (minutes_ok window rest)
+
+(** val without_channel :
+    string -> (string * 'a1) list -> (string * 'a1) list **)
+
+let without_channel name =
+  let rec without_channel0 name0 = function
+  | [] -> []
+  | p :: rest ->
+    let (id, x) = p in
+    let others = without_channel0 name0 rest in
+    if (=) name0 id then others else (id, x) :: others
+  in without_channel0 name
+
+(** val replacing :
+    string -> 'a1 option -> (string * 'a1) list -> (string * 'a1) list **)
+
+let replacing name entry entries =
+  let others = without_channel name entries in
+  (match entry with
+   | Some x -> (name, x) :: others
+   | None -> others)
+
+type change =
+| Open_channel
+| Set_schedule
+| Clear_schedule
+
+(** val target : change -> bool -> bool -> bool **)
+
+let target edit known saved =
+  match edit with
+  | Open_channel -> true
+  | Set_schedule -> known
+  | Clear_schedule -> (||) known saved
+
+(** val editor : string list -> string -> bool **)
+
+let editor newsroom name =
+  existsb ((=) name) newsroom

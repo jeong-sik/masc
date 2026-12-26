@@ -24,11 +24,15 @@ type timetable = Config.programme Laws.show list
 open Result.Syntax
 let plain most = Text.plain ~most
 
-let pop_up value =
+let opening_fields =
+  [ "name"; "frequency"; "description"; "host"; "title"; "start_hour"; "end_hour"; "concept"; "topic";
+    "sound"; "panelists" ]
+
+type opening = Valid of pop_up | Invalid_hours of string
+
+let opening value =
   let* entry = Table.table "channel" value in
-  let* () = Table.only
-      [ "id"; "name"; "frequency"; "description"; "host"; "title"; "start_hour"; "end_hour"; "concept"; "topic";
-        "sound"; "panelists"; "enabled" ] entry in
+  let* () = Table.only ("id" :: "enabled" :: opening_fields) entry in
   let* id = Table.required Text.slug entry "id" in
   let* name = Table.required (plain 80) entry "name" in
   let* frequency = Table.filled (plain 24) entry "frequency" in
@@ -45,10 +49,16 @@ let pop_up value =
   let* sound = Table.filled_or "" (plain 120) entry "sound" in
   let* panelists = Table.texts Text.handle entry "panelists" in
   let* enabled = Table.flag ~default:true entry "enabled" in
-  if start_hour >= end_hour then Table.error "channel %s ends before it starts" id
+  if start_hour >= end_hour then Ok (Invalid_hours id)
   else
-    Ok { id; name; frequency; description; host; title; start_hour; end_hour; concept; topic; sound; panelists;
-         enabled }
+    Ok (Valid { id; name; frequency; description; host; title; start_hour; end_hour; concept; topic; sound;
+                panelists; enabled })
+
+let pop_up value =
+  let* found = opening value in
+  match found with
+  | Valid channel -> Ok channel
+  | Invalid_hours id -> Table.error "channel %s ends before it starts" id
 
 let whole_day pop_up = pop_up.start_hour = 0 && pop_up.end_hour = 24
 

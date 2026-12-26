@@ -424,19 +424,22 @@ let script_delivery station =
     | _ -> Error "must be \"ad_lib\" or \"scripted\"" in
   given_or Ad_lib read station "script_delivery"
 
+let editor ~newsroom place name =
+  if Laws.editor newsroom name then Ok () else error "%s: %s is not in participants.newsroom" place name
+
+let check_editors ~newsroom (channel : channel) =
+  let music_editor (show : programme Laws.show) = Option.to_list show.sh_about.music_editor in
+  Masc_result_list.iter (editor ~newsroom channel.id)
+    (Option.to_list channel.brief_editor @ List.concat_map music_editor channel.air.ch_shows)
+
 let editors ~newsroom participants channels =
-  let member place name =
-    if List.mem name newsroom then Ok () else error "%s: %s is not in participants.newsroom" place name in
   let role key =
     let* name = given Text.handle participants key in
-    let* () = Masc_result_list.iter (member ("participants." ^ key)) (Option.to_list name) in
+    let* () = Masc_result_list.iter (editor ~newsroom ("participants." ^ key)) (Option.to_list name) in
     Ok name in
   let* calendar_editor = role "calendar_editor" in
   let* news_editor = role "news_editor" in
-  let* () = Masc_result_list.iter (fun (channel : channel) ->
-    let music_editor (show : programme Laws.show) = Option.to_list show.sh_about.music_editor in
-    Masc_result_list.iter (member channel.id)
-      (Option.to_list channel.brief_editor @ List.concat_map music_editor channel.air.ch_shows)) channels in
+  let* () = Masc_result_list.iter (check_editors ~newsroom) channels in
   Ok (calendar_editor, news_editor)
 
 let document_keys = [ "station"; "participants"; "channels"; "shows"; "recordings"; "local_voices" ]

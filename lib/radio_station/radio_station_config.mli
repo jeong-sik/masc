@@ -175,6 +175,10 @@ val with_channels : t -> channel list -> (t, string) result
 (** The station with these channels. Refused when two have the same id, or
     somebody would present two of them in the same hour. *)
 
+val check_editors : newsroom:string list -> channel -> (unit, string) result
+(** Check the editors of this channel against the same newsroom as a
+    settings file. A replacement timetable may name new music editors. *)
+
 val most_bytes : int
 (** No [station.toml] is larger. *)
 

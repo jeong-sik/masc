@@ -313,7 +313,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onDelivered: sync.readNow,
   })
 
-  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending, askedPatchIdRef })
+  useKeptEdits({
+    practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending,
+    snapshot, requestedPatchId: props.requestedPatchId,
+  })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
     yields: menu.name !== null || forms.creatingKeeper,

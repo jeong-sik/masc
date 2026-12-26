@@ -2424,8 +2424,9 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   async function mountRack(
-    snapshot: PatchbaySnapshot,
+    snapshot: PatchbaySnapshot | undefined,
     options: {
+      readonly requestedPatchId?: string
       readonly canWrite?: boolean
       readonly isAdmin?: boolean
       readonly personalKeepers?: ReadonlySet<string>
@@ -2439,6 +2440,7 @@ describe('PatchbayRack DOM integration', () => {
           isAdmin: options.isAdmin ?? true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
+          requestedPatchId: options.requestedPatchId,
           personalKeepers: options.personalKeepers,
           transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
         }),
@@ -5888,7 +5890,14 @@ describe('PatchbayRack DOM integration', () => {
       await leaveRack()
       expect(leavePage()).toBe(true)
       const saved = { ...first.patches[0]!, enabled: !first.patches[0]!.enabled }
-      await mountRack({ ...first, patches: [saved, first.patches[1]!] }, { transport })
+      const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [first.patches[1]!, saved] }))
+      await mountRack(undefined, { transport, requestedPatchId: first.patches[1]!.id })
+      await waitFor(() => expect(patchSelect().options).toHaveLength(2))
+      expect(patchSelect().value).toBe(saved.id)
+      const toasts = shellToasts.peek().filter((t) => t.id > mark)
+      expect(toasts.map((t) => t.tone)).toEqual(['info'])
+      expect(toasts[0]?.message).toContain('고른 패치는 열지 않았습니다')
       await start()
       expect(powerButton().getAttribute('aria-checked')).toBe(String(saved.enabled))
       const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
@@ -10329,6 +10338,20 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(tonesAfter(mark)).toEqual(['info'])
     expect(messagesAfter(mark)[0]).toContain('고른 패치는 열지 않았습니다')
     held.unmount()
+    forgetUnsavedPatch()
+
+    // A pending rule belonged to a patch that was removed while the rack was away.
+    keepUnsavedPatch({ ...snap.patches[0]!, id: 'removed' }, false, {
+      rule: { initialKeeper: 'desk', rule: { keeper: 'desk', writers: ['guest'], ask: [] } },
+      patchEdited: false,
+    })
+    mark = lastToastId()
+    const removed = mount('second')
+    await waitFor(() => expect(removed.loaded()).toBe(true))
+    expect(removed.shown()).toBe(base.patches[0]!.id)
+    expect(tonesAfter(mark)).toEqual(['info'])
+    expect(messagesAfter(mark)[0]).toContain('입력 중이던 승인 규칙을 버렸습니다')
+    removed.unmount()
     forgetUnsavedPatch()
 
     // A patch the list does not hold: the first patch opens, and an error says why.

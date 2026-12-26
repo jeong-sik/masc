@@ -98,6 +98,8 @@ export interface Problem { readonly line: number; readonly why: string }
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problems: readonly Problem[] }
 
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
+/** A name as CSS can have it, without its dots. */
+export const dashed = (name: string): string => name.replaceAll('.', '-')
 /** The one name that belongs to no facet: the screens that ranges run between. */
 export const SCREEN = 'screen'
 export const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
@@ -194,11 +196,11 @@ export function readRows(source: string): Rows | undefined {
     return true
   })]
   if (name === undefined) return undefined
-  const first = new Map<string, number>()
+  const first = new Map<string, Row>()
   return { name, about, rows: rows.map(row => {
-    const earlier = first.get(row.key)
-    if (earlier !== undefined && !row.wrong) return { ...row, made: undefined, wrong: `${row.key} is already decided on line ${earlier}` }
-    first.set(row.key, row.line)
+    const said = NAME.test(row.key) ? dashed(row.key) : row.key, earlier = first.get(said)
+    if (earlier && !row.wrong) return { ...row, made: undefined, wrong: earlier.key === row.key ? `${row.key} is already decided on line ${earlier.line}` : `in CSS ${row.key} is the same name as ${earlier.key} on line ${earlier.line}` }
+    first.set(said, row)
     return row
   }) }
 }

@@ -1,7 +1,8 @@
 // The engine as a program that the add-on keeps running. It reads one question
 // a line on its input and writes one answer a line on its output, by
-// src/protocol.ts, and nothing else there. It ends when its input ends, and
-// takes its browser with it.
+// src/protocol.ts, and nothing else there. It ends when its input ends, or
+// when another version has taken the place of its browser, since that would
+// draw other pictures under its name. It takes its browser with it.
 //
 //   node tools/design/serve.ts
 import { createInterface } from 'node:readline'
@@ -29,6 +30,7 @@ async function open({ protocol, kept, drawn, fonts: folder, browser }: Hello): P
   return { hello: { engine, ...seen }, answers }
 }
 
-const answer = openLine(open, line => { process.stdout.write(`${line}\n`) })
-for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) if (line.trim()) void answer(line)
+const answer = openLine(open, line => { process.stdout.write(`${line}\n`) }), lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+ending.signal.addEventListener('abort', () => { lines.close() })
+for await (const line of lines) if (line.trim()) void answer(line)
 ending.abort()

@@ -56,15 +56,22 @@ test('nothing is changed when one of the changes cannot be made', () => {
 test('an opening tag can be written anew around what it holds', () => {
   const after = done({ old: '<ul class="days"><li>목', new: '<ul class="week"><li>월<li class="open">목요일' }, { in: markOf('ul'), old: '토', new: '토요일' })
   assert.match(after, /<ul class="week"><li>월<li class="open">목요일<li>금<li>토요일<\/ul>/)
-  assert.match(refused({ old: '<ul class="days">', new: '<ol class="days">' }).why, /does not close/)
+  assert.match(refused({ old: '<ul class="days">', new: '<ol class="days">' }).why, /closes too little or too much/)
   assert.match(refused({ old: '<ul class="days">', new: '<div><ul class="days">' }).why, /would hold what follows/)
 })
 
 test('markup that would carry its neighbours along is refused', () => {
   const h1 = markOf('h1')
-  assert.match(refused({ put: '<div>', where: 'after', of: h1 }).why, /does not close/)
-  assert.match(refused({ in: markOf('main'), old: '연남동</p>', new: '연남동</p></main>' }).why, /does not close/)
+  assert.match(refused({ put: '<div>', where: 'after', of: h1 }).why, /closes too little or too much/)
+  assert.match(refused({ in: markOf('main'), old: '연남동</p>', new: '연남동</p></main>' }).why, /closes too little or too much/)
   assert.match(refused({ old: '}\n</style>', new: '}\n' }).why, /would be gone/)
+  // A b that is still open goes on in what follows, and words that stand alone can be carried along too.
+  const loose = '<main><p>하루 <b>60</b>개</p>\n연남동</main>'
+  const open: SheetEdit[] = [
+    { put: '<b>', where: 'last', of: 'e2' }, { old: '</b>', new: '' }, { in: 'e3', old: '60', new: '6</b>0' }, { put: '<div>빵</div>', where: 'after', of: 'e3' },
+    { old: '</p>', new: '' }, { put: '</main>', where: 'after', of: 'e2' }, { put: '<!-- ', where: 'after', of: 'e2' }, { put: '<style>', where: 'after', of: 'e2' },
+  ]
+  for (const one of open) { const r = edit(loose, [], [one]); assert.ok(!r.ok, JSON.stringify(one)); assert.match(r.why, /closes too little or too much/) }
   // Wrapping what it names is a change like any other.
   const wrapped = done({ old: read(page, h1)!, new: `<header>${read(page, h1)!}</header>` })
   const all = elements(wrapped), h1In = all.find(e => e.tag === 'h1')!.holder

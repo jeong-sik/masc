@@ -17,12 +17,14 @@ export interface Element extends Span {
   readonly inside: Span | undefined
   /** The mark of the element that holds it. */
   readonly holder: string | undefined
+  /** It is still open where its holder ends, such as a b in a paragraph, and a browser opens it again in what follows. */
+  readonly goesOn: boolean
 }
 
 /** They hold no words or pictures of their own, or are not drawn at all. */
 const PLAIN = new Set(['html', 'head', 'body', 'title', 'meta', 'link', 'base', 'style', 'script', 'template', 'br', 'wbr', 'source', 'track', 'col', 'colgroup', 'option'])
 
-type Found = Omit<Element, 'mark' | 'holder'> & { readonly parent: Found | undefined }
+type Found = Omit<Element, 'mark' | 'holder' | 'goesOn'> & { readonly parent: Found | undefined; goesOn: boolean }
 
 /** Every element that somebody wrote, in the order of the text. Those of a part are marked `day-row/e3` when its name is given. */
 export function elements(source: string, part?: string): Element[] {
@@ -33,11 +35,11 @@ export function elements(source: string, part?: string): Element[] {
     const { node } = next
     let { parent } = next
     if ('tagName' in node) {
-      const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag
-      // The parser adds elements that nobody wrote, such as tbody, and can
-      // set one that was closed out of order twice.
-      if (at && start && !PLAIN.has(tag) && !found.has(at.startOffset)) {
-        parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined }
+      // The parser adds elements that nobody wrote, such as tbody.
+      const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag, before = at && found.get(at.startOffset)
+      if (before) before.goesOn = true
+      else if (at && start && !PLAIN.has(tag)) {
+        parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined, goesOn: false }
         found.set(at.startOffset, parent)
       }
       // A drawing is one thing. Its strokes are changed inside it.
@@ -46,7 +48,7 @@ export function elements(source: string, part?: string): Element[] {
     if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push({ node: node.childNodes[i]!, parent })
   }
   const all = [...found.values()].sort((a, b) => a.from - b.from), before = part === undefined ? '' : `${part}/`, marks = new Map(all.map((one, i) => [one, `${before}e${i + 1}`]))
-  return all.map(one => ({ tag: one.tag, from: one.from, to: one.to, inside: one.inside, mark: marks.get(one)!, holder: one.parent && marks.get(one.parent) }))
+  return all.map(({ parent, ...one }, i) => ({ ...one, mark: marks.get(all[i]!)!, holder: parent && marks.get(parent) }))
 }
 
 /** The copy that is drawn, in which every element carries its mark. */
@@ -101,7 +103,7 @@ interface Change extends Span { readonly text: string; readonly moved?: Element 
 function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; readonly changes: readonly Change[] } {
   const element = (name: string) => { const { text, e } = find(texts, name); return { text, e: e ?? refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } }
   const place = (where: 'before' | 'after' | 'first' | 'last', { e }: { readonly e: Element }): number => {
-    const inside = () => e.inside ?? refuse(`nothing goes inside ${e.mark}, which is a ${e.tag}`)
+    const inside = () => e.inside ?? refuse(`nothing goes inside ${e.mark}, a ${e.tag} without an end tag`)
     switch (where) {
       case 'before': return e.from
       case 'after': return e.to
@@ -151,13 +153,13 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
   text += source.slice(done)
 
   const fresh = elements(text, part), byPlace = new Map(fresh.map(e => [e.from, e])), kept = new Map<Element, Element>()
-  const astray = (why: string): never => refuse(`the new markup does not close what it opens: ${why}`)
+  const astray = (why: string): never => refuse(`the new markup closes too little or too much: ${why}`)
+  const moves = (at: number) => changes.reduce((n, c) => (c.to <= at ? n + c.text.length - (c.to - c.from) : n), 0)
   for (const e of left) {
     const carried = changes.find(c => c.moved && within(e, c.moved)), over = changes.find(c => c.from < c.to && e.from >= c.from && e.from < c.to)
     // What stands in a text that was written anew is matched below.
     if (over && !carried) continue
-    const at = carried ? starts.get(carried)! + e.from - carried.moved!.from : e.from + changes.reduce((n, c) => (c.to <= e.from ? n + c.text.length - (c.to - c.from) : n), 0)
-    const after = byPlace.get(at)
+    const at = carried ? starts.get(carried)! + e.from - carried.moved!.from : e.from + moves(e.from), after = byPlace.get(at)
     if (after?.tag !== e.tag) return astray(`${e.mark} would be gone`)
     kept.set(e, after)
   }
@@ -170,7 +172,15 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
     before.forEach((e, i) => { if (now[i]?.tag !== e.tag) astray(`${e.mark} would be gone`); kept.set(e, now[i]!) })
   }
   // Markup that closes more or less than it opens would carry its neighbours
-  // along. What the change did not name must stand where it stood.
+  // along. What the change did not name must end where it ended, and stand
+  // where it stood.
+  for (const [e, after] of kept) {
+    const { inside } = e
+    if (!inside || changes.some(c => c.moved && within(e, c.moved))) continue
+    const over = changes.find(c => c.from < e.to && c.to > inside.to)
+    // One whose end tag was written over ends in the new text, or has nothing but space after it.
+    if (over ? text.slice(starts.get(over)! + over.text.length + Math.max(0, e.to - over.to), after.to).trim() : after.inside?.to !== inside.to + moves(inside.to)) astray(`${e.mark}, a ${e.tag}, would end somewhere else`)
+  }
   const first = new Map([...kept].map(([e, after]) => [after.mark, e.mark])), holderOf = (after: Element) => after.holder && (first.get(after.holder) ?? 'something new')
   for (const [e, after] of kept) {
     const holder = holderOf(after)
@@ -182,6 +192,8 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
     const now = matched(itemsOf(source, ours), itemsOf(text, theirs)), byMark = new Map(theirs.map(e => [e.mark, e]))
     for (const e of ours) { const after = byMark.get(now.get(e.mark) ?? ''); if (after) { kept.set(e, after); first.set(after.mark, e.mark) } }
   }
+  const was = new Map([...kept].map(([e, after]) => [after.mark, e])), on = fresh.find(e => e.goesOn && !was.get(e.mark)?.goesOn)
+  if (on) astray(`${was.get(on.mark)?.mark ?? `a new ${on.tag}`} would go on in what follows it`)
   return { part, source: text, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
 }
 

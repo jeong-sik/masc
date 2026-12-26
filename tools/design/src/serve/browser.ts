@@ -10,14 +10,23 @@ export interface Eyes extends Browser {
 }
 
 const INSTALL = 'install one with "npx playwright install chromium-headless-shell", or name one'
+/** In ms, until a program that has said nothing is taken for one that never will. A busy machine needs some seconds. */
+const STARTING = 100_000
 const reason = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem))
 
+interface Run { readonly browser: Promise<Browser>; readonly stop: AbortController }
+
 /** `changed` is told when another version has taken the place of the one that ran first. */
-export function openEyes(named: string | undefined, ending: AbortSignal, changed: () => void): Eyes {
-  let running: Promise<Browser> | undefined, first: string | undefined
-  const begin = async (): Promise<Browser> => {
+export function openEyes(named: string | undefined, ending: AbortSignal, changed: () => void, patience = STARTING): Eyes {
+  let running: Run | undefined, first: string | undefined
+  const begin = async (stop: AbortController): Promise<Browser> => {
+    if (ending.aborted) refuse('browser_ended', 'this program is about to end; ask again')
     const program = await findBrowser(named) ?? refuse('no_browser', named ? `there is no program ${named} to draw with` : `there is no Chromium to draw with; ${INSTALL}`)
-    const browser = await startBrowser(program, ending).catch(problem => refuse('no_browser', `${program} does not start: ${reason(problem)}; ${INSTALL}`))
+    let silent = false
+    const late = setTimeout(() => { silent = true; stop.abort() }, patience)
+    const browser = await startBrowser(program, AbortSignal.any([ending, stop.signal]))
+      .catch(problem => refuse('no_browser', `${program} does not start: ${silent ? `it said nothing for ${patience / 1000} s` : reason(problem)}; ${INSTALL}`))
+      .finally(() => { clearTimeout(late) })
     first ??= browser.product
     if (browser.product === first) return browser
     await browser.close()
@@ -25,18 +34,19 @@ export function openEyes(named: string | undefined, ending: AbortSignal, changed
     return refuse('browser_ended', `the browser was replaced: ${browser.product} is here instead of ${first}; ask again`)
   }
   const now = (): Promise<Browser> => {
-    if (running) return running
-    const mine = running = begin()
+    if (running) return running.browser
+    const stop = new AbortController(), mine = running = { browser: begin(stop), stop }
     const forget = () => { if (running === mine) running = undefined }
-    mine.then(browser => browser.gone.then(forget), forget)
-    return mine
+    mine.browser.then(browser => browser.gone.then(forget), forget)
+    return mine.browser
   }
   return {
     get product() { return first ?? '' },
     look: async () => (await now()).product,
     open: async () => (await now()).open(),
-    programs: async () => (await running)?.programs() ?? [],
-    async close() { await (await running)?.close() },
-    get gone() { return running?.then(b => b.gone) ?? Promise.resolve() },
+    programs: async () => (await running?.browser)?.programs() ?? [],
+    // One that is still starting is stopped, too.
+    async close() { const now = running; now?.stop.abort(); await now?.browser.then(b => b.close(), () => undefined) },
+    get gone() { return running?.browser.then(b => b.gone) ?? Promise.resolve() },
   }
 }

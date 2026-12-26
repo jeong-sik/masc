@@ -5,6 +5,9 @@
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
 //   node tools/design/cli.ts edit page.html '[{"in":"e12","old":"a","new":"b"}]'
+//
+// It ends with 1 when it could not do what was asked. A promise that a drawing
+// breaks is told, and is no failure.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -22,7 +25,8 @@ import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import type { Asset, Part } from './src/compose.ts'
-import type { SheetEdit } from './src/protocol.ts'
+import { readEdits } from './src/serve/questions.ts'
+import { Refused } from './src/serve/refused.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
@@ -30,7 +34,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     foundation: { type: 'string' }, parts: { type: 'string' }, assets: { type: 'string' }, frames: { type: 'string', default: '390,1440' },
-    out: { type: 'string', default: '.' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
+    out: { type: 'string', default: 'drawn' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
     lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' },
     colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
   },
@@ -67,6 +71,11 @@ async function picturesIn(folder: string): Promise<Map<string, Asset>> {
   return found
 }
 
+function editsIn(text: string) {
+  try { return readEdits(JSON.parse(text)) }
+  catch (problem) { if (problem instanceof Refused || problem instanceof SyntaxError) return stop(problem.message); throw problem }
+}
+
 async function draw(sheet: string): Promise<void> {
   const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
@@ -74,7 +83,7 @@ async function draw(sheet: string): Promise<void> {
   const base = values.foundation ? await foundationAt(values.foundation) : undefined
   const foundation = base && { read: base, values: valued(base) }
   const started = performance.now(), html = await readFile(sheet, 'utf8'), fonts = openFonts(values.fonts)
-  for (const { family, why } of await openFetcher(fonts).bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))) say(`"${family}" could not be fetched: ${why}`)
+  await openFetcher(fonts).bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
   const browser = await startBrowser(program)
   try {
     const made = await openHand(browser, fonts).make({ html, lang: values.lang, foundation, parts, assets, frames })
@@ -110,7 +119,7 @@ else switch (verb) {
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break
   case 'edit': {
-    const done = edit(await readFile(file, 'utf8'), [], JSON.parse(more ?? '[]') as SheetEdit[])
+    const done = edit(await readFile(file, 'utf8'), [], editsIn(more ?? '[]'))
     if (!done.ok) stop(`change ${done.edit + 1}: ${done.why}`)
     else await writeFile(file, done.value.sheet)
     break

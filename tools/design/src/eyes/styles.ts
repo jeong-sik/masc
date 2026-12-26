@@ -2,7 +2,15 @@
 // the foundation could stand. Runs inside the page and holds all it uses.
 
 export type Sort = 'colour' | 'size' | 'face' | 'time'
-export interface Written { readonly sort: Sort; readonly value: string; readonly property: string; readonly at: string; readonly times: number }
+export interface Written {
+  readonly sort: Sort
+  readonly value: string
+  /** What a size comes to, when it stands alone and does not hang on where it is used, as em does. */
+  readonly pixels?: number
+  readonly property: string
+  readonly at: string
+  readonly times: number
+}
 
 export function readStyles(): Written[] {
   const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\([^()]*\)/gi
@@ -19,11 +27,14 @@ export function readStyles(): Written[] {
     return is
   })
 
-  const found = new Map<string, { sort: Sort; value: string; property: string; at: string; times: number }>()
+  const root = parseFloat(getComputedStyle(document.documentElement).fontSize)
+  const inPixels = (size: string) => { const m = /^(\d*\.?\d+)(px|rem)$/.exec(size); return m ? { pixels: Number(m[1]) * (m[2] === 'rem' ? root : 1) } : {} }
+
+  const found = new Map<string, { sort: Sort; value: string; pixels?: number; property: string; at: string; times: number }>()
   const add = (sort: Sort, value: string, property: string, at: string) => {
     const key = `${sort} ${value}`, seen = found.get(key)
     if (seen) seen.times++
-    else found.set(key, { sort, value, property, at, times: 1 })
+    else found.set(key, { sort, value, ...(sort === 'size' ? inPixels(value) : {}), property, at, times: 1 })
   }
   const outside = (value: string) => value.replace(/var\((?:[^()]|\([^()]*\))*\)/g, '')
   const read = (style: CSSStyleDeclaration, at: string) => {

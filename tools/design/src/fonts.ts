@@ -2,8 +2,8 @@
 // are put inside it, cut down here to the letters of each sheet. They are taken
 // from a folder of whole files, which `fetch` fills. Nothing in this module
 // reaches the network: a font that is not in the folder is told as missing.
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Cut } from './compose.ts'
 import { cutFont } from './cut.ts'
@@ -34,6 +34,8 @@ export interface FontFolder extends FontStore {
   find(family: Family, style: Style): Promise<Buffer | undefined>
   /** Puts a file there, with the licence that goes wherever it goes. */
   add(family: Family, style: Style, data: Buffer, licence: string | undefined): Promise<void>
+  /** Why a family did not come, for whoever asks for it next. */
+  miss(family: Family, why: string): void
 }
 
 /** The one CSS takes for a weight: level or lighter below 400, level or heavier above 500, and up to 500 first between them. */
@@ -58,11 +60,19 @@ export function openFonts(folder: string): FontFolder {
   const read = (): Promise<Index> => readFile(join(folder, 'fonts.json'), 'utf8')
     .then(t => JSON.parse(t) as Index, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
   const write = async (name: string, data: Buffer | string) => {
-    const stage = join(folder, `.${name}.${process.pid}`)
-    await writeFile(stage, data)
-    await rename(stage, join(folder, name))
+    const stage = join(folder, `.${name}.${randomUUID()}`)
+    try {
+      await writeFile(stage, data)
+      await rename(stage, join(folder, name))
+    } catch (problem) {
+      await rm(stage, { force: true }).catch(() => undefined)
+      throw problem
+    }
   }
-  // Two files that come at once are entered one after the other.
+  const missed = new Map<string, string>()
+  // Two files that come at once are entered one after the other. When another
+  // program enters one at the same moment, one of the two is lost and is
+  // fetched again the next time.
   let entering: Promise<void> = Promise.resolve()
   const enter = (family: string, one: Kept): Promise<void> => {
     const done = entering.then(async () => {
@@ -89,6 +99,7 @@ export function openFonts(folder: string): FontFolder {
       if (licence) await write(`${family.family}.licence.txt`, licence)
       await enter(family.family, { ...style, file })
     },
+    miss(family, why) { missed.set(family.family, why) },
     async wear(used, letters, axes) {
       const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
       let left = [...used.letters]
@@ -98,7 +109,7 @@ export function openFonts(folder: string): FontFolder {
         if (!left.length) break
         if (!family) continue
         const style = styleFor(family, used), whole = await find(family, style)
-        if (!whole) { unfetched.push({ family: family.family, why: NOT_HERE }); continue }
+        if (!whole) { unfetched.push({ family: family.family, why: missed.get(family.family) ?? NOT_HERE }); continue }
         const font = openFont(whole)
         cuts.push({ family: family.family, ...style, stretch: family.axes.wdth?.map(w => `${w}%`).join(' '), level: family.level, data: await cutFont(whole, letters, axes) })
         left = left.filter(letter => !glyphOf(font, letter))

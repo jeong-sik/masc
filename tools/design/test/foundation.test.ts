@@ -81,6 +81,12 @@ test('every wrong line is told with its number', () => {
   assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5])
 })
 
+test('two names that would be one custom property are not both taken', () => {
+  const read = readFoundation('foundation a\ncolour\n  ink.soft = #333333\n  ink-soft = #cccccc\n  ink.soft = #999999')
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [4, 5])
+})
+
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {
   for (const hex of ['#1d3d70', '#f4f0e8', '#000000', '#ffffff', '#b5532c']) assert.equal(toHex(fromHex(hex)!), hex)
   const loud = { l: 0.7, c: 0.4, h: 150, a: 1 }

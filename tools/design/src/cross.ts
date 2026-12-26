@@ -23,9 +23,13 @@ export function cross(name: string, base: Foundation, taken: readonly Taken[]): 
     }
     for (const d of from.definitions) if (d.facet === facet) bring(d)
   }
-  const ours = new Map(base.definitions.map(d => [d.name, d]))
-  const keeps = (d: Definition): boolean => lines.get(d.name) === d && needsOf(d).every(n => { const own = ours.get(n); return !own || keeps(own) })
-  const stays = base.definitions.filter(keeps).map(d => d.name)
+  // What is made of a name that was replaced changes with it, and so on.
+  const changed = new Set(base.definitions.filter(d => lines.get(d.name) !== d).map(d => d.name))
+  for (let before = -1; before < changed.size;) {
+    before = changed.size
+    for (const d of base.definitions) if (needsOf(d).some(n => changed.has(n))) changed.add(d.name)
+  }
+  const stays = base.definitions.filter(d => !changed.has(d.name)).map(d => d.name)
   return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
 }
 

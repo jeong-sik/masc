@@ -96,7 +96,6 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   let whole: Region = { x: 0, y: 0, width: 0, height: 0 }
   try {
     await page.call('Page.enable')
-    await page.call('Emulation.setScriptExecutionDisabled', { value: true })
     page.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
       const { url } = request as { url: string }
       if (!refused.includes(url)) refused.push(url)

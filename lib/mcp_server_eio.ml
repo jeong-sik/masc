@@ -83,7 +83,9 @@ let () =
   (* Wire tag-based dispatch for keeper masc_* tools.
      See #4579: keeper_tool_dispatch_runtime uses handler registry (Board tools only),
      this callback adds tag-registry dispatch for ~190 more tools. *)
-  Keeper_tool_shared_runtime.tag_dispatch_fn := Keeper_tag_dispatch.dispatch;
+  Keeper_tool_shared_runtime.tag_dispatch_fn
+  := (fun ~config ~keeper_name ~agent_name ~invocation:_ ~tag ~name ~args ->
+        Keeper_tag_dispatch.dispatch ~config ~keeper_name ~agent_name ~tag ~name ~args);
   Log.Mcp.info "Tag registry initialized: %d tools registered" (tag_registry_count ());
   (* C-4: Register input schema validation pre-hook.
      Validates tool arguments against their declared input_schema

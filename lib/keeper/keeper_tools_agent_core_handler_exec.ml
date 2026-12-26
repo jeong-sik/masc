@@ -119,6 +119,7 @@ let execute_with_observers
         ?turn_ref
         ?gate_grant
         ?tool_use_id:parent_tool_use_id
+        ?invocation:agent_core_invocation
         ?result_projection
         ?execution_scope
         ~name
@@ -147,6 +148,7 @@ let execute_with_observers
         ?turn_ref
         ?gate_grant
         ?tool_use_id:parent_tool_use_id
+        ?invocation:agent_core_invocation
         ?result_projection
         ?execution_scope
         ~descriptor

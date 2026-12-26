@@ -10,9 +10,18 @@
 (** A request the server sent; the answer names it. *)
 type request_id = int [@@deriving yojson]
 
-(** Counted by one Keeper process from 0 on, and the same on every send of that
-    call. The next process counts from 0 again. *)
-type call_id = int [@@deriving yojson]
+(** Names one call for good. [run] is the execution run whose journal holds the
+    call and [call] is its place there, so the next process of the Keeper names
+    the same call the same. A call that no journal holds is asked by one process
+    alone, which gives [run] a name of its own. *)
+type call_id =
+  { run : string
+  ; call : string
+  }
+[@@deriving yojson]
+
+(** Numbers what one process reads. *)
+type read_id = int [@@deriving yojson]
 
 type stimulus_outcome =
   | Stimulus_queued
@@ -344,7 +353,7 @@ type to_keeper =
       ; answer : call_answer
       }
   | Board_answer of
-      { read_id : call_id
+      { read_id : read_id
       ; answer : board_answer
       }
   | Lending of Keeper_process_lending_wire.to_keeper
@@ -390,10 +399,10 @@ type to_server =
       }
   | Lending of Keeper_process_lending_wire.to_server
   | Read_board of
-      { read_id : call_id
+      { read_id : read_id
       ; read : board_read
       }
-  | Calls_settled of { below : call_id }
-      (** No call with a lower number waits for an answer or is sent again, so
-          the server drops what it recorded of them and never runs one. *)
+  | Call_settled of { call_id : call_id }
+      (** The answer is where the process or the next one finds it, so nobody
+          asks for this call again and the server drops its record. *)
 [@@deriving yojson]

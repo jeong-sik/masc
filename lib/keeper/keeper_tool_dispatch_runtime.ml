@@ -214,6 +214,7 @@ let runtime_context
       ?turn_ref
       ?gate_grant
       ?tool_use_id
+      ?invocation
       ?trace_id
       ?result_projection
       ?execution_scope
@@ -240,6 +241,7 @@ let runtime_context
     ; turn_ref
     ; gate_grant
     ; tool_use_id
+    ; invocation
     ; trace_id
     ; result_projection
     ; capability_surface
@@ -292,6 +294,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
       ?turn_ref
       ?gate_grant
       ?tool_use_id
+      ?invocation
       ?trace_id
       ?result_projection
       ?execution_scope
@@ -332,6 +335,7 @@ let execute_keeper_tool_descriptor_for_capability_surface_with_outcome
         ?turn_ref
         ?gate_grant
         ?tool_use_id
+        ?invocation
         ?trace_id
         ?result_projection
         ?execution_scope
@@ -384,6 +388,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
       ?turn_ref
       ?gate_grant
       ?tool_use_id
+      ?invocation
       ?trace_id
       ?result_projection
       ?execution_scope
@@ -418,6 +423,7 @@ let execute_keeper_tool_call_for_capability_surface_with_outcome
            ?turn_ref
            ?gate_grant
            ?tool_use_id
+           ?invocation
            ?trace_id
            ?result_projection
            ?execution_scope

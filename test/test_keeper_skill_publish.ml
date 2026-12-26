@@ -352,7 +352,7 @@ let test_editor_publishes_and_never_overwrites () =
     ; turn_sandbox_factory = None; sw = None; clock = None; proc_mgr = None
     ; net = None; mcp_session_id = None; continuation_channel = None; principal = None
     ; release_post = (fun _ ~draft:_ -> Ok ())
-    ; gate_context = None; turn_ref = None; gate_grant = None; tool_use_id = None; trace_id = None
+    ; gate_context = None; turn_ref = None; gate_grant = None; tool_use_id = None; invocation = None; trace_id = None
     ; result_projection = None
     ; capability_surface = Masc_test_deps.keeper_capability_surface () }
   in

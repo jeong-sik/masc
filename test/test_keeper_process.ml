@@ -111,12 +111,15 @@ let call ~id name arguments =
     ]
 ;;
 
-let answer_model ~before_post ~tasks body =
+let answer_model ~before_post ~told ~tasks body =
   let request = Yojson.Safe.from_string body in
   let open Yojson.Safe.Util in
-  let answered id =
-    List.exists
-      (fun message -> member "tool_call_id" message = `String id)
+  let answer_of id =
+    List.find_map
+      (fun message ->
+         if member "tool_call_id" message = `String id
+         then Some (Yojson.Safe.to_string (member "content" message))
+         else None)
       (to_list (member "messages" request))
   in
   let offered =
@@ -128,13 +131,14 @@ let answer_model ~before_post ~tasks body =
     List.filter (fun task -> Astring.String.is_infix ~affix:task body) tasks |> List.rev |> List.hd
   in
   let post_call = "post-" ^ asked in
-  if answered post_call
-  then stream ~finish:"stop" [ "content", `String ("Posted " ^ asked) ]
-  else if List.mem board_post offered
-  then (
+  match answer_of post_call with
+  | Some answer ->
+    told asked answer;
+    stream ~finish:"stop" [ "content", `String ("Posted " ^ asked) ]
+  | None when List.mem board_post offered ->
     before_post asked;
-    call ~id:post_call board_post [ "title", `String asked; "content", `String asked ])
-  else call ~id:("find-" ^ asked) "keeper_tool_search" [ "names", `List [ `String board_post ] ]
+    call ~id:post_call board_post [ "title", `String asked; "content", `String asked ]
+  | None -> call ~id:("find-" ^ asked) "keeper_tool_search" [ "names", `List [ `String board_post ] ]
 ;;
 
 (* {1 The case} *)
@@ -324,28 +328,38 @@ type held_requests =
   { first_asked : unit Eio.Promise.t
   ; second_asked : unit Eio.Promise.t
   ; let_go : unit Eio.Promise.u
+  ; alone_asked : unit Eio.Promise.t
+  ; let_alone_go : unit Eio.Promise.u
+  ; told : (string, string) Hashtbl.t  (** What the model got for each post. *)
   }
 
 let model_that_holds () =
   let first_asked, tell_first = Eio.Promise.create () in
   let second_asked, tell_second = Eio.Promise.create () in
   let release, let_go = Eio.Promise.create () in
-  let hold tell =
+  let alone_asked, tell_alone = Eio.Promise.create () in
+  let alone_released, let_alone_go = Eio.Promise.create () in
+  let told = Hashtbl.create 8 in
+  let hold tell release =
     ignore (Eio.Promise.try_resolve tell () : bool);
     Eio.Promise.await release
   in
   let before_post = function
-    | "first-two" -> hold tell_first
-    | "second-one" -> hold tell_second
+    | "first-two" -> hold tell_first release
+    | "second-one" -> hold tell_second release
+    | "third-two" -> hold tell_alone alone_released
     | _ -> ()
   in
-  ( { first_asked; second_asked; let_go }
-  , answer_model ~before_post
-      ~tasks:[ "first-one"; "first-two"; "second-one"; "second-two"; "second-three" ] )
+  ( { first_asked; second_asked; let_go; alone_asked; let_alone_go; told }
+  , answer_model ~before_post ~told:(Hashtbl.replace told)
+      ~tasks:
+        [ "first-one"; "first-two"; "second-one"; "second-two"; "second-three"; "third-one"
+        ; "third-two"
+        ] )
 ;;
 
 let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
-      { first_asked; second_asked; let_go }
+      { first_asked; second_asked; let_go; alone_asked = _; let_alone_go = _; told = _ }
   =
   let start = start here ~executable:masc in
   let left_running =
@@ -396,6 +410,61 @@ let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
        Eio.Switch.run ~name:"server-without-birch" @@ fun server ->
        let (_ : Host.t) = start ~server second in
        await_until clock "the end of birch's process" (fun () -> not (held here second)))
+;;
+
+(* The next process asks the server for the call its predecessor did not hear
+   back from, by the same name. *)
+let third = "elder"
+
+exception Server_gone of int
+
+let test_a_cut_call_runs_once ({ clock; _ } as here) ~masc { alone_asked; let_alone_go; told; _ } =
+  let start = start here ~executable:masc and succeeds = succeeds here ~keeper:third in
+  let model_was_told_of title =
+    match
+      List.filter
+        (fun (post : Board.post) -> String.equal post.title title)
+        (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator
+           ~author_filter:third ())
+    with
+    | [ post ] ->
+      Alcotest.(check bool) "the model is told of the post" true
+        (Astring.String.is_infix ~affix:(Board.Post_id.to_string post.id) (Hashtbl.find told title))
+    | posts -> Alcotest.failf "%s was posted %d times" title (List.length posts)
+  in
+  (* The server ends in the middle of the model request it lent for, so it does
+     not wait for it. *)
+  let first_server server =
+    let host = start ~server third in
+    let not_yet = ref true in
+    (* The post is made, and the server has not answered. *)
+    Board_dispatch.set_board_signal_hook (fun (_ : Board_dispatch.addressed_board_signal) ->
+      if !not_yet
+      then (
+        not_yet := false;
+        Unix.kill (Option.get (Host.pid host)) Sys.sigkill));
+    chat ~host ~keeper:third ~id:"chat-third-one" "Post third-one";
+    succeeds ~id:"chat-third-one";
+    Alcotest.(check bool) "its process was killed" false !not_yet;
+    model_was_told_of "third-one";
+    chat ~host ~keeper:third ~id:"chat-third-two" "Post third-two";
+    await clock "elder's model request" alone_asked;
+    raise (Server_gone (Option.get (Host.pid host)))
+  in
+  let killed =
+    match Eio.Switch.run ~name:"first-server" first_server with
+    | () -> Alcotest.fail "the first server went on"
+    | exception Server_gone pid -> pid
+  in
+  (* No server runs: the process waits to ask for the post, and is killed. *)
+  Eio.Promise.resolve let_alone_go ();
+  Eio.Time.sleep clock 1.;
+  Unix.kill killed Sys.sigkill;
+  Eio.Switch.run ~name:"next-server" @@ fun server ->
+  let host = start ~server third in
+  succeeds ~id:"chat-third-two";
+  model_was_told_of "third-two";
+  Host.stop host
 ;;
 
 (* A server that ends at any moment of a start leaves the Keeper with one
@@ -491,7 +560,8 @@ let play ~base_path ~keeper_name =
   in
   let call_all channel count size =
     Channel.send channel (hello ());
-    for call_id = 0 to count - 1 do
+    for call = 0 to count - 1 do
+      let call_id : Wire.call_id = { run = "by-hand"; call = string_of_int call } in
       Channel.send channel (Call_server { call_id; call = unknown_tool size })
     done
   in
@@ -536,15 +606,15 @@ let play ~base_path ~keeper_name =
       then (
         for _ = 1 to 8 do
           Eio.Fiber.fork ~sw (fun () ->
-            ignore (Link.ask link (unknown_tool 1_000_000) : Wire.call_answer))
+            ignore (Link.ask link ~invocation:None (unknown_tool 1_000_000) : Wire.call_answer))
         done;
         Eio.Fiber.fork ~sw (fun () ->
-          ignore (Link.ask link (post ~author:keeper_name "asked-once") : Wire.call_answer));
+          ignore (Link.ask link ~invocation:None (post ~author:keeper_name "asked-once") : Wire.call_answer));
         Eio.Fiber.yield ())))
   else
     linked ~started:(fun link ->
       Eio.Fiber.fork ~sw (fun () ->
-        ignore (Link.ask link (post ~author:calls_across_servers "whose") : Wire.call_answer)))
+        ignore (Link.ask link ~invocation:None (post ~author:calls_across_servers "whose") : Wire.call_answer)))
 ;;
 
 (* What one process does wrong, or goes wrong with it, is that Keeper's. *)
@@ -593,16 +663,18 @@ let () =
     let held_requests, model = model_that_holds () in
     with_server ~model
       ~keepers:
-        [ first; second; cut; gone; floods; does_not_read; calls_across_servers
+        [ first; second; third; cut; gone; floods; does_not_read; calls_across_servers
         ; gives_another_author
         ]
       (fun here ->
          test_a_killed_keeper_leaves_the_rest here ~masc held_requests;
+         test_a_cut_call_runs_once here ~masc held_requests;
          test_one_keepers_trouble_stays_its_own here;
          test_a_process_is_never_lost here ~masc);
     print_endline
       "ok: a killed Keeper process leaves the server and the other Keeper working, and its cut \
-       turn goes on in the next process; a new server takes a running process over; a process \
+       turn goes on in the next process; a new server takes a running process over; a call whose \
+       process was killed runs once and its answer reaches the next process; a process \
        that floods, does not read or speaks for another troubles nobody else, and a call runs \
        once; a process ends without a Keeper or a workspace, and is never lost before that"
 ;;

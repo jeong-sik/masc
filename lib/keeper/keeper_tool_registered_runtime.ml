@@ -33,7 +33,7 @@ let missing_keeper keeper_name =
 
 (* A missing Keeper and a tag that declined the tool are final outcomes.
    Neither permits another dispatch. *)
-let dispatch_tag ~config ~keeper_name ~tag ~name ~args =
+let dispatch_tag ~config ~keeper_name ~invocation ~tag ~name ~args =
   let start_time = Tool_timing.start () in
   let error failure_class message =
     Tool_result.error ~failure_class ~tool_name:name ~start_time message in
@@ -41,7 +41,7 @@ let dispatch_tag ~config ~keeper_name ~tag ~name ~args =
   | None -> error Runtime_failure (missing_keeper keeper_name)
   | Some meta ->
     let agent_name = keeper_agent_sender ~meta in
-    match !tag_dispatch_fn ~config ~keeper_name:meta.name ~agent_name ~tag ~name ~args with
+    match !tag_dispatch_fn ~config ~keeper_name:meta.name ~agent_name ~invocation ~tag ~name ~args with
     | Some result -> result
     | None ->
       error Runtime_failure (Yojson.Safe.to_string
@@ -61,7 +61,7 @@ let session_refusal ~selected ~name =
   else None
 ;;
 
-let handle_registered_tool_with_outcome ~config ~keeper_name ~name ~args =
+let handle_registered_tool_with_outcome ~config ~keeper_name ~invocation ~name ~args =
   let selected = Tool_dispatch.Snapshot.current () in
   match Tool_dispatch.Snapshot.resolve selected ~name with
   | Error reason ->
@@ -73,7 +73,7 @@ let handle_registered_tool_with_outcome ~config ~keeper_name ~name ~args =
     else None
   | Ok route ->
     let tag = Tool_dispatch.route_tag route in
-    let tag_handler = dispatch_tag ~config ~keeper_name ~tag in
+    let tag_handler = dispatch_tag ~config ~keeper_name ~invocation ~tag in
     let result = Tool_dispatch.guarded_keeper_dispatch ~route ~args
         ~before_handler:(session_refusal ~selected) ~tag_handler in
     Some (Keeper_tool_execution.of_tool_result result)

@@ -80,14 +80,14 @@ Keeper 는 한 번에 한 프로세스만 쥔다. 서버는 자기가 쥔 Owner 
 `lib/keeper_process/keeper_process_wire.ml` 에 닫힌 variant 로 적는다. 접속하면 양쪽이 digest 를 먼저 비교한다. digest 는 이 파일과, 메시지에 JSON 으로 실리는 값을 읽고 쓰는 파일들로 만든다. 목록은 `lib/keeper_process/dune` 에 있다. 다르면 메시지를 하나도 해석하지 않는다. 버전 번호와 옛 형식을 읽는 코드는 없다.
 
 - 서버 → Keeper: `Standing`(사람 Runtime 목록. 첫 메시지), `Deliver_stimulus`, `Command_owner`(채팅 작업 넣기·고치기·취소·순서, 턴 멈추기, 일시 정지와 재개), `Wake`, `Call_answer`, `Board_answer`, `Lending`, `Stop`
-- Keeper → 서버: `Hello`, `Stimulus_answer`, `Owner_answer`, `Projection`(phase, 도는 턴, 큐, 채팅 제어 token), `Meta_committed`, `Chat_frame`(실시간 채팅), `Broadcast`(SSE), `Call_server`, `Read_board`, `Calls_settled`, `Lending`
+- Keeper → 서버: `Hello`, `Stimulus_answer`, `Owner_answer`, `Projection`(phase, 도는 턴, 큐, 채팅 제어 token), `Meta_committed`, `Chat_frame`(실시간 채팅), `Broadcast`(SSE), `Call_server`, `Read_board`, `Call_settled`, `Lending`
 
 접속이 끊기면 양쪽이 답을 못 받은 요청을 새 접속에서 다시 보낸다. 다시 보내도 되는 까닭은 받는 쪽마다 다르다.
 
 - 자극은 Keeper 큐가 한 번만 받는다. 채팅 작업은 `operation_id` 로 한 번만 받는다. 고치기, 일시 정지, 재개는 두 번 해도 같다.
 - 취소, 순서 바꾸기, 턴 멈추기는 다시 보내지 않는다. 답을 받기 전에 프로세스가 죽으면 부른 쪽에 실패로 알린다. 리뷰 판정 자극도 그렇다. 보내는 쪽이 backlog 잠금을 쥐고 기다리다가 스스로 다시 보낸다.
-- Tool 호출에는 프로세스가 0부터 센 번호 `call_id` 를 단다. 서버는 실행하기 전에 「시작」을, 끝난 뒤에 답을 적는다. 같은 `call_id` 가 다시 오면 적힌 답을 준다. 「시작」만 있고 도는 호출이 없으면 `Outcome_unknown` 을 준다. 다시 실행하지 않는다.
-- 프로세스는 답을 다 받은 번호의 끝을 `Calls_settled` 로 알린다. 서버는 그 번호를 먼저 디스크에 적고 기록을 지운다. 그보다 작은 번호는 실행하지 않으므로, 기록이 없다는 말은 실행한 적이 없다는 뜻이다.
+- Tool 호출의 이름 `call_id` 는 실행 기록(journal)에서 온다. 실행 번호와 그 안에서 호출이 놓인 자리다. 그래서 다음 프로세스도 같은 호출을 같은 이름으로 부른다. 서버는 실행하기 전에 「시작」을, 끝난 뒤에 답을 적는다. 같은 이름이 다시 오면 적힌 답을 준다. 「시작」만 있고 도는 호출이 없으면 `Outcome_unknown` 을 준다. 다시 실행하지 않는다. 기록이 없으면 실행한 적이 없으므로 실행한다.
+- 프로세스는 결과가 실행 기록에 남은 뒤에 `Call_settled` 를 보내고, 서버는 그 호출의 기록을 지운다. 새 프로세스를 띄우기 전에는 이어 갈 실행의 기록만 남긴다. 실행 기록에 자리가 없는 호출(셸 한 줄 안의 `masc` 단계)은 그 프로세스만의 이름을 쓰고, 다음 프로세스가 다시 부르지 않는다.
 - Board 읽기는 여러 번 해도 같아서 기록하지 않는다.
 
 누구의 요청인지는 서버가 어느 Keeper 의 소켓에 접속했는지로 정한다. 메시지에는 부른 Keeper 가 없고, Board Tool 의 인자에 적힌 작성자는 서버가 덮어쓴다.
@@ -165,5 +165,4 @@ Keeper 프로세스는 Board 저장소를 열지 않는다. 열면 글을 모두
 
 ## 8. 정할 것
 
-- `call_id` 를 턴 기록의 Tool 시도에서 만들지. 지금은 부를 때마다 새로 만든다. 그래서 Keeper 프로세스가 답을 받기 전에 끝나면, 다음 프로세스는 결과를 모른다고 모델에게 말한다. 서버에 답이 있을 때도, 서버가 꺼져 있어 호출이 가지 못했을 때도 그렇다.
 - 공식 클라이언트 레인을 프로세스로 옮기기 전에, 빌린 것이 클라이언트가 끝날 때까지 남게 해야 한다. 지금은 Keeper 프로세스가 `SIGKILL` 로 죽으면 서버가 바로 거둔다. 그 프로세스가 띄운 CLI 는 더 살 수 있어서, 계정 하나를 둘이 같이 쓰게 된다. CLI 가 잠금 파일의 fd 를 물려받아 쥐거나, 서버가 프로세스 그룹이 모두 끝난 것을 보고 거둔다. exact 레인의 CLI 자리도 같다. 이것이 없으면 그 레인을 옮기지 않는다.

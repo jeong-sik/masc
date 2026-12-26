@@ -44,6 +44,9 @@ type context =
        in-process sub-calls (vision candidate attempts) can join their
        start/termination rows to this call. [None] on callers without
        invocation context (tests, direct dispatch). *)
+  ; invocation : Agent_core.Tool_contract.Invocation.t option
+    (* The invocation whose whole work this call is. [None] too for a [masc]
+       stage of a shell line, which shares the line's with other stages. *)
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;
@@ -498,6 +501,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_board_runtime.handle_board_tool_with_outcome
          ~meta:ctx.meta
+         ~invocation:ctx.invocation
          ~turn_ref:ctx.turn_ref
          ~result_projection:(result_projection_for ctx descriptor)
          ~name
@@ -658,6 +662,7 @@ let handle_in_process ctx descriptor args =
     Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
       ~config:ctx.config
       ~keeper_name:ctx.meta.name
+      ~invocation:ctx.invocation
       ~name
       ~args
   | Tool_read_image ->
@@ -789,7 +794,7 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
     let run () =
       match descriptor.Keeper_tool_descriptor.executor with
       | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
-      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
+      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle { ctx with invocation = None }) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in
     (match run () with

@@ -10,28 +10,37 @@ type connection =
             out once on a connection. *)
   }
 
-module Numbered = Map.Make (Int)
-
 type 'answer unanswered =
   { message : Wire.to_server
   ; answer : 'answer Eio.Promise.u
-  }
-
-type 'answer questions =
-  { mutable next : Wire.call_id
-  ; mutable waiting : 'answer unanswered Numbered.t
   }
 
 (* One domain runs the whole process, and no change of these fields spans a
    suspension point. *)
 type t =
   { mutable connection : connection option
-  ; calls : Wire.call_answer questions
-  ; reads : Wire.board_answer questions
+  ; own_run : string  (** Of the calls that no journal holds. *)
+  ; mutable last : int
+  ; calls : (Wire.call_id, Wire.call_answer unanswered) Hashtbl.t
+  ; reads : (Wire.read_id, Wire.board_answer unanswered) Hashtbl.t
+  ; mutable settled : Wire.call_id list  (** Not said to a server yet. *)
   }
 
-let questions () = { next = 0; waiting = Numbered.empty }
-let create () = { connection = None; calls = questions (); reads = questions () }
+let create () =
+  { connection = None
+  ; own_run = Random_id.uuid_v7 ()
+  ; last = 0
+  ; calls = Hashtbl.create 8
+  ; reads = Hashtbl.create 8
+  ; settled = []
+  }
+;;
+
+let next t =
+  t.last <- t.last + 1;
+  t.last
+;;
+
 let say t message = Option.iter (fun { channel; _ } -> Channel.send channel message) t.connection
 
 let say_after_hello t message =
@@ -40,41 +49,56 @@ let say_after_hello t message =
   | Some { introduced = false; _ } | None -> ()
 ;;
 
-let wait_for_answer t questions ~message ~forgotten =
-  let id = questions.next in
-  questions.next <- id + 1;
+let wait_for_answer t questions id ~message ~forgotten =
   let answered, answer = Eio.Promise.create () in
-  let message = message id in
-  questions.waiting <- Numbered.add id { message; answer } questions.waiting;
+  Hashtbl.replace questions id { message; answer };
   say_after_hello t message;
   Fun.protect
     (fun () -> Eio.Promise.await answered)
     ~finally:(fun () ->
-      questions.waiting <- Numbered.remove id questions.waiting;
+      Hashtbl.remove questions id;
       forgotten ())
 ;;
 
-let say_settled t () =
-  let below =
-    match Numbered.min_binding_opt t.calls.waiting with
-    | Some (oldest, _) -> oldest
-    | None -> t.calls.next
-  in
-  say t (Calls_settled { below })
+let call_settled t call_id =
+  match t.connection with
+  | Some { channel; introduced = true; replaced = _ } ->
+    Channel.send channel (Wire.Call_settled { call_id })
+  | Some { introduced = false; _ } | None -> t.settled <- call_id :: t.settled
 ;;
 
-let ask t call =
-  wait_for_answer t t.calls ~forgotten:(say_settled t) ~message:(fun call_id ->
-    Wire.Call_server { call_id; call })
+let name_of_occurrence occurrence : Wire.call_id =
+  Agent_core.Tool_contract.Occurrence.
+    { run = run_id occurrence; call = node_id occurrence }
+;;
+
+let occurrence invocation = Option.bind invocation Agent_core.Tool_contract.Invocation.occurrence
+
+let ask t ~invocation call =
+  let call_id, forgotten =
+    match occurrence invocation with
+    | Some occurrence -> name_of_occurrence occurrence, Fun.id
+    | None ->
+      let own : Wire.call_id = { run = t.own_run; call = string_of_int (next t) } in
+      own, fun () -> call_settled t own
+  in
+  wait_for_answer t t.calls call_id ~forgotten ~message:(Wire.Call_server { call_id; call })
+;;
+
+let journal_holds_answer t invocation =
+  Option.iter
+    (fun occurrence -> call_settled t (name_of_occurrence occurrence))
+    (occurrence (Some invocation))
 ;;
 
 let read_board t read =
-  wait_for_answer t t.reads ~forgotten:Fun.id ~message:(fun read_id ->
-    Wire.Read_board { read_id; read })
+  let read_id = next t in
+  wait_for_answer t t.reads read_id ~forgotten:Fun.id
+    ~message:(Wire.Read_board { read_id; read })
 ;;
 
 let take_answer questions id answer =
-  match Numbered.find_opt id questions.waiting with
+  match Hashtbl.find_opt questions id with
   | Some waiting -> ignore (Eio.Promise.try_resolve waiting.answer answer : bool)
   | None -> ()
 ;;
@@ -87,10 +111,12 @@ let board_read t ~read_id answer = take_answer t.reads read_id answer
 let introduce t connection ~hello =
   let hello = hello () in
   let send message = Channel.send connection.channel message in
-  let send_waiting questions = Numbered.iter (fun _ { message; _ } -> send message) questions.waiting in
+  let send_waiting questions = Hashtbl.iter (fun _ { message; _ } -> send message) questions in
   send hello;
   send_waiting t.calls;
   send_waiting t.reads;
+  List.iter (fun call_id -> send (Call_settled { call_id })) t.settled;
+  t.settled <- [];
   connection.introduced <- true;
   Eio.Fiber.await_cancel ()
 ;;

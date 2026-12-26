@@ -23,46 +23,25 @@ type known =
 type t =
   { directory : string
   ; here : (Wire.call_id, known) Hashtbl.t  (** What this server did or does. *)
-  ; mutable settled_below : Wire.call_id
-  ; mutable process_ended : bool
   }
 
 type asked =
   | Run_it
   | Under_way
   | Known of Wire.call_answer
-  | Settled
 
-let mark t = Filename.concat t.directory "settled.json"
-let path t call_id = Filename.concat t.directory (Printf.sprintf "%d.json" call_id)
+(* The names come from the process, so they are not used as paths. *)
+let file_name name = Digest.to_hex (Digest.string name)
+let run_directory t run = Filename.concat t.directory (file_name run)
 
-let empty directory =
-  { directory; here = Hashtbl.create 8; settled_below = 0; process_ended = false }
-;;
-
-(* Each process has a directory of its own, so a call of the one before it that
-   is still being recorded never touches its numbers. The names sort by when
-   they were made. *)
-let new_directory calls =
-  let directory = Filename.concat calls (Random_id.uuid_v7 ()) in
-  Fs_compat.mkdir_p directory;
-  directory
+let path t ({ run; call } : Wire.call_id) =
+  Filename.concat (run_directory t run) (file_name call ^ ".json")
 ;;
 
 let open_ ~base_path ~keeper_name =
-  let calls = Server_keeper_process_paths.calls ~base_path ~keeper_name in
-  let directories = Sys.readdir calls in
-  Array.sort (fun one other -> String.compare other one) directories;
-  let t =
-    empty
-      (match directories with
-       | [||] -> new_directory calls
-       | _ -> Filename.concat calls directories.(0))
-  in
-  (match Fs_compat.load_file_opt (mark t) with
-   | None -> ()
-   | Some text -> t.settled_below <- Yojson.Safe.(Util.to_int (from_string text)));
-  t
+  { directory = Server_keeper_process_paths.calls ~base_path ~keeper_name
+  ; here = Hashtbl.create 8
+  }
 ;;
 
 let remove path =
@@ -70,27 +49,19 @@ let remove path =
   | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
 ;;
 
-let start_over t =
-  t.process_ended <- true;
-  let calls = Filename.dirname t.directory in
-  let earlier = Sys.readdir calls in
-  let next = empty (new_directory calls) in
-  Array.iter (fun name -> Fs_compat.remove_tree (Filename.concat calls name)) earlier;
-  next
+let save t id record =
+  match Fs_compat.mkdir_p (run_directory t id.Wire.run) with
+  | () ->
+    Fs_compat.save_file_atomic (path t id) (Yojson.Safe.to_string (record_to_json record))
+  | exception ((Sys_error _ | Unix.Unix_error _) as exn) -> Error (Printexc.to_string exn)
 ;;
 
-let of_running_process t = not t.process_ended
-
-let save t call_id record =
-  Fs_compat.save_file_atomic (path t call_id) (Yojson.Safe.to_string (record_to_json record))
+let not_recorded ({ run; call } : Wire.call_id) detail =
+  Log.Server.error "keeper process: call %s of run %s is not recorded: %s" call run detail
 ;;
 
-let not_recorded call_id detail =
-  Log.Server.error "keeper process: call %d is not recorded: %s" call_id detail
-;;
-
-let load t call_id =
-  match Fs_compat.load_file_opt (path t call_id) with
+let load t id =
+  match Fs_compat.load_file_opt (path t id) with
   | None -> Ok None
   | Some text ->
     (match record_of_json (Yojson.Safe.from_string text) with
@@ -100,57 +71,63 @@ let load t call_id =
   | exception ((Sys_error _ | Unix.Unix_error _) as exn) -> Error (Printexc.to_string exn)
 ;;
 
-let answer t call_id answer =
-  if not (t.process_ended || call_id < t.settled_below)
-  then (
-    Hashtbl.replace t.here call_id (Has_answer answer);
-    Result.iter_error (not_recorded call_id) (save t call_id (Ended answer));
-    if call_id < t.settled_below then remove (path t call_id))
+let conclude t id answer =
+  Hashtbl.replace t.here id (Has_answer answer);
+  Result.iter_error (not_recorded id) (save t id (Ended answer));
+  if not (Hashtbl.mem t.here id) then remove (path t id)
 ;;
 
-let ask t call_id =
-  if call_id < t.settled_below
-  then Settled
-  else (
-    match Hashtbl.find_opt t.here call_id with
-    | Some Runs_now -> Under_way
-    | Some (Has_answer answer) -> Known answer
-    | None ->
-      (match load t call_id with
-       | Ok None ->
-         Hashtbl.replace t.here call_id Runs_now;
-         (match save t call_id Started with
-          | Ok () -> Run_it
-          | Error detail ->
-            not_recorded call_id detail;
-            let refused =
-              Wire.Call_refused ("The server could not record the call, so it did not run: " ^ detail)
-            in
-            Hashtbl.replace t.here call_id (Has_answer refused);
-            Known refused)
-       | Ok (Some (Ended answer)) -> Known answer
-       | Ok (Some Started) ->
-         answer t call_id Outcome_unknown;
-         Known Outcome_unknown
-       | Error detail ->
-         Log.Server.error "keeper process: the record of call %d is not readable: %s" call_id
-           detail;
-         answer t call_id Outcome_unknown;
-         Known Outcome_unknown))
+let answer t id answer =
+  match Hashtbl.find_opt t.here id with
+  | Some Runs_now -> conclude t id answer
+  | Some (Has_answer _) | None -> ()
 ;;
 
-let settled t ~below =
-  let first = t.settled_below in
-  if below > first
+let ask t id =
+  match Hashtbl.find_opt t.here id with
+  | Some Runs_now -> Under_way
+  | Some (Has_answer answer) -> Known answer
+  | None ->
+    (match load t id with
+     | Ok None ->
+       Hashtbl.replace t.here id Runs_now;
+       (match save t id Started with
+        | Ok () -> Run_it
+        | Error detail ->
+          not_recorded id detail;
+          let refused =
+            Wire.Call_refused ("The server could not record the call, so it did not run: " ^ detail)
+          in
+          Hashtbl.replace t.here id (Has_answer refused);
+          Known refused)
+     | Ok (Some (Ended answer)) -> Known answer
+     | Ok (Some Started) ->
+       conclude t id Outcome_unknown;
+       Known Outcome_unknown
+     | Error detail ->
+       Log.Server.error "keeper process: the record of call %s of run %s is not readable: %s"
+         id.call id.run detail;
+       conclude t id Outcome_unknown;
+       Known Outcome_unknown)
+;;
+
+let settled t (id : Wire.call_id) =
+  Hashtbl.remove t.here id;
+  remove (path t id);
+  let run_goes_on = Hashtbl.fold (fun (other : Wire.call_id) _ found -> found || String.equal other.run id.run) t.here false in
+  if not run_goes_on
   then (
-    match Fs_compat.save_file_atomic (mark t) (string_of_int below) with
-    | Error detail ->
-      (* The records stay, and the next mark takes them along. *)
-      Log.Server.error "keeper process: the mark of settled calls is not written: %s" detail
-    | Ok () ->
-      t.settled_below <- below;
-      for call_id = first to below - 1 do
-        Hashtbl.remove t.here call_id;
-        remove (path t call_id)
-      done)
+    match Unix.rmdir (run_directory t id.run) with
+    | () | (exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTEMPTY | Unix.EEXIST), _, _)) -> ())
+;;
+
+let keep_only t ~runs =
+  Hashtbl.filter_map_inplace
+    (fun (id : Wire.call_id) known -> if List.mem id.run runs then Some known else None)
+    t.here;
+  let kept = List.map file_name runs in
+  Array.iter
+    (fun name ->
+       if not (List.mem name kept) then Fs_compat.remove_tree (Filename.concat t.directory name))
+    (Sys.readdir t.directory)
 ;;

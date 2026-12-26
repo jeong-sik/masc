@@ -147,13 +147,15 @@ let take_delivery t = function
 let install_server_tools link ~keeper_name =
   Board_dispatch.hold_elsewhere ();
   Keeper_board_reads.install (Server_keeper_process_board.reads (Link.read_board link));
-  let ask ~tool_name call =
-    Server_keeper_process_tools.result_of_answer ~tool_name (Link.ask link call)
+  Atomic.set Keeper_tool_shared_runtime.server_recorder
+    (Some { Agent_core.Tool.settled = Link.journal_holds_answer link });
+  let ask ~tool_name ~invocation call =
+    Server_keeper_process_tools.result_of_answer ~tool_name (Link.ask link ~invocation call)
   in
   Keeper_tool_board_runtime.set_on_board
-    (fun ~meta:_ ~turn_ref ~result_projection board_name args ->
+    (fun ~meta:_ ~invocation ~turn_ref ~result_projection board_name args ->
       let tool_name = Tool_name.Board_name.to_string board_name in
-      ask ~tool_name
+      ask ~tool_name ~invocation
         (Board_tool
            { board_name = tool_name
            ; turn_ref = Option.map Ids.Turn_ref.to_string turn_ref
@@ -162,9 +164,9 @@ let install_server_tools link ~keeper_name =
            ; args
            }));
   Keeper_tool_shared_runtime.tag_dispatch_fn
-  := fun ~config:_ ~keeper_name:caller ~agent_name:_ ~tag:_ ~name ~args ->
+  := fun ~config:_ ~keeper_name:caller ~agent_name:_ ~invocation ~tag:_ ~name ~args ->
        if String.equal caller keeper_name
-       then Some (ask ~tool_name:name (Registered_tool { name; args }))
+       then Some (ask ~tool_name:name ~invocation (Registered_tool { name; args }))
        else fail "a tool call of %s reached the process of %s" caller keeper_name
 ;;
 

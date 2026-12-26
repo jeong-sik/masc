@@ -52,7 +52,7 @@ let with_runtime f =
          ; gate_context = None
          ; turn_ref = None
          ; gate_grant = None
-         ; tool_use_id = None
+         ; tool_use_id = None; invocation = None
          ; trace_id = None
          ; source_context = None
          ; execution_scope = None

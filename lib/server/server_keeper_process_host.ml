@@ -218,7 +218,7 @@ let run_board_tool t ~board_name ~turn_ref ~result_projection ~args : Wire.call_
   | Some board_name, Ok turn_ref, Ok (Some meta) ->
     Answered
       (Tools.result_to_wire
-         (Keeper_tool_board_runtime.run_on_board ~meta ~turn_ref
+         (Keeper_tool_board_runtime.run_on_board ~meta ~invocation:None ~turn_ref
             ~result_projection:(Tools.projection_of_wire result_projection)
             board_name args))
 ;;
@@ -260,16 +260,13 @@ let answer_call t ~calls ~call_id call =
       Outcome_unknown
   in
   Calls.answer calls call_id answer;
-  if Calls.of_running_process calls then say t (Call_answer { call_id; answer })
+  say t (Call_answer { call_id; answer })
 ;;
 
 let take_call t ~sw ~calls ~call_id call =
   match Calls.ask calls call_id with
   | Under_way -> ()
   | Known answer -> say t (Call_answer { call_id; answer })
-  | Settled ->
-    Log.Server.error "keeper process %s: call %d was asked after it was settled; it is not run"
-      t.keeper_name call_id
   | Run_it -> Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
 ;;
 
@@ -372,7 +369,7 @@ let broadcast t ~about event =
   | Error detail -> failed t (Not_understood ("whom an event is about: " ^ detail))
 ;;
 
-let take_message t ~sw ~calls : Wire.to_server -> unit = function
+let take_message t ~sw ~calls channel : Wire.to_server -> unit = function
   | Hello { keeper_name; pid; projection; lending } when String.equal keeper_name t.keeper_name ->
     Log.Server.info "keeper process %s: pid %d is up" t.keeper_name pid;
     t.pid <- Some pid;
@@ -396,8 +393,11 @@ let take_message t ~sw ~calls : Wire.to_server -> unit = function
       let answer =
         Server_keeper_process_board.answer ~config:t.config ~keeper_name:t.keeper_name read
       in
-      if Calls.of_running_process calls then say t (Board_answer { read_id; answer }))
-  | Calls_settled { below } -> Calls.settled calls ~below
+      (* Another connection can be another process's, with numbers of its own. *)
+      match t.channel with
+      | Some current when current == channel -> Channel.send channel (Board_answer { read_id; answer })
+      | Some _ | None -> ())
+  | Call_settled { call_id } -> Calls.settled calls call_id
 ;;
 
 (* A process that is to end is asked on the wire and stays connected until it
@@ -431,7 +431,7 @@ let converse t ~sw ~calls flow =
          if Eio.Promise.is_resolved t.stop_asked then send Wire.Stop;
          let ended =
            Eio.Fiber.first
-             (fun () -> Channel.run channel ~receive:(take_message t ~sw ~calls))
+             (fun () -> Channel.run channel ~receive:(take_message t ~sw ~calls channel))
              (fun () ->
                 failed t (Not_run (tell_standing t channel));
                 send Stop;
@@ -446,6 +446,29 @@ let converse t ~sw ~calls flow =
 ;;
 
 (* {1 The process} *)
+
+(* No process of the Keeper runs, so nobody writes the store while it is read. *)
+let resumable_runs t =
+  let path =
+    Keeper_chat_operation_store.path_for_keeper ~keeper_name:t.keeper_name
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:(base_path t))
+  in
+  if not (Sys.file_exists path)
+  then Ok []
+  else
+    Keeper_chat_operation_store.read_file ~path Keeper_chat_operation_settlement.active_native_calls
+    |> Result.map
+         (List.map (fun (call : Keeper_native_call.t) ->
+            Agent_core.Agent.execution_locator_run_id call.locator))
+;;
+
+let keep_calls_of_resumable_runs t calls =
+  match resumable_runs t with
+  | Ok runs -> Calls.keep_only calls ~runs
+  | Error error ->
+    Log.Server.error "keeper process %s: every record of its calls is kept: %s" t.keeper_name
+      (Keeper_chat_operation_store.error_to_string error)
+;;
 
 let on_lease = function
   | Ok value -> value
@@ -564,7 +587,8 @@ let speak_to t ~sw ~net ~calls =
 let supervise t ~server ~sw ~clock ~net =
   let path = Paths.lease ~base_path:(base_path t) ~keeper_name:t.keeper_name in
   Paths.prepare ~base_path:(base_path t) ~keeper_name:t.keeper_name;
-  let rec loop calls =
+  let calls = Calls.open_ ~base_path:(base_path t) ~keeper_name:t.keeper_name in
+  let rec loop () =
     match on_lease (Lease.take ~path) with
     | Taken lease ->
       (* The process that held it has ended. *)
@@ -580,12 +604,12 @@ let supervise t ~server ~sw ~clock ~net =
                  ~path:(Paths.socket ~base_path:(base_path t) ~keeper_name:t.keeper_name);
                Error ending
              | Start ->
-               let calls = Calls.start_over calls in
+               keep_calls_of_resumable_runs t calls;
                start_process t ~sw:server ~lease;
-               Ok calls)
+               Ok ())
       in
       (match next with
-       | Ok calls -> loop calls
+       | Ok () -> loop ()
        | Error ending -> ending)
     | Held_by_another ->
       t.observation <- None;
@@ -596,9 +620,9 @@ let supervise t ~server ~sw ~clock ~net =
        | Unreachable detail ->
          failed t (Not_reached detail);
          Eio.Time.sleep clock (retry_seconds ()));
-      loop calls
+      loop ()
   in
-  loop (Calls.open_ ~base_path:(base_path t) ~keeper_name:t.keeper_name)
+  loop ()
 ;;
 
 let fault_of_exn = function

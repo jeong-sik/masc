@@ -1,7 +1,7 @@
 (** The Keeper process's end of its connection to the server.
 
     The server may go away and come back: calls that have no answer yet are
-    asked again on the next connection, under the same number. *)
+    asked again on the next connection, under the same name. *)
 
 type t
 
@@ -29,8 +29,20 @@ val say : t -> Keeper_process_wire.to_server -> unit
 val say_after_hello : t -> Keeper_process_wire.to_server -> unit
 (** As {!say}, for what the hello covers: nothing is sent before it went out. *)
 
-val ask : t -> Keeper_process_wire.server_call -> Keeper_process_wire.call_answer
-(** Have the server do it, and wait for its answer across reconnects. *)
+val ask
+  :  t
+  -> invocation:Agent_core.Tool_contract.Invocation.t option
+  -> Keeper_process_wire.server_call
+  -> Keeper_process_wire.call_answer
+(** Have the server do it, and wait for its answer across reconnects. A call that
+    is the whole of a journaled [invocation] has the name the journal gives it,
+    so the Keeper's next process asks for the same call. The server's record of
+    it goes with {!journal_holds_answer}. Any other call is this process's own,
+    and its record goes when this returns. *)
+
+val journal_holds_answer : t -> Agent_core.Tool_contract.Invocation.t -> unit
+(** The invocation has its result in the journal, so its call is not asked
+    again. *)
 
 val answered
   :  t
@@ -43,6 +55,6 @@ val read_board : t -> Keeper_process_wire.board_read -> Keeper_process_wire.boar
 
 val board_read
   :  t
-  -> read_id:Keeper_process_wire.call_id
+  -> read_id:Keeper_process_wire.read_id
   -> Keeper_process_wire.board_answer
   -> unit

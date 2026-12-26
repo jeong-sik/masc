@@ -41,7 +41,7 @@ let test_route route name () =
     received := args :: !received;
     Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ~data:args () in
   Keeper_tool_shared_runtime.tag_dispatch_fn :=
-    (fun ~config:_ ~keeper_name:_ ~agent_name:_ ~tag ~name ~args ->
+    (fun ~config:_ ~keeper_name:_ ~agent_name:_ ~invocation:_ ~tag ~name ~args ->
       let label = if tag = Tool_dispatch.Mod_task then "tag" else "other-tag" in
       let result = run label ~name ~args in
       if route = Missing then None else Some result);
@@ -81,7 +81,7 @@ let test_route route name () =
     note "span";
     let result, label = body (fun () -> None) in
     (if route = Lost_result then None else result), label);
-  let execution = match Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
+  let execution = match Keeper_tool_registered_runtime.handle_registered_tool_with_outcome ~invocation:None
       ~config ~keeper_name ~name ~args:raw with
     | None -> fail "registered call was not settled"
     | Some result -> result in

@@ -86,7 +86,7 @@ let with_fixture ?(writer=false) ?(enabled=true) ?(excluded=false) test =
      mcp_session_id=None;continuation_channel=None;principal=None;
      release_post=(fun _ ~draft:_ -> Ok ());gate_context=None;
      turn_ref=Some (Ids.Turn_ref.make ~trace_id:"selection-tool-fixture" ~absolute_turn:1);
-     gate_grant=None;tool_use_id=None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
+     gate_grant=None;tool_use_id=None; invocation = None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
   let dispatch ?limit () =
     let descriptor=match Dispatch.descriptor_for_internal "keeper_memory_select" with
       | Some descriptor -> descriptor | None -> fail "registered selection descriptor missing" in
@@ -558,7 +558,7 @@ let test_stalled_endpoint_ends_at_the_turn_clock () =
      mcp_session_id=None;continuation_channel=None;principal=None;
      release_post=(fun _ ~draft:_ -> Ok ());gate_context=None;
      turn_ref=Some (Ids.Turn_ref.make ~trace_id:"selection-stalled-fixture" ~absolute_turn:1);
-     gate_grant=None;tool_use_id=None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
+     gate_grant=None;tool_use_id=None; invocation = None;trace_id=None;result_projection=None; capability_surface=Masc_test_deps.keeper_capability_surface ()} in
   let descriptor=match Dispatch.descriptor_for_internal "keeper_memory_select" with
     | Some descriptor -> descriptor | None -> fail "registered selection descriptor missing" in
   let args=`Assoc ["purpose",`String "Distinguish E17 and E18 approval policy scopes."] in

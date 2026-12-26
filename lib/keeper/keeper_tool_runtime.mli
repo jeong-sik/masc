@@ -48,6 +48,9 @@ type context =
         in-process sub-calls (vision candidate attempts) can join their
         start/termination rows to this call. [None] on callers without
         invocation context (tests, direct dispatch). *)
+  ; invocation : Agent_core.Tool_contract.Invocation.t option
+    (** The invocation whose whole work this call is. [None] too for a [masc]
+        stage of a shell line, which shares the line's with other stages. *)
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;

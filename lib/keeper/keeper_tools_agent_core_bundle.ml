@@ -551,6 +551,18 @@ let make_tool_bundle_for_capability_surface
                   Agent_core.Tool.ordinary_descriptor ~call_effect
                     Agent_core.Tool_contract.Serial)
          in
+         (* A tool that also acts in this process is not one: asking for it
+            again would repeat that part. *)
+         let the_server_runs_all_of_it =
+           descriptor.runtime_handler = Keeper_tool_descriptor.Tool_board_dispatch
+           || descriptor.runtime_handler = Keeper_tool_descriptor.Tool_masc_wiki_dispatch
+         in
+         let agent_core_descriptor =
+           match Atomic.get Keeper_tool_shared_runtime.server_recorder with
+           | Some recorder when the_server_runs_all_of_it ->
+             Option.map (Agent_core.Tool.recorded recorder) agent_core_descriptor
+           | Some _ | None -> agent_core_descriptor
+         in
          let on_completed, on_failed, on_externalization_error =
            match descriptor.execution with
            | Keeper_tool_descriptor.Terminal ->

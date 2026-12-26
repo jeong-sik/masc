@@ -179,12 +179,17 @@ val lines_to_json
     chose to emit text instead of audio. *)
 val keeper_text_fallback_json : agent_id:string -> message:string -> Yojson.Safe.t
 
+val server_recorder : Agent_core.Tool.recorder option Atomic.t
+(** Set in a Keeper's own process: the server that runs its Board and tagged
+    tools records each call by its invocation. [None] where they run here. *)
+
 (** Hook used by the tool dispatcher to dispatch into module-tagged
     sub-handlers. Default is a no-op fallback. *)
 val tag_dispatch_fn
   : (config:Workspace.config
      -> keeper_name:string
      -> agent_name:string
+     -> invocation:Agent_core.Tool_contract.Invocation.t option
      -> tag:Tool_dispatch.module_tag
      -> name:string
      -> args:Yojson.Safe.t

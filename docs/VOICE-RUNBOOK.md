@@ -1168,5 +1168,6 @@ local STT/TTS server remains an external step using that server's own command.
 ### Verification and voice bridge checks
 
 - Wizard question order and `[voice]` TOML save/load round-trips are covered by `test/voice_wizard/test_voice_wizard.ml`, `test/voice_setup/test_voice_setup.ml`, and `test/voice_setup_routes/test_voice_setup_routes.ml`.
-- Voice bridge state and transport behavior (`lib/voice_bridge_core/voice_bridge_core.mli`, `lib/voice_bridge_core/voice_bridge_transport.mli`) are covered by `test/test_voice_bridge_error.ml`, `test/test_voice_bridge_watched_work.ml`, and `test/test_env_config_voice_bridge_timeouts.ml`.
+- `test/test_voice_bridge_watched_work.ml` distinguishes an answer received at the deadline from a timeout with no answer.
+- `test/test_runtime_setting_set.ml` saves and reads separate timeouts for the HTTP request and the local test tone.
 

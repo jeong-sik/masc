@@ -14,6 +14,7 @@ module Code = struct
     | Workspace_file_save_unavailable
     | Workspace_file_save_uncertain
     | Workspace_file_save_failed
+    | Workspace_file_save_refused
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
     | Workspace_history_not_in_checkout
@@ -350,6 +351,7 @@ module Code = struct
     | Workspace_file_save_unavailable -> "workspace_file_save_unavailable"
     | Workspace_file_save_uncertain -> "workspace_file_save_uncertain"
     | Workspace_file_save_failed -> "workspace_file_save_failed"
+    | Workspace_file_save_refused -> "workspace_file_save_refused"
     | Workspace_tree_in_sandbox -> "workspace_tree_in_sandbox"
     | Workspace_keeper_git_not_run -> "workspace_keeper_git_not_run"
     | Workspace_history_not_in_checkout -> "workspace_history_not_in_checkout"
@@ -671,6 +673,7 @@ module Code = struct
     | Workspace_file_too_large -> `Payload_too_large
     | Workspace_file_save_uncertain | Workspace_file_save_failed ->
       `Internal_server_error
+    | Workspace_file_save_refused -> `Forbidden
     | Workspace_tree_in_sandbox -> `Not_implemented
     | Workspace_keeper_git_not_run -> `Not_implemented
     | Workspace_history_not_in_checkout -> `Conflict

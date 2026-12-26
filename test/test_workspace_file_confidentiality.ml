@@ -886,6 +886,23 @@ let workspace_http_response ?(meth = "GET") ?(body = "") ?(headers = []) ~router
     status, Yojson.Safe.from_string
       (String.sub raw (boundary + 4) (String.length raw - boundary - 4)))
 
+(* The folder of a Docker Keeper called [name], with the declaration and the
+   metadata the server finds it by. Each case registers whose Keeper it is. *)
+let keeper_root ~(config : Masc.Workspace.config) name =
+  let valid = function Ok value -> value | Error detail -> fail detail in
+  write_file
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name)
+    "[keeper]\ninstructions = \"Scoped file read fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
+  let meta = valid (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
+  valid (Masc.Keeper_meta_store.replace_snapshot config meta);
+  match Masc.Keeper_meta_store.read_effective_meta config name with
+  | Ok (Some effective) ->
+      let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config effective in
+      mkdir_p root;
+      root
+  | Ok None -> fail "fixture Keeper metadata is unavailable"
+  | Error detail -> failf "fixture Keeper configuration: %s" detail
+
 type lost_file_scope =
   | Repository_scope of [ `Registration | `Directory ]
   | Keeper_scope of [ `Metadata | `Directory ]
@@ -955,24 +972,13 @@ let test_file_read_rejects_lost_scope lost () =
                     | `Directory -> rm_rf root in
                   root, "repo_id=selected", withdraw
               | Keeper_scope removed ->
-                  let meta = valid (Masc_test_deps.meta_of_json_fixture
-                      (`Assoc ["name", `String "selected"])) in
-                  let declaration = Config_dir_resolver.keeper_toml_path_for_base_path
-                      ~base_path meta.name in
-                  write_file declaration
-                    "[keeper]\ninstructions = \"Scoped file read fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
-                  valid (Masc.Keeper_meta_store.replace_snapshot config meta);
-                  let meta =
-                    match Masc.Keeper_meta_store.read_effective_meta config meta.name with
-                    | Ok (Some effective) -> effective
-                    | Ok None -> fail "fixture Keeper metadata is unavailable"
-                    | Error detail -> failf "fixture Keeper configuration: %s" detail in
-                  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
-                  mkdir_p root;
+                  let name = "selected" in
+                  Masc_test_rbac_fixture.register_operator_keeper fx name;
+                  let root = keeper_root ~config name in
                   let withdraw () = match removed with
-                    | `Metadata -> valid (Masc.Keeper_meta_store.remove_snapshot config ~name:meta.name)
+                    | `Metadata -> valid (Masc.Keeper_meta_store.remove_snapshot config ~name)
                     | `Directory -> rm_rf root in
-                  root, "keeper=selected", withdraw
+                  root, "keeper=" ^ name, withdraw
             in
             catalog_git ~cwd:root ["init"; "-b"; "main"];
             write_file (Filename.concat root path) selected_content;
@@ -1440,7 +1446,52 @@ let test_file_save_http_authority () =
             let status, body = send ~headers:admin_post fields in
             check_workspace_http_status "old revision is not silently retried" 409 status body;
             check string "file conflict has typed wire code" "workspace_file_changed"
-              Yojson.Safe.Util.(body |> member "code" |> to_string)))))
+              Yojson.Safe.Util.(body |> member "code" |> to_string);
+            (* An Admin reads the folder of every Keeper. A save changes the
+               Keeper, and only its owner changes a person's. A repository
+               registered over the same files is no second way in. *)
+            let valid = function Ok value -> value | Error detail -> fail detail in
+            let keeper = "members-keeper" in
+            Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+              ~keeper_id:keeper ~engine_name:keeper;
+            let notes = Filename.concat (keeper_root ~config keeper) "notes.md" in
+            write_file notes "kept by its owner\n";
+            let definition = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper in
+            let repository id local_path : Repo_manager_types.repository =
+              { id; name = id; url = valid (Repo_manager_types.Git_url.of_string base_path);
+                local_path; aliases = []; default_branch = Repo_manager_types.Branch.main;
+                keepers = []; status = Repo_manager_types.Active; auto_sync = false;
+                sync_interval = Repo_manager_types.Sync_interval.zero;
+                created_at = Int64.zero; updated_at = Int64.zero } in
+            let managed = repository "managed" (Config_dir_resolver.repos_relative_path ~id:"managed") in
+            let source = Filename.concat (Repo_store.local_path ~base_path managed) "source.ml" in
+            write_file source "initial";
+            valid (Repo_store.save_all ~base_path
+                     [ repository "folder" (Filename.dirname notes);
+                       repository "definitions" (Filename.dirname definition); managed ]);
+            let written = "written by the Admin\n" in
+            let admin_saves scope file =
+              let target = "/api/v1/workspace/file?" ^ scope and path = Filename.basename file in
+              let status, document =
+                workspace_http_response ~headers:admin_get ~router (target ^ "&path=" ^ path)
+              in
+              check_workspace_http_status ("Admin reads by " ^ scope) 200 status document;
+              let fields = ["path", `String path; "content", `String written;
+                "expected_revision", Yojson.Safe.Util.member "revision" document;
+                "expected_workspace", expected_workspace] in
+              workspace_http_response ~headers:admin_post ~router ~meth:"POST"
+                ~body:(Yojson.Safe.to_string (`Assoc fields)) target in
+            List.iter (fun (scope, file) ->
+              let kept = read_test_file file in
+              let status, body = admin_saves scope file in
+              check_workspace_http_status ("Admin does not save by " ^ scope) 403 status body;
+              check string "the refusal has typed wire code" "workspace_file_save_refused"
+                Yojson.Safe.Util.(body |> member "code" |> to_string);
+              check string "the file is as it was" kept (read_test_file file))
+              ["keeper=" ^ keeper, notes; "repo_id=folder", notes; "repo_id=definitions", definition];
+            let status, body = admin_saves "repo_id=managed" source in
+            check_workspace_http_status "a checkout the server manages takes a save" 200 status body;
+            check string "the checkout has the new text" written (read_test_file source)))))
 
 let test_server_startup_refuses_retained_board_workspace () =
   let original_fs = Fs_compat.get_fs_opt () in
@@ -1625,6 +1676,6 @@ let () =
         ; test_case "parent replaced by outside symlink after comparison" `Quick test_file_save_parent_swap_confined
         ; test_case "root replaced by outside symlink after comparison" `Quick test_file_save_root_swap_confined ] )
     ; ( "file write HTTP authority"
-      , [test_case "Admin, canonical workspace and observed revision" `Quick test_file_save_http_authority] )
+      , [test_case "Admin, canonical workspace, observed revision and a person's Keeper" `Quick test_file_save_http_authority] )
     ]
 ;;

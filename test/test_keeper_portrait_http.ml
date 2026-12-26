@@ -309,7 +309,7 @@ crown = 0
 
 (* ---- the real router, over an in-memory HTTP/1.1 connection ---- *)
 
-let with_router ?(install_owners = false)
+let with_router_env ?(install_owners = false)
     ?(add_gate_routes = Server_routes_http_routes_channel_gate.add_routes) f =
   let base_path = Filename.temp_dir "keeper-portrait-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -341,7 +341,10 @@ let with_router ?(install_owners = false)
         ~clock:(Eio.Stdenv.clock env) (Http.Router.create ())
         |> add_gate_routes ~sw
           ~clock:(Eio.Stdenv.clock env) in
-      f ~config ~fx router)
+      f ~env ~config ~fx router)
+
+let with_router ?install_owners ?add_gate_routes f =
+  with_router_env ?install_owners ?add_gate_routes (fun ~env:_ -> f)
 
 type reply = { status : int; headers : (string * string) list; body : string }
 
@@ -1450,6 +1453,55 @@ beanie = %d
      | _ -> fail "currency failure hid the healthy Keeper");
     check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ()))
 
+(* A pool of one worker, as the server installs one. *)
+let with_worker env f =
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* These reads open files and parse them whole. Each is one worker job, and
+   the answer it writes is the one the request's fiber writes without a pool. *)
+let test_keeper_reads_are_answered_on_a_worker () =
+  with_router_env (fun ~env ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.admin_headers fx in
+    let turn = "turn-1" ^ Keeper_types_support.raw_trace_file_extension in
+    let trace_dir = Keeper_types_support.keeper_raw_trace_dir config keeper in
+    Fs_compat.mkdir_p trace_dir;
+    Fs_compat.save_file (Filename.concat trace_dir turn)
+      {|{"seq":1,"record_type":"run_started","session_id":"trace-1"}
+{"seq":2,"record_type":"run_finished","session_id":"trace-1"}
+|};
+    let read suffix = get ~router ~headers ("/api/v1/keepers/" ^ keeper ^ suffix) in
+    List.iter (fun (suffix, status, handler) ->
+      let on_fiber = read suffix in
+      check int (suffix ^ " status") status on_fiber.status;
+      let before = pool_jobs_named handler in
+      let on_worker = with_worker env (fun () -> read suffix) in
+      check int (suffix ^ " is one worker job") (before + 1) (pool_jobs_named handler);
+      check int (suffix ^ " keeps its status") on_fiber.status on_worker.status;
+      check string (suffix ^ " keeps its answer") on_fiber.body on_worker.body)
+      [ "/raw-traces", 200, "Server_dashboard_http_keeper_trace_reads.handle_raw_traces_get"
+      ; "/raw-trace?file=" ^ turn, 200,
+        "Server_dashboard_http_keeper_trace_reads.handle_raw_trace_get"
+      ; "/raw-trace?file=turn-2.jsonl", 404,
+        "Server_dashboard_http_keeper_trace_reads.handle_raw_trace_get"
+      ; "/items", 200, "Server_dashboard_http_keeper_items.handle_get"
+      ; "/items?expected_workspace=/elsewhere", 409,
+        "Server_dashboard_http_keeper_items.handle_get"
+      ; "/child-content/receivers", 200,
+        "Server_dashboard_http_keeper_child_content.handle_get"
+      ; "/native-tasks/receivers", 200,
+        "Server_dashboard_http_keeper_native_tasks.handle_get" ])
+
 let () =
   run "Keeper portrait HTTP"
     [ "answer",
@@ -1484,6 +1536,7 @@ let () =
       ; test_case "the router needs a read token" `Quick test_router_needs_a_read_token
       ; test_case "historical shop receipts remain scoped to committed purchases" `Quick test_shop_receipt_history
       ; test_case "GET leaves keeper metadata untouched" `Quick test_router_leaves_keeper_metadata_untouched
+      ; test_case "Keeper reads are answered on a worker" `Quick test_keeper_reads_are_answered_on_a_worker
       ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects ]
     (* The shared-ledger fixture case runs once under "router-ledger-export"; do not duplicate it here. *)
     (* A suite of its own for the remote TUI consumer: it selects by suite

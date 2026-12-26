@@ -110,11 +110,18 @@ let with_valid_name reqd name answer =
       reqd
 ;;
 
+(* The file read, the JSON and its text are one worker job. *)
+let respond_read ~name req reqd read =
+  Http.Response.json_value_of_work ~request:req (Pool_work.cpu ~name read) reqd
+;;
+
 let handle_working_context_get state req reqd name =
   with_valid_name reqd name @@ fun () ->
   let config = Mcp_server.workspace_config state in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
-  let status, json =
+  respond_read ~name:__FUNCTION__ req reqd (fun () ->
+    let keepers_dir =
+      Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+    in
     match
       Keeper_librarian_context.read_with_snapshot_sha256
         ~keepers_dir
@@ -139,17 +146,14 @@ let handle_working_context_get state req reqd name =
         ; "present", `Bool true
         ; "snapshot_sha256", `String snapshot_sha256
         ; "snapshot", Keeper_librarian_context.public_snapshot_json snapshot
-        ]
-  in
-  Http.Response.json_value ~status ~compress:true ~request:req json reqd
+        ])
 ;;
 
 let handle_facts_get state req reqd name =
   with_valid_name reqd name @@ fun () ->
   let config = Mcp_server.workspace_config state in
-  Http.Response.json_value ~compress:true ~request:req
-    (Keeper_memory_facts.read ~config ~keeper:name |> Keeper_memory_facts.to_json)
-    reqd
+  respond_read ~name:__FUNCTION__ req reqd (fun () ->
+    `OK, Keeper_memory_facts.read ~config ~keeper:name |> Keeper_memory_facts.to_json)
 ;;
 
 let handle_journal_get state req reqd name =
@@ -159,21 +163,17 @@ let handle_journal_get state req reqd name =
     Server_utils.int_query_param req "limit" ~default:Keeper_memory_journal.default_limit
   in
   let with_activity = Server_utils.query_param req "activity" = Some "1" in
-  match Keeper_memory_journal.read ~config ~keeper:name ~limit ~with_activity with
-  | Error detail ->
-    Http.Response.json_value ~status:`Internal_server_error
-      (Keeper_memory_journal.read_error_to_json ~keeper:name detail)
-      reqd
-  | Ok journal ->
-    Http.Response.json_value ~compress:true ~request:req
-      (Keeper_memory_journal.to_json journal)
-      reqd
+  respond_read ~name:__FUNCTION__ req reqd (fun () ->
+    match Keeper_memory_journal.read ~config ~keeper:name ~limit ~with_activity with
+    | Error detail ->
+      `Internal_server_error, Keeper_memory_journal.read_error_to_json ~keeper:name detail
+    | Ok journal -> `OK, Keeper_memory_journal.to_json journal)
 ;;
 
 let handle_memory_os_internals_get state req reqd name =
   with_valid_name reqd name @@ fun () ->
   let config = Mcp_server.workspace_config state in
-  Http.Response.json_value ~compress:true ~request:req
-    (Keeper_memory_internals.read ~config ~keeper:name |> Keeper_memory_internals.to_json)
-    reqd
+  respond_read ~name:__FUNCTION__ req reqd (fun () ->
+    ( `OK
+    , Keeper_memory_internals.read ~config ~keeper:name |> Keeper_memory_internals.to_json ))
 ;;

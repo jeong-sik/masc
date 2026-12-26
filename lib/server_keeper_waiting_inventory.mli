@@ -40,7 +40,8 @@ val confirm_shown_to :
     confirms one, so it takes {!Keeper_access.holds_admin}; without that an
     answer does not say either that the store of these actions failed. An
     action that names a Keeper takes the right to read that Keeper too, unless
-    the Keeper is not registered: no other reader could find it. *)
+    the Keeper is not registered: no other reader could find it. The operator
+    snapshot and digest ask this as well. *)
 
 type waiting_source =
   | Event_queue_pending

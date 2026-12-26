@@ -218,7 +218,7 @@ let boot_refusal config name =
   else
     Option.bind (boot_meta_failure_for ~base_path ~name) (fun (failure : boot_meta_failure) ->
       if Option.is_none (autoboot_exclusion_reason config name)
-      then Some failure.error
+      then Some failure
       else None)
 ;;
 

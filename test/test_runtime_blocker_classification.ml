@@ -229,7 +229,11 @@ let test_agent_errors_follow_their_decision () =
 module Rcpt = Masc.Keeper_execution_receipt
 
 let surface blocker_class =
-  { KSB.blocker_class; summary = lazy "cause sentence"; diagnostic = None }
+  { KSB.blocker_class
+  ; headline = "kind of fault"
+  ; summary = lazy "cause sentence"
+  ; diagnostic = None
+  }
 ;;
 
 let attention_json ?disposition ?(wakes_on_its_own = true) blocker =
@@ -382,6 +386,90 @@ let test_surface_and_blocker_attention_agree_on_active_keepers () =
     dispositions
 ;;
 
+(* ── One fault, two readers ────────────────────────────────────── *)
+
+(* A fault copies what a provider, a tool or the Keeper said into its detail,
+   its code, a runtime's id, a field's name and an endpoint. Who may read the
+   Keeper gets those words. Another reader learns the kind of the fault. *)
+let test_a_fault_keeps_its_words_from_an_outsider () =
+  let said = "the tide table hid under the third lamp" in
+  let holds_it text = String_util.contains_substring text said in
+  let words (blocker : KSB.runtime_blocker_surface) =
+    Lazy.force blocker.summary :: Option.to_list (KSB.runtime_blocker_signature blocker)
+  in
+  let shown attention = Yojson.Safe.to_string (KSB.attention_to_yojson attention) in
+  let failed_turn () =
+    Rcpt.Latest_receipt
+      { Rcpt.latest_outcome = `Error
+      ; latest_terminal_reason_code = said
+      ; latest_error_message = Some said
+      ; latest_ended_at = "2026-01-01T00:00:00Z"
+      ; latest_runtime_lane = Rcpt.Runtime_lane_unreadable { turn = None; field = said }
+      }
+  in
+  let blocked_by reason =
+    match KSB.runtime_blocker_surface_of_failure_reason ~latest_receipt:failed_turn reason with
+    | Some blocker -> blocker
+    | None -> fail "the fault blocks nothing"
+  in
+  let provider ?agent_core_timeout ?reason ?fenced_empty_turn_runtime () =
+    blocked_by
+      (Reg.Provider_runtime_error
+         { code = said
+         ; detail = said
+         ; runtime_id = Some said
+         ; agent_core_timeout
+         ; reason
+         ; fenced_empty_turn_runtime
+         })
+  in
+  let timeout =
+    { Masc.Keeper_turn_terminal_code.source = Masc.Keeper_turn_terminal_code.Agent_core_api
+    ; phase = None
+    }
+  in
+  List.iter
+    (fun (fault, blocker) ->
+       let outside = KSB.runtime_blocker_without_words blocker in
+       let attention =
+         KSB.attention_of_blocker
+           ~disposition:
+             (Some (Rcpt.Disp_operator_action_required, Rcpt.Reason_provider_runtime_error))
+           ~wakes_on_its_own:true
+           (Some blocker)
+       in
+       check bool (fault ^ ": the Keeper's reader gets the words") true
+         (List.exists holds_it (words blocker));
+       check bool (fault ^ ": and in its attention") true (holds_it (shown attention));
+       check (list string) (fault ^ ": another reader does not") []
+         (List.filter holds_it (words outside));
+       check bool (fault ^ ": nor in its attention") false
+         (holds_it (shown (KSB.attention_without_words attention)));
+       check string (fault ^ ": the kind of the fault stays")
+         (KSB.runtime_blocker_class_to_string blocker.KSB.blocker_class)
+         (KSB.runtime_blocker_class_to_string outside.KSB.blocker_class))
+    [ "failed turns", blocked_by (Reg.Turn_consecutive_failures 3)
+    ; "spent runtime", provider ~reason:Connection_refused ()
+    ; "empty turn", provider ~fenced_empty_turn_runtime:said ()
+    ; "provider timeout", provider ~agent_core_timeout:timeout ()
+    ; "provider error", provider ()
+    ; ( "effect review"
+      , blocked_by
+          (Reg.Turn_effect_review
+             { reason = Keeper_terminal_reason.Terminal_effect_failed
+             ; code = said
+             ; runtime_id = Some said
+             ; detail = said
+             }) )
+    ; ( "configuration"
+      , blocked_by
+          (Reg.Turn_configuration_error { code = said; field = Some said; detail = said }) )
+    ; "exception", blocked_by (Reg.Exception said)
+    ; ( "execution lane"
+      , KSB.runtime_blocker_surface_of_lane_failure ~endpoint:said ~detail:said )
+    ]
+;;
+
 (* ── Runner ────────────────────────────────────────────────────── *)
 
 let () =
@@ -418,6 +506,10 @@ let () =
             test_a_still_keeper_is_not_retrying
         ; test_case "surface and blocker attention agree on active Keepers" `Quick
             test_surface_and_blocker_attention_agree_on_active_keepers
+        ] )
+    ; ( "readers"
+      , [ test_case "a fault keeps its words from an outsider" `Quick
+            test_a_fault_keeps_its_words_from_an_outsider
         ] )
     ]
 ;;

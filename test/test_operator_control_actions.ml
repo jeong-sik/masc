@@ -21,7 +21,7 @@ let test_snapshot_preserves_backlog_failure_contract () =
       let backlog_path = Workspace.backlog_path config in
       write_text backlog_path "{not-json";
       write_text (backlog_path ^ ".last-good") "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
+      let snapshot = Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" config in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "snapshot remains available" true
@@ -53,7 +53,7 @@ let test_snapshot_marks_recovery_as_non_authoritative () =
         config
         { Types.tasks = []; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:00Z"; version = 1 };
       write_text (Workspace.backlog_path config) "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
+      let snapshot = Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" config in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "recovered task count is available" true
@@ -104,7 +104,7 @@ let test_task_inject_executes_after_confirmation () =
       let confirm_token =
         Yojson.Safe.Util.(action_json |> member "confirm_token" |> to_string)
       in
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
+      let snapshot = Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" config in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -134,7 +134,7 @@ let test_task_inject_executes_after_confirmation () =
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
       Alcotest.(check bool) "result present after confirmation" true
         (Yojson.Safe.Util.member "result" confirm_json <> `Null);
-      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
+      let snapshot = Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" config in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -183,7 +183,7 @@ let test_a_task_that_was_not_stored_is_an_error () =
       Alcotest.(check (list (pair string string)))
         "the action log keeps the failure"
         [ "confirmed", "error" ]
-        (Operator_control.snapshot_json ~actor:"operator" config
+        (Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" config
          |> member "recent_actions" |> to_list
          |> List.filter (fun row -> member "confirmation_state" row = `String "confirmed")
          |> List.map (fun row ->
@@ -202,7 +202,7 @@ let test_the_snapshot_follows_pending_confirmations () =
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let ctx = operator_ctx env sw config "operator" in
       let snapshot () =
-        Operator_control.snapshot_json ~actor:"operator" ~view:"summary"
+        Operator_control.snapshot_json ~caller:operator_turn ~actor:"operator" ~view:"summary"
           ~include_messages:false ~include_keepers:false config
       in
       let pending snapshot =
@@ -318,6 +318,70 @@ let test_a_payload_is_read_before_the_action_is_staged () =
           (Yojson.Safe.to_string previewed)
       | tasks -> Alcotest.failf "expected one Task, got %d" (List.length tasks))
 
+(* A staged action says what the operator is about to do, and its token does it.
+   Only an administrator confirms one. Nobody else reads it, is told that one
+   waits, or is told what a broken store of them says. *)
+let test_a_staged_action_is_for_an_administrator () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let ctx = operator_ctx env sw config "operator" in
+      let words = "paint the quartz lantern by the pier" in
+      let staged =
+        Operator_control.action_json ctx
+          (`Assoc
+            [ "action_type", `String "task_inject"
+            ; ( "target_type"
+              , `String Operator_action_constants.workspace_target_type )
+            ; "payload", `Assoc [ "title", `String words ]
+            ])
+        |> Result.get_ok
+      in
+      let open Yojson.Safe.Util in
+      let token = staged |> member "confirm_token" |> to_string in
+      let read role name =
+        let keeper_caller =
+          Keeper_access.Caller
+            { (Masc_test_deps.operator_caller ()) with Auth_gate.role = role }
+        in
+        match Operator_tool.dispatch ~keeper_caller ctx ~name ~args:(`Assoc []) with
+        | Some result when Tool_result.is_success result -> Tool_result.data result
+        | Some result -> Alcotest.fail (Tool_result.message result)
+        | None -> Alcotest.fail (name ^ " was not dispatched")
+      in
+      let snapshot role = read role "masc_operator_snapshot" in
+      let holds role text =
+        String_util.contains_substring (Yojson.Safe.to_string (snapshot role)) text
+      in
+      let waiting role =
+        let total summary = summary |> member "total_count" |> to_int in
+        let digest = read role "masc_operator_digest" in
+        [ total (snapshot role |> member "pending_confirm_envelope" |> member "summary")
+        ; total (digest |> member "pending_confirm_summary")
+        ; digest |> member "attention_items" |> to_list |> List.length
+        ]
+      in
+      List.iter
+        (fun (what, text) ->
+           Alcotest.(check bool) ("an administrator reads " ^ what) true
+             (holds Masc_domain.Admin text);
+           Alcotest.(check bool) ("a member does not read " ^ what) false
+             (holds Masc_domain.Worker text))
+        [ "the action's words", words; "its token", token ];
+      Alcotest.(check (list int)) "an administrator is told that one waits" [ 1; 1; 1 ]
+        (waiting Masc_domain.Admin);
+      Alcotest.(check (list int)) "a member is told of none" [ 0; 0; 0 ]
+        (waiting Masc_domain.Worker);
+      write_text (Operator_control.pending_confirms_path config) "{broken";
+      Alcotest.(check (list int)) "a member's answer does not depend on the store" [ 0; 0; 0 ]
+        (waiting Masc_domain.Worker))
+
 let test_digest_defaults_to_workspace_target () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -328,7 +392,7 @@ let test_digest_defaults_to_workspace_target () =
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let digest_json =
-        match Operator_control.digest_json config with
+        match Operator_control.digest_json ~caller:operator_turn config with
         | Ok json -> json
         | Error err -> Alcotest.fail err
       in
@@ -349,7 +413,7 @@ let test_digest_names_the_keeper_it_could_not_read () =
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let read_errors () =
-        match Operator_control.digest_json config with
+        match Operator_control.digest_json ~caller:operator_turn config with
         | Ok json ->
           Yojson.Safe.Util.(json |> member "read_errors" |> to_list |> List.map to_string)
         | Error err -> Alcotest.fail err
@@ -965,6 +1029,10 @@ let () =
             "a payload is read before the action is staged"
             `Quick
             test_a_payload_is_read_before_the_action_is_staged
+        ; Alcotest.test_case
+            "a staged action is for an administrator"
+            `Quick
+            test_a_staged_action_is_for_an_administrator
         ; Alcotest.test_case
             "snapshot preserves backlog failure contract"
             `Quick

@@ -609,7 +609,7 @@ let test_gate_uses_one_candle_observation_per_admin_response () =
     let read_metadata_cache () =
       let candle = lazy (Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path) in
       (match Keeper_tool_surface.observer_list ~candle ~instance:"candle-test"
-               ~config (`Assoc ["detailed", `Bool true]) with
+               ~reads:(Fun.const true) ~config (`Assoc ["detailed", `Bool true]) with
        | Tool_result.Completed _ -> ()
        | (Tool_result.Failed _ | Tool_result.Deferred _) as error -> fail (Tool_result.message error));
       check bool "the row forces this request's observation" true (Lazy.is_val candle)

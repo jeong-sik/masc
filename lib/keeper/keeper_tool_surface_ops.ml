@@ -463,16 +463,16 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
       Keeper_roster_row.turn_pulse_of_pulse
   in
   let runtime_blocker =
-    Option.map (fun observation -> observation.Keeper_status_bridge.surface) blocker
-  in
-  let runtime_blocker_summary =
-    Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)
-      runtime_blocker
-  in
-  (* The machine wire a human-sentence summary replaced. The TUI draws it
-     dimmed under the sentence, so the row carries it beside the summary. *)
-  let runtime_blocker_signature =
-    Option.bind runtime_blocker Keeper_status_bridge.runtime_blocker_signature
+    Option.map
+      (fun { Keeper_status_bridge.surface; _ } ->
+         { Keeper_roster_row.headline = surface.Keeper_status_bridge.headline
+         ; summary = Lazy.force surface.Keeper_status_bridge.summary
+         ; (* The machine wire a human-sentence summary replaced. The TUI draws
+              it dimmed under the sentence, so the row carries it beside the
+              summary. *)
+           signature = Keeper_status_bridge.runtime_blocker_signature surface
+         })
+      blocker
   in
   let runtime_lane =
     Option.map (fun row -> Lazy.force row.Keeper_execution_receipt.lane) receipt.row
@@ -494,8 +494,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   ; health = short.health
   ; next_action = Json_util.get_string diagnostic "next_action_path"
   ; last_failure
-  ; runtime_blocker_summary
-  ; runtime_blocker_signature
+  ; runtime_blocker
   ; attention
   ; runtime_lane
   ; path_rest = short.path_rest
@@ -509,7 +508,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
 
 let changed_trace_row ~runtime_class config name =
   keeper_unreadable_row ~persisted_meta:None ~runtime_class config name
-    (Keeper_roster_row.Meta_unreadable Keeper_status_bridge.trace_changed_reason)
+    Keeper_roster_row.Trace_changed
 
 let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with

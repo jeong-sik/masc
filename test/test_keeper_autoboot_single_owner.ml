@@ -196,7 +196,10 @@ let test_only_a_manual_keeper_that_is_down_awaits_an_operator_start () =
         false
         (Keeper_runtime.awaits_operator_start config paused);
       let audited () =
-        Keeper_tool_keeper_audit.handle ~config (`Assoc [ "name", `String manual ])
+        Keeper_tool_keeper_audit.handle
+          ~caller:Keeper_access.Operator_keeper_turn
+          ~config
+          (`Assoc [ "name", `String manual ])
         |> Tool_result.data
         |> Yojson.Safe.Util.member "items"
         |> Yojson.Safe.Util.index 0

@@ -766,8 +766,29 @@ let test_declarative_boot_refuses_an_unbuilt_sandbox_image () =
   | Some failure ->
     check string "typed cause" "sandbox_image_unresolved"
       (KR.boot_meta_failure_cause_label failure.cause);
-    check (option string) "the roster says why" (Some failure.error)
-      (KR.boot_refusal config name)
+    let told ~reads_keeper =
+      let answer =
+        Masc_test_graphql.handle_query ~config
+          ~caller:(Masc_test_deps.operator_caller ())
+          ~reads_keeper:(Fun.const reads_keeper)
+          ~allow_mutations:false
+          ~query:
+            (Printf.sprintf
+               {|{ keepers(name: "%s") { members { observation {
+                    ... on KeeperRosterDeclared { bootRefusal } } } } }|}
+               name)
+          ()
+      in
+      Yojson.Safe.Util.(
+        Yojson.Safe.from_string answer.body
+        |> member "data" |> member "keepers" |> member "members" |> index 0
+        |> member "observation" |> member "bootRefusal" |> to_string_option)
+    in
+    check (option string) "the roster says why to who reads the Keeper"
+      (Some failure.error) (told ~reads_keeper:true);
+    check (option string) "and the kind of refusal, without its words, to anybody else"
+      (Some (KR.boot_meta_failure_cause_label failure.cause))
+      (told ~reads_keeper:false)
 
 let test_reconcile_materializes_configured_keeper_without_meta () =
   with_config_dir @@ fun ~base_dir config_dir ->

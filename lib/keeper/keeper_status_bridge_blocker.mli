@@ -42,15 +42,24 @@ type diagnostic =
       ; detail : string option
       }
 
-(** Only forcing [summary] can read the durable receipt store. *)
+(** One fault, said to two readers. [summary] is for who may read the Keeper
+    ([Keeper_access_scope.Private_read]): it quotes the newest failed turn, a
+    tool, a provider, an endpoint or an exception. [headline] is for everyone
+    else and holds closed labels and counts alone. Only forcing [summary] can
+    read the durable receipt store. *)
 type runtime_blocker_surface = {
   blocker_class : runtime_blocker_class;
+  headline : string;
   summary : string Lazy.t;
   diagnostic : diagnostic option;
 }
 
 val runtime_blocker_signature : runtime_blocker_surface -> string option
 (** The original log signature when a sentence replaced the diagnostic. *)
+
+val runtime_blocker_without_words : runtime_blocker_surface -> runtime_blocker_surface
+(** The fault for a reader who may not read the Keeper: its summary is the
+    headline, and it has no signature. *)
 
 val effect_review_blocker :
   reason:Keeper_terminal_reason.effect_review_reason ->
@@ -78,11 +87,15 @@ val runtime_blocker_surface_of_heartbeat_failure :
     surface says only that the Keeper is retrying.
 
     [Attention_blocked]: the fault stays until a person acts, so a Keeper
-    surface says it with its sentence. *)
+    surface says it with its sentence: the summary, or the headline for a
+    reader who may not read the Keeper. *)
 type attention =
   | Attention_clear
   | Attention_retrying
-  | Attention_blocked of string Lazy.t
+  | Attention_blocked of { headline : string; summary : string Lazy.t }
+
+val attention_without_words : attention -> attention
+(** What {!runtime_blocker_without_words} is to the blocker. *)
 
 (** Who ends a blocker of this class: nobody, for a turn a person stopped
     on purpose; the Keeper's next attempt; or a person. *)

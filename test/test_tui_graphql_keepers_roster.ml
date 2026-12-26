@@ -115,8 +115,8 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
     Option.map Yojson.Safe.from_string (Uri.get_query_param uri "variables")
   in
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?observer_instance_id
-      ?variables_json ~allow_mutations:false ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~reads_keeper:(Fun.const true)
+      ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
   in
   (match resp.status with
    | `OK -> ()
@@ -297,7 +297,7 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
    | Wire_keepers_roster.Not_listed -> ()
    | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Unreadable _ ->
        Alcotest.fail "expected Not_listed for missing keeper");
-  (* RBAC: Player denied CanBroadcast on Query.keepers -> GraphQL error surfaces as Error *)
+  (* RBAC: Player denied CanReadState on Query.keepers -> GraphQL error surfaces as Error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ()) ~observer_instance_id:owner
       Wire_keepers_roster.dashboard_keepers_path

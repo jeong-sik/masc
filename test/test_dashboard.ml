@@ -161,6 +161,24 @@ let test_keepers_section_with_entry () =
   Alcotest.(check bool) "contains phase" true (contains line "running");
   Lib.Keeper_registry.For_testing.clear ()
 
+(* Every reader of the workspace gets this text, and an error quotes what the
+   Keeper was doing. *)
+let test_a_keepers_last_error_is_not_quoted () =
+  with_workspace @@ fun config ->
+  let dir = config.base_path in
+  Lib.Keeper_registry.For_testing.clear ();
+  Fun.protect ~finally:Lib.Keeper_registry.For_testing.clear @@ fun () ->
+  ignore
+    (Lib.Keeper_registry.For_testing.register ~base_path:dir "alpha"
+       (make_test_meta "alpha"));
+  let parts () = List.length (String.split_on_char '|' (keeper_row config)) in
+  let without_error = parts () in
+  Lib.Keeper_registry.set_last_error_entry ~base_path:dir ~name:"alpha"
+    "quartz lantern fell";
+  Alcotest.(check int) "the row says that there is one" (without_error + 1) (parts ());
+  Alcotest.(check bool) "the text does not quote it" false
+    (contains (Dashboard.generate config) "quartz")
+
 (* ===== Tasks row cap ===== *)
 
 (* In the 72 hours before 2026-11-11 08:40 KST, 80 of the 137 masc_dashboard
@@ -256,6 +274,7 @@ let section_tests = [
 let keepers_tests = [
   "keepers section empty", `Quick, test_keepers_section_empty;
   "keepers section with entry", `Quick, test_keepers_section_with_entry;
+  "a Keeper's last error is not quoted", `Quick, test_a_keepers_last_error_is_not_quoted;
 ]
 
 let () =

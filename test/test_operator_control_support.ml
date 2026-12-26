@@ -40,6 +40,10 @@ let publication_recovery_registry env sw config =
 let cleanup_dir dir =
   try Fs_compat.remove_tree dir with _ -> ()
 
+(* Reads every Operator Keeper and every staged action. A test of who reads
+   names its own callers. *)
+let operator_turn = Keeper_access.Operator_keeper_turn
+
 let parse_json_exn body =
   try Yojson.Safe.from_string body
   with Yojson.Json_error err -> failwith ("invalid json: " ^ err)

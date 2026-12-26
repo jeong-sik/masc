@@ -93,7 +93,7 @@ let with_keeper_slot ~sem ~name f =
              name
              wait_ms
              work_ms
-             (Printexc.to_string exn);
+             (Operator_control_snapshot_trust.failure_class_of_exn exn);
          raise exn)
 ;;
 
@@ -127,7 +127,13 @@ type keeper_row_outcome =
   | Keeper_gone (** metadata absent: removed after the name was listed *)
   | Keeper_unread of Keeper_snapshot_unread.t
 
-let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
+(* Why a Keeper has no row quotes its files or an exception. Its name and the
+   step that failed are for every reader. *)
+let unread_detail ~words detail =
+  if words then detail else "the Keeper's row could not be made"
+;;
+
+let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.config) =
   (* A name list that did not read has no name to build a row for, and no
      name to put in [unread] either. The section says so in its own field
      rather than reading as a fleet of none (#38120). *)
@@ -174,6 +180,17 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
             snapshots stay quiet.  The log is part of the *success path*
             inside [with_keeper_slot]; Cancelled propagation skips it. *)
           with_keeper_slot ~sem:_keeper_sem ~name (fun () ->
+            (* Every reader gets the row. What a Keeper's fault, turns and
+               stores say in their own words is for who may read that Keeper. *)
+            let reads keeper =
+              Keeper_access.check_in_process
+                ~caller
+                ~scope:Keeper_access_scope.Private_read
+                ~keeper
+            in
+            (* Whom an exception quotes: the listed Keeper, and once its metadata
+               is read the Keeper that the metadata names. *)
+            let quoted = ref name in
             let t_work_start = Time_compat.now () in
             (* Per-sub-op timing for #8822: attribute ~3100ms snapshot cost.
               Threshold 300ms — lower than outer 500ms for more data. *)
@@ -201,14 +218,19 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                 | Error detail ->
                   Keeper_unread
                     { Keeper_snapshot_unread.name
-                    ; reason = Keeper_snapshot_unread.Meta_read_failed detail
+                    ; reason =
+                        Keeper_snapshot_unread.Meta_read_failed
+                          (unread_detail ~words:(reads name) detail)
                     }
                 | Ok None -> Keeper_gone
                 | Ok (Some meta) ->
                   let meta = effective_meta_with_profile_snapshot profile_snapshot meta in
+                  (* The row quotes the Keeper that its metadata names. *)
+                  quoted := meta.name;
+                  let words = reads meta.name in
                   dt_meta := Time_compat.now () -. t0;
                   let t_trust = Time_compat.now () in
-                  let runtime_trust, reading = observe_keeper ~meta in
+                  let runtime_trust, reading = observe_keeper ~words ~meta in
                   dt_trust := Time_compat.now () -. t_trust;
                   let approval_queue = read_approval_queue ~keeper_name:meta.name in
                   let t_phase = Time_compat.now () in
@@ -247,7 +269,7 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                   in
                   let blocker_fields =
                     Option.map (fun obs -> obs.Keeper_status_bridge.surface) reading.blocker
-                    |> Keeper_status_bridge.runtime_blocker_fields_json_of_surface
+                    |> Keeper_status_bridge.runtime_blocker_fields_json_of_surface ~words
                   in
                   let keepalive_running = reading.keepalive_running in
                   let created_ts =
@@ -329,7 +351,7 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                        @ [ "keepalive_running", `Bool keepalive_running
                          ; "next_model_hint", `Null
                          ]
-                       @ Operator_control_snapshot_tool_audit.row_fields tool_audit
+                       @ Operator_control_snapshot_tool_audit.row_fields ~words tool_audit
                        @ [ "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode
                          ; "updated_at", `String meta.updated_at
                          ; "created_at", `String meta.created_at
@@ -352,10 +374,15 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
               | Eio.Cancel.Cancelled _ as e -> raise e
               | exn ->
                 let detail = Printexc.to_string exn in
-                Log.Dashboard.error "keepers_json fiber error (%s): %s" name detail;
+                Log.Dashboard.error
+                  "keepers_json fiber error (%s): %s"
+                  name
+                  (Operator_control_snapshot_trust.failure_class_of_exn exn);
                 Keeper_unread
                   { Keeper_snapshot_unread.name
-                  ; reason = Keeper_snapshot_unread.Row_raised detail
+                  ; reason =
+                      Keeper_snapshot_unread.Row_raised
+                        (unread_detail ~words:(reads !quoted) detail)
                   })))
        names);
   let outcomes = Array.to_list results in
@@ -380,9 +407,9 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
   in
   let declarations =
     match Keeper_meta_store.persisted_keeper_names_result config with
-    | Error detail ->
+    | Error _ ->
       Log.Dashboard.warn
-        "operator snapshot leaves out the Keepers only declared: %s" detail;
+        "operator snapshot leaves out the Keepers only declared: persisted_keeper_names_unreadable";
       []
     | Ok persisted_names ->
       (* A metadata row may have been removed after this projection read it.
@@ -415,7 +442,9 @@ type snapshot_view = Operator_control_snapshot_view.snapshot_view =
 let valid_snapshot_view_strings = Operator_control_snapshot_view.valid_snapshot_view_strings
 let snapshot_view_of_string_opt = Operator_control_snapshot_view.snapshot_view_of_string_opt
 
-let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : Workspace.config) =
+let compute_snapshot ~actor ~view ~include_messages ~include_keepers ~caller
+      (config : Workspace.config)
+  =
   let t0 = Time_compat.now () in
   let timing_records = ref [] in
   let timed label f =
@@ -448,6 +477,9 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
     | Summary | Messages | Full -> true
     | Keepers -> false
   in
+  let confirm_scope =
+    timed "pending_confirms" (fun () -> pending_confirm_scope ?actor ~caller config)
+  in
   let summary_fields =
     timed "summary_fields" (fun () ->
       if
@@ -458,7 +490,8 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
         | Keepers | Messages -> false
       then
         [ ( "attention_summary"
-          , summary_of_attention_items (workspace_attention_items config) )
+          , summary_of_attention_items
+              (workspace_attention_items confirm_scope.all_entries) )
         ]
       else [])
   in
@@ -505,7 +538,8 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
             timed "keepers_json" (fun () ->
               match profile_snapshot with
               | Some profile_snapshot ->
-                keepers_json ~profile_snapshot ~keeper_names:keeper_names_listing config
+                keepers_json ~caller ~profile_snapshot ~keeper_names:keeper_names_listing
+                  config
               | None ->
                 (* No Keeper name was read, so none went unread. *)
                 `Assoc
@@ -542,18 +576,13 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
              then recent_messages_json config
              else `List [] )
          ]
-       @ (let confirm_scope =
-            timed "pending_confirms" (fun () -> pending_confirm_scope ?actor config)
-          in
-          [ ( "pending_confirm_envelope"
-            , `Assoc
-                [ ( "items"
-                  , `List
-                      (List.map pending_confirm_to_yojson confirm_scope.visible_entries)
-                  )
-                ; "summary", pending_confirm_summary_json_of_scope confirm_scope
-                ] )
-          ])
+       @ [ ( "pending_confirm_envelope"
+           , `Assoc
+               [ ( "items"
+                 , `List (List.map pending_confirm_to_yojson confirm_scope.visible_entries) )
+               ; "summary", pending_confirm_summary_json_of_scope confirm_scope
+               ] )
+         ]
        @ [ "available_actions", available_actions_json
          ; "recent_actions", recent_actions_json config
          ]
@@ -576,8 +605,10 @@ let compute_snapshot ~actor ~view ~include_messages ~include_keepers (config : W
 
 (* Every read computes: the operator CAS commands take the versions this
    answers, so an answer from before the last write would refuse them. *)
-let snapshot_json ?actor ?view ?(include_messages = true) ?(include_keepers = true) config =
+let snapshot_json ?actor ?view ?(include_messages = true) ?(include_keepers = true) ~caller
+      config
+  =
   Pool_work.submit
     (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       compute_snapshot ~actor ~view ~include_messages ~include_keepers config))
+       compute_snapshot ~actor ~view ~include_messages ~include_keepers ~caller config))
 ;;

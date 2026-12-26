@@ -56,10 +56,13 @@ val make_fields :
 (** Builds the [Query.keepers] and [Query.keeperTurns] fields once with the
     schema.
     - [Query.keepers] exposes the Gate roster ([/api/v1/gate/keepers]) to
-      authorized [CanBroadcast] callers, tagging each row with its ownership
+      authorized [CanReadState] callers, tagging each row with its ownership
       from [authz_state] and restricting Candle wallet, supply, and decay
       observations strictly to active Admin browser sessions
-      ({!Keeper_access.is_admin_session}). If the roster tool reports a
+      ({!Keeper_access.is_admin_session}). The row of a Keeper that
+      [reads_keeper] does not admit says the kind of its fault without its
+      words ({!Keeper_roster_row.row_for_reader}); so does the row
+      {!keeper_reader} reads. If the roster tool reports a
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
     - [Query.keeperTurns] exposes live Owner turn and waiting rows filtered
       through [reads_keeper]; it fails when the Keeper name census fails.

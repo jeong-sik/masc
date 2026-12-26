@@ -127,9 +127,10 @@ val awaits_operator_start : Workspace.config -> string -> bool
     not have booted yet; and for a paused one, whose resume is a different
     operator action than a start. *)
 
-val boot_refusal : Workspace.config -> string -> string option
-(** Why the server refused to start the keeper: the text of the last failure
-    {!boot_meta_failure_for} keeps for it. [None] for a registered keeper,
+val boot_refusal : Workspace.config -> string -> boot_meta_failure option
+(** Why the server refused to start the keeper: the last failure
+    {!boot_meta_failure_for} keeps for it. Its [error] quotes the keeper's
+    settings and its [cause] does not. [None] for a registered keeper,
     whose recorded failure is a reload of its declaration that did not work
     while it runs, and for a keeper {!autoboot_exclusion_reason} names, which
     is down on purpose. *)

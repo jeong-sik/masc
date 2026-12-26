@@ -246,6 +246,13 @@ Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 (#63277, #63282). 범위가 `all`인 토큰도 이 이름이 없으면 파일은 404를 받고, 예약과 대기 목록에는 그 Keeper가 나오지
 않습니다. `masc mcp-config`가 만드는 토큰에는 들어 있습니다.
 
+**GraphQL로 Keeper 목록을 읽는 토큰에는 `read_state`가 있어야 합니다.** 전에는 `use_tool`이 있어야 했습니다. 목록은
+누구에게나 실패의 종류와 횟수를 말합니다. 실패한 턴, 도구, 모델 회사가 한 말은 그 Keeper를 읽을 수 있는 사람에게만
+나옵니다. 운영 Keeper를 관리자의 토큰으로 읽으면 여기에도 `manage_operator_keeper`가 있어야 합니다.
+
+**확인을 기다리는 운영자 작업은 관리자의 브라우저 세션에만 나옵니다.** 토큰으로 `masc_operator_snapshot`과
+`masc_operator_digest`를 부르면 그 작업이 나오지 않고 수에도 들지 않습니다.
+
 계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
 `masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.
 

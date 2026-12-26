@@ -217,8 +217,12 @@ let read_diagnosis config (meta : keeper_meta) ~registry_entry () =
   Receipt.observe_latest config meta.name |> Receipt.diagnosis_for_trace ?turn ~trace_id
 ;;
 
+(* A decision is a closed pair, so a sentence made from it alone quotes nothing
+   the Keeper did, and every reader gets the same one. *)
 let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.operator_disposition) =
-  let surface blocker_class summary = Some { blocker_class; summary; diagnostic = None } in
+  let surface blocker_class headline =
+    Some { blocker_class; headline; summary = Lazy.from_val headline; diagnostic = None }
+  in
   if not (Receipt.needs_operator_broadcast kind) then None
   else
     match reason with
@@ -227,25 +231,25 @@ let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.opera
       Option.bind (Receipt.effect_review_of_disposition decision) (fun cause ->
         match code with
         | Some code -> Some (effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
-        | None -> surface Blocked_by_effect_review (lazy (Keeper_turn_disposition.effect_review_summary cause)))
+        | None -> surface Blocked_by_effect_review (Keeper_turn_disposition.effect_review_summary cause))
     | Reason_authorization_refused ->
       surface Blocked_by_turn_configuration_error
-        (lazy "The runtime refused authorization. Check the account and its permissions.")
+        "The runtime refused authorization. Check the account and its permissions."
     | Reason_config_invalid ->
       surface Blocked_by_turn_configuration_error
-        (lazy "Correct the Keeper configuration before the next attempt.")
+        "Correct the Keeper configuration before the next attempt."
     | Reason_official_client_session_refused ->
       surface Blocked_by_turn_failures
-        (lazy "Check the official client session before the next attempt.")
+        "Check the official client session before the next attempt."
     | Reason_provider_runtime_error ->
       surface Blocked_by_provider_runtime_error
-        (lazy "The provider rejected this request. Inspect its refusal before retrying.")
+        "The provider rejected this request. Inspect its refusal before retrying."
     | Reason_transcript_corruption ->
       surface Blocked_by_turn_failures
-        (lazy "Inspect the damaged turn transcript before retrying.")
+        "Inspect the damaged turn transcript before retrying."
     | Reason_unmapped_runtime_state ->
       surface Blocked_by_turn_failures
-        (lazy "The runtime did not identify the outcome. Inspect the execution receipt.")
+        "The runtime did not identify the outcome. Inspect the execution receipt."
     | Reason_healthy | Reason_runtime_exhausted | Reason_degraded_retry
     | Reason_runtime_fallback | Reason_transient_runtime_retry | Reason_internal_error
     | Reason_input_required | Reason_cancelled | Reason_phase_skipped | Reason_accept_rejected -> None
@@ -376,12 +380,14 @@ let runtime_attention ~(meta : keeper_meta) reading =
   match attention, turn_problem reading with
   | Attention_blocked _, _ | _, None -> attention, None
   | (Attention_clear | Attention_retrying), Some problem ->
-    let message = lazy (
+    (* [detail] is the label of a closed problem, so this sentence quotes
+       nothing either. *)
+    let headline =
       match Option.bind reading.actions.effective operator_blocker with
-      | Some blocker -> Lazy.force blocker.summary
-      | None -> "Cannot verify the latest turn (" ^ problem.detail ^ "). Inspect the Keeper before retrying.")
+      | Some blocker -> blocker.headline
+      | None -> "Cannot verify the latest turn (" ^ problem.detail ^ "). Inspect the Keeper before retrying."
     in
-    Attention_blocked message, Some problem
+    Attention_blocked { headline; summary = Lazy.from_val headline }, Some problem
 ;;
 
 let with_read_diagnostics reading json =
@@ -472,12 +478,13 @@ let runtime_blocker_surface_opt config meta =
     (runtime_blocker_observation_opt config meta)
 ;;
 
-let runtime_blocker_fields_json_of_surface = function
+let runtime_blocker_fields_json_of_surface ~words surface =
+  let surface = if words then surface else Option.map runtime_blocker_without_words surface in
+  match surface with
   | Some blocker ->
     [ "runtime_blocker_class", `String (runtime_blocker_class_to_string blocker.blocker_class)
     ; "runtime_blocker_summary", `String (Lazy.force blocker.summary)
-    ; "runtime_blocker_signature",
-      (match runtime_blocker_signature blocker with Some s -> `String s | None -> `Null)
+    ; "runtime_blocker_signature", Json_encode.string_opt (runtime_blocker_signature blocker)
     ]
   | None ->
     [ "runtime_blocker_class", `Null
@@ -487,7 +494,7 @@ let runtime_blocker_fields_json_of_surface = function
 ;;
 
 let runtime_blocker_fields_json (config : Workspace_utils.config) (meta : keeper_meta) =
-  runtime_blocker_fields_json_of_surface (runtime_blocker_surface_opt config meta)
+  runtime_blocker_fields_json_of_surface ~words:true (runtime_blocker_surface_opt config meta)
 ;;
 
 let state_of_surface (meta : keeper_meta) runtime_blocker =
@@ -503,6 +510,17 @@ let state_of_surface (meta : keeper_meta) runtime_blocker =
 type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
+
+(* Why the queue did not read names a path of this computer and can quote the
+   stored call that could not be decoded. *)
+let approval_queue_state_json ~words = function
+  | Approval_queue_ready (_ : int) ->
+    Keeper_approval_queue_result.approval_queue_ready_state_json
+  | Approval_queue_unavailable error ->
+    (match Keeper_approval_queue_result.approval_queue_unavailable_state_json error with
+     | `Assoc fields when not words -> `Assoc (List.remove_assoc "operator_detail" fields)
+     | state -> state)
+;;
 
 let attention_of_surface_reading
       ~disposition
@@ -583,13 +601,10 @@ let attention_fields_json_of
       approval_queue
       (attention : Keeper_attention_reason.t option)
   =
-  let approval_queue_state, pending_approval_count =
+  let pending_approval_count =
     match approval_queue with
-    | Approval_queue_ready count ->
-      Keeper_approval_queue_result.approval_queue_ready_state_json, `Int count
-    | Approval_queue_unavailable error ->
-      ( Keeper_approval_queue_result.approval_queue_unavailable_state_json error
-      , `Null )
+    | Approval_queue_ready count -> `Int count
+    | Approval_queue_unavailable _ -> `Null
   in
   [ "needs_attention", `Bool (Option.is_some attention)
   ; ( "attention_reason"
@@ -598,7 +613,10 @@ let attention_fields_json_of
   ; ( "next_human_action"
     , Json_encode.string_opt
         (Option.map Keeper_attention_reason.next_human_action attention) )
-  ; "approval_queue_state", approval_queue_state
+  ; (* The rows of the operator's snapshot and digest carry these fields too,
+       and their reader may not read every Keeper. The trust record says why
+       the queue did not read. *)
+    "approval_queue_state", approval_queue_state_json ~words:false approval_queue
   ; "pending_approval_count", pending_approval_count
   ; (* Typed pause reason surfaced as its stable wire form. [attention_reason]
        above collapses every pause to the single label "paused"; this field
@@ -703,6 +721,8 @@ let shutdown_reading config keeper_name =
     Some (List.exists Keeper_shutdown_types.requires_admission_fence operations)
 ;;
 
+(* The whole surface: [masc_keeper_status] answers it to who may read the Keeper
+   and leaves it out for everyone else. *)
 let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_reading)
       ~attention_fields =
   let registry_entry = reading.registry_entry in
@@ -734,7 +754,7 @@ let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_re
      ; "fiber_health", `String (Keeper_status_runtime.string_of_fiber_health fiber_health)
      ]
      @ state_of_surface meta surface
-     @ runtime_blocker_fields_json_of_surface surface
+     @ runtime_blocker_fields_json_of_surface ~words:true surface
      @ attention_fields)
   |> with_read_diagnostics reading
 ;;

@@ -1543,6 +1543,7 @@ let () =
     (R.needs_operator_broadcast (fst got));
   let blocker =
     { Blocker.blocker_class = Blocker.Blocked_by_provider_runtime_error
+    ; headline = "provider runtime error"
     ; summary = lazy "400 invalid_request"
     ; diagnostic = None
     }

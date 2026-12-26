@@ -793,8 +793,8 @@ let recurrence_error_say =
   | Schedule_recurrence.Second_out_of_range ->
       say ~ko:"초는 00부터 59까지 입력하세요." ~en:"Use seconds from 00 to 59."
   | Schedule_recurrence.Unsupported_timezone ->
-      say ~ko:"시간대는 UTC, KST, Asia/Seoul, +09:00처럼 적으세요."
-        ~en:"Use a fixed time zone like UTC, KST, Asia/Seoul or +09:00."
+      say ~ko:"시간대는 America/New_York처럼 지역 이름이나 UTC, KST, +09:00처럼 시차로 적으세요."
+        ~en:"Use an IANA region like America/New_York or a fixed clock like UTC, KST or +09:00."
   | Schedule_recurrence.Invalid_cron _ ->
       say ~ko:"숫자와 간격을 확인하세요. 예) cron */15 9-17 * * 1-5 KST"
         ~en:"Check values and steps. Try cron */15 9-17 * * 1-5 KST."

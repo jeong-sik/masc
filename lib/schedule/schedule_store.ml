@@ -2148,17 +2148,17 @@ let start_due_candidate ?started_at config ~now ~(candidate : schedule_request) 
 type settlement = Accept of Yojson.Safe.t option | Fail of failure_scope * string
   | Retry of running_recovery_reason
 
-let settled_request ~now (request : schedule_request) = function
+let settled_request ~now (request : schedule_request) verdict =
+  let finish one_shot =
+    match Schedule_domain.reschedule_recurring ~now request with
+    | Some updated -> updated
+    | None -> { request with status = one_shot }
+  in
+  match verdict with
   | Retry _ -> { request with status = Due }
   | Fail (Schedule_failure, _) -> { request with status = Failed }
-  | Accept _ ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Succeeded })
-  | Fail (Occurrence_failure, _) ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Failed })
+  | Accept _ -> finish Succeeded
+  | Fail (Occurrence_failure, _) -> finish Failed
 ;;
 
 let settle_wake ~finished_at verdict wake =

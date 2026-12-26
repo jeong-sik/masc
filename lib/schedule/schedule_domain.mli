@@ -229,6 +229,10 @@ val next_periodic_due_after : period:float -> now:float -> anchor:float -> float
     [due_at]. *)
 
 val next_due_after : now:float -> schedule_request -> float option
+val reschedule_recurring : now:float -> schedule_request -> schedule_request option
+(** [None] for one-shot. A calendar that can no longer produce an instant
+    fails its own schedule without invalidating the settled occurrence or
+    leaving the same occurrence due for another delivery. *)
 val reschedule_after_due_signal : now:float -> schedule_request -> schedule_request option
 
 val payload_of_yojson : Yojson.Safe.t -> (payload, string) result
@@ -258,8 +262,8 @@ val wake_status_to_string : wake_status -> string
 val actor_to_yojson : actor -> Yojson.Safe.t
 val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 val recurrence_of_yojson : Yojson.Safe.t -> (recurrence, string) result
-(** Reads the shape {!recurrence_to_yojson} writes and checks it with
-    {!validate_recurrence}. *)
+(** Check the stored shape without depending on system zone files.
+    {!validate_recurrence} checks availability for new definitions. *)
 
 val wake_record_to_yojson : wake_record -> Yojson.Safe.t
 val wake_record_of_yojson :

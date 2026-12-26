@@ -1,0 +1,134 @@
+[patch]
+name = "Fusion · quorum"
+description = "fusion-quorum 게시판의 새 글에 패널 세 자리가 답합니다. 심판이 모은 답이나 실패 사유를 받을 Keeper로 asker를 바꾼 뒤 켜세요."
+enabled = false
+operator_authority = true
+archetype = "pipeline"
+mounted = ["fusion:quorum"]
+
+[[utilities]]
+id = "input"
+kind = "fusion_input"
+preset = "quorum"
+
+[[utilities]]
+id = "panel-1"
+kind = "fusion_panel"
+preset = "quorum"
+seat = "proposal"
+instructions = "Give a direct, practical answer. Explain your reasoning and identify any assumptions."
+
+[[utilities]]
+id = "panel-2"
+kind = "fusion_panel"
+preset = "quorum"
+seat = "evidence"
+instructions = "Assess the available evidence independently. Distinguish facts from assumptions and give your answer."
+
+[[utilities]]
+id = "panel-3"
+kind = "fusion_panel"
+preset = "quorum"
+seat = "critique"
+instructions = "Look for counterexamples and alternatives. Give your own answer and identify where it could fail."
+
+[[utilities]]
+id = "judge-1"
+kind = "fusion_judge"
+preset = "quorum"
+seat = "evidence"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through an EVIDENCE lens: weigh each claim by how well it is supported, flag unsupported assertions, and prefer conclusions grounded in verifiable reasoning. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "judge-2"
+kind = "fusion_judge"
+preset = "quorum"
+seat = "coverage"
+instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a COVERAGE lens: map what each answer addresses and omits, surface blind spots and unique insights, and prefer the most complete resolution. Respond with ONLY the requested JSON object, no prose and no code fences."
+
+[[utilities]]
+id = "final-judge"
+kind = "fusion_final"
+preset = "quorum"
+instructions = "You are the meta-judge. You are given several independent judge syntheses of the same panel of model answers, each produced through a different evaluative lens. Reconcile them: where the judges agree, state the consensus; where they diverge, adjudicate with reasons; surface any blind spot that a single lens missed. Produce one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences."
+min_answered = 2
+
+[[utilities]]
+id = "output"
+kind = "fusion_output"
+preset = "quorum"
+
+[[cables]]
+id = "question-posted"
+from = "board:fusion-quorum.out.post_published"
+to = "fusion:quorum.in.deliberate"
+
+[[cables]]
+id = "answer-settled"
+from = "fusion:quorum.out.settled"
+to = "keeper:asker.in.inbox"
+
+[[cables]]
+id = "answer-degraded"
+from = "fusion:quorum.out.degraded"
+to = "keeper:asker.in.inbox"
+
+[[cables]]
+id = "input-to-panel-1"
+from = "utility:input.out.fire"
+to = "utility:panel-1.in.trigger"
+
+[[cables]]
+id = "input-to-panel-2"
+from = "utility:input.out.fire"
+to = "utility:panel-2.in.trigger"
+
+[[cables]]
+id = "input-to-panel-3"
+from = "utility:input.out.fire"
+to = "utility:panel-3.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-1"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-1-to-judge-2"
+from = "utility:panel-1.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-1"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-2-to-judge-2"
+from = "utility:panel-2.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-1"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-1.in.trigger"
+
+[[cables]]
+id = "panel-3-to-judge-2"
+from = "utility:panel-3.out.fire"
+to = "utility:judge-2.in.trigger"
+
+[[cables]]
+id = "judge-1-to-final-judge"
+from = "utility:judge-1.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "judge-2-to-final-judge"
+from = "utility:judge-2.out.fire"
+to = "utility:final-judge.in.trigger"
+
+[[cables]]
+id = "final-judge-to-output"
+from = "utility:final-judge.out.fire"
+to = "utility:output.in.trigger"

@@ -65,7 +65,15 @@ jobs:
       - name: Exercise layout, interaction and display change behavior
         if: success() || failure()
         working-directory: dashboard
-        run: pnpm test src/shell/phone-layout.test.ts src/workspaces/lanes/looks/
+        run: pnpm test src/lib/user-prefs.test.ts src/shell/phone-layout.test.ts src/workspaces/lanes/looks/ src/workspaces/lanes/lanes-keeper-section.test.ts
+      - name: Type-check the dashboard
+        if: success() || failure()
+        working-directory: dashboard
+        run: pnpm typecheck
+      - name: Check the dashboard conventions
+        if: success() || failure()
+        working-directory: dashboard
+        run: pnpm exec oxlint src/workspaces/lanes/ && pnpm check:text-sizes && pnpm check:unreached
       - name: Save the measurements and synthetic previews
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

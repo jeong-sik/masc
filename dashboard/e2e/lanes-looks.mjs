@@ -80,6 +80,29 @@ async function exercise(page, id, width, height, keepers, flows) {
     assert.deepEqual(last, thing, label + ': press on ' + JSON.stringify({ thing, box, last }))
   }
   await page.mouse.move(0, 0)
+  const scrollable = await page.evaluate(() => {
+    const host = document.querySelector('#stage').firstElementChild
+    return !!host?.shadowRoot?.querySelector('.scroll canvas')
+  })
+  if (!scrollable) return
+  const source = visible.find(item => item.thing.kind === 'flow' && item.thing.id === 'flow-0')
+  const target = visible.find(item => item.thing.kind === 'keeper')
+  if (source && target) {
+    const a = source.box, b = target.box
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 })
+    await page.mouse.up()
+    assert.deepEqual(await page.evaluate(() => window.probe.measure().moves), [{ from: source.thing, to: target.thing.id }])
+  }
+  const last = boxes.filter(({ thing, box }) => thing.kind === 'keeper' && box).sort((a, b) => b.box.y - a.box.y)[0]
+  const area = await page.evaluate(thing => window.probe.reveal(thing), last.thing)
+  const y = area.y + area.height / 2
+  assert.ok(y >= 0 && y < height)
+  await page.mouse.click(area.x + area.width / 2, y)
+  assert.deepEqual(await page.evaluate(() => window.probe.measure().opening.at(-1)), last.thing)
+  if (area.y !== last.box.y) await page.screenshot({ path: join(out, label + '-end.png') })
+  record({ label: label + '-interaction', connect: !!source && !!target, reveal: last.thing, scrolled: last.box.y - area.y })
 }
 
 async function checkList(page) {

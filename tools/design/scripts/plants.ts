@@ -197,7 +197,8 @@ export const PLANTS: readonly Plant[] = [
     }) },
   { kind: 'a row that runs into the right margin, on a phone alone', checks: ['margin'], brings: ['edge'], unseen: 'lines that run into the margin',
     plant: page => {
-      const INTO = 10, css = `display:flex;justify-content:space-between;width:calc(100% + ${INTO}px);margin:16px 0;font-size:16px;white-space:nowrap`
+      // A box that holds it in a row would make a mere width smaller again.
+      const INTO = 10, css = `display:flex;justify-content:space-between;min-width:calc(100% + ${INTO}px);margin:16px 0;font-size:16px;white-space:nowrap`
       const made = added(() => `<p ${PLANTED} style="${css}"><b>${words(page, 5)}</b><span>${words(page, 9)}</span></p>`)(page)
       return made && { ...made, at: [390] }
     } },

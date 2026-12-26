@@ -130,6 +130,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['emoji beside a price, in a colour that would be too pale for letters', [], '<p style="color:#ccc">\u{1f35e}\u{1f950}</p>'],
   ['things of which hardly two are as far apart', [], row(0, 24, 10)],
   ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
+  ['a row in which each third thing is turned', [],
+    `<div style="display:flex;gap:12px">${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<b style="width:30px;height:30px;background:${DARK};rotate:${i % 3 === 2 ? 8 : 0}deg"></b>`).join('')}</div>`],
   ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],
     `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
   ['two columns with less between them, beside the longest price and its unit, than between two words', ['columns'],

@@ -103,9 +103,11 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
     const { display, position, cssFloat, transform, translate, rotate, scale } = style(e)
     return display !== 'inline' && !/absolute|fixed/.test(position) && cssFloat === 'none' && [transform, translate, rotate, scale].every(v => UNMOVED.test(v))
   }
-  /** Whether nothing stands between two that follow each other but the space that all of their kind have: no words, and no margin that takes what is left. */
+  /** Whether nothing stands between two that follow each other but the space that all of their kind have: no words, nothing that was
+   *  moved and left its place there, and no margin that takes what is left. */
   const isNext = (a: Element, b: Element, down: boolean) => {
-    for (let n = a.nextSibling; n && n !== b; n = n.nextSibling) if (n instanceof Text && n.data.trim()) return false
+    const isThere = (n: Element) => { const { width, height } = n.getBoundingClientRect(); return width > 0 && height > 0 && shown(n) && !/absolute|fixed/.test(style(n).position) }
+    for (let n = a.nextSibling; n && n !== b; n = n.nextSibling) if (n instanceof Text ? n.data.trim() : n instanceof Element && isThere(n)) return false
     const takesAll = (e: Element, side: string) => e.computedStyleMap().get(`margin-${side}`)?.toString() === 'auto'
     return !takesAll(a, down ? 'bottom' : 'right') && !takesAll(b, down ? 'top' : 'left')
   }

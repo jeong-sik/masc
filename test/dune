@@ -3058,6 +3058,8 @@
 
 (include stanzas/test_keeper_tool_progress_identity.inc)
 
+(include stanzas/test_keeper_failed_operation_retry.inc)
+
 (include stanzas/test_keeper_fork.inc)
 
 (include stanzas/test_keeper_fs.inc)

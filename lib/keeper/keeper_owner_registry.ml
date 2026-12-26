@@ -179,10 +179,11 @@ let prepare_operation_store_path pool keeper_name =
             (Printexc.to_string exn)))
 ;;
 
-(* Immutable Failed rows are the retained intent for both projections. A
-   process may stop after either append, so every start retries the same facts,
-   not just failures whose cause happens to be Interrupted_by_restart. The
-   transcript is read once for all of them, not once per failure. *)
+(* Immutable Failed rows are the retained intent for both projections. Before
+   the owner is returned, this finishes only the failures whose journal has no
+   end, with one read of the transcript for all of them.
+   [Keeper_failed_operation_retry] asks for every projection again once the
+   server is ready. *)
 let record_failed_operation_rows pool ~keeper_name operations =
   Keeper_chat_failure_projection.persist_all
     ~base_path:pool.config.Workspace.base_path ~keeper_name

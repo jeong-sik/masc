@@ -944,9 +944,9 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
     (Yojson.Safe.equal (Keeper_chat_operation.to_json operation)
        (Keeper_chat_operation.to_json persisted))
 
-(* Startup projects every retained Failed operation with one transcript read:
-   an operation projected earlier is found, a missing one is written once, and
-   a second pass writes nothing. *)
+(* A start that finds a failure without its end projects every retained Failed
+   operation with one transcript read: an operation projected earlier is found,
+   a missing one is written once, and a second pass writes nothing. *)
 let test_persist_all_projects_each_failure_once () =
   with_workspace @@ fun base_path ->
   let module Projection = Keeper_chat_failure_projection in
@@ -972,7 +972,7 @@ let test_persist_all_projects_each_failure_once () =
     Projection.persist_all ~base_path ~keeper_name [earlier; later]
     |> List.map (fun ((operation : Keeper_chat_operation.t), outcome) ->
       match outcome with
-      | Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) ->
+      | Ok (Projection.Projected {transcript=Ok (); journal=(None | Some (Ok _))}) ->
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       | Ok Projection.Not_failed -> fail "a Failed operation read as not failed"
       | Ok (Projection.Projected _) -> fail "a projection was refused"
@@ -1028,6 +1028,79 @@ let test_persist_all_records_journals_when_the_transcript_fails () =
       check int (operation_id ^ " keeps one journal terminal") 1
         (List.length (read_journal ~base_path ~keeper_name ~operation_id))
     | Ok _ | Error _ -> fail (operation_id ^ ": a failed transcript suppressed the journal"))
+
+(* The transcript could not take the row, and the journal took the end all the
+   same. Before the owner is returned a start leaves such a failure alone. The
+   pass after ready adds the row, once. *)
+let test_a_finished_failure_gets_its_missing_row_after_ready () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun _env ->
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "row-after-ready" in
+  let operation = failed_operation ~completed_at:(Unix.gettimeofday ()) keeper_name
+      (op_id "op-row-after-ready") in
+  let transcript = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
+  (try Unix.mkdir (Filename.dirname transcript) 0o700 with
+   | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  Unix.mkdir transcript 0o700;
+  (match Projection.persist ~base_path ~keeper_name operation with
+   | Ok (Projection.Projected {transcript=Error _; journal=Ok _}) -> ()
+   | Ok _ | Error _ -> fail "the fixture needs a journal end without a transcript row");
+  Unix.rmdir transcript;
+  check int "a finished failure gets no answer before the owner is returned" 0
+    (List.length (Projection.persist_all ~base_path ~keeper_name [operation]));
+  check bool "and no transcript" false (Sys.file_exists transcript);
+  let retry () =
+    match Projection.retry_all ~base_path ~keeper_name ~still_installed:(fun () -> true)
+        [operation] with
+    | Projection.Retried [] -> In_channel.with_open_bin transcript In_channel.input_all
+    | Projection.Retried (_ :: _) | Keeper_gone | Shutdown_reserved _ ->
+      fail "the pass after ready left something out" in
+  let written = retry () in
+  check int "the missing row is there" 1
+    (Keeper_chat_store.load ~base_dir:base_path ~keeper_name
+     |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+       Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
+     |> List.length);
+  check string "the next pass writes nothing" written (retry ())
+
+(* A removed Keeper loses its files, and its owner keeps the list of failures.
+   The pass after ready must not bring the files back: not after the removal,
+   not when the removal ends between its question and its turn at the fence, and
+   not while the removal holds the fence. *)
+let test_the_pass_after_ready_writes_nothing_for_a_removed_keeper () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun _env ->
+  let module Projection = Keeper_chat_failure_projection in
+  let module Fence = Keeper_shutdown_intake_fence in
+  let module Shutdown = Keeper_shutdown_types in
+  let operation_id = "op-removed-keeper" in
+  let retry keeper_name still_installed =
+    Projection.retry_all ~base_path ~keeper_name ~still_installed
+      [failed_operation ~completed_at:(Unix.gettimeofday ()) keeper_name (op_id operation_id)] in
+  let check_untouched keeper_name =
+    let transcript = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
+    let journal = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
+    check (list string) (keeper_name ^ " gets nothing back") []
+      (List.filter Sys.file_exists
+         [transcript; Keeper_chat_store.chat_index_path transcript; Filename.dirname journal]) in
+  let check_gone keeper_name still_installed =
+    (match retry keeper_name still_installed with
+     | Projection.Keeper_gone -> ()
+     | Retried _ | Shutdown_reserved _ -> fail (keeper_name ^ " was not gone"));
+    check_untouched keeper_name in
+  check_gone "removed-before" (fun () -> false);
+  let questions = ref 0 in
+  check_gone "removed-meanwhile" (fun () -> incr questions; !questions = 1);
+  let removal = Shutdown.Operation_id.generate () in
+  (match Fence.begin_shutdown ~base_path ~keeper_name:"being-removed" ~operation_id:removal with
+   | Fence.Reserved _ -> ()
+   | Already_reserved _ -> fail "another test holds the fence");
+  (match retry "being-removed" (fun () -> true) with
+   | Projection.Shutdown_reserved holder ->
+     check bool "the answer names the removal" true (Shutdown.Operation_id.equal removal holder)
+   | Retried _ | Keeper_gone -> fail "a Keeper being removed was written");
+  check_untouched "being-removed"
 
 (* The process died in the second run of a request, so that run wrote no row.
    The start takes the calls that ran from the journal and writes each one that
@@ -2252,16 +2325,16 @@ let test_recover_classification_without_settlement () =
      check string "the run warns even without a journal" expected
        (Ag_ui.event_to_json event |> member "message" |> to_string)
    | None -> fail "the durable failure needs a run end");
-  let recover () =
-    match Projection.persist_all ~base_path ~keeper_name operations with
-    | [ _, Ok (Projected { transcript = Ok (); journal = Some (Ok receipt) }) ] -> receipt
-    | _ -> fail "recovery failed to restore both projections" in
+  let recover () = Projection.persist_all ~base_path ~keeper_name operations in
   (match recover () with
-   | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
-   | _ -> fail "the settlement did not follow the earlier segment");
+   | [ _, Ok (Projected { transcript = Ok (); journal = Some (Ok receipt) }) ] ->
+     (match receipt with
+      | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
+      | _ -> fail "the settlement did not follow the earlier segment")
+   | _ -> fail "recovery failed to restore both projections");
   (match recover () with
-   | Journal.Existing_terminal_error { seq = 1; _ } -> ()
-   | _ -> fail "recovery duplicated a terminal");
+   | [] -> ()
+   | _ :: _ -> fail "a finished failure was recovered again");
   match Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
           ~resume:(Server_keeper_chat_replay.From_seq 1) with
   | [ _, event ] ->
@@ -2454,6 +2527,10 @@ let () =
             test_persist_all_projects_each_failure_once
         ; test_case "persist_all records journals when the transcript fails" `Quick
             test_persist_all_records_journals_when_the_transcript_fails
+        ; test_case "a finished failure gets its missing row after ready" `Quick
+            test_a_finished_failure_gets_its_missing_row_after_ready
+        ; test_case "the pass after ready writes nothing for a removed Keeper" `Quick
+            test_the_pass_after_ready_writes_nothing_for_a_removed_keeper
         ; test_case "a restart writes the rows of the calls that ran" `Quick
             test_a_restart_writes_the_rows_of_the_calls_that_ran
         ; test_case "a request that runs again keeps its rows and its answer" `Quick

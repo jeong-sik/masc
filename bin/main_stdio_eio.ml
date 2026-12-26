@@ -263,6 +263,7 @@ let run_cmd cli_base_path =
        ~net
        ~env
        ~access
+       ~failed_operations:activated.Server_runtime_bootstrap.failed_operations
        state);
   Fun.protect
     ~finally:(fun () ->

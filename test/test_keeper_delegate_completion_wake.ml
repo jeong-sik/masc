@@ -433,7 +433,13 @@ let only_a_keepers_own_turn_is_the_sender () =
         (Option.map Masc.Keeper_identity.Keeper_id.to_string decoded.sender_keeper))
 ;;
 
+(* Three calls tell the asker about a failure: the turn that failed, a start
+   that finds a failure whose journal has no end, and the pass after ready,
+   which asks again for every failure. Each of the three failures here is told
+   by a different one. *)
 let cancelled_or_restarted_delegation_wakes_the_asker () =
+  let module Projection = Masc.Keeper_chat_failure_projection in
+  let module Fence = Masc.Keeper_shutdown_intake_fence in
   with_workspace (fun config ->
     ensure_keeper config ~keeper_name:asker;
     ensure_keeper config ~keeper_name:delegate;
@@ -446,7 +452,6 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
       | Error e -> fail (Keeper_chat_operation_store.error_to_string e)
     in
     Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
-    let op_id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
     let continuation_channel =
       Keeper_continuation_channel.keeper ~keeper_name:asker |> Result.get_ok
     in
@@ -468,32 +473,68 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
         ~user_row_origin:Masc.Keeper_chat_store.Needs_append
       |> Result.get_ok
     in
-    ignore
-      (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:op_id
-         ~source ~input:(`Assoc [ "message", `String "delegated task" ])
-       |> Result.get_ok);
-    ignore (Keeper_chat_operation_queue.claim_next store ~now:2. |> Result.get_ok);
-    let failed_op =
-      Keeper_chat_operation_settlement.fail_running store ~now:3. ~operation_id:op_id
+    let failed_delegation operation_id =
+      let operation_id =
+        Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok
+      in
+      (* Not a fixed time: a failure from before the retention window that has
+         no journal counts as finished. *)
+      let now = Unix.gettimeofday () in
+      ignore
+        (Keeper_chat_operation_queue.submit store ~now ~operation_id
+           ~source ~input:(`Assoc [ "message", `String "delegated task" ])
+         |> Result.get_ok);
+      ignore (Keeper_chat_operation_queue.claim_next store ~now |> Result.get_ok);
+      Keeper_chat_operation_settlement.fail_running store ~now ~operation_id
         ~kind:Keeper_chat_operation.Turn_cancelled
         ~detail:"operator interrupt"
         ~outcome_ref:None
       |> Result.get_ok
     in
-    ignore
-      (Masc.Keeper_chat_failure_projection.persist ~base_path ~keeper_name:delegate failed_op
-       |> Result.get_ok);
-    ignore
-      (Masc.Keeper_chat_failure_projection.persist ~base_path ~keeper_name:delegate failed_op
-       |> Result.get_ok);
-    match queued_answers ~base_path ~keeper_name:asker with
-    | [ (_, completion) ] ->
-      check string "asker woken for cancelled delegation" operation_id completion.dc_operation_id;
-      (match completion.dc_terminal with
-       | Event_queue.Delegate_failed _ -> ()
-       | Event_queue.Delegate_replied _ | Event_queue.Delegate_no_reply ->
-         fail "expected Delegate_failed on cancelled delegation")
-    | rows -> failf "expected 1 completion wake row, got %d" (List.length rows))
+    let persist failed_op =
+      ignore (Projection.persist ~base_path ~keeper_name:delegate failed_op |> Result.get_ok)
+    in
+    let check_told label operation_ids =
+      queued_answers ~base_path ~keeper_name:asker
+      |> List.map (fun (_, (completion : Event_queue.delegate_completion)) ->
+        match completion.dc_terminal with
+        | Event_queue.Delegate_failed _ -> completion.dc_operation_id
+        | Event_queue.Delegate_replied _ | Event_queue.Delegate_no_reply ->
+          fail "expected Delegate_failed on a failed delegation")
+      |> List.sort String.compare
+      |> check (list string) label operation_ids
+    in
+    let cancelled = failed_delegation operation_id in
+    persist cancelled;
+    persist cancelled;
+    check_told "the turn tells the asker once" [ operation_id ];
+    (* The asker was being stopped, so its queue took no row. The journal took
+       the end all the same. *)
+    let refused_id = "kmsg-0002" in
+    let refused = failed_delegation refused_id in
+    let stop = Masc.Keeper_shutdown_types.Operation_id.generate () in
+    (match Fence.begin_shutdown ~base_path ~keeper_name:asker ~operation_id:stop with
+     | Fence.Reserved _ -> ()
+     | Fence.Already_reserved _ -> fail "the asker was already being stopped");
+    persist refused;
+    (match Fence.rollback_shutdown ~base_path ~keeper_name:asker ~operation_id:stop with
+     | Fence.Rolled_back -> ()
+     | Fence.Not_reserved | Fence.Reserved_by_other _ -> fail "the stop was not taken back");
+    (* The process stopped before this one was told or had its end. *)
+    let cut_short_id = "kmsg-0003" in
+    let failures = [ cancelled; refused; failed_delegation cut_short_id ] in
+    ignore (Projection.persist_all ~base_path ~keeper_name:delegate failures);
+    check_told "a start tells the asker about the failure without an end"
+      [ operation_id; cut_short_id ];
+    (match
+       Projection.retry_all ~base_path ~keeper_name:delegate ~still_installed:(fun () -> true)
+         failures
+     with
+     | Projection.Retried [] -> ()
+     | Projection.Retried (_ :: _) | Projection.Keeper_gone | Projection.Shutdown_reserved _ ->
+       fail "the pass after ready left something out");
+    check_told "the pass after ready tells the asker about the one its queue refused"
+      [ operation_id; refused_id; cut_short_id ])
 ;;
 
 (* Exercise the actual durable producer and the queue's selection API. These

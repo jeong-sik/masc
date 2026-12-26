@@ -216,7 +216,7 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) normalized_key
   in
   match FC.parse_out_jack raw with
-  | Ok j when Patchbay_port_candidate.legacy_output j ->
+  | Ok j when legacy_output j ->
       Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail = "No event source for " ^ raw })
   | Ok j -> Ok j
   | Error detail -> Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail })

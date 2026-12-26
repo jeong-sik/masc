@@ -12,9 +12,10 @@ type delivery =
   | Dashboard
   | Shared_read
 
-let cache_control_of = function
-  | Dashboard -> immutable_cache_control
-  | Shared_read -> "private, no-store"
+let cache_control_of delivery ~playback =
+  match delivery, playback with
+  | Dashboard, false -> immutable_cache_control
+  | Dashboard, true | Shared_read, _ -> "private, no-store"
 ;;
 
 let cors_headers_of delivery request =
@@ -23,19 +24,19 @@ let cors_headers_of delivery request =
   | Shared_read -> []
 ;;
 
-let attachment_security_headers delivery ~etag ~disposition request =
+let attachment_security_headers ?(playback = false) delivery ~etag ~disposition request =
   [ "x-content-type-options", "nosniff"
   ; "content-security-policy", "default-src 'none'; sandbox"
   ; "etag", "\"" ^ etag ^ "\""
-  ; "cache-control", cache_control_of delivery
+  ; "cache-control", cache_control_of delivery ~playback
   ; "content-disposition", disposition
   ]
   @ cors_headers_of delivery request
 ;;
 
-let not_modified_headers delivery ~etag request =
+let not_modified_headers delivery ~playback ~etag request =
   [ "etag", "\"" ^ etag ^ "\""
-  ; "cache-control", cache_control_of delivery
+  ; "cache-control", cache_control_of delivery ~playback
   ; "x-content-type-options", "nosniff"
   ]
   @ cors_headers_of delivery request
@@ -652,6 +653,45 @@ let systhread_blocking : Attachment_store.blocking_runner =
   { Attachment_store.run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) }
 ;;
 
+(* A browser may start playback with bytes=0-. Reuse the transport's
+   window for both protocols. Keep the existing fixed length and never
+   read the next window until the peer has accepted the preceding one. *)
+let range_window = Http_h2_stream.Response_body.(slice_bytes * slices_in_h2)
+
+let send_range ~content_type ~headers ~length reqd (first : Attachment_store.range_chunk) =
+  match first.next_chunk with
+  | None ->
+    Http.Response.bytes ~status:`Partial_content ~content_type ~headers first.chunk_data reqd
+  | Some _ ->
+    let module Writer = Http_reqd.Body_writer in
+    let headers = Httpun.Headers.of_list
+        ([ "content-type", content_type; "content-length", string_of_int length ]
+         @ Http.Response.scoped_headers () @ headers) in
+    let writer = Http_reqd.respond_with_streaming reqd
+        (Httpun.Response.create ~headers `Partial_content) in
+    let rec send (piece : Attachment_store.range_chunk) =
+      if not (Writer.is_closed writer) then begin
+        Writer.write_string writer piece.chunk_data;
+        match piece.next_chunk with
+        | None -> Writer.close writer
+        | Some read ->
+          let flushed, resolve = Eio.Promise.create () in
+          Writer.flush writer (Eio.Promise.resolve resolve);
+          match Eio.Promise.await flushed with
+          | `Closed -> ()
+          | `Written when Writer.is_closed writer -> ()
+          | `Written ->
+            match read () with
+            | Ok next -> send next
+            (* The head is already committed. Abort this response without
+               closing a truncated body or trying to send a second head. *)
+            | Error error ->
+              Http_reqd.report_exn reqd (Failure (Attachment_store.get_error_to_string error))
+      end
+    in
+    send first
+;;
+
 let serve_loaded_meta
       ~delivery
       ~may_read
@@ -667,34 +707,35 @@ let serve_loaded_meta
   | Ok false -> respond_forbidden_ephemeral delivery request reqd
   | Ok true ->
     let etag = etag_for_query ~meta query in
+    let is_raw_native =
+      (not query.poster)
+      && query.target_format = Attachment_store.Native_format
+      && Option.is_none query.max_px
+    in
+    let playback = is_raw_native && not query.download &&
+      (match meta.kind with
+       | Attachment_store.Audio | Video -> true
+       | Image | Document -> false)
+    in
     if Http.Response.request_holds_tag ~etag request
     then
       Http.Response.not_modified
-        ~headers:(not_modified_headers delivery ~etag request @ extra_headers)
+        ~headers:(not_modified_headers delivery ~playback ~etag request @ extra_headers)
         reqd
     else (
       let opaque = Attachment_store.is_opaque_binary meta in
       let force_download = query.download || opaque in
       let disposition = content_disposition_of ~download:force_download ~meta in
       let headers =
-        attachment_security_headers delivery ~etag ~disposition request @ extra_headers
-      in
-      let is_raw_native =
-        (not query.poster)
-        && query.target_format = Attachment_store.Native_format
-        && Option.is_none query.max_px
+        attachment_security_headers ~playback delivery ~etag ~disposition request @ extra_headers
       in
       let content_type = Attachment_store.served_content_type meta in
       match is_raw_native, parse_byte_range ~total:meta.bytes request with
       | true, Satisfiable { start_pos; end_pos } ->
         let slice_len = end_pos - start_pos + 1 in
         let slice_res =
-          Systhread_host.run ~label:"attachment-byte-range" (fun () ->
-            Attachment_store.get_byte_range
-              store
-              ~id:meta.id
-              ~start:start_pos
-              ~length:slice_len)
+          Attachment_store.get_byte_range_chunks store ~id:meta.id
+            ~start:start_pos ~length:slice_len ~chunk_bytes:range_window
         in
         (match slice_res with
          | Error err -> respond_get_error delivery request reqd err
@@ -712,12 +753,7 @@ let serve_loaded_meta
              :: ("accept-ranges", "bytes")
              :: headers
            in
-           Http.Response.bytes
-             ~status:`Partial_content
-             ~content_type
-             ~headers:range_headers
-             slice
-             reqd)
+           send_range ~content_type ~headers:range_headers ~length:slice_len reqd slice)
       | true, Unsatisfiable ->
         let unsat_headers =
           ("content-range", Printf.sprintf "bytes */%d" meta.bytes)

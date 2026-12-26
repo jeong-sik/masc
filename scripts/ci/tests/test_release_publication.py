@@ -17,9 +17,13 @@ REPO = "owner/repository"
 TAG = "v1.2.3"
 BRANCH = f"release/{TAG}"
 COMMIT = "c" * 40
+EARLIER = "e" * 40
+PR_HEAD = "f" * 40
 OTHER = "d" * 40
 RUN = 42
 ATTEMPT = 2
+T1 = "2026-12-26T06:00:00Z"
+T2 = "2026-12-26T06:30:00Z"
 
 
 def load_publication() -> ModuleType:
@@ -52,6 +56,54 @@ def receipt(ref: str) -> dict[str, object]:
     }
 
 
+def pull_request(
+    number: int = 100,
+    *,
+    base_ref: str = BRANCH,
+    head_ref: str = "chore/bump-v1.2.3",
+    head_sha: str = PR_HEAD,
+    state: str = "closed",
+    merged_at: str | None = T2,
+    merge_commit_sha: str | None = COMMIT,
+    draft: bool = False,
+    author_id: int = 1,
+    base_repo: str = REPO,
+    head_repo: str | None = REPO,
+) -> dict[str, object]:
+    return {
+        "number": number,
+        "state": state,
+        "draft": draft,
+        "merged_at": merged_at,
+        "merge_commit_sha": merge_commit_sha,
+        "user": {"id": author_id, "login": f"user-{author_id}"},
+        "base": {"ref": base_ref, "repo": {"full_name": base_repo}},
+        "head": {
+            "ref": head_ref,
+            "sha": head_sha,
+            "repo": None if head_repo is None else {"full_name": head_repo},
+        },
+    }
+
+
+def review_row(
+    rid: int = 10,
+    state: str = "APPROVED",
+    *,
+    reviewer_id: int = 2,
+    login: str = "reviewer",
+    commit_id: str = PR_HEAD,
+    when: str = T1,
+) -> dict[str, object]:
+    return {
+        "id": rid,
+        "state": state,
+        "submitted_at": when,
+        "commit_id": commit_id,
+        "user": {"id": reviewer_id, "login": login},
+    }
+
+
 class Publication(unittest.TestCase):
     def setUp(self) -> None:
         self.run_data = run_at(BRANCH)
@@ -59,12 +111,17 @@ class Publication(unittest.TestCase):
         self.branch_sha = self.tag_sha = COMMIT
         self.newest = RUN
         self.main_contains_tag = False
+        self.compare_pages: list[dict[str, object]] = [{"ahead_by": 1, "commits": [{"sha": COMMIT}]}]
+        self.commit_pulls: dict[str, list[list[dict[str, object]]]] | None = None
+        self.pr_reviews: dict[int, list[list[dict[str, object]]]] = {100: [[review_row()]]}
+        self.api_calls: list[tuple[str, bool]] = []
         mock = patch.object(PUBLICATION, "api", side_effect=self.github)
         mock.start()
         self.addCleanup(mock.stop)
 
     def github(self, repo: str, endpoint: str, *, pages: bool = False) -> object:
         self.assertEqual(repo, REPO)
+        self.api_calls.append((endpoint, pages))
         if endpoint == f"git/ref/tags/{TAG}":
             return {"object": {"type": "tag", "sha": "a" * 40}}
         if endpoint == "git/tags/" + "a" * 40:
@@ -74,8 +131,21 @@ class Publication(unittest.TestCase):
         if endpoint == f"git/ref/heads/{self.branch}":
             return {"ref": f"refs/heads/{self.branch}", "object": {"type": "commit", "sha": self.branch_sha}}
         if endpoint == f"compare/{COMMIT}...main":
-            self.assertEqual(self.run_data["head_branch"], TAG, "branch publication must not consult main")
+            self.assertEqual(self.run_data["head_branch"], TAG, "only tag-only publication uses reversed compare")
             return {"behind_by": 0 if self.main_contains_tag else 1, "ahead_by": 23}
+        if endpoint == f"compare/main...{COMMIT}?per_page=100":
+            self.assertTrue(pages)
+            return self.compare_pages
+        if endpoint.startswith("commits/") and endpoint.endswith("/pulls?per_page=100"):
+            self.assertTrue(pages)
+            sha = endpoint.removeprefix("commits/").removesuffix("/pulls?per_page=100")
+            if self.commit_pulls is None:
+                return [[pull_request(base_ref=self.branch)]] if sha == COMMIT else [[]]
+            return self.commit_pulls.get(sha, [[]])
+        if endpoint.startswith("pulls/") and endpoint.endswith("/reviews?per_page=100"):
+            self.assertTrue(pages)
+            number = int(endpoint.removeprefix("pulls/").removesuffix("/reviews?per_page=100"))
+            return self.pr_reviews.get(number, [[]])
         if endpoint == f"actions/workflows/release-candidate.yml/runs?head_sha={COMMIT}&per_page=100":
             self.assertTrue(pages)
             return [{"workflow_runs": [{"head_sha": COMMIT, "id": self.newest}]}]
@@ -91,6 +161,125 @@ class Publication(unittest.TestCase):
                 self.run_data = run_at(branch)
                 run = PUBLICATION.checked_run(REPO, COMMIT, RUN, TAG)
                 PUBLICATION.validate_receipt(receipt(f"refs/heads/{branch}"), run, REPO, TAG)
+
+    def test_release_branch_commit_already_on_main_skips_branch_pr_check(self) -> None:
+        self.compare_pages = [{"ahead_by": 0, "commits": []}]
+        self.commit_pulls = {}
+        self.pr_reviews = {}
+        self.check()
+        endpoints = [ep for ep, _ in self.api_calls]
+        self.assertTrue(all("/pulls" not in ep and "/reviews" not in ep for ep in endpoints))
+
+    def test_release_branch_open_ready_pr_to_main_is_allowed_and_cached(self) -> None:
+        self.compare_pages = [{"ahead_by": 2, "commits": [{"sha": EARLIER}, {"sha": COMMIT}]}]
+        pr = pull_request(
+            200,
+            base_ref="main",
+            head_ref=BRANCH,
+            head_sha=COMMIT,
+            state="open",
+            merged_at=None,
+            merge_commit_sha=None,
+            draft=False,
+        )
+        self.commit_pulls = {EARLIER: [[pr]], COMMIT: [[pr]]}
+        self.pr_reviews = {200: [[review_row(20, commit_id=COMMIT)]]}
+        self.check()
+        review_calls = [ep for ep, _ in self.api_calls if ep == "pulls/200/reviews?per_page=100"]
+        self.assertEqual(len(review_calls), 1)
+
+    def test_release_branch_multi_commit_merged_prs_with_paginated_reviews(self) -> None:
+        self.branch = f"{BRANCH}-rc2"
+        self.run_data = run_at(self.branch)
+        self.compare_pages = [
+            {"ahead_by": 2, "commits": [{"sha": EARLIER}]},
+            {"ahead_by": 2, "commits": [{"sha": COMMIT}]},
+        ]
+        pr_earlier = pull_request(101, base_ref=f"{BRANCH}-rc1", head_sha=EARLIER, merge_commit_sha=EARLIER)
+        pr_latest = pull_request(102, base_ref=self.branch, head_sha=PR_HEAD, merge_commit_sha=COMMIT)
+        self.commit_pulls = {EARLIER: [[pr_earlier]], COMMIT: [[pr_latest]]}
+        self.pr_reviews = {
+            101: [[review_row(11, commit_id=EARLIER)]],
+            102: [
+                [review_row(12, "CHANGES_REQUESTED", commit_id=PR_HEAD, when=T1)],
+                [review_row(13, "APPROVED", commit_id=PR_HEAD, when=T2)],
+            ],
+        }
+        self.check()
+
+    def test_direct_push_unreviewed_commit_on_release_branch_is_refused(self) -> None:
+        self.commit_pulls = {COMMIT: [[]]}
+        with self.assertRaises(ValueError) as ctx:
+            self.check()
+        self.assertIn(COMMIT, str(ctx.exception))
+
+        self.compare_pages = [{"ahead_by": 2, "commits": [{"sha": EARLIER}, {"sha": COMMIT}]}]
+        self.commit_pulls = {EARLIER: [[]], COMMIT: [[pull_request(base_ref=BRANCH)]]}
+        with self.assertRaises(ValueError) as ctx:
+            self.check()
+        self.assertIn(EARLIER, str(ctx.exception))
+        self.assertNotIn(COMMIT, str(ctx.exception))
+
+    def test_self_approved_or_unapproved_pr_on_release_branch_is_refused(self) -> None:
+        cases = (
+            ("no_reviews", [[]]),
+            ("comment_only", [[review_row(10, "COMMENTED")]]),
+            ("self_approved", [[review_row(10, "APPROVED", reviewer_id=1, login="user-1")]]),
+            ("stale_approval", [[review_row(10, "APPROVED", commit_id=OTHER)]]),
+            ("dismissed_approval", [[review_row(10, "APPROVED", when=T1),
+                                     review_row(11, "DISMISSED", when=T2)]]),
+            ("later_change_request", [[review_row(10, "APPROVED", when=T1),
+                                       review_row(11, "CHANGES_REQUESTED", when=T2)]]),
+            ("other_reviewer_change_request", [[review_row(10, "APPROVED", reviewer_id=2),
+                                                review_row(11, "CHANGES_REQUESTED", reviewer_id=3, login="other")]]),
+            ("ambiguous_tie", [[review_row(10, "APPROVED", when=T1),
+                                review_row(11, "CHANGES_REQUESTED", when=T1)]]),
+        )
+        for label, reviews in cases:
+            with self.subTest(case=label):
+                self.pr_reviews = {100: reviews}
+                with self.assertRaises(ValueError) as ctx:
+                    self.check()
+                self.assertIn(COMMIT, str(ctx.exception))
+
+    def test_ineligible_prs_cannot_certify_release_branch_commit(self) -> None:
+        cases = (
+            ("closed_unmerged_release_pr", pull_request(state="closed", merged_at=None)),
+            ("open_unmerged_release_pr", pull_request(state="open", merged_at=None)),
+            ("wrong_target_branch", pull_request(base_ref="feature/other")),
+            ("other_version_release_branch", pull_request(base_ref="release/v9.9.9")),
+            ("partial_pr_merge_commit_absent", pull_request(merge_commit_sha=OTHER)),
+            ("draft_open_pr_to_main", pull_request(
+                base_ref="main", head_ref=BRANCH, head_sha=COMMIT,
+                state="open", merged_at=None, merge_commit_sha=None, draft=True)),
+            ("closed_unmerged_pr_to_main", pull_request(
+                base_ref="main", head_ref=BRANCH, head_sha=COMMIT,
+                state="closed", merged_at=None, merge_commit_sha=None)),
+            ("fork_open_pr_to_main", pull_request(
+                base_ref="main", head_ref=BRANCH, head_sha=COMMIT,
+                state="open", merged_at=None, merge_commit_sha=None, head_repo="fork/repository")),
+            ("open_pr_head_not_in_branch", pull_request(
+                base_ref="main", head_ref=BRANCH, head_sha=OTHER,
+                state="open", merged_at=None, merge_commit_sha=None)),
+        )
+        for label, pr in cases:
+            with self.subTest(case=label):
+                self.commit_pulls = {COMMIT: [[pr]]}
+                self.pr_reviews = {100: [[review_row(commit_id=str(pr["head"]["sha"]))]]}
+                with self.assertRaises(ValueError) as ctx:
+                    self.check()
+                self.assertIn(COMMIT, str(ctx.exception))
+
+    def test_truncated_or_inconsistent_compare_history_is_refused(self) -> None:
+        for label, pages in (
+            ("truncated_over_250", [{"ahead_by": 251, "commits": [{"sha": COMMIT}]}]),
+            ("missing_candidate_commit", [{"ahead_by": 1, "commits": [{"sha": EARLIER}]}]),
+            ("duplicate_commit_rows", [{"ahead_by": 2, "commits": [{"sha": COMMIT}, {"sha": COMMIT}]}]),
+        ):
+            with self.subTest(case=label):
+                self.compare_pages = pages
+                with self.assertRaises(ValueError):
+                    self.check()
 
     def test_tag_only_dispatch_still_needs_an_integrated_commit(self) -> None:
         self.run_data = run_at(TAG)
@@ -125,8 +314,14 @@ class Publication(unittest.TestCase):
             plan = {"repo": REPO, "commit": COMMIT, "run_id": RUN, "tag": TAG, "attempt": ATTEMPT}
             (output / "publication.json").write_text(json.dumps(plan))
             PUBLICATION.recheck(output)
-            for field, value in (("tag_sha", OTHER), ("branch_sha", OTHER), ("newest", RUN + 1),
-                                 ("run_data", {**self.run_data, "run_attempt": ATTEMPT + 1})):
+            for field, value in (
+                ("tag_sha", OTHER),
+                ("branch_sha", OTHER),
+                ("newest", RUN + 1),
+                ("run_data", {**self.run_data, "run_attempt": ATTEMPT + 1}),
+                ("pr_reviews", {100: [[review_row(10, "APPROVED", when=T1),
+                                       review_row(11, "CHANGES_REQUESTED", when=T2)]]}),
+            ):
                 with self.subTest(field=field), patch.object(self, field, value), self.assertRaises(ValueError):
                     PUBLICATION.recheck(output)
 

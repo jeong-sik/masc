@@ -47,6 +47,9 @@ changed `dashboard/` file; a native stack runs it once, at its top.
 The same diff selects the optional jobs. Only a change to an OCaml source
 or interface starts suite selection. At the top of a native stack the selector
 compares the tested tree with the stack base, including changes below the top.
+Lower layers of a native stack skip `select-ocaml-suites` and `targeted-ocaml`,
+so merging a lower layer on its own has no per-layer targeted OCaml test result
+until the stack top runs.
 The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
 workflow inputs selected by `pr_source_changes.py`. They also support manual

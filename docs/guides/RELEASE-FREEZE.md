@@ -30,9 +30,10 @@ publication. Release preparation does not use the switch or an exemption.
    version from the nearest ancestor tag.
 2. Create `release/vX.Y.Z` at that commit. Set the version on that branch
    with `scripts/bump-version.sh X.Y.Z`. Review the version in `dune-project`,
-   `masc.opam`, the release notes and the folded fragments. The release
-   heading must use the candidate commit's UTC date. Do not merge a version
-   bump to `main` to start the release.
+   `masc.opam`, the release notes and the folded fragments through an
+   independently approved PR (merged into `release/vX.Y.Z`, or an open ready PR
+   from `release/vX.Y.Z` to `main`). The release heading must use the candidate
+   commit's UTC date. Do not merge a version bump to `main` to start the release.
 3. Record the exact candidate SHA and ref. Dispatch `release-candidate.yml`
    on the branch. A numbered ref such as `release/vX.Y.Z-rc2` also identifies
    a candidate of that version. Leave the selected ref at that SHA through
@@ -100,11 +101,14 @@ Public artifact publication and production deployment have separate evidence.
 
 After operator approval, tag the verified SHA. For a branch RC,
 `scripts/ci/prepare-release-publication.py` matches the version, the current
-release branch tip, the RC head and the tag target. The receipt must name
-the same ref and attempt. Staging and the final check both read the tag,
-branch and latest RC again. The branch commit can be published before it
-reaches `main`. A separate RC dispatched directly on a version tag has no
-verified release branch, so that path still requires the commit in `main`.
+release branch tip, the RC head and the tag target, and verifies that every
+branch commit outside `main` is covered by an independently approved PR (merged
+into a release branch for that version, or an open non-draft PR from that
+release branch to `main`) with no unresolved change requests. The receipt must
+name the same ref and attempt. Staging and the final check both read the tag,
+branch, commit reviews and latest RC again. The branch commit can be published
+before it reaches `main`. A separate RC dispatched directly on a version tag
+has no verified release branch, so that path still requires the commit in `main`.
 
 After publication, open a separate PR from the latest `main`. Bring back
 the version bump, release notes, removal of the folded fragments and any

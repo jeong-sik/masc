@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -17,6 +18,15 @@ from release_ref import version_tag
 
 PLATFORMS = ('macos-arm64', 'linux-x64', 'linux-arm64')
 COMPANIONS_MANIFEST = Path(__file__).resolve().parents[1] / 'release-companions.json'
+GITHUB_REVIEWS_PATH = Path(__file__).resolve().parents[1] / 'review' / 'github-reviews.py'
+
+
+def load_github_reviews(path=GITHUB_REVIEWS_PATH):
+    spec = importlib.util.spec_from_file_location('github_reviews', path)
+    require(spec is not None and spec.loader is not None, f'Cannot load review evaluator: {path}')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_release_executable_names(manifest_path=COMPANIONS_MANIFEST):
@@ -41,6 +51,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
+REVIEWS = load_github_reviews()
+
+
 def validate_run(run, repo, commit, run_id):
     require(run['id'] == run_id, 'RC run identity changed')
     require(run['repository']['full_name'] == repo, 'RC belongs to another repository')
@@ -60,6 +73,106 @@ def candidate_ref(run: dict[str, object], tag: str) -> str:
     return ref
 
 
+def is_release_branch_for_tag(branch: object, tag: str) -> bool:
+    if not isinstance(branch, str) or not branch:
+        return False
+    try:
+        return version_tag(f'refs/heads/{branch}') == tag
+    except ValueError:
+        return False
+
+
+def commits_outside_main(repo: str, commit: str) -> list[str]:
+    pages = api(repo, f'compare/main...{commit}?per_page=100', pages=True)
+    require(isinstance(pages, list) and bool(pages) and all(isinstance(page, dict) for page in pages),
+            'Unexpected compare response from GitHub')
+    ahead_by = pages[0].get('ahead_by')
+    require(type(ahead_by) is int and ahead_by >= 0, 'Unexpected compare ahead_by count')
+    shas: list[str] = []
+    for page in pages:
+        commits = page.get('commits')
+        require(isinstance(commits, list), 'Unexpected compare commits list')
+        for row in commits:
+            require(isinstance(row, dict), 'Unexpected compare commit entry')
+            shas.append(REVIEWS.sha(row.get('sha'), 'release-branch commit SHA'))
+    require(len(shas) == ahead_by and len(set(shas)) == ahead_by,
+            f'Cannot verify all {ahead_by} release-branch commits outside main (API returned {len(shas)})')
+    if ahead_by > 0:
+        require(commit in shas, f'Candidate commit {commit} missing from compare/main...{commit}')
+    return shas
+
+
+def pr_covers_release_commits(repo: str, pr: object, tag: str, branch_shas: set[str]) -> bool:
+    if not isinstance(pr, dict):
+        return False
+    base = pr.get('base')
+    head = pr.get('head')
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        return False
+    base_repo = base.get('repo')
+    if not isinstance(base_repo, dict) or base_repo.get('full_name') != repo:
+        return False
+    base_ref = base.get('ref')
+    head_ref = head.get('ref')
+    head_sha = head.get('sha')
+    state = pr.get('state')
+    merged_at = pr.get('merged_at')
+    is_merged = state == 'closed' and isinstance(merged_at, str) and bool(merged_at)
+    # Path 1: PR merged into a release branch for this version.
+    if is_release_branch_for_tag(base_ref, tag):
+        return is_merged and pr.get('merge_commit_sha') in branch_shas
+    # Path 2: open ready or merged PR from this version's release branch targeting main.
+    if base_ref == 'main' and is_release_branch_for_tag(head_ref, tag):
+        head_repo = head.get('repo')
+        if not isinstance(head_repo, dict) or head_repo.get('full_name') != repo:
+            return False
+        is_open_ready = state == 'open' and pr.get('draft') is False
+        return (is_open_ready or is_merged) and head_sha in branch_shas
+    return False
+
+
+def pr_is_independently_approved(
+    repo: str, pr: dict[str, object], cache: dict[tuple[int, str], bool]
+) -> bool:
+    number, _, head_sha = REVIEWS.pr_identity(pr)
+    key = (number, head_sha)
+    if key in cache:
+        return cache[key]
+    pages = api(repo, f'pulls/{number}/reviews?per_page=100', pages=True)
+    require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
+            f'Unexpected reviews response for PR #{number}')
+    reviews = [review for page in pages for review in page]
+    verdict = REVIEWS.evaluate(pr, reviews, head=head_sha)
+    approved = (bool(verdict['approval_ids'])
+                and not verdict['change_requests']
+                and not verdict['ambiguous_review_ids'])
+    cache[key] = approved
+    return approved
+
+
+def check_branch_commits_reviewed(repo: str, tag: str, commit: str) -> None:
+    branch_commits = commits_outside_main(repo, commit)
+    if not branch_commits:
+        return
+    branch_shas = set(branch_commits)
+    review_cache: dict[tuple[int, str], bool] = {}
+    unapproved: list[str] = []
+    for sha in branch_commits:
+        pages = api(repo, f'commits/{sha}/pulls?per_page=100', pages=True)
+        require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
+                f'Unexpected pull requests response for commit {sha}')
+        pulls = [pr for page in pages for pr in page]
+        if not any(
+            pr_covers_release_commits(repo, pr, tag, branch_shas)
+            and pr_is_independently_approved(repo, pr, review_cache)
+            for pr in pulls
+        ):
+            unapproved.append(sha)
+    require(not unapproved,
+            'Release branch commits outside main lack an independently approved PR: '
+            + ', '.join(unapproved))
+
+
 def check_candidate(repo: str, run: dict[str, object], tag: str, commit: str) -> None:
     ref = candidate_ref(run, tag)
     if ref == f'refs/tags/{tag}':
@@ -70,6 +183,7 @@ def check_candidate(repo: str, run: dict[str, object], tag: str, commit: str) ->
     branch = api(repo, f'git/ref/{ref.removeprefix("refs/")}')
     require(branch['ref'] == ref and branch['object']['type'] == 'commit'
             and branch['object']['sha'] == commit, f'RC branch {ref} moved after verification')
+    check_branch_commits_reviewed(repo, tag, commit)
 
 
 def check_tag(repo, tag, commit):

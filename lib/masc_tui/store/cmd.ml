@@ -441,6 +441,7 @@ type post_request =
     }
   | Post_lane_addon_attach of {
       manifest_path : string;
+      expected_execution_revision : string option;
       run_id : string;
       binding : Yojson.Safe.t;
       from_modal : bool;
@@ -1344,8 +1345,8 @@ let post_request_body = function
       Wire_keeper_lifecycle.encode_keeper_lifecycle_body ?expected_workspace op
   | Post_keeper_purge { keeper; expected_workspace } ->
       Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
-  | Post_lane_addon_attach { manifest_path; run_id; binding; _ } ->
-      Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~run_id ~binding
+  | Post_lane_addon_attach { manifest_path; expected_execution_revision; run_id; binding; _ } ->
+      Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding
   | Post_lane_addon_detach { instance_id } ->
       Wire_lane_addons.encode_lane_addon_detach ~instance_id
   | Post_lane_addon_action

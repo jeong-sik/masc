@@ -22,7 +22,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                   epoch = m.epoch;
                   req =
                     Cmd.Post_lane_addon_attach
-                      { manifest_path; run_id; binding; from_modal = false };
+                      { manifest_path; expected_execution_revision = None; run_id; binding; from_modal = false };
                 };
             ] )
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _

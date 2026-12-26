@@ -399,13 +399,14 @@ let decode_lane_addon_asks json =
   let* items = required_list_field body "asks" in
   decode_list "asks" decode_lane_addon_ask_row items
 
-let encode_lane_addon_attach ~manifest_path ~run_id ~binding =
-  `Assoc
-    [
-      ("manifest_path", `String (String.trim manifest_path));
-      ("run_id", `String (String.trim run_id));
-      ("binding", binding);
-    ]
+let encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding =
+  let expected = match expected_execution_revision with
+    | None -> []
+    | Some revision -> [ "expected_execution_revision", `String revision ]
+  in
+  `Assoc ([ "manifest_path", `String (String.trim manifest_path);
+            "run_id", `String (String.trim run_id);
+            "binding", binding ] @ expected)
 
 let encode_lane_addon_detach ~instance_id =
   `Assoc [ ("instance_id", `String (String.trim instance_id)) ]

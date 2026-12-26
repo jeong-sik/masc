@@ -120,7 +120,8 @@ val decode_lane_addon_asks :
   Yojson.Safe.t -> (lane_addon_ask_row list, string) result
 
 val encode_lane_addon_attach :
-  manifest_path:string -> run_id:string -> binding:Yojson.Safe.t -> Yojson.Safe.t
+  manifest_path:string -> expected_execution_revision:string option ->
+  run_id:string -> binding:Yojson.Safe.t -> Yojson.Safe.t
 
 val encode_lane_addon_detach : instance_id:string -> Yojson.Safe.t
 

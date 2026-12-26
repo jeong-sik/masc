@@ -460,6 +460,7 @@ type post_request =
     }
   | Post_lane_addon_attach of {
       manifest_path : string;
+      expected_execution_revision : string option;
       run_id : string;
       binding : Yojson.Safe.t;
       from_modal : bool;

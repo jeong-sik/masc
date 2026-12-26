@@ -585,6 +585,14 @@ bot_token = "xoxb-..."
 - Every event the app receives belongs to its Keeper: its direct messages, its
   mentions and the messages of the channels it is in. The Keeper writes with
   that app's bot token and no other.
+- Administrators can read two different lists of channel names. Use
+  `gateSlackAppChannels(keeper: …)` for a channel picker. Its `id` is a
+  Slack channel ID for this app. In the stored directory returned by
+  `gateConnectorNames(connector: "slack", scope: CHANNEL)`, a new `id`
+  encodes the workspace and channel together as a JSON array in a string,
+  for example `["T01","C01"]`. Pass `nextAfterId` unchanged as `afterId`.
+  A historic bare ID has no workspace. The Keeper never uses such an entry
+  to supply a missing channel name.
 - `keeper_surface_post` and `keeper_surface_react` reach every channel or DM
   the app belongs to by Slack channel/DM ID (`C…`, `G…`, `D…`); Slack decides
   membership. The default `keeper_surface_read` reads the local transcript.

@@ -29,6 +29,7 @@ const wordOf = ({ draft, frame, x, y, say }: Word): Word => ({ draft, frame, x, 
 const WordShape: WireSchema<Word> = Schema.Struct({
   draft: Schema.Int, frame: Schema.String, x: Schema.Int, y: Schema.Int, say: Schema.String,
 })
+const readWord = Schema.decodeUnknownSync(WordShape)
 const readWords = Schema.decodeUnknownSync(Schema.Array(WordShape))
 
 export interface Pins {
@@ -47,12 +48,29 @@ export function openPins(installationId: string, line: Line, store: DesignStore)
   const going = new Map<string, Signal<readonly Going[]>>()
   const storageKey = (design: string) => `dashboard:design-pins:${JSON.stringify([installationId, design])}`
 
+  const wordPrefix = (design: string) => `${storageKey(design)}:`
+  const wordKey = (design: string, key: string) => `${wordPrefix(design)}${key}`
+
   function goingOf(design: string): Signal<readonly Going[]> {
     const had = going.get(design)
     if (had !== undefined) return had
     let kept: readonly Word[] = []
     try {
-      kept = readPersistedValue(window.localStorage.getItem(storageKey(design)), [], raw => readWords(JSON.parse(raw)))
+      const storage = window.localStorage
+      const legacyKey = storageKey(design)
+      const words = new Map<string, Word>()
+      for (const key of Object.keys(storage)) {
+        if (!key.startsWith(wordPrefix(design))) continue
+        const word = readPersistedValue<Word | null>(storage.getItem(key), null, raw => readWord(JSON.parse(raw)))
+        if (word !== null) words.set(keyOf(word), word)
+      }
+      const legacy = readPersistedValue(storage.getItem(legacyKey), [], raw => readWords(JSON.parse(raw)))
+      for (const word of legacy) words.set(keyOf(word), word)
+      kept = [...words.values()]
+      if (legacy.length > 0) {
+        for (const word of legacy) storage.setItem(wordKey(design, keyOf(word)), JSON.stringify(word))
+        storage.removeItem(legacyKey)
+      }
     } catch {
       // A browser that lets nothing be stored has kept nothing.
     }
@@ -64,14 +82,16 @@ export function openPins(installationId: string, line: Line, store: DesignStore)
   function change(design: string, to: (words: readonly Going[]) => readonly Going[]): void {
     const words = goingOf(design)
     words.value = to(words.peek())
+  }
+
+  function drop(design: string, key: string): void {
+    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
     try {
-      if (words.peek().length === 0) window.localStorage.removeItem(storageKey(design))
-      else window.localStorage.setItem(storageKey(design), JSON.stringify(words.peek().map(({ word }) => word)))
+      window.localStorage.removeItem(wordKey(design, key))
     } catch {
-      // It is sent all the same, as long as the page is open.
+      // The browser does not allow access to the store.
     }
   }
-  const drop = (design: string, key: string) => change(design, had => had.filter(({ word }) => keyOf(word) !== key))
   const turn = (design: string, word: Word, way: Going['way']) =>
     change(design, had => had.map(one => (keyOf(one.word) === keyOf(word) ? { word, way } : one)))
 
@@ -116,6 +136,11 @@ export function openPins(installationId: string, line: Line, store: DesignStore)
     of: wordsOf,
     leave(design, word) {
       if (wordsOf(design).some(({ key }) => key === keyOf(word))) return
+      try {
+        window.localStorage.setItem(wordKey(design, keyOf(word)), JSON.stringify(word))
+      } catch {
+        // It is sent all the same, as long as the page is open.
+      }
       change(design, had => [...had, { word, way: { kind: 'sending' } }])
       void sendOne(design, word)
     },

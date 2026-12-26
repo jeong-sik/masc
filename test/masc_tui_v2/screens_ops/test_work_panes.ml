@@ -282,6 +282,47 @@ let test_zoomed_task () =
   check ~pane_of:(fun _ -> 1) (work ~description:"short" ~status:awaiting_verification
     ~verifications:[ rejected_at_length ] ())
 
+let test_literal_task_requirements () =
+  let criteria : Wire_tasks.task_contract =
+    {
+      completion_contract = [ "파일 이름 패턴 *test*"; "> 인용"; "명령 `ls`"; "```" ];
+      required_evidence =
+        [ "- [proof]: report.csv"; "board:p-proof"; "https://example.test/raw.csv";
+          "[결과](https://example.test/report)" ];
+    }
+  in
+  let guide = "https://example.test/guide" in
+  let row =
+    { (task ~description:("[안내](" ^ guide ^ ")") Wire_tasks.Todo) with
+      contract = Some criteria }
+  in
+  let work =
+    Work_store.apply_planning ~observed_at:at { goals = []; tasks = [ row ] }
+      Work_store.empty
+  in
+  let m = model Nav.Work_tasks work ~cols:120 ~rows:32 in
+  let bp = Surface_frame.ui_bp m and inner = Surface_frame.ui_body_rect m in
+  let theme = Theme.of_preset m.theme_preset in
+  let check = function
+    | None -> Alcotest.fail "Missing task content"
+    | Some description ->
+        let lines = Task_detail_layout.description_lines ~theme description in
+        let literals =
+          List.concat_map (fun (line : Markdown.rendered_line) -> line.spans) lines
+          |> List.filter_map (fun (span : Markdown.styled_span) ->
+                 match span.hyperlink with None -> Some span.text | Some _ -> None)
+        in
+        List.iter
+          (fun input ->
+            if not (List.mem input literals) then
+              Alcotest.failf "Requirement was interpreted as markup: %S" input)
+          (criteria.completion_contract @ criteria.required_evidence);
+        Alcotest.(check (list string)) "only the description creates a link"
+          [ guide ] (List.map fst (Markdown.link_first_lines lines))
+  in
+  check (Task_detail_layout.of_task ~lang:m.lang ~bp inner work row).description;
+  check (Task_dive_layout.of_task ~lang:m.lang ~bp inner work row).description
+
 let test_selected_task_requirements () =
   let criteria : Wire_tasks.task_contract =
     {
@@ -813,5 +854,7 @@ let () =
             test_zoomed_task_leaves;
           Alcotest.test_case "creation requirements follow task selection and stay distinct from submissions"
             `Quick test_selected_task_requirements;
+          Alcotest.test_case "task requirements stay literal beside a Markdown description"
+            `Quick test_literal_task_requirements;
         ] );
     ]

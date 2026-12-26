@@ -253,7 +253,7 @@ let move_memory ~delta ~embedded ~name ~viewport_rows (m : Model.t) =
       | None -> false
     in
     if has_matching_reading then
-      let max_scroll = Update_nav_scroll_limits.memory_reading_max_scroll m in
+      let max_scroll = Knowledge_scroll_limits.memory_reading_max_scroll m in
       let knowledge =
         Knowledge_memory_store.scroll_memory_reading ~max_scroll ~delta m.knowledge
       in
@@ -327,7 +327,7 @@ let move_roster ~delta ~viewport_rows (m : Model.t) =
 
 let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
   if Option.is_some (Memory_diagram.active_diagram m) then
-    let max_scroll = Update_nav_scroll_limits.memory_diagram_max_scroll m in
+    let max_scroll = Knowledge_scroll_limits.memory_diagram_max_scroll m in
     let knowledge =
       Knowledge_memory_store.scroll_memory_diagram ~max_scroll ~delta m.knowledge
     in

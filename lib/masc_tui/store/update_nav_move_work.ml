@@ -166,7 +166,17 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
       in
       ({ m with work; nav }, [])
 
-let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
+let settle ~viewport_rows (m : Model.t) =
+  let pane_index = m.nav.pane_index in
+  match m.work.active_tab with
+  | Nav.Work_tasks -> fst (move_tasks ~delta:0 ~pane_index ~viewport_rows m)
+  | Nav.Work_pipeline -> fst (move_pipeline ~delta:0 ~pane_index ~viewport_rows m)
+  | Nav.Work_schedules | Nav.Work_inbox | Nav.Work_candle_scorecard | Nav.Work_harness ->
+      let pane_index = if Model.is_zoomed_active m then 1 else pane_index in
+      { m with work = move_selection ~pane_index ~viewport_rows ~delta:0 m }
+
+let apply_move ~delta ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
+  let pane_index = m.nav.pane_index in
   let zoomed_work = Model.is_zoomed_active m in
   match m.work.active_tab with
   | Nav.Work_inbox ->

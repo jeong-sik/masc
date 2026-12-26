@@ -1,13 +1,29 @@
 open Masc_tui_core
 
-let moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~viewport_rows
-    (m : Model.t) =
-  if has_matching_diagram then
-    let max_scroll = Update_nav_scroll_limits.memory_diagram_max_scroll m in
-    Knowledge_memory_store.scroll_memory_diagram ~max_scroll ~delta m.knowledge
+let focused_pane (m : Model.t) =
+  if Model.is_zoomed_active m then 1 else m.nav.pane_index
+
+let on_memory_tab (m : Model.t) =
+  Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
+
+let memory_diagram_is_open m =
+  on_memory_tab m && Option.is_some (Memory_diagram.active_diagram m)
+
+let memory_reading_is_open (m : Model.t) =
+  on_memory_tab m
+  && Option.fold m.knowledge.memory_reading ~none:false
+       ~some:
+         (Knowledge_memory_reading.memory_reading_matches_scope
+            ~keeper_opt:m.knowledge.memory_diff_keeper)
+
+let moved ~delta ~viewport_rows (m : Model.t) =
+  let pane_index = focused_pane m in
+  if memory_diagram_is_open m then
+    Knowledge_memory_store.scroll_memory_diagram ~delta m.knowledge
+      ~max_scroll:(Knowledge_scroll_limits.memory_diagram_max_scroll m)
   else if
     Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
-    && eff_pane = 1
+    && pane_index = 1
     && m.knowledge.thread_view = Knowledge_state.Thread_comments
   then
     match Knowledge_board_store.board_detail_post_id m.knowledge with
@@ -24,8 +40,7 @@ let moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~v
         | Some _ | None -> m.knowledge)
     | None -> m.knowledge
   else if
-    Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-    && eff_pane = 1
+    on_memory_tab m && pane_index = 1
     && not
          (Knowledge_state.equal_memory_subview
             m.knowledge.memory_subview
@@ -34,9 +49,15 @@ let moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~v
     let max_scroll = Knowledge_scroll_limits.knowledge_detail_max_scroll m in
     Knowledge_memory_store.move_memory_subview_scroll ~max_scroll ~delta m.knowledge
   else
-    Knowledge_store.move_selection ~pane_index:eff_pane
-      ~viewport_rows ~max_detail_scroll ~delta
-      m.knowledge
+    Knowledge_store.move_selection ~pane_index ~viewport_rows ~delta m.knowledge
+      ~max_detail_scroll:
+        (lazy
+          (if memory_reading_is_open m then
+             Knowledge_scroll_limits.memory_reading_max_scroll m
+           else Knowledge_scroll_limits.knowledge_detail_max_scroll m))
+
+let settle ~viewport_rows (m : Model.t) =
+  { m with knowledge = moved ~delta:0 ~viewport_rows m }
 
 (* Asks for what the list now names, when that is not what the detail holds. *)
 let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Model.t)
@@ -111,25 +132,8 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
   | Nav.Knowledge_memory, _ ->
       (next0, [])
 
-let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
-  let eff_pane =
-    if Model.is_zoomed_active m then 1
-    else pane_index
-  in
+let apply_move ~delta ~viewport_rows (m : Model.t) =
   let prev_mem_keeper = m.knowledge.memory_diff_keeper in
-  let has_matching_diagram =
-    Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-    && Option.is_some (Memory_diagram.active_diagram m)
-  in
-  let has_matching_reading =
-    Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-    &&
-    match m.knowledge.memory_reading with
-    | Some entry ->
-        Knowledge_memory_reading.memory_reading_matches_scope
-          ~keeper_opt:m.knowledge.memory_diff_keeper entry
-    | None -> false
-  in
   (* The Board post the detail shows: an uncached jump target until the list
      selection moves off its row. *)
   let prev_post_id = Knowledge_board_store.board_detail_post_id m.knowledge in
@@ -138,14 +142,7 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
     | Some a -> Some a.id
     | None -> None
   in
-  let max_detail_scroll =
-    lazy
-      (if has_matching_diagram then Update_nav_scroll_limits.memory_diagram_max_scroll m
-       else if has_matching_reading then Update_nav_scroll_limits.memory_reading_max_scroll m
-       else Knowledge_scroll_limits.knowledge_detail_max_scroll m)
-  in
-  let knowledge =
-    moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~viewport_rows m
-  in
+  let knowledge = moved ~delta ~viewport_rows m in
   let next0 = { m with knowledge } in
-  reads_for_selection ~eff_pane ~knowledge ~next0 ~prev_art_id ~prev_mem_keeper ~prev_post_id m
+  reads_for_selection ~eff_pane:(focused_pane m) ~knowledge ~next0 ~prev_art_id
+    ~prev_mem_keeper ~prev_post_id m

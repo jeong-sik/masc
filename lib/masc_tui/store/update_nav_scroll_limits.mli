@@ -6,10 +6,6 @@ val queue_context_max_scroll : Model.t -> Masc_tui_core.Nav.queue_context_tab ->
 
 val keeper_tab_max_scroll : embedded:bool -> Model.t -> name:String.t -> tab:Masc_tui_core.Nav.keeper_tab -> int
 
-val memory_reading_max_scroll : Model.t -> int
-
-val memory_diagram_max_scroll : Model.t -> int
-
 val tool_inspector_max_scroll : tool_name:string -> Model.t -> int
 
 val skill_inspector_max_scroll : reference:string -> Model.t -> int

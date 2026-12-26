@@ -221,4 +221,6 @@ let all =
   tool observe "Read the newest drafts." (schema observation) ~keeps:false ~output_schema:Addon_worker.output_schema
   :: tool Lane_addon_call_context.tool_name "Invoke a tool of Design Studio with the principal admitted by the host."
     Lane_addon_call_context.input_schema
+  :: tool Lane_addon_call_context.effects_tool "Declare the observation effects of Design Studio tools."
+    Lane_addon_call_context.effects_input_schema ~keeps:false
   :: List.map (fun { name; keeps; says; takes } -> tool name says (schema takes) ~keeps) exports

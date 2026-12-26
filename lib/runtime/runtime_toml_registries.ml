@@ -45,25 +45,6 @@ let exec_ssh_required_string ~(path : string) (tbl : Otoml.t) ~(key : string)
   | Ok value -> Ok value
 ;;
 
-(* The shim maps keeper paths under [remote_root] (spec §4.2 path mapping); a
-   relative root would make that translation cwd-dependent, so the value is
-   rejected at load — the same fail-closed shape as the [healthcheck.path must
-   be absolute] check in [parse_provider]. *)
-let exec_ssh_remote_root_field ~(path : string) (tbl : Otoml.t)
-  : (string, parse_error list) result
-  =
-  (* Non-emptiness is proven by [exec_ssh_required_string], so the [0] index
-     cannot raise. *)
-  match exec_ssh_required_string ~path tbl ~key:"remote_root" with
-  | Error _ as error -> error
-  | Ok remote_root when Char.equal remote_root.[0] '/' -> Ok remote_root
-  | Ok remote_root ->
-    Error
-      (error
-         (path ^ ".remote_root")
-         (Printf.sprintf "remote_root must be absolute, got %S" remote_root))
-;;
-
 (* ssh accepts ports 1..65535; [positive_int_opt_field] covers the lower
    bound, this adds the upper one so a typo is a load error instead of a
    dispatch-time ssh failure. *)
@@ -80,13 +61,9 @@ let exec_ssh_port_field ~(path : string) (tbl : Otoml.t)
   | Ok port -> Ok port
 ;;
 
-(* One [allowed_paths] entry names an endpoint-side root that Execute path
-   checks compare lexically (the endpoint may be another machine, so the host
-   cannot resolve it). The entry must therefore already be in the form the
-   comparison needs: absolute, with no empty, [.] or [..] segment (so no
-   trailing or doubled '/'), and not [/] itself, which would lift the
-   boundary entirely. *)
-let exec_ssh_allowed_path_error (value : string) : string option =
+(* Both roots are on the endpoint. The host cannot resolve them locally,
+   so their components must be comparable before checking for overlap. *)
+let exec_ssh_path_error (value : string) : string option =
   if String.equal value "" || not (Char.equal value.[0] '/')
   then Some "must be absolute"
   else if String.equal value "/"
@@ -102,19 +79,35 @@ let exec_ssh_allowed_path_error (value : string) : string option =
            || String.equal segment "."
            || String.equal segment "..")
         segments
-    then Some "must be normalized (no empty, '.' or '..' segment, no trailing '/')"
+    then Some "must be normalized (no empty, '.' or '..' segment)"
     else None)
 ;;
 
-(* Endpoint paths are compared lexically. Ignore trailing separators on
-   both sides without changing the stored configuration. *)
-let exec_ssh_path_contains ~parent path =
-  let strip_trailing_slashes value =
-    let rec end_index n =
-      if n > 1 && Char.equal value.[n - 1] '/' then end_index (n - 1) else n
-    in
-    String.sub value 0 (end_index (String.length value))
+(* A remote_root can end in slashes. Keep its spelling in the endpoint. *)
+let strip_trailing_slashes value =
+  let rec end_index n =
+    if n > 1 && Char.equal value.[n - 1] '/' then end_index (n - 1) else n
   in
+  String.sub value 0 (end_index (String.length value))
+;;
+
+let exec_ssh_remote_root_field ~(path : string) (tbl : Otoml.t)
+  : (string, parse_error list) result
+  =
+  match exec_ssh_required_string ~path tbl ~key:"remote_root" with
+  | Error _ as error -> error
+  | Ok "/" -> Ok "/"
+  | Ok remote_root ->
+    (match exec_ssh_path_error (strip_trailing_slashes remote_root) with
+     | None -> Ok remote_root
+     | Some reason ->
+       Error
+         (error
+            (path ^ ".remote_root")
+            (Printf.sprintf "remote_root %s, got %S" reason remote_root)))
+;;
+
+let exec_ssh_path_contains ~parent path =
   let parent = strip_trailing_slashes parent in
   let path = strip_trailing_slashes path in
   let prefix = if String.equal parent "/" then "/" else parent ^ "/" in
@@ -139,7 +132,7 @@ let exec_ssh_allowed_paths_field ~(path : string) (tbl : Otoml.t)
       List.concat
         (List.mapi
            (fun index value ->
-              match exec_ssh_allowed_path_error value with
+              match exec_ssh_path_error value with
               | None -> []
               | Some reason ->
                 error
@@ -156,8 +149,8 @@ let exec_ssh_allowed_paths_field ~(path : string) (tbl : Otoml.t)
     {!exec_ssh_endpoint_keys}; any other key fails the load so a misspelled
     knob is never silently dropped. [host], [user], and [remote_root] are
     required non-empty strings and reject surrounding whitespace (padding is
-    a typo, not a value); [remote_root] must additionally be absolute, since
-    the shim's path mapping is defined against it. [port] must be in
+    a typo, not a value). [remote_root] must be absolute and normalized
+    apart from trailing separators. [port] must be in
     1..65535; every other key carries the spec default. The two file defaults
     resolve here, where the endpoint name is in scope, to base-relative paths
     with the name substituted (see {!Exec_ssh_endpoint}). Each [allowed_paths]

@@ -609,6 +609,15 @@ and the Keeper's `observation_run` asks for a box. The
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)
 has the config keys and the upgrade steps.
 
+The file tools of a `remote_ssh` Keeper do not open `/tmp` by default; they
+read and write only the Keeper's own folder and paths listed in the endpoint's
+`allowed_paths`. An endpoint that needs file tools to reach `/tmp` lists `/tmp`
+(or a subfolder under it) in `allowed_paths`. When `/tmp` is opened that way,
+`Read` and `Grep` ask for no approval there (and neither does reading an image
+or the judge that reads a Task's evidence), the session record marks the text as
+`unknown`, and `Write` and `Edit` ask the Gate. `keeper_artifact_transfer` takes
+only a path inside the Keeper's folder.
+
 When a microVM sets `observation_run = "guest_local"`, the observation stage
 cannot establish exclusive volume ownership and sends the request to the judge
 instead of running that box. This does not prevent writes authorized through

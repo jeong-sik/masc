@@ -11,19 +11,19 @@ let eio_test name fn =
     Eio.Switch.run fn)
 ;;
 
-let test_same_resource_serializes sw =
+let check_second_waits ~first ~second sw =
   let first_entered, resolve_first_entered = Eio.Promise.create () in
   let release_first, resolve_release_first = Eio.Promise.create () in
   let second_attempting, resolve_second_attempting = Eio.Promise.create () in
   let second_entered, resolve_second_entered = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    with_lease (Lease.File_path "/tmp/shared") (fun () ->
+    with_lease first (fun () ->
       Eio.Promise.resolve resolve_first_entered ();
       Eio.Promise.await release_first));
   Eio.Promise.await first_entered;
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Promise.resolve resolve_second_attempting ();
-    with_lease (Lease.File_path "/tmp/shared") (fun () ->
+    with_lease second (fun () ->
       Eio.Promise.resolve resolve_second_entered ()));
   Eio.Promise.await second_attempting;
   Eio.Fiber.yield ();
@@ -33,6 +33,11 @@ let test_same_resource_serializes sw =
     (Option.is_none (Eio.Promise.peek second_entered));
   Eio.Promise.resolve resolve_release_first ();
   Eio.Promise.await second_entered
+;;
+
+let test_same_resource_serializes sw =
+  check_second_waits ~first:(Lease.File_path "/tmp/shared")
+    ~second:(Lease.File_path "/tmp/shared") sw
 ;;
 
 let test_distinct_resources_overlap sw =
@@ -64,6 +69,34 @@ let test_resource_kinds_do_not_alias sw =
     with_lease (Lease.Host_cwd "/tmp/same-bytes") (fun () ->
       Eio.Promise.resolve resolve_second_entered ()));
   Eio.Promise.await second_entered;
+  Eio.Promise.resolve resolve_release_first ()
+;;
+
+let tmp_file_on host port = Lease.Endpoint_path { host; port; path = "/tmp/pr_body.md" }
+
+(* The registry may hold two names, or two accounts, for one machine. The file
+   there is one. *)
+let test_one_machine_is_one_resource sw =
+  check_second_waits ~first:(tmp_file_on "build.example" 22)
+    ~second:(tmp_file_on "Build.Example" 22) sw
+;;
+
+(* One path on two machines is two files, and neither is this host's. *)
+let test_a_path_on_another_machine_overlaps sw =
+  let first_entered, resolve_first_entered = Eio.Promise.create () in
+  let release_first, resolve_release_first = Eio.Promise.create () in
+  let others_entered, resolve_others_entered = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    with_lease (tmp_file_on "build.example" 22) (fun () ->
+      Eio.Promise.resolve resolve_first_entered ();
+      Eio.Promise.await release_first));
+  Eio.Promise.await first_entered;
+  Eio.Fiber.fork ~sw (fun () ->
+    with_lease (tmp_file_on "far.example" 22) (fun () ->
+      with_lease (tmp_file_on "build.example" 2222) (fun () ->
+        with_lease (Lease.File_path "/tmp/pr_body.md") (fun () ->
+          Eio.Promise.resolve resolve_others_entered ()))));
+  Eio.Promise.await others_entered;
   Eio.Promise.resolve resolve_release_first ()
 ;;
 
@@ -160,6 +193,8 @@ let () =
       , [ eio_test "same resource serializes" test_same_resource_serializes
         ; eio_test "different resources overlap" test_distinct_resources_overlap
         ; eio_test "resource kinds do not alias" test_resource_kinds_do_not_alias
+        ; eio_test "one machine is one resource" test_one_machine_is_one_resource
+        ; eio_test "a path on another machine overlaps" test_a_path_on_another_machine_overlaps
         ; eio_test "cancellation releases resource" test_cancelled_holder_releases
         ; eio_test
             "cancellation unblocks an existing waiter"

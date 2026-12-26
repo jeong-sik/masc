@@ -124,6 +124,12 @@ let path_lane (meta : keeper_meta) =
   | Micro_vm -> Ok Keeper_remote_path.Microvm_guest
 ;;
 
+let in_shared_tmp path =
+  Exec_policy_paths.extra_root_path
+    ~extra_roots:[ Exec_ssh_protocol.effect_shared_tmp ] path
+  |> Option.is_some
+;;
+
 (* #38593: an OpenSSH endpoint's declared roots ([allowed_paths]) name
    endpoint paths outside the keeper's tree that its commands may use, such
    as a Terminal-Bench task's /app. A file read there names the endpoint's own
@@ -170,6 +176,17 @@ let endpoint_spelling_of_args ~path ~cwd =
   | false, _ -> Some path
   | true, Some cwd when not (Filename.is_relative cwd) -> Some (Filename.concat cwd path)
   | true, (Some _ | None) -> None
+;;
+
+(* Settled from the names alone, so a call can say whose text it reads before
+   it runs. Every path a declared lookup opens in /tmp was spelled so. *)
+let names_shared_tmp profile ~path ~cwd =
+  match (profile : Keeper_types_profile_sandbox.sandbox_profile) with
+  | Docker | Micro_vm -> false
+  | Remote_ssh ->
+    (match endpoint_spelling_of_args ~path ~cwd with
+     | Some spelling -> in_shared_tmp spelling
+     | None -> false)
 ;;
 
 let declared_lookup_of_endpoint (endpoint : Exec_ssh_endpoint.t) ~path ~cwd =

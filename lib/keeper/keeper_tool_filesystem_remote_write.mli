@@ -98,15 +98,22 @@ val declared_root_write_argv :
     endpoint it resolves the directory it writes in and exits
     {!declared_root_escape_exit}, writing nothing and naming the reason on
     stderr, unless that directory is physically under one of [roots] and the
-    target is neither a symbolic link nor a directory. It exits
+    target is a plain file or a new name. It exits
     {!declared_root_unresolved_exit} when no root, or a directory on the way,
     can be resolved. The roots are resolved when it runs: a root that is itself
-    a link is followed. Every mode renames a new file over the target, Append
+    a link is followed, except a root below /tmp, where anyone can leave a link
+    in the folder's place. Every mode renames a new file over the target, Append
     after copying the current bytes into it, so none writes into an inode the
-    target shares through a hard link. *)
+    target shares through a hard link. The new file's name is checked before its
+    bytes are written and again right before the rename. When something else has
+    taken it, or the name Append had opened, the payload exits
+    {!declared_root_changed_exit}. The rename is the last step, so a payload that
+    fails by itself leaves the target as it was. An exit over 128 is a command of
+    it that was killed, and proves nothing. *)
 
 val declared_root_escape_exit : int
 val declared_root_unresolved_exit : int
+val declared_root_changed_exit : int
 val patch_source_changed_exit : int
 
 val read_source_argv : remote_path:string -> string list

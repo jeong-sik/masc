@@ -184,20 +184,52 @@ let test_an_input_decides_the_kind () =
   check "writes_outside at_handler"
     (V.browser_act (json [ "action", `String "close_tab"; "tabId", `Int 3 ]));
   check "writes_outside [unknown]" E.attached_service;
-  check "within [workspace]" (V.image_read (json [ "path", `String "shots/a.png" ]));
+  let image_read =
+    V.image_read ~file_writers:(fun ~path:(_ : string) ~cwd:(_ : string option) ->
+      E.Before_call [ L.Workspace ])
+  in
+  check "within [workspace]" (image_read (json [ "path", `String "shots/a.png" ]));
   check "within [workspace]"
-    (V.image_read (json [ "path", `String "shots/a.png"; "query", `String "what is shown?" ]));
-  check "within [unknown]" (V.image_read (json [ "attachment_id", `String "att_00" ]));
-  check "within [unknown]" (V.image_read (json [ "artifact", `String "00" ]));
-  check "within [unknown]" (V.image_read (json [ "path", `String " " ]));
+    (image_read (json [ "path", `String "shots/a.png"; "query", `String "what is shown?" ]));
+  check "within [unknown]" (image_read (json [ "attachment_id", `String "att_00" ]));
+  check "within [unknown]" (image_read (json [ "artifact", `String "00" ]));
+  check "within [unknown]" (image_read (json [ "path", `String " " ]));
   (* The analysis reads the stored image a handle names beside a path. *)
   check "within [unknown]"
-    (V.image_read (json [ "path", `String "shots/a.png"; "attachment_id", `String "att_00" ]));
+    (image_read (json [ "path", `String "shots/a.png"; "attachment_id", `String "att_00" ]));
   check "within [unknown]"
-    (V.image_read (json [ "path", `String "shots/a.png"; "artifact", `String "00" ]));
+    (image_read (json [ "path", `String "shots/a.png"; "artifact", `String "00" ]));
   let call internal fields = E.of_call ~sandbox:Sandbox.(Docker, Network_none) (descriptor internal) (json fields) in
   check "within [workspace]" (call "keeper_image_read" [ "path", `String "shots/a.png" ]);
   check "within [unknown]" (call "keeper_analyze_image" [ "attachment_id", `String "att_00" ])
+
+(* Every account of an SSH host writes to its /tmp, so a file there is anyone's
+   text whichever tool shows it. A sandbox of the Keeper's own has no such
+   place for the file tools to open. *)
+let test_a_file_in_an_ssh_hosts_tmp_is_anyones () =
+  let read ?(sandbox = Sandbox.(Remote_ssh, Network_inherit)) internal fields =
+    E.of_call ~sandbox (descriptor internal)
+      (`Assoc (List.map (fun (name, value) -> name, `String value) fields))
+  in
+  List.iter
+    (fun internal ->
+       check "within [unknown]" (read internal [ "path", "/tmp/notes.txt" ]);
+       check "within [unknown]" (read internal [ "path", "/tmp/team/notes.txt" ]);
+       check "within [unknown]" (read internal [ "path", " /srv/../tmp/notes.txt" ]);
+       check "within [workspace]" (read internal [ "path", "notes.txt" ]);
+       check "within [workspace]" (read internal [ "path", "/tmp/../srv/notes.txt" ]);
+       check "within [workspace]"
+         (read ~sandbox:Sandbox.(Docker, Network_none) internal [ "path", "/tmp/notes.txt" ]);
+       check "within [workspace]"
+         (read ~sandbox:Sandbox.(Micro_vm, Network_none) internal [ "path", "/tmp/notes.txt" ]))
+    [ "tool_read_file"; "tool_search_files"; "keeper_image_read"; "keeper_analyze_image" ];
+  List.iter
+    (fun internal ->
+       check "within [unknown]" (read internal [ "path", "notes.txt"; "cwd", "/tmp/run" ]);
+       check "within [unknown]"
+         (read internal [ "path", "../../../tmp/notes.txt"; "cwd", "/srv/masc/keeper-a" ]);
+       check "within [workspace]" (read internal [ "path", "notes.txt"; "cwd", "tmp" ]))
+    [ "tool_read_file"; "tool_search_files" ]
 
 let test_effect_at_destination () =
   Eio_main.run @@ fun env ->
@@ -370,5 +402,7 @@ let () =
         ; Alcotest.test_case "host resolves a destination without dispatch" `Quick
             test_effect_at_destination
         ; Alcotest.test_case "an input decides the kind" `Quick test_an_input_decides_the_kind
+        ; Alcotest.test_case "a file in an SSH host's /tmp is anyone's" `Quick
+            test_a_file_in_an_ssh_hosts_tmp_is_anyones
         ] )
     ]

@@ -23,7 +23,7 @@ let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
 let judge_catalog (p:P.preset) =
   let first (spec:P.judge_spec) =
     let identity = P.panelist_id ~label:spec.jlabel ~model:spec.jmodel in T.First identity,(identity,spec) in
-  List.map first p.judges @ [T.Single,(P.panelist_id ~label:"single" ~model:p.judge.jmodel, p.judge)]
+  List.map first p.judges @ [T.Single,(P.panelist_id ~label:p.judge.jlabel ~model:p.judge.jmodel, p.judge)]
 
 let panel_node id = Seat (T.Panel_seat id)
 let judge_node role = Seat (T.Judge_seat role)

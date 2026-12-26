@@ -616,6 +616,42 @@ let test_an_act_on_the_operators_installation_needs_an_administrator_now () =
     is_refused ~config ~worker ~now:207. ~scheduled_by:(automated "planner") "a-keeper";
     is_refused ~config ~worker ~now:208. ~scheduled_by:{ operator with id = member } "no-longer-an-administrator")
 
+(* Authority can change between occurrences without anyone editing the schedule.
+   Granting it must not replay the occurrence that already ended. *)
+let test_only_the_next_occurrence_uses_a_new_grant () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let scheduled_by = { operator with id = member; display_name = Some "Planner" } in
+    let schedule_id = "new-grant" in
+    serve The_operator;
+    let request = create_schedule ~scheduled_by ~schedule_id config in
+    let first = current_request config schedule_id in
+    let error = failure_of (dispatch_of (tick config ~now:201.) schedule_id) in
+    check bool "the refusal identifies the scheduler by account" true
+      (String.starts_with ~prefix:("lane_act scheduler_not_allowed: " ^ member ^ " ") error);
+    (match Schedule_store.last_wake_for_schedule_instance (Schedule_store.read_state config)
+             ~schedule_instance_id:request.schedule_instance_id ~schedule_id with
+     | None -> fail "the failed occurrence has no rejection receipt"
+     | Some wake ->
+       check bool "the first occurrence failed" true (wake.status = Schedule_domain.Wake_failed);
+       check bool "only this occurrence ended" true
+         (wake.settlement_kind = Some Schedule_domain.Occurrence_rejected);
+       check (option string) "the refusal is kept on the occurrence" (Some error) wake.error);
+    check (list string) "the first occurrence reached no worker" [] !(worker.calls);
+    let next = stored config schedule_id in
+    check bool "the schedule survives" true (next.status = Schedule_domain.Scheduled);
+    check (float 0.001) "the next interval is still scheduled" 260. next.due_at;
+    let second = current_request config schedule_id in
+    check bool "the occurrence changed" false (String.equal first second);
+    (match Masc_test_rbac_fixture.grant_worker_admin accounts with
+     | Ok _ -> ()
+     | Error _ -> fail "could not grant the scheduler the administrator role");
+    check int "the rejected occurrence is not retried" 0
+      (List.length (tick config ~now:259.).dispatches);
+    let _, started = start_and_accept ~clock ~config ~worker ~now:261. schedule_id in
+    check string "only the next occurrence started" second started;
+    check (list string) "the worker ran just once" [ second ] !(worker.calls))
+
 (* That nobody can tell who may act refuses nobody. *)
 let test_an_act_waits_while_the_accounts_cannot_be_read () =
   with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
@@ -715,6 +751,8 @@ let () =
             test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
         ; test_case "an act on the operator's installation needs an administrator now" `Quick
             test_an_act_on_the_operators_installation_needs_an_administrator_now
+        ; test_case "only the next occurrence uses a new grant" `Quick
+            test_only_the_next_occurrence_uses_a_new_grant
         ; test_case "an act waits while the accounts cannot be read" `Quick
             test_an_act_waits_while_the_accounts_cannot_be_read
         ; test_case "an act its maker may not ask for is not scheduled" `Quick

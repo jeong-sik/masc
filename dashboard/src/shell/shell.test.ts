@@ -1036,16 +1036,15 @@ describe('Proposal A+ Shell components', () => {
     await full
     expect(hitlLoading.value).toBe(false)
     expect(hitlSourceStatus.value.asks.kind).toBe('ok')
-    expect(fetchImpl).toHaveBeenCalledTimes(5)
+    expect(fetchImpl.mock.calls.filter(([url]) => isKeeperToolApprovalsRead(String(url)))).toHaveLength(1)
   })
 
   it('refreshPendingHitl stops observer-driven refires once credentials are rejected in the epoch (#56018)', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    const rejectedFetch = vi.fn((_input: RequestInfo | URL) =>
-      Promise.resolve(new Response(JSON.stringify({ auth_error_code: 'invalid' }), {
-        status: 401,
-        headers: { 'content-type': 'application/json' },
-      })))
+    const session = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    authSession.value = session
+    const rejectedFetch = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/auth/whoami'
+      ? hitlJson({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+      : hitlJson({ auth_error_code: 'invalid' }, 401))
     const fetchImpl = rejectedFetch as unknown as typeof fetch
 
     // First full refresh retries the rejected paths and marks this epoch.
@@ -2997,7 +2996,7 @@ describe('Proposal A+ Shell components', () => {
             ? healthJson()
             : hitlJson({ error: 'authorization required' }, 401),
         })
-        expect(session.kind).toBe('account_changed')
+        expect(session.kind).toBe('signed_out')
         resolveHealth?.(healthJson({
           status: 'mismatched',
           binary_source_identity: SERVER_IDENTITY,

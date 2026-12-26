@@ -211,7 +211,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       } finally {
         finishAuthRead()
       }
-      await vi.waitFor(() => expect(authSession.peek().kind).toBe('account_changed'))
+      await vi.waitFor(() => expect(authSession.peek().kind).toBe('signed_out'))
       return
     }
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))

@@ -366,7 +366,6 @@ let test_the_first_event_budget_is_one_window_across_the_headers () =
           (Result.map
              (fun (_ : Llm_provider.Types.api_response) -> ())
              ((Llm_provider.Complete.complete_stream
-                ~sw
                 ~net
                 ~clock
                 ~first_event_timeout_s:one_window_budget_s

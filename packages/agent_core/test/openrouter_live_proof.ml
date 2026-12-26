@@ -103,12 +103,9 @@ let () =
         | Llm_provider.Reasoning_dialect.Template_parser -> "template_parser"));
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let deltas = ref 0 in
   match
     (Llm_provider.Complete.complete_stream
-      ~sw
       ~net:(Eio.Stdenv.net env)
       ~clock:(Eio.Stdenv.clock env)
       ~body_timeout_s:180.0

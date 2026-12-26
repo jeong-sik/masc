@@ -124,8 +124,8 @@ let fork_cancellable ~sw f =
 
 let messages = [LP.Types.user_msg "Return the controlled endpoint answer."]
 
-let ordinary ~sw ~net config =
-  (LP.Complete.complete ~sw ~net ~config ~messages ()).LP.Completion_outcome.result
+let ordinary ~net config =
+  (LP.Complete.complete ~net ~config ~messages ()).LP.Completion_outcome.result
 
 let exact_flow config =
   let declaration : EO.declared_target =
@@ -230,7 +230,7 @@ let with_fixture allowance f =
             Eio.Fiber.first (fun () -> Eio.Fiber.both serve_a serve_b) run))))))
 
 let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a ~b config ->
-  let first = fork ~sw (fun () -> ordinary ~sw ~net config |> get_ok "first ordinary completion") in
+  let first = fork ~sw (fun () -> ordinary ~net config |> get_ok "first ordinary completion") in
   Eio.Promise.await a.first_seen;
   let exact_config = {config with LP.Provider_config.model_id="gpt-4o-mini"} in
   let flow = exact_flow exact_config in
@@ -243,9 +243,9 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   (match Eio.Promise.await cancelled with
    | Cancelled -> () | Returned _ -> fail "queued exact request ignored cancellation");
   await_queue a config 2;
-  ordinary ~sw ~net {config with base_url=b.url}
+  ordinary ~net {config with base_url=b.url}
     |> get_ok "another endpoint progresses while A is saturated" |> ignore;
-  ordinary ~sw ~net {config with api_key=LP.Secret.of_string "fixture-alternate-account"}
+  ordinary ~net {config with api_key=LP.Secret.of_string "fixture-alternate-account"}
     |> get_ok "another credential progresses while A is saturated" |> ignore;
   check int "independent endpoint received its actual HTTP request" 1 b.primary_posts;
   check int "independent account received its actual HTTP request" 1 a.other_posts;
@@ -259,7 +259,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   check int "cancelled waiter never sends an HTTP request" 3 a.primary_posts;
   assert_released config;
   a.next_reply <- Rate_limited;
-  (match ordinary ~sw ~net config with
+  (match ordinary ~net config with
    | Ok _ -> fail "ordinary 429 must fail"
    | Error error ->
      (match error with
@@ -267,7 +267,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
       | NetworkError _ | Connect_failed _ | TimeoutError _ | AcceptRejected _
       | ProviderTerminal _ | ProviderFailure _ -> fail "ordinary 429 lost its HTTP status"));
   assert_released config;
-  ordinary ~sw ~net config |> get_ok "ordinary succeeds after 429" |> ignore;
+  ordinary ~net config |> get_ok "ordinary succeeds after 429" |> ignore;
   a.next_reply <- Rate_limited;
   let receipt = ref None in
   let refused = execute_exact ~net ~clock ~on_receipt:(fun value -> receipt := Some value)
@@ -293,7 +293,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   assert_released config)
 
 let test_mixed_undeclared () = with_fixture Undeclared (fun ~work ~sw ~net ~clock ~a ~b config ->
-  let first = fork ~sw (fun () -> ordinary ~sw ~net config |> get_ok "held undeclared ordinary call") in
+  let first = fork ~sw (fun () -> ordinary ~net config |> get_ok "held undeclared ordinary call") in
   Eio.Promise.await a.first_seen;
   let exact = fork ~sw (fun () -> execute_exact ~net ~clock (exact_flow config)
     |> get_ok "undeclared exact call progresses") in
@@ -301,7 +301,7 @@ let test_mixed_undeclared () = with_fixture Undeclared (fun ~work ~sw ~net ~cloc
     |> get_ok "undeclared actual Fusion call progresses") in
   ignore (await_undeclared config exact);
   ignore (await_undeclared config fusion);
-  ordinary ~sw ~net {config with base_url=b.url}
+  ordinary ~net {config with base_url=b.url}
     |> get_ok "independent undeclared endpoint progresses" |> ignore;
   check bool "None does not invent a process allowance" true (a.primary_peak >= 2);
   check int "all undeclared producer routes reached actual HTTP" 3 a.primary_posts;

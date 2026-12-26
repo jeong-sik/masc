@@ -156,7 +156,6 @@ let provider_http_observation_transport transport =
   provider_resource_observation_transport ~kind:Provider_http transport
 
 let observed_http_transport
-    ~sw
     ~net
     ?clock
     ?body_timeout_s
@@ -173,14 +172,12 @@ let observed_http_transport
       ?clock
       ?body_timeout_s
       ?connection_cache:(Provider_connection_cache_ref.for_this_domain ())
-      ~sw
       ~net
       ()
   in
   provider_http_observation_transport http_transport
 
 let transport_for_provider
-    ~sw
     ~net
     ?clock
     ?body_timeout_s
@@ -190,7 +187,7 @@ let transport_for_provider
      the tool-lane resolver and per-request patching, not at transport
      construction. stream_idle_timeout_s rides on the agent options, not here
      (see the note above). *)
-  observed_http_transport ~sw ~net ?clock ?body_timeout_s ()
+  observed_http_transport ~net ?clock ?body_timeout_s ()
 
 (* Typed field first, then the config name. *)
 let runtime_id_of_config (config : config) =
@@ -1509,7 +1506,6 @@ let partial_response_of_stop =
 (* ================================================================ *)
 
 let build_agent
-    ~(sw : Eio.Switch.t)
     ~(net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
     ~(config : config)
     ~wrap_transport
@@ -1523,13 +1519,13 @@ let build_agent
   | Ok clock ->
     let transport =
       wrap_transport
-        (transport_for_provider ~sw ~net ?clock
+        (transport_for_provider ~net ?clock
            ?body_timeout_s:config.body_timeout_s ())
     in
     let config = {config with model_input_projection = validated_model_input_projection config} in
     Ok (Runtime_agent_context.create_agent ~net ~config ~transport ())
 
-let build ~sw ~net ~config = build_agent ~sw ~net ~config ~wrap_transport:Fun.id
+let build ~net ~config = build_agent ~net ~config ~wrap_transport:Fun.id
 
 let dashboard_status_of_stop_reason = function
   | Completed _ -> Dashboard_agent_core_bridge.Success
@@ -1580,7 +1576,6 @@ let record_dashboard_agent_core_response ~config ~run_duration_ms
     - AGENT_CORE no longer enforces cost or cumulative-token budgets; cost is
       observe-only telemetry. *)
 let resume_agent
-    ~(sw : Eio.Switch.t)
     ~(net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
     ~(config : config)
     ~(checkpoint : Agent_core.Checkpoint.t)
@@ -1595,7 +1590,7 @@ let resume_agent
   | Ok clock ->
     let transport =
       wrap_transport
-        (transport_for_provider ~sw ~net ?clock
+        (transport_for_provider ~net ?clock
            ?body_timeout_s:config.body_timeout_s ())
     in
       let prepared_resume =
@@ -1621,8 +1616,8 @@ let resume_agent
           {field="checkpoint.reasoning_replay";
            detail=Agent_core.Agent_checkpoint.resume_error_to_string error}))
 
-let resume_from_checkpoint ~sw ~net ~config ~checkpoint =
-  resume_agent ~sw ~net ~config ~checkpoint ~wrap_transport:Fun.id
+let resume_from_checkpoint ~net ~config ~checkpoint =
+  resume_agent ~net ~config ~checkpoint ~wrap_transport:Fun.id
 
 type classified_advanced_outcome =
   | Advanced_completed of Agent_core.Agent.Advanced.completed
@@ -1765,8 +1760,8 @@ let run_blocks_internal_in_scope
     select_agent_result
       ~checkpoint:agent_core_checkpoint
       ~resume:(fun checkpoint ->
-        resume_agent ~sw ~net ~config ~checkpoint ~wrap_transport)
-      ~build:(fun () -> build_agent ~sw ~net ~config ~wrap_transport)
+        resume_agent ~net ~config ~checkpoint ~wrap_transport)
+      ~build:(fun () -> build_agent ~net ~config ~wrap_transport)
   in
   match agent_result with
   | Error e -> Error (run_failure_of_capture execution_capture e)

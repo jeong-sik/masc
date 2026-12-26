@@ -140,7 +140,6 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
     in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~clock
         ~stream_idle_timeout_s:idle_s
@@ -205,7 +204,7 @@ let check_stream_stall ~frames ~received ~budget ~expected_phase ~expected_timeo
     in
     let telemetry = ref [] in
     let result =
-      Complete.complete_stream ~sw ~net:env#net ~clock ?first_event_timeout_s
+      Complete.complete_stream ~net:env#net ~clock ?first_event_timeout_s
         ?stream_idle_timeout_s ~config:(make_config url) ~messages
         ~on_event:(fun event -> if received event then Eio.Promise.resolve acknowledge ())
         ~on_telemetry:(fun event -> telemetry := event :: !telemetry) ()
@@ -299,7 +298,6 @@ let test_complete_stream_responses_prelude_keeps_first_event_budget () =
     in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~clock:env#clock
         ~stream_idle_timeout_s:0.1
@@ -356,7 +354,6 @@ let test_complete_stream_long_thinking_is_not_cut_off () =
     in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~clock:mock_clock
         ~stream_idle_timeout_s:10.0
@@ -408,7 +405,7 @@ let omitted_idle_test_case ~transport_arm ~kind ~request_path ~content_type ~bod
     in
     let transport =
       if transport_arm
-      then Some (Complete.make_http_transport ~clock:mock_clock ~sw ~net:env#net ())
+      then Some (Complete.make_http_transport ~clock:mock_clock ~net:env#net ())
       else None
     in
     Eio.Fiber.fork ~sw (fun () ->
@@ -420,7 +417,6 @@ let omitted_idle_test_case ~transport_arm ~kind ~request_path ~content_type ~bod
     match
       Eio.Time.with_timeout_exn env#clock 5.0 (fun () ->
         (Complete.complete_stream
-          ~sw
           ~net:env#net
           ~clock:mock_clock
           ?transport
@@ -495,7 +491,6 @@ let test_clock_jump_fixture_fires_explicit_idle_timeout () =
     match
       Eio.Time.with_timeout_exn env#clock 5.0 (fun () ->
         (Complete.complete_stream
-          ~sw
           ~net:env#net
           ~clock:mock_clock
           ~stream_idle_timeout_s:600.0
@@ -543,7 +538,6 @@ let test_complete_stream_unknown_latency_stays_unknown () =
     in
     let result =
       Complete_stream.complete_stream_http
-        ~sw
         ~net:env#net
         ~latency_counter:Complete_common.Unknown_latency
         ~on_telemetry:(fun evt -> telemetry_events := evt :: !telemetry_events)
@@ -628,10 +622,9 @@ let test_complete_stream_transport_arm_idle_timeout () =
     in
     let config = make_config url in
     (* The request-borne deadline is the sole idle-timeout source. *)
-    let transport = Complete.make_http_transport ~clock:env#clock ~sw ~net:env#net () in
+    let transport = Complete.make_http_transport ~clock:env#clock ~net:env#net () in
     match
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~clock:env#clock
         ~stream_idle_timeout_s:0.03
@@ -671,7 +664,6 @@ let test_complete_body_timeout_fires () =
     let t0 = Unix.gettimeofday () in
     (match
        (Complete.complete
-         ~sw
          ~net:env#net
          ~clock:env#clock
          ~config
@@ -713,7 +705,6 @@ let test_complete_body_timeout_does_not_fire_on_fast_response () =
     let config = make_config url in
     (match
        (Complete.complete
-         ~sw
          ~net:env#net
          ~clock:env#clock
          ~config
@@ -776,7 +767,7 @@ let test_complete_sync_uses_only_outer_body_timeout () =
         if not expect_timeout then Eio.Promise.resolve send_body ());
       let outcome =
         Http_request_observer.with_observer observer (fun () ->
-          Complete.complete ~sw ~net:env#net ~clock ~config ~messages ~body_timeout_s:0.5 ())
+          Complete.complete ~net:env#net ~clock ~config ~messages ~body_timeout_s:0.5 ())
       in
       (match outcome.Llm_provider.Completion_outcome.result with
        | Ok response when not expect_timeout ->
@@ -810,7 +801,7 @@ let test_complete_body_timeout_without_clock_rejected_before_request () =
     in
     let config = make_config url in
     (match
-       (Complete.complete ~sw ~net:env#net ~config ~messages ~body_timeout_s:60.0 ()).Llm_provider.Completion_outcome.result
+       (Complete.complete ~net:env#net ~config ~messages ~body_timeout_s:60.0 ()).Llm_provider.Completion_outcome.result
      with
      | Error (Http_error.AcceptRejected _) ->
        check int "request rejected before HTTP I/O" 0 !request_count
@@ -848,7 +839,6 @@ let test_complete_body_timeout_requires_finite_positive_value_before_request () 
       (fun (label, body_timeout_s) ->
          match
            (Complete.complete
-             ~sw
              ~net:env#net
              ~clock:env#clock
              ~config
@@ -863,7 +853,6 @@ let test_complete_body_timeout_requires_finite_positive_value_before_request () 
       invalid_cases;
     (match
        (Complete.complete
-         ~sw
          ~net:env#net
          ~clock:env#clock
          ~config
@@ -896,7 +885,7 @@ let test_complete_without_body_timeout_or_clock_succeeds () =
     @@ fun sw ->
     let url = start_mock_server ~sw ~net:env#net (anthropic_response "unbounded") in
     let config = make_config url in
-    (match (Complete.complete ~sw ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
+    (match (Complete.complete ~net:env#net ~config ~messages ()).Llm_provider.Completion_outcome.result with
      | Ok resp ->
        let text =
          List.filter_map
@@ -916,8 +905,6 @@ let test_complete_without_body_timeout_or_clock_succeeds () =
 let test_complete_injected_transport_without_timeout_is_unbounded () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let calls = ref 0 in
   let response = mock_transport_response "injected unbounded" in
   let transport =
@@ -930,7 +917,7 @@ let test_complete_injected_transport_without_timeout_is_unbounded () =
     }
   in
   match
-    (Complete.complete ~sw ~net:env#net ~transport ~config:(make_config "") ~messages ()).Llm_provider.Completion_outcome.result
+    (Complete.complete ~net:env#net ~transport ~config:(make_config "") ~messages ()).Llm_provider.Completion_outcome.result
   with
   | Ok resp ->
     check
@@ -945,8 +932,6 @@ let test_complete_injected_transport_without_timeout_is_unbounded () =
 let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let calls = ref 0 in
   let response = mock_transport_response "must not run" in
   let transport =
@@ -961,7 +946,6 @@ let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
   let config = make_config "" in
   (match
      (Complete.complete
-       ~sw
        ~net:env#net
        ~transport
        ~config
@@ -984,7 +968,6 @@ let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
     (fun (label, body_timeout_s) ->
        match
          (Complete.complete
-           ~sw
            ~net:env#net
            ~clock:env#clock
            ~transport
@@ -1003,8 +986,6 @@ let test_complete_injected_transport_rejects_invalid_deadlines_before_call () =
 let test_complete_injected_transport_positive_timeout_succeeds () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let calls = ref 0 in
   let response = mock_transport_response "injected bounded" in
   let transport =
@@ -1018,7 +999,6 @@ let test_complete_injected_transport_positive_timeout_succeeds () =
   in
   match
     (Complete.complete
-      ~sw
       ~net:env#net
       ~clock:env#clock
       ~transport
@@ -1036,8 +1016,6 @@ let test_complete_injected_transport_positive_timeout_succeeds () =
 let test_complete_injected_transport_timeout_is_typed () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let observed = ref [] in
   let metrics : Metrics.t =
     { Metrics.noop with on_http_status = (fun ~provider:_ ~model_id:_ ~status ->
@@ -1060,7 +1038,6 @@ let test_complete_injected_transport_timeout_is_typed () =
   in
   match
     (Complete.complete
-      ~sw
       ~net:env#net
       ~clock:env#clock
       ~transport ~metrics
@@ -1086,8 +1063,6 @@ let test_complete_injected_transport_timeout_is_typed () =
 let test_complete_injected_transport_inner_timeout_is_not_relabelled () =
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let calls = ref 0 in
   let response = mock_transport_response "must raise" in
   let transport =
@@ -1102,7 +1077,6 @@ let test_complete_injected_transport_inner_timeout_is_not_relabelled () =
     try
       ignore
         ((Complete.complete
-           ~sw
            ~net:env#net
            ~clock:env#clock
            ~transport

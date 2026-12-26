@@ -50,16 +50,16 @@ let transport ~before_response response = Llm_transport.custom
   ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> before_response (); Ok response) }
 
 let complete ~stream ~config ~before_response response =
-  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+  Eio_main.run (fun env ->
     let transport = transport ~before_response response in
     let result = if stream then
-        Complete.complete_stream ~sw ~net:env#net ~transport ~config
+        Complete.complete_stream ~net:env#net ~transport ~config
           ~messages:[Llm_provider.Types.user_msg "answer"] ~on_event:(fun _ -> ()) ()
-      else Complete.complete ~sw ~net:env#net ~transport ~config
+      else Complete.complete ~net:env#net ~transport ~config
           ~messages:[Llm_provider.Types.user_msg "answer"] () in
     match result.Completion_outcome.result with
     | Ok response -> response
-    | Error _ -> Alcotest.fail "injected completion failed before its pricing observation"))
+    | Error _ -> Alcotest.fail "injected completion failed before its pricing observation")
 
 let check_cost expected response =
   Alcotest.(check (option (float 1e-9))) "cost uses the request-owned price authority"

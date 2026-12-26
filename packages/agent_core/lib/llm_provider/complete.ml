@@ -179,7 +179,6 @@ let start_completion
 ;;
 
 let complete_prepared_sync
-      ~sw
       ~net
       ?clock
       ?(transport : Llm_transport.t option)
@@ -271,7 +270,6 @@ let complete_prepared_sync
               }))
       | None ->
           complete_http
-            ~sw
             ~net
             ?clock
             ~on_http_status
@@ -353,7 +351,6 @@ let complete_prepared_sync
 ;;
 
 let complete
-      ~sw
       ~net
       ?clock
       ?transport
@@ -372,7 +369,6 @@ let complete
   =
   let prepared = prepare_request ~config ~messages ~tools ~trace_context ?capture_id () in
   complete_prepared_sync
-    ~sw
     ~net
     ?clock
     ?transport
@@ -387,7 +383,6 @@ let complete
 ;;
 
 let complete_admitted
-      ~sw
       ~net
       ?clock
       ?transport
@@ -402,7 +397,6 @@ let complete_admitted
   =
   let admitted_body = Prepared_completion_request.admitted_body admitted in
   complete_prepared_sync
-    ~sw
     ~net
     ?clock
     ?transport
@@ -418,7 +412,6 @@ let complete_admitted
 ;;
 
 let complete_serialized
-      ~sw
       ~net
       ?clock
       ?transport
@@ -432,7 +425,6 @@ let complete_serialized
       ()
   =
   complete_prepared_sync
-    ~sw
     ~net
     ?clock
     ?transport
@@ -450,7 +442,6 @@ let complete_serialized
 (* ── Streaming ───────────────────────────────────────── *)
 
 let complete_prepared_stream
-      ~sw
       ~net
       ?clock
       ~admission_bound
@@ -570,7 +561,6 @@ let complete_prepared_stream
           }
       | None ->
         complete_stream_http
-          ~sw
           ~net
           ?clock
           ?stream_idle_timeout_s:request.stream_idle_timeout_s
@@ -651,7 +641,6 @@ let complete_prepared_stream
 ;;
 
 let complete_stream
-      ~sw
       ~net
       ?clock
       ?admission_timeout_s
@@ -685,7 +674,6 @@ let complete_stream
       ()
   in
   complete_prepared_stream
-    ~sw
     ~net
     ?clock
     ~admission_bound:(Declared admission_timeout_s)
@@ -701,7 +689,6 @@ let complete_stream
 ;;
 
 let complete_stream_admitted
-      ~sw
       ~net
       ?clock
       ~admission_window
@@ -718,7 +705,6 @@ let complete_stream_admitted
   =
   let admitted_body = Prepared_completion_request.admitted_body admitted in
   complete_prepared_stream
-    ~sw
     ~net
     ?clock
     ~admission_bound:(Opened admission_window)
@@ -736,7 +722,6 @@ let complete_stream_admitted
 ;;
 
 let complete_stream_serialized
-      ~sw
       ~net
       ?clock
       ?admission_timeout_s
@@ -752,7 +737,6 @@ let complete_stream_serialized
       ()
   =
   complete_prepared_stream
-    ~sw
     ~net
     ?clock
     ~admission_bound:(Declared admission_timeout_s)
@@ -776,7 +760,6 @@ let make_http_transport
       ?body_timeout_s
       ?(connection_cache : Http_connection.cache option)
       ?latency_counter
-      ~sw
       ~net
       ()
   : Llm_transport.t
@@ -784,7 +767,6 @@ let make_http_transport
   { invoke_sync =
       (fun (req : Llm_transport.completion_request) ->
           complete_http
-            ~sw
             ~net
             ?clock
             ?body_timeout_s
@@ -807,7 +789,6 @@ let make_http_transport
           | Caller_observes_stream on_streaming_chunk -> { Metrics.noop with on_streaming_chunk }
         in
         complete_stream_http
-          ~sw
           ~net
           ?clock
           ?on_http_status:req.observe_http_status

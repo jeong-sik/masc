@@ -478,7 +478,7 @@ let test_rendered_image_reaches_verifier_http_request () =
           (match Agent_core.History.to_wire_blocks (Tool_blob_media_store.of_base_path ~base_path) blocks with
            | Error error -> Error (Agent_core.Error.Media error)
            | Ok blocks ->
-             (match (Llm_provider.Complete.complete ~sw ~net ~config:provider
+             (match (Llm_provider.Complete.complete ~net ~config:provider
                       ~messages:[Llm_provider.Types.user_msg_blocks blocks] ()).Llm_provider.Completion_outcome.result with
               | Ok _ -> Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;verdict=Some (AR.Approve "synthetic image delivery receipt only")}
               | Error _ -> Error (Agent_core.Error.Internal "fixture HTTP request failed")))

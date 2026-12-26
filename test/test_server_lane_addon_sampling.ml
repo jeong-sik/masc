@@ -84,7 +84,7 @@ tools-support=false
   let captured = match Runtime.get_runtime_by_id (Runtime.get_default_runtime_id ()) with Some value -> value | None -> fail "runtime missing" in
   load "after" 0.75;
   let text_params = {params with messages=[{S.role=S.User;content=S.Text {type_="text";text="test snapshot"}}]} in
-  ignore (require (Server_lane_addon_sampling.For_testing.attempt_captured ~sw ~net:env#net captured text_params));
+  ignore (require (Server_lane_addon_sampling.For_testing.attempt_captured ~net:env#net captured text_params));
   match !requests with
   | [path, body] ->
     check string "dispatch uses the captured endpoint" "/before/chat/completions" path;
@@ -232,7 +232,7 @@ max_reply_bytes=4194304
   let package = Lane_addon_manifest.load ~path:manifest
     |> Result.map_error Lane_addon_manifest.error_to_string |> require in
   let create ?(store=store) route = Server_lane_addon_sampling.create_handler
-    ~config ~net:env#net ~sw ~store ~instance_id:"installed-analysis-worker" ~package
+    ~config ~net:env#net ~store ~instance_id:"installed-analysis-worker" ~package
     ~binding:(`Assoc ["model_route",`String route]) in
   let broker = require (create "analysis") in
   let handler = require (Lane_addon_sampling.for_worker broker ~package
@@ -335,7 +335,7 @@ max_reply_bytes=4194304
    | `Bad_request | `Thinking | `Missing_model | `Blank_model -> ());
   check bool "unknown route is rejected before HTTP" true (Result.is_error (create "unconfigured"));
   check bool "missing binding route cannot use the host default" true
-    (Result.is_error (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~sw ~store
+    (Result.is_error (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~store
       ~instance_id:"installed-analysis-worker" ~package ~binding:(`Assoc [])));
   let foreign = Store.create ~root:(Filename.concat root "foreign-store") in
   check bool "another workspace store cannot borrow the host factory" true
@@ -418,7 +418,7 @@ max_reply_bytes=4194304
   let calls = ref [] and starts = ref [] and invocations = ref 0 in
   let factory ~sw ~store ~instance_id ~package ~binding =
     calls := (instance_id, sw) :: !calls;
-    Result.bind (Server_lane_addon_sampling.create_handler ~config ~net:env#net ~sw
+    Result.bind (Server_lane_addon_sampling.create_handler ~config ~net:env#net
         ~store ~instance_id ~package ~binding) (fun _broker ->
       Lane_addon_sampling.create ~store ~instance_id ~package ~route:"fixture"
         ~invoke:(fun ~route:_ ~request:_ _params ->

@@ -558,7 +558,6 @@ end
 (** {1 Build / resume / run} *)
 
 val build :
-  sw:Eio.Switch.t ->
   net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   config:config ->
   (Agent_core.Agent.t, Agent_core.Error.t) result
@@ -568,7 +567,6 @@ val build :
     nested tool-result media, against this build's input capability snapshot. *)
 
 val resume_from_checkpoint :
-  sw:Eio.Switch.t ->
   net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   config:config ->
   checkpoint:Agent_core.Checkpoint.t ->

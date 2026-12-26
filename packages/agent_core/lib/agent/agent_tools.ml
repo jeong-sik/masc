@@ -1103,7 +1103,6 @@ exception Abort_tool_dispatch
 
 let execute_scheduled_tool
       ~context
-      ~tools:_
       ~tool_index
       ~(hooks : Hooks.hooks)
       ~event_bus
@@ -1580,7 +1579,6 @@ let execute_tools
   let run_one =
     execute_scheduled_tool
       ~context
-      ~tools
       ~tool_index
       ~hooks
       ~event_bus

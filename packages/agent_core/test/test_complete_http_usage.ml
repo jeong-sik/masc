@@ -25,7 +25,6 @@ let test_complete_stream_openai_captures_llama_server_timings () =
     let events = ref [] in
     let result =
       (Complete.complete_stream
-        ~sw
         ~net:env#net
         ~config:(make_openai_config url)
         ~messages
@@ -106,7 +105,6 @@ let test_complete_stream_openai_backfills_llama_timings_cache_n_on_split_chunks 
     in
     let result =
       (Complete.complete_stream
-         ~sw
          ~net:env#net
          ~config:(make_openai_config url)
          ~messages
@@ -142,9 +140,9 @@ let test_complete_stream_metrics route () =
     let transport =
       match route with
       | `Direct -> None
-      | `Injected -> Some (Complete.make_http_transport ~sw ~net:env#net ())
+      | `Injected -> Some (Complete.make_http_transport ~net:env#net ())
       | `Forwarded ->
-        let http = Complete.make_http_transport ~sw ~net:env#net () in
+        let http = Complete.make_http_transport ~net:env#net () in
         (* The worker predates the caller's dispatch and fiber bindings. *)
         let work, submit = Eio.Promise.create () in
         let result = Eio.Fiber.fork_promise ~sw (fun () -> (Eio.Promise.await work) ()) in
@@ -186,7 +184,7 @@ let test_complete_stream_metrics route () =
     in
     let on_event _evt = () in
     match
-      (Complete.complete_stream ~sw ~net:env#net ?transport ~config ~messages
+      (Complete.complete_stream ~net:env#net ?transport ~config ~messages
          ~on_event ~on_telemetry ~metrics ()).Llm_provider.Completion_outcome.result
     with
     | Ok _ ->
@@ -260,7 +258,7 @@ let exercise_gap_summary ~extra check_summary () =
       | _ -> ()
     in
     let outcome =
-      Complete.complete_stream ~sw ~net:env#net ~clock ~config:(make_config url)
+      Complete.complete_stream ~net:env#net ~clock ~config:(make_config url)
         ~messages ~metrics ~on_telemetry ~on_event ()
     in
     (match outcome.result with
@@ -369,7 +367,7 @@ let test_stream_clock_discontinuity scenario () =
       | _ -> ()
     in
     let outcome =
-      Complete.complete_stream ~sw ~net:env#net ~clock ~config:(make_config url)
+      Complete.complete_stream ~net:env#net ~clock ~config:(make_config url)
         ~messages ~metrics ~on_telemetry ~on_event ()
     in
     let response = match outcome.result with Ok value -> value | Error _ -> fail "stream failed" in
@@ -428,7 +426,7 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
         in
         let outcome =
           if stream then
-            Complete.complete_stream ~sw ~net:env#net ~config ~messages ~metrics
+            Complete.complete_stream ~net:env#net ~config ~messages ~metrics
               ~on_telemetry:(function
                 | Telemetry_event.Prefill_complete { cache_hit; _ } -> prefill := Some cache_hit
                 | _ -> ())
@@ -437,7 +435,7 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
                 match event with
                 | Types.MessageDelta { usage = Some delta; _ } -> last_delta := Some delta
                 | _ -> ()) ()
-          else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
+          else Complete.complete ~net:env#net ~config ~messages ~metrics ()
         in
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
@@ -734,7 +732,7 @@ data: |} ^ trailer ^ "\n\n"
       if Complete_stream_acc.message_stopped replay then after_stop := true;
       Complete_stream_acc.accumulate_event replay event
     in
-    let result = Complete.complete_stream ~sw ~net:env#net ~config:(make_openai_config url)
+    let result = Complete.complete_stream ~net:env#net ~config:(make_openai_config url)
         ~messages ~on_event () in
     check bool "delivered MessageStop" true (Complete_stream_acc.message_stopped replay);
     verify !after_stop result.Completion_outcome.result (Complete_stream_acc.finalize_stream_acc replay);
@@ -971,7 +969,7 @@ let test_prelude_conflicting_cache_evidence () =
         | Types.SSEParseFailed { reason; _ } -> conflicts := reason :: !conflicts
         | _ -> ()
       in
-      let outcome = Complete.complete_stream ~sw ~net:env#net ~config:(config_of url)
+      let outcome = Complete.complete_stream ~net:env#net ~config:(config_of url)
         ~messages ~on_event () in
       (match outcome.Llm_provider.Completion_outcome.result with
        | Ok _ -> fail "different start evidence was accepted as a replay"
@@ -1505,7 +1503,7 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
         let delta = ref None and prefill = ref None in
         let outcome =
           if stream then
-            Complete.complete_stream ~sw ~net:env#net ~config ~messages
+            Complete.complete_stream ~net:env#net ~config ~messages
               ~on_telemetry:(function
                 | Telemetry_event.Prefill_complete { prompt_eval_tokens; cache_hit; _ } ->
                   prefill := Some (prompt_eval_tokens, cache_hit)
@@ -1513,7 +1511,7 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
               ~on_event:(function
                 | Types.MessageDelta { usage = Some u; _ } -> delta := Some (u.input_tokens, u.cache_read_input_tokens)
                 | _ -> ()) ()
-          else Complete.complete ~sw ~net:env#net ~config ~messages () in
+          else Complete.complete ~net:env#net ~config ~messages () in
         (match outcome.Llm_provider.Completion_outcome.result with
          | Error _ -> failf "ollama %s failed" label
          | Ok resp ->

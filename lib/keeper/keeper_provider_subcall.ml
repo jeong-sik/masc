@@ -23,7 +23,6 @@ let complete ?override ~sw ~net ~clock ~config ~messages ?tools () =
   | Some complete -> complete ~sw ~net ~clock ~config ~messages ?tools ()
   | None ->
     (Llm_provider.Complete.complete
-      ~sw
       ~net
       ~clock
       ?body_timeout_s:(Keeper_runtime_resolved.body_timeout_override_sec ())
@@ -43,7 +42,7 @@ let complete_image_after_admission
       ?(override : complete_fn option) ~sw ~net ~clock ~config ~prepare () =
   let open Llm_provider in
   let native =
-    Complete.make_http_transport ~sw ~net ~clock
+    Complete.make_http_transport ~net ~clock
       ?body_timeout_s:(Keeper_runtime_resolved.body_timeout_override_sec ()) ()
   in
   let preparation = ref None in
@@ -68,7 +67,7 @@ let complete_image_after_admission
   (* Complete owns the permit and whole-call deadline. Only the prepared
      request passed from invoke_sync reaches the native transport. *)
   let outcome =
-    Complete.complete ~sw ~net ~clock ~transport ~config ~messages:[]
+    Complete.complete ~net ~clock ~transport ~config ~messages:[]
       ~call_timeout_s:(Keeper_runtime_resolved.provider_call_deadline_sec ()) ()
   in
   match !preparation, outcome.Completion_outcome.result with

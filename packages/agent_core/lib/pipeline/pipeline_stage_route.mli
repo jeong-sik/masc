@@ -17,8 +17,7 @@ val admit_provider_attempt
     Body-only calls keep their per-call timeouts. Stream frames remain attached
     to their request until that request is superseded or answers. *)
 val dispatch
-  :  sw:Eio.Switch.t
-  -> ?clock:_ Eio.Time.clock
+  :  ?clock:_ Eio.Time.clock
   -> strategy:Pipeline_common.api_strategy
   -> ?capture_id:string
   -> trace_context:(string * string) list

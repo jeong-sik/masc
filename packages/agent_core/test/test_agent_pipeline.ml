@@ -503,7 +503,7 @@ data: [DONE]
     let transport =
       Option.map
         (fun connection_cache ->
-           Llm_provider.Complete.make_http_transport ~clock:env#clock ~connection_cache ~sw ~net ())
+           Llm_provider.Complete.make_http_transport ~clock:env#clock ~connection_cache ~net ())
         cache
     in
     let streaming_capabilities =

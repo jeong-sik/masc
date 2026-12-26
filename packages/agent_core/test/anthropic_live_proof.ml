@@ -178,13 +178,10 @@ let () =
     (String.concat "; " (List.map Reasoning_effort.to_string efforts));
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
   let sync ?tools ~config messages =
     (Llm_provider.Complete.complete
-      ~sw
       ~net
       ~clock
       ~body_timeout_s
@@ -195,7 +192,6 @@ let () =
   in
   let stream ?tools ~config messages =
     (Llm_provider.Complete.complete_stream
-      ~sw
       ~net
       ~clock
       ~body_timeout_s

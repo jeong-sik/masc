@@ -202,7 +202,7 @@ let attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_
          (fun error -> Fusion_types.Bridge_error (Tool_bridge.schema_error_to_string error))
          tools)
       (fun tools ->
-        Fusion_agent_core.build_agent ~sw ~net ~system_prompt:judge_system_prompt
+        Fusion_agent_core.build_agent ~net ~system_prompt:judge_system_prompt
           ?event_bus ~tools ?max_tokens ?timeout_s
           ~provider_config_transform:apply_fusion_judge_output_contract
           runtime_id)

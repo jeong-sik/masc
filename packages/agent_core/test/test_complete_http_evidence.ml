@@ -33,17 +33,17 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
           let response, provenance =
             if public then
               let transport = if via_transport then
-                Some (Complete.make_http_transport ~sw ~net:env#net ()) else None in
+                Some (Complete.make_http_transport ~net:env#net ()) else None in
               let outcome = if stream then
-                Complete.complete_stream ~sw ~net:env#net ?transport
+                Complete.complete_stream ~net:env#net ?transport
                   ?request_wire_observer:observer ~config ~messages
                   ~on_event:(fun _ -> ()) ()
               else
-                Complete.complete ~sw ~net:env#net ?transport
+                Complete.complete ~net:env#net ?transport
                   ?request_wire_observer:observer ~config ~messages () in
               outcome.result, outcome.request_provenance
             else if via_transport then
-              let transport = Complete.make_http_transport ~sw ~net:env#net () in
+              let transport = Complete.make_http_transport ~net:env#net () in
               let request = transport_request config observer in
               if stream then
                 let outcome = transport.invoke_stream ~on_event:(fun _ -> ()) request in
@@ -52,12 +52,12 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
                 let outcome = transport.invoke_sync request in
                 outcome.result.response, outcome.request_provenance
             else if stream then
-              let outcome = Complete_stream.complete_stream_http ~sw ~net:env#net
+              let outcome = Complete_stream.complete_stream_http ~net:env#net
                   ?request_wire_observer:observer ~config ~messages ~tools:[]
                   ~on_event:(fun _ -> ()) () in
               outcome.result, outcome.request_provenance
             else
-              let outcome = Complete_sync.complete_http ~sw ~net:env#net
+              let outcome = Complete_sync.complete_http ~net:env#net
                   ?request_wire_observer:observer ~config ~messages ~tools:[] () in
               let response, _latency = outcome.result in
               response, outcome.request_provenance
@@ -115,18 +115,18 @@ let test_observation_and_provenance_name_the_digest_of_the_sent_body () =
               | Ok serialized -> serialized
               | Error _ -> fail "fixture serialization failed" in
             if stream then
-              (Complete.complete_stream_serialized ~sw ~net:env#net
+              (Complete.complete_stream_serialized ~net:env#net
                  ~request_wire_observer serialized ~on_event:(fun _ -> ()) ())
                 .request_provenance
             else
-              (Complete.complete_serialized ~sw ~net:env#net
+              (Complete.complete_serialized ~net:env#net
                  ~request_wire_observer serialized ()).request_provenance
           else if stream then
-            (Complete_stream.complete_stream_http ~sw ~net:env#net
+            (Complete_stream.complete_stream_http ~net:env#net
                ~request_wire_observer ~config ~messages ~tools:[]
                ~on_event:(fun _ -> ()) ()).request_provenance
           else
-            (Complete_sync.complete_http ~sw ~net:env#net
+            (Complete_sync.complete_http ~net:env#net
                ~request_wire_observer ~config ~messages ~tools:[] ()).request_provenance
         in
         let sent = match !captured with Some body -> body
@@ -170,7 +170,7 @@ let test_custom_transport_outcome () =
 ;;
 
 let test_native_completion_before_serialization () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_main.run @@ fun env ->
   let config = Provider_config.make ~kind:Anthropic
       ~model_id:"receipt-required-missing" ~base_url:"http://127.0.0.1:1" () in
   let check_provenance = function
@@ -179,13 +179,13 @@ let test_native_completion_before_serialization () =
     | Completion_outcome.External_unobserved
     | Completion_outcome.Interrupted_unobserved -> fail "failed serializer invented a receipt"
   in
-  let sync = Complete_sync.complete_http ~sw ~net:env#net
+  let sync = Complete_sync.complete_http ~net:env#net
       ~config ~messages ~tools:[] () in
   check_provenance sync.request_provenance;
   (match fst sync.result with
    | Error (Http_error.AcceptRejected _) -> ()
    | Error _ | Ok _ -> fail "missing required limit must fail before dispatch");
-  let stream = Complete_stream.complete_stream_http ~sw ~net:env#net
+  let stream = Complete_stream.complete_stream_http ~net:env#net
       ~config ~messages ~tools:[] ~on_event:(fun _ -> ()) () in
   check_provenance stream.request_provenance;
   match stream.result with
@@ -194,14 +194,14 @@ let test_native_completion_before_serialization () =
 ;;
 
 let test_public_unobserved_and_preflight () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_main.run @@ fun env ->
   let config = make_config "http://not-observed.invalid" in
   let transport = make_transport (Ok (mock_transport_response "custom")) in
   List.iter (fun stream ->
     let outcome = if stream then
-      Complete.complete_stream ~sw ~net:env#net ~config ~messages ~transport
+      Complete.complete_stream ~net:env#net ~config ~messages ~transport
         ~on_event:(fun _ -> ()) ()
-    else Complete.complete ~sw ~net:env#net ~config ~messages ~transport () in
+    else Complete.complete ~net:env#net ~config ~messages ~transport () in
     (match outcome.request_provenance with
      | Completion_outcome.External_unobserved -> ()
      | Completion_outcome.Not_serialized | Completion_outcome.Serialized _
@@ -213,9 +213,9 @@ let test_public_unobserved_and_preflight () =
     ~model_id:"receipt-required-missing" ~base_url:"http://127.0.0.1:1" () in
   List.iter (fun stream ->
     let outcome = if stream then
-      Complete.complete_stream ~sw ~net:env#net ~config:missing ~messages
+      Complete.complete_stream ~net:env#net ~config:missing ~messages
         ~on_event:(fun _ -> ()) ()
-    else Complete.complete ~sw ~net:env#net ~config:missing ~messages () in
+    else Complete.complete ~net:env#net ~config:missing ~messages () in
     (match outcome.request_provenance with
      | Completion_outcome.Not_serialized -> ()
      | Completion_outcome.Serialized _
@@ -227,7 +227,7 @@ let test_public_unobserved_and_preflight () =
 ;;
 
 let test_prepared_rejection_retains_serialization () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_main.run @@ fun env ->
   let config = make_config "http://127.0.0.1:1" in
   let prepared = Complete.prepare_request ~config ~messages () in
   List.iter (fun stream ->
@@ -235,10 +235,10 @@ let test_prepared_rejection_retains_serialization () =
       | Ok request -> request
       | Error _ -> fail "fixture must admit a serialized body" in
     let outcome = if stream then
-      Complete.complete_stream_serialized ~sw ~net:env#net serialized
+      Complete.complete_stream_serialized ~net:env#net serialized
         ~admission_timeout_s:(-1.) ~on_event:(fun _ -> ()) ()
     else
-      Complete.complete_serialized ~sw ~net:env#net serialized
+      Complete.complete_serialized ~net:env#net serialized
         ~call_timeout_s:(-1.) () in
     (match outcome.result with
      | Error (Http_error.AcceptRejected _) -> ()
@@ -254,15 +254,15 @@ let test_prepared_rejection_retains_serialization () =
 ;;
 
 let test_prepared_wrong_mode_retains_serialization () =
-  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_main.run @@ fun env ->
   let config = make_config "http://127.0.0.1:1" in
   let prepared = Complete.prepare_request ~config ~messages () in
   List.iter (fun stream ->
     let serialized = match Complete.admit_request_body ~stream prepared with
       | Ok request -> request | Error _ -> fail "fixture serialization failed" in
     let outcome = if stream then
-      Complete.complete_serialized ~sw ~net:env#net serialized ()
-    else Complete.complete_stream_serialized ~sw ~net:env#net serialized
+      Complete.complete_serialized ~net:env#net serialized ()
+    else Complete.complete_stream_serialized ~net:env#net serialized
       ~on_event:(fun _ -> ()) () in
     (match outcome.result with
      | Error (Http_error.AcceptRejected _) -> ()
@@ -299,7 +299,7 @@ let test_http_transport_sends_the_admitted_body () =
           else start_mock_server ~sw ~net:env#net ~capture_body:captured
               (anthropic_response "ok") in
         let config = make_config url in
-        let http = Complete.make_http_transport ~sw ~net:env#net () in
+        let http = Complete.make_http_transport ~net:env#net () in
         let handed = ref None in
         let replacement = "replaced by the wrapper" in
         let admitted_capture_id = "capture-at-admission" in
@@ -325,10 +325,10 @@ let test_http_transport_sends_the_admitted_body () =
           | Error _ -> fail "fixture serialization failed" in
         let outcome =
           if stream then
-            Complete.complete_stream_serialized ~sw ~net:env#net ~transport
+            Complete.complete_stream_serialized ~net:env#net ~transport
               ~request_wire_observer serialized ~on_event:(fun _ -> ()) ()
           else
-            Complete.complete_serialized ~sw ~net:env#net ~transport
+            Complete.complete_serialized ~net:env#net ~transport
               ~request_wire_observer serialized () in
         (match outcome.result with
          | Ok _ -> ()
@@ -379,7 +379,7 @@ let test_prepared_work_timeout_retains_serialization () =
     let prepared = Complete.prepare_request ~config ~messages () in
     let serialized = match Complete.admit_request_body ~stream:false prepared with
       | Ok request -> request | Error _ -> fail "fixture serialization failed" in
-    let outcome = Complete.complete_serialized ~sw ~net:env#net ~clock
+    let outcome = Complete.complete_serialized ~net:env#net ~clock
       ~call_timeout_s:1. serialized () in
     (match outcome.result with
      | Error (Http_error.TimeoutError {phase=Http_error.Non_streaming_body;_}) -> ()
@@ -441,11 +441,11 @@ output_per_million = %.1f
           else start_mock_server ~sw ~net:env#net ~on_request body in
         let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"http-price"
             ~model_id:"priced-http-model" ~base_url () in
-        let transport = if via_transport then Some (Complete.make_http_transport ~sw ~net:env#net ())
+        let transport = if via_transport then Some (Complete.make_http_transport ~net:env#net ())
           else None in
-        let result = if stream then Complete.complete_stream ~sw ~net:env#net ?transport
+        let result = if stream then Complete.complete_stream ~net:env#net ?transport
             ~config ~messages:[Types.user_msg "answer"] ~on_event:(fun _ -> ()) ()
-          else Complete.complete ~sw ~net:env#net ?transport ~config
+          else Complete.complete ~net:env#net ?transport ~config
             ~messages:[Types.user_msg "answer"] () in
         (match result.Completion_outcome.result with
          | Error _ -> fail "native pricing completion failed"

@@ -9,12 +9,6 @@ open Result.Syntax
     via local aliases so existing tests and call sites remain unchanged while
     the file is split by stage responsibility. *)
 
-let _stage_log = Log.create ~module_name:"pipeline_stage_prepare" ()
-
-(* Shared with Pipeline via Pipeline_common (re-raises Eio cancellation);
-   the thin wrapper keeps this module's log label. *)
-let safe_publish bus event = Pipeline_common.safe_publish ~log:_stage_log bus event
-
 let stage_input ?raw_trace_run ?clock ~turn agent =
   let ts = Pipeline_common.timestamp_now ?clock () in
   set_lifecycle agent ~ready_at:ts Ready;
@@ -44,7 +38,7 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
        let after () =
          match agent.options.event_bus with
          | Some bus ->
-           safe_publish bus
+           Event_bus.publish bus
              (Event_bus.mk_event
                 (ElicitationCompleted
                    { agent_name = agent.state.config.name
@@ -169,7 +163,7 @@ let stage_parse ?raw_trace_run ~turn agent =
   in
   (match Pipeline_common.transient_event_bus agent with
    | Some bus ->
-     safe_publish
+     Event_bus.publish
        bus
        { meta =
            Event_bus.mk_envelope
@@ -198,7 +192,7 @@ let stage_parse ?raw_trace_run ~turn agent =
      store-free runs report successful assistant collection. *)
   (match Pipeline_common.transient_event_bus agent with
    | Some bus ->
-     safe_publish
+     Event_bus.publish
        bus
        { meta =
            Event_bus.mk_envelope

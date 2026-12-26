@@ -14,8 +14,7 @@ val record_streaming_metrics : Metrics.t -> Telemetry_event.t -> unit
 (** The metrics that are read off telemetry: the time to the first chunk. *)
 
 val complete_stream_http
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  :  net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> ?clock:_ Eio.Time.clock
   -> ?latency_counter:Complete_common.latency_counter
   -> ?stream_idle_timeout_s:float

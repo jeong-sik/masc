@@ -491,7 +491,6 @@ let rec send call attempt =
 ;;
 
 let complete_http
-      ~sw:_
       ~net
       ?clock
       ?on_http_status

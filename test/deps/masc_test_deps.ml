@@ -332,6 +332,64 @@ let with_judges_told_more f =
   with_saved_value File_setting.judge_reads_instructions_and_results.store_name "true" f
 ;;
 
+(* A pending turn shared by the CLI and patch judges. One extra call is too
+   large even by itself. It displaces the first ordinary call only for a judge
+   allowed to read more. All calls have the same operation name. *)
+module Judge_turn = struct
+  module Evidence = Masc.Keeper_gate_causal_context
+
+  let initial = `Assoc [ "user_message", `String "tell the others" ]
+  let returned = "the page of the day"
+  let description = "Starts a show."
+
+  let expected ~reads_results =
+    let call input =
+      `Assoc
+        ([ "operation", `String "read"; "input", `String input; "disposition", `String "completed" ]
+         @ if reads_results then [ "returned", `String returned ] else [])
+    in
+    let first = if reads_results then "additional page" else "original page" in
+    `Assoc
+      ([ "initial", initial
+       ; "completed_tool_calls", `List [ call first; call "recent page" ]
+       ; "completed_tool_calls_omitted", `Int (if reads_results then 2 else 0)
+       ]
+       @ if reads_results then [ "tool_description", `String description ] else [])
+  ;;
+
+  let capture ~base_path ~keeper_name =
+    with_judges_told_more @@ fun () ->
+    let turn =
+      Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
+    in
+    let ordinary input =
+      Evidence.record turn
+        (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
+           (Tool_result.Completed ()))
+    and additional input =
+      let answer = Ok { Agent_core.Types.content = returned; content_blocks = None; _meta = None } in
+      Evidence.record turn
+        (Evidence.answered_call ~operation:"read" ~input:(`String input) answer
+           (Tool_result.Completed ()))
+    in
+    ordinary "original page";
+    additional (String.make Evidence.evidence_budget_bytes 'x');
+    additional "additional page";
+    ordinary "recent page";
+    Alcotest.check (Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal)
+      "the default budget only counts ordinary calls" (expected ~reads_results:false)
+      ((Evidence.snapshot turn).snapshot ());
+    let context = Evidence.for_judge ~base_path ~keeper_name ~tool_description:description turn in
+    let saved = context.snapshot () in
+    let open Yojson.Safe.Util in
+    Alcotest.check Alcotest.(list string) "one copy of each retained input"
+      [ "original page"; "additional page"; "recent page" ]
+      (saved |> member "completed_tool_calls" |> to_list
+       |> List.map (fun call -> call |> member "input" |> to_string));
+    { context with snapshot = (fun () -> saved) }
+  ;;
+end
+
 (** The setting [full_key] as the settings page reads it, from a new workspace
     whose runtime.toml is [runtime_toml]. *)
 let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_spec =

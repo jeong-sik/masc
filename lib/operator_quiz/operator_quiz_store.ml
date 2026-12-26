@@ -133,12 +133,25 @@ let others (session : Session.t) sessions =
 
 (* What the author is told of and what a question may ask again are this one
    list, so an item whose question is still open is in neither. *)
-let history session sessions =
-  let others = others session sessions in
-  let* items = Grading.items others in
+let authorized_history scopes sessions =
+  let* items = Grading.items sessions in
+  (* An item's prompt can combine facts from the author's whole input.
+     Keep all its evidence in the score history, but never teach from it
+     again if one of the contributing sessions has lost permission. *)
+  let module Blocked = Set.Make (String) in
+  let blocked = List.fold_left (fun blocked (session : Session.t) ->
+      if Study.covers scopes session.study then blocked
+      else List.fold_left (fun acc (posed : Event.Posed.t) -> Blocked.add posed.item_id acc)
+          blocked session.posed) Blocked.empty sessions in
+  let items = List.filter (fun (item : Grading.item) -> not (Blocked.mem item.item_id blocked)) items in
   let asks (other : Session.t) (item : Grading.item) =
     List.exists (fun (posed : Event.Posed.t) -> String.equal posed.item_id item.item_id) other.posed in
-  Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks others items)
+  Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks sessions items)
+
+let history (session : Session.t) sessions =
+  match session.study with
+  | Some study -> authorized_history study.scopes (others session sessions)
+  | None -> Ok []
 
 let rec before session_id = function
   | [] -> []
@@ -148,18 +161,34 @@ let rec before session_id = function
 let next_read_id (session : Session.t) =
   Printf.sprintf "%s-read-%d" session.session_id (List.length session.material)
 
+let starts_at (session : Session.t) =
+  match session.study with
+  | Some { mode = Study.Read { initial_window_hours = Some hours; _ }; _ } ->
+    max 0. (session.opened_at -. (Float.of_int hours *. 3600.))
+  | Some { mode = Study.Read { initial_window_hours = None; _ } | Study.Review _; _ }
+  | None -> session.opened_at
+
 let next_read store (session : Session.t) sessions =
   (* A session reached asked when it posed questions, even if the host later
      refused its ask, so the start of a session never moves. Material of a
      session that failed before asking is read again. *)
-  let earlier = List.map (fun (earlier : Session.t) -> (earlier.posed <> [], fun () -> cursor_reads store earlier))
-      (before session.session_id sessions) in
-  let first_opened = match sessions with (first : Session.t) :: _ -> first.opened_at | [] -> session.opened_at in
-  let start grant =
-    let* after = Read.last_cursor grant earlier in
+  let earlier = before session.session_id sessions in
+  let start (grant : Addon_records.Grant.t) =
+    let same_source (other : Session.t) = match session.study, other.study with
+      | Some study, Some { mode = Study.Read _; scopes } ->
+        (match List.assoc_opt grant.source_id study.scopes with
+         | Some scope -> List.assoc_opt grant.source_id scopes = Some scope
+         | None -> false)
+      | Some _, (Some { mode = Study.Review _; _ } | None) | None, _ -> false in
+    let matching = List.filter same_source earlier in
+    let previous = List.map (fun (prior : Session.t) ->
+        prior.posed <> [], fun () -> cursor_reads store prior) matching in
+    let* after = Read.last_cursor grant previous in
     match after with
     | Some cursor -> Ok (Request.After (Some cursor))
-    | None -> Ok (Request.Since first_opened) in
+    | None ->
+      let first = match matching with first :: _ -> first | [] -> session in
+      Ok (Request.Since (starts_at first)) in
   let* reads = reads store session in
   Read.next_read ~request_id:(next_read_id session)
     session.grants reads ~start

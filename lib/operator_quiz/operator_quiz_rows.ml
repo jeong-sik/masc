@@ -53,6 +53,9 @@ let session_row (session : Session.t) scope =
       "failure", (match Session.failure session with Some failure -> Failure.to_json failure | None -> `Null);
       "superseded_by", Json_encode.string_opt (Session.superseded_by session);
       "answered_at", (match answer with Some answer -> `Float answer.answered_at | None -> `Null) ] in
+  let fields = match session.study with
+    | None -> fields
+    | Some study -> ("mode", `String (Study.name study.mode)) :: fields in
   let title = match session.state with
     | Session.Writing -> "작성 중"
     | Session.Asked -> "답을 기다리는 중"

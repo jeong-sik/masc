@@ -22,6 +22,8 @@ type t = private {
   grants : Addon_records.Grant.t list;
   language : string;
   opened_at : float;
+  study : Operator_quiz_parts.Study.t option;
+      (** The requested mode and the identity of each authorized source, if recorded. *)
   state : state;
   material : Event.Material_read.t list;
   requests : Event.Exact_requested.t list;
@@ -38,8 +40,9 @@ val fold : Event.t list -> (t list, [> Addon_records.Errors.log_error ]) result
 (** Sessions in the order they were opened. History that contradicts
     itself, an event for a session that cannot take it, is refused in the
     0.6.x Python worker's words: the package wrote it, so a reader that
-    skipped it would hide a fault. Opening a session supersedes the one
-    still writing.
+    skipped it would hide a fault. A new reading session supersedes the
+    one still writing. A review uses the
+    retained questions, leaving an active writer untouched.
     A choice answer to a question asked with a rubric is refused. *)
 
 val state_name : state -> string
@@ -51,6 +54,9 @@ val superseded_by : t -> string option
 
 val ask_id : t -> string option
 (** The ask its questions were posed under, once one was posed. *)
+
+val repeat : session_id:string -> number:int -> Event.Posed.t -> Event.Posed.t
+(** A fresh ask and question identity, preserving the item, key and evidence. *)
 
 val grading_of : t -> string -> Event.grading list
 (** The grading events of one question, in log order. *)

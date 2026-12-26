@@ -61,6 +61,10 @@ val read_author : t -> Event.Exact_requested.t -> (Yojson.Safe.t, [> error ]) re
 val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 (** The session's reads, each with what the listing keeps of its result. *)
 
+val authorized_history :
+  Operator_quiz_parts.Study.scopes -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
+(** Items safe to ask again under the given record grants. *)
+
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
 (** The review items the other sessions posed, without those that an open
     question is about ({!Quiz_course_laws.free_to_ask}). Only a session that
@@ -75,7 +79,8 @@ val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t opt
 (** The session's next read, or [None] when everything is read. A grant's
     first page starts after the cursor the last earlier session that posed
     questions left on it, skipping a cursor the host refused, or else at
-    the opening of the first session. *)
+    the start of the first read window under that exact grant. A review
+    neither opens a read window nor changes any cursor. *)
 
 val material :
   t -> Session.t -> history:Operator_quiz_grading.item list -> (Addon_records.Material.t list, [> error ]) result

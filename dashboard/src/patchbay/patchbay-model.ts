@@ -1089,6 +1089,34 @@ function pushAdjEdge(adj: Map<string, string[]>, fromKey: string, toKey: string)
   adj.set(fromKey, list)
 }
 
+/** Fusion_seat_graph.validate_preset runs a panel only on a path from
+ * the preset's input to its output. Unplugged seats remain in the draft. */
+export function panelAnswerCapacity(
+  preset: string,
+  utilities: readonly PatchbayUtility[],
+  cables: readonly PatchbayCable[],
+): { total: number; connected: number } {
+  const seats = utilities.filter(isFusionSeat).filter((seat) => seat.fusionPreset === preset)
+  const panels = seats.filter((seat) => seat.kind === 'FUSION_PANEL')
+  const input = seats.find((seat) => seat.kind === 'FUSION_INPUT')
+  const output = seats.find((seat) => seat.kind === 'FUSION_OUTPUT')
+  const total = panels.length
+  if (!input || !output) return { total, connected: 0 }
+
+  const ids = new Set(seats.map((seat) => seat.id))
+  const edges = new Map<string, string[]>()
+  for (const cable of cables) {
+    const from = parseOutJack(cable.fromJack)
+    const to = parseInJack(cable.toJack)
+    if (from?.owner.kind !== 'utility' || from.port.kind !== 'utility_fire'
+      || to?.target.kind !== 'utility' || to.port.kind !== 'utility_trigger') continue
+    if (ids.has(from.owner.id) && ids.has(to.target.id)) pushAdjEdge(edges, from.owner.id, to.target.id)
+  }
+  const connected = panels.filter(({ id }) =>
+    canReach(input.id, id, edges) && canReach(id, output.id, edges)).length
+  return { total, connected }
+}
+
 function addScopedTurnlessEdges(
   cables: readonly PatchbayCable[],
   scope: string,

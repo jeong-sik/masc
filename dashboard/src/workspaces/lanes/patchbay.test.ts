@@ -60,6 +60,7 @@ import {
   humanGateLabel,
   isFusionSeat,
   LIVE_SIGNAL_WINDOW_SEC,
+  panelAnswerCapacity,
   parseFilterExpr,
   parseGateExpr,
   parseInJack,
@@ -3931,6 +3932,15 @@ describe('PatchbayRack DOM integration', () => {
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
       ],
     }
+    const connectedWithout = (removed: string) => panelAnswerCapacity(
+      'workshop', utilities, patch.cables.filter(({ id }) => id !== removed),
+    )
+    expect(connectedWithout('input-b')).toEqual({ total: 2, connected: 1 })
+    expect(connectedWithout('first-final')).toEqual({ total: 2, connected: 0 })
+    expect(connectedWithout('final-output')).toEqual({ total: 2, connected: 0 })
+    expect(panelAnswerCapacity('workshop', utilities, [
+      ...patch.cables, wire('a-direct', 'panel-1', 'final-judge'),
+    ])).toEqual({ total: 2, connected: 2 })
     await mountRack({ ...snapshot, templates: [{ templateId: patch.id, patch, groups: [], card: null }] }, { savedCalls })
     const click = async (selector: string) => {
       const el = container.querySelector(selector)
@@ -3940,6 +3950,8 @@ describe('PatchbayRack DOM integration', () => {
     const jack = (address: string) => click(`[data-testid="pb-jack-${address}"]`)
     await openPresetMenu()
     await click('[data-testid="pb-template-fusion-workshop"]')
+    const minimum = () => within(container).getByLabelText('심의에 필요한 답')
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
     const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
     expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
@@ -3948,8 +3960,20 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
     expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
     await click('[data-testid="pb-cable-unplug"]')
+    expect(minimum()).toHaveProperty('value', '2')
+    expect(minimum().getAttribute('aria-invalid')).toBe('true')
+    const warningId = minimum().getAttribute('aria-describedby')
+    if (!warningId) throw new Error('The required count needs an explanation')
+    expect(document.getElementById(warningId)?.getAttribute('role')).toBe('status')
+    await act(async () => { fireEvent.change(minimum(), { target: { value: '1' } }) })
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
+    await act(async () => { fireEvent.change(minimum(), { target: { value: '2' } }) })
+    expect(minimum().getAttribute('aria-invalid')).toBe('true')
     await jack('utility:panel-2.out.fire')
     await jack('utility:final-judge.in.trigger')
+    expect(minimum().getAttribute('aria-invalid')).toBe('false')
+    expect(minimum().hasAttribute('aria-describedby')).toBe(false)
+    expect(document.getElementById(warningId)).toBeNull()
     await jack('fusion:workshop.out.settled')
     await jack('addon:run1/wkbl.in.act:publish_card')
     await click('[data-testid="patchbay-save-btn"]')

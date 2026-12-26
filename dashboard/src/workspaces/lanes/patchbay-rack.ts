@@ -1151,6 +1151,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${ModelSeats}
           key=${`panel:${draft.id}`}
           utilities=${utilities}
+          cables=${draft.cables}
           editable=${isAdmin && !rights.shapeLocked && !owned}
           onChange=${modules.changeSeat}
           onAdd=${(panel: string, kind: PanelMemberKind) => {

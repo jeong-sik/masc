@@ -1,19 +1,22 @@
 /** The models on the patch's own panel and judge cards. Their wires keep the same seat IDs when an order changes. */
-import type { SyntheticEvent } from 'react'
+import { useId, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { html } from '../../lib/html'
 import { Instructions, OrderField, orderLabel } from './patchbay-judges'
 import {
   modelSeatProblem,
+  panelAnswerCapacity,
   utilityKindLabel,
   type ModelUtility,
   type PanelMemberKind,
+  type PatchbayCable,
   type PatchbayModelSeat,
   type PatchbayUtility,
 } from './patchbay-model'
 
 interface Props {
   readonly utilities: readonly PatchbayUtility[]
+  readonly cables: readonly PatchbayCable[]
   readonly editable: boolean
   readonly onChange: (seat: ModelUtility) => void
   readonly onAdd: (panel: string, kind: PanelMemberKind) => void
@@ -21,18 +24,34 @@ interface Props {
   readonly onRemovePanel: (panel: string) => void
 }
 
-function quorum(final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>, { utilities, onChange }: Props) {
-  const panels = utilities.filter((u) => u.kind === 'FUSION_PANEL' && u.fusionPreset === final.fusionPreset)
+function Quorum({ final, utilities, cables, editable, onChange }: Props & {
+  readonly final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>
+}) {
+  const note = useId()
+  const { total, connected } = panelAnswerCapacity(final.fusionPreset, utilities, cables)
   const minimum = final.modelSeat.minAnswered
+  const short = minimum > connected
   return html`
-    <label>심의에 필요한 답
-      <select className="pb-dsl-select" value=${minimum} aria-invalid=${minimum > panels.length}
-        onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
-          onChange({ ...final, modelSeat: { ...final.modelSeat, minAnswered: Number(event.currentTarget.value) } })}>
-        ${panels.map((_, index) => html`<option key=${index} value=${index + 1}>${index + 1}개 이상</option>`)}
-        ${minimum > panels.length && html`<option value=${minimum}>${minimum}개 이상 (패널 부족)</option>`}
-      </select>
-    </label>
+    <span>
+      ${editable ? html`
+        <label>심의에 필요한 답
+          <select className="pb-dsl-select" value=${minimum} aria-invalid=${short}
+            aria-describedby=${short ? note : undefined}
+            onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
+              onChange({ ...final, modelSeat: { ...final.modelSeat, minAnswered: Number(event.currentTarget.value) } })}>
+            ${Array.from({ length: total }, (_, index) => html`
+              <option key=${index} value=${index + 1}>${index + 1}개 이상${index >= connected ? ' (연결 부족)' : ''}</option>
+            `)}
+            ${minimum > total && html`<option value=${minimum}>${minimum}개 이상 (패널 부족)</option>`}
+          </select>
+        </label>
+      ` : html`<span>답 ${minimum}개 이상</span>`}
+      ${short && html`
+        <span role="status" id=${note}>
+          입력에서 출력까지 연결된 패널은 ${connected}개입니다. 답을 ${minimum}개 받으려면 패널을 더 연결하세요.
+        </span>
+      `}
+    </span>
   `
 }
 
@@ -60,7 +79,7 @@ function seatControls(seat: ModelUtility, props: Props) {
         </label>
       `}
       <${OrderField} order=${order} onChange=${(next: string | null) => change({ order: next })} />
-      ${seat.kind === 'FUSION_FINAL' && quorum(seat, props)}
+      ${seat.kind === 'FUSION_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
       <label><input type="checkbox" checked=${webTools}
         onChange=${(event: SyntheticEvent<HTMLInputElement>) => change({ webTools: event.currentTarget.checked })} />
         웹 검색과 읽기</label>
@@ -84,12 +103,12 @@ function seatControls(seat: ModelUtility, props: Props) {
   `
 }
 
-function seatSummary(seat: ModelUtility) {
+function seatSummary(seat: ModelUtility, props: Props) {
   const { order, instructions, webTools, maxOutputTokens, timeoutS } = seat.modelSeat
   return html`
     <div className="pb-judge-new">
       <span>${order === null ? '기본 모델 순서' : `모델 순서 ${orderLabel(order)}`}</span>
-      ${seat.kind === 'FUSION_FINAL' && html`<span>답 ${seat.modelSeat.minAnswered}개 이상</span>`}
+      ${seat.kind === 'FUSION_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
       ${webTools && html`<span>웹 검색과 읽기</span>`}
       ${maxOutputTokens !== null && html`<span>최대 ${maxOutputTokens}토큰</span>`}
       ${timeoutS !== null && html`<span>최대 ${timeoutS}초</span>`}
@@ -116,7 +135,7 @@ export function ModelSeats(props: Props) {
                   <button type="button" onClick=${() => props.onRemove(seat.id)}>자리와 연결 삭제</button>
                 `}
               </div>
-              ${props.editable ? seatControls(seat, props) : seatSummary(seat)}
+              ${props.editable ? seatControls(seat, props) : seatSummary(seat, props)}
             </div>
           `)}
           ${props.editable && seats.filter((seat) => seat.kind === 'FUSION_FINAL').map(({ fusionPreset }) => html`

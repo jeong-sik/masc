@@ -1,0 +1,34 @@
+// The whole fonts of a release. A drawn page carries only the letters that it
+// shows, and words change in the place that a design goes to.
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { families } from '../faces.ts'
+import type { WholeFonts } from '../fonts.ts'
+import type { Loss } from '../loss.ts'
+import { attributeOf, isElement, nodesOf, pageOf } from '../tree.ts'
+import type { Values } from '../values.ts'
+import { textIn } from './components/part.ts'
+import { inPath } from './tar.ts'
+
+const CARRIED = /^(@font-face \{ font-family: "([^"]+)"; font-weight: ([\d ]+); font-style: (normal|italic);.* src: )url\([^)]*\)( format\("woff2"\); \})$/gm
+/** A font that a drawn page carries, and its rule for a file that lies elsewhere. */
+export interface Face { readonly family: string; readonly weight: string; readonly italic: boolean; rule(address: string): string }
+export function facesIn(page: string): readonly Face[] {
+  // What the engine wrote comes before anything that the author could have written like it.
+  const styles = nodesOf(pageOf(page)).find((n): n is Tree.Element => isElement(n) && n.tagName === 'style' && attributeOf(n, 'data-from') === 'fonts')
+  return [...(styles ? textIn(styles) : '').matchAll(CARRIED)].map(([, before, family = '', weight = '', style, after]) => ({ family, weight, italic: style === 'italic', rule: address => `${before}url("${address}")${after}` }))
+}
+
+/** The fonts of a page as files, and the rules that find them there. */
+export async function fontsOf(page: string, values: Values | undefined, fonts: WholeFonts): Promise<{ readonly files: readonly (readonly [string, Buffer])[]; readonly rules: readonly string[]; readonly lost: readonly Loss[] }> {
+  const files: [string, Buffer][] = [], rules: string[] = [], lost: Loss[] = [], faces = facesIn(page)
+  for (const { family, weight, italic, rule } of faces) {
+    const whole = await fonts.whole(family, { weight, italic }), file = `fonts/${inPath(family)}-${inPath(weight)}${italic ? '-italic' : ''}.woff2`
+    if (!whole) { lost.push({ in: 'fonts/', what: `${family} ${weight}`, outcome: 'dropped', say: 'The font or its licence is not in the font folder. page.html has its letters inside; everything else is set in the next font of the list.' }); continue }
+    files.push([file, whole.data], [`fonts/${inPath(family)}.licence.txt`, whole.licence])
+    rules.push(rule(file))
+  }
+  const worn = new Set(faces.map(f => f.family.toLowerCase()))
+  const named = [...values?.values() ?? []].flatMap(({ light, dark }) => [light, dark]).flatMap(v => (v?.kind === 'face' ? v.families : []))
+  for (const family of new Set(named)) if (families.has(family.toLowerCase()) && !worn.has(family.toLowerCase())) lost.push({ in: 'fonts/', what: family, outcome: 'dropped', say: 'No words of the drawing are set in it, so it is not here.' })
+  return { files, rules, lost }
+}

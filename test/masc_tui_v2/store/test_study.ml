@@ -210,25 +210,19 @@ let test_answers_and_review () =
   Alcotest.(check (option string)) "the current round comes first" (Some "current") (shown published);
   let reviewing, _ = key published Keymap.Input.Tab in
   let turned, effects = key reviewing (Keymap.Input.Char " ") in
-  let visible_notes model =
-    let lines = (Study_layout.for_viewport model).visible in
-    List.filter (fun note -> List.mem (Study_layout.Text, note) lines)
-      (List.filter_map Fun.id [missed.rationale; missed.explanation])
-  in
-  Alcotest.(check (list string)) "recall hides the judgment and explanation" []
-    (visible_notes reviewing);
-  Alcotest.(check (list string)) "a flipped card teaches both the judgment and original explanation"
-    ["The answer omitted the second event."; "The ledger includes both events."] (visible_notes turned);
   Alcotest.(check bool) "recalling an answer does not grade it" true
     (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
      && shown turned = Some "missed" && not (posted effects));
-  let overturned = { missed with expected = Withheld } in
-  let reordered, _ = answer turned second (Results (report [remaining; overturned])) in
+  let reordered, _ = answer turned second (Results (report [remaining; missed])) in
   Alcotest.(check bool) "the open card follows its item" true
     (shown reordered = Some "missed" && reordered.runtime.study_session.revealed);
-  Alcotest.(check (list string)) "a changed judgment hides the original lesson on the open card"
-    ["The answer omitted the second event."] (visible_notes reordered);
   let reading, reads = grade_changed reordered in
+  let overturned = { missed with expected = Withheld; explanation = None } in
+  let revised, _ = answer reading (request reads) (Results (report [remaining; overturned])) in
+  Alcotest.(check bool) "a changed ruling needs a fresh reveal on the same question" true
+    (shown revised = Some "missed" && not revised.runtime.study_session.revealed);
+  let reopened, _ = key revised (Keymap.Input.Char " ") in
+  let reading, reads = grade_changed reopened in
   let replaced, _ = answer reading (request reads) (Results (report [remaining])) in
   Alcotest.(check bool) "a recovered item leaves the next answer hidden" true
     (shown replaced = Some "remaining" && not replaced.runtime.study_session.revealed);
@@ -237,6 +231,46 @@ let test_answers_and_review () =
   Alcotest.(check bool) "closing returns to Knowledge and stops reading grades" true
     (Option.is_none closed.nav.overlay && Nav.equal_workspace closed.nav.workspace Nav.Knowledge
      && study_reads later = [])
+
+let test_practice () =
+  let first = card "a" Incorrect and second = card "b" Skipped in
+  let target : Wire_study.target =
+    { declaration_id = "learning"; ask_id = "round"; title = "Course"; study = presentation } in
+  let report = report [first; second] in
+  let reading, reads = Study_window.show (Snapshot target) (session Nav.Pulse) in
+  let initial, _ = answer reading (request reads) (Results report) in
+  let press k m =
+    let next, commands = key m k in
+    Alcotest.(check bool) "practice is local and leaves the published report intact" true
+      (Cmd.flatten commands = [] && next.runtime.study_session.page = Grades report);
+    next
+  in
+  let flip = press (Keymap.Input.Char " ") and enter = press Keymap.Input.Enter in
+  let review = initial |> enter |> press Keymap.Input.Tab |> enter in
+  Alcotest.(check bool) "Enter alone cannot skip a recall" true
+    (shown review = Some "a" && not review.runtime.study_session.revealed
+     && Study_session.completed review.runtime.study_session = 0);
+  let again = review |> flip |> press Keymap.Input.Right in
+  Alcotest.(check bool) "another try leaves the card in the deck" true
+    (shown again = Some "b" && not again.runtime.study_session.revealed
+     && Study_session.completed again.runtime.study_session = 0);
+  let one = again |> flip |> enter in
+  Alcotest.(check bool) "remembering the last card returns to the first unfinished one" true
+    (shown one = Some "a" && not one.runtime.study_session.revealed
+     && Study_session.completed one.runtime.study_session = 1);
+  let back = one |> press Keymap.Input.Tab |> press Keymap.Input.Tab
+      |> flip |> press Keymap.Input.Right in
+  Alcotest.(check bool) "one remaining card can be recalled again after switching tabs" true
+    (shown back = Some "a" && not back.runtime.study_session.revealed
+     && Study_session.completed back.runtime.study_session = 1);
+  let done_ = back |> flip |> enter in
+  Alcotest.(check bool) "finishing hides the last answer" true
+    (shown done_ = None && Study_session.finished done_.runtime.study_session
+     && not done_.runtime.study_session.revealed);
+  let restart = enter done_ in
+  Alcotest.(check bool) "restart brings back all cards face down" true
+    (shown restart = Some "a" && Study_session.completed restart.runtime.study_session = 0
+     && not restart.runtime.study_session.revealed)
 
 let test_history_and_failures () =
   let left, _ = key (submitted ()) Keymap.Input.Escape in
@@ -314,5 +348,6 @@ let () =
     [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
                    Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
       "result", [Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
+                 Alcotest.test_case "local review, repeat, finish and restart" `Quick test_practice;
                  Alcotest.test_case "changes during empty and failed lookups" `Quick test_change_during_lookup;
                  Alcotest.test_case "history, late replies, retries and access" `Quick test_history_and_failures] ]

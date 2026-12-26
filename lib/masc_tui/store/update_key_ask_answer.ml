@@ -62,7 +62,8 @@ let study_key ~now (m : Model.t) (key : Keymap.Input.key_event) =
   else match key.key with
     | Keymap.Input.Escape -> Update_actions.execute_action ~now m Keymap.Pop_back_or_close
     | Tab -> change Study_session.toggle_section
-    | Char " " | Enter -> change Study_session.turn_over
+    | Char " " -> change Study_session.turn_over
+    | Enter -> change Study_session.confirm
     | Left | Char "[" -> change (Study_session.move (-1))
     | Right | Char "]" -> change (Study_session.move 1)
     | Down | Char "j" -> scroll (fun _ -> 1)

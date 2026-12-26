@@ -6,17 +6,22 @@ type section = Round | Review
 type read = Idle | Reading | Changed
 type failure = Read_failed of Say.t | Access_changed of Say.t
 type page = Dormant | Loading | No_answers | Grades of Wire_study.report | Failed of Say.t
+type practice
 type t = {
   request : Wire_study.request;
   read : read;
   page : page;
   section : section;
   item : string option;
+  remembered : practice;
   revealed : bool;
   scroll : int;
 }
 
 val empty : t
+val leave : t -> t
+(** Forget the exercise while keeping the generation and last result for the footer. *)
+
 val open_sheet : Wire_study.query -> t -> t * Wire_study.request
 val refresh : t -> t * Wire_study.request option
 val receive :
@@ -26,6 +31,11 @@ val receive :
 
 type position = { index : int; count : int; card : Wire_study.card }
 val current : t -> position option
+val completed : t -> int
+val finished : t -> bool
+val confirm : t -> t
+(** Remember a revealed review card for this sheet only, or restart a finished exercise. *)
+
 val move : int -> t -> t
 val toggle_section : t -> t
 val turn_over : t -> t

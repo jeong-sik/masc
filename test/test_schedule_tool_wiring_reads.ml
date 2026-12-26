@@ -303,9 +303,13 @@ let test_lane_schedules_follow_installation_visibility () =
   let store = Lane_addon_store.of_config config in
   let schedule installation_id visibility =
     let instance_id = installation_id ^ "-instance" in
+    let max_reply_bytes = 4096 in
+    let resources = `Assoc [ "max_reply_bytes", `Int max_reply_bytes ] in
     let binding =
       `Assoc
         [ "instance_id", `String instance_id
+        ; "run_id", `String (installation_id ^ "-run")
+        ; "package", `Assoc [ "resources", resources ]
         ; "observation_seq", `Int 0
         ; ( "configuration"
           , Lane_addon_retained_binding.configuration_owner_json

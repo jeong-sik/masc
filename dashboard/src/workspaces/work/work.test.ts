@@ -2525,7 +2525,6 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse(approvalBody)
       }
-      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
       if (isDashboardGateRead(url)) return (await gateRead).clone()
@@ -3741,7 +3740,6 @@ describe('workspaces/work', () => {
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
-      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       }
@@ -3795,7 +3793,6 @@ describe('workspaces/work', () => {
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
-      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       if (url.includes('/scheduled-automation/failures')) {
         return Promise.resolve(jsonResponse({
@@ -3850,7 +3847,6 @@ describe('workspaces/work', () => {
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
-      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       if (url.includes('/scheduled-automation/failures')) {
         return Promise.resolve(jsonResponse({

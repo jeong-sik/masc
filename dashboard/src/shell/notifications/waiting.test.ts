@@ -17,7 +17,7 @@ import {
 } from '../shell-state'
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
-import { ADDON_ASKS_KEY, loadAddonAsks } from '../../api/addon-asks'
+import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../../workspaces/runtime/addon-asks-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { makePendingAsk } from '../../test-support/pending-ask'
@@ -161,7 +161,7 @@ describe('what began to wait for a person', () => {
     vi.stubGlobal('fetch', async () => Response.json({ asks }))
     const read = async (...owners: string[]) => {
       asks = owners.map(item)
-      expect((await loadAddonAsks('manual')).kind).toBe('value')
+      expect((await readLaneAddonAsks('manual')).kind).toBe('value')
       await settle()
     }
     const destination = (id: string) => inboxItemPath('addon_ask', JSON.stringify([id, 'same']))
@@ -194,7 +194,7 @@ describe('what began to wait for a person', () => {
       await read('three', 'four')
       expect(shellNotifications.value.map(item => item.href)).toEqual([destination('four')])
     } finally {
-      resourceCache.clearKey(ADDON_ASKS_KEY)
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     }
   })
 
@@ -205,14 +205,14 @@ describe('what began to wait for a person', () => {
     authSession.value = makeSignedInSession({ accountId: 'other', role: 'admin' })
     vi.stubGlobal('fetch', async () => Response.json({ asks: [] }))
     try {
-      expect((await loadAddonAsks('manual')).kind).toBe('value')
+      expect((await readLaneAddonAsks('manual')).kind).toBe('value')
       readAsks(ask('already-here'))
       expect(shellNotifications.value).toEqual([])
       readAsks(ask('already-here'), ask('new'))
       authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
       expect(ids()).toEqual(['ask:waiting:new'])
     } finally {
-      resourceCache.clearKey(ADDON_ASKS_KEY)
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     }
   })
 

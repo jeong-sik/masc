@@ -211,7 +211,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
       return {
-        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
+        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
         measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, frame, blank }), unread: [...facts.unread, ...unreadOf(facts, lines)],
       }
     },

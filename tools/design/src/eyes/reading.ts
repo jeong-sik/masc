@@ -105,7 +105,10 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
   for (const { say, part, asked, at } of on.values()) note('overlap', inParts(part, THOUSANDTHS), say, asked.by, at)
   const again = lines.filter(l => l.area > 0)
   if (again.length) note('overlap', [0, 1], '', undefined)
-  for (const [block, { say, places, part }] of tight) { const place = blocks[block]!.at; note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place) }
+  for (const [block, { say, places, part }] of tight) {
+    const place = blocks[block]!.at
+    note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place)
+  }
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
@@ -130,8 +133,8 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : first.by)
   }
   for (const same of Map.groupBy([...words, ...fields.filter(t => t.chars > 1)], l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', l.by)])).values()) {
-    const l = same[0]!, hangul = HANGUL.test(l.text)
-    note(hangul ? 'tiny.hangul' : 'tiny', inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${same.reduce((n, s) => n + s.chars, 0)} characters in all`, l.by, `${l.size}px`)
+    const l = same[0]!, check = HANGUL.test(l.text) ? 'tiny.hangul' : 'tiny', all = same.reduce((n, s) => n + s.chars, 0)
+    note(check, inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${all} characters in all`, l.by, `${l.size}px`)
   }
 
   // A headline may be set to the side of the screen, or past it, on purpose.
@@ -140,13 +143,16 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     const { l, gap } = most(here, one => -one.gap)
     note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, l.by, at(l))
   }
-  const touching = Map.groupBy(words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)]))
-  for (const [first, ...more] of touching.values()) if (first) note('touch', [more.length + 1, words.length], `"${first.l.text}" touches the side of ${first.box.at}${more.length ? `, and ${more.length} more there` : ''}`, first.l.by, at(first.l))
+  const touching = words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] })
+  for (const here of Map.groupBy(touching, ({ l, box }) => JSON.stringify([box.at, note.meantAt('touch', l.by)])).values()) {
+    const { l, box } = here[0]!, others = here.length > 1 ? `, and ${here.length - 1} more there` : ''
+    note('touch', [here.length, words.length], `"${l.text}" touches the side of ${box.at}${others}`, l.by, at(l))
+  }
   if (words.length) note('touch', [0, 1], '', undefined)
 
   for (const here of Map.groupBy(blocks.filter(b => b.loose !== null), b => note.meantAt('loose', b.at)).values()) {
-    const worst = most(here, b => b.loose!)
-    note('loose', inParts(worst.loose!, HUNDREDTHS), `justified lines leave holes of ${worst.loose}em between words at ${worst.at}${here.length > 1 ? `, the widest of ${here.length} such texts` : ''}`, worst.at)
+    const worst = most(here, b => b.loose!), others = here.length > 1 ? `, the widest of ${here.length} such texts` : ''
+    note('loose', inParts(worst.loose!, HUNDREDTHS), `justified lines leave holes of ${worst.loose}em between words at ${worst.at}${others}`, worst.at)
   }
   for (const b of blocks.filter(b => b.wrapped && b.size >= LARGE && !b.vertical)) {
     const wide = b.rows.map(r => r.right - r.x), last = wide.pop() ?? 0, l = lines.findLast(one => blocks[one.block] === b)

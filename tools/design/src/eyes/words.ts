@@ -95,7 +95,8 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, isDrawn, isIdle, isKept, under, onPage, areaOf, both, extent, screen, viewIn, isBehind, placeOf } = tools, { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, isDrawn, isIdle, isKept, under, onPage, areaOf, both, extent, screen, viewIn, isBehind, placeOf } = tools
+  const { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
   const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
@@ -153,7 +154,8 @@ export function readWords(tools: Inside): Words {
       if (!q || q.width === 0 || q.height === 0) continue
       const last = runs.at(-1), at = down ? q.top : q.left, low = q.bottom
       if (last && goesOn(last, q, down, s.direction === 'rtl')) {
-        last.left = Math.min(last.left, q.left); last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = at; last.low = low
+        last.left = Math.min(last.left, q.left); last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom)
+        last.to = i + 1; last.at = at; last.low = low
       } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at, low })
     }
     if (!runs.length) continue
@@ -186,7 +188,8 @@ export function readWords(tools: Inside): Words {
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         view: areaOf(view), filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
+        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 &&
+          HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         kept: s.wordBreak === 'keep-all',
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
@@ -223,5 +226,8 @@ export function readWords(tools: Inside): Words {
   for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
   let marks = 0
   const mark = (e: Element): string => { const has = e.getAttribute('data-eyes'); if (has) return has; const now = `f${marks++}`; e.setAttribute('data-eyes', now); return now }
-  return { lines, settings, windows, blocks, more: !!node, families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })) }
+  return {
+    lines, settings, windows, blocks, more: !!node,
+    families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })),
+  }
 }

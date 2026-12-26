@@ -37,7 +37,10 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
   if (pictures.some(p => !p.broken)) note('picture', [0, 1], '', undefined)
   for (const p of pictures) if (!p.broken && !p.named) note('picture.named', [1, 1], `the picture at ${p.at} has no alt text`, p.at)
   if (pictures.some(p => p.named)) note('picture.named', [0, 1], '', undefined)
-  for (const { at, strongest, colour, on } of figures) note('figure', inParts(strongest, MILLIONTHS), `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${strongest.toFixed(2)}, needs ${boundOf('figure')}`, at)
+  for (const { at, strongest, colour, on } of figures) {
+    const say = `the drawing at ${at} is hard to see: its strongest colour ${colour} on ${on} has a contrast of ${strongest.toFixed(2)}, needs ${boundOf('figure')}`
+    note('figure', inParts(strongest, MILLIONTHS), say, at)
+  }
 
   for (const { at, marks, down, gaps } of facts.runs) {
     const usual = gaps.toSorted((a, b) => a - b)[gaps.length >> 1]!, i = gaps.reduce((far, gap, k) => (Math.abs(gap - usual) > Math.abs(gaps[far]! - usual) ? k : far), 0)

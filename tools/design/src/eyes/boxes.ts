@@ -57,7 +57,8 @@ export interface Boxes {
 }
 
 export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
-  const { width, back, tenth, paint, over, hex, style, shown, hidden, isIdle, isKept, ground, under, onPage, areaOf, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
+  const { width, back, tenth, paint, over, hex, style, shown, hidden, isIdle, isKept, ground, under } = tools, { through } = setting(tools)
+  const { onPage, areaOf, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number; box: Rect }[] = [], painted: Rect[] = []
@@ -176,5 +177,8 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   /** Whether a line, or something that is narrower than the box, goes on beyond one of its sides. */
   const tells = ({ left, top, right, bottom }: Rect) => [...words, ...painted.filter(t => t.right - t.left < right - left)]
     .some(t => t.top < bottom && t.bottom > top && [left, right].some(side => t.left < side - PEEK && t.right > side + PEEK))
-  return { boxes, runs, controls, figures, pictures, sideways: sideways.map(({ at, by, box }) => ({ at, by, tells: tells(box) })), moves: [...moves], low, spilling: [...new Set(spilling.sort((a, b) => b.by - a.by).map(s => s.at))] }
+  return {
+    boxes, runs, controls, figures, pictures, moves: [...moves], low,
+    sideways: sideways.map(({ at, by, box }) => ({ at, by, tells: tells(box) })), spilling: [...new Set(spilling.sort((a, b) => b.by - a.by).map(s => s.at))],
+  }
 }

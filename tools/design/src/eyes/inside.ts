@@ -118,7 +118,8 @@ export function inside(mark: string) {
     (/[1-9]/.test(s.transitionDuration) && (/\ball\b/.test(s.transitionProperty) || SHIFTS.test(s.transitionProperty)))
   const endless = new Set<Element>()
   for (const { effect } of document.getAnimations()) {
-    if (effect instanceof KeyframeEffect && effect.target && !effect.pseudoElement && effect.getTiming().iterations === Infinity && effect.getKeyframes().some(k => Object.keys(k).some(p => SHIFTS.test(p)))) endless.add(effect.target)
+    if (!(effect instanceof KeyframeEffect) || !effect.target || effect.pseudoElement || effect.getTiming().iterations !== Infinity) continue
+    if (effect.getKeyframes().some(k => Object.keys(k).some(p => SHIFTS.test(p)))) endless.add(effect.target)
   }
   const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
   const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
@@ -145,7 +146,10 @@ export function inside(mark: string) {
       const shut = { ...cut, right: dots ? Infinity : cut.right, bottom: clamped ? Infinity : cut.bottom }
       // What can be scrolled comes into view from as far away as there is something to scroll, in a conversation from above.
       const x = scrolls.test(s.overflowX) ? e.scrollWidth - e.clientWidth : 0, y = scrolls.test(s.overflowY) ? e.scrollHeight - e.clientHeight : 0
-      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: { ...open, right: Math.min(open.right, end) }, shifts: shifts && !wide && !high, rolls }
+      is = {
+        shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y },
+        open: { ...open, right: Math.min(open.right, end) }, shifts: shifts && !wide && !high, rolls,
+      }
       views.set(e, is)
     }
     return is
@@ -182,5 +186,8 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under, onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
+  return {
+    root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under,
+    onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf,
+  }
 }

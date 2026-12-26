@@ -153,9 +153,10 @@ function stretches<T extends { readonly at: number }>(all: readonly T[], wide: n
   }
 }
 
+interface Cover extends Pick<Read, 'covered' | 'hidden'> { readonly seen: readonly Spot[]; readonly gone: number | null }
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is not drawn in the colour that it is written in: then nobody knows. */
-function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null; readonly hidden: number | null } {
+function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cover {
   const isLetter = letterIn(drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
   if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null, hidden: null }

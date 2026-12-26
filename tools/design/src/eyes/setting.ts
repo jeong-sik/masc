@@ -18,7 +18,11 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
   // -- How letters are turned and stretched on the way to the screen, by everything around them. --
   // A matrix reads the words of `transform`, and not those of `rotate` and `scale`, which can name an axis or a third number.
   const AXES: Record<string, string> = { x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
-  const turnedBy = (rotate: string) => { const all = rotate.split(' '), angle = all.pop()!; return rotate === 'none' ? '' : all.length ? `rotate3d(${AXES[all[0]!] ?? all.join(', ')}, ${angle})` : `rotate(${angle})` }
+  const turnedBy = (rotate: string) => {
+    if (rotate === 'none') return ''
+    const all = rotate.split(' '), angle = all.pop()!
+    return all.length ? `rotate3d(${AXES[all[0]!] ?? all.join(', ')}, ${angle})` : `rotate(${angle})`
+  }
   const stretchedBy = (scale: string) => { const all = scale.split(' '); return scale === 'none' ? '' : `scale${all.length === 3 ? '3d' : ''}(${all.join(', ')})` }
   type Turn = readonly [number, number, number, number]
   const turns = new Map<Element, Turn>()
@@ -40,7 +44,10 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
   }
   const zoomOf = (e: Element) => (e instanceof SVGElement ? 1 : (e as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1)
   /** How large letters are drawn that are written in this size: a drawing that is shown at half its size halves its letters. */
-  const sizeOf = (e: Element, { fontSize }: CSSStyleDeclaration) => { const [a, b, c, d] = turnOf(e); return Math.round(parseFloat(fontSize) * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100 }
+  const sizeOf = (e: Element, { fontSize }: CSSStyleDeclaration) => {
+    const [a, b, c, d] = turnOf(e)
+    return Math.round(parseFloat(fontSize) * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
+  }
 
   // Where the letters of a line lie, asked of the font that draws them.
   const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
@@ -64,7 +71,8 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     // The middle of the box is the middle of the line, however it is turned.
     const lead = [a * fit, b * fit] as const, below = tall / 2 - up
     const x = (q.left + q.right) / 2 + scrollX - lead[0] * m.width / 2 - c * below, y = (q.top + q.bottom) / 2 + scrollY - lead[1] * m.width / 2 - d * below
-    const corners = [-m.actualBoundingBoxLeft, m.actualBoundingBoxRight].flatMap(u => [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map(v => [x + lead[0] * u + c * v, y + lead[1] * u + d * v] as const))
+    const corners = [-m.actualBoundingBoxLeft, m.actualBoundingBoxRight]
+      .flatMap(u => [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map(v => [x + lead[0] * u + c * v, y + lead[1] * u + d * v] as const))
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
     return {
       ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) },

@@ -179,8 +179,7 @@ let runtime_mcp_keeper_log_context_of_entry
     network_mode =
       Some entry.meta.network_mode;
     runtime_profile =
-      (try Some (Keeper_meta_contract.runtime_id_of_meta entry.meta)
-       with Failure _ -> None);
+      Result.to_option (Keeper_meta_contract.runtime_route ~keeper_name:entry.name);
   }
 
 let runtime_mcp_keeper_error_preview message =

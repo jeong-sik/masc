@@ -11,7 +11,7 @@ val target :
   assignment_source * string option
 (** [target ~assignments ~default keeper] is its own [runtime.assignments]
     entry, else the route [runtime.default] names. Mirrors
-    [Keeper_meta_contract.runtime_id_of_meta]. *)
+    [Keeper_meta_contract.runtime_route]. *)
 
 val assignment_target :
   Runtime.dashboard_runtime_resolved_snapshot -> string -> assignment_source * string option

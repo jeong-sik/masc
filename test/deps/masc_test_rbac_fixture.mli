@@ -113,3 +113,14 @@ val create_person_keeper
   -> keeper_id:string
   -> engine_name:string
   -> unit
+
+(** Links a subscription to [owner], makes their Runtime [runtime_id] on it and
+    gives it to their Keeper [keeper_id]. No [runtime.toml] declares the
+    Runtime, so a turn that asks it for an answer ends there. Once per
+    fixture. *)
+val assign_runtime
+  :  t
+  -> owner:Authz_types.User_id.t
+  -> keeper_id:string
+  -> runtime_id:string
+  -> unit

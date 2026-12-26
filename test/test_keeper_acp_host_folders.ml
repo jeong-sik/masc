@@ -1678,7 +1678,7 @@ max-context = 200000
                ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
                ~raw_trace:None
                ~walk_owner:Keeper_walk_owner.One_shot_walk
-               ~runtime_id:(Runtime.get_default_route ())
+               ~runtime_id:"main"
                ~keeper_name
                ~base_path
                ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

@@ -372,7 +372,8 @@ let test_cycle_matrix () =
    batch holds. On a person's Runtime they start no cycle
    ([Keeper_person_wake]). With an empty batch the cycle would pass for the
    Keeper's own cadence, and what somebody else wrote would spend the owner's
-   subscription. *)
+   subscription. Before the owner has assigned a Runtime, the Keeper's own
+   cadence starts none either. *)
 let test_a_message_starts_no_cycle_on_a_persons_runtime () =
   without_overrides @@ fun () ->
   let autonomous = ready_meta () in
@@ -416,8 +417,13 @@ let test_a_message_starts_no_cycle_on_a_persons_runtime () =
     [ "a mention", (turn, turn); "a direct line", (turn, turn); "a due schedule", (own, own) ]
     (cycles ~meta:on_demand);
   Masc_test_rbac_fixture.with_fixture_eio (fun people ->
-    Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
-      ~keeper_id:"reviewer" ~engine_name:autonomous.name;
+    let owner = people.worker_user_id and keeper_id = "reviewer" in
+    Masc_test_rbac_fixture.create_person_keeper people ~owner ~keeper_id
+      ~engine_name:autonomous.name;
+    check outcome "without a Runtime an autonomous one does not run at all" (each (None, None))
+      (cycles ~meta:autonomous);
+    Masc_test_rbac_fixture.assign_runtime people ~owner ~keeper_id
+      ~runtime_id:"account-reviewer.claude-sonnet-5";
     check outcome "a person's on-demand Keeper runs for none of them" (each (None, None))
       (cycles ~meta:on_demand);
     check outcome "an autonomous one runs at its own cadence alone" (each (None, own))

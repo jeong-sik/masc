@@ -27,7 +27,9 @@ let provider_context_json ~(meta : keeper_meta) ?executed_runtime_id
     | None -> executed_runtime_id
   in
   `Assoc
-    [ ("runtime_id", `String (runtime_id_of_meta meta))
+    [ ( "runtime_id"
+      , Json_encode.string_opt
+          (Result.to_option (runtime_route ~keeper_name:meta.name)) )
     ; ("executed_runtime_id", Json_encode.string_opt executed_runtime_id)
     ; ("selected_model", `Null)
     ]

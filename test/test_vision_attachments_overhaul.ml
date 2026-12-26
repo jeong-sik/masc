@@ -324,7 +324,6 @@ let test_checkpoint_preserves_images_without_eviction () =
     match
       Keeper_context_core.save_agent_core_checkpoint
         ~base_path:base_dir
-        ~runtime_id:"nonexistent.text_only"
         ~keeper_name:"alpha"
         ~session
         ~agent_name:"alpha"

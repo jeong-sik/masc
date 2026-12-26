@@ -62,10 +62,10 @@ let test_messages_http_runtime_loads_and_assignment_resolves () =
        | Error msg ->
          Alcotest.failf "messages-http runtime init_default failed: %s" msg
        | Ok () ->
-         Alcotest.(check string)
+         Alcotest.(check (option string))
            "nu assignment resolves to kimi.kimi-for-coding"
-           "kimi.kimi-for-coding"
-           (entry_runtime (KMC.runtime_id_of_meta (make_meta "nu")));
+           (Some "kimi.kimi-for-coding")
+           (Option.map entry_runtime (KMC.runtime_route_of_keeper_name "nu"));
          Alcotest.(check bool)
            "messages-http runtime is materialized"
            true
@@ -74,13 +74,13 @@ let test_messages_http_runtime_loads_and_assignment_resolves () =
 
 (* ---- the per-keeper selection actually reaches the dispatcher ---- *)
 
-let test_assignment_drives_runtime_id_of_meta () =
+let test_assignment_drives_the_route () =
   with_runtime_initialized (fun () ->
     (* [routingtest] is assigned the order [gpt] in [[runtime.assignments]]. *)
-    Alcotest.(check string)
+    Alcotest.(check (option string))
       "assigned keeper dispatches to its runtime.toml assignment, not the global default"
-      "gpt"
-      (KMC.runtime_id_of_meta (make_meta "routingtest")))
+      (Some "gpt")
+      (KMC.runtime_route_of_keeper_name "routingtest"))
 ;;
 
 (* What masc_keeper_up and the assignment tool do: one commit inside the
@@ -116,10 +116,10 @@ let test_runtime_assignment_writer_updates_runtime_toml () =
       "in-process assignment cache refreshed"
       (Some "main")
       (Runtime.runtime_id_for_keeper "routingtest");
-    Alcotest.(check string)
-      "meta runtime resolver sees updated assignment"
-      "main"
-      (KMC.runtime_id_of_meta (make_meta "routingtest")))
+    Alcotest.(check (option string))
+      "the Keeper's route follows the updated assignment"
+      (Some "main")
+      (KMC.runtime_route_of_keeper_name "routingtest"))
 ;;
 
 (* masc_keeper_up hands back the order that the file has for the Keeper, and a
@@ -138,10 +138,10 @@ let test_a_keeper_goes_by_the_name_that_the_file_gives_an_order () =
   in
   Alcotest.(check string) "the Keeper is put on it" "written" (put ());
   Alcotest.(check string) "and stays there" "unchanged" (put ());
-  Alcotest.(check string)
+  Alcotest.(check (option string))
     "a turn goes by it"
-    night
-    (KMC.runtime_id_of_meta (make_meta "routingtest"))
+    (Some night)
+    (KMC.runtime_route_of_keeper_name "routingtest")
 ;;
 
 (* The inventory reports two kind fields per provider: [runtime_kind] is the
@@ -1031,18 +1031,18 @@ let test_undeclared_keeper_falls_to_default () =
   with_empty_workspace (fun () ->
     with_runtime_initialized (fun () ->
       (* no keepers/nobody.toml → runtime_id = None → [runtime].default *)
-      Alcotest.(check string)
+      Alcotest.(check (option string))
         "undeclared keeper dispatches to [runtime].default"
-        (Runtime.get_default_route ())
-        (KMC.runtime_id_of_meta (make_meta "nobody"))))
+        (Some "main")
+        (KMC.runtime_route_of_keeper_name "nobody")))
 ;;
 
 let suites =
   [ ( "runtime-assignment routing"
     , [ Alcotest.test_case
-            "[runtime.assignments] drives runtime_id_of_meta"
+            "[runtime.assignments] drives the Keeper's route"
             `Quick
-            test_assignment_drives_runtime_id_of_meta
+            test_assignment_drives_the_route
       ; Alcotest.test_case
             "unassigned keeper falls to [runtime].default"
             `Quick

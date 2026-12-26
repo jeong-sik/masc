@@ -141,10 +141,13 @@ let test_runtime_max_context_override_above_cap_is_clamped () =
              | Error detail -> failf "direct meta fixture failed: %s" detail
            in
            match
-             Keeper_unified_turn_pre_dispatch.build_runtime_execution
-               ~meta
-               ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-               ~deferred_runtime_lane:None
+             Result.bind
+               (Keeper_unified_turn_pre_dispatch.turn_route ~keeper_name:meta.name)
+               (fun runtime_id ->
+                  Keeper_unified_turn_pre_dispatch.build_runtime_execution
+                    ~meta
+                    ~runtime_id
+                    ~deferred_runtime_lane:None)
            with
            | Error error ->
              failf

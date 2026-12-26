@@ -814,22 +814,24 @@ let run_turn
                        cycle. Do not synthesize results before settled effects
                        have been replayed into its exact retained checkpoint. *)
                     let checkpoint = Keeper_direct_native_continuation.checkpoint resumed in
-                    Ok (Some checkpoint, checkpoint.messages)
+                    (* The walk opens on the runtime the cut call was on and goes
+                       on along the Keeper's order. *)
+                    Keeper_unified_turn_pre_dispatch.turn_route ~keeper_name:meta.name
+                    |> Result.map (fun route -> route, Some checkpoint, checkpoint.messages)
                   | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
-                    Keeper_transcript_admission.admit ~checkpoint:input.checkpoint history_messages in
+                    Keeper_transcript_admission.admit ~checkpoint:input.checkpoint history_messages
+                    |> Result.map (fun (checkpoint, initial_messages) ->
+                      runtime_id_string, checkpoint, initial_messages) in
                 (* Keeper does not impose a cumulative turn, time, token, or cost
                    budget. Explicit cancellation and provider/tool progress
                    boundaries settle the lane, while usage remains observational. *)
-                Result.bind admitted (fun (checkpoint, initial_messages) ->
+                Result.bind admitted (fun (route, checkpoint, initial_messages) ->
                     Keeper_turn_finish.enter_driver finish;
                     Keeper_turn_driver.run_named
                       ?continuation_channel
                       ~on_memory_capacity_refusal:s.Keeper_run_tools_hooks.on_memory_capacity_refusal
                       ~fork_history:s.fork_history
-                      ~runtime_id:(match resume with
-                        | Native_call _ -> Keeper_meta_contract.runtime_id_of_meta meta
-                        | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
-                          runtime_id_string)
+                      ~runtime_id:route
                       ~base_path:config.base_path
                       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path)
                       ~media_readers:s.Keeper_run_tools_hooks.media_readers

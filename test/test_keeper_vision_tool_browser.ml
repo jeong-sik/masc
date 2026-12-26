@@ -151,7 +151,7 @@ let test_browser_screenshot_reaches_vision_reader () =
                             ~media_type:"image/png" ~raw:image_bytes with
                     | Ok stored -> Agent_core.Types.Stored stored
                     | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error)))}]) in
-          (match Context.save_agent_core_checkpoint ~base_path ~runtime_id:"unconfigured-text-only-fixture"
+          (match Context.save_agent_core_checkpoint ~base_path
              ~keeper_name:checkpoint_keeper ~session ~agent_name:checkpoint_keeper ~ctx:context with
            | Ok _ -> ()
            | Error error -> failwith (Context.checkpoint_write_error_to_string

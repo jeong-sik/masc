@@ -421,7 +421,7 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
                       Result.map
                         (fun selected -> selected.Keeper_turn_driver.run_result)
                         (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
-                           ~runtime_id:(Runtime.get_default_route ())
+                           ~runtime_id:"main"
                            ~keeper_name:"claude-fixture"
                            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
                            ~goal

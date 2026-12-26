@@ -373,9 +373,9 @@ let test_pending_hitl_approval_keeper_names_filters_persisted_pending () =
          | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)))
 
 (* Sweep paths that resolve a keeper's runtime id reach
-   [Keeper_meta_contract.runtime_id_of_meta], which falls back to
-   [Runtime.get_default_runtime_id ()] for keepers without an explicit
-   [[runtime.assignments]] entry.  That fallback fail-fasts until
+   [Keeper_meta_contract.runtime_route], which falls back to the route
+   [runtime.default] names for keepers without an explicit
+   [[runtime.assignments]] entry.  There is no such route until
    [Runtime.init_default] has run (no silent fallback).
    In a booted server [init_default] runs at startup
    (server_runtime_bootstrap.ml); a bare [dune exec] test binary must

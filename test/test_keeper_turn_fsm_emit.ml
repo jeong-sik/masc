@@ -119,7 +119,8 @@ max-context = 200000
     if Option.is_some (Keeper_execution_receipt.latest_json config keeper_name)
     then raise cause);
   (match Keeper_unified_turn_phase_gate.decide_and_record ~config ~meta
-           ~keeper_turn_id:turn_id ~turn_state ~registry_base_path:base_path
+           ~runtime_id:"main" ~keeper_turn_id:turn_id ~turn_state
+           ~registry_base_path:base_path
            ~append_phase_gate_decision:(fun _ state -> state) with
    | _ -> Alcotest.fail "expected interruption after receipt"
    | exception exn when exn == cause -> ()

@@ -102,8 +102,9 @@ The server looks for new definitions every 30 seconds by default
 (`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox
 with the `base` image, which setup builds. A server without them refuses the
 start. You are not told: its log says so, and `/health?full=1` lists the Keeper
-under `configured_without_meta_names`. Give an `autonomous` Keeper its Runtime right
-away: until it has one, the turns it takes on its own fail.
+under `configured_without_meta_names`. An `autonomous` Keeper takes no turn
+of its own before it has a Runtime. After `masc_my_keeper_assign` it begins by
+itself, as a rule within five minutes.
 
 The list does not decide what a call may do: each call is judged by the
 credential on its own. A read-only PAT lists the `masc_my_*` tools and is

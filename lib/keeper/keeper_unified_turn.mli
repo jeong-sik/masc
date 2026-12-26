@@ -44,7 +44,9 @@ type source_disposition =
 
 type turn_failure =
   { error : Agent_core.Error.t
-  ; runtime_id : string
+  ; runtime_id : string option
+      (** The runtime the failed attempt ran on. [None]: the turn failed
+          before it had one. *)
   ; route : Keeper_runtime_failure_route.route
   ; source_disposition : source_disposition
   ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option

@@ -28,19 +28,18 @@ let load_owned ~operation_id ~session_dir ~session_id =
   let* () = validate_scope ~operation_id (Checkpoint.exact_snapshot_checkpoint snapshot) in
   Ok snapshot
 
-let current_assignment keeper_name =
-  match Runtime.runtime_id_for_keeper keeper_name with
-  | Some assignment -> assignment
-  | None ->
-    (match Runtime_account_access.engine_keeper_admission keeper_name with
-     | Runtime_account_access.Registered_operator_keeper -> Runtime.get_default_route ()
-     | Runtime_account_access.Active_person_keeper _
-     | Runtime_account_access.Owner_disabled _
-     | Runtime_account_access.Unregistered_keeper
-     | Runtime_account_access.Authz_uncertain -> "")
+let has_route ~keeper_name assignment_id =
+  match Keeper_meta_contract.runtime_route ~keeper_name with
+  | Ok route -> String.equal route assignment_id
+  | Error (_ : Keeper_meta_contract.missing_runtime_route) -> false
 
 let rebase_retry ~keeper_name (retry : Semantic.runtime_retry) =
-  let assignment_id = current_assignment keeper_name in
+  let* assignment_id =
+    Keeper_meta_contract.runtime_route ~keeper_name
+    |> Result.map_error (fun missing ->
+      "current direct retry assignment is unavailable: "
+      ^ Keeper_meta_contract.missing_runtime_route_to_string missing)
+  in
   match Runtime.resolve_assignment_for_keeper ~keeper_name assignment_id with
   | `Missing -> Error "current direct retry assignment is unavailable"
   | `Lane lane ->
@@ -55,7 +54,7 @@ let rebase_retry ~keeper_name (retry : Semantic.runtime_retry) =
          ~next_runtime_id ~later_runtime_ids)
 
 let restore_retry ~keeper_name (retry : Semantic.runtime_retry) =
-  if not (String.equal (current_assignment keeper_name) retry.assignment_id)
+  if not (has_route ~keeper_name retry.assignment_id)
   then rebase_retry ~keeper_name retry
   else
     match Runtime.resolve_assignment_for_keeper ~keeper_name retry.assignment_id with
@@ -86,7 +85,7 @@ let restored_lane (retry : Semantic.runtime_retry) =
 let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
   let current_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let dispatch_changed = not (Runtime.same_keeper_dispatch dispatch_snapshot current_snapshot)
-    || not (String.equal (current_assignment keeper_name) lane.Keeper_walk_order.assignment_id) in
+    || not (has_route ~keeper_name lane.Keeper_walk_order.assignment_id) in
   let* retry, next_lane = if dispatch_changed then
       let* retry = rebase_retry ~keeper_name observed in
       Ok (retry, restored_lane retry)
@@ -306,7 +305,6 @@ let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispat
     |> owner_result |> Result.map (fun _ -> ())
 
 module For_testing = struct
-  let current_assignment = current_assignment
   let validate_scope = validate_scope
   type nonrec retry_start = retry_start =
     | Claimable_now

@@ -460,6 +460,48 @@ let test_a_workspace_that_is_gone () =
          (delete ~base_path machine [ work "alice" ]))
 ;;
 
+let boot_without_record ~keeper_name machine base_path =
+  let legacy_claims () =
+    let open Result.Syntax in
+    let* observed =
+      Claims.read_apple_volume_workspaces ~run:(run machine) ~timeout_sec:5.0
+        ~keeper_name ~volume_name:(work keeper_name) ~image:"image"
+    in
+    let+ departed, _ = Claims.departures ~base_path observed in
+    { Choice.paths = observed.claimed; departed }
+  in
+  Choice.decide ~base_path ~keeper_name ~created_at ~record:(Ok None)
+    ~listed:(Ok machine.volumes) ~legacy_claims
+;;
+
+let test_an_older_release_leaves_a_stale_absence () =
+  let keeper_name = "alice" in
+  let volume = work keeper_name in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other ~gone machine ->
+    machine.claimed <- [ gone; other ];
+    ok (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path
+          ~image:"image" ~keeper_here:(keeper_here machine) ~volume ~workspace:gone ~at:created_at);
+    (* The folder came back and a 0.92 client removed its Keeper. That client
+       only edited the claims array, leaving the separate absence file. *)
+    Unix.mkdir gone 0o700;
+    machine.claimed <- [ other ];
+    let boot = boot_without_record ~keeper_name machine in
+    Alcotest.(check bool) "the remaining claimant can boot" true (boot other = Choice.Use volume);
+    Alcotest.(check bool) "a newcomer is still asked about the remaining claimant" true
+      (boot base_path = Choice.Ask (Choice.Shared { volume; others = [ other ] }));
+    Alcotest.check outcomes "the current claimant holds the volume" [ volume, "held" ]
+      (delete ~base_path machine [ volume ]);
+    machine.claimed <- [];
+    Unix.rmdir gone;
+    (match (read ~base_path machine).Removal.volumes with
+     | [ { Removal.old = { Old.obstacles = [ Old.Nobody_named ]; _ }; _ } ] -> ()
+     | _ -> Alcotest.fail "the stale absence must not count as a departure");
+    Alcotest.check outcomes "an orphaned absence cannot authorize deletion" [ volume, "held" ]
+      (delete ~base_path machine [ volume ]);
+    Alcotest.check names "no marker was removed" [ gone ] (List.map fst machine.absences);
+    Alcotest.check names "no volume was deleted" [] machine.deleted)
+;;
+
 let test_a_shared_volume_is_held_when_its_workspace_returns () =
   let keeper_name = "alice" in
   let volume = work keeper_name and build = build keeper_name in
@@ -475,19 +517,7 @@ let test_a_shared_volume_is_held_when_its_workspace_returns () =
       Alcotest.check names "confirmed absence frees the pair" volumes
         (choosable (read ~base_path machine));
       Unix.mkdir gone 0o700;
-      let legacy_claims ~base_path () =
-        let open Result.Syntax in
-        let* observed =
-          Claims.read_apple_volume_workspaces ~run:(run machine) ~timeout_sec:5.0
-            ~keeper_name ~volume_name:volume ~image:"image"
-        in
-        let+ departed, _ = Claims.departures ~base_path observed in
-        { Choice.paths = observed.claimed; departed }
-      in
-      let boot path =
-        Choice.decide ~base_path:path ~keeper_name ~created_at ~record:(Ok None)
-          ~listed:(Ok volumes) ~legacy_claims:(legacy_claims ~base_path:path)
-      in
+      let boot = boot_without_record ~keeper_name machine in
       Alcotest.(check bool) "the returning Keeper would use this volume" true
         (boot gone = Choice.Use volume);
       Alcotest.(check bool) "another workspace cannot silently share it" true
@@ -845,6 +875,8 @@ let () =
         ; Alcotest.test_case "an unreadable record directory prevents a clean report and deletion" `Quick
             test_an_unreadable_inventory_is_not_empty
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
+        ; Alcotest.test_case "an old client released a claim but left its absence entry" `Quick
+            test_an_older_release_leaves_a_stale_absence
         ; Alcotest.test_case "a returning workspace holds both shared volumes" `Quick
             test_a_shared_volume_is_held_when_its_workspace_returns
         ; Alcotest.test_case "an unconfirmed withdrawal holds the shared volume" `Quick

@@ -18,7 +18,9 @@ export async function passageMidi(song, draft, range, audible) {
 export async function transitionMidi(song, draft, track, note, audible) {
   const bar = selectionBar(song, note.tick - 1, note.tick)
   if (!bar) throw new Error('연결할 앞 마디를 확인하세요.')
-  if (stepOccupancy(draft, track, { ...note, channel: track.channel, port: note.port ?? 0 }).kind !== 'free')
+  const space = stepOccupancy(draft, track, { ...note, channel: track.channel, port: note.port ?? 0 })
+  if (space.kind === 'port') throw new Error(space.reason)
+  if (space.kind !== 'free')
     throw new Error('다음 마디에 같은 음이 있어 이어 들을 수 없습니다.')
   const key = draft.parts.includes(track) ? 'parts' : 'tracks'
   const added = { ...track, notes: [...track.notes, note] }

@@ -1,4 +1,4 @@
-import { busyPitches } from './note-edits.mjs'
+import { busyPitches, stepPortProblem } from './note-edits.mjs'
 
 // The package, the Studio command and the standalone Dashboard all read the
 // same choices. Spell by scale degree so that, for instance, F major has Bb.
@@ -231,6 +231,8 @@ export function composition(state, style = 'jazz') {
   for (const n of held) if (state.fingers?.has(n.id)) strings.add(state.fingers.get(n.id).string)
   const pitches = busyPitches(state.draft, track, destination, state.step)
   const occupied = { pitches, strings, hand: state.fingers?.get((lead ?? last)?.id) }
-  const ideas = target && track.channel !== drumChannel ? suggestions(target, current, instrument, anchor, genre, occupied) : []
-  return { current, next, target, at, destination, ideas, borrowed }
+  const portProblem = stepPortProblem(track, destination, state.step)
+  const ideas = target && !portProblem && track.channel !== drumChannel
+    ? suggestions(target, current, instrument, anchor, genre, occupied) : []
+  return { current, next, target, at, destination, ideas, borrowed, portProblem }
 }

@@ -531,7 +531,7 @@ export function mountStudio(host, bridge) {
     },
   })
   const roll = pianoRoll(ui.roll, palette, {
-    add: (t, p) => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 }),
+    add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
     pick(ids, audition) {
       if (busy) return
       picked = ids
@@ -559,14 +559,14 @@ export function mountStudio(host, bridge) {
       if (dragged) diagnostic('note_drag', outcome, reason)
     },
     enter: () => ui.insert.click(),
-    rest: enterRest,
+    rest: () => editFromRoll(enterRest),
     tie: () => editFromRoll(tieNotes),
     quantize: () => editFromRoll(quantizeNotes),
-    remove: removeNotes,
+    remove: () => editFromRoll(removeNotes),
     copy: copyNotes,
     cut() {
       copyNotes()
-      removeNotes()
+      editFromRoll(removeNotes)
     },
     paste: () => ui.pasteNotes.click(),
     repeat: () => ui.repeatNotes.click(),
@@ -809,6 +809,9 @@ export function mountStudio(host, bridge) {
       if (positions.length) next.sheet = fingering(next, { ...t, notes }, positions).sheet
       if (tie && items === next.tracks)
         next.sourceTie = { tracks: next.tracks, edits: sourceEdits().concat(tie) }
+      // Moving a saved attack or release preserves its event order, even
+      // around a same-tick port switch on a different release track.
+      if (items === next.tracks && items.some(track => track.ports?.length)) checkedDraft(song, next)
     })
   }
   function setSound(field, value) {
@@ -914,6 +917,7 @@ export function mountStudio(host, bridge) {
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return
     }
+    if (space.kind === 'port') return message(space.reason)
     if (space.kind === 'overlap') {
       message('다음 음표와 겹칩니다. 음가를 줄이거나 시작 박을 옮기세요.')
       return
@@ -979,8 +983,10 @@ export function mountStudio(host, bridge) {
   function removeNotes() {
     if (busy || !picked.length || sourceOnly()) return
     const removed = new Set(pickedNotes())
+    const previous = picked
     picked = []
-    setNotes(track().notes.filter((n) => !removed.has(n)))
+    try { setNotes(track().notes.filter((n) => !removed.has(n))) }
+    catch (error) { picked = previous; throw error }
   }
   const clip = notes => phraseOf(notes, song.ppq, at => beatAt(timing, at), stringsFor(draft.sheet, track()))
   function copyNotes() {

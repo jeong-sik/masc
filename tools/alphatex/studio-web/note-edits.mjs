@@ -22,6 +22,13 @@ export function someMeet(notes, others) {
 
 export const portAt = (track, tick) => track.ports?.findLast(p => p.tick <= tick)?.port ?? 0
 
+// Insertions follow all existing events at each endpoint. A temporary
+// port change between them is fine if the release returns to the same key.
+export function stepPortProblem(track, tick, duration) {
+  return portAt(track, tick) === portAt(track, tick + duration)
+    ? null : '음표 시작과 끝의 MIDI 포트가 다릅니다. 음가를 줄이거나 시작 박을 옮기세요.'
+}
+
 function laneIn({ parts }, track) {
   if (!parts.includes(track)) return sourceLane
   const lane = partLane(track)
@@ -140,6 +147,8 @@ export function stepOccupancy(song, track, note) {
     else laterAttack = true
   }
   if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
+  const reason = stepPortProblem(track, note.tick, note.duration)
+  if (reason) return { kind: 'port', reason }
   return { kind: laterAttack ? 'overlap' : 'free' }
 }
 

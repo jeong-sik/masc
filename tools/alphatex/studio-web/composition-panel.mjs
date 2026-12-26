@@ -217,6 +217,7 @@ export function compositionPanel(host, actions) {
     const color = ideas.find(idea => idea.kind === 'style')
     const context = color && current.classes.size ? (color.fresh ? '새 음 ' : '앞에 나온 ') + color.tone.name + ' · ' : ''
     ui.direction.textContent = ideas.length ? context + styles.get(ui.genre.value).idea :
+      analysis.portProblem ? analysis.portProblem :
       analysis.target?.scale || analysis.target?.chord ? '현재 지판에서 첫 박에 넣을 음을 찾지 못했어요.' :
         '음계를 지정하거나 마디에 음을 더해 보세요.'
   }

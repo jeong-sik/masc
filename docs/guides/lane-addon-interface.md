@@ -120,6 +120,13 @@ JSON Schema subset as Lane actions. It must describe an object, including the
 package's `sources` connections. Both declaration saves and direct attach validate
 the binding before starting a worker. Unsupported schema keywords are errors.
 
+In a binding, a direct string property can also declare
+`"format": "iana-time-zone"`. The host must be able to load that zone from
+its own zone files. For example, `"timezone": {"type": "string", "format":
+"iana-time-zone"}` accepts `Asia/Seoul`. Use `required` to make the property
+mandatory. Formats on nested fields, action arguments and model outputs
+are unsupported.
+
 ```toml
 [interface]
 presentation = '''{

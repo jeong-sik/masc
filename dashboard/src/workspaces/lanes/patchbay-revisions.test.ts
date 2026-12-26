@@ -95,6 +95,12 @@ describe('rack versions', () => {
     }
     const view = render(h(ReviewVersions, props))
     fireEvent.click(view.getByRole('button', { name: '이전 버전' }))
+    const prior = view.getByText('one').closest('details')!
+    const latest = view.getByText('two').closest('details')!
+    expect(prior.open).toBe(false)
+    fireEvent.click(prior.querySelector('summary')!)
+    expect(prior.open).toBe(true)
+    expect(latest.open).toBe(false)
     expect(props.apply).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
     expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, revision: 'two' }))

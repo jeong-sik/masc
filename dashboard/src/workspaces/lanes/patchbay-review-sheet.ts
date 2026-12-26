@@ -89,18 +89,21 @@ function ReviewSheet(props: Props & {
               ${choices.map((option) => html`<option key=${option.kind} value=${option.kind}>${option.name}</option>`)}
             </select>
           </label>
-          <p><strong>${opened.version.name}</strong> · ${summary(before)}
-            ${before.revision && html`<br /><code>${before.revision}</code>`}</p>
-          <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}
-            ${stored?.revision && html`<br /><code>${stored.revision}</code>`}</p>
+          <p><strong>${opened.version.name}</strong> · ${summary(before)}</p>
+          <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}</p>
           ${(edits.added.length > 0 || edits.removed.length > 0) && html`
             <h3 className="pb-sheet-title">기준에서 현재까지 바뀐 연결</h3>
             <${ConnectionChanges} patch=${draft} groups=${props.groups} ...${edits} />
           `}
           ${nonWiring(before) !== nonWiring(draft) && html`<p role="status">연결 외 설정도 바뀌었습니다. 두 문서를 비교하세요.</p>`}
-          ${[before, draft].map((doc, index) => html`
-            <details key=${index}><summary>${index === 0 ? '기준' : '현재'} 문서 보기</summary>
-              <pre className="pb-plan-answer">${renderPatchToml(doc)}</pre></details>
+          ${[
+            { name: '기준', doc: before, revision: before.revision },
+            { name: '현재', doc: draft, revision: stored?.revision },
+          ].map(({ name, doc, revision }) => html`
+            <details key=${name}><summary>${name} 문서 보기</summary>
+              ${revision && html`<p className="pb-plan-note">저장 버전 <code>${revision}</code></p>`}
+              <pre className="pb-plan-answer">${renderPatchToml(doc)}</pre>
+            </details>
           `)}
           <p className="pb-plan-note">비교 기준의 내용으로 현재 초안을 바꿉니다. 저장하면 패치는
             ${before.enabled ? '켜집니다.' : '꺼집니다.'} 실제로 전달된 신호나 그룹 배정은 그대로입니다.

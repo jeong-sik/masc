@@ -57,10 +57,10 @@ const BO: Thing = { kind: 'keeper', id: 'bo' }
 const NEWS: Thing = { kind: 'flow', id: 'news' }
 
 /** A look that draws nothing and tells the test what it was given. */
-function fakeLook(name: string, over: Partial<Drawing> = {}) {
+function fakeLook(name: string, over: Partial<Drawing> = {}, cards?: string) {
   const stages: LookStage[] = []
   const module: LookModule = {
-    css: '', fonts: [],
+    css: '', fonts: [], cards,
     mount: (stage) => {
       stages.push(stage)
       return { draw: () => false, box: () => ({ x: 10, y: 10, width: 20, height: 20 }), ...over }
@@ -86,7 +86,7 @@ function setUp(first: LookEntry) {
   const onFail = vi.fn<(why: LookFailure) => void>()
   const element = (look: LookEntry) => h(LookFrame, { look, scene, clock, candles, moves, canWrite: true, until: { keepers: null, flows: null }, onFail })
   const view = render(element(first))
-  return { scene, clock, question, words, moves, onFail, wear: (look: LookEntry) => view.rerender(element(look)) }
+  return { scene, clock, question, words, moves, onFail, unmount: view.unmount, wear: (look: LookEntry) => view.rerender(element(look)) }
 }
 
 async function opened(over: Partial<Drawing> = {}) {
@@ -105,6 +105,26 @@ describe('LookFrame', () => {
     hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('adopts scoped card styles and removes only the sheet belonging to the frame', async () => {
+    const prior = document.adoptedStyleSheets
+    const other = new CSSStyleSheet()
+    document.adoptedStyleSheets = [...prior, other]
+    const replace = vi.spyOn(CSSStyleSheet.prototype, 'replaceSync')
+    const cards = '.lk-card { background: gold; }'
+    const { unmount } = setUp(fakeLook('시험', {}, cards).entry)
+    try {
+      const frame = screen.getByTestId('lanes-look')
+      await waitFor(() => expect(document.adoptedStyleSheets).toHaveLength(prior.length + 2))
+      expect(replace).toHaveBeenCalledWith(`.lk-frame:where([id="${frame.id}"]){${cards}}`)
+      expect(frame.querySelector('style')).toBeNull()
+      unmount()
+      expect(document.adoptedStyleSheets).toEqual([...prior, other])
+    } finally {
+      unmount()
+      document.adoptedStyleSheets = prior
+    }
+  })
 
   it('lights the open card first, then what the keyboard reached, then what the pointer is on', async () => {
     const { stage, press } = await opened()

@@ -91,6 +91,7 @@ RADIO_PACKAGE = "addons/radio/"
 RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py",
                "addons/tests/test_radio_song_notes.py", "addons/tests/test_radio_song_cards.py",
+               "addons/tests/test_radio_show_songs.py",
                "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py")
 RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_\w+_in_ocaml\.py")
 RADIO_PROGRAMS = ("lib/radio_", "bin/masc_radio_recording.ml", "lib/iana_zone/", "lib/addon_database/",
@@ -106,6 +107,7 @@ RADIO_TEST_FIXTURES = (
 )
 RADIO_READ = ("addons/protocol.py", "addons/tests/radio_fixture.py",
               "addons/tests/radio_script_desk_case.py", "addons/tests/stdio_fixture.py",
+              "addons/tests/test_radio_reserve.py",
               "scripts/install-radio.py", "scripts/lib/stable_executable.py", "scripts/radio-ctl.py",
               "scripts/ci/run_tests_without_skips.py")
 

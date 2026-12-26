@@ -85,6 +85,11 @@ class ReserveStation(unittest.IsolatedAsyncioTestCase):
     async def prepare(self):
         await self.air.reserve.refresh(self.air, self.home)
 
+    async def gap(self):
+        for _ in range(2):
+            self.assertEqual((await self.boundary())["title"], "bumper")
+        await self.prepare()
+
     async def reserve_status(self, actor="host-a", channel="main", *, discussion=False):
         search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         worker = RadioWorker(self.store, self.config, search, self.air)
@@ -137,11 +142,6 @@ class EmergencyMusic(ReserveStation):
         self.assertEqual(review["music_reserve"], inventory)
         await self.gap()
         self.assertFalse(self.air.reserve.prepared)
-
-    async def gap(self):
-        for _ in range(2):
-            self.assertEqual((await self.boundary())["title"], "bumper")
-        await self.prepare()
 
     async def panel_gap(self, *, opt_in=True, seconds=420, master=None):
         await self.history()

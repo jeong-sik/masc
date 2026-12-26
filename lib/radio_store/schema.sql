@@ -396,6 +396,21 @@ CREATE TABLE programme_briefs (
 
 CREATE INDEX idx_programme_brief_day ON programme_briefs(slot_start);
 
+CREATE TABLE show_songs (
+    channel TEXT NOT NULL,
+    slot_start INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    slot_end INTEGER NOT NULL,
+    programme TEXT NOT NULL,
+    track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    chosen_by TEXT NOT NULL,
+    chosen_at REAL NOT NULL,
+    PRIMARY KEY(channel, slot_start, position)
+);
+
+CREATE INDEX idx_show_songs_end ON show_songs(slot_end);
+
 CREATE TABLE newsroom_items (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',

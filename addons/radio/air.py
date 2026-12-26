@@ -59,6 +59,7 @@ from reading_clock import PreparedReading, SongPlan
 from readings import Readings
 from reserve_music import MusicReserve
 from script_desk import ScriptDesk
+from show_songs import ShowSongs
 from standby import Standby
 from station_breaks import StationBreaks
 from store import RadioStore
@@ -126,6 +127,7 @@ class AirEngine(
         self.clock = clock or time.time
         self.installation = installation
         self.briefs = ProgrammeBriefs(self)
+        self.show_songs = ShowSongs(self)
         self.scripts = ScriptDesk(self, installation)
         self._tick_lock = asyncio.Lock()
         self._next_tick_done: asyncio.Event | None = None

@@ -24,6 +24,21 @@
 담당자가 바뀌거나 날짜가 지나면 멈춥니다. `stale_brief`가 오면 해당 날짜의 목록을
 다시 열어 남은 회차만 확인합니다. 저장한 회차와 남아 있는 회차를 나눠 보고하세요.
 
+## 회차에 틀 곡 목록
+
+기획을 저장했으면 그 질문에 답이 되는 곡을 순서대로 골라 목록으로 남깁니다. 아무도 말하지 않는 동안에는
+방송국이 이 목록에서 지금 틀 수 있는 첫 곡을 냅니다. 목록이 없으면 전에 소개한 곡 가운데 아무 곡이나 나갑니다.
+
+1. `radio_search`로 곡을 찾습니다. `airplay`에서 최근에 나간 곡인지 봅니다.
+2. `radio_newsroom(action="brief")`로 최신 `brief_revision`과 지금 있는 `song_list`를 읽습니다.
+3. `radio_newsroom(action="choose_songs", channel=…, slot_start=…, brief_revision=…, songs=[…])`를 보냅니다.
+   곡마다 `track_id`와 `reason`을 적습니다. `reason`에는 이 곡이 그 질문의 어느 대목에 답하는지 한 줄로 씁니다.
+
+- 보낼 때마다 목록 전체가 바뀝니다. 남길 곡도 다시 넣으세요. `songs=[]`는 목록을 비웁니다.
+- 돌아온 `plays_without_a_presenter`가 `false`인 곡은 진행자가 먼저 소개해야 나갑니다. 두 가지를 섞어 고르세요.
+- 목록은 예약이 아닙니다. 진행자는 `show.song_list`를 보고 고르되, 대담이 다른 곡으로 이어지면 그 곡을 틀어도 됩니다.
+- 진행자나 편성이 바뀌면 목록도 새로 고릅니다. 적어 둔 `reason`은 방송에서 읽지 않습니다.
+
 ## 선곡하기 전에 원문부터
 
 `reason="music_research"`인 `radio_newsroom_brief`를 받으면 알림의 `channel`과

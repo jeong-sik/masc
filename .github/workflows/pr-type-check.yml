@@ -389,6 +389,7 @@ jobs:
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_notes.py
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_cards.py
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_show_songs.py
 
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure

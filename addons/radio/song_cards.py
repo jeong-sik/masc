@@ -54,14 +54,18 @@ class SongCards:
         # When each song ahead may be looked up again. Leaving the list forgets it.
         self.settled: dict[Song, float] = {}
 
-    def ahead(self) -> list[Song]:
+    def ahead(self, now: float) -> list[Song]:
         """The newest searches first, because their host is about to write. Then the songs
-        on the air and in a queue."""
+        on the air and in a queue, and the lists of the shows that are not over."""
         rows = self.db.execute(
             f"""SELECT {SONG} FROM {SONG_TABLES}
                 WHERE s.status IN ('queued', 'playing') AND s.kind='track'
                 ORDER BY s.status='playing' DESC, s.created_at""").fetchall()
-        return list(dict.fromkeys([*reversed(self._asked), *map(Song.of, rows)]))
+        listed = self.db.execute(
+            f"""SELECT {SONG} FROM show_songs c JOIN tracks t ON t.id=c.track_id
+                LEFT JOIN recording_links l ON l.track_id=t.id
+                WHERE c.slot_end > ? ORDER BY c.slot_start, c.position""", (now,)).fetchall()
+        return list(dict.fromkeys([*reversed(self._asked), *map(Song.of, [*rows, *listed])]))
 
     def _songs(self, tracks: list[str]) -> dict[str, Song]:
         found = {row["id"]: Song.of(row) for row in self.db.execute(
@@ -102,7 +106,7 @@ class SongCards:
             if artist["article"] and (whole or "song_article" not in card):
                 card["performer"]["article"] = artist["article"]
         if missing:
-            waiting = song in self.ahead() and self.settled.get(song, 0.0) != float("inf")
+            waiting = song in self.ahead(now) and self.settled.get(song, 0.0) != float("inf")
             state = CardState.LOOKING_UP if waiting else CardState.NOT_LOOKED_UP
         else:
             state = CardState.READY if card else CardState.NONE
@@ -147,7 +151,8 @@ async def notes_loop(cards: SongCards, *, languages: Callable[[], tuple[str, ...
     ask = paced(fetch)
     await asyncio.to_thread(cards.shelf.forget, clock() - KEEP_SECONDS)
     while True:
-        songs, now = cards.ahead(), clock()
+        now = clock()
+        songs = cards.ahead(now)
         cards.settled = {song: until for song, until in cards.settled.items() if song in songs}
         song = next((one for one in songs if cards.settled.get(one, 0.0) <= now), None)
         if song is None:

@@ -41,6 +41,7 @@ import report_excerpt  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
+from show_songs import ShowSongs  # noqa: E402
 from store import RadioStore  # noqa: E402
 
 type Request = records.Request
@@ -124,6 +125,10 @@ class Air:
     wired_outputs: set[str]
     heartbeat: float | None = None
     covers: dict[tuple[str, int], tuple[str, str]] = field(default_factory=dict)
+    show_songs: ShowSongs = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.show_songs = ShowSongs(self)
 
     def clock(self) -> float:
         return self.now

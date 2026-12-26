@@ -49,7 +49,8 @@ type report =
   ; outcomes : (string * outcome) list (** In enumeration order. *)
   }
 
-val run : Workspace.config -> report
+val run : ?keeper_names:string list -> Workspace.config -> report
+(** Every persisted Keeper, or [keeper_names]. *)
 
 (** Where a persisted Keeper's log and stores are, from its metadata: the
     session its trace names. *)

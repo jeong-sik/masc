@@ -50,7 +50,16 @@ let register_operation_live_sink ~base_path ~keeper_name ~operation_id sink =
         else Hashtbl.replace operation_live_sinks key remaining)
 ;;
 
+type operation_observer =
+  operation_id:string -> position:Chat_frame_position.t option -> Ag_ui.event -> unit
+
+let every_operation : operation_observer option Atomic.t = Atomic.make None
+let observe_every_operation observer = Atomic.set every_operation (Some observer)
+
 let publish_operation_live_event ~base_path ~keeper_name ~operation_id ~position event =
+  Option.iter
+    (fun (observe : operation_observer) -> observe ~operation_id ~position event)
+    (Atomic.get every_operation);
   let key = operation_stream_key ~base_path ~keeper_name ~operation_id in
   let sinks =
     Stdlib.Mutex.protect operation_live_sinks_mu (fun () ->

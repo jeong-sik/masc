@@ -419,6 +419,30 @@ let open_existing ~path =
        Error error)
 ;;
 
+let read_file ~path read =
+  match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
+  | Error detail -> Error (Store_unavailable detail)
+  | Ok db ->
+    let read_validated () =
+      let* () = Schema.validate_schema db in
+      read
+        { db
+        ; path
+        ; closed = Atomic.make false
+        ; dropped = Atomic.make []
+        ; released = Atomic.make []
+        }
+    in
+    let result =
+      match read_validated () with
+      | result -> result
+      | exception ((Sqlite3.Error detail | Sqlite3.SqliteError detail)) ->
+        Error (Store_unavailable detail)
+    in
+    if close_db db then result
+    else Error (Store_unavailable "failed to close the operation store reader")
+;;
+
 (* Whether this handle still names a live database. [close] is idempotent and
    every command is guarded by [ensure_open], so a closed handle cannot corrupt
    anything -- but a caller that holds one and knows why it was closed can say

@@ -291,6 +291,11 @@ let restore_failed ?timestamp ~thread_id ~run_id (value : Wire.restore_failed) :
 let event_to_json (e : event) : Yojson.Safe.t =
   Yojson.Safe.from_string (Wire_json.string_of_frame e)
 
+let event_of_json json : (event, string) result =
+  match Wire_json.frame_of_string (Yojson.Safe.to_string json) with
+  | event -> Ok event
+  | exception (Yojson.Json_error detail | Atdgen_runtime.Oj_run.Error detail) -> Error detail
+
 (* The generated writer's compact JSON has no raw newline, so it is one
    data line. *)
 let event_to_sse ?id (e : event) : string =

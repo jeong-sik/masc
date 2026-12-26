@@ -265,6 +265,9 @@ val restore_failed :
 (** {1 Serialization} *)
 
 val event_to_json : event -> Yojson.Safe.t
+
+val event_of_json : Yojson.Safe.t -> (event, string) result
+(** Reads what {!event_to_json} wrote in another process of this server. *)
 (** The frame's JSON, as the generated writer writes it. *)
 
 val event_to_sse : ?id:int -> event -> string

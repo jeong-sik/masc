@@ -75,6 +75,12 @@ val open_existing : path:string -> (t, error) result
     validation and refusal contract as {!open_or_create}. Used only by the
     serialized Owner recovery path. *)
 
+val read_file : path:string -> (t -> ('a, error) result) -> ('a, error) result
+(** Read the store of an Owner that runs in another process. The handle is
+    valid during the call and SQLite refuses every write through it
+    ({!Sqlite_file.open_reader}). Only the records the read asks for are
+    decoded. A missing file is an error. *)
+
 type released_checkpoint
 (** A retained checkpoint a committed transaction of this store released.
     Only {!take_released_checkpoints} makes one, so holding one is the proof

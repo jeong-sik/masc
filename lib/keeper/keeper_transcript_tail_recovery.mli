@@ -58,8 +58,8 @@ type report =
   ; outcomes : (string * keeper_outcome) list  (** In enumeration order. *)
   }
 
-val recover_open_tails : Workspace.config -> report
-(** Close every persisted keeper's open tool cycle. Each keeper is independent:
+val recover_open_tails : ?keeper_names:string list -> Workspace.config -> report
+(** Close the open tool cycle of every persisted keeper, or of [keeper_names]. Each keeper is independent:
     a keeper whose recovery fails is reported in its outcome and the next
     keeper is read, because a single unrecoverable lane must not keep the rest
     of the fleet down. *)

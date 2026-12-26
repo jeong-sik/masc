@@ -120,7 +120,12 @@ let report_outcome keeper_name = function
     not_closed || not_written
 ;;
 
-let run config =
+let run ?keeper_names config =
+  let names =
+    match keeper_names with
+    | Some names -> names
+    | None -> Keeper_meta_store.persisted_keeper_names config
+  in
   let report =
     List.fold_left
       (fun report name ->
@@ -138,7 +143,7 @@ let run config =
          ; outcomes = (name, outcome) :: report.outcomes
          })
       { examined = 0; closed_open = 0; failed = 0; outcomes = [] }
-      (Keeper_meta_store.persisted_keeper_names config)
+      names
   in
   { report with outcomes = List.rev report.outcomes }
 ;;

@@ -171,8 +171,12 @@ let log_outcome name outcome =
       name
 ;;
 
-let recover_open_tails config =
-  let names = Keeper_meta_store.persisted_keeper_names config in
+let recover_open_tails ?keeper_names config =
+  let names =
+    match keeper_names with
+    | Some names -> names
+    | None -> Keeper_meta_store.persisted_keeper_names config
+  in
   let report =
     List.fold_left
       (fun report name ->

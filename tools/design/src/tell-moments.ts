@@ -47,7 +47,7 @@ export function tellMoments(frame: string, at: string | undefined, { moves, ends
   const areMany = (all: readonly Move[]) => all.some(m => m.at !== all[0]!.at || m.part !== all[0]!.part)
   const called = (all: readonly Move[]): string => {
     const [one] = all, node = one && !one.part && all.every(m => m.at === one.at) ? nodes.get(one.at) : undefined
-    return node ? `${node.mark} ${node.tag}${node.words ? ` ${quoted(node.words, FEW_WORDS)}` : ''}` : these(all)
+    return node ? `${node.mark} ${node.tag}${node.reads ? ` ${quoted(node.reads, FEW_WORDS)}` : ''}` : these(all)
   }
 
   const what = ({ changes, by }: Move): string => {

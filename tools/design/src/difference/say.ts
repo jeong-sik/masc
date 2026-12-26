@@ -49,7 +49,7 @@ const FEW_WORDS = 20
 /** An element with what helps to find it: `e4 h1 "느린빵"`. One that is gone has its mark from before. */
 export function called({ mark, is, was }: Thing): string {
   if (mark === 'body' || mark === 'html') return 'the page'
-  const n: Placed | undefined = is?.node ?? was?.node, words = n?.words || n?.shows, said = words ? ` ${quoted(words, FEW_WORDS)}` : ''
+  const n: Placed | undefined = is?.node ?? was?.node, words = n?.reads || n?.shows, said = words ? ` ${quoted(words, FEW_WORDS)}` : ''
   return is ? `${mark} ${is.tag}${said}` : `${was!.tag}${said} (${was!.mark} before)`
 }
 

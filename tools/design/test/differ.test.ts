@@ -253,6 +253,17 @@ i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--da
   assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
 })
 
+test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
+  const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
+  const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''
+  const other = await said('e2', 'a day', 'each morning'), far = await said('e4', 'Monday', 'Friday')
+  assert.deepEqual(['loaves a day', 'loaves each morning'].filter(words => !other.includes(words)), [], other)
+  assert.deepEqual(['Monday', 'Friday'].filter(words => !far.includes(words)), [], far)
+  // Nobody reads anything else after this.
+  const same = await said('e2', 'a day', '<i>a day</i>')
+  assert.ok(same && !same.includes('a day'), same)
+})
+
 test('what a name does to letters and colours is told with the name, and the elements that show it', PATIENT, async t => {
   const html = '<style>h1{color:var(--line);font-size:var(--day)} p{color:#333}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>'
   const { after } = await studio(t, { html, foundation: SPACES }, ['390']), foundation = SPACES.replace('#2a1c12', '#b3401a').replace('60px', '90px')

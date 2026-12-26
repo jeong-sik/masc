@@ -38,9 +38,13 @@ function attributes(was: Attributes, is: Attributes): string[] {
   })
 }
 
-function words(was: string, is: string): string {
-  const [before, after] = pieces(was, is)
-  return !was ? `says ${short(is)}` : !is ? `no longer says ${short(was)}` : `says ${short(after)}, was ${short(before)}`
+const READ = 200   // As in nodes.ts.
+/** What it says, as somebody reads that: with the words of a bold element in its line. Of a text that was not read to its end its own words tell. */
+function words(was: One, is: One, own: readonly [was: string, is: string]): string {
+  const read = [was.node?.reads ?? own[0], is.node?.reads ?? own[1]] as const, [had, has] = read.some(text => text.length >= READ) ? own : read
+  if (had === has) return 'says the same, split otherwise into elements'
+  const [before, after] = pieces(had, has)
+  return !had ? `says ${short(has)}` : !has ? `no longer says ${short(had)}` : `says ${short(after)}, was ${short(before)}`
 }
 
 /** Attributes that need no room themselves. What a class or a style asks for is followed through its declarations. */
@@ -121,7 +125,7 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     const stands = [
       ...(was.tag !== is.tag ? [`is a ${is.tag}, was a ${was.tag}`] : []),
       ...attributes(was.look.attributes, is.look.attributes),
-      ...(worded ? [words(said, says)] : []),
+      ...(worded ? [words(was, is, [said, says])] : []),
       ...(was.look.inner !== is.look.inner && !worded ? [is.tag === 'svg' ? 'is drawn with other strokes' : 'has other markup inside that has no mark'] : []),
     ]
     if (!given.length && !stands.length) continue

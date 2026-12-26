@@ -4,6 +4,9 @@ import type { Round, Shot } from './design-answers'
 
 export interface Frame { readonly name: string; readonly width: number }
 
+/** How a draft is called while the person chooses: by its turn in the lot, never by its number. */
+export const nameOf = (index: number) => `${index + 1}번`
+
 /** A page may be this much wider than the window: beside another one it is drawn smaller in any case. */
 const WIDER = 1.2
 

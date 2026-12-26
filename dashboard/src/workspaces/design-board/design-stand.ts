@@ -135,6 +135,8 @@ export function useStand({ count, page, tall, chosen }: {
       const { target } = event
       const here = target === document.body || (target instanceof Element && stage.current?.closest('.db-room')?.contains(target))
       if (!here || !isUnmodifiedKeyDown(event) || isEditableTarget(target) || hasOpenModalDialog()) return
+      // They move the pin in the person's hand.
+      if (event.key.startsWith('Arrow') && target instanceof Element && target.closest('[data-in-hand]') !== null) return
       const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : 0
       // On a button the space bar presses it.
       const pressing = target instanceof Element && target.closest('button, a') !== null

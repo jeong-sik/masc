@@ -1,11 +1,10 @@
 /** Only the data and the effects are synthetic. Render the same look, host and font files as the dashboard. */
 import { signal } from '@preact/signals-react'
-import { installViewportListener, isMobileViewport, screenShortSide, viewportHeight, viewportWidth } from '../src/shell/shell-state'
-import type { Candle } from '../src/workspaces/lanes/looks/candle'
-import { LOOKS, type LookId } from '../src/workspaces/lanes/looks/catalogue'
-import { NOW, sample } from '../src/workspaces/lanes/looks/kit/scenes.test-fixture'
-import type { Drawing, LookHand, Thing } from '../src/workspaces/lanes/looks/look'
-import { openStage } from '../src/workspaces/lanes/looks/open-stage'
+import type { Candle } from '../src/flow-views/candle'
+import { LOOKS, type LookId } from '../src/flow-views/catalogue'
+import { NOW, sample } from '../src/flow-views/kit/scenes.test-fixture'
+import type { Drawing, LookHand, Thing } from '../src/flow-views/look'
+import { openStage } from '../src/flow-views/open-stage'
 
 const wax = ['ivory', 'mint', 'lavender', 'rose', 'sky', 'butter'] as const
 const colours = ['#ffdc91', '#60d6be', '#ae8aec', '#fa867f', '#78b9f3', '#f6af44']
@@ -47,9 +46,12 @@ const facts = signal(sample(59, 17))
 const opening: Thing[] = []
 const moves: unknown[] = []
 const hand: LookHand = {
-  point: thing => { lit.value = thing }, open: thing => { opening.push(thing) }, refusal: () => null,
-  connect: (from, to) => moves.push({ from, to }), move: (from, end, to) => moves.push({ from, end, to }),
-  switchFlow: (id, on) => moves.push({ id, on }),
+  point: thing => { lit.value = thing }, open: thing => { opening.push(thing) },
+  edits: {
+    refusal: () => null,
+    connect: (from, to) => moves.push({ from, to }), move: (from, end, to) => moves.push({ from, end, to }),
+    switchFlow: (id, on) => moves.push({ id, on }),
+  },
 }
 const errors: string[] = []
 const frameTimes: number[] = []
@@ -59,10 +61,11 @@ const settle = async () => {
   await document.fonts.ready
   await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
 }
-const remove = installViewportListener()
-window.addEventListener('pagehide', () => { end?.abort(); remove() }, { once: true })
+const globalStyles = document.adoptedStyleSheets.length
+let editable: string[] = []
+window.addEventListener('pagehide', () => { end?.abort() }, { once: true })
 const stage = document.getElementById('stage')!
-async function show(id: LookId, count: number, routes: number, group = false) {
+async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false) {
   end?.abort()
   end = new AbortController()
   lit.value = null
@@ -93,6 +96,7 @@ async function show(id: LookId, count: number, routes: number, group = false) {
   let done!: () => void
   const built = new Promise<void>(resolve => { done = resolve })
   drawing = await openStage(stage, { ...look, mount(host) {
+    editable = host.scene.peek().flows?.filter(f => f.canChange).map(f => f.id) ?? []
     let requested = false
     const mounted = look.mount({ ...host, wake() { requested = true; host.wake() } })
     return { ...mounted, draw(frame) {
@@ -104,7 +108,7 @@ async function show(id: LookId, count: number, routes: number, group = false) {
       return active
     } }
   } }, {
-    scene: facts, lit, still: signal(true), clock: signal(NOW), hand, signal: end.signal,
+    scene: facts, lit, still: signal(true), clock: signal(NOW), hand: viewOnly ? { point: hand.point, open: hand.open } : hand, signal: end.signal,
     faces: { loaded: signal(new Map(keepers.map((k, i) => [k.name, faces[i % faces.length]!]))), want() {} },
     candles: signal(bodies), onFail: error => {
       errors.push(error instanceof Error ? error.stack ?? error.message : String(error))
@@ -122,8 +126,8 @@ function measure() {
     ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
   ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
   return { boxes, errors, opening, moves, frameTimes, overflow: document.documentElement.scrollWidth - innerWidth,
-    stage: [stage.clientWidth, stage.clientHeight], viewport: [viewportWidth.peek(), viewportHeight.peek()],
-    screen: [screen.width, screen.height], short: screenShortSide.peek(), mobile: isMobileViewport.peek() }
+    stage: [stage.clientWidth, stage.clientHeight], editable,
+    originalWritable: s.flows?.some(f => f.canChange), extraStyles: document.adoptedStyleSheets.length - globalStyles }
 }
 async function reveal(thing: Thing) {
   drawing?.reveal?.(thing)

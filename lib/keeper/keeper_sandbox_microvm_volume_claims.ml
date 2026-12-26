@@ -309,6 +309,33 @@ let withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image {
       | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
 ;;
 
+type observation_error =
+  | Claims_unreadable of string
+  | Withdrawal_failed of string
+
+(* A boot may be the only observation before a disk is disconnected or
+   a claim made again. Withdraw only the exact decision we read. *)
+let observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image =
+  let open Result.Syntax in
+  let unreadable detail = Claims_unreadable detail in
+  let* observed =
+    read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
+    |> Result.map_error unreadable
+  in
+  let* departed, withdraw = departures ~base_path observed |> Result.map_error unreadable in
+  let failures =
+    List.filter_map
+      (fun entry ->
+         match withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry with
+         | Ok () -> None
+         | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail))
+      withdraw
+  in
+  match failures with
+  | [] -> Ok { Keeper_microvm_volume_choice.paths = observed.claimed; departed }
+  | _ :: _ -> Error (Withdrawal_failed (String.concat "; " failures))
+;;
+
 type apple_volume_claim_release =
   | Kept_for_claimants of string list
   | Kept_for_containers of string list

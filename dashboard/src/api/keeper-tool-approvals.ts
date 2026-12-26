@@ -26,19 +26,23 @@ export function toolApprovalRefusalMessage({ status, code }: ApiError): string |
   return null
 }
 
+const isUnanswered = ({ kind }: ApiError): boolean => kind === 'timeout' || kind === 'network' || kind === 'decode'
+
 /**
- * What to say of a person's decision that did not come through. It may stand all the same: when no readable answer came
- * back, and when the server failed after it had saved it (`Delivery_failed` in keeper_approval_queue_resolve.ml). A
- * server that is still starting, or that says why it refused, has taken nothing.
+ * Whether a person's decision that did not come through may stand all the same: when no readable answer came back, and
+ * when the server failed after it had saved it (`Delivery_failed` in keeper_approval_queue_resolve.ml). A server that is
+ * still starting, or that says why it refused, has taken nothing.
  */
+export function mayBeDecided(error: ApiError): boolean {
+  return isUnanswered(error)
+    || (error.kind === 'server' && error.code !== SERVER_BOOTING_CODE && toolApprovalRefusalMessage(error) === null)
+}
+
+/** What to say of a decision that did not come through. */
 export function decisionFailureText(label: string, error: ApiError): string {
-  const { kind, code, message } = error
-  const refusal = toolApprovalRefusalMessage(error)
-  const isUnanswered = kind === 'timeout' || kind === 'network' || kind === 'decode'
-  const isOpen = isUnanswered || (kind === 'server' && code !== SERVER_BOOTING_CODE && refusal === null)
-  return isOpen
-    ? `${label} 결과를 확인하지 못했습니다. 요청이 남아 있으면 다시 결정하세요.${isUnanswered ? '' : ` (${message})`}`
-    : `${label} 실패: ${refusal ?? message}`
+  return mayBeDecided(error)
+    ? `${label} 결과를 확인하지 못했습니다. 요청이 남아 있으면 다시 결정하세요.${isUnanswered(error) ? '' : ` (${error.message})`}`
+    : `${label} 실패: ${toolApprovalRefusalMessage(error) ?? error.message}`
 }
 
 const keeperToolApprovalsQuery = graphql`

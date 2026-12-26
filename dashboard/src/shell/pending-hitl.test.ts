@@ -1,8 +1,9 @@
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
   hitlSourceStatus,
+  historicalIncidents,
   pendingApprovals,
   refreshPendingHitl,
   resetShellStateForTests,
@@ -18,6 +19,7 @@ import {
   gqlKeeperAsksListData,
   isDashboardGateQueueRead,
 } from '../test-support/gate-graphql'
+import { graphqlOperation } from '../test-support/graphql-request'
 import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 import { stillClock } from '../test-support/still-clock'
 
@@ -134,5 +136,33 @@ describe('pending approvals in the Shell', () => {
     expect(pendingApprovals.value).toEqual([item])
     await pressY()
     expect(sent).toBe(2)
+  })
+
+  it('looks once whether a decision without an answer was taken, and tells the same of it everywhere', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent.push('decision')
+        return new Promise<Response>(() => {})
+      }
+      const read = graphqlOperation(input, init)
+      if (read === null) return new Response(null, { status: 404 })
+      sent.push(read)
+      // The server took the decision, and its answer was lost.
+      return Response.json({ data: keeperToolApprovalsData([]) })
+    })
+    const clock = stillClock()
+    pendingApprovals.value = [item]
+    const { container } = render(h(FastApprovalStrip, {}))
+    clock.pass(1_000)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'y', code: 'KeyY' }) })
+    await act(() => vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS))
+    vi.useRealTimers()
+
+    await waitFor(() => expect(container.querySelector('[data-testid="fast-approval-strip"]')).toBeNull())
+    expect(sent).toEqual(['decision', 'KeeperToolApprovalsQuery'])
+    expect(historicalIncidents.value.map((incident) => incident.detail)).toEqual(shellToasts.value.map((toast) => toast.message))
   })
 })

@@ -12,11 +12,15 @@
   and the folders of its Keepers' official clients, with the files Keepers have
   there. Run it as the user, and with the `XDG_CONFIG_HOME`, that the server ran
   with, while the workspace folder still exists. API keys saved in setup stay.
+  It removes nothing when the path has a blank at either end, a newline in it, or
+  a `..` that leads elsewhere because of a link: masc would read such a path as
+  another folder.
 - `masc-checkpoint-purge` and `masc-candle-grant` without `--base` use the
   workspace of the current folder before the recorded default, and stop when
   there is neither. `--base` is the folder as written, no longer the root of the
   Git repository around it. A script that runs them inside one workspace for
-  another has to name it.
+  another has to name it. Both print the workspace they used, as
+  `workspace: <path>`.
 - `masc-exec-ssh-bootstrap` without `--base-path` finds the workspace as every
   masc command does, and stops when there is none. It also stops when the
   workspace it was given has no `runtime.toml`.
@@ -27,17 +31,21 @@
   workspace itself. Stop the server first.
 - On macOS, a workspace that was first started under a path beginning with
   `/System/Volumes/Data/` is refused at start, because masc now goes by the
-  short name of the same folder. The refusal names that install record file and
-  the target filename to rename it to; you can also check with
-  `grep -l /System/Volumes/Data ~/.config/masc/authz-install-*.json`. Write the
-  short path in the `base_path` of that file, and put the first 16 digits of
-  the SHA-256 of that path in its name.
+  short name of the same folder. You have one if
+  `grep -l /System/Volumes/Data ~/.config/masc/authz-install-*.json` shows a
+  file. The refusal says which path to write as the `base_path` of that file and
+  what to rename the file to. The authorization store stays where it is. Its
+  Keepers start with new folders for their official clients and with new microVM
+  work volumes, because those are named after the path too. The old ones are kept.
 
 ### Fixed
 
 - A new workspace starts again in a folder whose data was removed with
   `--purge-data`. The install record that stayed behind made it look like an
   older copy, and neither `masc login` nor `masc start` accepted it.
+- `install.sh` no longer takes an option for the value of the one before it.
+  `--uninstall --base-path --dry-run` uninstalled for real. Write a folder whose
+  name begins with `-` as `./-name`.
 - One workspace folder is one workspace however it is written: through a link,
   as its `.masc` folder, or on macOS under `/System/Volumes/Data`. Some commands
   took these for another place. `masc stop` said that nothing was running, and

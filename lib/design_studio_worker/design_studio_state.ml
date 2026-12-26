@@ -2,6 +2,7 @@ module Kit = Design_studio_kit
 module Lanes = Design_studio_lanes
 module Look = Design_studio_look
 module Make = Design_studio_make
+module Question = Design_studio_question
 module Read = Design_studio_read
 module Reply = Design_studio_reply
 module Shape = Argument_shape
@@ -31,7 +32,8 @@ let called kit ~guide arguments = match Lane_addon_call_context.of_json argument
         | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper asked))
 
 let answer ?id { kit; guide; max_reply_bytes } name arguments =
-  let arguments = Option.value arguments ~default:(`Assoc []) in
+  let kit = kit () and arguments = Option.value arguments ~default:(`Assoc []) in
+  let of_the_host shape act = Reply.observed (Result.bind (Shape.read shape "arguments" arguments) act) in
   if String.equal name Lane_addon_call_context.effects_tool then
     let open Lane_addon_call_context in
     (match arguments with
@@ -42,8 +44,11 @@ let answer ?id { kit; guide; max_reply_bytes } name arguments =
        Reply.observed (Ok (effects_to_json effects))
      | _ -> Reply.observed (Error "The observation effects port takes no arguments."))
   else if String.equal name Lane_addon_call_context.tool_name then
-    Reply.result ?id ~max_reply_bytes (called (kit ()) ~guide arguments)
+    Reply.result ?id ~max_reply_bytes (called kit ~guide arguments)
   else if String.equal name Tools.observe then
-    Reply.observed (Result.bind (Shape.read Tools.observation "arguments" arguments) (fun () ->
-        Lanes.observation (kit ()).store))
+    of_the_host Tools.observation (fun () -> Lanes.observation kit.store)
+  else if String.equal name Tools.host_requests then
+    of_the_host Tools.further (fun after -> Question.listing kit.store ~after)
+  else if String.equal name Tools.host_result then
+    of_the_host Tools.delivery (fun (id, result) -> Question.delivered kit.store ~now:(kit.now ()) id result)
   else Reply.observed (Error (Printf.sprintf "the host calls %s through %s" name Lane_addon_call_context.tool_name))

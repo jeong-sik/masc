@@ -12,6 +12,8 @@ let facet_text = function
   | Shape -> "shape"
   | Motion -> "motion"
 
+let facet = Argument_shape.one_of (List.map (fun facet -> facet_text facet, facet) facets)
+
 let by_facet value = Argument_shape.(
     let of_one facet rest =
       let+ given = may (facet_text facet) value and+ rest = rest in

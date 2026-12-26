@@ -76,6 +76,9 @@ export function readBoxes(tools: Inside): Boxes {
     const inks = [...(side ? [s[`border${side}Color`]] : []), ...(s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? [s.outlineColor] : []), ...rings, s.backgroundColor]
     return { ...areaOf(onPage(e.getBoundingClientRect())), tints: inks.map(c => through(e, paint(c))).filter(t => t.strength > FAINT), on: on && hex(on) }
   }
+  /** Percents are of the width and of the height, so the shorter side tells how round a corner looks. */
+  const cornerOf = ({ borderTopLeftRadius: corner }: CSSStyleDeclaration, { width: w, height: h }: DOMRect) =>
+    Math.min((parseFloat(corner) || 0) * (/^[\d.]+%/.test(corner) ? Math.min(w, h) / 100 : 1), h / 2)
   const TYPED = 'input:not([type="hidden"]), select, textarea', TALLER = 1.8, LOW = 72
   /** The box of a field can be drawn by an element that wraps it, and no other. */
   const boundsOf = (field: Element): Bounds | null => {
@@ -130,7 +133,7 @@ export function readBoxes(tools: Inside): Boxes {
       const around = under(e.parentElement)
       boxes.push({
         ...place(), fill: fill[3] > 0.02 ? hex(over(fill, around ?? ground)) : null, on: around && hex(around), border, inline: s.display === 'inline',
-        radius: Math.min(parseFloat(s.borderTopLeftRadius) || 0, r.height / 2), shadow, depth: above,
+        radius: cornerOf(s, r), shadow, depth: above,
       })
     }
     const part = both(onPage(r), viewOf(e).open)

@@ -136,6 +136,7 @@ describe('an operator in another workspace tab', () => {
       fireEvent.click(resumed.getByRole('button', { name: '이 질문 건너뛰기' }))
       fireEvent.click(resumed.getByRole('button', { name: '제출하고 풀이 보기' }))
       await view.findByText(/이 회차의 풀이가 도착하면/)
+      expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
       expect(sent).toEqual([{ declaration_id: 'study-a', ask_id: 's01-ask', answers: [
         { question_id: 'q1', response: { kind: 'chose', choice_ids: ['b', 'a'] } },
         { question_id: 'q2', response: { kind: 'wrote', text: 'facts, I think' } },
@@ -145,6 +146,8 @@ describe('an operator in another workspace tab', () => {
       graded = true
       notice({ dataset: 'lane_addons', instance_id: 'live-7' })
       await view.findByText('2 / 5')
+      expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 2')
+      expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('무효 1')
       expect(view.getByText('Plans · Facts')).toBeTruthy()
       expect(view.getByText(/the quote is gone/)).toBeTruthy()
       fireEvent.click(view.getByRole('button', { name: /오답 복습/ }))
@@ -272,6 +275,20 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(results.measures).toEqual({ score: { n: 2, d: 5 }, participation: { n: 5, d: 8 }, recovery: { n: 0, d: 0 } })
   expect(results.answers.filter(entry => entry.askId === 's01-ask')).toHaveLength(3)
   expect(results.topics[0]).toMatchObject({ name: 'asks', open: 2 })
+  expect(results.rounds.get('s01')).toEqual({ score: { n: 1, d: 2 }, pending: 0, skipped: 1, voided: 1 })
   expect(results.review).toHaveLength(3)
+  expect(results.answers.find(item => item.askId === 's02-ask')).toMatchObject({
+    verdict: 'correct', expected: null, rationale: 'both are in the post',
+  })
+  expect(results.answers.find(item => item.askId === 's03-ask')).toMatchObject({
+    verdict: 'incorrect', expected: null, rationale: 'facts only',
+  })
+  const amended = rows.map((row) => {
+    if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
+    return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }
+  })
+  expect(readStudyRows(amended, address).review.find(item => item.item === 'twice-judged')).toMatchObject({
+    verdict: 'incorrect', expected: null, explanation: null, rationale: 'facts only',
+  })
   expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
 })

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { addonAsks, addonAskKey, loadAddonAsks } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -119,12 +119,20 @@ function Results({ target }: { target: StudyTarget }) {
 export function StudyDialog() {
   const panel = studyWindow.value
   const label = useId()
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const previous = useRef(panel)
+  useLayoutEffect(() => {
+    // The overlay handles first focus and remembers the opener. Subsequent
+    // rounds replace the button that was focused inside the same dialog.
+    if (panel && previous.current !== panel) titleRef.current?.focus()
+    previous.current = panel
+  }, [panel])
   if (!panel || !canManageWorkspaceContent(authSession.value)) return null
   const title = panel.kind === 'question' ? panel.ask.title : panel.target.title
   return html`
-    <${DialogOverlay} labelledBy=${label} overlayClass="study-overlay" panelClass="study-panel ap-card" onClose=${closeStudy}>
+    <${DialogOverlay} labelledBy=${label} initialFocusRef=${titleRef} overlayClass="study-overlay" panelClass="study-panel ap-card" onClose=${closeStudy}>
       <header className="study-line">
-        <h2 id=${label} className="ap-card-title">${title}${panel.kind === 'feedback' ? ' · 풀이' : ''}</h2>
+        <h2 id=${label} ref=${titleRef} tabIndex=${-1} className="ap-card-title">${title}${panel.kind === 'feedback' ? ' · 풀이' : ''}</h2>
         <button type="button" className="btn-ghost" onClick=${closeStudy}>닫기</button>
       </header>
       ${panel.kind === 'question'

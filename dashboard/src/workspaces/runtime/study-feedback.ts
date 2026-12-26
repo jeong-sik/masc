@@ -5,7 +5,7 @@ import type { Citation, Feedback, Fraction, StudyResults, Verdict } from './stud
 import './study.css'
 
 const verdicts: Record<Verdict, string> = {
-  correct: '✓ 맞혔어요', incorrect: '다시 보기', skipped: '건너뜀',
+  correct: '✓ 맞혔어요', incorrect: '✗ 오답', skipped: '건너뜀',
   awaiting_judgment: '채점 대기', void: '무효 · 점수 제외',
 }
 
@@ -39,9 +39,14 @@ function AnswerNote({ entry, onLeave }: { entry: Feedback; onLeave: () => void }
     <div className="study-note">
       <dl>
         <dt>내 답</dt><dd>${entry.response}</dd>
-        <dt>${entry.verdict === 'void' ? '출제 당시 기준' : '채점 기준'}</dt>
-        <dd>${entry.expected.join(' · ')}</dd>
+        ${entry.expected !== null && html`
+          <dt>채점 기준</dt>
+          <dd>${entry.expected.join(' · ')}</dd>
+        `}
       </dl>
+      ${entry.expected === null && html`<p>${entry.verdict === 'void'
+        ? '무효 처리한 문제입니다. 출제 당시의 기준은 적용하지 않습니다.'
+        : '출제 당시의 정답과 최종 판정이 달라 원래 답과 해설을 숨겼습니다.'}</p>`}
       ${entry.grading && html`<p role="status">${entry.grading}</p>`}
       ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
       ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
@@ -81,7 +86,7 @@ function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: (
       </div>
       <h3 aria-live="polite">${card.prompt}</h3>
       ${shown === card.item
-        ? html`<${AnswerNote} entry=${card} onLeave=${onLeave} />`
+        ? html`<strong>최종 판정 · ${verdicts[card.verdict]}</strong><${AnswerNote} entry=${card} onLeave=${onLeave} />`
         : html`<p>답을 먼저 떠올려 보세요. 여기서 확인해도 점수는 바뀌지 않습니다.</p>`}
       <div className="study-line">
         <button type="button" className="btn-ghost" disabled=${index === 0} onClick=${() => move(-1)}>이전</button>
@@ -143,9 +148,15 @@ export function StudyFeedback({ data, askId, onLeave }: {
 }) {
   const [view, setView] = useState<View>(askId === null ? 'history' : 'round')
   const answers = view === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
+  const first = answers[0]
+  const round = view === 'round' && first ? data.rounds.get(first.sessionId) : undefined
   const choose = (id: View, label: string) => html`
     <button type="button" aria-pressed=${view === id} onClick=${() => setView(id)}>${label}</button>`
   return html`
+    ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
+      <h3>이번 회차 정답 ${ratio(round.score)}</h3>
+      <span>채점 대기 ${round.pending} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
+    </section>`}
     <${StudyTotals} data=${data} />
     <div className="study-switch" role="group" aria-label="학습 기록">
       ${askId !== null && choose('round', '이번 풀이')}

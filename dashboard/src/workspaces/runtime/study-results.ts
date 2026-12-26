@@ -21,7 +21,7 @@ export interface Feedback {
   readonly topic: string
   readonly prompt: string
   readonly response: string
-  readonly expected: readonly string[]
+  readonly expected: readonly string[] | null
   readonly verdict: Verdict
   readonly grading: string | null
   readonly explanation: string | null
@@ -29,8 +29,15 @@ export interface Feedback {
   readonly sources: readonly Citation[]
 }
 
+interface RoundScore {
+  readonly score: Fraction
+  readonly pending: number
+  readonly skipped: number
+  readonly voided: number
+}
 export interface StudyResults {
-  readonly answers: readonly (Feedback & { readonly askId: string; readonly id: string; readonly at: number })[]
+  readonly rounds: ReadonlyMap<string, RoundScore>
+  readonly answers: readonly (Feedback & { readonly askId: string; readonly sessionId: string; readonly id: string; readonly at: number })[]
   readonly review: readonly Feedback[]
   readonly topics: readonly { readonly name: string; readonly open: number; readonly misses: number; readonly attempts: number }[]
   readonly periods: readonly { readonly days: number | null; readonly date: string; readonly score: Fraction; readonly skipped: number }[]
@@ -115,12 +122,21 @@ function feedback(f: Fields, kind: 'answer' | 'review'): Feedback {
     default: throw new Error('채점 기준을 확인할 수 없습니다.')
   }
   const last = array(f, 'judgments').at(-1)
+  const verdict = verdictOf(text(f, kind === 'answer' ? 'verdict' : 'latest'))
+  // The ledger keeps the original key even if an appeal overturned it.
+  // Keep the verdict and its evidence. Never teach a contradicted key.
+  let teachKey = verdict !== 'void'
+  if (answer.kind === 'chose' && key.kind === 'choices') {
+    const selected = new Set(words(answer, 'choice_ids'))
+    const ids = words(key, 'choice_ids')
+    const same = ids.length === selected.size && ids.every((id) => selected.has(id))
+    if ((verdict === 'correct' && !same) || (verdict === 'incorrect' && same)) teachKey = false
+  }
   return {
     item: text(f, 'item_id'), topic: text(f, 'topic'), prompt: text(question, 'prompt'),
-    verdict: verdictOf(text(f, kind === 'answer' ? 'verdict' : 'latest')),
-    response, expected,
+    verdict, response, expected: teachKey ? expected : null,
     rationale: last === undefined ? null : text(record(last), 'rationale'),
-    explanation: f.explanation === undefined ? null : text(f, 'explanation'),
+    explanation: !teachKey || f.explanation === undefined ? null : text(f, 'explanation'),
     grading: kind === 'review' ? null : gradingOf(f.grading),
     sources: array(f, 'sources').map((value) => {
       const source = record(value)
@@ -131,6 +147,7 @@ function feedback(f: Fields, kind: 'answer' | 'review'): Feedback {
 
 export function readStudyRows(rows: readonly unknown[], address: StudyAddress): StudyResults {
   const lane = (name: string) => `${address.instance_id}/${name}`
+  const rounds = new Map<string, RoundScore>()
   const answers: StudyResults['answers'][number][] = []
   const review: Feedback[] = []
   const topics: StudyResults['topics'][number][] = []
@@ -142,7 +159,7 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
     switch (text(row, 'lane_id')) {
       case lane(address.questions_lane): {
         const f = child(row, 'fields')
-        answers.push({ ...feedback(f, 'answer'), askId: text(f, 'ask_id'), id: text(f, 'question_id'), at: number(row, 'observed_at') })
+        answers.push({ ...feedback(f, 'answer'), askId: text(f, 'ask_id'), sessionId: text(f, 'session_id'), id: text(f, 'question_id'), at: number(row, 'observed_at') })
         break
       }
       case lane(address.review_lane):
@@ -168,13 +185,20 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
       case lane(address.sessions_lane): {
         const f = child(row, 'fields')
         const at = number(f, 'opened_at')
+        const id = text(f, 'session_id')
+        if (rounds.has(id)) throw new Error('같은 회차의 점수가 여러 개입니다.')
+        const counts = child(f, 'counts')
+        rounds.set(id, {
+          score: fraction(f, 'score'), pending: count(counts, 'awaiting_judgment'),
+          skipped: count(counts, 'skipped'), voided: count(counts, 'void'),
+        })
         if (latestSession === null || latestSession.at <= at) {
-          latestSession = { at, id: text(f, 'session_id'), title: text(row, 'title'), failure: f.failure === null ? null : text(child(f, 'failure'), 'kind') }
+          latestSession = { at, id, title: text(row, 'title'), failure: f.failure === null ? null : text(child(f, 'failure'), 'kind') }
         }
       }
     }
   }
-  return { answers: answers.sort((a, b) => b.at - a.at), review, measures, periods,
+  return { rounds, answers: answers.sort((a, b) => b.at - a.at), review, measures, periods,
     topics: topics.sort((a, b) => b.open - a.open || b.misses - a.misses), latestSession }
 }
 

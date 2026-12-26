@@ -20,7 +20,8 @@
    test_server_login_http_keys
    test_server_login_http_mcp
    test_server_login_http_patch_plan
+   test_server_login_http_patch_samples
    test_server_login_http_observers)
- (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps account_page_reading test_runtime_codex_app_server_fixture
+ (deps (source_tree %{workspace_root}/config/prompts) (source_tree fixtures/patch_assistant_eval))
+ (libraries masc_test_deps account_page_reading test_runtime_codex_app_server_fixture patch_assistant_cases
    masc.build_version masc.goal_measure masc.markup_document masc.masc_schedule masc.mcp_transport_protocol masc.patchbay masc.patchbay_stage masc.sse_wire digestif ptime))

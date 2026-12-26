@@ -15,12 +15,16 @@ let tool_name = "record_effect"
 let first = "first"
 let fresh = "fresh"
 let prompt = "Record the work."
-type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch
-type fault = Available | Missing | Broken
+type boundary = Completed | Deferred | Unlinked | Reused_id | Failed | In_batch | Attachment
+type fault = Available | Missing | Broken | Journal_gone | Blob_store_blocked
+
+let png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+let image_type = "image/png"
 
 let cuts =
   [ deferred, Deferred; "unlinked", Unlinked; "reuse", Reused_id
-  ; "failed", Failed; "batch", In_batch ]
+  ; "failed", Failed; "batch", In_batch; "attachment", Attachment ]
 
 let () = ignore (Server_startup_state.mark_state_ready ())
 
@@ -35,7 +39,7 @@ let with_runtime f =
   let original = Llm_provider.Catalog_snapshot.current () in
   Eio.Switch.on_release sw (fun () -> Llm_provider.Catalog_snapshot.publish original);
   let source = Printf.sprintf
-    "[[models]]\nmodel_id=%S\nprovider_name=\"fixture\"\nbase=\"openai_chat\"\nmax_context_tokens=8192\nmax_output_tokens=128\nsupports_tools=true\nsupports_native_streaming=false\n" model_id in
+    "[[models]]\nmodel_id=%S\nprovider_name=\"fixture\"\nbase=\"openai_chat\"\nmax_context_tokens=8192\nmax_output_tokens=128\nsupports_tools=true\nsupports_image_input=true\nsupports_native_streaming=false\n" model_id in
   let models = Llm_provider.Model_catalog.of_toml_string ~source:"autonomous-test" source |> get in
   Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models));
   f env sw
@@ -78,7 +82,13 @@ let runtime ?(boundary=Completed) root base_url =
     if count = 2 && boundary = In_batch then Unix._exit exit_code;
     if count = 2 && boundary = Failed
     then Error { Agent_core.Types.message = content; recoverable = true; error_class = None }
-    else Ok { Agent_core.Types.content; content_blocks = None; _meta = None })
+    else
+      let content_blocks =
+        if count = 2 && boundary = Attachment then
+          Some Llm_provider.Types.[Text content; Image { media_type = image_type; source = Base64 png }]
+        else None
+      in
+      Ok { Agent_core.Types.content; content_blocks; _meta = None })
   in
   Runtime_agent.default_config ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
     ~name:keeper_name ~provider_cfg ~system_prompt:prompt ~tools:[tool]
@@ -158,6 +168,38 @@ let interrupted root boundary =
   interrupt ~writer:Sys.executable_name ~timeout:Exact_output_fixture.fixture_wait_seconds ~cut root
 ;;
 
+let disturb ~root ~config ~call_id ~boundary fault =
+  let directory = List.fold_left Filename.concat (Workspace.keepers_runtime_dir config)
+    [ keeper_name; "request-executions"; call_id ] in
+  let locator = Filename.concat directory "locator.json" in
+  let set_aside path = Unix.rename path (path ^ ".aside") in
+  (* A previous run already stored the image. Move that copy away so
+     only the bytes settled in the journal can reach the new request. *)
+  let blobs = Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:root) in
+  if boundary = Attachment then set_aside blobs;
+  match fault with
+  | Available -> ()
+  | Missing -> set_aside locator
+  | Broken -> Out_channel.with_open_bin locator (fun ch -> output_string ch "{")
+  | Journal_gone -> set_aside (Filename.concat directory "journal")
+  | Blob_store_blocked -> Out_channel.with_open_bin blobs (fun ch -> output_string ch "occupied")
+;;
+
+let check_attachment root (checkpoint : Agent_core.Checkpoint.t) =
+  let media = Tool_blob_media_store.of_base_path ~base_path:root in
+  let stored =
+    List.concat_map (fun (message : Agent_core.Types.message) ->
+      List.concat_map Agent_core.History.stored_media message.content) checkpoint.messages in
+  match stored with
+  | [mime, reference] ->
+    check string "the result names its image type" image_type mime;
+    let bytes = media.get reference
+      |> Result.map_error (fun error -> Agent_core.Error.to_string (Agent_core.Error.Media error))
+      |> get in
+    check string "the result resolves to the original bytes" (Base64.decode_exn png) bytes
+  | _ -> fail "expected one stored image after boot"
+;;
+
 let test_restart ?(fault=Available) boundary () =
   let root = Filename.temp_dir "autonomous-results-" "" in
   Fun.protect ~finally:(fun () ->
@@ -179,7 +221,7 @@ let test_restart ?(fault=Available) boundary () =
   let pending = match boundary with
     | In_batch -> [first; target]
     | Completed -> []
-    | Deferred | Unlinked | Failed | Reused_id -> [target] in
+    | Deferred | Unlinked | Failed | Reused_id | Attachment -> [target] in
   let checkpoint = load session_dir in
   let linked checkpoint = Option.is_some (Keeper_native_result_link.read checkpoint |> get) in
   check bool "only a linked open tool round names its journal"
@@ -193,13 +235,7 @@ let test_restart ?(fault=Available) boundary () =
      | Error (Unresolved_tool_results {tool_use_ids}) -> tool_use_ids
      | Error (Invalid_transcript_structure error) ->
        fail (Keeper_transcript_unit.show_structural_error error));
-  let locator =
-    List.fold_left Filename.concat (Workspace.keepers_runtime_dir config)
-      [ keeper_name; "request-executions"; call_id; "locator.json" ] in
-  (match fault with
-   | Available -> ()
-   | Missing -> Unix.rename locator (locator ^ ".removed")
-   | Broken -> Out_channel.with_open_bin locator (fun ch -> output_string ch "{"));
+  disturb ~root ~config ~call_id ~boundary fault;
   let report = Recovery.recover_open_tails config in
   check int "inaccessible evidence is reported" (if fault = Available then 0 else 1) report.failed;
   check int "each missing result is appended once" (List.length pending) report.tool_results_appended;
@@ -211,6 +247,7 @@ let test_restart ?(fault=Available) boundary () =
   let config = runtime root server.base_url in
   let recovered = load session_dir in
   check bool "the closed checkpoint no longer names the journal" false (linked recovered);
+  if boundary = Attachment && fault = Available then check_attachment root recovered;
   let unknown = fault <> Available || boundary = In_batch || boundary = Unlinked in
   let open Agent_core.Types in
   let outcomes = List.concat_map (fun (message : message) ->
@@ -259,4 +296,8 @@ let () =
         ; test_case "a batch interrupted inside its second effect" `Quick (test_restart In_batch)
         ; test_case "missing locator" `Quick (test_restart ~fault:Missing Deferred)
         ; test_case "corrupt locator" `Quick (test_restart ~fault:Broken Deferred)
+        ; test_case "a locator with a missing journal" `Quick (test_restart ~fault:Journal_gone Deferred)
+        ; test_case "restore the attached image from its settlement" `Quick (test_restart Attachment)
+        ; test_case "the restored image cannot be written" `Quick
+            (test_restart ~fault:Blob_store_blocked Attachment)
         ] ]

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, currentSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
@@ -13,6 +14,7 @@ import { LANE_ADDONS_CACHE_KEY, type LaneAddonInstanceRow, type LaneAddonsPayloa
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
   resetRelayEnvironmentForTest()
@@ -89,6 +91,29 @@ it.each(['installation_id', 'source_revision', 'desired_revision'])('does not sh
   fireEvent.click(card.getByRole('button'))
   const link = await card.findByRole('link')
   expect(link.getAttribute('href')).toBe('#' + patchbayPath('route-' + first))
+  expect(requested).toEqual([first, first])
+})
+
+it('drops a cancelled schedule when another screen edits it', async () => {
+  const listeners = new Set<observer.ObserverListener>()
+  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  })
+  const schedule = { kind: 'consumer', name: 'nightly-export', detail: '예약', effect: 'dependent' }
+  let active = true
+  const { requested } = open(async id => Response.json({
+    ...reply(id), items: active ? [schedule] : [patch('remaining-route')],
+  }))
+  const impact = within(await screen.findByTestId('addon-impact'))
+  await impact.findByText(schedule.name)
+  active = false
+  const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'scheduled_automation' }
+  act(() => {
+    for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
+  })
+  await impact.findByRole('link', { name: 'remaining-route' })
+  expect(impact.queryByText(schedule.name)).toBeNull()
   expect(requested).toEqual([first, first])
 })
 

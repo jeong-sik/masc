@@ -77,7 +77,7 @@ export function ImpactChanges({ impact, mode, pages = [] }: {
   `
 }
 
-const PATCH_READS = ['patchbay'] as const
+const IMPACT_READS = ['lane_addon_impact'] as const
 
 export function readInstallationImpact(target: ImpactTarget, signal?: AbortSignal) {
   return apiGet<AddonImpact>(`/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(target.installation_id)}`, {
@@ -97,7 +97,7 @@ export function InstalledChanges({ target, serving, pages }: InstalledProps) {
     readInstallationImpact({ installation_id, source_revision, desired_revision }, signal),
   [installation_id, source_revision, desired_revision])
   const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
-  useFollowedReads(PATCH_READS, () => void read.refresh())
+  useFollowedReads(IMPACT_READS, () => void read.refresh())
   return html`
     <section className="la-impact" data-testid="addon-impact">
       <div className="la-topline">

@@ -1,4 +1,5 @@
 import { checkedInstrument, tunings } from '../studio-sheet.mjs'
+import { dynamics } from '../studio-dynamics.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 
@@ -53,6 +54,13 @@ export function scoreTools(host, actions) {
         <form data-tool="transposeForm"><label>반음<input type="number" data-tool="amount" value="1" min="-127" max="127" required></label><button type="submit">이조</button></form>
         <div class="ms-group"><button data-tool="octDown">−옥타브</button><button data-tool="octUp">+옥타브</button></div>
         <div class="ms-group"><button data-tool="reverse">시간 뒤집기</button><button data-tool="invert">음정 반전</button></div>
+        <div class="ms-dynamics" role="group" aria-label="셈여림" data-tool="dynamics"></div>
+        <form data-tool="dynamicForm">
+          <label>처음<select data-tool="dynamicStart" aria-label="처음 셈여림"></select></label>
+          <span aria-hidden="true">→</span>
+          <label>끝<select data-tool="dynamicEnd" aria-label="끝 셈여림"></select></label>
+          <button type="submit">점차 변경</button>
+        </form>
         <p>고른 음표가 없으면 이 트랙에서<br>선택 마디에 시작한 음을 바꿉니다.</p>
       </div>
     </details>
@@ -174,6 +182,19 @@ export function scoreTools(host, actions) {
   on('octUp', () => actions.transform('transpose', 12))
   on('reverse', () => actions.transform('reverse'))
   on('invert', () => actions.transform('invert'))
+  for (const { mark, velocity } of dynamics) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = mark
+    button.title = '셈여림 ' + mark + ' · 세기 ' + velocity
+    button.dataset.dynamic = mark
+    button.onclick = () => run(() => actions.transform('dynamics', { from: mark }))
+    ui.dynamics.append(button)
+    for (const select of [ui.dynamicStart, ui.dynamicEnd]) select.append(choice(mark, mark))
+  }
+  ui.dynamicStart.value = 'p'
+  ui.dynamicEnd.value = 'f'
+  on('dynamicForm', () => actions.transform('dynamics', { from: ui.dynamicStart.value, to: ui.dynamicEnd.value }))
   on('renameForm', () => actions.rename(ui.name.value.trim()))
   on('clone', actions.clone)
   on('drop', actions.drop)

@@ -58,6 +58,14 @@
 .ms-score-tools .ms-tuning > label { display: grid }
 .ms-score-tools .ms-tuning > output { font-family: var(--font-mono, monospace) }
 .ms-score-tools .ms-tuning > div { flex-wrap: wrap }
+.ms-score-tools .ms-dynamics {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+}
+.music-studio .ms-score-tools .ms-dynamics button { font: italic 700 14px Georgia, serif; padding-inline: 2px }
 .ms-score-tools .ms-score-help > div { left: auto; right: 0; width: 19rem }
 .ms-score-tools [data-tool=loop][aria-pressed=true], .ms-note-palette [aria-pressed=true] {
   border-color: var(--selection-border);

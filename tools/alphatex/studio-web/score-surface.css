@@ -39,6 +39,7 @@
 .ms-sheet-bar.is-selected { color:var(--focus-ink) }
 .ms-sheet-bar.is-selected .ms-sheet-range { fill:var(--focus-paper) }
 .ms-sheet-tab { font:700 15px/1 sans-serif }
+.ms-sheet-dynamic { font:italic 700 14px/1 Georgia,serif }
 .ms-sheet-number,.ms-sheet-unplaced {
   font:600 13px/1 ui-monospace,monospace;
   stroke:var(--paper);

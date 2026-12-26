@@ -280,7 +280,7 @@ export function scoreLayout(state, width) {
     const bottomLine = top + 40 + high * staffSpace / 2
     const tabTop = staff ? staffY({ bottomLine }, low) + 50 : top + 62
     const tabBottom = tab ? tabTop + (instrument.tuning.length - 1) * stringSpace : tabTop
-    const bottom = tab ? tabBottom + 19 * missing + 26 : tabTop
+    const bottom = tab ? tabBottom + 19 * missing + 32 : tabTop + 10
     rows.push({ top, bottom, bottomLine, tabTop, tabBottom, bars, left: margin })
     bars = []
     occupied = 0

@@ -1,6 +1,7 @@
 // SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
 import { fretAt, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
+import { attackDynamic } from '../studio-dynamics.mjs'
 
 const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
 const beamWidth = 4.5, beamGap = 7
@@ -204,10 +205,16 @@ export function paintScore(root, page, state) {
       }
     }
     staffRules(sheet, row, page, state.instrument)
+    let previousDynamic
     for (const bar of row.bars) {
       if (page.staff) staffNotes(sheet, page, state, bar, row)
       for (const column of bar.columns) {
         const x = xAt(bar, column.tick)
+        const marking = attackDynamic(column.heads.map(head => head.note), column.tick)
+        if (marking && marking !== previousDynamic) {
+          label(sheet, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
+          previousDynamic = marking
+        }
         if (column.rest) {
           const { rest } = column
           const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2

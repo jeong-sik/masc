@@ -100,9 +100,12 @@ export function readWords(tools: Inside): Words {
     if (is === undefined) {
       const s = style(e), fill = paint(s.backgroundColor), around = under(e.parentElement)
       const sides = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(k => s[`border${k}Style`] !== 'none' && parseFloat(s[`border${k}Width`]) > 0 && paint(s[`border${k}Color`])[3] > 0.05).length
-      const seen = !s.display.startsWith('inline') || s.display.includes('-') ? sides >= 3 || (fill[3] > 0.05 && (!around || hex(around) !== hex(fill))) : false
+      const alike = !!around && hex(around) === hex(fill)
+      const seen = !s.display.startsWith('inline') || s.display.includes('-') ? sides >= 3 || (fill[3] > 0.05 && !alike) : false
+      // A title on the border of its box brings the ground along that hides the line behind it.
+      const free = s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' || (alike && fill[3] === 1)
       is = e === document.body || !e.parentElement || e instanceof SVGElement || /auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY) ? null
-        : seen ? e : s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' ? null : frameOf(e.parentElement)
+        : seen ? e : free ? null : frameOf(e.parentElement)
       frames.set(e, is)
     }
     return is

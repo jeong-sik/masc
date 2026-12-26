@@ -93,6 +93,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
   ['a table that can be scrolled in a page that cannot', ['sideways'],
     `<div style="overflow-x:clip"><div style="overflow-x:auto"><p style="width:700px;margin:0">${TEXT}</p></div></div>`],
+  ['a title on the border of its box, with a ground of its own', [], `<div style="margin-top:30px;padding:0 20px 20px;border:1px solid ${DARK}">
+    <h3 style="display:table;margin:-14px 0 12px;padding:0 8px;background:${PALE};font-size:18px;line-height:1.5">On the line</h3>${TEXT}</div>`],
   ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],
   ['small Hangul that runs down in two columns', ['tiny.hangul'], '<p style="writing-mode:vertical-rl;height:90px;font-size:7px">세로로 쓴 아주 작은 글입니다. 아무도 읽지 못합니다.</p>'],
   ['words on a card that is turned away and stretched in depth', [], `<p style="rotate:y 20deg;scale:1.1 1.1 1.2;margin:30px">${TEXT}</p>`],

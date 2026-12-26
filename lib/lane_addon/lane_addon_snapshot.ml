@@ -132,18 +132,18 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
         Lane_addon_instance.offload (fun () -> Lane_addon_store.list_bindings m.Lane_addon_instance.store)
         |> Result.map (fun () -> { Lane_addon_retained_binding.readable = []; faults = [] }) in
   let held = Lane_addon_inventory.held m in
-  let wanted named = match shown with
+  let wanted id = match shown with
     | Every_instance | Live_only -> true
-    | One_instance instance_id -> named = Ok instance_id in
+    | One_instance instance_id -> String.equal id instance_id in
   let live = Lane_addon_instance.entries m |> List.filter (fun e ->
-    reads e.Lane_addon_instance.visibility && wanted (Ok e.Lane_addon_instance.instance_id)) in
+    reads e.Lane_addon_instance.visibility && wanted e.Lane_addon_instance.instance_id) in
   let retained (binding : Lane_addon_retained_binding.retained_binding) =
     let fields = binding.Lane_addon_retained_binding.binding_fields in
     let state = match Lane_addon_retained_binding.lifecycle_of_fields fields with
       | Ok (Lifecycle.Detached release) -> Lifecycle.Detached release
       | Ok (Lifecycle.Failed failed) -> Lifecycle.Failed failed
-      | Ok (Lifecycle.Detaching previous) when (match Lane_addon_json.text fields "instance_id" with
-          | Ok id -> Lane_addon_inventory.String_set.mem id held.recovering | Error _ -> false) -> Lifecycle.Detaching previous
+      | Ok (Lifecycle.Detaching previous) when Lane_addon_inventory.String_set.mem
+          binding.Lane_addon_retained_binding.instance_id held.recovering -> Lifecycle.Detaching previous
       | Ok (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _) | Error _ ->
           Lifecycle.Failed (Lifecycle.failed Lifecycle.Previous_process) in
     `Assoc (("runtime_presence", `String "retained")
@@ -154,10 +154,8 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
           |> List.remove_assoc "phase" |> List.remove_assoc "lifecycle"
           |> List.remove_assoc "configuration")) in
   let installation (binding : Lane_addon_retained_binding.retained_binding) =
-    match binding.Lane_addon_retained_binding.binding_owner, Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
-    | configuration, Ok instance_id -> Some (Lane_addon_instance.name_installation ~instance_id configuration)
-    | Some owner, Error _ -> Some owner.Lane_addon_retained_binding.id
-    | None, Error _ -> None in
+    Lane_addon_instance.name_installation ~instance_id:binding.Lane_addon_retained_binding.instance_id
+      binding.Lane_addon_retained_binding.binding_owner in
   let output = { rows = List.concat_map (fun (e : Lane_addon_instance.entry) -> e.Lane_addon_instance.output.rows) live;
     coverage = List.concat_map (fun e -> Lane_addon_instance_inputs.status_coverage e :: e.Lane_addon_instance.output.coverage) live } in
   (* [stopping] is not in the phase: a worker that failed and is being retired
@@ -173,10 +171,10 @@ let snapshot m ~(reader : Lane_addon_visibility.reader) shown =
      hundreds of records, so theirs is built on another thread. *)
   let past_instances, past_installations = Lane_addon_instance.offload (fun () ->
     let past = List.filter (fun (binding : Lane_addon_retained_binding.retained_binding) ->
-      wanted (Lane_addon_json.text binding.binding_fields "instance_id")
+      wanted binding.instance_id
       && reads binding.read_visibility)
       (Lane_addon_inventory.without_live ~held reading).readable in
-    List.map retained past, List.filter_map installation past) in
+    List.map retained past, List.map installation past) in
   let* () = match shown, live_instances, past_instances with
     | One_instance instance_id, [], [] ->
         (* An operator asking for one instance is told its record is unreadable;
@@ -265,7 +263,7 @@ let slice m ~(reader : Lane_addon_visibility.reader) args =
     | Some instance ->
         (match List.filter (fun (binding : Lane_addon_retained_binding.retained_binding) ->
            reads binding.Lane_addon_retained_binding.read_visibility
-           && List.assoc_opt "instance_id" binding.Lane_addon_retained_binding.binding_fields = Some (`String instance)) reading.Lane_addon_retained_binding.readable with
+           && String.equal instance binding.Lane_addon_retained_binding.instance_id) reading.Lane_addon_retained_binding.readable with
          | _ :: _ as selected -> Ok selected
          | [] ->
              (* As in [snapshot]: only the operator is told that the record is
@@ -284,25 +282,27 @@ let slice m ~(reader : Lane_addon_visibility.reader) args =
   let rec read acc statuses installations = function
     | [] -> Ok (List.rev acc, List.rev statuses, List.sort_uniq String.compare installations)
     | (binding : Lane_addon_retained_binding.retained_binding) :: rest ->
-        let fields = binding.Lane_addon_retained_binding.binding_fields in
-        let* id = Lane_addon_json.text fields "instance_id" in let* run = Lane_addon_json.text fields "run_id" in
+        let id = binding.Lane_addon_retained_binding.instance_id in
+        let expected_seq = binding.Lane_addon_retained_binding.committed in
         if not (reads binding.Lane_addon_retained_binding.read_visibility)
-          || Option.fold ~none:false ~some:(fun selected -> selected <> run) run_id
+          || Option.fold ~none:false ~some:(fun selected -> selected <> binding.Lane_addon_retained_binding.run_id) run_id
         then read acc statuses installations rest
         else
-          let* package = match List.assoc_opt "package" fields with Some json -> Lane_addon_json.object_ json | None -> Error "missing retained package" in
-          let* resources = match List.assoc_opt "resources" package with Some json -> Lane_addon_json.object_ json | None -> Error "missing retained resources" in
-          let* max_bytes = match List.assoc_opt "max_reply_bytes" resources with
-            | Some (`Int value) when value > 0 -> Ok value | _ -> Error "missing retained query byte envelope" in
-          let* expected_seq = match List.assoc_opt "observation_seq" fields with
-            | Some (`Int value) when value >= 0 -> Ok value | _ -> Error "missing retained sequence" in
-          let* output = Lane_addon_instance.offload (fun () -> Lane_addon_store.query_observations m.Lane_addon_instance.store
-            ~instance_id:id ~expected_seq ~max_bytes ~since ~until ~lane_id) in
+          let answer = Lane_addon_instance.offload (fun () -> Lane_addon_store.query_observations m.Lane_addon_instance.store
+            ~instance_id:id ~expected_seq ~max_bytes:binding.Lane_addon_retained_binding.max_reply_bytes ~since ~until ~lane_id) in
+          (* An instance that cannot answer says so where its receipt would
+             stand and leaves the others' evidence in the answer. A call that
+             names it is refused with the reason. *)
+          let* output = match answer, named with
+            | Ok output, (Some _ | None) -> Ok output
+            | Error detail, Some _ -> Error detail
+            | Error detail, None -> Ok { rows = []; coverage = [{ source_id = "retained:" ^ id; incarnation = id;
+                cursor = None; complete = false; detail = Some detail }] } in
           let live = Hashtbl.find_opt m.Lane_addon_instance.entries id in
           let status = match live with
             | Some e -> Lane_addon_instance_inputs.status_coverage e
             | None ->
-                let detached = Lane_addon_retained_binding.record_is_detached fields in
+                let detached = Lane_addon_retained_binding.record_is_detached binding.Lane_addon_retained_binding.binding_fields in
                 { source_id = id; incarnation = id; cursor = Some (string_of_int expected_seq);
                   complete = detached && expected_seq > 0;
                   detail = Some (if detached then "detached; retained range only"
@@ -347,27 +347,18 @@ let read_retained_image ~keeper_caller ~config ~access ~instance_id ~seq ~max_by
     Lane_addon_visibility.can_read access binding.Lane_addon_retained_binding.read_visibility
     && Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings:[json] ~access json) in
   let named (binding : Lane_addon_retained_binding.retained_binding) =
-    List.assoc_opt "instance_id" binding.Lane_addon_retained_binding.binding_fields = Some (`String instance_id) in
-  let* fields = match List.filter named reading.Lane_addon_retained_binding.readable with
-    | [binding] when readable binding -> Ok binding.Lane_addon_retained_binding.binding_fields
+    String.equal instance_id binding.Lane_addon_retained_binding.instance_id in
+  let* binding = match List.filter named reading.Lane_addon_retained_binding.readable with
+    | [binding] when readable binding -> Ok binding
     | [] | [_] | _ :: _ :: _ -> Error Image_instance_unavailable in
-  let* committed = match List.assoc_opt "observation_seq" fields with
-    | Some (`Int value) when value >= 0 -> Ok value
-    | Some _ | None -> Error (Image_unreadable "missing retained sequence") in
+  let committed = binding.Lane_addon_retained_binding.committed in
   let* () = if seq > 0 && seq <= committed then Ok ()
     else Error (Image_observation_uncommitted { committed }) in
-  let nested key fields = match List.assoc_opt key fields with
-    | Some json -> Lane_addon_json.object_ json | None -> Error ("missing retained " ^ key) in
-  let* reply_bytes = unreadable
-    (let* package = nested "package" fields in
-     let* resources = nested "resources" package in
-     match List.assoc_opt "max_reply_bytes" resources with
-     | Some (`Int value) when value > 0 -> Ok value
-     | Some _ | None -> Error "missing retained query byte envelope") in
   (* The store's detail carries server paths: the log keeps it, and the caller
      reads what [Slice] answers for the same file. *)
   let* output = Lane_addon_instance.offload (fun () ->
-    Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes:reply_bytes m.Lane_addon_instance.store)
+    Lane_addon_store.read_observation ~instance_id ~seq
+      ~max_bytes:binding.Lane_addon_retained_binding.max_reply_bytes m.Lane_addon_instance.store)
     |> Result.map_error (fun detail ->
       Log.Misc.warn "Lane retained picture read failed instance=%s seq=%d: %s" instance_id seq detail;
       Image_unreadable "a retained observation is unreadable") in

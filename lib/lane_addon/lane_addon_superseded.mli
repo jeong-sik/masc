@@ -20,7 +20,7 @@ type 'runtime persistence =
 (** A binding's instance id and its UUIDv7 time. *)
 type identity =
   | Minted of { instance_id : string; minted_ms : int64 }
-  | Unminted  (** No instance id, or one whose UUIDv7 time cannot be read. *)
+  | Unminted  (** An instance id whose UUIDv7 time cannot be read. *)
 
 type ('visibility, 'runtime) binding = {
   identity : identity;

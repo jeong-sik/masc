@@ -1445,6 +1445,13 @@ let binding_sequence = function
        | Some (`String instance_id), Some (`Int sequence) when sequence >= 0 -> Ok (instance_id, sequence, fields)
        | _ -> Error "invalid retained binding sequence")
   | _ -> Error "invalid retained binding"
+let binding_reply_limit fields =
+  let inner key = function
+    | Some (`Assoc members) -> List.assoc_opt key members
+    | Some _ | None -> None in
+  match List.assoc_opt "package" fields |> inner "resources" |> inner "max_reply_bytes" with
+  | Some (`Int bytes) when bytes > 0 -> Ok bytes
+  | Some _ | None -> Error "retained binding names no reply limit (package.resources.max_reply_bytes)"
 (* One binding file, classified the same way for the whole and the
    single-instance reading. A binding removed between a listing and this read
    is absent, the same as one never listed. *)
@@ -1554,7 +1561,9 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
   let reserve = String.length (Yojson.Safe.to_string
     (output_to_json { rows = []; coverage = [query_coverage ~last:maximum
       ~rows_complete:false ~coverage_complete:false ~readable:false] })) in
-  if max_bytes <= reserve then Error "query byte envelope cannot contain its coverage receipt"
+  if max_bytes <= reserve then Error (Printf.sprintf
+    "this instance's package allows a reply of %d bytes ([resources] max_reply_bytes) and reading its evidence takes more than %d; raise the limit in the package's manifest and attach it again"
+    max_bytes reserve)
   else
     let read seq = Result.bind
       (bounded_file ~max_bytes:max_record_bytes (record_path t instance_id seq)) decode_record in
@@ -1635,27 +1644,16 @@ and references_in_values ?(declared_evidence=false) values =
 
 let freeze t ~instance_id ~binding ~row_ids =
   let requested = Row_ids.of_list row_ids in
-  let* max_bytes =
-    match binding with
-    | `Assoc fields ->
-        (match List.assoc_opt "package" fields with
-         | Some (`Assoc package) ->
-             (match List.assoc_opt "resources" package with
-              | Some (`Assoc resources) ->
-                  (match List.assoc_opt "max_reply_bytes" resources with
-                   | Some (`Int bytes) when bytes > 0 -> Ok bytes
-                   | _ -> Error "missing evidence query byte envelope")
-              | _ -> Error "missing retained package resources")
-         | _ -> Error "missing retained package")
+  let* fields = match binding with
+    | `Assoc fields -> Ok fields
     | _ -> Error "invalid retained binding" in
+  let* max_bytes = binding_reply_limit fields in
   let* max_record_bytes = retained_read_limit max_bytes in
   (* A row id names its sequence, so a caller could name a file the binding
      has not committed. Only committed sequences are evidence. *)
-  let* committed = match binding with
-    | `Assoc fields -> (match List.assoc_opt "observation_seq" fields with
-        | Some (`Int seq) when seq >= 0 -> Ok seq
-        | _ -> Error "missing retained binding sequence")
-    | _ -> Error "invalid retained binding" in
+  let* committed = match List.assoc_opt "observation_seq" fields with
+    | Some (`Int seq) when seq >= 0 -> Ok seq
+    | Some _ | None -> Error "missing retained binding sequence" in
   let rec sequences acc = function
     | [] -> Ok (List.sort_uniq Int.compare acc)
     | id :: rest -> let* seq = sequence_of_row ~instance_id id in

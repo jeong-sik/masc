@@ -59,9 +59,9 @@ as off.
 
 Each retained binding file is read on its own. A file that cannot be read
 (it is not JSON, it records no read visibility or source access, or it has no
-instance id or observation sequence) is reported in the configuration issues
-with its path. The record is not rewritten, retired or cleaned up. What waits
-depends on whose record it is:
+instance id, run id, observation sequence or package `max_reply_bytes`) is
+reported in the configuration issues with its path. The record is not
+rewritten, retired or cleaned up. What waits depends on whose record it is:
 
 - A record that names an installation holds back only that installation, and
   only while the record is not detached. A detached record holds no worker, so
@@ -78,13 +78,22 @@ states a valid `visibility` counts toward the installation's document owner. A
 disabled installation does not change its document owner while a record that
 may belong to it cannot be read; worker cleanup continues.
 
-To release a held installation, repair the record by adding `visibility` and
-`source_access`, or move the file away. Move only a detached file: the
+An instance whose record is readable can still have no answer: its package may
+set `[resources] max_reply_bytes` too low for the line that says what was read.
+A `slice` of every instance then has one coverage line for it, with the reason
+and `complete: false`, beside the evidence of the others. A `slice` that names
+that instance is refused with the same reason. Raise the limit in the package's
+manifest and attach it again. The old instance keeps its line as long as its
+record is there.
+
+To release a held installation, repair the record by adding what its issue
+names as missing, or move the file away. Move only a detached file: the
 container of a record that is not detached is cleaned up only through a
 readable record.
 
-Both fields are JSON objects with a `kind` field. Any other shape, an extra
-field, or an empty keeper name makes the record unreadable again.
+`visibility` and `source_access` are JSON objects with a `kind` field. Any other
+shape, an extra field, or an empty keeper name makes the record unreadable
+again.
 
 - `visibility` says who may read the instance: `{"kind": "shared"}`,
   `{"kind": "operator"}` or `{"kind": "keeper", "keeper": "<keeper name>"}`.

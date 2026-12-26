@@ -144,6 +144,10 @@ val action_path : instance_id:string -> request_id:string -> string
 val binding_sequence : Yojson.Safe.t -> (string * int * (string * Yojson.Safe.t) list, string) result
 (** The instance id and observation sequence {!read_bindings} requires of
     every binding record before it reads the rest, with the record's fields. *)
+val binding_reply_limit : (string * Yojson.Safe.t) list -> (int, string) result
+(** The most bytes the instance may answer with: [max_reply_bytes] of the
+    package in a binding record's fields. [Error] when they name no positive
+    number. *)
 type namespace_entry = Record_entry | Staged_entry | Unknown_entry
 val tool_request_owner_entry : string -> namespace_entry
 (** How {!tool_request_owner_inventory} treats one name in a scope directory:
@@ -406,7 +410,8 @@ val query_observations : t -> instance_id:string -> expected_seq:int -> max_byte
     source coverage, including observations without rows. Each coverage buffer
     is bounded by the space remaining after rows. The query receipt identifies
     the inspected prefix and explicitly reports omitted rows, omitted coverage,
-    or unreadable observations; source coverage is not a chronological ledger. *)
+    or unreadable observations; source coverage is not a chronological ledger.
+    [Error] when [max_bytes] cannot hold that receipt. *)
 val freeze : t -> instance_id:string -> binding:Yojson.Safe.t ->
   row_ids:string list -> (Yojson.Safe.t, string) result
 (** Refuses a row whose sequence is above the [binding]'s [observation_seq]:

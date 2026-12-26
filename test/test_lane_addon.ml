@@ -215,7 +215,7 @@ let make_backend ?observe_step () =
     sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok [])
   } in state, backend
 
-let manifest ?refresh_policy dir mode =
+let manifest ?refresh_policy ?(max_reply_bytes = 4096) dir mode =
   let path = Filename.concat dir (mode ^ ".toml") in
   write path (Printf.sprintf {|id = %S
 revision = "fixture-1"
@@ -227,8 +227,8 @@ contributions = ["observe"]
 cpus = 0.5
 memory_bytes = 67108864
 pids = 16
-max_reply_bytes = 4096
-|} mode ^ Option.fold ~none:"" ~some:(fun policy ->
+max_reply_bytes = %d
+|} mode max_reply_bytes ^ Option.fold ~none:"" ~some:(fun policy ->
       "\n[interface]\nrefresh_policy = " ^ Printf.sprintf "%S" policy ^ "\n") refresh_policy);
   path
 
@@ -922,6 +922,61 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
   check Alcotest.int "unreadable records stay in place for operator repair" 3
     (Store.bindings store |> unwrap |> List.length);
   detach config id; await_phase clock config id "detached")
+
+(* A slice of every instance still holds what [good] saw. The line [refused]
+   says that another instance could not be read, and why. *)
+let check_evidence_beside_a_refusal config ~good ~refused access =
+  let answer = unwrap (Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Slice (`Assoc [])) in
+  let listed key = member key answer |> Yojson.Safe.Util.to_list in
+  check (list string) "the other instance's evidence is in the answer" [good ^ "/fixture/observation"]
+    (List.map (text "lane_id") (listed "rows"));
+  check bool "one line names what could not be read, with the reason" true
+    (List.exists (fun line -> text "source_id" line = refused && member "complete" line = `Bool false
+      && member "detail" line <> `Null) (listed "coverage"));
+  check bool "the answer says it is incomplete" true (member "complete" answer = `Bool false)
+
+(* A manifest may name any positive limit, so an author who takes bytes for
+   kilobytes attaches an Add-on that cannot say what was read of it. *)
+let test_a_limit_too_small_to_answer_hides_no_other () = with_fixture (fun env _ config dir _ ->
+  let clock = Eio.Stdenv.clock env in
+  let good = attach config dir "good" in
+  await clock (fun () -> int "observation_seq" (instance config good) = 1);
+  let small = unwrap (dispatch config Lane_addon_operation.Attach
+    ["manifest_path", `String (manifest ~max_reply_bytes:256 dir "small"); "run_id", `String "world";
+     "binding", `Assoc ["sources", `List []]]) |> text "instance_id" in
+  await_phase clock config small "failed";
+  List.iter (fun access ->
+    check_evidence_beside_a_refusal config ~good ~refused:("retained:" ^ small) access;
+    check bool "a call that names it is refused" true
+      (Result.is_error (Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Slice
+        (`Assoc ["instance_id", `String small]))))
+    [Lane_addon_sources.Operator_configuration; Lane_addon_sources.Keeper "someone"];
+  detach config small; await_phase clock config small "detached";
+  detach config good; await_phase clock config good "detached")
+
+let test_a_record_without_its_limit_hides_no_other () = with_fixture (fun env _ config dir _ ->
+  let clock = Eio.Stdenv.clock env in
+  let good = attach config dir "good" in
+  await clock (fun () -> int "observation_seq" (instance config good) = 1);
+  let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
+  let damaged = "without-a-limit" in
+  let current = instance config good |> Yojson.Safe.Util.to_assoc in
+  let changed = ["instance_id", `String damaged; "incarnation", `String damaged;
+    "package", `Assoc (List.assoc "package" current |> Yojson.Safe.Util.to_assoc |> List.remove_assoc "resources")] in
+  unwrap (Store.save_binding store ~instance_id:damaged
+    (`Assoc (changed @ List.filter (fun (key, _) -> not (List.mem_assoc key changed)) current)));
+  check_evidence_beside_a_refusal config ~good ~refused:damaged Lane_addon_sources.Operator_configuration;
+  check_evidence_beside_a_refusal config ~good ~refused:"unreadable-retained-bindings"
+    (Lane_addon_sources.Keeper "someone");
+  (* Inspect cannot show it as an instance, so it names the file as an issue. *)
+  let directory = Lane_addon_declaration_files.configuration_directory config in
+  Fs_compat.mkdir_p directory;
+  ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+  check bool "the operator's Inspect names the file" true
+    (inspect config |> member "configuration" |> member "issues" |> Yojson.Safe.Util.to_list
+     |> List.exists (fun issue ->
+       Filename.basename (text "source_path" issue) = Filename.basename (Store.binding_path damaged)));
+  detach config good; await_phase clock config good "detached")
 
 let test_direct_attach_validates_package_binding () =
   with_fixture (fun env _sw config dir state ->
@@ -3101,6 +3156,10 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;
+  test_case "a limit too small to answer hides no other Add-on's evidence" `Quick
+    test_a_limit_too_small_to_answer_hides_no_other;
+  test_case "a record without its limit hides no other Add-on's evidence" `Quick
+    test_a_record_without_its_limit_hides_no_other;
   test_case "MCP attribution never authorizes private Lane reads" `Quick
     test_mcp_attribution_does_not_authorize_private_lane;
   test_case "Fleet service isolates blocked recipients, later admissions and cancellation" `Quick

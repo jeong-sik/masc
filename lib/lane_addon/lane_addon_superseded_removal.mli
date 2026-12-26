@@ -6,8 +6,8 @@ val superseded_reading : config:Workspace.config -> (superseded_reading, string)
 (** Read once at server start: the store root, the superseded instances to
     delete, and every other readable binding's instance. One whole reading
     with the instances this process holds now, outside the configuration
-    lock. A binding without an instance id is in neither list. The error is
-    a store that cannot be listed. *)
+    lock. A record that cannot be read is in neither list. The error is a
+    store that cannot be listed. *)
 
 val superseded_count :
   now:float -> held:Lane_addon_inventory.held ->

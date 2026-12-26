@@ -288,8 +288,7 @@ let producer ~keeper_caller ~access bindings s =
       let* outputs = field "outputs" package in
       let* selection = field s.output_id outputs in
       let* selection = Types.output_selection_of_json selection in
-      let* resources = field "resources" package in
-      let* max_bytes = get "max_reply_bytes" integer resources in
+      let* max_bytes = Result.bind (object_ value) Store.binding_reply_limit in
       Ok (instance,sequence,selection,max_bytes)
   | [] -> Error "subscribed installation unavailable"
   | _ -> Error "subscribed installation has multiple owners"

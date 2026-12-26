@@ -129,9 +129,9 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
       | Error message ->
           let path = Option.fold ~none:directory ~some:(fun o -> o.Lane_addon_retained_binding.source_path) e.Lane_addon_instance.configuration in
           add_issue path message in
-    let retire_past sw (owner, fields) =
-      if record_waiting fields || Lane_addon_pass_records.ended_beside m records fields then () else
-      match Lane_addon_retained_cleanup.historical_detach ~sw m fields with
+    let retire_past sw ((owner, binding) : Lane_addon_pass_records.record) =
+      if record_waiting binding.binding_fields || Lane_addon_pass_records.ended_beside m records binding.instance_id then () else
+      match Lane_addon_retained_cleanup.historical_detach ~sw m binding with
       | Ok _ -> () | Error message -> add_issue ~id:owner.Lane_addon_retained_binding.id owner.Lane_addon_retained_binding.source_path message in
     (* Containers a dead server left behind are found by their labels, not by
        a record. Each engine runtime that a declaration or a retained record
@@ -322,8 +322,8 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                && owner.Lane_addon_retained_binding.source_path = d.source_path && owner.Lane_addon_retained_binding.revision = d.revision in
              let live = live_for d.id |> List.filter_map (fun e ->
                match e.Lane_addon_instance.configuration with Some owner when same owner -> Some e.Lane_addon_instance.visibility | _ -> None) in
-             let past = records_of d.id |> List.filter_map (fun (owner, fields) ->
-               if same owner then Result.to_option (Lane_addon_visibility.visibility_of_fields fields) else None) in
+             let past = records_of d.id |> List.filter_map (fun ((owner, binding) : Lane_addon_pass_records.record) ->
+               if same owner then Some binding.read_visibility else None) in
              (* An unreadable record that names this same declaration may
                 hold its privacy owner, detached records included: they hold
                 no worker, but the visibility they would name cannot be
@@ -393,7 +393,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
              let* () = Lane_addon_binding_visibility.preserve_state_owner ~visibility
                ~configuration:(Some {Lane_addon_retained_binding.id=d.id; source_path=d.source_path; revision=d.revision})
                ~package:d.package
-               (List.map Lane_addon_instance.entry_json (live_for d.id) @ List.map (fun (_,fields) -> `Assoc fields) (records_of d.id)
+               (List.map Lane_addon_instance.entry_json (live_for d.id) @ List.map (fun ((_, binding) : Lane_addon_pass_records.record) -> `Assoc binding.binding_fields) (records_of d.id)
                 @ Lane_addon_retained_binding.terminal_fault_records ~id:d.id ~source_path:d.source_path faults) in
              let* _ = Lane_addon_attach.validate_connection m ~run_id:d.run_id ~configuration_id:d.id ~binding:d.binding in
              Ok visibility in
@@ -465,7 +465,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                     left, and it tries that cleanup again. A failure that a
                     later pass reads is one this process did not get past. *)
                  if Option.is_some m.configuration_status
-                    && List.exists (fun (_, fields) -> Lane_addon_retained_binding.record_is_failed fields) pending
+                    && List.exists (fun ((_, binding) : Lane_addon_pass_records.record) -> Lane_addon_retained_binding.record_is_failed binding.binding_fields) pending
                  then cleanup_failed := d.id :: !cleanup_failed;
                  List.iter (retire_past sw) pending)
                else (

@@ -55,12 +55,11 @@ let judge_stored (stored : Lane_addon_store.binding_reading) =
   { judged = Lane_addon_retained_binding.split_retained stored.readable;
     unreadable_files = List.map Lane_addon_retained_binding.fault_of_unreadable stored.unreadable }
 let retained_reading m stored =
-  let not_recovering fields = match List.assoc_opt "instance_id" fields with
-    | Some (`String id) -> not (Hashtbl.mem m.Lane_addon_instance.recovering id) | _ -> true in
+  let not_recovering id = not (Hashtbl.mem m.Lane_addon_instance.recovering id) in
   let recovering = Lane_addon_retained_binding.split_retained (recovery_bindings m) in
-  { Lane_addon_retained_binding.readable = List.filter (fun binding -> not_recovering binding.Lane_addon_retained_binding.binding_fields) stored.judged.Lane_addon_retained_binding.readable
+  { Lane_addon_retained_binding.readable = List.filter (fun binding -> not_recovering binding.Lane_addon_retained_binding.instance_id) stored.judged.Lane_addon_retained_binding.readable
       @ recovering.Lane_addon_retained_binding.readable;
-    faults = List.filter (fun fault -> not_recovering fault.Lane_addon_retained_binding.fault_fields) stored.judged.Lane_addon_retained_binding.faults
+    faults = List.filter (fun fault -> Option.fold ~none:true ~some:not_recovering fault.Lane_addon_retained_binding.fault_instance) stored.judged.Lane_addon_retained_binding.faults
       @ recovering.Lane_addon_retained_binding.faults @ stored.unreadable_files }
 let read_retained_bindings m =
   let* stored = Lane_addon_instance.offload (fun () ->
@@ -74,9 +73,7 @@ let read_retained_binding m ~instance_id =
     Lane_addon_store.read_binding m.Lane_addon_instance.store ~instance_id |> Result.map judge_stored) in
   Ok (retained_reading m stored)
 let is_running held (binding : Lane_addon_retained_binding.retained_binding) =
-  match List.assoc_opt "instance_id" binding.Lane_addon_retained_binding.binding_fields with
-  | Some (`String id) -> String_set.mem id held.running
-  | _ -> false
+  String_set.mem binding.Lane_addon_retained_binding.instance_id held.running
 let without_live ~held reading =
   { reading with Lane_addon_retained_binding.readable = List.filter (fun binding -> not (is_running held binding)) reading.Lane_addon_retained_binding.readable }
 (* The record decoder the inventory applies to one retained binding file.
@@ -87,9 +84,7 @@ let retained_inventory_instance path json
   : (recovering:(string -> bool) -> inventory_instance, Lane_addon_retained_binding.retained_fault_reason) result =
   let invalid result = Result.map_error (fun detail -> Lane_addon_retained_binding.Record_invalid detail) result in
   let* () = invalid (unique_json json) in
-  let* fields = match json with
-    | `Assoc fields -> Ok fields
-    | _ -> invalid (Error "expected an object") in
+  let* _, _, fields = invalid (Lane_addon_store.binding_sequence json) in
   let* _visibility = Lane_addon_retained_binding.read_authority fields in
   let* instance_id = invalid (Lane_addon_json.text fields "instance_id") in
   let* () = match path with
@@ -113,6 +108,10 @@ let retained_inventory_instance path json
     | None -> invalid (Error "missing retained configuration owner")
     | Some _ -> invalid (Lane_addon_retained_binding.configuration_of_fields fields) in
   let* recorded = invalid (Lane_addon_retained_binding.lifecycle_of_fields fields) in
+  (* The listing shows neither the sequence nor the limit, but no reader answers
+     for a record that lacks one: it is an issue here and not a record that no
+     listing names. *)
+  let* (_ : int) = invalid (Lane_addon_store.binding_reply_limit fields) in
   Ok (fun ~recovering ->
     let state = match recorded with
       | Lifecycle.Detached release -> Lifecycle.Detached release
@@ -273,10 +272,9 @@ let storage_installations ~config = Eio_context.run_on_owner_domain (fun () ->
 
 let persisted_binding m id =
   let* reading = Lane_addon_operation.runtime_result (read_retained_binding m ~instance_id:id) in
-  let named (binding : Lane_addon_retained_binding.retained_binding) = match Lane_addon_json.text binding.Lane_addon_retained_binding.binding_fields "instance_id" with
-    | Ok found -> String.equal found id | Error _ -> false in
-  match List.find_opt named reading.Lane_addon_retained_binding.readable with
-  | Some binding -> Ok binding.Lane_addon_retained_binding.binding_fields
+  match List.find_opt (fun (binding : Lane_addon_retained_binding.retained_binding) ->
+    String.equal id binding.Lane_addon_retained_binding.instance_id) reading.Lane_addon_retained_binding.readable with
+  | Some binding -> Ok binding
   | None ->
       (match List.find_opt (fun fault -> fault.Lane_addon_retained_binding.fault_instance = Some id) reading.Lane_addon_retained_binding.faults with
        | Some fault -> Error (Lane_addon_operation.Runtime_failed (Lane_addon_retained_binding.retained_fault_message fault.Lane_addon_retained_binding.fault_reason))

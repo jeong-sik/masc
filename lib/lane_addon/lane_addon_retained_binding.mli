@@ -17,10 +17,9 @@ val authorize_retained_read
 type configuration_owner = { id : string; source_path : string; revision : string }
 
 val check_retained_binding : Yojson.Safe.t -> (unit, string) result
-(** The reads configuration application, Inspect and restart recovery make of
-    one retained binding record (its instance id and sequence, then
-    [parse_retained_binding]), judged as configuration application judges a
-    fault. A record that names its declaration and is detached is [Ok] even
+(** The reading configuration application, Inspect, Slice and restart recovery
+    make of one retained binding record, judged as configuration application
+    judges a fault. A record that names its declaration and is detached is [Ok] even
     when it does not parse: no declaration waits on it and its fields stay
     evidence. A per-instance read of that one instance (Inspect by id, Observe,
     Detach, the evidence freeze) still refuses it. Reads and writes nothing. *)
@@ -46,6 +45,10 @@ val retained_fault_message : retained_fault_reason -> string
 
 type retained_binding = {
   binding_fields : (string * Yojson.Safe.t) list;
+  instance_id : string;
+  run_id : string;
+  committed : int;  (** The sequence of its last committed observation, 0 before the first. *)
+  max_reply_bytes : int;  (** {!Lane_addon_store.binding_reply_limit}. *)
   read_visibility : Lane_addon_visibility.visibility;
   binding_owner : configuration_owner option;
   superseded :

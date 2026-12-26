@@ -85,4 +85,4 @@ val configuration_application :
 
 val persisted_binding :
   Lane_addon_instance.manager -> string ->
-  ((string * Yojson.Safe.t) list, Lane_addon_operation.error) result
+  (Lane_addon_retained_binding.retained_binding, Lane_addon_operation.error) result

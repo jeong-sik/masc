@@ -83,7 +83,10 @@ async function open(completion: typeof previous | typeof idle = idle) {
     const operation = graphqlOperation(input, init)
     if (operation === 'GoalsTabGoalsQuery') {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot',
-        goals: [{ ...goal(completion), criterionRevision: observedRevision }],
+        goals: [
+          { ...goal(completion), criterionRevision: observedRevision },
+          { ...goal(idle), id: btoa('Goal:goal-two'), goalId: 'goal-two', title: 'Another goal', priority: 2 },
+        ],
       } } })
     }
     if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
@@ -159,7 +162,7 @@ it('does not claim success for missing evidence even with a successful HTTP resp
   const { section, submit, view } = await open()
   fireEvent.change(section.getByLabelText('할 일 ID'), { target: { value: 'task-7' } })
   fireEvent.click(submit)
-  await view.findByText(/검증 접수를 확인하지 못했습니다/)
+  await view.findByText('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
   expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
   expect(calls).toHaveLength(1)
 })
@@ -193,6 +196,19 @@ it('does not submit after a session change while reading workspace identity', as
   await waitFor(() => expect(finish).toBeTypeOf('function'))
   await act(async () => { bumpSessionEpoch(); finish(Response.json({ paths })) })
   expect(calls).toEqual([])
+})
+
+it('reports a failed request for the original goal after selecting another', async () => {
+  let finish!: (response: Response) => void
+  answer = () => new Promise(resolve => { finish = resolve })
+  const { submit, view } = await open()
+  fireEvent.click(submit)
+  await waitFor(() => expect(calls).toHaveLength(1))
+  fireEvent.click(view.getByText('Another goal'))
+  await act(async () => finish(Response.json({ ok: false, message: 'Source unavailable' }, { status: 400 })))
+  expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
+    tone: 'error', message: 'Review the sale · Source unavailable',
+  }))
 })
 
 it('carries a stale proof id under the new criterion and refuses an unreadable record', () => {

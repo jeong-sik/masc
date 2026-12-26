@@ -737,12 +737,17 @@ export function GoalsTab(props: GoalsTabProps) {
     void transition.run(input.action, async wanted => {
       setActionFeedback(null)
       const wsRes = await readWorkspacePrecondition()
-      if (!wanted() || !canWriteWorkspaceContent(authSession.peek()) || selectedGoalRef.current !== goal.id) return
-      if (resourceCache.peek(goalListKey) !== goalsRecorded) {
-        setActionFeedback({ kind: 'err', message: '목표 정보가 변경되었습니다. 최신 상태를 확인한 뒤 다시 실행하세요.' })
+      if (!isEpochCurrent(epoch) || !canWriteWorkspaceContent(authSession.peek())) return
+      const isHere = () => wanted() && selectedGoalRef.current === goal.id
+      const reportFailure = (message: string) => {
+        if (isHere()) setActionFeedback({ kind: 'err', message })
+        pushShellToast(`${goal.title} · ${message}`, 'error')
+      }
+      if (!isHere() || resourceCache.peek(goalListKey) !== goalsRecorded) {
+        reportFailure('목표 정보가 변경되어 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
         return
       }
-      if (!wsRes.ok) return setActionFeedback({ kind: 'err', message: wsRes.error.message })
+      if (!wsRes.ok) return reportFailure(wsRes.error.message)
       const note = transitionNote.trim()
       const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
         goal_id: goal.id,
@@ -751,18 +756,15 @@ export function GoalsTab(props: GoalsTabProps) {
         expected_workspace: toExpectedWorkspaceBody(wsRes.value),
       })
       if (!isEpochCurrent(epoch)) return
-      const here = wanted() && selectedGoalRef.current === goal.id
-      if (here && !res.ok) {
-        setActionFeedback({ kind: 'err', message: res.error.message })
-      } else if (here && res.ok) {
-        if (input.action === 'request_complete') {
-          const id = proofReceipt(res.value, goal.id, input)
-          if (id) pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
-          else setActionFeedback({ kind: 'err', message: '검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.' })
-        } else {
-          setTransitionNote('')
-          pushShellToast(`${goal.id} → ${input.action} 전이 적용됨`, 'success')
-        }
+      if (!res.ok) {
+        reportFailure(res.error.message)
+      } else if (input.action === 'request_complete') {
+        const id = proofReceipt(res.value, goal.id, input)
+        if (id) pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
+        else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
+      } else {
+        if (isHere()) setTransitionNote('')
+        pushShellToast(`${goal.title} · ${input.action} 전이 적용됨`, 'success')
       }
       if (res.ok || input.action === 'request_complete') {
         resourceCache.invalidateTopic('goals')

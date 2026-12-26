@@ -37,7 +37,7 @@ import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { lastInboxRequest, shellToasts, viewportWidth } from '../../shell/shell-state'
+import { lastInboxRequest, recordedAsks, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -374,6 +374,8 @@ describe('workspaces/work', () => {
     resetPortraitCacheForTests()
     resourceCache.clearAll()
     lastInboxRequest.value = null
+    // The page remembers the questions it answered, and these tests ask the same one again.
+    recordedAsks.value = new Set()
     // The Goals tab reads the Relay store, so no test starts on another's.
     resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)

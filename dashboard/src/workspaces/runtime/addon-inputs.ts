@@ -475,7 +475,7 @@ export const isLaneOutputChange = (change: InputChange): boolean =>
   (change.kind === 'add_source' || change.kind === 'replace_source') && change.source.kind === 'lane_output'
 
 /** Wire fields of a `[[binding.records]]` entry, as `Lane_addon_records` and `Lane_addon_binding_edit` read them. */
-function recordFields(spec: RecordSpec): Record<string, string | string[]> {
+export function recordFields(spec: RecordSpec): Record<string, string | string[]> {
   switch (spec.kind) {
     case 'board':
     case 'artifacts':

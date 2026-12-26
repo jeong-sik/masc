@@ -66,6 +66,7 @@ import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonAskCard } from './addon-asks'
+import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
 import { StudyInvite } from './study-invite'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
@@ -1052,6 +1053,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : { kind: 'package', packageName: choice.carried }
     const id = suggestedInstallationId(choice?.carried ?? choice?.id ?? '', takenDeclarationIds)
     const choices: DeclarationChoices = {
+      study: newStudyInstall(),
       id, source, packages, runId: group.trim() || null,
       inheritedRunId: selectedModule?.runId || DEFAULT_RUN_ID,
     }
@@ -1098,6 +1100,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setCreateError(null)
   }
 
+  const creatingQuiz = createDraft?.source.kind === 'package' && createDraft.source.packageName === QUIZ_PACKAGE
   const createBlockedReason = (() => {
     if (createDraft === null) return null
     if (createBusy) return '선언을 생성하는 중입니다.'
@@ -1112,6 +1115,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ) {
       return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
     }
+    if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
   })()
@@ -1784,6 +1788,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
+          ${creatingQuiz && !createDraft.tomlEditedByHand && html`
+            <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}
+              onChange=${(study: StudyInstall) => updateCreateDraft((prev) => ({ ...prev, study }))} />
+          `}
           <details className="la-source">
           <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>

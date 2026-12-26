@@ -418,6 +418,31 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(id.value).toBe('report-host-2')
   })
 
+  it('offers records only for the built-in quiz and never gives another package its grants', async () => {
+    serveCatalogPackages({ manifest_path: '/pkg/lane.toml', id: 'operator-quiz',
+      title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz' },
+    { id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml' })
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = within(container)
+    fireEvent.click(await view.findByTestId('addon-new-declaration-btn'))
+    const packages = await view.findByLabelText('내장 패키지')
+    fireEvent.change(packages, { target: { value: 'operator-quiz' } })
+    const submit = view.getByTestId<HTMLButtonElement>('addon-create-declaration-submit')
+    const file = view.getByTestId<HTMLTextAreaElement>('addon-create-declaration-toml')
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(view.getByLabelText('게시된 공유 Artifact'))
+    fireEvent.click(view.getByLabelText('Wiki'))
+    expect(submit.disabled).toBe(false)
+    expect(file.value).toContain('visibilities = ["shared"]')
+    expect(file.value).toContain('kind = "wiki"')
+    expect(file.value).not.toContain('private')
+    fireEvent.input(view.getByLabelText('학습 기록 시간대'), { target: { value: 'unknown/place' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
+    expect(submit.disabled).toBe(false)
+    expect(file.value).not.toContain('binding.records')
+  })
+
   it('names the carried package instead of the folder that holds it', async () => {
     serveCatalogPackages({
       manifest_path: '/ws/.masc/packages/camera-0.2.0-0123456789ab/lane.toml',

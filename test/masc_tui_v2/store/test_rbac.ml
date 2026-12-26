@@ -851,35 +851,39 @@ let test_unified_bootstrap_and_demotion_cleanup () =
 (* 5. Dual-Mode Keepers (Operator Fleet + Fleet_personal) & Account Flows     *)
 (* -------------------------------------------------------------------------- *)
 
+let personal_keeper_form () =
+  let step msg m = fst (Update.step ~now:t0 m msg) in
+  let press key = step (Msg.Key_event key) in
+  Model.initial ~auth_session:Rbac.worker_session ()
+  |> press (char_key "@") |> press (char_key "p") |> press (char_key "n")
+
+let submit_personal_keeper m =
+  let next, commands =
+    Update.step ~now:t1 m (Msg.Key_event (key_of Keymap.Input.Enter))
+  in
+  let posts =
+    Cmd.flatten commands
+    |> List.filter_map (function
+        | Cmd.Http_post { req; _ } -> Some req
+        | _ -> None)
+  in
+  next, posts
+
 let test_personal_keeper_create_instructions () =
   let step msg m = fst (Update.step ~now:t0 m msg) in
   let press key = step (Msg.Key_event key) in
   let paste text = step (Msg.Paste_text text) in
-  let submit m =
-    let next, commands =
-      Update.step ~now:t1 m (Msg.Key_event (key_of Keymap.Input.Enter))
-    in
-    let posts =
-      Cmd.flatten commands
-      |> List.filter_map (function
-          | Cmd.Http_post { req; _ } ->
-              Some (Cmd.post_request_path req, Cmd.post_request_body req)
-          | _ -> None)
-    in
-    next, posts
-  in
   let check_body label fields m =
-    let _, posts = submit m in
+    let _, posts = submit_personal_keeper m in
     Alcotest.(check bool) label true
       (match posts with
-      | [ ("/api/v1/auth/keepers", body) ] ->
-          Yojson.Safe.equal (`Assoc (("keeper_id", `String "alpha") :: fields)) body
+      | [ req ] ->
+          String.equal (Cmd.post_request_path req) "/api/v1/auth/keepers"
+          && Yojson.Safe.equal (`Assoc (("keeper_id", `String "alpha") :: fields))
+               (Cmd.post_request_body req)
       | _ -> false)
   in
-  let form =
-    Model.initial ~auth_session:Rbac.worker_session ()
-    |> press (char_key "@") |> press (char_key "p") |> press (char_key "n")
-  in
+  let form = personal_keeper_form () in
   let named = paste "alpha" form in
   check_body "a name alone asks for the default" [] named;
   let instructions = press (key_of Keymap.Input.Tab) named in
@@ -893,7 +897,7 @@ let test_personal_keeper_create_instructions () =
   check_body "typing and pasting preserve line breaks and indentation"
     [ ("instructions", `String "  기록을 읽어요.\n  요약해요.\n끝  ") ] written;
   let no_post label m =
-    let next, posts = submit m in
+    let next, posts = submit_personal_keeper m in
     Alcotest.(check int) label 0 (List.length posts);
     next
   in
@@ -915,6 +919,69 @@ let test_personal_keeper_create_instructions () =
         Option.is_some modal.error && Modal_form.is_editable blocked modal
         && String.equal over (Modal_form.modal_active_field_value modal)
     | None -> false)
+
+let test_personal_keeper_create_retry () =
+  let keeper_id = "alpha" in
+  let instructions = "  한 줄\n다음 줄  " in
+  let step msg m = fst (Update.step ~now:t0 m msg) in
+  let draft =
+    personal_keeper_form () |> step (Msg.Paste_text keeper_id)
+    |> step (Msg.Key_event (key_of Keymap.Input.Tab))
+    |> step (Msg.Paste_text instructions)
+  in
+  let submit m =
+    match submit_personal_keeper m with
+    | pending, [ (Cmd.Post_auth_keeper_create { modal_submission_id; _ } as req) ] ->
+        pending, modal_submission_id, Cmd.post_request_body req
+    | _ -> Alcotest.fail "expected one Keeper creation"
+  in
+  let reply (m : Model.t) modal_submission_id result =
+    let reply = Msg.Reply_auth_keeper_create { keeper_id; modal_submission_id; result } in
+    fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let pending, id, body = submit draft in
+  let _, repeated = submit_personal_keeper pending in
+  Alcotest.(check int) "one request in flight" 0 (List.length repeated);
+  let http status = Msg.Http_error { status; body = "refused"; api_error = None } in
+  let failed err =
+    let next = reply pending id (Error err) in
+    Alcotest.(check bool) "both fields survive a rejected request" true
+      (match next.inline_modal with
+      | Some modal ->
+          Modal_form.is_editable next modal && Option.is_some modal.error
+          && String.equal keeper_id (Modal_form.modal_field_raw_value ~key:"ma_keeper_id" modal)
+          && String.equal instructions
+               (Modal_form.modal_field_raw_value ~key:"ma_keeper_instructions" modal)
+      | None -> false);
+    next
+  in
+  List.iter (fun status -> ignore (failed (http status))) [ 400; 403; 409; 503 ];
+  let retry, next_id, retried = submit (failed (Msg.Transport Health.Stream_eof)) in
+  Alcotest.(check bool) "retry has a new ID and the same body" true
+    (not (Int.equal id next_id) && Yojson.Safe.equal body retried);
+  let saved : Wire_personal_keepers.made_keeper =
+    { keeper_id; record = Wire_personal_keepers.Record_existing }
+  in
+  List.iter
+    (fun result ->
+      let after = reply retry id result in
+      Alcotest.(check bool) "an earlier reply cannot close or unlock this draft" true
+        (after.inline_modal = retry.inline_modal))
+    [ Error (http 409); Ok saved ];
+  let other_session = Update_session.purge_disallowed_state ~session:Rbac.service_worker retry in
+  Alcotest.(check bool) "a service cannot inherit a person's draft" true
+    (Option.is_none other_session.inline_modal);
+  let mismatch =
+    Msg.Workspace_mismatch
+      { expected_instance = Some "first"; observed_instance = Some "second";
+        observed_workspace_sha256 = None; message = "changed workspace" }
+  in
+  let switched = reply retry next_id (Error mismatch) in
+  Alcotest.(check bool) "the draft cannot follow a workspace change" true
+    (Option.is_none switched.inline_modal);
+  let confirmed = reply retry next_id (Ok saved) in
+  Alcotest.(check bool) "confirmation of the existing Keeper closes the form" true
+    (Option.is_none confirmed.inline_modal && Option.is_none confirmed.nav.overlay)
 
 let test_dual_mode_keepers_and_account_flows () =
   (* All 4 fleet modes exist and have distinct policy gates *)
@@ -1619,6 +1686,8 @@ let () =
       , [
           Alcotest.test_case "personal Keeper instructions from the creation form"
             `Quick test_personal_keeper_create_instructions;
+          Alcotest.test_case "the same personal Keeper instructions can be retried"
+            `Quick test_personal_keeper_create_retry;
           Alcotest.test_case "dual-mode Keepers (Fleet + Fleet_personal) & account flows"
             `Quick test_dual_mode_keepers_and_account_flows;
           Alcotest.test_case "account dropped by a refresh" `Quick

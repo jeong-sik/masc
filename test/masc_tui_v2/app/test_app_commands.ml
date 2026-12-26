@@ -1445,6 +1445,7 @@ let test_ma_personal_keepers_loopback_http () =
                 true
             | _ -> false);
           let text = "  첫 줄\n다음 줄  " in
+          let modal_submission_id = 17 in
           let instructions =
             match Wpk.Instructions.of_string text with
             | Ok value -> Some value
@@ -1454,12 +1455,16 @@ let test_ma_personal_keepers_loopback_http () =
             (Cmd.Http_post
                {
                  epoch = ep;
-                 req = Cmd.Post_auth_keeper_create { keeper_id = "alpha"; instructions };
+                 req =
+                   Cmd.Post_auth_keeper_create
+                     { keeper_id = "alpha"; instructions; modal_submission_id };
                });
           Alcotest.(check bool) "POST /api/v1/auth/keepers ok" true
             (match await_reply () with
-            | Msg.Reply_auth_keeper_create { result = Ok { keeper_id = "alpha"; record = Wpk.Record_made }; _ } ->
-                true
+            | Msg.Reply_auth_keeper_create
+                { modal_submission_id = received;
+                  result = Ok { keeper_id = "alpha"; record = Wpk.Record_made }; _ } ->
+                Int.equal received modal_submission_id
             | _ -> false);
           Alcotest.(check bool) "the HTTP server receives only the name and exact instructions" true
             (Option.equal Yojson.Safe.equal

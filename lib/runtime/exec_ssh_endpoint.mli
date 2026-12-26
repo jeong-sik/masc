@@ -30,7 +30,7 @@ val default_connect_timeout_sec : int
 
 val default_max_concurrent_sessions : int
 (** [8] — concurrent SSH requests admitted for this endpoint across Keepers.
-    Each request authenticates its own connection. *)
+    They share one connection. *)
 
 val validate_destination : host:string -> user:string -> (unit, string) result
 (** Reject values that OpenSSH could parse as an option instead of the single
@@ -71,7 +71,7 @@ type t =
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
     (** Concurrent SSH requests admitted for this endpoint across Keepers.
-        Each request authenticates its own connection. Default
+        They share one connection. Default
         {!default_max_concurrent_sessions}. *)
   ; env_allowlist : string list
     (** Request env names allowed to cross the wire. Default [[]]. *)

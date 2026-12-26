@@ -1483,6 +1483,26 @@ let test_remote_read_classifies_only_the_declared_exit_codes () =
       | Ok _ -> Alcotest.fail "unexpected command failure read as success")
     [ 1; 10 ]
 
+(* A recall checks the sources of a Keeper's memory on a worker domain, and the
+   connection to an endpoint belongs to the server's own. *)
+let test_a_read_asked_on_a_worker_domain_reaches_the_endpoint ~domain_mgr () =
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  with_fake_ssh fake_ssh_success_script @@ fun () ->
+  let asked_on, answer =
+    Eio.Domain_manager.run domain_mgr (fun () ->
+      ( Domain.self ()
+      , Keeper_sandbox_read_backend.run_command_bytes ~config ~meta
+          ~command_argv:[ "cat"; "notes.txt" ] ~timeout_sec:2.0 () ))
+  in
+  Alcotest.(check bool) "asked on another domain" false (asked_on = Domain.self ());
+  match answer with
+  | Ok (status, content) ->
+    Alcotest.(check bool) "the command ended well" true (status = Unix.WEXITED 0);
+    Alcotest.(check string) "with the endpoint's bytes" "remote-file-content" content
+  | Error detail -> Alcotest.fail detail
+
 let test_declared_endpoint_root_maps_as_itself () =
   let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -4860,7 +4880,7 @@ let test_path_probe_finds_only_what_exists () =
   Alcotest.(check int) "a name that looks like an option is only a name" missing
     (path_probe_exit "-f")
 
-let run_tests ~clock ~fs ~net ~restore () =
+let run_tests ~clock ~domain_mgr ~fs ~net ~restore () =
   Alcotest.run "Keeper_sandbox_read_backend"
     [
       ( "path_probe_argv",
@@ -4970,6 +4990,8 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_read_directory_names_a_real_listing_tool;
           Alcotest.test_case "remote read skips host existence preflight" `Quick
             test_remote_ssh_read_skips_host_existence_preflight;
+          Alcotest.test_case "a read asked on a worker domain reaches the endpoint" `Quick
+            (test_a_read_asked_on_a_worker_domain_reaches_the_endpoint ~domain_mgr);
           Alcotest.test_case "remote read classifies only declared exit codes" `Quick
             test_remote_read_classifies_only_the_declared_exit_codes;
           Alcotest.test_case "declared endpoint root maps as itself" `Quick
@@ -5147,4 +5169,5 @@ let () =
       ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock
   in
   restore ();
-  run_tests ~restore ~clock ~fs:(Eio.Stdenv.fs env) ~net:(Eio.Stdenv.net env) ()
+  run_tests ~restore ~clock ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~fs:(Eio.Stdenv.fs env)
+    ~net:(Eio.Stdenv.net env) ()

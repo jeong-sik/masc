@@ -310,14 +310,18 @@ let package : Wire_lane_addon_packages.addon_package_preview =
     execution_revision = String.make 64 'a'; command = []; directory = None;
     impact = { items = []; complete = true } }
 
-let catalog carried =
-  let loaded, _ = load (initial Rbac.admin_session) [disabled] in
+let read_catalog fields =
+  let row = `Assoc (["kind", `String "package"; "manifest_path", `String package.manifest_path;
+                     "id", `String package.id; "title", `String package.title;
+                     "revision", `String package.revision; "description", `Null] @ fields) in
+  Wire_lane_addon_packages.decode_addon_package_catalog
+    (`Assoc ["root", `String "/addons"; "entries", `List [row]])
+
+let catalog ?(declarations = [disabled]) ?(extra = []) carried =
+  let loaded, _ = load (initial Rbac.admin_session) declarations in
   let browsing, _ = press loaded "p" in
-  let row = Wire_lane_addon_packages.Catalog_package
-      { manifest_path = package.manifest_path; carried; id = package.id;
-        title = package.title; revision = package.revision; description = None; ui_category = None }
-  in
-  let listed, cmds = reply browsing (Reply_addon_package_catalog (Ok { root = "/addons"; entries = [row] })) in
+  let fields = List.map (fun name -> "carried", `String name) (Option.to_list carried) in
+  let listed, cmds = reply browsing (Reply_addon_package_catalog (read_catalog (fields @ extra))) in
   Alcotest.(check bool) "preview requested for the selected path" true
     (has listed (Get_addon_package_preview { manifest_path = package.manifest_path }) cmds);
   listed
@@ -381,9 +385,44 @@ let test_declaration_draft () =
   check (Some "server-bundle") Host_process (Some (Otoml.TomlBoolean true)) None;
   check None (Container {image = "local"; state = "present"}) None (Some package.manifest_path)
 
+let test_registration_address () =
+  let suggestion args = "registration", `Assoc ["run_id", `String "concert"; "arguments", `List args] in
+  let args = ["--project-root"; "/home/operator/\"my songs\"/projects"] in
+  let source declarations arguments =
+    let extra = [suggestion (List.map (fun s -> `String s) arguments)] in
+    let listed = catalog ~declarations ~extra (Some package.id) in
+    let draft, _ = press (preview listed package) "e" in
+    let _, commands = Update_nav_submit.submit_inline_modal ~now draft in
+    let text = List.find_map (function
+      | Cmd.Http_post {req = Post_lane_addon_declaration_save {mode = `Create; source_text; _}; _} ->
+          Some source_text
+      | _ -> None) (Cmd.flatten commands) in
+    match text with
+    | None -> Alcotest.fail "missing registration"
+    | Some value ->
+        match Otoml.Parser.from_string_result value with
+        | Ok doc -> doc | Error reason -> Alcotest.fail reason
+  in
+  let main = source [] args and second = source [disabled] args and plain = source [] [] in
+  List.iter (fun doc -> Alcotest.(check (option string)) "preset group" (Some "concert")
+    (Otoml.find_opt doc Otoml.get_string ["run_id"])) [main; second; plain];
+  Alcotest.(check bool) "the server's folder survives TOML quoting" true
+    (Otoml.find_opt main Fun.id ["arguments"] =
+     Some (Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) args)));
+  Alcotest.(check (option string)) "different address" (Some "package-2")
+    (Otoml.find_opt second Otoml.get_string ["id"]);
+  List.iter (fun doc -> Alcotest.(check bool) "no implicit folder or empty command arguments" true
+    (Option.is_none (Otoml.find_opt doc Fun.id ["arguments"]))) [second; plain];
+  List.iter (fun fields -> Alcotest.(check bool) "refuse invalid registration data" true
+    (Result.is_error (read_catalog fields)))
+    [[suggestion []]; ["carried", `String "elsewhere"; suggestion []];
+     ["carried", `String package.id; suggestion [`Null]];
+     ["carried", `String package.id; "registration", `Null]]
+
 let () =
   Alcotest.run "Add-on inspector"
     [ "catalog", [ Alcotest.test_case "reviewed execution" `Quick test_reviewed_attach;
+                   Alcotest.test_case "registration address and folder" `Quick test_registration_address;
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
       "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
       "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;

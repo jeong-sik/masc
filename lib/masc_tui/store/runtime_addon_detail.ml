@@ -166,8 +166,13 @@ let journal_lines ~width (m : Model.t) =
       line ~width (word lang "로그 읽는 중" "Reading logs")
   | (Some (Impact _ | Journal _) | None), None -> []
 
-let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_preview) =
+let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_preview)
+    (carried : Wire_lane_addon_packages.carried_package option) =
   line ~width ~tone:Line_accent (p.title ^ " · " ^ p.id ^ " @ " ^ p.revision)
+  @ (match carried with
+     | Some { name; registration = Some { run_id; _ } } ->
+         line ~width (word lang "기본 연결" "Default connection" ^ " · id=" ^ name ^ " · run_id=" ^ run_id)
+     | None | Some { registration = None; _ } -> [])
   @ (match p.execution with
      | Host_process -> line ~width ~tone:Line_warn
          (word lang "서버 운영자 권한으로 실행 · 등록 전 TOML 확인" "Runs as the server operator · review the TOML before registering")
@@ -189,7 +194,7 @@ let lines ~width (m : Model.t) =
           line ~width ~tone:Line_error path @ line ~width message
       | Some (Catalog_package { manifest_path; _ }) ->
           match Runtime_addons_store.selected_catalog_preview rt with
-          | Some (p, _) -> preview_lines ~width ~lang p
+          | Some (p, carried) -> preview_lines ~width ~lang p carried
           | None ->
               match display rt.addon_package_preview with
               | Unavailable reason -> line ~width ~tone:Line_error reason

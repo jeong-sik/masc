@@ -1,6 +1,8 @@
 (** The worker behind the four tools. The binding comes with each
     observation and is held in
-    memory; a compose before the first observation fails before effect.
+    memory. A compose before the first observation fails before effect.
+    Only an observation that supplies the same record grants unlocks the
+    retained requests of a session after a restart.
     Every fact is in the log under the state directory, so a restarted
     worker on the same state folder carries on where the last one stopped.
 

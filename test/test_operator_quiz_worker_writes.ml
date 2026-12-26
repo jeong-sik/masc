@@ -303,8 +303,10 @@ let independent_grades ~copy_other state =
     check_int "nothing consumed on corruption" count (log_events quiz);
     Alcotest.(check bool) "another result can finish" true (H.ok "healthy" (H.deliver quiz right result));
     Alcotest.(check bool) "only an unreadable request is an error" true (Result.is_error (Q.Flow.listing quiz.flow)));
+  let restored = start state in
+  ignore (observe restored);
   Alcotest.(check bool) "the original request recovers" true
-    (Yojson.Safe.equal left (one "restored" (requests (start state))));
+    (Yojson.Safe.equal left (one "restored" (requests restored)));
   Alcotest.(check bool) "retry" true (H.ok "restored" (H.deliver quiz left result));
   check_int "each grade recorded once" (count + 2) (log_events quiz)
 

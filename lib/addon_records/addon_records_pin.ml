@@ -1,7 +1,7 @@
 module Kind = struct
-  type t = Board_post | Board_comment | Repo_file | Commit | Wiki_page | Pr | Pr_comment
+  type t = Board_post | Board_comment | Repo_file | Commit | Wiki_page | Pr | Pr_comment | Artifact | Task | Goal
 
-  let all = [ Board_post; Board_comment; Repo_file; Commit; Wiki_page; Pr; Pr_comment ]
+  let all = [ Board_post; Board_comment; Repo_file; Commit; Wiki_page; Pr; Pr_comment; Artifact; Task; Goal ]
 
   let to_string = function
     | Board_post -> "board_post"
@@ -11,6 +11,9 @@ module Kind = struct
     | Wiki_page -> "wiki_page"
     | Pr -> "pr"
     | Pr_comment -> "pr_comment"
+    | Artifact -> "artifact"
+    | Task -> "task"
+    | Goal -> "goal"
 
   let of_string text = List.find_opt (fun kind -> String.equal (to_string kind) text) all
 end
@@ -21,6 +24,9 @@ type t =
   | Repo_file of { commit : string; path : string }
   | Commit of { commit : string }
   | Wiki_page of { name : string; revision : int }
+  | Artifact of { id : string; revision : int }
+  | Task of { id : string; digest : string }
+  | Goal of { id : string; digest : string }
   | Pr of { number : int; merge_commit : string }
   | Pr_review of { number : int; review_id : int }
   | Pr_comment of { number : int; comment_id : int }
@@ -31,6 +37,9 @@ let kind = function
   | Repo_file _ -> Kind.Repo_file
   | Commit _ -> Kind.Commit
   | Wiki_page _ -> Kind.Wiki_page
+  | Artifact _ -> Kind.Artifact
+  | Task _ -> Kind.Task
+  | Goal _ -> Kind.Goal
   | Pr _ -> Kind.Pr
   | Pr_review _ | Pr_comment _ -> Kind.Pr_comment
 
@@ -40,6 +49,8 @@ let to_text = function
   | Repo_file { commit; path } -> commit ^ ":" ^ path
   | Commit { commit } -> commit
   | Wiki_page { name; revision } -> name ^ "@" ^ string_of_int revision
+  | Artifact { id; revision } -> id ^ "@" ^ string_of_int revision
+  | Task { id; digest } | Goal { id; digest } -> id ^ "@" ^ digest
   | Pr { number; merge_commit } -> string_of_int number ^ "@" ^ merge_commit
   | Pr_review { number; review_id } -> string_of_int number ^ "/r" ^ string_of_int review_id
   | Pr_comment { number; comment_id } -> string_of_int number ^ "/c" ^ string_of_int comment_id
@@ -96,6 +107,16 @@ let shape kind text =
     (match positive revision with
      | Some revision when page_name name -> Some (Wiki_page { name; revision })
      | Some _ | None -> None)
+  | Kind.Artifact ->
+    let id, revision = rpartition text '@' in
+    (match positive revision with
+     | Some revision when Shared_types.Published_artifact_id.valid id -> Some (Artifact { id; revision })
+     | Some _ | None -> None)
+  | (Kind.Task | Kind.Goal) as kind ->
+    let id, digest = rpartition text '@' in
+    if id <> "" && String.equal (String.trim id) id && String_util.is_lowercase_sha256_hex digest then
+      Some (if kind = Kind.Task then Task { id; digest } else Goal { id; digest })
+    else None
   | Kind.Pr ->
     let number, merge_commit = partition text '@' in
     (match positive number with

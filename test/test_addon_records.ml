@@ -283,6 +283,9 @@ let pins_round_trip () =
     [ Pin.Kind.Board_post, "p-1f"; Pin.Kind.Board_comment, "p-1f/c-2e";
       Pin.Kind.Repo_file, sha ^ ":docs/rfc/RFC-x.md"; Pin.Kind.Repo_file, sha ^ ":a:b";
       Pin.Kind.Commit, sha; Pin.Kind.Commit, String.make 64 'b'; Pin.Kind.Wiki_page, "wiki-home@6";
+      Pin.Kind.Artifact, "artifact-" ^ String.make 32 'e' ^ "@2";
+      Pin.Kind.Task, "task-12@" ^ String.make 64 'b';
+      Pin.Kind.Goal, "ship@home@" ^ String.make 64 'c';
       Pin.Kind.Pr, "44484@" ^ sha; Pin.Kind.Pr_comment, "44484/r12"; Pin.Kind.Pr_comment, "44484/c9" ]
 
 let malformed_pins_are_refused () =
@@ -295,6 +298,9 @@ let malformed_pins_are_refused () =
       Pin.Kind.Repo_file, sha ^ ":/etc/passwd"; Pin.Kind.Repo_file, sha ^ ":a/../b"; Pin.Kind.Repo_file, sha ^ ":";
       Pin.Kind.Repo_file, "abc:x"; Pin.Kind.Commit, String.make 40 'A'; Pin.Kind.Commit, String.make 41 'a';
       Pin.Kind.Wiki_page, "Wiki@6"; Pin.Kind.Wiki_page, "-wiki@6"; Pin.Kind.Wiki_page, "wiki@06";
+      Pin.Kind.Artifact, "draft-00@1"; Pin.Kind.Artifact, "artifact-" ^ String.make 32 'e' ^ "@0";
+      Pin.Kind.Artifact, "artifact-" ^ String.make 31 'e' ^ "@1";
+      Pin.Kind.Task, "task-12@" ^ String.make 63 'e'; Pin.Kind.Goal, "@" ^ String.make 64 'a';
       Pin.Kind.Wiki_page, "wiki@0"; Pin.Kind.Wiki_page, "wiki6"; Pin.Kind.Pr, "044484@" ^ sha;
       Pin.Kind.Pr, "44484@" ^ String.make 39 'a'; Pin.Kind.Pr, "\u{0661}\u{0662}@" ^ sha;
       Pin.Kind.Pr, "99999999999999999999@" ^ sha; Pin.Kind.Pr_comment, "44484/x12";
@@ -577,7 +583,7 @@ let parse_cases = [
       ^ {|:"records","source_id":"wiki","sha256":"5555555555555555555555555555555555555555555555555555555555555555|}
       ^ {|","records":[{"kind":"post","id":"p-1f","author":"kim","created_at":1734567890.123,"title":"T","body":"B|}
       ^ {|"}],"next_cursor":"c1","complete":false}}|},
-    {|page c1 false | board_post:p-1f | 8b23c0e36611518d|};
+    {|error the page names a different source than its request|};
     {|{"request":{"kind":"read_records","request_id":"r1","source_id":"board","after":null},"result":{"status"|}
       ^ {|:"result_exceeds_frame","source_id":"board","retained_sha256":"h","bytes":10}}|},
     {|retained board h 10 |  | 4f53cda18c2baa0c|};
@@ -761,6 +767,18 @@ let results_parse_as_in_python () =
     Alcotest.(check string) text want (shown show_result (Read_result.parse request (field "result") grants)))
     parse_cases
 
+let file_stays_with_its_request () =
+  let read source_id path =
+    let request = Request.Read_file { request_id = "f"; source_id; commit = sha; path } in
+    let delivered = `Assoc [ "status", `String "file"; "source_id", `String source_id; "commit", `String sha;
+                             "path", `String "docs/a.md"; "encoding", `String "utf-8";
+                             "content", `String "body"; "sha256", `String (String.make 64 'b') ] in
+    Read_result.parse request delivered
+      [ grant "reports" "artifacts" []; grant "repo" "repository" [ "docs/" ] ] in
+  ignore (ok "requested file" (read "repo" "docs/a.md"));
+  ignore (refused "different requested file" (read "repo" "docs/b.md"));
+  ignore (refused "file delivered to a report grant" (read "reports" "docs/a.md"))
+
 let pieces_put_together_as_in_python () =
   List.iter (fun (text, want) ->
     let field = case text in
@@ -898,6 +916,7 @@ let () =
                      Alcotest.test_case "a grant change gives a new scope" `Quick grant_scopes ]);
       ( "results",
         [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused;
+          Alcotest.test_case "a file belongs to the request and grant that authorized it" `Quick file_stays_with_its_request;
           Alcotest.test_case "results parse as in Python" `Quick results_parse_as_in_python;
           Alcotest.test_case "pieces put together as in Python" `Quick pieces_put_together_as_in_python;
           Alcotest.test_case "pieces are assembled by summaries" `Quick (with_dir pieces_are_assembled_by_summaries) ] );

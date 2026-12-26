@@ -307,3 +307,17 @@ val eligible : position -> bool
 val assigned : position -> permission
 
 val authority : position option -> permission
+
+val closing : int -> int -> int -> bool
+
+val to_cue : bool -> bool -> slot -> string option -> shift -> bool
+
+val preparing : bool -> bool -> bool -> slot -> int -> int -> bool
+
+val still_ahead : shift option -> bool
+
+val incoming : slot -> slot -> string option -> microphone -> string option
+
+val private_line : bool -> bool -> string option -> string -> bool
+
+val after_reading : (bool * int) option -> int option

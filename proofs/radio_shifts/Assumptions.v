@@ -43,3 +43,10 @@ Print Assumptions a_shift_reserves_its_microphone.
 Print Assumptions a_substitute_needs_an_accepted_shift.
 Print Assumptions relief_cannot_displace_the_presenter.
 Print Assumptions a_newsroom_badge_alone_gives_no_microphone.
+Print Assumptions closing_is_before_the_cut.
+Print Assumptions a_shift_cue_reaches_its_actual_presenter.
+Print Assumptions no_preparation_on_a_stale_timetable.
+Print Assumptions preparing_only_the_next_presenter.
+Print Assumptions no_preparation_after_a_clock_rollback.
+Print Assumptions a_preparation_needs_both_lines.
+Print Assumptions a_reading_hands_over_its_own_hours.

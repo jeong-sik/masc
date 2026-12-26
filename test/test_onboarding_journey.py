@@ -1173,6 +1173,42 @@ class Journey(StepByStep):
             self.assertIn('transport.http_base_url', refused.stderr)
             self.assertNotIn('/accounts/invite#', refused.stdout)
 
+    def declare_address(self, base, port):
+        """Give a workspace the runtime.toml that this build ships, with the
+        address of `port` and no TLS listener. The TLS port of the shipped file
+        may be another server's on this host, and the server reads it from this
+        file only."""
+        turned_off, replaced = re.subn(r'(?m)^https_port = \d+$', 'https_port = 0',
+                                       (ROOT / 'config/runtime.toml').read_text())
+        self.assertEqual(replaced, 1)
+        declared = base / '.masc/config/runtime.toml'
+        declared.parent.mkdir(parents=True)
+        declared.write_text(turned_off.replace(
+            '\n[transport]\n', '\n[transport]\nhttp_base_url = "http://127.0.0.1:' + port + '"\n', 1))
+        return declared
+
+    @contextlib.contextmanager
+    def native_server(self, environment, base, port):
+        """The real server of a workspace, ready when the block begins and gone
+        when it ends. Yields its pid and what `masc restart` said."""
+        started = subprocess.run([BINARY, 'restart', '--base-path', str(base), '--port', port, '--host', '127.0.0.1'],
+                                 env=environment, capture_output=True, text=True, timeout=180,
+                                 stdin=subprocess.DEVNULL)
+        named = re.search(r'^Started pid (\d+)\.', started.stdout, re.MULTILINE)
+        self.assertIsNotNone(named, started.stdout + started.stderr)
+        server = int(named.group(1))
+        try:
+            self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+            yield server, started.stdout
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(server, signal.SIGTERM)
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    os.kill(server, 0)
+                    time.sleep(0.1)
+                os.kill(server, signal.SIGKILL)  # Started here, in a directory about to go.
+
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
     def test_native_unified_server_is_observed_by_setup_server(self):
         # The real bootstrap, the real unified server and setup-server:
@@ -1199,31 +1235,17 @@ class Journey(StepByStep):
                                       capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
 
             # Bootstrap reads the address before it writes anything, so the
-            # workspace's runtime.toml names it first: the file this build
-            # ships, with no TLS listener. The port of the shipped file may be
-            # another server's on this host, and the server reads it from this
-            # file only.
-            declared = base / '.masc/config/runtime.toml'
-            declared.parent.mkdir(parents=True)
-            turned_off, replaced = re.subn(r'(?m)^https_port = \d+$', 'https_port = 0',
-                                           (ROOT / 'config/runtime.toml').read_text())
-            self.assertEqual(replaced, 1)
-            written = turned_off.replace(
-                '\n[transport]\n', '\n[transport]\nhttp_base_url = "http://127.0.0.1:' + port + '"\n', 1)
-            declared.write_text(written)
+            # workspace's runtime.toml names it first.
+            declared = self.declare_address(base, port)
+            written = declared.read_text()
             # What bootstrap prints is not shown: it names the first invitation.
             bootstrapped = masc('auth', 'bootstrap', '--external-store', home + '/external/external.jsonl')
             self.assertEqual(bootstrapped.returncode, 0, 'masc auth bootstrap did not activate the workspace')
             # What people may connect is where the server reads it, in the
             # file bootstrap found and kept.
             self.assertEqual(declared.read_text(), written)
-            started = masc('restart', '--port', port, '--host', '127.0.0.1')
-            named = re.search(r'^Started pid (\d+)\.', started.stdout, re.MULTILINE)
-            self.assertIsNotNone(named, started.stdout + started.stderr)
-            server = int(named.group(1))
-            try:
-                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-                self.assertIn(': masc ', started.stdout)
+            with self.native_server(environment, base, port) as (server, said):
+                self.assertIn(': masc ', said)
                 observed = masc('setup-server', '--port', port)
                 self.assertEqual(observed.returncode, 0, observed.stderr)
                 document = json.loads(observed.stdout)
@@ -1237,19 +1259,42 @@ class Journey(StepByStep):
                 self.assertEqual((doc_other['status'], doc_other['server_pid'], doc_other['server_port']),
                                  ('same_workspace_on_another_port', server, int(port)))
                 os.kill(server, 0)  # It still runs.
-            finally:
-                os.kill(server, signal.SIGTERM)
-                deadline = time.monotonic() + 30
-                while time.monotonic() < deadline:
-                    try:
-                        os.kill(server, 0)
-                    except ProcessLookupError:
-                        break
-                    time.sleep(0.1)
-                else:
-                    os.kill(server, signal.SIGKILL)  # Started here, in a directory about to go.
             # A lease file nothing holds any more is free.
             self.assertEqual(json.loads(masc('setup-server', '--port', other).stdout)['status'], 'free')
+
+    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
+    def test_native_purged_workspace_starts_again_as_a_new_one(self):
+        # The first start keeps an install record and a store of the workspace
+        # outside it, named after its real path, and no server starts on a
+        # workspace that lost its log beside them. The purge has to find them
+        # under the names that this binary gave them. The path is a link, so
+        # both have to follow it to the same folder.
+        with tempfile.TemporaryDirectory() as home:
+            home = str(Path(home).resolve())
+            Path(home, 'disk/accounts').mkdir(parents=True)
+            base = Path(home, 'accounts')
+            base.symlink_to('disk/accounts', target_is_directory=True)
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.startswith(('MASC_', 'AGENT_CORE_'))}
+            environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                port = str(listener.getsockname()[1])
+
+            def administrator_of_a_new_workspace():
+                self.declare_address(base, port)
+                with self.native_server(environment, base, port):
+                    return (base / '.masc/auth/local-operator.key').read_text()
+
+            before = administrator_of_a_new_workspace()
+            purged = subprocess.run(
+                ['/bin/bash', str(ROOT / 'scripts/install.sh'), '--uninstall', '--purge-data',
+                 '--base-path', str(base), '--prefix', home + '/bin'],
+                env=environment, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+            self.assertEqual(purged.returncode, 0, purged.stdout + purged.stderr)
+            self.assertFalse((base / '.masc').exists())
+            # The keys are not shown.
+            self.assertTrue(administrator_of_a_new_workspace() != before, 'the administrator of before is back')
 
     @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
     def test_native_bootstrap_reads_the_base_url_of_runtime_toml_first(self):

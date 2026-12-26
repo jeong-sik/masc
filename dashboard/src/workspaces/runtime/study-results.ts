@@ -249,7 +249,7 @@ function snapshot(declarationId: string, address: StudyAddress, signal: AbortSig
 
 export function loadStudy(target: StudyTarget, reason: FetchReason) {
   const key = studyCacheKey(target)
-  const cached = resourceCache.peek<StudySnapshot>(key)
+  const cached = resourceCache.observeKeepingLastValue<StudySnapshot>(key).peek()
   const address = cached?.kind === 'value' ? cached.data.address : target.address
   return resourceCache.fetch<StudySnapshot>(key, async (signal) => {
     const first = await snapshot(target.declarationId, address, signal)

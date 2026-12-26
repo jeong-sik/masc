@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { addonAsks, addonAskKey, loadAddonAsks } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { resourceCache } from '../../core/resource-cache'
+import { resourceCache, RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DialogOverlay } from '../../components/common/dialog'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -83,7 +83,8 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
 
 function Results({ target }: { target: StudyTarget }) {
   const key = studyCacheKey(target)
-  const read = resourceCache.observe<StudySnapshot>(key).value
+  const observation = resourceCache.observeKeepingLastValue<StudySnapshot>(key)
+  const read = observation.value
   const reload = () => void loadStudy(target, 'manual')
   useEffect(() => {
     const epoch = currentSessionEpoch()
@@ -94,26 +95,36 @@ function Results({ target }: { target: StudyTarget }) {
     }
     const stop = subscribeObserverFrames(({ data }) => {
       if (!isRecord(data) || data.type !== 'workspace_dataset_changed') return
-      const latest = resourceCache.peek<StudySnapshot>(key)
+      const latest = observation.peek()
       const address = latest?.kind === 'value' ? latest.data.address : target.address
-      if (data.dataset === 'lane_addons' && data.instance_id === address.instance_id) refresh()
+      if (data.dataset === 'lane_addon_declarations'
+        || (data.dataset === 'lane_addons' && data.instance_id === address.instance_id)) refresh()
     })
     const reconnected = subscribeObserverReconnect(refresh)
     const resynced = subscribeObserverResync(refresh)
     reload()
-    return () => { stop(); reconnected(); resynced() }
-  }, [key, target])
+    return () => {
+      stop()
+      reconnected()
+      resynced()
+      // Each read contains the whole history. A closed dialog keeps only
+      // the address for reopening, never one full copy per answered round.
+      resourceCache.clearKey(key)
+    }
+  }, [key, target, observation])
   const open = addonAsks.value
   const another = open.kind === 'value' && !open.stale
     ? open.data.asks.find((row) => row.declaration_id === target.declarationId && row.ask_id !== target.askId && row.study)
     : undefined
   return html`
+    ${read.kind === 'value' && read.refreshError && html`
+      <p className="study-error" role="alert">${RETAINED_VALUE_NOTE} · ${read.refreshError.message}</p>`}
     ${read.kind === 'value'
       ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
         : html`<p className="study-error" role="alert">${read.kind === 'failed' ? read.error.message : '학습 기록을 확인하지 못했습니다.'}</p>`}
     <div className="study-line study-actions">
-      <button type="button" className="btn-ghost" onClick=${reload}>${read.kind === 'value' && read.stale ? '갱신 중…' : '다시 읽기'}</button>
+      <button type="button" className="btn-ghost" onClick=${reload}>${read.kind === 'value' && read.stale && !read.refreshError ? '갱신 중…' : '다시 읽기'}</button>
       <a href=${`#${entityPath(ROUTE.lanesAddons, target.declarationId)}`} onClick=${closeStudy}>출제 설정</a>
       ${another && html`<button type="button" className="btn-primary" onClick=${() => openQuestion(another)}>다음 묶음 풀기</button>`}
     </div>

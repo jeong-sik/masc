@@ -1112,6 +1112,77 @@ let test_repository_routes_store_what_they_judged () =
   check_stored "is stored as it was judged" [ "tool", "release", 0 ]
 ;;
 
+(* A delete that went through and a delete that was refused both ask for an
+   audit row. When that fails, the person reads it in the answer, as after a
+   create and a save. *)
+let test_skill_delete_says_whether_its_audit_row_was_written () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let write path content =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    match Fs_compat.save_file_atomic path content with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  write
+    (Filename.concat
+       (Config_dir_resolver.base_path_config_root ~cwd:base_path base_path)
+       Config_dir_resolver.runtime_toml_filename)
+    "[skills]\n\
+     resource-read-max-bytes = 16384\n\n\
+     [[skills.sources]]\n\
+     id = \"workspace\"\n\
+     anchor = \"base-path\"\n\
+     path = \"skills\"\n\
+     access = \"read-write\"\n";
+  write
+    (Filename.concat base_path "skills/sample/SKILL.md")
+    "---\nname: sample\ndescription: A fixture.\n---\nbody\n";
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  (match Server_skill_snapshot_runtime.refresh ~base_path with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  let reference =
+    match Server_skill_snapshot_runtime.lookup ~base_path with
+    | Ok (Server_skill_snapshot_runtime.Ready { snapshot; config_path = _ }) ->
+      (match Skill_catalog_snapshot.effective_entries snapshot with
+       | [ entry ] -> Skill_reference.to_yojson (Skill_catalog_snapshot.entry_reference entry)
+       | entries -> failf "expected one Skill, got %d" (List.length entries))
+    | Ok
+        ( Server_skill_snapshot_runtime.Not_registered
+        | Server_skill_snapshot_runtime.Uninitialized ) ->
+      fail "the catalog was not published"
+    | Error error -> fail (Server_skill_snapshot_runtime.error_to_string error)
+  in
+  let router = Server_routes_http_routes_skills.add_routes (Router.create ()) in
+  let delete audit_append =
+    Dated_jsonl.set_append_guard audit_append;
+    let response =
+      Fun.protect
+        ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+        (fun () ->
+           dispatch
+             ~method_:"DELETE"
+             ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+             ~body:
+               (Yojson.Safe.to_string
+                  (`Assoc [ "reference", reference; "confirmed", `Bool true ]))
+             router
+             "/api/v1/skills/editor")
+    in
+    ( response.status
+    , Yojson.Safe.from_string response.body
+      |> Yojson.Safe.Util.member "audit_status"
+      |> Yojson.Safe.Util.to_string_option )
+  in
+  let fails _append = failwith "fixture audit store" in
+  check (pair int (option string)) "deleted, and the row is unconfirmed"
+    (200, Some "unconfirmed") (delete fails);
+  check (pair int (option string)) "refused, and the row is unconfirmed"
+    (404, Some "unconfirmed") (delete fails);
+  check (pair int (option string)) "refused, and the row was written"
+    (404, Some "audit_call_returned") (delete (fun append -> append ()))
+;;
+
 (* The page and the commands come with the server.
    Public ES module requests carry no bearer header; private documents and
    commands require Admin under unified Multi_account RBAC. *)
@@ -1653,6 +1724,8 @@ let () =
             test_settings_transfer_routes
         ; test_case "a repository is stored as its request was judged" `Quick
             test_repository_routes_store_what_they_judged
+        ; test_case "a deleted Skill says whether its audit row was written" `Quick
+            test_skill_delete_says_whether_its_audit_row_was_written
         ] )
     ; ( "canonical host"
       , [ test_case

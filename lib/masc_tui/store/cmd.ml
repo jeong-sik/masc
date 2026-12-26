@@ -572,6 +572,10 @@ type post_request =
       write : Wire_prompts.write;
       modal_submission_id : int option;
     }
+  | Post_wiki_page of {
+      save : Wire_wiki.wiki_save;
+      modal_submission_id : int option;
+    }
   | Post_preset_save of { name : string; description : string }
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
@@ -621,7 +625,6 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;
@@ -983,7 +986,7 @@ let post_request_path = function
   | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
   | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _
-  | Post_prompt_override _ -> "/graphql"
+  | Post_prompt_override _ | Post_wiki_page _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1114,6 +1117,7 @@ let mcp_tool_name_of_post_request = function
   | Post_skill_editor_preview _
   | Post_skill_editor_save _
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _
@@ -1439,6 +1443,7 @@ let post_request_body = function
       Wire_skills.encode_skill_preview_or_save_body ~reference_json ~source_text
   | Post_skills_refresh -> `Assoc []
   | Post_prompt_override { write; _ } -> Wire_prompts.write_body write
+  | Post_wiki_page { save; _ } -> Wire_wiki.wiki_save_body save
   | Post_preset_save { name; description }
   | Post_preset_create { name; description } ->
       Wire_presets.encode_preset_save ~name ~description
@@ -1473,12 +1478,10 @@ let post_request_body = function
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
-  | Put_wiki_page { page; _ } -> Wire_wiki.wiki_put_path ~page
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
 
 let put_request_body = function
-  | Put_wiki_page { request; _ } -> Wire_wiki.encode_wiki_put_request request
   | Put_ma_setup_account_key { key; _ } -> Wire_account.encode_key_replace ~key
 
 let delete_request_path = function
@@ -1734,6 +1737,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_skill_editor_save _
   | Post_skills_refresh
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _
@@ -1867,6 +1871,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_skill_editor_save _
   | Post_skills_refresh
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _

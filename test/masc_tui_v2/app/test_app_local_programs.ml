@@ -734,6 +734,109 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
          Eio.Switch.fail sw Exit
        with Exit -> ()))
 
+(* The server refuses the first save, has another page at the second, and takes
+   the third. *)
+let test_wiki_text_is_kept_until_it_is_saved () =
+  let dir = make_temp_dir () in
+  let file name = Filename.concat dir name in
+  let write name text =
+    Out_channel.with_open_bin (file name) (fun oc -> output_string oc text)
+  in
+  let read name = In_channel.with_open_bin (file name) In_channel.input_all in
+  (* The editor copies what it was given, then types what [next] holds. *)
+  write "editor.sh"
+    (Printf.sprintf
+       "#!/bin/sh\n\
+        dir=%s\n\
+        cp \"$1\" \"$dir/opened\"\n\
+        if [ -n \"$2\" ]; then cp \"$2\" \"$dir/beside\"; else : > \"$dir/beside\"; fi\n\
+        if [ -e \"$dir/next\" ]; then cat \"$dir/next\" > \"$1\"; rm \"$dir/next\"; fi\n"
+       (Filename.quote dir));
+  Unix.chmod (file "editor.sh") 0o700;
+  let page revision body =
+    Printf.sprintf
+      {|{"slug":"guide","file":"guide.md","title":"T","summary":"S","source":"RESEARCH","author":"op","created":"2026-01-01","updated":"2026-01-01","revision":%d,"tags":[],"sha256":"sha-%d","detail":{"bodyMarkdown":%S,"outgoingLinks":[],"embeds":[],"backlinks":[],"lintFindings":[]}}|}
+      revision revision body
+  in
+  let there = ref (page 1 "first") in
+  let answers =
+    ref
+      [ (fun () -> {|{"__typename":"SaveWikiPageUnavailable","message":"disk full"}|});
+        (fun () ->
+          there := page 2 "theirs";
+          Printf.sprintf {|{"__typename":"SaveWikiPageConflict","page":%s}|} !there);
+        (fun () ->
+          there := page 3 "both";
+          Printf.sprintf
+            {|{"__typename":"SaveWikiPageSuccess","action":"UPDATED","revision":3,"warnings":[],"page":%s}|}
+            !there) ]
+  in
+  let respond ~meth ~path:_ =
+    let field, value =
+      match meth, !answers with
+      | "GET", _ -> ("wikiPage", !there)
+      | _, answer :: later ->
+          answers := later;
+          ("saveWikiPage", answer ())
+      | _, [] -> Alcotest.fail "one save too many"
+    in
+    (200, Yojson.Safe.from_string (Printf.sprintf {|{"data":{"%s":%s}}|} field value))
+  in
+  let editor = Option.value (Sys.getenv_opt "EDITOR") ~default:"" in
+  Unix.putenv "EDITOR" (Filename.quote (file "editor.sh"));
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "EDITOR" editor;
+      Fs_compat.remove_tree dir)
+  @@ fun () ->
+  Test_app_reads.with_loopback_executor ~respond @@ fun clock bus exec ->
+  let rec wait_for ready =
+    match ready () with
+    | Some found -> found
+    | None ->
+        Eio.Time.sleep clock 0.001;
+        wait_for ready
+  in
+  let edit ?types () =
+    Option.iter (write "next") types;
+    Cmd_executor.execute exec
+      (Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "guide"));
+    wait_for (fun () ->
+        if Terminal_handoff.has_pending_editor exec then Some () else None);
+    Terminal_handoff.run_pending_editor exec;
+    let sent =
+      wait_for (fun () ->
+          match Ui_bus.drain bus with
+          | [] -> None
+          | [ Ui_bus.Stream_event
+                (Msg.Http_reply { reply = Msg.Reply_wiki_save { save; _ }; _ }) ] ->
+              Some
+                (Some
+                   ( save.body
+                   , Option.map
+                       (fun (page : Masc_tui_protocol.Wire_wiki.wiki_version) ->
+                         page.revision)
+                       save.replaces ))
+          | [ Ui_bus.Stream_event
+                (Msg.Http_reply
+                   { reply = Msg.Reply_action_ack { result = Ok (); _ }; _ }) ] ->
+              Some None
+          | _ -> Alcotest.fail "expected one answer to the edit")
+    in
+    (read "opened", read "beside", sent)
+  in
+  let check label expected got =
+    Alcotest.(check (triple string string (option (pair string (option int)))))
+      label expected got
+  in
+  check "the page opens, and what was typed is sent" ("first", "", Some ("mine", Some 1))
+    (edit ~types:"mine" ());
+  check "a refused text opens again" ("mine", "", Some ("mine", Some 1)) (edit ());
+  check "once the page changed, the text opens beside it"
+    ("theirs", "mine", Some ("both", Some 2))
+    (edit ~types:"both" ());
+  check "a saved text does not come back" ("both", "", None) (edit ())
+
 let suites =
   [ ( "local_programs"
     , [ Alcotest.test_case
@@ -743,5 +846,7 @@ let suites =
             `Quick test_feature_wave1_osc52_and_artifact_export_safety
       ; Alcotest.test_case "P1-4/P1-6: bounded clipboard & URL opener + async Edit_wiki_page"
             `Quick test_bounded_clipboard_url_opener_and_async_wiki_editor
+      ; Alcotest.test_case "wiki text typed in $EDITOR is kept until it is saved"
+            `Quick test_wiki_text_is_kept_until_it_is_saved
       ] )
   ]

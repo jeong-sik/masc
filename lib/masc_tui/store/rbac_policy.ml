@@ -214,6 +214,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_ask_answer _
   | Cmd.Post_lane_addon_retain _
   | Cmd.Post_prompt_override _
+  | Cmd.Post_wiki_page _
   | Cmd.Post_tui_preference _
   | Cmd.Post_gate_resolution { via = Dashboard_gate; _ }
   | Cmd.Post_goal_confirmation _
@@ -271,7 +272,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
 
 let route_access_of_put_request : Cmd.put_request -> Rbac.route_access =
   function
-  | Cmd.Put_wiki_page _ -> Rbac.Admin_only
   | Cmd.Put_ma_setup_account_key _ -> Rbac.Manage_own_provider
 
 let route_access_of_delete_request : Cmd.delete_request -> Rbac.route_access =

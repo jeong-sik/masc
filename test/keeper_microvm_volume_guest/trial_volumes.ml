@@ -14,6 +14,19 @@ let size = string_of_int (256 * 1024 * 1024)
 let at = "2026-12-26T00:00:00Z"
 let command ~timeout_sec argv = Process_eio.run_argv_with_status_split ~timeout_sec argv
 
+(* Reporting a failed cleanup must not hide the operation which failed first. *)
+let with_cleanup ~finally work =
+  match work () with
+  | result -> finally (); result
+  | exception cause ->
+    let trace = Printexc.get_raw_backtrace () in
+    (match finally () with
+     | () -> Printexc.raise_with_backtrace cause trace
+     | exception cleanup ->
+       let cleanup_trace = Printexc.get_raw_backtrace () in
+       raise (Eio.Exn.Multiple [ cause, trace; cleanup, cleanup_trace ]))
+;;
+
 let require_success operation = function
   | Unix.WEXITED 0, _, _ -> ()
   | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, detail ->
@@ -133,13 +146,29 @@ let copy_helper t argv =
   command ~timeout_sec argv
 ;;
 
-let guest t ~volume ~write script =
+(* Keeper exec uses the launching user's uid:gid. Only preparing a new work
+   directory needs chown. All Keeper reads and writes have no capabilities. *)
+type operation = Prepare | Leave_partial | Read of string | Write of string
+
+let keeper_identity () = Printf.sprintf "%d:%d" (Unix.getuid ()) (Unix.getgid ())
+
+let guest t ~volume operation =
   require_owned t volume;
-  let mount = volume ^ (if write then ":/trial" else ":/trial:ro") in
+  let keeper = keeper_identity () in
+  let user, extra, mode, script =
+    match operation with
+    | Prepare ->
+      "0", [ "--cap-add"; "CAP_CHOWN" ], "",
+      "mkdir -m 700 work\nchown " ^ keeper ^ " work\nprintf retained > .masc-volume-notes\nchmod 644 .masc-volume-notes"
+    | Leave_partial -> "0", [], "", "printf partial > unfinished"
+    | Read script -> keeper, [], ":ro", script
+    | Write script -> keeper, [], "", script
+  in
   let argv =
     Masc.Keeper_sandbox_microvm_base.command_argv_for Backend.Apple_container
-    @ [ "run"; "--rm"; "--user"; "0"; "--cap-drop"; "ALL"; "--network"; "none"
-      ; "--read-only"; "--entrypoint"; "/bin/sh"; "--volume"; mount
+    @ [ "run"; "--rm"; "--user"; user; "--cap-drop"; "ALL" ] @ extra
+    @ [ "--network"; "none"; "--read-only"; "--entrypoint"; "/bin/sh"
+      ; "--volume"; volume ^ ":/trial" ^ mode
       ; t.image; "-eu"; "-c"; "cd /trial\n" ^ script ]
   in
   require_success ("guest on " ^ volume) (command ~timeout_sec argv)
@@ -153,7 +182,7 @@ let with_volumes t use =
     ok (Vm.remove_apple_volumes_by_names ~run:(run t ~allow:volume_names) ~timeout_sec ~volume_names);
     if not (reserve t ~listed:(listed ())) then Alcotest.fail "test volumes remain"
   in
-  Fun.protect ~finally:cleanup (fun () ->
+  with_cleanup ~finally:cleanup (fun () ->
     List.iter
       (fun name -> ignore (ok (create t ~list:listed ~exec:command name)))
       [ t.source; t.other ];

@@ -25,12 +25,14 @@ const UNITS = [1, 60, 3600, 86_400]
 export const secondsIn = (time: string): number => time.split(/[-:]/).reverse().reduce((sum, part, i) => sum + Number(part) * UNITS[i]!, 0)
 
 async function weigh(programs: readonly number[]) {
-  const rows = (await run('ps', ['-o', 'pid=,rss=,time=', '-p', programs.join(',')])).stdout.trim().split('\n').map(row => row.trim().split(/\s+/))
+  // It ends with 1 when none of them is there any more.
+  const { stdout } = await run('ps', ['-o', 'pid=,rss=,time=', '-p', programs.join(',')]).catch((problem: { code?: unknown }) => { if (problem.code === 1) return { stdout: '' }; throw problem })
+  const rows = stdout.split('\n').filter(row => row.trim()).map(row => row.trim().split(/\s+/))
   return { megabytes: rows.reduce((sum, [, kilobytes]) => sum + Number(kilobytes), 0) / 1024, worked: new Map(rows.map(([program, , time]) => [program!, secondsIn(time!)])) }
 }
 
 export async function within<T>(browser: Browser, work: () => Promise<T>, limits: Limits = DRAWING): Promise<T> {
-  let working = true, stopped: string | undefined
+  let working = true, told = false, stopped: string | undefined
   const stop = (why: string) => { if (working && !stopped) { stopped = why; void browser.close() } }
   const clock = setTimeout(() => stop(`the page was not drawn within ${limits.seconds} s`), limits.seconds * 1000)
   const watch = async () => {
@@ -41,7 +43,9 @@ export async function within<T>(browser: Browser, work: () => Promise<T>, limits
       if (!working || stopped) return
       const programs = await browser.programs()
       if (!programs.length) continue
-      const { megabytes, worked } = await weigh(programs)
+      const now = await weigh(programs).catch((problem: unknown) => { if (!told) console.error(`what a drawing takes cannot be weighed: ${String(problem)}`); told = true })
+      if (!now) continue
+      const { megabytes, worked } = now
       before ??= worked
       const spent = [...worked].reduce((sum, [program, seconds]) => sum + seconds - (before!.get(program) ?? 0), 0)
       if (megabytes > limits.megabytes) stop(`the page took ${Math.round(megabytes)} MB of memory, and a drawing may take ${limits.megabytes}`)

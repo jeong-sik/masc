@@ -66,6 +66,10 @@ val format_age_short : now_unix:float -> float -> string
 (** Compact relative age from [ts_unix] to [now_unix]: ["now"] under 5s,
     otherwise {!format_duration_s}, or {!Glyph.Missing_absent} when invalid. *)
 
+val format_relative_age : now_unix:float -> at_unix:float -> string option
+(** {!format_duration_s} from [at_unix] to [now_unix], or no time when it is
+    later; [None] when either is not a time. *)
+
 val format_hhmm_opt : ?tz_offset_sec:int -> float -> string option
 (** Format Unix seconds as ["HH:MM"] in the given UTC offset (default [0]),
     returning [None] for non-finite or non-positive timestamps. *)

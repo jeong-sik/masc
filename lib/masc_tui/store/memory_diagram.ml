@@ -541,15 +541,7 @@ let chrome_body_rect (m : Model.t) =
       | Model.Expanded_multiline ->
           let max_h = Int.max 2 (Int.min 6 (rows / 4)) in
           let draft = Drafts.current_draft sized_model.drafts in
-          let keeper =
-            match sized_model.drafts.active_keeper with
-            | Some k when not (String.equal (String.trim k) "") ->
-                String.trim k
-            | Some _ | None -> (
-                match Model.selected_keeper_name sized_model with
-                | Some name -> name
-                | None -> Drafts.target_keeper_key sized_model.drafts)
-          in
+          let keeper = Model.target_keeper_key sized_model in
           let phase = Chat_live_phase.live_chat_phase ~model:sized_model ~keeper in
           let pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase in
           let comp_st : Composer.state =

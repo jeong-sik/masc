@@ -62,34 +62,6 @@ let draw_auth_denied_notice grid ~(rect : Rect.t) ~(theme : Theme.t)
                 ~en:"Check your sign-in status and read access to this Keeper."))
     end
 
-let component_buckets (r : Turn_record.t) =
-  match r.input_components with
-  | Some comps ->
-      List.fold_left
-        (fun (prompt_b, tools_b, msgs_b) (c : Turn_record.input_component) ->
-          match c.component with
-          | Turn_record.Prompt_block _ -> (prompt_b + c.bytes, tools_b, msgs_b)
-          | Turn_record.Tool_schemas -> (prompt_b, tools_b + c.bytes, msgs_b)
-          | Turn_record.Message_user
-          | Turn_record.Message_system
-          | Turn_record.Message_assistant_text
-          | Turn_record.Message_thinking
-          | Turn_record.Message_redacted_thinking
-          | Turn_record.Message_tool_use
-          | Turn_record.Message_tool_result
-          | Turn_record.Message_image
-          | Turn_record.Message_document
-          | Turn_record.Message_audio ->
-              (prompt_b, tools_b, msgs_b + c.bytes))
-        (0, 0, 0) comps
-  | None ->
-      let pb =
-        List.fold_left
-          (fun acc (b : Turn_record.prompt_block) -> acc + b.bytes)
-          0 r.blocks
-      in
-      (pb, 0, 0)
-
 let format_message_list_change ~lang (ch : Message_list_change.t) =
   match ch with
   | Message_list_change.Appended { kept; added } ->
@@ -489,8 +461,9 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             incr y
         | Some _ | None -> ());
         (* 5. Stacked Composition Bar (Prompt Assembly / Tool Surface / Provider Messages) *)
-        let prompt_b, tools_b, msgs_b = component_buckets r in
-        if prompt_b + tools_b + msgs_b > 0 && !y + 1 < bot then begin
+        let input = Keeper_context_usage.input_bytes r in
+        let input_total = Keeper_context_usage.input_bytes_total input in
+        if input_total > 0 && !y + 1 < bot then begin
           let bar_r = Rect.make ~x:content.x ~y:!y ~w:content.w ~h:2 in
           let wire_lbl =
             match r.request_wire_observation with
@@ -499,8 +472,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 Ops_common.say model
                   ~ko:(Printf.sprintf "전송 %s" sz)
                   ~en:(Printf.sprintf "wire %s" sz)
-            | None ->
-                format_bytes (prompt_b + tools_b + msgs_b)
+            | None -> format_bytes input_total
           in
           let spec : Chart.Spec.t =
             {
@@ -509,18 +481,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               kind =
                 Chart.Spec.Stacked_bar
                   {
-                    segments =
-                      [
-                        ( Say.make ~ko:"프롬프트" ~en:"Prompt"
-                        , float_of_int prompt_b
-                        , Theme.Status_active );
-                        ( Say.make ~ko:"도구 스키마" ~en:"Tools"
-                        , float_of_int tools_b
-                        , Theme.Status_ai );
-                        ( Say.make ~ko:"메시지" ~en:"Messages"
-                        , float_of_int msgs_b
-                        , Theme.Status_ok );
-                      ];
+                    segments = Keeper_context_usage.input_bytes_segments input;
                     total_label = Say.literal wire_lbl;
                     unit = Format_val.Bytes;
                   };

@@ -176,7 +176,7 @@ let scroll_queue_context ~delta ~tab (m : Model.t) (dir : Keymap.move_dir) =
   | Keymap.Left | Keymap.Right -> (m, [])
   | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down
   | Keymap.Home | Keymap.End ->
-      let max_scroll = Update_nav_scroll_limits.queue_context_max_scroll m tab in
+      let max_scroll = Queue_drawer.max_scroll_on_screen m tab in
       let queue_scroll_offset =
         Store_scroll.clamp_scroll ~max_scroll (m.nav.queue_scroll_offset + delta)
       in

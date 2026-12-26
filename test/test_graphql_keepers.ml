@@ -867,8 +867,8 @@ let test_keeper_turns_filtering_and_owner_states () =
 (* An operation whose roots are all Keeper queries is resolved, down to
    [activeTurn], on a pool domain, and the answer is the one the caller's domain
    gives. One more root of another kind keeps the whole operation on the
-   caller. [reads_keeper] is what [activeTurn]'s resolver asks first, so it sees
-   the domain the resolvers run on. *)
+   caller. [activeTurn]'s resolver asks [reads_keeper] on the domain it runs on.
+   The list asks too, for each row, and always reads on a pool domain. *)
 let test_keeper_queries_execute_on_the_pool () =
   with_workspace_env @@ fun ~env ~base_path ~config ->
   seed_persisted_keeper ~base_path ~config "alpha";
@@ -876,16 +876,20 @@ let test_keeper_queries_execute_on_the_pool () =
   with_pending_confirm_read_result (Ok []) @@ fun () ->
   let roster = "keepers { members { name activeTurn { __typename } } }" in
   let run query =
-    let asked_on = Atomic.make [] in
-    let rec note domain =
-      let seen = Atomic.get asked_on in
-      if not (Atomic.compare_and_set asked_on seen (domain :: seen)) then note domain
+    let asked = Atomic.make [] in
+    let rec note question =
+      let seen = Atomic.get asked in
+      if not (Atomic.compare_and_set asked seen (question :: seen)) then note question
     in
     let json =
-      exec_ok ~config ~reads_keeper:(fun _ -> note (Domain.self ()); true) query
+      exec_ok ~config ~reads_keeper:(fun keeper -> note (keeper, Domain.self ()); true)
+        query
     in
     Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
-    Yojson.Safe.to_string json, Atomic.get asked_on
+    let keepers, domains = List.split (Atomic.get asked) in
+    Alcotest.(check (list string)) "it asked who reads each Keeper" [ "alpha"; "beta" ]
+      (List.sort_uniq String.compare keepers);
+    Yojson.Safe.to_string json, domains
   in
   let caller = Domain.self () in
   let expected, _ = run ("{ " ^ roster ^ " }") in
@@ -895,14 +899,13 @@ let test_keeper_queries_execute_on_the_pool () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   let answered, asked_on = run ("{ " ^ roster ^ " }") in
   Alcotest.(check string) "the pool gives the same answer" expected answered;
-  Alcotest.(check int) "each Keeper's turn was asked for" 2 (List.length asked_on);
   Alcotest.(check bool) "no resolver ran on the caller's domain" false
     (List.mem caller asked_on);
   let _, asked_on =
     run ("{ " ^ roster ^ " node(id: \"invalid\") { __typename } }")
   in
   Alcotest.(check bool) "a root of another kind keeps the caller's domain" true
-    (asked_on <> [] && List.for_all (( = ) caller) asked_on)
+    (List.mem caller asked_on)
 
 (* The other roots an operation executes on the pool for. One root of another
    kind keeps a whole operation on the caller, so the domain [reads_keeper]

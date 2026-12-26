@@ -4156,7 +4156,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (exactOperation) return json({
         schema: 'masc.keeper_chat_operation.v1',
         operation_id: decodeURIComponent(exactOperation[1]!),
-        state: 'Succeeded',
+        state: 'Running',
       })
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
@@ -4168,10 +4168,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return json({
           schema: 'masc.keeper_chat_events.v2',
           has_more: false,
+          next_since_seq: 1,
           events: [
             { event: { type: 'RUN_STARTED' } },
             { event: { type: 'TEXT_MESSAGE_CONTENT', delta: 'Full recovered reply', response: { content_generation: 0, stream_scope: 0 } } },
-            { event: { type: 'RUN_FINISHED' } },
           ],
         })
       }
@@ -4219,10 +4219,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.input(input, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await waitFor(() => {
-      expect(chat.container.textContent).toContain('Full recovered reply')
-      expect(chat.container.textContent).toContain('복구됨')
-    })
+    await waitFor(() => expect(chat.container.textContent).toContain('Full recovered reply'))
     chat.unmount()
 
     const ws = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -7034,7 +7031,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(chat.queryByRole('button', { name: '실행 결과 불러오기' })).toBeNull()
 
-    // Trigger cut stream under Worker -> 0x /chat/events & no 저널 복구 button
+    // Trigger cut stream under Worker -> 0x /chat/events & no button that asks for it
     const composer = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
@@ -7042,7 +7039,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(seenUrls.some((u) => u.includes('/tool-result'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/chat/events'))).toBe(false)
-    expect(chat.queryByRole('button', { name: '저널 복구' })).toBeNull()
+    expect(chat.queryByRole('button', { name: '전송 상태 확인' })).toBeNull()
     chat.unmount()
 
     // 3. KeeperHeader: Interrupt Turn IS available for Worker on Operator Keeper while Pause/Delete stay locked
@@ -7084,7 +7081,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     playerHdr.unmount()
   })
 
-  it('cancels pending delta rAF before cut-stream recovery so late frames cannot clobber Cut_recovered', async () => {
+  it('draws no late frame after the words that the journal had of a cut reply', async () => {
     const rafQueue = new Map<number, FrameRequestCallback>()
     let nextRafId = 1
     const scheduleFrame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
@@ -7107,7 +7104,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         if (exactOperation) return json({
           schema: 'masc.keeper_chat_operation.v1',
           operation_id: decodeURIComponent(exactOperation[1]!),
-          state: 'Succeeded',
+          state: 'Running',
         })
         if (url.includes('/chat/operations')) return json(queuedOperations())
         if (url.includes('/api/v1/keepers/chat/stream')) {
@@ -7129,10 +7126,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           return json({
             schema: 'masc.keeper_chat_events.v2',
             has_more: false,
+            next_since_seq: 1,
             events: [
               { event: { type: 'RUN_STARTED' } },
               { event: { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial tail recovered', response: { content_generation: 0, stream_scope: 0 } } },
-              { event: { type: 'RUN_FINISHED' } },
             ],
           })
         }
@@ -7145,10 +7142,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent.input(input, { target: { value: 'Trigger cut with pending rAF' } })
       fireEvent.keyDown(input, { key: 'Enter' })
 
-      await waitFor(() => {
-        expect(chat.container.textContent).toContain('Partial tail recovered')
-        expect(chat.container.textContent).toContain('복구됨')
-      })
+      await waitFor(() => expect(chat.container.textContent).toContain('Partial tail recovered'))
 
       // Fire any leftover rAF callbacks (there should be none for the cut stream).
       for (const cb of [...rafQueue.values()]) {
@@ -7156,8 +7150,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       rafQueue.clear()
 
-      expect(chat.container.textContent).toContain('복구됨')
-      expect(chat.container.textContent).not.toContain('생성 중')
+      expect(chat.container.textContent).toContain('Partial tail recovered')
       expect(chat.container.textContent).not.toContain('Partial tail recoveredPartial tail')
       chat.unmount()
     } finally {
@@ -7202,7 +7195,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         state: 'Succeeded', outcome_ref: turnRef, batch_execution_id: batchOperationId,
       })
       if (url.pathname.endsWith('/chat/events')) return Response.json({
-        schema: 'masc.keeper_chat_events.v2', has_more: false,
+        schema: 'masc.keeper_chat_events.v2', has_more: false, next_since_seq: 1,
         events: [
           { event: { type: 'TEXT_MESSAGE_CONTENT', delta: answerText, response: { content_generation: 0, stream_scope: 0 } } },
           { event: { type: 'RUN_FINISHED' } },

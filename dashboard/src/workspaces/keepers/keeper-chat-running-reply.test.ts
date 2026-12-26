@@ -48,9 +48,15 @@ const unreadable = () => Response.json({ error: 'busy' }, { status: 503 })
 
 /** What the server answers each time that the message with this id is sent. */
 type Answer = (operationId: string, signal: AbortSignal) => Response
+type Frames = readonly ReturnType<typeof chatFrame>[]
+const taken = (operationId: string, state: KeeperRunAcceptance['state']) =>
+  chatFrame(runStarted({ operationId, state, queuedCount: 0 }))
 /** The request is taken in this state, and `frames` follow. The response stays open. */
-const streams = (state: KeeperRunAcceptance['state'], ...frames: readonly ReturnType<typeof chatFrame>[]): Answer =>
-  (operationId, signal) => chatResponse([chatFrame(runStarted({ operationId, state, queuedCount: 0 })), ...frames], signal)
+const streams = (state: KeeperRunAcceptance['state'], ...frames: Frames): Answer =>
+  (operationId, signal) => chatResponse([taken(operationId, state), ...frames], signal)
+/** The same, and the connection breaks after the last of `frames`. The Keeper goes on. */
+const breaksOff = (state: KeeperRunAcceptance['state'], ...frames: Frames): Answer =>
+  (operationId) => chatResponse([taken(operationId, state), ...frames])
 
 let observer: ReadableStreamDefaultController<Uint8Array>
 let watching: Promise<unknown>
@@ -64,7 +70,8 @@ function serve(server: {
   readonly turns?: () => Promise<Response>
 }) {
   const journalReads: string[] = []
-  let sent = 0
+  /** The ids of the messages that this tab sent. */
+  const sent: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(String(input), window.location.origin)
     if (pathname === '/api/v1/auth/events') {
@@ -76,7 +83,7 @@ function serve(server: {
     }
     if (pathname === '/api/v1/keepers/chat/stream') {
       const { request_id } = JSON.parse(String(init?.body)) as { readonly request_id: string }
-      return server.answers![sent++]!(request_id, init!.signal!)
+      return server.answers![sent.push(request_id) - 1]!(request_id, init!.signal!)
     }
     if (pathname.endsWith('/chat/events')) {
       journalReads.push(searchParams.get('operation_id')!)
@@ -93,7 +100,7 @@ function serve(server: {
     }
     return Response.json({ messages: [], operations: [], rows: [] })
   }))
-  return { journalReads }
+  return { journalReads, sent }
 }
 
 async function open(shown = keeper) {
@@ -247,6 +254,71 @@ describe('a reply that is still being written', () => {
       expect(replies()).toEqual(['The plan'])
       expect(tools()).toEqual([])
     })
+  })
+
+  it('gets its first words when the journal can be read again', async () => {
+    const server = { history: [asked()], journal: unreadable }
+    serve(server)
+    await open()
+    await hear(3, said('three steps'))
+    await waitFor(() => expect(replies()).toEqual(['three steps']))
+    server.journal = () => journalOf('The plan ', 'has ', 'three steps')
+    await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
+  })
+
+  it('goes on in its row when its own connection breaks', async () => {
+    const { sent } = serve({
+      history: [],
+      journal: () => journalOf('The plan ', toolEvent, 'has '),
+      answers: [breaksOff('Running', chatFrame(said('The plan '), '1:0'), chatFrame(called('Read'), '2:0'))],
+    })
+    await open()
+    send('Plan it')
+    await waitFor(() => expect(replies()).toEqual(['The plan has']))
+    // The observer's copy of a call that is drawn already comes after the connection broke.
+    await hear(2, called('Read'), sent[0])
+    await hear(4, said('three steps'), sent[0])
+    await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
+    expect(tools()).toEqual([expect.stringContaining('Read')])
+  })
+
+  it('goes on once the server is back when its connection broke because that was away', async () => {
+    const server = {
+      history: [], journal: unreadable, answers: [breaksOff('Running', chatFrame(said('The plan '), '1:0'))],
+    }
+    const { journalReads } = serve(server)
+    await open()
+    send('Plan it')
+    await waitFor(() => expect(journalReads).toHaveLength(1))
+    await settled()
+    expect(failed()).toBeNull()
+    server.journal = () => journalOf('The plan ', 'has three steps')
+    await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
+  })
+
+  it('no longer waits when its turn began after its connection broke', async () => {
+    serve({ history: [], journal: () => journalOf(), answers: [breaksOff('Queued')] })
+    await open()
+    send('Plan it')
+    await waitFor(() => expect(document.querySelector('[data-role=user][data-delivery-state=Delivered]')).not.toBeNull())
+  })
+
+  it('is drawn when its turn comes after a steer went first', async () => {
+    const { sent } = serve({
+      history: [],
+      state: 'Queued',
+      journal: () => journalOf(),
+      turns: async () => unreadable(),
+      answers: [streams('Queued'), streams('Running')],
+    })
+    await open({ ...keeper, chat_control_token: 'token' })
+    send('Plan it')
+    await waitFor(() => expect(document.querySelector('[data-role=user][data-delivery-state=Queued]')).not.toBeNull())
+    send('Look at this first', { metaKey: true })
+    await waitFor(() => expect(sent).toHaveLength(2))
+    await hear(0, turnStarted(), sent[0])
+    await hear(1, said('The plan has three steps'), sent[0])
+    await waitFor(() => expect(replies()).toContain('The plan has three steps'))
   })
 
   it('says that it was cancelled while the connection was down', async () => {

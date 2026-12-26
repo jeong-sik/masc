@@ -1,0 +1,4 @@
+### Fixed
+
+- Dashboard: an answer goes on in its place after the connection that brought it breaks. The chat looked once for what had been said by then, and the answer stood still until the turn ended. An answer that another message cuts in on (⌘↵) goes on too, and so does one that waited behind that message.
+- Dashboard: a chat that cannot read the beginning of a running answer asks for it again for about half a minute. The answer stayed without its beginning until the turn ended.

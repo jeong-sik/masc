@@ -43,6 +43,8 @@ export interface FollowedOperation {
   drawnTo: number
   /** What the journal had of the reply up to the event at `seq`. */
   journal: { readonly seq: number; readonly text: string } | null
+  /** Calls off the next read of the journal, which waits after one that failed. */
+  cancelReread: (() => void) | null
   // Insertion order; the oldest positions leave first and raise the watermark.
   readonly seenPositions: Map<string, ChatFramePosition>
   evictedWatermark: ChatFramePosition | null
@@ -52,13 +54,6 @@ export interface FollowedOperation {
   shadowed: boolean
 }
 
-/** The transcript row that shows a followed reply until the history has it. */
-const FOLLOWED_REPLY_PREFIX = 'obs-asst-'
-
-export function isFollowedReplyId(entryId: string): boolean {
-  return entryId.startsWith(FOLLOWED_REPLY_PREFIX)
-}
-
 export function followedOperation(
   operationId: string,
   settled?: Pick<FollowedOperation, 'completedAtHistorySeq'>,
@@ -66,13 +61,14 @@ export function followedOperation(
   return {
     operationId,
     executionId: operationId,
-    assistantId: `${FOLLOWED_REPLY_PREFIX}${operationId}`,
+    assistantId: `obs-asst-${operationId}`,
     dispatcher: null,
     stream: null,
     held: null,
     drawnFrom: null,
     drawnTo: -1,
     journal: null,
+    cancelReread: null,
     seenPositions: new Map(),
     evictedWatermark: null,
     entryCreated: false,
@@ -112,6 +108,8 @@ export interface ChatOperations {
   readonly endStreaming: () => void
   /** Marks an operation as this tab's, so the observer's copy of it is not drawn. */
   readonly claim: (id: string) => void
+  /** This tab does not draw these any more, so the observer's copy of them is drawn. */
+  readonly release: (...ids: readonly string[]) => void
   readonly isOwn: (id: string) => boolean
 
   readonly followed: (operationId: string) => FollowedOperation | undefined
@@ -174,6 +172,9 @@ export function createChatOperations(): ChatOperations {
         own.delete(oldest)
       }
     },
+    release: (...ids) => {
+      for (const id of ids) own.delete(id)
+    },
     isOwn: (id) => own.has(id)
       || (isStreaming && streaming !== null && (streaming.operationId === id || streaming.executionId === id)),
 
@@ -219,6 +220,7 @@ export function createChatOperations(): ChatOperations {
     forget: () => {
       for (const operation of followed.values()) {
         operation.stream?.cancelPending()
+        operation.cancelReread?.()
         operation.held = null
       }
       followed.clear()

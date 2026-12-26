@@ -4,7 +4,6 @@
  * (`Fleet_transcript_view.cut_reply_rows`).
  */
 
-import { isFollowedReplyId } from './chat-operations'
 import { endedOperationId } from './chat-receipts'
 import type { ChatTranscriptEntry } from './types'
 
@@ -46,7 +45,7 @@ export function withWords(
 
 /** This screen heard the turn to its end. Of a reply that it followed from the middle or lost, it has a part. */
 function isHeardWhole(reply: ChatTranscriptEntry): boolean {
-  return !isFollowedReplyId(reply.id) && !reply.cutStream
+  return !reply.isFollowed && !reply.cutStream
     && (reply.stoppedTurn === true || reply.deliveryState === 'Failed')
 }
 

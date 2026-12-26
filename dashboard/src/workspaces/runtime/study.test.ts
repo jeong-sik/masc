@@ -127,7 +127,7 @@ describe('an operator in another workspace tab', () => {
       await view.findByText(/이 회차의 풀이가 도착하면/)
       expect(view.getByRole('dialog').contains(document.activeElement)).toBe(true)
       expect(sent).toEqual([{ declaration_id: 'study-a', ask_id: 's01-ask', answers: [
-        { question_id: 'q1', response: { kind: 'chose', choice_ids: ['b', 'a'] } },
+        { question_id: 'q1', response: { kind: 'chose', choice_ids: ['a', 'b'] } },
         { question_id: 'q2', response: { kind: 'wrote', text: 'facts, I think' } },
         { question_id: 'q3', response: { kind: 'skipped' } },
       ] }])
@@ -205,7 +205,11 @@ describe('an operator in another workspace tab', () => {
     fireEvent.click(round.getByRole('button', { name: '계획' }))
     fireEvent.click(round.getByRole('button', { name: /다음 문제/ }))
     expect(navigation.getByRole('radio', { name: '3번 문제', checked: true })).toBeTruthy()
-    expect(progressOf(decoded).draft.get('q2')).toEqual({ kind: 'skipped' })
+    expect(progressOf(decoded).draft.get('q2')?.isSkipped).toBe(true)
+    fireEvent.click(second)
+    fireEvent.click(round.getByRole('button', { name: '건너뛰기 선택됨' }))
+    expect(round.getByRole<HTMLTextAreaElement>('textbox').value).toBe('   ')
+    expect(round.queryByRole('button', { name: '제출하고 풀이 보기' })).toBeNull()
     expect(sent).toHaveLength(0)
   })
 
@@ -234,7 +238,8 @@ describe('an operator in another workspace tab', () => {
     nextList = null
     open = [other]
     await act(async () => { await loadAddonAsks('manual') })
-    expect(text.disabled).toBe(true)
+    expect(text.readOnly).toBe(true)
+    expect(document.activeElement).toBe(text)
     expect(send.disabled).toBe(true)
     fireEvent.click(send)
     expect(sent).toEqual([])

@@ -62,7 +62,7 @@ export function studySteps(ask: LaneAddonAskRow, draft: AskDraft) {
   return ask.questions.map(question => {
     const response = answersOf([question], draft)
     const mark = response.kind === 'missing' ? null
-      : draft.get(question.questionId)?.kind === 'skipped'
+      : draft.get(question.questionId)?.isSkipped
         ? { label: '건너뜀', sign: '↷' }
         : { label: '응답함', sign: '✓' }
     return { question, mark }
@@ -80,7 +80,7 @@ export function goToQuestion(ask: LaneAddonAskRow, index: number) {
   if (ask.questions[index]) change(ask, { index })
 }
 
-export function putAnswer(ask: LaneAddonAskRow, id: string, answer: AskAnswerDraft | null) {
+export function putAnswer(ask: LaneAddonAskRow, id: string, answer: Partial<AskAnswerDraft>) {
   const now = progressOf(ask)
   if (!now.sending) change(ask, { draft: withAnswer(now.draft, id, answer), error: null })
 }

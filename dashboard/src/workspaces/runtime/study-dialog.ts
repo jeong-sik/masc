@@ -31,7 +31,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
   // a focused text field mid-refresh would interrupt IME composition.
   const editingLocked = sending || (settled && !current) || !canManageWorkspaceContent(authSession.value)
   const disabled = editingLocked || !current
-  const answer = (id: string, value: AskAnswerDraft | null) => putAnswer(ask, id, value)
+  const answer = (id: string, value: Partial<AskAnswerDraft>) => putAnswer(ask, id, value)
   const submit = () => void sendRound(ask)
   const move = (next: number) => {
     goToQuestion(ask, next)
@@ -71,7 +71,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
         ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
         : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
       <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
-        study=${true} onAnswer=${answer} />
+        study=${true} choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
       <div className="study-line study-actions">
         <button type="button" className="btn-ghost" disabled=${sending || index === 0}
           onClick=${() => move(index - 1)}>이전</button>

@@ -1,13 +1,16 @@
+import type { RefObject } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { openQuestion, progressOf, studySteps } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
-export function StudyInvite({ ask, disabled }: { ask: LaneAddonAskRow; disabled: boolean }) {
+export function StudyInvite({ ask, disabled, headingRef }: {
+  ask: LaneAddonAskRow; disabled: boolean; headingRef?: RefObject<HTMLHeadingElement | null>
+}) {
   const { draft, sending } = progressOf(ask)
   return html`
     <section className="study-invite">
-      <h2 className="ap-card-title">${ask.title}</h2>
+      <h2 ref=${headingRef} tabIndex=${-1} className="ap-card-title">${ask.title}</h2>
       <div className="study-line">
         <span>${ask.declaration_id} · ${ask.questions.length}${ask.study ? '문제' : '개 질문'}</span>
         <button type="button" className="btn-primary" disabled=${disabled || sending} onClick=${() => openQuestion(ask)}>

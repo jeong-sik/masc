@@ -210,7 +210,7 @@ it('shares a draft and one submission with the dialog even when the account chan
   const host = render(html`<${StudyHost} />`)
   fireEvent.click(await host.findByRole('button', { name: /이어 풀기|답하기/ }))
   const dialog = within(await host.findByRole('dialog'))
-  expect(dialog.getByRole<HTMLInputElement>('textbox').value).toBe('남은 작업')
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('남은 작업')
   const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
   fireEvent.click(send(dialog))
   expect(send(card).disabled).toBe(true)
@@ -224,7 +224,7 @@ it('shares a draft and one submission with the dialog even when the account chan
     finish(json({ recorded: true, declaration_id: 'table', ask_id: 'round-1', answer_count: 1 }))
   })
   expect(studyWindow.peek()).toBeNull()
-  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLInputElement>('textbox').value).toBe(''))
+  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox').value).toBe(''))
   expect(answered).toHaveLength(1)
 })
 

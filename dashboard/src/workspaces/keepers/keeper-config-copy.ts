@@ -63,7 +63,7 @@ const keeperFields = new Map<string, FieldCopy>([
     description: '비우면 모델 설정을 따릅니다.',
   }],
   ['keeper.name', { label: 'Keeper 이름', description: '설정 파일의 식별자입니다.' }],
-  ['keeper.group', { label: '그룹', description: '기존 그룹 ID를 입력하세요. 비우면 그룹에서 나옵니다.' }],
+  ['keeper.group', { label: '그룹', description: '그룹에 속하면 개별 지시문 뒤에 그룹 지시문이 붙습니다.' }],
   ['keeper.activation_mode', {
     label: '언제 일하나',
     description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
@@ -92,7 +92,7 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '도구 승인 생략',
     description: '켜면 이 Keeper의 도구 호출이 승인을 기다리지 않습니다.',
   }],
-  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '원격 SSH일 때 쓸 연결의 이름입니다. runtime.toml에 적힌 이름을 넣으세요.' }],
+  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '명령을 실행할 때 쓰는 연결입니다. runtime.toml에 등록한 이름을 씁니다.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '워크스페이스 도구에 대한 접근을 허용합니다.' }],
   ['keeper.tools.deny', { label: '차단할 도구', description: '모델에서 숨길 도구 이름을 쉼표로 구분하세요.' }],

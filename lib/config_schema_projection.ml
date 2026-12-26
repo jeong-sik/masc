@@ -1394,14 +1394,35 @@ let runtime_schema ~base_path =
   | Ok shipped_values -> runtime_schema_with_shipped ~base_path ~shipped_values
 ;;
 
-let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
+(* Workspace catalogs can be empty or unavailable. Keep the declaration
+   editable then, without inventing a choice or changing the stored value. *)
+let choices_or_line names =
+  match Config_field_kind.enum_of_choices names with
+  | Some kind -> kind
+  | None -> Config_field_kind.Line
+;;
+
+let keeper_group_kind ~base_path =
+  (* Membership would miss groups that have no Keepers and could include
+     references to groups that no longer exist. *)
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let scan = Keeper_group_config.scan_dir ~config_root in
+  List.filter_map
+    (function
+      | id, Ok _ -> Some (Patchbay_first_class.slug_to_string id)
+      | _, Error _ -> None)
+    scan.groups
+  |> choices_or_line
+;;
+
+let read_keeper_runtime_context ~base_path ~keeper_name_opt =
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   if not (Sys.file_exists runtime_path)
-  then None, []
+  then None, None
   else (
     match Fs_compat.load_file runtime_path with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception Sys_error _ -> None, []
+    | exception Sys_error _ -> None, None
     | raw ->
       let assigned_runtime_opt =
         match keeper_name_opt, Keeper_toml_loader.parse_toml raw with
@@ -1426,15 +1447,17 @@ let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
            | None -> None)
         | None, _ | Some _, Error _ -> None
       in
-      let orders =
-        match Runtime_toml.parse_string raw with
-        | Error _ -> []
-        | Ok (cfg : Runtime_schema.config) -> Runtime_schema.order_names cfg.orders
-      in
-      assigned_runtime_opt, orders)
+      assigned_runtime_opt, Result.to_option (Runtime_toml.parse_string raw))
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind =
+let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime ~group_kind ~sandbox_image_kind =
+  let orders, endpoint_kind =
+    match runtime with
+    | None -> [], Config_field_kind.Line
+    | Some (cfg : Runtime_schema.config) ->
+      let names = List.map (fun (ep : Exec_ssh_endpoint.t) -> ep.name) cfg.exec_ssh_endpoints in
+      Runtime_schema.order_names cfg.orders, choices_or_line names
+  in
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1515,9 +1538,9 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
         ~reload:Restart_required
         ~description:"Canonical Keeper identifier matching filename <name>.toml"
     | Group ->
-      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.Line
+      field key ~cat:Cat_keepers_autonomy ~kind:group_kind
         ~description:
-          "Group id: the file name of groups/<id>.toml in the config directory. The group file has to exist; blank removes the Keeper from its group"
+          "The Keeper's group ID. Clear it to leave the group."
     | Activation_mode ->
       field key ~cat:Cat_keepers_autonomy
         ~kind:(enum (List.map Keeper_activation_mode.to_string Keeper_activation_mode.all))
@@ -1571,7 +1594,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
         ~kind:(whole_number ~min_inclusive:1 Shared_types.Number_unit.Count)
         ~description:"MicroVM guest CPU count. Unset uses the workspace default"
     | Remote_endpoint ->
-      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
+      field key ~cat:Cat_sandbox_infra ~kind:endpoint_kind
         ~description:"Named SSH endpoint from runtime.toml [exec.ssh.endpoints.<name>]"
     | Observation_run ->
       field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_observation_run_strings)
@@ -1671,8 +1694,8 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Agent_core_sha256.hex raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, orders =
-      read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt
+    let assigned_runtime_opt, runtime =
+      read_keeper_runtime_context ~base_path ~keeper_name_opt
     in
     (* A new Keeper picks its image from the names this binary ships, the
        names boot resolves against the host's builds. An existing Keeper keeps
@@ -1686,10 +1709,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
       else
         match Keeper_sandbox_image_resolver.shipped_layouts () with
         | Error _ -> Config_field_kind.Line
-        | Ok layouts ->
-          (match Config_field_kind.enum_of_choices (List.map fst layouts) with
-           | Some kind -> kind
-           | None -> Config_field_kind.Line)
+        | Ok layouts -> choices_or_line (List.map fst layouts)
     in
     List.iter
       (fun (cat, spec) ->
@@ -1699,7 +1719,8 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind);
+      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime
+         ~group_kind:(keeper_group_kind ~base_path) ~sandbox_image_kind);
     let categories =
       List.map
         (fun category ->

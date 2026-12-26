@@ -1572,7 +1572,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
     | Wire_config.Field_enum allowed -> (
         match allowed with
         | [] -> Ok (t, false)
-        | first :: _ ->
+        | _ :: _ ->
             let orig_val =
               match f.value with
               | Wire_config.Val_string s -> Some s
@@ -1585,30 +1585,24 @@ let step_field ~delta (f : Wire_config.schema_field) t =
               | Wire_config.Val_null ->
                   None
             in
-            let current_val =
+            let current =
               match String_map.find_opt f.full_key t.dirty_fields with
-              | Some (Wire_config.Set_scalar { value; _ }) -> value
+              | Some (Wire_config.Set_scalar { value; _ }) -> Some value
+              | Some (Wire_config.Remove_key _) -> None
               | Some
                   ( Wire_config.Set_bool _
                   | Wire_config.Set_int _
                   | Wire_config.Set_float _
-                  | Wire_config.Set_string_array _
-                  | Wire_config.Remove_key _ )
-              | None ->
-                  Option.value orig_val ~default:first
+                  | Wire_config.Set_string_array _ )
+              | None -> orig_val
             in
             let len = List.length allowed in
-            let cur_idx =
-              let rec find i = function
-                | [] -> 0
-                | x :: xs -> if String.equal x current_val then i else find (i + 1) xs
-              in
-              find 0 allowed
+            let next_idx =
+              match Option.bind current (fun s -> List.find_index (String.equal s) allowed) with
+              | None -> if delta < 0 then len - 1 else 0
+              | Some index -> ((index + delta) mod len + len) mod len
             in
-            let next_idx = ((cur_idx + delta) mod len + len) mod len in
-            let next_val =
-              Option.value (List.nth_opt allowed next_idx) ~default:first
-            in
+            let next_val = List.nth allowed next_idx in
             if Option.equal String.equal (Some next_val) orig_val then
               Ok (revert_field f t, true)
             else

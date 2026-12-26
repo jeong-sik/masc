@@ -80,10 +80,9 @@ function writableField(schema: ConfigSchemaData | null, key: string): ConfigFiel
   return found ?? null
 }
 
-// A sandbox field opens with nothing chosen. The shipped image names arrive as
-// a list; a server that could not read its image catalog sends a plain line,
-// and the operator types the name. `unsetLabel` makes leaving it empty a
-// choice of its own.
+// A sandbox field opens with nothing chosen. The server offers shipped images
+// and registered SSH connections when available. Otherwise the operator can
+// type a name. `unsetLabel` makes leaving it empty a choice of its own.
 function renderSandboxEditor(
   field: ConfigFieldSpec,
   id: string,

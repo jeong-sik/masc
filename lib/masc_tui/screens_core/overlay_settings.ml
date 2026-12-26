@@ -79,29 +79,17 @@ let form_value_of_wire_field ~lang (f : Wire_config.schema_field) =
       | Wire_config.Val_secret _
       | Wire_config.Val_null ->
           Form.float_val_of_raw "")
-  | Wire_config.Field_enum allowed ->
-      let cur =
-        match f.value with
-        | Wire_config.Val_string s -> s
-        | Wire_config.Val_bool _
-        | Wire_config.Val_int _
-        | Wire_config.Val_float _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ->
-            ""
-      in
-      let selected =
-        let rec find i = function
-          | [] -> 0
-          | x :: _ when String.equal x cur -> i
-          | _ :: rest -> find (i + 1) rest
-        in
-        find 0 allowed
-      in
-      let opts = List.map (fun s -> (s, Say.literal s)) allowed in
-      Form.enum_val ~selected opts
+  | Wire_config.Field_enum allowed -> (
+      match f.value with
+      | Wire_config.Val_string s -> Form.enum_val_of_raw allowed s
+      | Wire_config.Val_bool _
+      | Wire_config.Val_int _
+      | Wire_config.Val_float _
+      | Wire_config.Val_string_list _
+      | Wire_config.Val_structured _
+      | Wire_config.Val_secret _
+      | Wire_config.Val_null ->
+          Form.Text_val "")
   | Wire_config.Field_secret -> (
       match f.value with
       | Wire_config.Val_secret { configured = false; source = _ } ->
@@ -239,17 +227,7 @@ let apply_staged_op_to_value ~lang ~full_key ~(kind : Wire_config.field_kind)
         tui_board_sort_enum_val value
       else
         (match kind with
-        | Wire_config.Field_enum allowed ->
-            let selected =
-              let rec find i = function
-                | [] -> 0
-                | x :: _ when String.equal x value -> i
-                | _ :: rest -> find (i + 1) rest
-              in
-              find 0 allowed
-            in
-            Form.enum_val ~selected
-              (List.map (fun s -> (s, Say.literal s)) allowed)
+        | Wire_config.Field_enum allowed -> Form.enum_val_of_raw allowed value
         | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool
         | Wire_config.Field_int _

@@ -223,8 +223,9 @@ describe('Keeper creation asks where its commands run', () => {
     })
   })
 
-  it('asks remote SSH for its endpoint and sends no image', async () => {
-    schema([profile, image, endpoint, backend])
+  it.each(['line', 'list'])('asks remote SSH for its endpoint (%s) and sends no image', async (source) => {
+    const connection = source === 'list' ? field('keeper', 'remote_endpoint', { type: 'enum', values: ['lab', 'build'] }, null) : endpoint
+    schema([profile, image, connection, backend])
     const { view, create, onCreated } = form()
     const picker = await view.findByRole('combobox', { name: '실행 환경' })
     fireEvent.change(picker, { target: { value: 'docker' } })
@@ -234,7 +235,13 @@ describe('Keeper creation asks where its commands run', () => {
     create()
     expect((await view.findByRole('alert')).textContent).toBe('원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.')
     expect(postConfigPatchApi).not.toHaveBeenCalled()
-    fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
+    if (source === 'list') {
+      const pick = view.getByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
+      expect(pick.value).toBe('')
+      fireEvent.change(pick, { target: { value: 'lab' } })
+    } else {
+      fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
+    }
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({

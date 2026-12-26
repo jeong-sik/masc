@@ -397,6 +397,33 @@ let test_pillar1_keeper_config_and_settings_lr () =
     }
   in
   verify_keeper_config_context ~label:"Keepers_zoom" m_dive;
+  (* The first key enters the choices from outside the list when the
+     Keeper has no group or its group file has disappeared. *)
+  let choose_group value key expected =
+    let group : Wire_config.schema_field =
+      { table = "keeper"; key = "group"; full_key = "keeper.group"; label = "Group";
+        env = None; description = None; writable = true; secret = false;
+        kind = Wire_config.Field_enum [ "editors"; "readers"; "writers" ];
+        value; default_value = Some Wire_config.Val_null;
+        provenance = Wire_config.Prov_keeper; value_state = Wire_config.Written_unshipped;
+        shipped_value = None; reload_scope = Wire_config.Next_turn }
+    in
+    let identity : Wire_config.schema_section =
+      { id = "identity"; category = Wire_config.Cat_keepers_companies;
+        title = "Identity"; fields = [ group ] }
+    in
+    let config =
+      Config_store.apply_schema ~observed_at:t0
+        { rich_schema with sections = [ identity ] } rich_cfg
+    in
+    let selected, _ = step { m_dive with config } (mk_key key) in
+    let _, cmds = step selected (char_key ~ctrl:true "s") in
+    check_patch "save the chosen group" ~dry_run:false
+      (Wire_config.Set_scalar { table = "keeper"; key = "group"; value = expected }) cmds
+  in
+  choose_group Wire_config.Val_null Keymap.Input.Right "editors";
+  choose_group (Wire_config.Val_string "former") Keymap.Input.Enter "editors";
+  choose_group Wire_config.Val_null Keymap.Input.Left "writers";
   let m_split =
     (* Move fleet selection from index 0 (ops/gamma) to index 1 (platform/alpha) *)
     let m_kp0 = { base with nav = { base.nav with workspace = Nav.Keepers } } in

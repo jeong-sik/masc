@@ -237,6 +237,8 @@ val disarm_discard_confirm : t -> t
 val step_field :
   delta:int -> Wire_config.schema_field -> t -> (t * bool, string) result
 (** Step a writable discrete/numeric field by [delta] ([Field_enum] wrap-cycles,
+    entering at the first choice from the right key or the last from the left
+    when no listed choice is selected,
     [Field_bool] toggles, [Field_int] steps by [delta] clamped to bounds,
     [Field_float] steps by [delta *. 0.1] stopping on an end the value may
     sit on, unstaging when returning to the original schema value). A float

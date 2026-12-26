@@ -81,15 +81,8 @@ let form_value_of_schema_field (f : Wire_config.schema_field) =
         | Wire_config.Val_null ) ) ->
         Form.float_val_of_raw ""
     | Wire_config.Field_enum opts, Wire_config.Val_string s ->
-        let sel =
-          let rec find i = function
-            | [] -> 0
-            | x :: xs -> if String.equal x s then i else find (i + 1) xs
-          in
-          find 0 opts
-        in
-        Form.enum_val ~selected:sel (List.map (fun o -> (o, Say.literal o)) opts)
-    | ( Wire_config.Field_enum opts
+        Form.enum_val_of_raw opts s
+    | ( Wire_config.Field_enum _
       , ( Wire_config.Val_bool _
         | Wire_config.Val_int _
         | Wire_config.Val_float _
@@ -97,7 +90,7 @@ let form_value_of_schema_field (f : Wire_config.schema_field) =
         | Wire_config.Val_structured _
         | Wire_config.Val_secret _
         | Wire_config.Val_null ) ) ->
-        Form.enum_val ~selected:0 (List.map (fun o -> (o, Say.literal o)) opts)
+        Form.Text_val ""
     | ( Wire_config.Field_secret
       , ( Wire_config.Val_bool _
         | Wire_config.Val_int _
@@ -168,16 +161,7 @@ let form_value_of_patch_op (f : Wire_config.schema_field) op =
     | Wire_config.Set_float { value; _ } -> Form.float_val value
     | Wire_config.Set_scalar { value; _ } -> (
         match f.kind with
-        | Wire_config.Field_enum opts ->
-            let sel =
-              let rec find i = function
-                | [] -> 0
-                | x :: xs -> if String.equal x value then i else find (i + 1) xs
-              in
-              find 0 opts
-            in
-            Form.enum_val ~selected:sel
-              (List.map (fun o -> (o, Say.literal o)) opts)
+        | Wire_config.Field_enum opts -> Form.enum_val_of_raw opts value
         | Wire_config.Field_secret -> Form.secret_val ~revealed:false value
         | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool

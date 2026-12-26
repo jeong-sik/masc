@@ -1135,6 +1135,51 @@ describe('KeeperConfigTab categories', () => {
     ]))
   })
 
+  it('keeps a missing group visible, previews a replacement and removes membership only when cleared', async () => {
+    const group = { ...keeperField('group', 'enum', 'former'), enum_values: ['editors', 'empty'] }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('keepers_autonomy', [group])],
+    }) })
+    const { view, preview, apply } = renderAlpha()
+    const picker = await view.findByRole('combobox', { name: nameOf(group) }) as HTMLSelectElement
+    expect(picker.value).toBe('former')
+    expect(picker.selectedOptions[0]?.disabled).toBe(true)
+    fireEvent.change(picker, { target: { value: 'empty' } })
+    expect(api.patchBodies).toHaveLength(0)
+    preview()
+    await waitFor(() => expect(api.patchBodies[0]).toMatchObject({
+      dry_run: true, changes: [{ op: 'set_string', full_key: group.full_key, value: 'empty' }],
+    }))
+    await waitFor(() => expect(picker.matches(':disabled')).toBe(false))
+    fireEvent.change(picker, { target: { value: '' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[1]).toMatchObject({
+      dry_run: false, changes: [{ op: 'remove', full_key: group.full_key }],
+    }))
+  })
+
+  it('requires a listed connection when switching to SSH with a missing endpoint', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'remote_ssh'] }
+    const endpoint = { ...keeperField('remote_endpoint', 'enum', 'former'), enum_values: ['builder'] }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, endpoint])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(profile)), { target: { value: 'remote_ssh' } })
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    const picker = view.getByRole('combobox', { name: nameOf(endpoint) }) as HTMLSelectElement
+    expect(picker.value).toBe('former')
+    fireEvent.change(picker, { target: { value: 'builder' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toMatchObject([
+      { op: 'set_string', full_key: profile.full_key, value: 'remote_ssh' },
+      { op: 'set_string', full_key: endpoint.full_key, value: 'builder' },
+    ]))
+  })
+
   it('allows clearing a required sandbox value only when the resulting profile no longer needs it', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
     const image = keeperField('sandbox_image', 'string', 'base')

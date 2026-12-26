@@ -52,6 +52,7 @@ function fieldReloadNotice(scope: ConfigReloadScope): ReturnType<typeof reloadSc
 function unsetLabel(field: ConfigFieldSpec): string {
   if (!optionalKeeperScalar(field)) return resolveCopy({ ko: '선택 필요', en: 'Select a value' })
   switch (field.full_key) {
+    case 'keeper.group': return resolveCopy({ ko: '그룹 없음', en: 'No group' })
     case 'keeper.network_mode': return resolveCopy({ ko: '실행 환경 기본값', en: 'Profile default' })
     case 'keeper.microvm_backend': return resolveCopy({ ko: '미지정 (macOS만 기본값 제공)', en: 'Not set (default on macOS only)' })
     default: return resolveCopy({ ko: '미지정', en: 'Not set' })
@@ -102,10 +103,12 @@ function renderFieldEditor(
           value=${currentText}
           onChange=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLSelectElement).value)}
         >
-          ${(optional || value === null) && html`
+          ${(optional || currentText === '') && html`
             <option value="" disabled=${!optional}>${unsetLabel(field)}</option>
           `}
-          ${value !== null && !choices.includes(value) && html`<option disabled value=${value}>${configChoiceWord(field.full_key, value)}</option>`}
+          ${currentText !== '' && !choices.includes(currentText) && html`
+            <option disabled value=${currentText}>${configChoiceWord(field.full_key, currentText)} · ${resolveCopy({ ko: '목록에 없음', en: 'Unavailable' })}</option>
+          `}
           ${choices.map((v) => html`<option key=${v} value=${v}>${configChoiceWord(field.full_key, v)}</option>`)}
         </select>
       `

@@ -360,6 +360,43 @@ let test_turn_runtime_redacts_the_stable_identity_mount () =
        (Sys.file_exists stable)
    | _ -> Alcotest.fail "expected exactly the stable identity mount"))
 
+(* The server's own files for a container do not pass through the tree that
+   the container writes: a link left there would choose where the server writes
+   them, and what Docker mounts in their place. *)
+let test_container_files_of_the_server_stay_out_of_the_tree () =
+  with_fake_docker fake_docker_echo_script @@ fun () ->
+  setup ~sandbox:Keeper_types_profile_sandbox.Docker
+  @@ fun ~config ~meta ~playground ->
+  let elsewhere = Filename.concat config.Workspace.base_path "elsewhere" in
+  ensure_dir elsewhere;
+  Unix.symlink elsewhere (Filename.concat playground ".docker-identity");
+  let log_path = Filename.concat config.Workspace.base_path "docker.log" in
+  with_env "MASC_KEEPER_TEST_DOCKER_LOG" log_path @@ fun () ->
+  let runtime =
+    Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "fixture:identity") ()
+  in
+  (match
+     Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true runtime
+       ~cwd:playground ~command_argv:[ "printf"; "probe" ]
+   with
+   | Ok _ -> ()
+   | Error detail -> Alcotest.fail detail);
+  let log = read_file log_path in
+  Alcotest.(check (array string)) "nothing is written where a link in the tree leads" [||]
+    (Sys.readdir elsewhere);
+  List.iter
+    (fun destination ->
+       match mount_sources_for_destination log destination with
+       | [ source ] ->
+         Alcotest.(check bool) (destination ^ " is not mounted from the tree") false
+           (path_within ~dir:playground source);
+         Alcotest.(check bool) (destination ^ " names the Keeper's user") true
+           (String_util.contains_substring (read_file source) "\nkeeper:x:")
+       | sources ->
+         Alcotest.failf "%s has %d mounts" destination (List.length sources))
+    [ "/etc/passwd"; "/etc/group" ]
+;;
+
 let suites =
   [ ( "secrets and snapshots mounted"
     , [ Alcotest.test_case
@@ -368,6 +405,9 @@ let suites =
       ; Alcotest.test_case
             "turn runtime redacts its mounted GitHub snapshot"
             `Quick test_turn_runtime_redacts_the_stable_identity_mount
+      ; Alcotest.test_case
+            "the server's files for a container stay out of the tree"
+            `Quick test_container_files_of_the_server_stay_out_of_the_tree
       ] )
   ; ( "exec argv"
     , [ Alcotest.test_case

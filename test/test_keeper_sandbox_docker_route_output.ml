@@ -295,13 +295,16 @@ let test_binary_read_failure_keeps_only_metadata () =
   let binary = "private payload\000\255" in
   let digest = Agent_core_sha256.hex binary in
   let error = Keeper_sandbox_exec_failure.docker_exec_error
-      ~head_program:"cat" ~status:(Unix.WEXITED 7) ~output:(Read_bytes binary) in
+      ~head_program:"cat" ~status:(Unix.WEXITED 7)
+      ~output:(Read_bytes { stdout = binary; stderr = "cat: input/output error\n" }) in
   Alcotest.(check bool) "raw bytes withheld" false
     (String_util.contains_substring error "private payload");
   Alcotest.(check bool) "digest of the full byte sequence" true
     (String_util.contains_substring error digest);
   Alcotest.(check bool) "byte count" true
-    (String_util.contains_substring error ("binary_bytes=" ^ string_of_int (String.length binary)))
+    (String_util.contains_substring error ("binary_bytes=" ^ string_of_int (String.length binary)));
+  Alcotest.(check bool) "what the command said" true
+    (String_util.contains_substring error "cat: input/output error")
 
 (* A failed [docker run] that printed only a container id used to read as
    "docker_container_start_failed: <hex>": no exit status, and nothing to say

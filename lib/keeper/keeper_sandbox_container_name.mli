@@ -33,9 +33,12 @@ type spec =
       ; network_mode : Keeper_types_profile_sandbox.network_mode
       ; base_path : string
       ; image : string
+      ; user_identity_dir : string
+            (** The host folder of the account files that the container mounts. *)
       }
       (** The keeper-lifetime Docker container. Stable like the guest, and
-          also split by the resolved image reference. *)
+          also split by the resolved image reference and by the folder of the
+          mounted account files: one digest over both ends the name. *)
 
 type docker_launch =
   | Docker_read of { keeper_name : string }

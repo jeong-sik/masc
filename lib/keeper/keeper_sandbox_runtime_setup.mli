@@ -133,7 +133,8 @@ val docker_workspace_state_mount_args :
   base_path:string -> container_root:'a -> string list
 val docker_sandbox_env_args :
   base_path:string -> container_root:'a -> string list
+val docker_user_identity_dir : base_path:string -> uid:int -> gid:int -> string
 val docker_user_identity_mount_args :
-  host_root:string -> uid:int -> gid:int -> (string list, string) result
+  base_path:string -> uid:int -> gid:int -> (string list, string) result
 val rewrite_host_root_to_container_root :
   host_root:string -> container_root:string -> string -> string

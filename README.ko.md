@@ -372,9 +372,13 @@ export한 뒤, `.mcp.json`에 아래 항목을 추가하세요.
 네이티브 OCaml 서버가 로컬에서 실행되며 설정과 작업 기록을 `<base-path>/.masc/`에 저장합니다.
 
 각 Keeper의 지시문과 실행 설정은 `.masc/config/keepers/<name>.toml`에, 모델 계정과 순서는
-`.masc/config/runtime.toml`에 저장됩니다. 첫 Keeper는 Patchbay에서 만들거나 CLI에서
-`masc keeper-create --help`로 생성할 수 있습니다. 새 Keeper를 만들면 즉시 시작되며, 기존
-이름으로 실행하면 설정이 갱신됩니다.
+`.masc/config/runtime.toml`에 저장됩니다. 첫 Keeper는 Patchbay나 명령줄에서 만듭니다.
+`masc keeper-create --help`로 사용법을 볼 수 있습니다.
+
+`masc keeper-create`는 새 Keeper를 만들고 바로 시작합니다.
+같은 이름을 다시 쓰면 기존 Keeper의 실행 환경과 네트워크 설정도 바뀝니다.
+새 이름일 때만 만들려면 `--create-only`를 붙이세요.
+편집기를 쓰는 경우에도 `masc keeper-create --create-only --edit`로 실행할 수 있습니다.
 
 <details>
 <summary>활성화 방식, 그룹, 샌드박스 및 설정 파일</summary>

@@ -1044,11 +1044,19 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
           when the authorization log names its owner. A commit records the
           owner after every check has passed and before the definition is
           written; a refused patch records nothing. *)
-       let register_created_owner () =
+       let check_or_register_created_owner () =
          match target with
          | Target_keeper_create ->
-           (match Server_operator_keeper_owner.ensure_registered caller create_name with
+           let admission =
+             if dry_run then Server_operator_keeper_owner.check_creation_snapshot config create_name
+             else Server_operator_keeper_owner.ensure_registered
+                    ~registration:(Create_under_manifest_lock config) caller create_name
+           in
+           (match admission with
             | Ok () -> Ok ()
+            | Error Server_operator_keeper_owner.Already_exists ->
+              error_result ~field:"keeper_name" Env.Conflict_cas
+                (Printf.sprintf "Keeper metadata already exists for %s" create_name)
             | Error Server_operator_keeper_owner.Server_starting ->
               error_result Env.Store_unavailable "the server is still starting"
             | Error Server_operator_keeper_owner.No_caller ->
@@ -1288,8 +1296,9 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
                    in
                    let diff_hunks = file_hunks @ rt_hunks in
                    let r_scope = reload_scope_for_ops ~target ops in
-                     if dry_run
-                     then
+                     match check_or_register_created_owner () with
+                     | Error _ as refused -> refused
+                     | Ok () when dry_run ->
                        Ok
                          (Env.ok
                             ~now
@@ -1307,10 +1316,7 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
                               ; ( "validation_warnings"
                                 , `List (List.map (fun w -> `String w) warnings) )
                               ]), None)
-                     else (
-                       match register_created_owner () with
-                       | Error _ as refused -> refused
-                       | Ok () ->
+                     | Ok () -> (
                        (* Commit path: snapshot backup of true disk_preimage + atomic commit *)
                        let parent_dir = Filename.dirname target_path in
                        let snaps_dir = snapshots_dir_for_base_path ~base_path in

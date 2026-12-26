@@ -1,6 +1,6 @@
 /** Where the light of each pane goes: straight to who rests beside the window, in a curve to who works. */
 
-import type { SceneFlow, SceneReceiver } from '../scene'
+import { directKeeper, type SceneFlow, type SceneReceiver } from '../scene'
 import { isTaken, roomForLight, standBeside, type HeldStands, type Stand } from './beside'
 import type { Row } from './seats'
 import { lightUnit, lightWidth, THREAD } from './scales'
@@ -112,7 +112,10 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
   const arriving = new Map<Row, number>()
 
   /** The row of the one Keeper this receiver is. A group has a place of its own, and threads to its members. */
-  const rowFor = ({ end: { keepers: [keeper, ...others] } }: SceneReceiver) => keeper === undefined || others.length > 0 ? undefined : rowOf.get(keeper)
+  const rowFor = ({ end }: SceneReceiver) => {
+    const name = directKeeper(end)
+    return name === undefined ? undefined : rowOf.get(name)
+  }
 
   const shining = plan.panes.filter(({ flow }) => flow.on)
   const unit = lightUnit(shining.flatMap((pane) => pane.flow.receivers.map(({ delivered }) => ({ delivered, room: roomForLight(pane) }))), held?.unit ?? null)
@@ -137,7 +140,7 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
   }
   /** A line whose receiver has no place beside its pane still leads to somebody. */
   const lead = (flow: SceneFlow, receiver: SceneReceiver, y0: number, x0: number) => {
-    const [keeper, ...others] = receiver.end.keepers, to = keeper === undefined || others.length > 0 ? null : placeOf(keeper)
+    const keeper = directKeeper(receiver.end), to = keeper === undefined ? null : placeOf(keeper)
     if (keeper === undefined || to === null) return
     beams.push({
       key: `${flow.id}>${receiver.end.key}`, flow: flow.id, tint: flow.tint, keepers: [keeper], end: receiver.end.key, x0, y0, bend: x0 + 20, level: Math.max(x0 + 30, to.x - 24), x1: Math.max(x0 + 36, to.x), y1: to.y,
@@ -165,8 +168,8 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
         key: `${id}>${key}`, flow: id, tint, keepers, end: key, x0: from, y0: y, bend: from, level: x + 2, x1: x + 4, y1: y, day: receiver.delivered, thread: false, dusk: 1, hint: false,
         h0, h1: Math.min(size * 0.42, h0), strength: strengthOf(receiver, Math.min(0.9, step / Math.max(1, 2 * h0))), state: stateOf(receiver),
       })
-      // What went to a group reached all of it. Threads show who of them is at work now.
-      if (keepers.length > 1) for (const keeper of keepers) {
+      // Membership threads carry no claim about who received past deliveries.
+      if (receiver.end.kind === 'group') for (const keeper of keepers) {
         const row = rowOf.get(keeper), out = x + stand.width + 8
         if (row !== undefined) beams.push({ key: `${id}>${key}>${keeper}`, flow: id, tint, keepers: [keeper], end: null, x0: out, y0: y, bend: out + 12, level: levelBefore(row), x1: endOf(row), y1: row.cy, thread: true, h0: 1, h1: 1.4, day: 0, strength: 0.55, dusk: 1, hint: false, state: 'whole' })
       }

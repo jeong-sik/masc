@@ -7,7 +7,7 @@
  */
 
 import { hold, whoStays } from '../kit/places'
-import { MUCH_BACKLOG, isPresent, type LanesScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { directKeeper, MUCH_BACKLOG, isPresent, type LanesScene, type SceneFlow, type SceneKeeper } from '../scene'
 import type { Thickness } from './cables'
 import { clamp, type Rect } from './type'
 
@@ -83,11 +83,12 @@ interface District { readonly fed: readonly Want[]; readonly unfed: readonly Wan
 
 const isHot = (k: SceneKeeper): boolean => (k.backlog ?? 0) >= MUCH_BACKLOG
 
-/** What each flow brought each Keeper. A line to a group says nothing about one member, so each counts as reached. */
+/** Only a personal address can rank a Keeper by their delivery count. */
 export function broughtBy(flow: SceneFlow): ReadonlyMap<string, number> {
   const brought = new Map<string, number>()
   for (const { end, delivered } of flow.receivers) {
-    for (const name of end.keepers) if ((delivered ?? 0) > 0) brought.set(name, (brought.get(name) ?? 0) + (delivered ?? 0) / end.keepers.length)
+    const name = directKeeper(end)
+    if (name !== undefined && delivered !== null && delivered > 0) brought.set(name, (brought.get(name) ?? 0) + delivered)
   }
   return brought
 }

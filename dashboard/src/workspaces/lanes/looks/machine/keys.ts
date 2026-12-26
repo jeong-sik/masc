@@ -4,7 +4,7 @@ import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
-import { MUCH_BACKLOG, type LanesScene, type SceneKeeper } from '../scene'
+import { directKeeper, MUCH_BACKLOG, type LanesScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
 import { FIGURE_ROW, LOW_KEY, plugRow, tagRoom } from './cables'
@@ -237,8 +237,8 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
       const left = new Map<string, Left[]>(), reach = new Map<string, number>()
       for (const { leads } of plan.cables.trunks) for (const l of leads) reach.set(l.keeper, Math.max(reach.get(l.keeper) ?? 0, l.x + l.r + tagRoom(l.tag)))
       for (const flow of scene.flows ?? []) for (const { end, waiting } of flow.receivers) {
-        const [only] = end.keepers
-        if (end.keepers.length === 1 && only !== undefined && waiting !== null && waiting.count > 0) left.set(only, [...left.get(only) ?? [], { tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(only) === true }])
+        const only = directKeeper(end)
+        if (only !== undefined && waiting !== null && waiting.count > 0) left.set(only, [...left.get(only) ?? [], { tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(only) === true }])
       }
       caps.sync(plan.board.cells.map((cell, index) => ({ cell, index, keeper: known.get(cell.keeper ?? '') ?? null, plugs: Math.max(0, (reach.get(cell.keeper ?? '') ?? cell.x) - cell.x), left: left.get(cell.keeper ?? '') ?? [], asks: asks.has(cell.keeper ?? '') })))
       studs.sync(plan.board.studs.flatMap((stud) => { const keeper = known.get(stud.keeper); return keeper === undefined ? [] : [{ stud, keeper, asks: asks.has(stud.keeper) }] }))

@@ -7,7 +7,7 @@ import type { LaneActivity } from '../lanes-model'
 import { digits, waitingText } from './look-card-words'
 import { DayBars, Face, Running } from './look-parts'
 import type { Faces } from './open-stage'
-import type { LanesScene, SceneKeeper } from './scene'
+import { directKeeper, type LanesScene, type SceneKeeper } from './scene'
 
 /** In the words of the Keeper lamps (`module-lamps.ts`). */
 export const ACTIVITY_WORD: Readonly<Record<LaneActivity, string>> = {
@@ -28,7 +28,7 @@ const numbersOf = (keeper: SceneKeeper) => [
 /** Where the work before a Keeper comes from: the flows that brought some of it, and one example of each kind there is. */
 function Waits({ keeper, scene, now }: { readonly keeper: SceneKeeper; readonly scene: LanesScene; readonly now: number }) {
   const brought = (scene.flows ?? []).flatMap((flow) => {
-    const receiver = flow.receivers.find(({ end }) => end.kind === 'keeper' && end.keepers.includes(keeper.name))
+    const receiver = flow.receivers.find(({ end }) => directKeeper(end) === keeper.name)
     const words = receiver === undefined || receiver.waiting === null ? null : waitingText(receiver, now)
     return words === null ? [] : [{ id: flow.id, name: flow.name, words, count: receiver?.waiting?.count ?? 0 }]
   }).sort((a, b) => b.count - a.count)

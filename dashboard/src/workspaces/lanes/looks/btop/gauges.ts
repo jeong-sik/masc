@@ -20,7 +20,7 @@ export const loadShare = (backlog: number): number => 1 - Math.exp(-backlog / HE
 const LAMP = 4
 const BIG_LAMP = 5
 
-interface Brought { readonly n: number; readonly shared: number; readonly tint: number }
+interface Brought { readonly n: number; readonly tint: number }
 
 /** `share` is null for a number that is no burden: the turns of somebody who rests. */
 type Burden = { readonly text: string; readonly unit: string; readonly share: number | null } | null
@@ -77,18 +77,18 @@ export function gaugesIn(layer: HTMLElement, faces: Faces, measure: Measure): Ga
   }
 
   /** What each flow brought here. A flow that leads to one Keeper only says so itself. */
-  const broughtBy = (keeper: string, most: number, always: boolean): readonly Brought[] => (reach.get(keeper) ?? []).flatMap(({ flow, count, day, shared }) => {
+  const broughtBy = (keeper: string, most: number, always: boolean): readonly Brought[] => (reach.get(keeper) ?? []).flatMap(({ flow, count, day }) => {
       const n = shownSlot === null ? count : day?.[shownSlot] ?? null
-      return n === null || n === 0 || (!always && flow.receivers.filter((r) => r.delivered !== 0).length < 2) ? [] : [{ n, shared, tint: flow.tint }]
+      return n === null || n === 0 || (!always && flow.receivers.filter((r) => r.delivered !== 0).length < 2) ? [] : [{ n, tint: flow.tint }]
     }).slice(0, most)
-  const widthOf = (parts: readonly Brought[]) => parts.reduce((sum, { n, shared }) => sum + 8 + measure(amount(n), numberFont(15)) + (shared > 1 ? measure(`${shared}명이`, koreanFont(12)) + 3 : 0), 0)
+  const widthOf = (parts: readonly Brought[]) => parts.reduce((sum, { n }) => sum + 8 + measure(amount(n), numberFont(15)), 0)
   const broughtWidth = (keeper: string, most: number) => widthOf(broughtBy(keeper, most, false))
   const setBrought = (element: Element | null, parts: readonly Brought[]) => {
     if (element === null) return
     const text = JSON.stringify(parts)
     if (element.getAttribute('data-parts') === text) return
     element.setAttribute('data-parts', text)
-    element.replaceChildren(...parts.map(({ n, shared, tint }) => { const made = el('span', 'in', ...(shared > 1 ? [el('small', '', `${shared}명이`)] : []), amount(n)); made.style.color = shade(tint, 0.82); return made }))
+    element.replaceChildren(...parts.map(({ n, tint }) => { const made = el('span', 'in', amount(n)); made.style.color = shade(tint, 0.82); return made }))
   }
 
   /** What a flow left before this Keeper, and for how long. Its age says nothing any more once the running turn has taken some of it. */

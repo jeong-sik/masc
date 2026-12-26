@@ -5,7 +5,7 @@ import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf } from '../kit/lighting'
 import { measuring } from '../kit/words'
 import { openGl, type Drawing, type LookStage, type StageSize, type Thing } from '../look'
-import type { LanesScene } from '../scene'
+import { directKeeper, type LanesScene } from '../scene'
 import type { Beam } from './beams'
 import { cartoonOf } from './cartoon'
 import { etchFoot, etchPane, type Etching } from './etch'
@@ -199,7 +199,7 @@ export function mount(stage: LookStage): Drawing {
 /** Whether the name of this Keeper stands in the picture. */
 function showsName({ rows, crowd, light: { sleepers } }: Plan, keeper: string): boolean {
   return rows.some((r) => r.keeper === keeper) || crowd?.named === true
-    || sleepers.some(({ receiver: { end } }) => end.keepers.length === 1 && end.keepers[0] === keeper)
+    || sleepers.some(({ receiver: { end } }) => directKeeper(end) === keeper)
 }
 
 /** The name of a lit thing that does not show all of it: a folded question, a flow at the foot or with a long name, a Keeper that is only a face or a flame. */

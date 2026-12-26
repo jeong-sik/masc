@@ -5,7 +5,7 @@
  * channel over the keys, and gets thinner after each key that has taken its share.
  */
 
-import type { LanesScene, SceneFlow } from '../scene'
+import { directKeeper, type LanesScene, type SceneFlow } from '../scene'
 import type { Board, Cell, Channel, Stud } from './board'
 import { GAP } from './board'
 import type { Rack } from './rack'
@@ -155,7 +155,7 @@ function needsOf(scene: LanesScene, flow: SceneFlow, cells: ReadonlyMap<string, 
     const band = cell?.band ?? -1
     byBand.set(band, [...byBand.get(band) ?? [], { flow, end, keeper, n, ...more, at, cell }])
   }
-  for (const { end, delivered, lost } of flow.receivers) for (const keeper of end.keepers) add(end.key, keeper, end.keepers.length === 1 ? delivered : null, { laying: false, idle: delivered === 0 && lost === null, torn: lost !== null })
+  for (const { end, delivered, lost } of flow.receivers) for (const keeper of end.keepers) add(end.key, keeper, directKeeper(end) === keeper ? delivered : null, { laying: false, idle: delivered === 0 && lost === null, torn: lost !== null })
   for (const line of scene.laying) if (line.flow === flow.id && !flow.receivers.some((r) => r.end.keepers.includes(line.keeper))) add('', line.keeper, null, { laying: true, idle: false, torn: false })
   return byBand
 }

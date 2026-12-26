@@ -6,7 +6,7 @@ import { hold, whoStays } from '../kit/places'
 import { spanOf, sumOf } from '../kit/words'
 import type { Candle } from '../candle'
 import type { Thing } from '../look'
-import { DAY_SLOTS, isGone, type LanesScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { DAY_SLOTS, directKeeper, isGone, type LanesScene, type SceneFlow, type SceneKeeper } from '../scene'
 import { drawCreature, drawSmall } from './creature'
 import { digitsWide, penAt, wordDots, type Dots, type FontOf } from './dots'
 import { KOREAN, clamp, type Rect } from './type'
@@ -165,10 +165,11 @@ export function dayOfAll(scene: LanesScene): readonly (number | null)[] {
 
 const arrow = (dots: Dots, x: number, y: number): void => { dots.fill(x, y, 12, 2); for (let i = 0; i < 5; i++) dots.fill(x + 11 + i, y - 4 + i, 1, 10 - i * 2) }
 
-/** Who gets what a flow brings: Keepers, who stand there as candles, and every place without one, which is told in words. */
+/** Personal addresses stand as candles. Groups keep their name even with one member. */
 export function reachedBy({ receivers }: SceneFlow): { readonly keepers: readonly string[]; readonly others: readonly { readonly title: string; readonly gone: boolean }[] } {
   const ends = [...new Map(receivers.map(({ end }) => [end.key, end])).values()]
-  return { keepers: [...new Set(ends.flatMap((end) => end.keepers))], others: ends.filter((end) => end.keepers.length === 0).map((end) => ({ title: end.title, gone: isGone(end) })) }
+  return { keepers: [...new Set(ends.flatMap((end) => directKeeper(end) ?? []))],
+    others: ends.filter((end) => directKeeper(end) === undefined).map((end) => ({ title: end.title, gone: isGone(end) })) }
 }
 
 /** The least room for the first of the places that have no candle. */
@@ -183,7 +184,8 @@ function flowScreen(dots: Dots, flow: SceneFlow, { tick, candle }: Talk): void {
   const { keepers, others: [other, ...further] } = reachedBy(flow), from = flow.lines[0]?.from
   if (flow.lost !== null || !flow.on) { sayFitting(dots, flow.lost === null ? '꺼져 있습니다' : `못 받음 · ${flow.lost.why}`, 4, down - 9, right - 14, [15, 13], PLAIN); return }
   let x = 4
-  if (from !== undefined && from.keepers.length === 1 && from.keepers[0] !== undefined) { drawCreature(penAt(dots, 0, 0, 1), 14, down - 1, candle(from.keepers[0]), { wax: 0.5, lit: true, tick }); x = 28 } else if (from !== undefined) x += sayFitting(dots, from.title, 4, down - 9, across >= 340 ? 112 : 76, [15, 13], PLAIN) + 5
+  const sender = from === undefined ? undefined : directKeeper(from)
+  if (sender !== undefined) { drawCreature(penAt(dots, 0, 0, 1), 14, down - 1, candle(sender), { wax: 0.5, lit: true, tick }); x = 28 } else if (from !== undefined) x += sayFitting(dots, from.title, 4, down - 9, across >= 340 ? 112 : 76, [15, 13], PLAIN) + 5
   if (flow.receivers.length === 0) { dots.say('받는 곳이 없습니다', x + 6, down - 9, 15, PLAIN); return }
   arrow(dots, x, down - 15)
   x += 20

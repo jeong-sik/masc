@@ -1,6 +1,6 @@
 /** Who needs a place on the floor, and which flow a Keeper belongs to. */
 
-import { MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
+import { directKeeper, MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
 
 /** A Keeper that does nothing and has at least this much waiting stands on the floor with those who work. */
 const PILE = 10
@@ -17,23 +17,25 @@ export const needsFloor = (k: SceneKeeper): boolean => k.activity === 'turning' 
 
 export const isWide = (k: SceneKeeper, was: boolean): boolean => (k.backlog ?? 0) >= (was ? NOT_MUCH : MUCH_BACKLOG)
 
-/** What a flow brought to one Keeper today. A group shares what came to it. Null is not known. */
+/** Membership also links a Keeper to a flow. A group gives no personal count. */
 export interface Reach {
   readonly flow: SceneFlow
   /** `SceneEnd.key` of the module it stands at. */
   readonly end: string
   readonly keeper: string
   readonly n: number | null
-  /** The end is this Keeper alone. Of a group nobody can say who of it got how much. */
-  readonly own: boolean
+  /** Whether the address received anything, independently of the member. */
+  readonly silent: boolean
 }
 
 export function reachesOf(flow: SceneFlow): Reach[] {
-  return flow.receivers.flatMap(({ end, delivered }) => end.keepers.map((keeper) => ({ flow, end: end.key, keeper, n: delivered === null ? null : delivered / end.keepers.length, own: end.keepers.length === 1 })))
+  return flow.receivers.flatMap(({ end, delivered }) => end.keepers.map((keeper) => ({
+    flow, end: end.key, keeper, n: directKeeper(end) === keeper ? delivered : null, silent: delivered === 0,
+  })))
 }
 
 /** Whether wax runs there: something came today, or nobody can say. */
-export const runs = ({ n }: Reach): boolean => n === null || n > 0
+export const runs = ({ silent }: Reach): boolean => !silent
 
 /** Each Keeper's home: the flow that brought it the most, else the busiest one it sends into. */
 export function homesOf(flows: readonly SceneFlow[]): ReadonlyMap<string, SceneFlow> {

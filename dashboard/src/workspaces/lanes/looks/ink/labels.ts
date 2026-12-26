@@ -3,7 +3,7 @@
 import { at, el, keyed, put } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount } from '../kit/words'
-import { HALF_HOUR_SEC, type LanesScene, type SceneAsk } from '../scene'
+import { directKeeper, HALF_HOUR_SEC, type LanesScene, type SceneAsk } from '../scene'
 import { FONT } from './faces'
 import { textColour } from './inks'
 import { span, timeAt, type Mark } from './marks'
@@ -100,8 +100,8 @@ export function labelsIn(layer: HTMLElement): Labels {
       plan = next
       const { room } = next, best = new Map<string, { n: number; tint: number }>()
       for (const flow of scene.flows ?? []) for (const { end, delivered } of flow.receivers) {
-        const [only] = end.keepers
-        if (only === undefined || end.keepers.length > 1 || delivered === null || delivered === 0) continue
+        const only = directKeeper(end)
+        if (only === undefined || delivered === null || delivered === 0) continue
         const was = best.get(only)
         if (was === undefined || delivered > was.n) best.set(only, { n: delivered, tint: flow.tint })
       }

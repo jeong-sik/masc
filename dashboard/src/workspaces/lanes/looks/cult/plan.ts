@@ -5,7 +5,7 @@ import type { Ground, Grip } from '../kit/hand'
 import { askOnPile, placeOnPile, type Pile } from '../kit/pile'
 import type { Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
-import type { LanesScene, SceneAsk, SceneKeeper } from '../scene'
+import { directKeeper, type LanesScene, type SceneAsk, type SceneKeeper } from '../scene'
 import { fontAt } from './fonts'
 import { floorOf, hallOf, type Hall, type Held, type Seat } from './hall'
 import { isLocked, woundsOf, type Wound } from './marks'
@@ -127,8 +127,8 @@ export function planOf(scene: LanesScene, size: Pick<StageSize, 'width' | 'heigh
 function sharesOf(scene: LanesScene): ReadonlyMap<string, Share[]> {
   const shares = new Map<string, Share[]>()
   for (const flow of scene.flows ?? []) for (const { end, waiting } of flow.receivers) {
-    const name = end.keepers[0]
-    if (name === undefined || end.keepers.length !== 1 || waiting === null || waiting.count === 0) continue
+    const name = directKeeper(end)
+    if (name === undefined || waiting === null || waiting.count === 0) continue
     shares.set(name, [...(shares.get(name) ?? []), { flow: flow.id, tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(name) ?? false, side: -1 }])
   }
   return shares

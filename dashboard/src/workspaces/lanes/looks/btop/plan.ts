@@ -3,7 +3,7 @@
 import type { Ground, Grip } from '../kit/hand'
 import type { Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
-import type { LanesScene, SceneKeeper } from '../scene'
+import { directKeeper, type LanesScene, type SceneKeeper } from '../scene'
 import { crewOf, crewOfFew, fitCrew, type Crew } from './crew'
 import { flowColumn, type FlowColumn, type Rect } from './flow-rows'
 import { AXIS, headOf, type Head } from './head'
@@ -103,10 +103,11 @@ function sourcesOf(column: FlowColumn, seats: readonly Seat[], reach: Plan['reac
   return [...column.rows, ...column.chips].map((place): Source => {
     const { flow } = place, chip = !('graph' in place)
     const ends = flow.receivers.flatMap(({ end, delivered, waiting, lost }) => end.keepers.flatMap((keeper): SourceEnd[] => {
-      const to = seat.get(keeper), alone = end.keepers.length === 1
+      const to = seat.get(keeper), personal = directKeeper(end) === keeper
       if (to === undefined) return []
       const shows: Shows = !flow.on || (chip && delivered !== 0) || (many && (chip || to.kind === 'bed')) ? 'nothing' : delivered === 0 ? 'dots' : 'light'
-      return [{ end: end.key, goal: goalFor(to, flow.id), count: delivered === null ? null : delivered / end.keepers.length, shows, waiting: alone ? waiting?.count ?? 0 : 0, taken: waiting?.takenBy?.includes(keeper) ?? false, lost: lost !== null }]
+      return [{ end: end.key, goal: goalFor(to, flow.id), count: personal ? delivered : null, shows,
+        waiting: personal ? waiting?.count ?? 0 : 0, taken: personal && waiting?.takenBy?.includes(keeper) === true, lost: lost !== null }]
     }))
     return { flow: flow.id, tint: flow.tint, x: columnRight + 10, y: place.y + place.h / 2, tall: chip ? 0 : place.h, ends }
   })

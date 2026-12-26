@@ -140,7 +140,6 @@ time { display: block; color: #ffe9c4; text-shadow: 0 0 22px rgb(255 190 110 / 0
 .rest .kn, .bed .kn { display: block; color: var(--ink); font-weight: 400; }
 .ns { display: flex; justify-content: center; gap: 7px; height: 15px; margin: 4px 0 1px; }
 .rest .in { font-size: 15px; }
-.in small { font: 600 12px/1 var(--kr); letter-spacing: 0; margin-right: 3px; opacity: 0.85; }
 .own { font-size: 13px; line-height: 15px; color: var(--lit); }
 .own.stop { color: #ff7a66; }
 .bed .face { filter: brightness(0.5) saturate(0.7); }

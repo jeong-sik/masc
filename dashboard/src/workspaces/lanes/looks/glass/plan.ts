@@ -4,7 +4,7 @@ import { flowOf, type Grip, type Ground } from '../kit/hand'
 import { askOnPile, placeOnPile } from '../kit/pile'
 import type { Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
-import type { LanesScene } from '../scene'
+import { directKeeper, type LanesScene } from '../scene'
 import { beamAt, edgeAt, routeLight, type Beam, type HeldLight, type Left, type Light, type Sleeper } from './beams'
 import { faceStep, facesOf, LINE } from './beside'
 import { crowdIn, type Crowd, type HeldCrowd } from './crowd'
@@ -38,7 +38,7 @@ export function planOf(scene: LanesScene, size: Pick<StageSize, 'width' | 'heigh
   const flows = scene.flows ?? [], tall = height - TOP - FOOT
   const { plan: window, held: panes } = windowPlan(flows, { x: SIDE, y: TOP, w: clamp(258, width * 0.195, 380), h: tall }, held?.panes ?? null, measure)
 
-  const fed = new Set(flows.flatMap((f) => f.on ? f.receivers.filter((r) => r.end.keepers.length === 1).flatMap((r) => r.end.keepers) : []))
+  const fed = new Set(flows.flatMap((f) => f.on ? f.receivers.flatMap((r) => directKeeper(r.end) ?? []) : []))
   const seats = seat(scene.keepers, fed, unix, { w: width, h: tall }, held?.seats ?? null)
   const w = seats.columns === 1 ? clamp(420, width * 0.33, 560) : clamp(480, width * 0.37, 640), x = width - SIDE - w
   const rows = rowsOf(seats, { x, y: TOP, w, h: tall })
@@ -75,7 +75,8 @@ export function keeperAt(plan: Plan, x: number, y: number): string | null {
   for (const s of plan.light.sleepers) {
     const { keepers } = s.receiver.end
     if (keepers.length === 0 || !within(standOf(s), x, y)) continue
-    if (keepers.length === 1) return keepers[0] ?? null
+    const name = directKeeper(s.receiver.end)
+    if (name !== undefined) return name
     // The rest of the line is the name and the number of the group, and those are no Keeper.
     return facesOf(s)[Math.floor((x - s.x) / faceStep(s))] ?? null
   }
@@ -180,7 +181,7 @@ export function boxOf(plan: Plan, thing: Thing): Box | null {
   }
   const around = ({ x, y }: { readonly x: number; readonly y: number }, w: number, h: number): Box => ({ x: x - w / 2, y: y - h / 2, width: w, height: h })
   const { crowd, strip } = plan, asleep = crowd?.faces.find((f) => f.keeper === thing.id)
-  const sleeper = plan.light.sleepers.find((s) => s.receiver.end.keepers.length === 1 && s.receiver.end.keepers[0] === thing.id)
+  const sleeper = plan.light.sleepers.find((s) => directKeeper(s.receiver.end) === thing.id)
   if (sleeper !== undefined && (asleep === undefined || sleeper.size > LINE)) return box(standOf(sleeper))
   if (crowd !== null && asleep !== undefined) return around(asleep, Math.max(LINE, crowd.size), Math.max(LINE, crowd.size))
   const flame = strip.flames.find((f) => f.keeper === thing.id)

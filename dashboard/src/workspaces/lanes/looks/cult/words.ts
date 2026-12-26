@@ -147,7 +147,7 @@ function timeOf(soul: Soul, unix: number, measure: Measure): { readonly inside: 
 function soulWords(scene: LanesScene, plan: Plan, unix: number, measure: Measure): Word[] {
   const { lines, crypt } = plan.hall, asking = new Set(scene.asks?.map((a) => a.keeper)), brought = new Map<string, { n: number; tint: number; most: number }>()
   for (const { flow, as } of plan.moons) if (as === 'vault') for (const reach of reachesOf(flow)) {
-    if (!runs(reach) || reach.n === null || !reach.own) continue
+    if (!runs(reach) || reach.n === null) continue
     const was = brought.get(reach.keeper), n = reach.n
     brought.set(reach.keeper, was === undefined || n > was.most ? { n: (was?.n ?? 0) + n, tint: flow.tint, most: n } : { ...was, n: was.n + n })
   }

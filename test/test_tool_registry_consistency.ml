@@ -117,6 +117,35 @@ let test_workspace_schemas_route_to_state () =
        (Unified_tool_registry.tag_of_name schema.name = Some Tool_dispatch.Mod_state))
 ;;
 
+let test_registered_mcp_calls () =
+  init ();
+  let module D = Tool_dispatch in
+  let call name expected_tag args =
+    let route =
+      match D.resolve ~name with
+      | Ok route -> route
+      | Error reason -> Alcotest.failf "%s: %s" name reason
+    in
+    let calls = ref [] in
+    let handler tag ~start_time ~args =
+      calls := tag :: !calls;
+      Some (Tool_result.make_ok ~tool_name:name ~start_time ~data:args ())
+    in
+    let result =
+      D.guarded_mcp_dispatch ~route ~args ~span_wrapper:Tool_telemetry.with_span
+        ~before_arguments:(fun _ ~name:_ ~start_time:_ -> None) ~handler
+      |> expect_some ~label:name
+    in
+    Alcotest.(check bool) (name ^ " reaches its handler once") true
+      (!calls = [ expected_tag ]);
+    Alcotest.(check bool) (name ^ " returns the handler's data") true
+      (Yojson.Safe.equal args (Tool_result.data result))
+  in
+  call "masc_board_delete" D.Mod_inline (`Assoc [ "post_id", `String "post-42" ]);
+  call "masc_board_cleanup" D.Mod_inline (`Assoc [ "dry_run", `Bool true ]);
+  call "tool_execute" D.Mod_external (`Assoc [ "argv", `List [ `String "pwd" ] ])
+;;
+
 let test_tag_resolution_requires_exact_ownership () =
   Alcotest.(check (option bool))
     "known Keeper tool resolves from its descriptor"
@@ -414,6 +443,8 @@ let () =
             "translated descriptors keep distinct runtime schemas"
             `Quick
             test_translated_descriptor_keeps_distinct_runtime_schema
+        ; test_case "registered MCP calls run once inside the telemetry span"
+            `Quick test_registered_mcp_calls
         ] )
     ; ( "workspace_tools"
       , [ test_case "workspace schemas route to Mod_state" `Quick

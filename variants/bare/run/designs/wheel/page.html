@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>바퀴집 — 강둑길 굴다리 바로 옆 자전거 수리점</title>
+<meta name="description" content="펑크(튜브 갈이) 12,000원, 15분. 오전 10시부터 저녁 7시까지. 화요일이랑 비 오는 날은 쉬어요.">
+<style>
+  /* 벽: 위는 미색, 아래는 옥색. 작업대는 나무, 바닥은 시멘트.
+     빨강은 빠진 것 자리에만 칠한다. */
+  :root {
+    --ivory: #f2eede;
+    --jade: #9dd3c2;
+    --jade-line: #2b6a5b;
+    --wood: #d9a867;
+    --wood-edge: #a87639;
+    --cement: #b7bcb2;
+    --ink: #15201e;
+    --steel: #93a5a1;
+    --paint: #cf2f17;
+    --on-paint: #fff9ec;
+    --pad: 20px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--jade);
+    color: var(--ink);
+    font-family: "IBM Plex Sans KR", sans-serif;
+    font-size: 18px;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-x: hidden;
+  }
+  h1, h2, h3, p, ul, dl, dd, dt { margin: 0; padding: 0; }
+  ul { list-style: none; }
+  .hide {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+
+  /* 아버지 붓글씨: 획만 있는 글자 */
+  .brush {
+    display: block; width: auto; overflow: visible;
+    fill: none; stroke: currentColor; stroke-width: 15;
+    filter: url(#wobble-s);
+  }
+
+  /* 공구와 그 자리. 같은 그림을 두 번 쓴다: 먼저 칠한 자리, 그 위에 공구 */
+  .paint {
+    --t: var(--paint); --g: 8px; --h: transparent; --d: transparent;
+    --wd: var(--paint); --f: var(--wall);
+    filter: url(#wobble-tool);
+  }
+  .tool {
+    --t: var(--ink); --g: 0px; --h: var(--steel); --d: var(--wall);
+    --wd: #b8823f; --f: var(--steel);
+  }
+  .t  { fill: var(--t); stroke: var(--t); stroke-width: var(--g); stroke-linejoin: round; }
+  .wd { fill: var(--wd); stroke: var(--wd); stroke-width: var(--g); stroke-linejoin: round; }
+  .s  { fill: none; stroke: var(--t); stroke-width: calc(var(--w) + var(--g)); }
+  .h  { fill: none; stroke: var(--h); }
+  .hf { fill: var(--h); }
+  .d  { fill: var(--d); }
+  .f  { fill: none; stroke: var(--f); }
+  .hook { display: block; width: 100%; height: auto; overflow: visible; }
+
+  /* 벽 위쪽: 간판, 여는 날 */
+  .upper {
+    --wall: var(--ivory);
+    background: var(--ivory);
+    border-bottom: 4px solid var(--jade-line);
+    padding: 20px var(--pad) calc(13.4vw + 10px);
+  }
+  .sign { display: flex; align-items: center; gap: 20px; }
+  .sign .brush { height: 66px; filter: url(#wobble-l); }
+  .where { font-size: 20px; font-weight: 700; line-height: 1.16; white-space: nowrap; }
+  .week {
+    display: grid; grid-template-columns: repeat(8, 1fr);
+    margin: 18px -4px 0; text-align: center;
+  }
+  .week b { display: block; margin-top: 4px; font-size: 20px; line-height: 1.2; font-weight: 700; }
+  .week .out b { color: var(--paint); }
+  .hours { margin-top: 12px; font-size: 19px; line-height: 1.4; font-weight: 500; }
+  .hours strong { display: block; font-size: 25px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; }
+  .hours em { font-style: normal; font-weight: 700; color: var(--paint); }
+
+  /* 바람 빠진 바퀴 */
+  .bay { --wall: var(--jade); }
+  .flat { position: relative; margin-top: -13.4vw; overflow: hidden; }
+  .wheel { display: block; width: 108vw; margin-left: -4vw; height: auto; overflow: visible; }
+  .wheel text { font: 600 17px/1 "IBM Plex Sans KR", sans-serif; fill: var(--ink); text-anchor: middle; }
+
+  /* 작업대 두 개 */
+  .bench {
+    --cut: calc(100% - 34px);
+    background:
+      linear-gradient(90deg, var(--wood-edge) var(--cut), transparent var(--cut) calc(var(--cut) + 12px), var(--wood-edge) calc(var(--cut) + 12px)) 0 100% / 100% 9px no-repeat,
+      linear-gradient(90deg, var(--wood) var(--cut), transparent var(--cut) calc(var(--cut) + 12px), var(--wood) calc(var(--cut) + 12px));
+    padding: 14px 52px 24px var(--pad);
+    font-size: 18px; font-weight: 500; line-height: 1.42;
+  }
+  .bench strong { display: block; font-size: 23px; font-weight: 700; line-height: 1.35; }
+
+  /* 나머지 수리: 줄마다 체인 한 줄 */
+  .jobs { padding: 30px var(--pad) 8px; }
+  .jobs li {
+    display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px 12px;
+    padding: 26px 0 26px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='12' viewBox='0 0 28 12'%3E%3Cpath d='M14 6H28' stroke='%2315201e' stroke-width='4.5'/%3E%3Cpath d='M0 6H14M28 6H42' stroke='%2315201e' stroke-width='9' stroke-linecap='round'/%3E%3Cg fill='%239dd3c2'%3E%3Ccircle cy='6' r='1.9'/%3E%3Ccircle cx='14' cy='6' r='1.9'/%3E%3Ccircle cx='28' cy='6' r='1.9'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 28px 12px repeat-x;
+  }
+  .jobs h3 { grid-column: 1 / -1; font-size: 22px; font-weight: 700; line-height: 1.3; }
+  .jobs .brush { height: 50px; }
+  .jobs .min { justify-self: end; }
+  .jobs .note { grid-column: 1 / -1; font-size: 18px; font-weight: 500; }
+  /* 아버지 벽 */
+  .wall { --wall: var(--jade); padding: 34px 0 0; }
+  .set { display: grid; grid-template-columns: 1fr; }
+  .set svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .set .set-l { display: none; }
+  .set-s { grid-area: 1 / 1; }
+  .set h2 {
+    grid-area: 1 / 1; align-self: end; justify-self: end;
+    width: 46vw; margin-right: var(--pad);
+    font-size: 29px; line-height: 1.24; font-weight: 700; letter-spacing: -.02em;
+  }
+  .set p { padding: 18px var(--pad) 0; font-size: 19px; font-weight: 500; line-height: 1.55; }
+
+  /* 전화 자리: 아직 비어 있다 */
+  .text-us { display: grid; grid-template-columns: 256fr 94fr; gap: 14px; padding: 40px var(--pad) 0; }
+  .phone { position: relative; color: var(--on-paint); }
+  .phone > svg { display: block; width: calc(100% + 16px); margin: -8px; height: auto; overflow: visible; }
+  .msg { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 22px 44px; }
+  .msg p { font-size: 18px; font-weight: 500; line-height: 1.5; }
+  .msg .soon { margin-bottom: 14px; font-size: 30px; font-weight: 700; line-height: 1.24; letter-spacing: -.02em; }
+  .beside { display: grid; align-content: space-between; }
+
+  /* 바닥: 공기 */
+  .air { padding-top: 64px; }
+  .air h2 { padding: 0 var(--pad); font-size: min(8.200vw, 44px); line-height: 1.25; font-weight: 700; letter-spacing: -.02em; }
+  .air h2 span { display: block; }
+  .w { display: none; }
+  .ride { display: block; width: 100%; height: auto; margin-top: 26px; }
+  .ground {
+    background: linear-gradient(#8f968c 0 4px, var(--cement) 4px);
+    padding: 22px var(--pad) 26px;
+  }
+  .ground svg { display: block; height: 42px; width: auto; margin-left: auto; overflow: visible; }
+
+  /* 중간 화면 */
+  @media (min-width: 600px) and (max-width: 899px) {
+    :root { --pad: 40px; }
+    .upper { padding-bottom: 86px; }
+    .week, .hours, .sign { max-width: 560px; margin-left: auto; margin-right: auto; }
+    .flat { margin-top: -69px; }
+    .wheel { width: 560px; margin: 0 auto; }
+    .set-s, .text-us { max-width: 520px; }
+    .set h2 { width: 230px; justify-self: start; margin-left: 250px; }
+  }
+
+  /* 넓은 화면: 같은 벽을 옆으로 펼친다 */
+  @media (min-width: 900px) {
+    :root { --pad: 5vw; }
+    .upper {
+      display: grid; grid-template-columns: 1fr 1fr; align-items: start;
+      padding: 44px var(--pad) 26px; min-height: 384px;
+    }
+    .sign { gap: 26px; }
+    .sign .brush { height: clamp(84px, 9vw, 134px); }
+    .where { font-size: clamp(20px, 2vw, 30px); line-height: 1.3; }
+    .week { margin: 0; }
+    .week b { margin-top: 6px; font-size: 24px; }
+    .hours { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 20px; margin-top: 14px; font-size: 19px; }
+    .hours strong { font-size: 29px; }
+
+    .bay { display: grid; grid-template-columns: 1fr 1fr; }
+    .flat { grid-area: 1 / 1; margin-top: -72px; overflow: visible; align-self: end; }
+    .wheel { width: min(580px, 41vw); margin: 0 0 0 calc(var(--pad) + 8px); }
+    .jobs { grid-area: 1 / 2; padding: 30px var(--pad) 12px 0; }
+    .jobs li { grid-template-columns: 1fr auto 122px; align-items: center; gap: 6px 26px; padding: 24px 0 14px; }
+    .jobs h3 { grid-column: auto; font-size: 25px; }
+    .jobs .brush { height: 52px; }
+    .bench {
+      --cut: calc(50% - 26px);
+      grid-area: 2 / 1 / 3 / 3;
+      display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+      padding: 20px var(--pad) 30px; font-size: 24px;
+    }
+    .bench strong { font-size: 30px; }
+
+    .wall { display: grid; grid-template-columns: 880fr 360fr; column-gap: 56px; padding: 60px var(--pad) 0; }
+    .set { grid-template-columns: 604fr 276fr; grid-template-rows: 25vw auto auto; align-content: start; }
+    .set .set-s { display: none; }
+    .set .set-l { display: block; grid-area: 1 / 1 / 4 / 3; }
+    .set h2 { grid-area: 2 / 2; width: auto; margin: 0; justify-self: start; align-self: start; font-size: clamp(30px, 3vw, 43px); }
+    .set p { grid-area: 3 / 2; padding: 16px 0 0; font-size: 19px; line-height: 1.6; }
+    .text-us { grid-template-columns: 1fr; padding: 0; justify-items: end; align-content: start; }
+    .phone { width: 304px; }
+    .beside { display: none; }
+    .msg { padding: 0 28px 52px; }
+    .msg .soon { font-size: 34px; }
+    .msg p { font-size: 19px; line-height: 1.55; }
+
+    .air { display: grid; grid-template-columns: 436fr 860fr; align-items: end; padding-top: 84px; }
+    .air h2 { grid-area: 1 / 1; padding: 0 0 64px var(--pad); font-size: clamp(36px, 3.700vw, 54px); }
+    .w { display: inline; }
+    .ride { grid-area: 1 / 2; width: calc(100% - var(--pad)); margin: 0; }
+    .ground { grid-area: 2 / 1 / 3 / 3; padding: 30px var(--pad) 40px; }
+    .ground svg { height: 56px; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="wobble-s" x="-4%" y="-6%" width="108%" height="112%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="wobble-l" x="-4%" y="-6%" width="108%" height="112%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".03" numOctaves="3" seed="11" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="7" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+
+    <filter id="wobble-tool" filterUnits="userSpaceOnUse" x="-24" y="-24" width="140" height="270" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="3" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="wobble-wheel" filterUnits="userSpaceOnUse" x="-20" y="-20" width="440" height="440" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".022" numOctaves="3" seed="5" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="wobble-word" filterUnits="userSpaceOnUse" x="-20" y="-20" width="460" height="460" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="3.200" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+
+    <filter id="wobble-phone" filterUnits="userSpaceOnUse" x="-24" y="-24" width="310" height="570" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".022" numOctaves="3" seed="9" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+
+    <!-- 숫자 -->
+    <path id="n0" d="M27 7.5C40 7.5 46.5 17 46.5 33V67C46.5 83 40 92.5 27 92.5C14 92.5 7.5 83 7.5 67V33C7.5 17 14 7.5 27 7.5Z"/>
+    <path id="n1" d="M24 0V100M24 10L3 27"/>
+    <path id="n2" d="M7.5 33C7.5 16 15 7.5 27 7.5C39 7.5 46 16 46 29C46 41 40 50 32 60L10 89M2 92.5H52"/>
+    <path id="n3" d="M7 25C10 13 17 7.5 27 7.5C38.500 7.5 45.5 15 45.5 26.5C45.5 38 38 46 25 46M25 46C40 46 46.5 55 46.5 69C46.5 84 38.5 92.5 26.5 92.5C16 92.5 9 86.5 6 75"/>
+    <path id="n5" stroke-linejoin="round" d="M47 7.5H12.5L10 48C14 41.5 20 38.5 27 38.5C39 38.5 46.5 49 46.5 65C46.5 82 38.5 92.5 26 92.5C16.5 92.5 9 87.5 5 78"/>
+    <path id="n6" d="M45 23C42 12.5 36 7.5 28 7.5C14 7.5 7.5 22 7.5 52V66M27 41C39.5 41 46.5 50.5 46.5 66.5C46.5 83 39.5 92.5 27 92.5C14.5 92.5 7.5 83 7.5 66.5C7.5 50.500 14.5 41 27 41Z"/>
+    <path id="n8" d="M27 7.5C37.5 7.5 44.5 15 44.5 26C44.5 37.5 37.5 45.5 27 45.5C16.5 45.5 9.5 37.5 9.5 26C9.5 15 16.5 7.5 27 7.5ZM27 45.5C39.5 45.5 46.5 54.5 46.5 69C46.5 83.5 39.5 92.5 27 92.5C14.5 92.5 7.5 83.5 7.5 69C7.5 54.5 14.5 45.5 27 45.5Z"/>
+    <path id="n9" d="M9 77C12 87.500 18 92.500 26 92.500C40 92.500 46.500 78 46.500 48V34M27 59C14.500 59 7.500 49.500 7.500 33.500C7.500 17 14.500 7.500 27 7.500C39.500 7.500 46.500 17 46.500 33.500C46.500 49.500 39.500 59 27 59Z"/>
+    <path id="n4" d="M37 0V100M37 8L5 70H55"/>
+    <path id="nc" d="M10 85L3 110"/>
+
+    <!-- 글자 -->
+    <g id="k-won" stroke-width="12.500">
+      <ellipse cx="34" cy="19" rx="23" ry="12.800"/>
+      <path d="M0 48.500H69M36 48.500V69M88 0V77M64 61.500H88M17 74V93.500H98"/>
+    </g>
+    <g id="k-bun" stroke-width="13">
+      <path d="M22 0V46M78 0V46M22 19H78M22 39.500H78M0 58.500H100M51 58.500V78M20 72V93.500H91"/>
+    </g>
+    <g id="k-ha" stroke-width="13.500">
+      <path d="M19 7H46M0 27H65M81 0V100M81 47H105"/>
+      <ellipse cx="32.500" cy="67" rx="23" ry="21.500"/>
+    </g>
+    <g id="k-ru" stroke-width="13">
+      <path d="M14 6.500H85V26.500H16V47H90M0 69H100M50 69V103"/>
+    </g>
+    <g id="k-peong" stroke-width="15">
+      <path d="M0 7H63M18 7V45M45 7V45M0 45H63M60 26H87M87 0V56"/>
+      <path d="M26 80C26 70 38 65 54 65C70 65 82 70 82 80C82 88 79 94 73 94H35C29 94 26 88 26 80Z"/>
+    </g>
+    <g id="k-keu" stroke-width="15">
+      <path d="M12 7.500H84C84 32 82 50 74 70M14 36H82M0 90H100"/>
+    </g>
+    <g id="k-ba" stroke-width="14.500">
+      <path d="M8 5V94M51 5V94M8 45H51M8 86.500H51M79 0V100M79 46H104"/>
+    </g>
+    <g id="k-kwi" stroke-width="13.500">
+      <path d="M4 8H62C62 26 60 38 54 53M6 30.500H61M0 66H74M37 66V100M91 0V100"/>
+    </g>
+    <g id="k-jip" stroke-width="13.500">
+      <path d="M3 8H66M35 8C33 28 24 40 3 49M34 21C39 34 49 43 67 49M89 0V54M24 59V100M89 59V100M24 76H89M24 93H89"/>
+    </g>
+
+    <!-- 공구 -->
+    <g id="nail"><circle r="4.200" fill="#15201e"/><circle cx="-1.200" cy="-1.300" r="1.300" fill="#f2eede"/></g>
+
+    <g id="t-pliers">
+      <path class="t" d="M40 8C35 8 32 10 31 15L27 48C26 58 27 64 31 70H49C53 64 54 58 53 48L49 15C48 10 45 8 40 8Z"/>
+      <path class="s" style="--w:13px" stroke-linecap="round" d="M35 80C20 100 14 134 17 196M45 80C60 100 66 134 63 196"/>
+      <circle class="t" cx="40" cy="76" r="13"/>
+      <path class="h" stroke-width="2" d="M40 12V52M33 26H47M32 32H48M31.500 38H48.500"/>
+      <circle class="hf" cx="40" cy="76" r="5"/>
+      <path class="h" stroke-width="2.600" stroke-linecap="round" d="M20 116C16.500 140 16.500 165 17.500 190M60 116C63.500 140 63.500 165 62.500 190"/>
+    </g>
+    <g id="t-spanner">
+      <path class="t" fill-rule="evenodd" d="M20 24A20 20 0 1 1 60 24A20 20 0 1 1 20 24ZM30 24A10 10 0 1 0 50 24A10 10 0 1 0 30 24Z"/>
+      <path class="t" d="M33 41L35.500 158H44.500L47 41Z"/>
+      <path class="t" transform="rotate(14 40 178)" d="M34 150C30 160 17 163 16 181C15.600 191 19 199 25 204L31 199V184C31 177 34.500 174 40 174C45.500 174 49 177 49 184V199L55 204C61 199 64.400 191 64 181C63 163 50 160 46 150Z"/>
+      <path class="h" stroke-width="3" stroke-linecap="round" d="M40 58V146"/>
+      <circle class="h" cx="40" cy="24" r="14.500" stroke-width="1.600"/>
+    </g>
+    <g id="t-driver">
+      <path class="t" d="M28 17C28 8 33 5 40 5C47 5 52 8 52 17L54 62C54 74 51 80 47 84V96H33V84C29 80 26 74 26 62Z"/>
+      <path class="t" d="M35.500 96H44.500V193L41.500 205H38.500L35.500 193Z"/>
+      <path class="h" stroke-width="2.800" stroke-linecap="round" d="M33 24V66M40 26V68M47 24V66"/>
+      <path class="h" stroke-width="2" d="M38.500 102V188"/>
+    </g>
+    <g id="t-mallet">
+      <path class="wd" d="M35 46H45L47 112C50 150 50 180 47 204H33C30 180 30 150 33 112Z"/>
+      <path class="t" d="M14 10H66C70 10 72 12 72 16V42C72 46 70 48 66 48H14C10 48 8 46 8 42V16C8 12 10 10 14 10Z"/>
+      <path class="h" stroke-width="2.600" d="M20 12V46M60 12V46"/>
+    </g>
+    <g id="t-hex">
+      <path class="s" style="--w:10px" d="M70 15H28C20 15 16 19 16 27V204"/>
+      <path class="s" style="--w:8px" d="M70 37H46C39 37 36 40 36 47V160"/>
+      <path class="s" style="--w:6px" d="M70 57H60C56 57 54 59 54 63V122"/>
+      <path class="h" stroke-width="2.200" d="M14 34V198M34.500 52V155M53 68V118"/>
+    </g>
+    <g id="t-adjust">
+      <path class="t" d="M40 4C32 4 28 9 29 16L33 126H47L51 16C52 9 48 4 40 4Z"/>
+      <g transform="rotate(12 40 160)">
+        <path class="t" d="M33 116C29 130 15 138 14 158V198C14 202 17 205 22 205H30V170H50V195H58C63 195 65 192 65 187V160C65 144 52 132 47 116Z"/>
+        <path class="h" stroke-width="2.200" d="M43 147H58M43 152.500H58M43 158H58"/>
+      </g>
+      <path class="h" stroke-width="3" stroke-linecap="round" d="M40 36V106"/>
+    </g>
+    <g id="t-whip">
+      <path class="t" d="M20 13C20 8 23 5 28 5C33 5 36 8 36 13V136H20Z"/>
+      <path class="h" stroke-width="2.400" stroke-linecap="round" d="M28 30V106"/>
+      <path class="s" style="--w:5px" d="M28 128V200M30 118H46C52 118 55 121 55 127V184"/>
+      <path class="s" style="--w:11.500px" stroke-linecap="round" stroke-dasharray="0 12" d="M28 128V201M55 124V185"/>
+      <path class="h" stroke-width="3.600" stroke-linecap="round" stroke-dasharray="0 12" d="M28 128V201M55 124V185"/>
+    </g>
+    <g id="t-umbrella">
+      <path class="s" style="--w:8px" stroke-linecap="round" d="M21 38V27C21 9 46 9 46 27V66"/>
+      <path class="t" d="M46 58L52 68C56 63 61 65 63 71C66 94 56 152 49 188H43C36 152 26 94 29 71C31 65 36 63 40 68Z"/>
+      <path class="s" style="--w:5px" d="M46 186V206"/>
+      <path class="f" stroke-width="2.400" stroke-linecap="round" d="M46 78V172M37 80C36 108 40 146 43.500 172M55 80C56 108 52 146 48.500 172"/>
+    </g>
+    <!-- 바퀴 -->
+    <clipPath id="on-bench"><path d="M-40-40H440V380H-40Z"/></clipPath>
+    <radialGradient id="fade" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="142">
+      <stop offset=".52" stop-color="#000"/><stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <mask id="spoke-fade" maskUnits="userSpaceOnUse" x="-150" y="-150" width="300" height="300">
+      <rect x="-150" y="-150" width="300" height="300" fill="url(#fade)"/>
+    </mask>
+    <g id="sp2"><path d="M0-143L15.500-4"/><path transform="rotate(11.250)" d="M0-143L-15.500-4"/></g>
+    <g id="sp8"><use href="#sp2"/><use href="#sp2" transform="rotate(22.500)"/><use href="#sp2" transform="rotate(45)"/><use href="#sp2" transform="rotate(67.500)"/></g>
+    <g id="spokes" fill="none" stroke="#15201e" stroke-width="2.200">
+      <use href="#sp8"/><use href="#sp8" transform="rotate(90)"/><use href="#sp8" transform="rotate(180)"/><use href="#sp8" transform="rotate(270)"/>
+    </g>
+    <g id="round" fill="none">
+      <use href="#spokes"/>
+      <circle r="165" stroke="#15201e" stroke-width="30"/>
+      <circle r="157" stroke="#4d5d59" stroke-width="1.600"/>
+      <circle r="143" stroke="#f2eede" stroke-width="9"/>
+      <circle r="138" stroke="#15201e" stroke-width="2"/>
+      <circle r="15" fill="#15201e"/>
+    </g>
+  </defs>
+</svg>
+
+<main>
+  <header class="shop">
+    <div class="upper">
+      <div class="sign">
+        <h1><span class="hide">바퀴집</span><svg class="brush" viewBox="-2 -3 332 107" aria-hidden="true"><use href="#k-ba"/><use href="#k-kwi" x="116"/><use href="#k-jip" x="230"/></svg></h1>
+        <p class="where">자전거 수리점<br>강둑길 굴다리<br>바로 옆</p>
+      </div>
+      <div class="open">
+      <ul class="week">
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-pliers" x="1.500" y="2.500"/><use class="tool" href="#t-pliers"/><use href="#nail" x="40" y="95"/></svg><b>월</b></li>
+        <li class="out"><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-spanner"/><use href="#nail" x="40" y="18.5"/></svg><b>화</b></li>
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-driver" x="1.500" y="2.500"/><use class="tool" href="#t-driver"/><use href="#nail" x="40" y="13"/></svg><b>수</b></li>
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-mallet" x="1.500" y="2.500"/><use class="tool" href="#t-mallet"/><use href="#nail" x="27" y="53"/><use href="#nail" x="53" y="53"/></svg><b>목</b></li>
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-hex" x="1.500" y="2.500"/><use class="tool" href="#t-hex"/><use href="#nail" x="56" y="25"/></svg><b>금</b></li>
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-adjust" x="1.500" y="2.500"/><use class="tool" href="#t-adjust"/><use href="#nail" x="40" y="15"/></svg><b>토</b></li>
+        <li><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-whip" x="1.500" y="2.500"/><use class="tool" href="#t-whip"/><use href="#nail" x="28" y="14"/></svg><b>일</b></li>
+        <li class="out"><svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-umbrella"/><use href="#nail" x="34" y="20"/></svg><b>비</b></li>
+      </ul>
+      <p class="hours"><strong>오전 10시부터 저녁 7시까지</strong> <span><em>화요일</em>이랑 <em>비 오는 날</em>은 쉬어요.</span></p>
+      </div>
+    </div>
+
+    <div class="bay">
+      <div class="flat">
+        <h2 class="hide">펑크(튜브 갈이) 12,000원, 15분</h2>
+        <svg class="wheel" viewBox="0 14 400 366" aria-hidden="true">
+          <g clip-path="url(#on-bench)" fill="none">
+            <circle cx="200" cy="200" r="165" stroke="#cf2f17" stroke-width="32" filter="url(#wobble-wheel)"/>
+            <g transform="translate(200 226)">
+              <g mask="url(#spoke-fade)"><use href="#spokes"/></g>
+              <circle r="165" stroke="#15201e" stroke-width="30"/>
+              <path fill="#15201e" d="M-131 122C-140 136-138 154-118 154H-70L-96 130ZM131 122C140 136 138 154 118 154H70L96 130Z"/>
+              <circle r="157" stroke="#4d5d59" stroke-width="1.600"/>
+              <circle r="143" stroke="#f2eede" stroke-width="9"/>
+              <circle r="138" stroke="#15201e" stroke-width="2"/>
+              <g transform="rotate(215)"><path fill="#93a5a1" d="M-2.500-138H2.500V-121H-2.500Z"/><path fill="#15201e" d="M-3.800-122H3.800V-111H-3.800Z"/></g>
+            </g>
+          </g>
+          <g fill="none" stroke="#15201e" stroke-width="15" filter="url(#wobble-word)">
+            <g transform="translate(140 108) scale(.58)"><use href="#k-peong"/><use href="#k-keu" x="107"/></g>
+            <g transform="translate(77.500 197) scale(.6)"><use href="#n1"/><use href="#n2" x="40"/><use href="#nc" x="102"/><use href="#n0" x="120"/><use href="#n0" x="182"/><use href="#n0" x="244"/><use href="#k-won" x="308"/></g>
+            <g transform="translate(140.500 276) scale(.58)"><use href="#n1"/><use href="#n5" x="40"/><use href="#k-bun" x="104"/></g>
+          </g>
+          <text x="200" y="186">튜브 갈이</text>
+        </svg>
+      </div>
+      <p class="bench"><strong>굴다리에서 끌고 오세요.</strong> <span>작업대가 두 개라 한 번에 두 대만 받아요.</span></p>
+      <ul class="jobs">
+        <li>
+          <h3>브레이크 패드 앞뒤</h3>
+          <p class="won"><span class="hide">25,000원</span><svg class="brush" viewBox="0 -2 430 114" aria-hidden="true"><use href="#n2"/><use href="#n5" x="62"/><use href="#nc" x="124"/><use href="#n0" x="142"/><use href="#n0" x="204"/><use href="#n0" x="266"/><use href="#k-won" x="330"/></svg></p>
+          <p class="min"><span class="hide">30분</span><svg class="brush" viewBox="0 -2 226 114" aria-hidden="true"><use href="#n3"/><use href="#n0" x="62"/><use href="#k-bun" x="126"/></svg></p>
+        </li>
+        <li>
+          <h3>체인 갈이</h3>
+          <p class="won"><span class="hide">28,000원</span><svg class="brush" viewBox="0 -2 430 114" aria-hidden="true"><use href="#n2"/><use href="#n8" x="62"/><use href="#nc" x="124"/><use href="#n0" x="142"/><use href="#n0" x="204"/><use href="#n0" x="266"/><use href="#k-won" x="330"/></svg></p>
+          <p class="min"><span class="hide">20분</span><svg class="brush" viewBox="0 -2 226 114" aria-hidden="true"><use href="#n2"/><use href="#n0" x="62"/><use href="#k-bun" x="126"/></svg></p>
+        </li>
+        <li>
+          <h3>변속 조정</h3>
+          <p class="won"><span class="hide">15,000원</span><svg class="brush" viewBox="0 -2 408 114" aria-hidden="true"><use href="#n1"/><use href="#n5" x="40"/><use href="#nc" x="102"/><use href="#n0" x="120"/><use href="#n0" x="182"/><use href="#n0" x="244"/><use href="#k-won" x="308"/></svg></p>
+          <p class="min"><span class="hide">20분</span><svg class="brush" viewBox="0 -2 226 114" aria-hidden="true"><use href="#n2"/><use href="#n0" x="62"/><use href="#k-bun" x="126"/></svg></p>
+        </li>
+        <li>
+          <h3>전체 점검</h3>
+          <p class="won"><span class="hide">60,000원</span><svg class="brush" viewBox="0 -2 430 114" aria-hidden="true"><use href="#n6"/><use href="#n0" x="62"/><use href="#nc" x="124"/><use href="#n0" x="142"/><use href="#n0" x="204"/><use href="#n0" x="266"/><use href="#k-won" x="330"/></svg></p>
+          <p class="min"><span class="hide">하루</span><svg class="brush" viewBox="0 -2 216 114" aria-hidden="true"><use href="#k-ha"/><use href="#k-ru" x="114"/></svg></p>
+          <p class="note">하루 맡기셔야 해요. 세척까지 해 드려요.</p>
+        </li>
+      </ul>
+    </div>
+  </header>
+  <section class="wall">
+    <div class="set">
+      <svg class="set-s" viewBox="0 0 390 346" aria-hidden="true">
+        <g transform="translate(-8.8 6.8) scale(1.470)"><use class="paint" style="--g:4.4px" href="#t-spanner" x="0.8" y="1.4"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(50 34) scale(1.1)"/>
+        <g transform="translate(80.8 9.9) scale(1.304)"><use class="paint" style="--g:4.9px" href="#t-spanner" x="0.9" y="1.5"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(133 34) scale(1.1)"/>
+        <g transform="translate(160.5 13.0) scale(1.137)"><use class="paint" style="--g:5.6px" href="#t-spanner"/></g><use href="#nail" transform="translate(206 34) scale(1.1)"/>
+        <g transform="translate(230.2 16.0) scale(0.971)"><use class="paint" style="--g:6.6px" href="#t-spanner" x="1.2" y="2.1"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(269 34) scale(1.1)"/>
+        <g transform="translate(289.8 19.1) scale(0.804)"><use class="paint" style="--g:8.0px" href="#t-spanner" x="1.5" y="2.5"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(322 34) scale(1.1)"/>
+        <g transform="translate(339.5 22.2) scale(0.637)"><use class="paint" style="--g:10.0px" href="#t-spanner" x="1.9" y="3.1"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(365 34) scale(1.1)"/>
+      </svg>
+      <svg class="set-l" viewBox="0 0 880 500" aria-hidden="true">
+        <g transform="translate(-23.2 7.4) scale(2.304)"><use class="paint" style="--g:4.3px" href="#t-spanner" x="0.9" y="1.3"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(69 50) scale(1.6)"/>
+        <g transform="translate(116.7 10.6) scale(2.132)"><use class="paint" style="--g:4.7px" href="#t-spanner" x="0.9" y="1.4"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(202 50) scale(1.6)"/>
+        <g transform="translate(246.6 13.7) scale(1.961)"><use class="paint" style="--g:5.1px" href="#t-spanner" x="1.0" y="1.5"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(325 50) scale(1.6)"/>
+        <g transform="translate(365.9 16.9) scale(1.789)"><use class="paint" style="--g:5.6px" href="#t-spanner" x="1.1" y="1.7"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(437.5 50) scale(1.6)"/>
+        <g transform="translate(474.8 20.1) scale(1.618)"><use class="paint" style="--g:6.2px" href="#t-spanner"/></g><use href="#nail" transform="translate(539.5 50) scale(1.6)"/>
+        <g transform="translate(573.7 23.2) scale(1.446)"><use class="paint" style="--g:6.9px" href="#t-spanner" x="1.4" y="2.1"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(631.5 50) scale(1.6)"/>
+        <g transform="translate(662.0 26.4) scale(1.275)"><use class="paint" style="--g:7.8px" href="#t-spanner" x="1.6" y="2.4"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(713 50) scale(1.6)"/>
+        <g transform="translate(740.4 29.6) scale(1.103)"><use class="paint" style="--g:9.1px" href="#t-spanner" x="1.8" y="2.7"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(784.5 50) scale(1.6)"/>
+        <g transform="translate(808.3 32.8) scale(0.931)"><use class="paint" style="--g:10.7px" href="#t-spanner" x="2.1" y="3.2"/><use class="tool" href="#t-spanner"/></g><use href="#nail" transform="translate(845.5 50) scale(1.6)"/>
+      </svg>
+      <h2>빠진 공구가 바로&nbsp;보여요.</h2>
+      <p>벽에 공구마다 자리 그림자가 그려져 있어요. 아버지가 그리신 거예요. 1994년부터 아버지가 하시다가 제가 이어받았어요.</p>
+    </div>
+    <div class="text-us">
+      <div class="phone">
+        <svg viewBox="-8 -8 272 532" aria-hidden="true">
+          <g filter="url(#wobble-phone)">
+            <path fill="#cf2f17" fill-rule="evenodd" d="M34 0H222C243 0 256 13 256 34V116H261V170H256V186H261V224H256V474C256 495 243 508 222 508H34C13 508 0 495 0 474V34C0 13 13 0 34 0ZM33 48A17 17 0 1 0 67 48A17 17 0 1 0 33 48ZM33 94A17 17 0 1 0 67 94A17 17 0 1 0 33 94ZM75 71A17 17 0 1 0 109 71A17 17 0 1 0 75 71Z"/>
+          </g>
+          <use href="#nail" x="52" y="516"/><use href="#nail" x="204" y="516"/>
+        </svg>
+        <div class="msg">
+          <p class="soon">번호는 아직 정하는 중이에요.</p>
+          <p>전화 말고 문자로 증상이랑 사진을 보내 주시면 부품이 있는지 답해 드려요.</p>
+        </div>
+      </div>
+      <div class="beside">
+        <svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-driver" x="1.500" y="2.500"/><use class="tool" href="#t-driver"/><use href="#nail" x="40" y="13"/></svg>
+        <svg class="hook" viewBox="0 0 80 210" aria-hidden="true"><use class="paint" href="#t-pliers" x="1.500" y="2.500"/><use class="tool" href="#t-pliers"/><use href="#nail" x="40" y="95"/></svg>
+      </div>
+    </div>
+  </section>
+
+  <section class="air">
+    <h2>공기는 그냥 <br class="w">넣고 가세요. <span>돈 안 받아요.</span></h2>
+    <svg class="ride" viewBox="0 0 860 400" aria-hidden="true">
+      <g transform="translate(26 70)">
+        <path fill="#93a5a1" d="M56.500 40H63.500V116H56.500Z"/>
+        <rect x="14" y="26" width="92" height="17" rx="8.500" fill="#b8823f"/>
+        <path fill="#15201e" d="M50 26H70V43H50ZM43 108H77V122H43ZM47 118H73V318H47ZM8 330V323C8 317 13 314 20 314H100C107 314 112 317 112 323V330Z"/>
+        <path stroke="#93a5a1" stroke-width="3" d="M53.500 130V246"/>
+        <circle cx="60" cy="274" r="21" fill="#f2eede" stroke="#15201e" stroke-width="6"/>
+        <path fill="none" stroke="#15201e" stroke-width="3.500" stroke-linecap="round" d="M60 274L70 262M48 281A14 14 0 0 1 49 266M71 281A14 14 0 0 0 73 270"/>
+      </g>
+      <g transform="translate(200 8)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <use href="#round" transform="translate(142 270) scale(.678)"/>
+        <use href="#round" transform="translate(520 270) scale(.678)"/>
+        <g stroke="#15201e">
+          <path stroke-width="6" d="M15.500 303.900A131 131 0 0 1 226.200 169.600M427.400 177.400A131 131 0 0 1 627.300 194.900"/>
+          <path stroke-width="5" d="M96 134H232M126 136L142 270M212 288L184 388"/>
+          <path stroke-width="4" d="M296 267L142 257M296 319L142 283"/>
+          <circle cx="296" cy="293" r="25" stroke-width="7"/>
+          <circle cx="142" cy="270" r="13" stroke-width="6"/>
+        </g>
+        <g stroke="#1f5a4d">
+          <path stroke-width="8" d="M142 270L296 293M142 270L248 132"/>
+          <path stroke-width="14" d="M296 293L242 116M246 128L444 119M296 293L454 148M440 104L457 154"/>
+          <path stroke-width="10" d="M457 154C468 192 486 230 520 270"/>
+        </g>
+        <path stroke="#93a5a1" stroke-width="8" d="M242 116L233 88M440 104L431 74M296 293L321 338"/>
+        <path stroke="#15201e" stroke-width="7" d="M431 74C446 66 448 54 432 53H398"/>
+        <path stroke="#15201e" stroke-width="12" d="M392 53H418M308 341H336"/>
+        <path fill="#15201e" d="M188 82C192 72 214 78 236 79C254 79 272 78 280 84C282 89 270 91 256 93C238 97 214 100 200 98C190 96 186 90 188 82Z"/>
+        <g stroke="#15201e" stroke-width="4"><path d="M466 74H580L566 130H482ZM462 74H584M486 76L494 128M506 76L509 128M526 76L525 128M546 76L541 128M471 94H575M476 112H570"/></g>
+      </g>
+      <path fill="none" stroke="#15201e" stroke-width="7" stroke-linecap="round" d="M96 374C150 396 206 398 244 378C268 366 282 354 296 343"/>
+      <circle cx="297" cy="342" r="8" fill="#15201e"/>
+    </svg>
+    <div class="ground">
+      <svg viewBox="0 -4 240 112" aria-hidden="true" fill="none" stroke-width="9" stroke-linecap="round" filter="url(#wobble-s)">
+        <g stroke="#d5d9cf" transform="translate(2.500 3.500)"><use href="#n1"/><use href="#n9" x="46"/><use href="#n9" x="112"/><use href="#n4" x="178"/></g>
+        <g stroke="#7f867c"><use href="#n1"/><use href="#n9" x="46"/><use href="#n9" x="112"/><use href="#n4" x="178"/></g>
+      </svg>
+    </div>
+  </section>
+</main>
+</body>
+</html>

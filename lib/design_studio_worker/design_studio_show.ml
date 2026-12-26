@@ -44,6 +44,9 @@ let told (kit : Kit.t) ~keeper (round : Rounds.t) ~is_put ~remarks =
   let lines = (Printf.sprintf "Round %d of %s %s." round.round round.design is_put :: lie) @ (answer :: remarks) in
   { Reply.parts = [ Lines (lines @ Reply.pictured (List.map fst pictures) @ unseen) ]; pictures = List.map snd pictures }
 
+(* The host may have an answer that has not come here yet. *)
+let may_have_an_answer = "If somebody has just answered it, that answer counts."
+
 (* -- Asking. -- *)
 
 let drawing (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
@@ -106,8 +109,8 @@ let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
     | Asked { round; instead_of = None } -> "is put before a person", round, []
     | Asked { round; instead_of = Some before } ->
       "is put before a person", round,
-      [ Printf.sprintf "Round %d, which %s asked, is taken back: a design has one open question." before.round
-          before.who ] in
+      [ Printf.sprintf "Round %d, which %s asked, is taken back: a design has one open question. %s" before.round
+          before.who may_have_an_answer ] in
   told kit ~keeper round ~is_put ~remarks:(in_vain @ instead @ List.concat_map lacks drawings)
 
 let ask (kit : Kit.t) ~keeper name numbers question =
@@ -127,7 +130,7 @@ let take_back (kit : Kit.t) ~keeper name round because =
       (Rounds.take_back kit.store ~design:design.name ~round ~why:because ~who:keeper ~now:(kit.now ())) in
   let called = Printf.sprintf "Round %d of %s" round design.name in
   match before with
-  | Some { state = Open; _ } -> Ok (Reply.lines [ called ^ " is taken back." ])
+  | Some { state = Open; _ } -> Ok (Reply.lines [ Printf.sprintf "%s is taken back. %s" called may_have_an_answer ])
   | Some { state = Taken_back _ | Ended (Withdrawn _); _ } -> Ok (Reply.lines [ called ^ " was taken back already." ])
   | Some { state = Ended (Reached_nobody why); _ } ->
     Ok (Reply.lines [ Printf.sprintf "%s %s" called (Said.reached_nobody why) ])

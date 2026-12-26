@@ -104,7 +104,8 @@ let worn kit ~keeper at =
   | Some foundation -> Ok (address draft, foundation)
   | None -> Error (Reply.Wrong (Printf.sprintf "%s has no foundation." (address draft)))
 
-(* Not even the name of a design is told to a Keeper that may not enter it. *)
+(* This list names no design that the Keeper may not enter. What people were
+   asked, and what they chose, is told to everybody. *)
 let wearing kit ~keeper address =
   records kit (fun db ->
       let* all = Drafts.wearing db address in

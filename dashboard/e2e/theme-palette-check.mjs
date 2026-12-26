@@ -16,6 +16,29 @@ async function upload(details, data) {
   })
 }
 
+async function checkRecovery(page, details, file, capture) {
+  const key = 'masc:palette:v1:' + file.id
+  const original = '{"name":"미완성"'
+  await page.evaluate(({ key, original }) => localStorage.setItem(key, original), { key, original })
+  await details.locator('summary').click()
+  await upload(details, file)
+  const row = details.getByRole('group', { name: '읽을 수 없는 팔레트 · ' + file.id })
+  await row.waitFor()
+  assert.match(await details.getByRole('alert').innerText(), /같은 ID/)
+  await row.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture()
+  const [backup] = await Promise.all([
+    page.waitForEvent('download'), row.getByRole('button', { name: '원본 받기' }).click(),
+  ])
+  assert.equal(await readFile(await backup.path(), 'utf8'), original)
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), key), original)
+  await row.getByRole('button', { name: '삭제', exact: true }).click()
+  await row.getByRole('button', { name: '삭제 확인' }).click()
+  await row.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), key), null)
+  await details.locator('summary').click()
+}
+
 export async function checkCustomPalettes(page, choose, size, capture) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
   const trigger = page.locator('.dl-trigger')
@@ -82,10 +105,11 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   assert.equal(await page.locator('html[data-local-palette]').count(), 0)
   assert.equal(await swatch.count(), 0)
   await choose('dark')
+  const save = file => capture(page, 'routes/' + size + '/' + file)
+  await checkRecovery(page, details, example, () => save('palette-recovery'))
   const other = await page.context().newPage()
   try {
     const palettes = await checkSharedStorage(page, other, example)
-    const save = file => capture(page, 'routes/' + size + '/' + file)
     await checkPlainBases({ page, other, visit, choose, palettes, capture: save })
     assert.deepEqual((await other.pageErrors()).map(e => e.message), [])
   } finally {

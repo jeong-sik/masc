@@ -19,6 +19,9 @@ Print Assumptions an_offer_that_lapses_has_passed.
 Print Assumptions who_passed_was_asked.
 Print Assumptions a_relief_that_comes_settles_it.
 Print Assumptions everybody_was_asked_before_nobody_comes.
+Print Assumptions a_regular_presenter_needs_no_invitation.
+Print Assumptions standing_by_only_adds_the_right_to_cover.
+Print Assumptions a_closed_or_empty_slot_has_no_programme.
 Print Assumptions a_reading_has_no_presenter.
 Print Assumptions who_took_the_shift_presents.
 Print Assumptions who_let_go_is_not_called_back.

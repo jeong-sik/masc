@@ -519,10 +519,25 @@ type slot = { sl_start : int; sl_end : int; sl_title : string;
               sl_host : string option; sl_open : bool; sl_empty : bool;
               sl_reads : bool }
 
+(** val regular : bool -> string list -> string -> bool **)
+
+let regular free roster who =
+  (||) free (existsb ((=) who) roster)
+
+(** val may_cover : bool -> string list -> string list -> string -> bool **)
+
+let may_cover free roster subs who =
+  (||) (regular free roster who) (existsb ((=) who) subs)
+
+(** val airing : slot -> bool **)
+
+let airing t =
+  (&&) t.sl_open (negb t.sl_empty)
+
 (** val hosted : slot -> bool **)
 
 let hosted t =
-  (&&) ((&&) t.sl_open (negb t.sl_empty)) (negb t.sl_reads)
+  (&&) (airing t) (negb t.sl_reads)
 
 (** val names : slot -> string -> bool **)
 

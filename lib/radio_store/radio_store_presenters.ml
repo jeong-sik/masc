@@ -31,13 +31,13 @@ let named (station : Config.t) id =
 let timetable (station : Config.t) id at =
   Option.map (fun channel -> slot channel (Schedule.at station.zone channel at)) (named station id)
 
-let may (station : Config.t) =
+let roster (station : Config.t) =
   let of_channel (channel : Config.channel) =
     channel.air.ch_default :: List.map (fun (show : _ Radio_schedule_laws.show) -> show.sh_host) channel.air.ch_shows in
-  let everybody =
-    station.hosts @ station.standby_hosts
-    @ List.filter_map Fun.id (station.default_host :: List.concat_map of_channel station.channels) in
-  fun host -> station.allow_open_hosting || List.mem host everybody
+  station.hosts @ List.filter_map Fun.id (station.default_host :: List.concat_map of_channel station.channels)
+
+let may (station : Config.t) =
+  Laws.may_cover station.allow_open_hosting (roster station) station.standby_hosts
 
 let at_second db (station : Config.t) (channel : Config.channel) second =
   let on_air = Schedule.at station.zone channel second in
@@ -60,7 +60,7 @@ let now db station channel ~at = at_second db station channel (Instant.second at
 
 let key { channel; on_air; presenter; shift } =
   let slot = slot channel on_air in
-  if slot.sl_open && not slot.sl_empty then
+  if Laws.airing slot then
     let text_or_null = Option.fold ~none:`Null ~some:(fun value -> `String value) in
     let occurrence = match on_air.show with
       | Some show -> `List [ `String show.sh_about.title; `Int on_air.starts; `Int on_air.ends ]

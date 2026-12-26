@@ -790,8 +790,49 @@ Record slot := {
   sl_reads : bool    (* the station reads a book; nobody presents *)
 }.
 
+(** The station names its regular presenters, including the timetable and
+    channel defaults. Standing by can qualify someone to take an invitation,
+    but never gives them the right to invite somebody else. *)
+Definition regular (free : bool) (roster : list string) (who : string) : bool :=
+  free || existsb (String.eqb who) roster.
+
+Definition may_cover (free : bool) (roster subs : list string) (who : string) : bool :=
+  regular free roster who || existsb (String.eqb who) subs.
+
+Lemma on_the_roster :
+  forall who roster, existsb (String.eqb who) roster = true <-> In who roster.
+Proof.
+  intros who roster. rewrite existsb_exists. split.
+  - intros [p [Hin He]]. apply String.eqb_eq in He. now subst p.
+  - intro Hin. exists who. split; [exact Hin | apply String.eqb_refl].
+Qed.
+
+Theorem a_regular_presenter_needs_no_invitation :
+  forall free roster who,
+    regular free roster who = true <-> free = true \/ In who roster.
+Proof.
+  intros. unfold regular. rewrite orb_true_iff, on_the_roster. reflexivity.
+Qed.
+
+Theorem standing_by_only_adds_the_right_to_cover :
+  forall free roster subs who,
+    may_cover free roster subs who = true <->
+    regular free roster who = true \/ In who subs.
+Proof.
+  intros. unfold may_cover. rewrite orb_true_iff, on_the_roster. reflexivity.
+Qed.
+
+Definition airing (t : slot) : bool :=
+  sl_open t && negb (sl_empty t).
+
 Definition hosted (t : slot) : bool :=
-  sl_open t && negb (sl_empty t) && negb (sl_reads t).
+  airing t && negb (sl_reads t).
+
+Theorem a_closed_or_empty_slot_has_no_programme :
+  forall t, airing t = false <-> sl_open t = false \/ sl_empty t = true.
+Proof.
+  intro t. unfold airing. destruct (sl_open t), (sl_empty t); cbn; intuition discriminate.
+Qed.
 
 Definition names (t : slot) (who : string) : bool :=
   match sl_host t with

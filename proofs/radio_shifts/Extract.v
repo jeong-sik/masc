@@ -16,4 +16,4 @@ Extraction Language OCaml.
 Extraction "radio_shifts_laws.ml"
   elsewhere booked with_status moved follows on_duty over outstanding observes
   held_at released answered lapsed asked_already relief_from
-  presents tidied entering opened.
+  may_cover presents tidied entering opened.

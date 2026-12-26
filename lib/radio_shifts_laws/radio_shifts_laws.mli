@@ -139,6 +139,12 @@ type slot = { sl_start : int; sl_end : int; sl_title : string;
               sl_host : string option; sl_open : bool; sl_empty : bool;
               sl_reads : bool }
 
+val regular : bool -> string list -> string -> bool
+
+val may_cover : bool -> string list -> string list -> string -> bool
+
+val airing : slot -> bool
+
 val hosted : slot -> bool
 
 val names : slot -> string -> bool

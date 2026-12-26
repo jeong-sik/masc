@@ -44,7 +44,7 @@ export async function start(t: TestContext, program = sources, env: NodeJS.Proce
   return {
     ask, told, kept, drawn, strays, ended, pid: child.pid!,
     write: (text: string) => { child.stdin.write(text) }, close: () => { child.stdin.end() },
-    hello: (program = browser) => told({ ask: 'hello', protocol: PROTOCOL, kept: join(folder, 'kept'), drawn: join(folder, 'drawn'), fonts: join(folder, 'fonts'), ...(program ? { browser: program } : {}) }),
+    hello: () => told({ ask: 'hello', protocol: PROTOCOL, kept: join(folder, 'kept'), drawn: join(folder, 'drawn'), fonts: join(folder, 'fonts'), ...(browser ? { browser } : {}) }),
     draft: async (html: string) => ({ lang: 'ko', order: [], sheet: await kept.put(html), parts: [], pictures: [] }),
   }
 }

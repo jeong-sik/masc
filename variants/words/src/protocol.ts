@@ -13,7 +13,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 1
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -233,10 +233,7 @@ export interface Changed {
 }
 
 export interface Answers {
-  readonly hello: { readonly engine: string } & (
-    | { readonly browser: string; readonly none?: never }
-    | { readonly browser?: never; readonly none: No }
-  )
+  readonly hello: { readonly engine: string; readonly browser?: string; /** Why there is none. */ readonly none?: string }
   readonly read: Foundation
   readonly changes: { readonly changes: readonly Change[] }
   /** Each as `Shown` names it. */

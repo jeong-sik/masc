@@ -340,47 +340,60 @@ let test_requested_sandbox_profile_wins_over_the_toml_fallback () =
     (A.resolve_sandbox_profile ~fallback:None () = None)
 ;;
 
-(* The form an operator edits and the parse that answers it drifted: the stem
-   named two fields while [parse] required a third, so every keeper created
-   through the TUI came back rejected and nothing failed until a human tried
-   it. Running the stem through [parse] moves that cost here.
-
-   The stem leaves [network_mode] blank on purpose and [parse] refuses the
-   blank by name. So the check is that the blank is the only refusal: with a
-   mode filled in, [parse] accepts the rest of the stem. *)
-let test_the_creation_stem_is_refused_only_for_its_blank_network_mode () =
-  with_test_context
-  @@ fun ctx ->
-  let fields =
-    match Yojson.Safe.from_string Keeper_turn_up_args.creation_stem with
-    | `Assoc fields -> fields
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      failf "the stem must be a JSON object"
-    | exception Yojson.Json_error message ->
-      failf "the stem must be JSON: %s" message
-  in
+(* Use the actual editor input for both a new and an existing Keeper. *)
+let test_edit_only_changes_the_role_when_supplied () =
+  with_persisting_context @@ fun ctx ->
+  let module Store = Keeper_turn_up_config_persistence in
+  let name = "edited-keeper" in
+  let stem = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string Keeper_turn_up_args.creation_stem) in
+  let set field value fields = (field, `String value) :: List.remove_assoc field fields in
   let parse fields =
-    Keeper_turn_up_args.parse ~docker_preflight:no_daemon_in_this_suite ctx
-      (`Assoc fields)
+    Keeper_turn_up_args.parse ~docker_preflight:no_daemon_in_this_suite ctx (`Assoc fields)
   in
-  (match parse fields with
-   | Ok _ -> failf "the stem's blank network_mode must be refused"
-   | Error result ->
-     check bool "the stem is refused for its network_mode" true
-       (contains "invalid network_mode"
-          (Keeper_types_profile.tool_result_body result)));
-  let filled =
-    List.map
-      (fun (key, value) ->
-         if String.equal key "network_mode" then key, `String "none" else key, value)
-      fields
+  let named = set "name" name stem in
+  check bool "the name alone does not choose network access" true (Result.is_error (parse named));
+  let ready = set "network_mode" "none" named in
+  let parse_exn fields =
+    match parse fields with
+    | Ok parsed -> parsed
+    | Error result -> fail (Keeper_types_profile.tool_result_body result)
   in
-  match parse filled with
-  | Ok _ -> ()
-  | Error result ->
-    failf
-      "the stem with a network_mode filled in must be a declaration parse accepts: %s"
-      (Keeper_types_profile.tool_result_body result)
+  let base =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Ok meta -> meta
+    | Error error -> fail error
+  in
+  let save fields =
+    let parsed = parse_exn fields in
+    let meta =
+      { base with instructions = Option.value ~default:"" parsed.instructions_opt
+                ; sandbox_profile = Keeper_types_profile_sandbox.Docker
+                ; sandbox_image = parsed.profile_defaults.sandbox_image }
+    in
+    Store.persist ~expected_revision:(current_revision_exn ctx.config name)
+      ~config:ctx.config ~parsed ~meta ()
+  in
+  let base_path = ctx.config.base_path in
+  check bool "no role invented for a new Keeper" true (Option.is_none (parse_exn ready).instructions_opt);
+  (match save ready with
+   | Error (Store.Io_error _) -> ()
+   | Error error -> fail (Store.error_to_string error)
+   | Ok _ -> fail "the unfinished role was saved");
+  check bool "no declaration appeared" true
+    (Option.is_none (Keeper_types_profile.keeper_toml_path_opt_for_base_path ~base_path name));
+  let save_and_read fields expected =
+    (match save fields with
+     | Ok _ -> ()
+     | Error error -> fail (Store.error_to_string error));
+    match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path name with
+    | Error error -> fail error.detail
+    | Ok profile -> check (option string) "role at next boot" (Some expected) profile.instructions
+  in
+  let first = "Compare both files.\n보고는 한글로 작성합니다." in
+  save_and_read (set "instructions" first ready) first;
+  save_and_read ready first;
+  let revised = "Check the release." in
+  save_and_read (set "instructions" revised ready) revised
 ;;
 
 (* [network_mode] was resolved twice, and the two answers disagreed: update
@@ -574,7 +587,7 @@ let test_remote_ssh_refuses_a_network_mode_it_cannot_hold () =
      = Ok Keeper_types_profile_sandbox.Network_none)
 ;;
 
-(* The stem carries an empty string for this one field on purpose: "none"
+(* The stem leaves the network field empty on purpose: "none"
    blocks the guest's network and "inherit" opens it, and a form that suggests
    either decides for an operator who is not reading it. A value that parses
    would restore exactly the trap the form exists to close. *)
@@ -1213,9 +1226,9 @@ let suites =
             `Quick
             test_parse_requires_a_sandbox_profile
       ; test_case
-            "the creation stem is refused only for its blank network_mode"
+            "the editor keeps an existing role and sends only a supplied replacement"
             `Quick
-            test_the_creation_stem_is_refused_only_for_its_blank_network_mode
+            test_edit_only_changes_the_role_when_supplied
       ; test_case
             "the schema does not promise a default parse refuses"
             `Quick

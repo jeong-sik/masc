@@ -147,8 +147,8 @@ let part total low high =
      | None -> within total low0 (newest total))
   | None ->
     (match high with
-     | Some count ->
-       within total ((fun a b -> if a <= b then 0 else a - b) total count)
+     | Some count0 ->
+       within total ((fun a b -> if a <= b then 0 else a - b) total count0)
          (newest total)
      | None -> None)
 
@@ -180,8 +180,8 @@ let discover usual most blank asked =
         | Malformed -> Bad_limit
         | Negative -> Search_for (Stdlib.Int.succ 0)
         | Given amount ->
-          Search_for (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min
-            amount most)))
+          Search_for
+            (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min amount most)))
 
 (** val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list **)
 

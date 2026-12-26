@@ -21,6 +21,10 @@ type change = Provided | Dependent | Retained
 type item = { kind : kind; name : string; detail : string option; change : change }
 type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
+type log_origin = Worker_stderr of int option | Action_receipt | Other
+
+(** Worker output carries the number of bytes omitted from the end of this line. *)
+val log_origin : Wire_infra.system_log_entry -> log_origin
 
 val target : Wire_lane_addons.addon_declaration -> target
 val equal_target : target -> target -> bool

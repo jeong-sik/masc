@@ -277,6 +277,17 @@ let test_routes () =
     (match logs target.installation_id target.installation_id with
      | Ok answer -> answer.unreadable_rows = 1 && List.exists
          (fun (row : Wire_infra.system_log_entry) -> row.seq = 13) answer.entries
+     | Error _ -> false);
+  Alcotest.(check bool) "use worker stream metadata and keep the truncation count" true
+    (match logs target.installation_id target.installation_id with
+     | Ok { entries = [row]; _ } ->
+         let classify fields = Wire_addon_impact.log_origin
+             { row with module_name = "LaneAddon"; message = "action confirmed"; details = `Assoc fields } in
+         classify ["stream", `String "stderr"; "dropped_bytes", `Int 12] = Worker_stderr (Some 12)
+         && classify ["stream", `String "stderr"] = Worker_stderr None
+         && classify ["event", `String "action"] = Action_receipt
+         && classify [] = Other
+     | Ok _ -> false
      | Error _ -> false)
 
 let test_detach () =

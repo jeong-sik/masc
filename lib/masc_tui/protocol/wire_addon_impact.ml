@@ -22,6 +22,17 @@ type change = Provided | Dependent | Retained
 type item = { kind : kind; name : string; detail : string option; change : change }
 type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
+type log_origin = Worker_stderr of int option | Action_receipt | Other
+
+let log_origin (row : Wire_infra.system_log_entry) =
+  if not (String.equal row.module_name "LaneAddon") then Other
+  else if member "stream" row.details = `String "stderr" then
+    let dropped = match required_int_field row.details "dropped_bytes" with
+      | Ok n when n >= 0 -> Some n
+      | Ok _ | Error _ -> None in
+    Worker_stderr dropped
+  else if member "event" row.details = `String "action" then Action_receipt
+  else Other
 
 let target (d : Wire_lane_addons.addon_declaration) =
   { installation_id = d.id; source_revision = d.source_revision;

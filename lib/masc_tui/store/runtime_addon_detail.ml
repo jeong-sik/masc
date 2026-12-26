@@ -56,8 +56,18 @@ let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
       | Log_warn -> Line_warn
       | Log_error -> Line_error
     in
+    let origin = match Wire_addon_impact.log_origin row with
+      | Action_receipt -> word lang "명령 결과" "Action result"
+      | Other -> row.module_name
+      | Worker_stderr dropped ->
+          word lang "워커 출력" "Worker stderr" ^
+          (match dropped with
+           | Some 0 | None -> ""
+           | Some n -> word lang (Printf.sprintf " · 끝 %d바이트 생략" n)
+                                 (Printf.sprintf " · last %d bytes omitted" n))
+    in
     line ~width ~tone
-      (String.concat " · " [ row.ts; Wire_infra.log_level_to_string row.level; row.module_name ])
+      (String.concat " · " [ row.ts; Wire_infra.log_level_to_string row.level; origin ])
     @ line ~width ~tone row.message
   in
   line ~width ~tone:Line_accent

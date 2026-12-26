@@ -22,7 +22,11 @@ let id = function
   | Start_empty -> "start_empty"
 ;;
 
-let offered ~base_path ~keeper_name ~current ~listed record =
+type inventory =
+  | Listed of string list
+  | Unavailable
+
+let offered ~base_path ~keeper_name ~current ~inventory record =
   let open Result.Syntax in
   let* legacy = Names.work_volume_name ~keeper_name in
   let+ own = Names.scoped_work_volume_name ~base_path ~keeper_name in
@@ -43,11 +47,14 @@ let offered ~base_path ~keeper_name ~current ~listed record =
     || Names.is_recorded_only_work_volume_name ~base_path ~keeper_name volume
   in
   let others =
-    List.sort_uniq String.compare (legacy :: left)
-    |> List.filter (fun volume ->
-      is_of_this_workspace volume
-      && List.mem volume listed
-      && not (String.equal volume current))
+    match inventory with
+    | Unavailable -> []
+    | Listed listed ->
+      List.sort_uniq String.compare (legacy :: left)
+      |> List.filter (fun volume ->
+        is_of_this_workspace volume
+        && List.mem volume listed
+        && not (String.equal volume current))
   in
   (Stay :: (if String.equal current legacy then [ Copy_it ] else []))
   @ List.map (fun volume -> Switch_to volume) others
@@ -69,7 +76,7 @@ let words ~copying = function
   | Start_empty -> "새로 시작한다", "빈 새 볼륨을 씁니다. 작업 폴더가 비어 있게 됩니다."
 ;;
 
-let question ~current ~copying offered =
+let question ~current ~inventory ~copying offered =
   let open Result.Syntax in
   let* choices =
     List.fold_right
@@ -83,12 +90,20 @@ let question ~current ~copying offered =
          choice :: rest)
       offered (Ok [])
   in
-  Ask.question ~question_id ~header:"작업 볼륨"
-    ~prompt:
-      (Printf.sprintf
-         "지금 쓰는 작업 볼륨은 %s입니다. 어느 볼륨으로 일할까요?\n\n볼륨을 바꿔도 파일은 합쳐지지 \
-          않습니다. 지금 볼륨은 지우지 않습니다."
-         current)
+  let prompt =
+    match inventory with
+    | Listed _ ->
+      Printf.sprintf
+        "지금 쓰는 작업 볼륨은 %s입니다. 어느 볼륨으로 일할까요?\n\n볼륨을 바꿔도 파일은 합쳐지지 \
+         않습니다. 지금 볼륨은 지우지 않습니다."
+        current
+    | Unavailable ->
+      Printf.sprintf
+        "마지막으로 쓴 작업 볼륨은 %s입니다. 목록을 읽지 못했습니다. 이 볼륨이 있는 것으로 \
+         확인되면 어느 볼륨으로 일할까요? 원본이 없으면 다시 묻습니다."
+        current
+  in
+  Ask.question ~question_id ~header:"작업 볼륨" ~prompt
     ~choices ~mode:Ask.Single ~free_text:Ask.Choices_only
   |> Result.map_error Ask.invalid_question_to_string
 ;;

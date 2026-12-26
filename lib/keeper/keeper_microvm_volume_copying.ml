@@ -76,7 +76,42 @@ let free_copy_name ~base_path ~keeper_name ~listed =
 
 let check condition detail = if condition then Ok () else Error (detail ())
 
-let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
+let stop_helper ~run ~timeout_sec ~base_path ~keeper_name =
+  let (_ : Unix.process_status * string * string) =
+    run ~timeout_sec
+      (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
+         ~container_name:(Helper.helper_name ~base_path ~keeper_name))
+  in
+  ()
+;;
+
+let after_helper ~run ~timeout_sec ~base_path ~keeper_name ~expected =
+  let open Result.Syntax in
+  let* () = Record.require_current ~base_path ~keeper_name ~expected in
+  stop_helper ~run ~timeout_sec ~base_path ~keeper_name;
+  let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+  let* () = Record.require_current ~base_path ~keeper_name ~expected in
+  let+ () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed expected in
+  listed
+;;
+
+let delete_listed_copy ~run ~timeout_sec ~base_path ~keeper_name ~expected ~listed ~copy =
+  let open Result.Syntax in
+  let* () =
+    if List.mem copy listed
+    then (
+      let* () = Record.require_current ~base_path ~keeper_name ~expected in
+      Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ copy ])
+    else Ok ()
+  in
+  Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume:copy)
+;;
+
+type disposal =
+  | Operator_requested
+  | Original_required of string
+
+let dispose_partial ~run ~timeout_sec ~base_path ~keeper_name ~copy disposal =
   let open Result.Syntax in
   let* expected = Record.load ~base_path ~keeper_name in
   match Record.of_this_folder ~base_path expected with
@@ -84,22 +119,20 @@ let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
     when Names.is_copy_work_volume_name ~base_path ~keeper_name copy
          && List.mem copy (Record.partial_copies (Some record))
          && not (Option.fold ~none:false ~some:(fun current -> String.equal current.Record.volume copy) used) ->
-    let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-    let* () = Record.require_current ~base_path ~keeper_name ~expected in
-    let (_ : Unix.process_status * string * string) =
-      run ~timeout_sec
-        (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
-           ~container_name:(Helper.helper_name ~base_path ~keeper_name))
-    in
+    let* listed = after_helper ~run ~timeout_sec ~base_path ~keeper_name ~expected in
     let* () =
-      if List.mem copy listed
-      then (
-        let* () = Record.require_current ~base_path ~keeper_name ~expected in
-        Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ copy ])
-      else Ok ()
+      match disposal with
+      | Operator_requested -> Ok ()
+      | Original_required source ->
+        check (List.mem source listed && not (String.equal source copy)) (fun () ->
+          Printf.sprintf "cannot confirm the original %s of %s" source copy)
     in
-    Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume:copy)
+    delete_listed_copy ~run ~timeout_sec ~base_path ~keeper_name ~expected ~listed ~copy
   | None | Some _ -> Ok ()
+;;
+
+let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
+  dispose_partial ~run ~timeout_sec ~base_path ~keeper_name ~copy Operator_requested
 ;;
 
 (* A helper of a server that stopped may still write to the copy. It goes with
@@ -108,21 +141,33 @@ let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~re
   let open Result.Syntax in
   match Record.stopped_while_working ~base_path ~created_at record with
   | None -> Ok ()
-  | Some { Record.copy; working_on = _ } ->
-    let+ () = Record.update ~base_path ~keeper_name ~expected:record Record.copy_given_up in
-    (match
-       delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
-     with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Keeper.warn ~keeper_name "unfinished copy %s, which no Keeper uses, was not deleted: %s"
-         copy detail)
+  | Some { Record.copy; working_on } ->
+    let* () =
+      check
+        (Names.is_copy_work_volume_name ~base_path ~keeper_name copy
+         && not (String.equal working_on copy))
+        (fun () -> Printf.sprintf "invalid interrupted copy %s of %s" copy working_on)
+    in
+    (* Asking and stopping a helper can both yield. Do not retire the pending
+       destination until this listing confirms the original. A missing original
+       takes the normal unfinished-copy question on the next decision. *)
+    let* listed = after_helper ~run ~timeout_sec ~base_path ~keeper_name ~expected:record in
+    if not (List.mem working_on listed)
+    then Ok ()
+    else (
+      let expected = Record.copy_given_up record in
+      let+ () = Record.update ~base_path ~keeper_name ~expected:record (fun _ -> expected) in
+      match delete_listed_copy ~run ~timeout_sec ~base_path ~keeper_name ~expected ~listed ~copy with
+      | Ok () -> ()
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name "unfinished copy %s, which no Keeper uses, was not deleted: %s"
+          copy detail)
 ;;
 
 (* The Keeper was removed while its copy was made, and the removal did not see
    the copy: no record names it, and a new Keeper of this name would not start
    beside it. On the list of leftovers it stops nothing, if deleting it fails. *)
-let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
+let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~source ~copy =
   let open Result.Syntax in
   let forgotten =
     let* record = Record.load ~base_path ~keeper_name in
@@ -133,7 +178,7 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
         Record.update ~base_path ~keeper_name ~expected:record (fun record ->
           Some (Record.partial_copy_left ~base_path ~copy record))
       in
-      delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
+      dispose_partial ~run ~timeout_sec ~base_path ~keeper_name ~copy (Original_required source)
   in
   match forgotten with
   | Ok () -> ()
@@ -151,6 +196,10 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     let* listed = list () in
     let* () = Record.require_current ~base_path ~keeper_name ~expected in
     let record = expected in
+    let* () =
+      Record.require_listed_work_volumes ~base_path ~keeper_name ~listed
+        (Record.of_this_folder ~base_path record)
+    in
     let* () =
       check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
     in
@@ -174,11 +223,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     (* A helper of an earlier try outlives the server that started it, and
        writes only to the unfinished copy. That it is gone is read from the
        listing below. *)
-    let (_ : Unix.process_status * string * string) =
-      run ~timeout_sec
-        (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
-           ~container_name:(Helper.helper_name ~base_path ~keeper_name))
-    in
+    stop_helper ~run ~timeout_sec ~base_path ~keeper_name;
     let* users =
       Keeper_sandbox_microvm_volume_claims.apple_work_volume_users ~run ~timeout_sec ~base_path
         ~keeper_name ~volume_name:source
@@ -192,9 +237,16 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       then (
         (* The helper stop and the guest inventory can both yield. The
            volume may have become the one in use while they ran. *)
+        let* listed = list () in
+        let* () =
+          check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
+        in
         let* () = Record.require_current ~base_path ~keeper_name ~expected in
-        Microvm.remove_apple_volumes_by_names ~run ~timeout_sec
-          ~volume_names:(Option.to_list unfinished))
+        if List.exists is_unfinished listed
+        then
+          Microvm.remove_apple_volumes_by_names ~run ~timeout_sec
+            ~volume_names:(Option.to_list unfinished)
+        else Ok ())
       else Ok ()
     in
     let* original = read_original ~run ~timeout_sec ~source in
@@ -236,7 +288,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       copy
     in
     if Result.is_error made
-    then forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy;
+    then forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~source ~copy;
     made
   in
   Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_

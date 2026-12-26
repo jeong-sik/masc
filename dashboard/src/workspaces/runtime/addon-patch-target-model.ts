@@ -188,8 +188,11 @@ export async function saveTargets(
     if (!active()) return cancelled
     if (!addons.ok || !fresh.ok) return { kind: 'refused', message: '최신 설정을 읽지 못해 저장하지 않았습니다.' }
     const current = fresh.value.patches.find(p => p.id === draft.id)
-    if ((base ? !base.revision || current?.revision !== base.revision || current.toml !== base.toml : !!current)
-      || unsavedPatch()?.patch.id === draft.id
+    // An account can lose permission without the stored TOML changing.
+    const canSave = base === null
+      ? current === undefined
+      : !!base.revision && current?.access?.editable && current.revision === base.revision && current.toml === base.toml
+    if (!canSave || unsavedPatch()?.patch.id === draft.id
       || !sameInstallation(source, addons.value)
       || !stillOffered(source, initial, fresh.value, base, draft, 'before')) return stale
     state = 'sent'

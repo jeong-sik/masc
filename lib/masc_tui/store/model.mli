@@ -181,6 +181,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.
       [None] cannot acquire a target from a later catalog or read reply. *)

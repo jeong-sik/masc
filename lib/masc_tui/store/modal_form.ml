@@ -941,6 +941,7 @@ let inline_modal_for kind =
     Model.submitting = false;
     Model.submission_id = 0;
     Model.board_attachments = Drafts.empty_board_attachments;
+    Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;
     Model.skill_preview_id = None;
     Model.note_prefill_id = None;

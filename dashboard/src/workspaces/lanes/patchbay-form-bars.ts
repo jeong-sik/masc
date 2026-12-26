@@ -23,6 +23,7 @@ const typed = (onValue: (value: string) => void) => (event: SyntheticEvent<HTMLI
 
 function RenameBar(props: FormBarProps & {
   readonly form: RenameForm
+  readonly locked: boolean
   readonly onName: (name: string) => void
   readonly onDescription: (description: string) => void
 }) {
@@ -35,6 +36,7 @@ function RenameBar(props: FormBarProps & {
         className="pb-quiet-input"
         ref=${props.inputRef}
         data-testid="patchbay-rename-name"
+        readOnly=${props.locked}
         aria-label="패치 이름"
         value=${form.name}
         onInput=${typed(props.onName)}
@@ -43,13 +45,14 @@ function RenameBar(props: FormBarProps & {
         type="text"
         className="pb-quiet-input"
         data-testid="patchbay-rename-description"
+        readOnly=${props.locked}
         aria-label="패치 설명"
         placeholder="설명 (선택)"
         value=${form.description}
         onInput=${typed(props.onDescription)}
       />
       <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${form.patchId}</span>
-      <button type="submit" className="pb-btn pb-btn--primary">적용</button>
+      <button type="submit" className="pb-btn pb-btn--primary" disabled=${props.locked}>적용</button>
       <button type="button" className="pb-btn" onClick=${props.onCancel}>취소</button>
     </form>
   `
@@ -122,7 +125,7 @@ function NewGroupBar(props: FormBarProps & {
 export function FormBar({ forms, saving, onRename, onCreatePatch, onCreateGroup }: {
   readonly forms: RackForms
   readonly saving: boolean
-  readonly onRename: () => void
+  readonly onRename: (() => void) | null
   readonly onCreatePatch: () => void
   readonly onCreateGroup: () => void
 }) {
@@ -134,7 +137,8 @@ export function FormBar({ forms, saving, onRename, onCreatePatch, onCreateGroup 
         form=${rename}
         onName=${(name: string) => forms.typeRename({ name })}
         onDescription=${(description: string) => forms.typeRename({ description })}
-        onSubmit=${onRename}
+        locked=${onRename === null}
+        onSubmit=${() => onRename?.()}
         onCancel=${forms.closeRename}
       />
     `

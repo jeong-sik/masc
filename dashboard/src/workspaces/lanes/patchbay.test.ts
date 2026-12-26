@@ -4825,6 +4825,184 @@ describe('PatchbayRack DOM integration', () => {
     expect(parseToml(toml)).toMatchObject({ patch: { enabled: false } })
   })
 
+  it('keeps a missing original selected and its edits copyable, without borrowing its old rights', async () => {
+    const snapshot = blankRackSnapshot()
+    const original = { ...snapshot.patches[0]!, access: { editable: true, deletable: true, owner: null } }
+    const other = { ...original, id: 'other', name: 'other' }
+    const next: { current: PatchbaySnapshot } = { current: { ...snapshot, patches: [other] } }
+    const shown = vi.fn()
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const { send, transport } = await mountListening({ ...snapshot, patches: [original, other] }, next, shown)
+    const click = (button: Element) => act(async () => { fireEvent.click(button) })
+    await click(powerButton())
+    await click(q('patchbay-delete-btn')!)
+    expect(saveButton().disabled).toBe(false)
+    await send(patchbayChanged())
+    await waitFor(() => expect(shown).toHaveBeenLastCalledWith(null))
+    expect(patchSelect().value).toBe(original.id)
+    expect(powerButton().disabled).toBe(true)
+    expect(saveButton().disabled).toBe(true)
+    expect(q('patchbay-delete-btn')).toBeNull()
+    await click(saveButton())
+    await choosePatch(other.id)
+    expect(q('patchbay-unsaved-save')).toBeNull()
+    await click(q('patchbay-unsaved-copy')!)
+    expect(parseToml(copy.mock.calls[0]![0])).toMatchObject({ patch: { name: original.name, enabled: false } })
+    await click(q('patchbay-unsaved-cancel')!)
+    expect(leavePage()).toBe(true)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+
+    next.current = { ...snapshot, patches: [other, { ...original, revision: 'newer' }] }
+    await send(patchbayChanged())
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
+    expect(patchSelect().value).toBe(original.id)
+    expect(powerButton().getAttribute('aria-checked')).toBe('false')
+    expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('false')
+    await click(saveButton())
+    expect(transport.savePatch).toHaveBeenCalledWith(original.id, copy.mock.calls[0]![0], false, original.revision)
+  })
+
+  it('keeps an open name field copyable without applying the edit after a withdrawal', async () => {
+    const snapshot = blankRackSnapshot()
+    const withAccess = (editable: boolean) => ({
+      ...snapshot, patches: [{ ...snapshot.patches[0]!, access: { editable, deletable: false, owner: null } }],
+    })
+    const next = { current: withAccess(false) }
+    const { send, transport } = await mountListening(withAccess(true), next)
+    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
+    const field = q('patchbay-rename-name') as HTMLInputElement
+    await act(async () => { fireEvent.input(field, { target: { value: 'proposed name' } }) })
+    await send(patchbayChanged())
+    await waitFor(() => expect(field.readOnly).toBe(true))
+    const form = q('patchbay-rename-form')!
+    expect(form.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(true)
+    await act(async () => { fireEvent.submit(form) })
+    expect(field.isConnected).toBe(true)
+    expect(field.value).toBe('proposed name')
+    expect(leavePage()).toBe(false)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    next.current = withAccess(true)
+    await send(patchbayChanged())
+    await waitFor(() => expect(field.readOnly).toBe(false))
+    await act(async () => { fireEvent.submit(form) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    const [, toml] = vi.mocked(transport.savePatch).mock.calls[0]!
+    expect(parseToml(toml)).toMatchObject({ patch: { name: 'proposed name' } })
+  })
+
+  it('uses the current owner to decide whether a dirty patch can take approval rules', async () => {
+    const snapshot = blankRackSnapshot()
+    const withOwner = (owner: { id: string; mine: boolean } | null): PatchbaySnapshot => ({
+      ...snapshot, configuredKeeperNames: ['b-1'],
+      outsideTextPolicy: { readable: true, problems: [], writers: ['guest'], effects: ['runs_code'] },
+      patches: [{ ...snapshot.patches[0]!, access: { editable: true, deletable: true, owner } }],
+    })
+    const next = { current: withOwner({ id: 'user-1', mine: true }) }
+    const { send } = await mountListening(withOwner(null), next)
+    const add = () => container.querySelector<HTMLButtonElement>('.pb-approval button')
+    await act(async () => { fireEvent.click(powerButton()) })
+    expect(add()?.disabled).toBe(false)
+    await send(patchbayChanged())
+    await waitFor(() => expect(add()).toBeNull())
+    expect(saveButton().disabled).toBe(false)
+    next.current = withOwner(null)
+    await send(patchbayChanged())
+    await waitFor(() => expect(add()?.disabled).toBe(false))
+    expect(powerButton().getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('waits for the first listing before a restored draft can write its original', async () => {
+    const snapshot = blankRackSnapshot()
+    const original = { ...snapshot.patches[0]!, access: { editable: true, deletable: true, owner: null } }
+    keepUnsavedPatch({ ...original, enabled: false }, false)
+    const transport = makeMockTransport([])
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    vi.mocked(transport.loadSnapshot).mockImplementationOnce(async () => {
+      await pending
+      return ok({ ...snapshot, patches: [original] })
+    })
+    await act(async () => {
+      render(h(PatchbayRack, { isAdmin: true, canWrite: true, transport }), { container })
+    })
+    expect(patchSelect().value).toBe(original.id)
+    expect(saveButton().disabled).toBe(true)
+    expect(q('patchbay-delete-btn')).toBeNull()
+    await act(async () => { fireEvent.click(saveButton()) })
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { finish() })
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
+    await act(async () => { fireEvent.click(saveButton()) })
+    expect(transport.savePatch).toHaveBeenCalledWith(original.id, expect.any(String), false, original.revision)
+  })
+
+  it('withdraws a selected preset overwrite when its original leaves the listing', async () => {
+    const snapshot = blankRackSnapshot()
+    const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
+    const original = { ...starter.patch, revision: 'seen', access: { editable: true, deletable: true, owner: null } }
+    const { send, transport } = await mountListening({ ...snapshot, patches: [original] }, { current: snapshot })
+    const click = (id: string) => act(async () => { fireEvent.click(q(id)!) })
+    await click('pb-preset-menu-btn')
+    await click(`pb-preset-${starter.templateId}`)
+    await click('pb-preset-apply')
+    await click('pb-preset-mode-overwrite')
+    expect((q('pb-preset-mode-overwrite') as HTMLInputElement).checked).toBe(true)
+    await send(patchbayChanged())
+    await waitFor(() => expect(q('pb-preset-mode-overwrite')).toBeNull())
+    await click('pb-preset-sheet-submit')
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+    const [id, toml, creating, revision] = vi.mocked(transport.savePatch).mock.calls[0]!
+    expect(id).not.toBe(original.id)
+    expect([creating, revision]).toEqual([true, undefined])
+    expect(parseToml(toml)).toMatchObject({ patch: { enabled: false } })
+  })
+
+  it.each(['missing', 'denied', 'replaced', 'unchanged'] as const)(
+    'rechecks a preset overwrite between group writes when the original is %s',
+    async (change) => {
+      const snapshot = blankRackSnapshot()
+      const original = { ...snapshot.patches[0]!, id: 'preset-it-studio',
+        access: { editable: true, deletable: true, owner: null } }
+      const first = { ...snapshot, patches: [original] }
+      const next: { current: PatchbaySnapshot } = { current: {
+        ...snapshot, patches: change === 'missing' ? [] : [{
+          ...original,
+          revision: change === 'replaced' ? 'changed' : original.revision,
+          access: { ...original.access, editable: change !== 'denied' },
+        }],
+      } }
+      const { send, transport } = await mountListening(first, next)
+      let finish!: () => void
+      const pending = new Promise<void>((resolve) => { finish = resolve })
+      vi.mocked(transport.saveGroup).mockImplementationOnce(async input => {
+        await pending
+        return ok({ kind: 'saved', group: {
+          ...input, members: [], outJacks: [], checks: [], checkRuns: null, requiredIdentities: [],
+        } })
+      })
+      for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply',
+        'pb-preset-mode-overwrite', 'pb-preset-sheet-submit']) {
+        await act(async () => { fireEvent.click(q(id)!) })
+      }
+      expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+      await send(patchbayChanged())
+      // Access returning before the receipt cannot authorize the rest of a stopped apply.
+      next.current = first
+      await send(patchbayChanged())
+      await act(async () => { finish() })
+      if (change === 'unchanged') {
+        expect(transport.savePatch).toHaveBeenCalledWith(original.id, expect.any(String), false, original.revision)
+        return
+      }
+      expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+      expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      expect(q('pb-preset-sheet-error')?.textContent).toContain('그룹 생성 1개')
+      expect((q('pb-preset-mode-new') as HTMLInputElement).checked).toBe(true)
+    },
+  )
+
   it('drops a pending deletion when permission is withdrawn even if the revision is unchanged', async () => {
     const snapshot = blankRackSnapshot()
     const withAccess = (deletable: boolean) => ({

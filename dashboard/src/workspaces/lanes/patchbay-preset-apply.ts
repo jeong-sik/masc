@@ -1,8 +1,10 @@
 /** Applying a preset: what the sheet asks, what a press on 적용 would save, and the writes in order. */
 
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { isEpochCurrent } from '../../core/auth'
 import { mergeApprovalRules } from './patchbay-approval-rules'
 import { recordSavedPatch } from './patchbay-cable-activity'
+import { storedTarget, type OverwriteBlock } from './patchbay-edit-rights'
 import { sameEffectFilter } from './patchbay-effect-filter'
 import { sameGate } from './patchbay-gate'
 import { forgetUnwiredHidden } from './patchbay-hidden-modules'
@@ -109,7 +111,7 @@ export interface PresetPlan {
   readonly target: NonNullable<PatchbayPatch['editBase']>['current']
   readonly copyId: string
   /** Why overwriting the original is not offered. */
-  readonly copyOnly: 'held-draft' | 'read-only' | null
+  readonly copyOnly: 'held-draft' | OverwriteBlock | null
   readonly savesCopy: boolean
   /** The approval rules of the replaced patch. They stay, ahead of the preset's own. */
   readonly keptRules: NonNullable<PatchbayPatch['outsideText']>
@@ -141,7 +143,7 @@ function planPreset(input: {
   readonly boundPatch: PatchbayPatch | null
   readonly outputBlocked: boolean
   readonly heldDraftId: string | undefined
-  readonly listedAccess: PatchbayPatch['access']
+  readonly listed: PatchbayPatch | undefined
   readonly takenPatchIds: readonly string[]
   readonly mode: PresetSaveMode
 }): PresetPlan {
@@ -149,9 +151,8 @@ function planPreset(input: {
   const { id } = preset.patch
   const shown = draft !== null && draft.id === id ? draft : null
   const target = shown?.editBase?.current ?? null
-  const access = input.listedAccess ?? target?.access
   const copyOnly = id === heldDraftId ? 'held-draft'
-    : target !== null && access?.editable === false ? 'read-only' : null
+    : target === null ? null : storedTarget(input.listed).block
   const savesCopy = copyOnly !== null || (target !== null && input.mode === 'new')
   const keptRules = savesCopy ? [] : target?.outsideText ?? []
   const raw = input.boundPatch ?? shown ?? preset.patch
@@ -226,8 +227,8 @@ type PresetWriteResult =
       readonly message: string
       /** What a toast puts before the message. Null for no toast. */
       readonly toastLead: string | null
-      /** The chosen installation changed: the ports are worth reading again. */
-      readonly outputsChanged: boolean
+      /** A prerequisite changed. Refresh the list after the last accepted write. */
+      readonly reread: boolean
       readonly written: PresetProgress
     }
 
@@ -240,26 +241,24 @@ async function writePreset(job: {
   /** Null leaves the groups alone. */
   readonly roster: PresetRoster | null
   readonly assignsKeepers: boolean
-  readonly stillCurrent: () => boolean
+  readonly stopReason: () => string | null
   readonly mountedRef: RefObject<boolean>
   readonly onProgress: (text: string) => void
 }): Promise<PresetWriteResult> {
-  const { transport, patch, roster, stillCurrent, mountedRef, onProgress } = job
+  const { transport, patch, roster, mountedRef, onProgress } = job
   const groups: PatchbayGroup[] = []
   const seats: Seat[] = []
   const written = { groups, seats }
   const failed = (message: string, toastLead: string | null = null): PresetWriteResult =>
-    ({ kind: 'failed', message, toastLead, outputsChanged: false, written })
-  const outputsChanged: PresetWriteResult = {
-    kind: 'failed',
-    message: '설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.',
-    toastLead: null,
-    outputsChanged: true,
-    written,
+    ({ kind: 'failed', message, toastLead, reread: false, written })
+  const interrupted = (): PresetWriteResult | null => {
+    const message = job.stopReason()
+    return message === null ? null : { kind: 'failed', message, toastLead: null, reread: true, written }
   }
 
   for (const [i, spec] of (roster?.creating ?? []).entries()) {
-    if (!stillCurrent()) return outputsChanged
+    const stop = interrupted()
+    if (stop) return stop
     onProgress(`그룹 생성 중 (${i + 1}/${roster?.creating.length})…`)
     const res = await transport.saveGroup({
       id: spec.id,
@@ -279,7 +278,8 @@ async function writePreset(job: {
 
   const moves = job.assignsKeepers ? roster?.moves ?? [] : []
   for (const [i, [keeperName, groupId]] of moves.entries()) {
-    if (!stillCurrent()) return outputsChanged
+    const stop = interrupted()
+    if (stop) return stop
     if (transport.setKeeperGroup === undefined) return failed('Keeper 배정 API가 준비되지 않았습니다')
     onProgress(`Keeper 배정 중 (${i + 1}/${moves.length})…`)
     const res = await transport.setKeeperGroup(keeperName, groupId)
@@ -289,7 +289,8 @@ async function writePreset(job: {
     seats.push({ keeperName, groupId })
   }
 
-  if (!stillCurrent()) return outputsChanged
+  const stop = interrupted()
+  if (stop) return stop
   onProgress('패치 저장 중…')
   const res = await transport.savePatch(patch.id, renderPatchToml(patch), job.creating, job.revision)
   if (!mountedRef.current) return { kind: 'left' }
@@ -357,10 +358,15 @@ export function usePresetApplication(input: {
     boundPatch: outputs?.patch ?? null,
     outputBlocked,
     heldDraftId: setAside?.dirty ? setAside.draft?.id : undefined,
-    listedAccess: snapshot?.patches.find(patch => patch.id === preset.patch.id)?.access,
+    listed: snapshot?.patches.find(patch => patch.id === preset.patch.id),
     takenPatchIds: input.takenPatchIds,
     mode: sheet.mode,
   })
+  // An overwrite choice expires on a withdrawal. A later listing cannot choose it again for the reader.
+  const { setMode } = sheet
+  useEffect(() => {
+    if (plan?.copyOnly != null) setMode('new')
+  }, [plan?.copyOnly, setMode])
   const isPersonal = (name: string) => bindsOutputs && input.personalKeepers?.has(name) === true
   const roster = shown !== null && snapshot !== null
     ? presetRoster(snapshot.groups, snapshot.refusedGroups, outputs?.groups ?? shown.groups,
@@ -377,7 +383,8 @@ export function usePresetApplication(input: {
   }
 
   const apply = async (assignsKeepers: boolean) => {
-    if (preset === null || plan === null || plan.patch === null || !input.canWrite || saving || groupReadBlocked) return
+    if (preset === null || plan === null || plan.patch === null || !input.canWrite || saving || groupReadBlocked
+      || sync.duringApplyRef.current) return
     if (assignsKeepers && roster?.invalid.length) return
     const { patch, target } = plan
     const creating = target === null || plan.savesCopy
@@ -391,23 +398,40 @@ export function usePresetApplication(input: {
     writes.setSaving(true)
     sheet.setError(null)
     writes.setNotice(null)
-    sync.portsDuringApplyRef.current = undefined
-    const result = await writePreset({
-      transport,
-      patch,
-      creating,
-      revision,
-      roster,
-      assignsKeepers,
-      stillCurrent: () => outputs === null || outputs.stillCurrent(sync.portsDuringApplyRef.current),
-      mountedRef,
-      onProgress: sheet.setProgress,
-    })
+    // Never turn a submitted overwrite into a copy mid-apply. Stop after any accepted group or seat,
+    // even if a second read restores access before its receipt arrives.
+    const outputChange = '설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.'
+    let withdrawal: string | null = null
+    sync.duringApplyRef.current = (read) => {
+      if (withdrawal !== null) return
+      if (!creating) {
+        const listed = read?.patches.find(p => p.id === patch.id)
+        if (storedTarget(listed).block !== null || listed?.revision !== revision) {
+          withdrawal = '원본이나 편집 권한을 다시 확인해야 해서 적용을 멈췄습니다. 목록에서 원본을 확인해 주세요.'
+          setMode('new')
+          return
+        }
+      }
+      if (outputs && (!read || !outputs.stillCurrent(read.availableAddons))) withdrawal = outputChange
+    }
+    let result: PresetWriteResult
+    try {
+      result = await writePreset({
+        transport, patch, creating, revision, roster, assignsKeepers, mountedRef,
+        stopReason: () => {
+          if (!isEpochCurrent(input.epoch)) return '세션이 바뀌어 적용을 멈췄습니다.'
+          return withdrawal ?? (outputs && !outputs.stillCurrent() ? outputChange : null)
+        },
+        onProgress: sheet.setProgress,
+      })
+    } finally {
+      sync.duringApplyRef.current = null
+    }
     if (result.kind === 'left') return
     const { groups, seats } = result.written
 
     if (result.kind === 'failed') {
-      if (result.outputsChanged) sync.readAfterWrite()
+      if (result.reread) sync.readAfterWrite()
       if (groups.length > 0 || seats.length > 0) {
         store.update((prev) => prev && { ...prev, groups: mergeGroupAndRoleProgress(prev.groups, groups, seats) })
       }

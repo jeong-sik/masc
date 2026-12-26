@@ -32,6 +32,7 @@ export interface CableConnectionInput {
   readonly utilities: readonly PatchbayUtility[]
   readonly gateContext: GateEvalContext
   readonly isAdmin: boolean
+  readonly owned: boolean
   readonly peerEnabledPatches: readonly PatchbayPatch[]
   readonly takenPatchIds: readonly string[]
   /** Whether something rings each 내보냄 jack, as far as the server says. */
@@ -50,12 +51,11 @@ export interface CableConnectionInput {
 
 export function useCableConnection(input: CableConnectionInput) {
   const {
-    desk, focus, forms, preview, cables, utilities, gateContext, isAdmin, peerEnabledPatches, takenPatchIds,
+    desk, focus, forms, preview, cables, utilities, gateContext, isAdmin, owned, peerEnabledPatches, takenPatchIds,
     producedByJack, blockedReason, groupNameById, utilById, chassisEl,
   } = input
   const { draft } = desk
   const { armedOutJack, hoveredInJack, pointer, dropCable } = focus
-  const owned = draft?.access?.owner != null
   const blockedToastRef = useRef<number | null>(null)
 
   /** Picks up a cable at a 내보냄 jack. Holding a cable changes no patch.

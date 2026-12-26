@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
+import { worldMemoryHash } from '../knowledge/world-memory-location'
 import type { Citation, Feedback, Fraction, StudyResults, Verdict } from './study-results'
 import './study.css'
 
@@ -18,17 +19,18 @@ function sourceLink({ kind, pin }: Citation): string | null {
   const id = split > 0 ? pin.slice(0, split) : null
   if (id === '.' || id === '..') return null
   switch (kind) {
-    case 'wiki_page': return id && entityPath(ROUTE.knowledgeWiki, id)
+    case 'world_fact': return id && worldMemoryHash({ kind: 'claim', id })
+    case 'wiki_page': return id && `#${entityPath(ROUTE.knowledgeWiki, id)}`
     case 'artifact': {
       const rev = pin.slice(split + 1)
-      return id && `${entityPath(ROUTE.knowledgeArtifacts, id)}?revision=${encodeURIComponent(rev)}`
+      return id && `#${entityPath(ROUTE.knowledgeArtifacts, id)}?revision=${encodeURIComponent(rev)}`
     }
-    case 'task': return id && entityPath(ROUTE.workTasks, id)
-    case 'goal': return id && entityPath(ROUTE.workGoals, id)
+    case 'task': return id && `#${entityPath(ROUTE.workTasks, id)}`
+    case 'goal': return id && `#${entityPath(ROUTE.workGoals, id)}`
     case 'board_comment':
     case 'board_post': {
       const [post] = pin.split('/')
-      return post && post !== '.' && post !== '..' ? entityPath(ROUTE.knowledgeBoard, post) : null
+      return post && post !== '.' && post !== '..' ? `#${entityPath(ROUTE.knowledgeBoard, post)}` : null
     }
     default: return null
   }
@@ -57,7 +59,7 @@ function AnswerNote({ entry, onLeave }: { entry: Feedback; onLeave: () => void }
             <blockquote>${citation.quote}</blockquote>
             <figcaption>
               ${href
-                ? html`<a href=${`#${href}`} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
+                ? html`<a href=${href} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
                 : citation.source}
               <code>${citation.pin}</code>
             </figcaption>

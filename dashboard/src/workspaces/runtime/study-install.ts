@@ -11,6 +11,7 @@ const STARTING_SOURCES = [
   { kind: 'artifacts', label: '게시된 공유 Artifact', visibilities: ['shared'] },
   { kind: 'tasks', label: 'Task' },
   { kind: 'goals', label: 'Goal' },
+  { kind: 'world_memory', label: 'World Memory 공유 항목' },
 ] as const satisfies readonly (RecordSpec & { label: string })[]
 
 type Option = typeof STARTING_SOURCES[number]
@@ -64,6 +65,7 @@ export function StudyInstallFields({ settings, disabled, onChange }: {
         `)}
       </div>
       <small>선택한 자료의 본문과 풀이 기록은 출제·채점 모델로 전송될 수 있습니다.
+        World Memory는 현재 공유 중인 변경만 읽습니다. 읽은 내용은 퀴즈 기록에 남습니다.
         저장소, GitHub PR, 비공개 자료는 등록 후 ‘기록 권한’에서 추가할 수 있습니다.</small>
       <div className="study-switch">
         <label>문제 언어

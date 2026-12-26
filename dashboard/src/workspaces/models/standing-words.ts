@@ -2,7 +2,7 @@
 
 import type { BilingualCopy } from '../../lib/copy'
 import { accountsFor, everyStep, haltOf, serviceNamed, type ModelAccount, type ModelCall, type ModelService, type ModelSettings, type ModelStanding, type ModelStep } from './model-types'
-import { clockWords } from './words'
+import { backWords, clockWords } from './words'
 
 /** `rest` is called again without anybody's help, `bad` waits for a person. */
 export type Tone = 'ok' | 'rest' | 'bad' | 'off'
@@ -144,7 +144,7 @@ function returnWords(until: ModelStanding['until'], now: number): BilingualCopy 
   const when = clockWords(until.at, now)
   switch (until.by) {
     case 'PROVIDER':
-      return { ko: `${when.ko}에 다시 사용 가능합니다`, en: `Available again at ${when.en}` }
+      return backWords(until.at, now)
     case 'MASC':
       return { ko: `${when.ko}까지 후순위로 호출합니다`, en: `Called last until ${when.en}` }
     // Whoever set the time, it is over by then.

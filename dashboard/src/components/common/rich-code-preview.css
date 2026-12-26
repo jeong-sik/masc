@@ -227,7 +227,7 @@
 .rich-synth-seek {
   flex: 1 1 120px;
   min-width: 100px;
-  accent-color: var(--accent-brass-bright, var(--accent));
+  accent-color: var(--brass-1);
 }
 
 .rich-synth-time {

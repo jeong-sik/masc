@@ -93,6 +93,17 @@ val link_first_lines : rendered_line list -> (string * int) list
 (** Each distinct link target in [lines], with the index of the first line it
     is on, in reading order. *)
 
+val draw_lines :
+  Cell_grid.t ->
+  rect:Rect.t ->
+  theme:Theme.t ->
+  ?osc8:bool ->
+  ?scroll:int ->
+  rendered_line list ->
+  int
+(** Draw prepared lines with the same scrolling as {!draw}. Literal text
+    can share a scrollable area with Markdown without entering the parser. *)
+
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->

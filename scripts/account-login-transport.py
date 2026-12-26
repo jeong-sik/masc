@@ -244,7 +244,7 @@ if __name__ == '__main__':
         if not command:
             raise ValueError('invalid invocation')
         run(command, size)
-    except (OSError, termios.error, ValueError, TypeError, KeyError):
+    except (OSError, subprocess.SubprocessError, termios.error, ValueError, TypeError, KeyError):
         # No traceback, argv, input, or provider diagnostics in server logs.
         emit('transport_error')
         sys.exit(1)

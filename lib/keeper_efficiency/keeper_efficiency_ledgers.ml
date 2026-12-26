@@ -51,7 +51,7 @@ module Date_map = Map.Make (String)
 
 type month = {
   days : day Date_map.t;
-  unsaved_bytes : int;  (** Rows counted since the month was last saved. *)
+  unsaved_bytes : int;  (** Rows counted since the last save was tried. *)
 }
 
 let nothing_read = { days = Date_map.empty; unsaved_bytes = 0 }
@@ -121,19 +121,25 @@ let load path =
   | Some content ->
     (match Result.bind (Json_util.parse content) days_of_json with
      | Ok days -> Ok { nothing_read with days }
-     | Error _ -> Ok nothing_read)
+     | Error detail ->
+       Log.Metrics.warn "efficiency month %s is counted again from the ledgers: %s" path detail;
+       Ok nothing_read)
   | exception Sys_error detail -> Error ("saved efficiency month: " ^ detail)
 ;;
 
-(* A failed save leaves the bytes unsaved, so the next read tries again. *)
+(* A month that is not saved is only counted again after a restart, so a failed
+   save does not fail the read. *)
 let save path days =
+  let failed detail = Log.Metrics.warn "efficiency month %s was not saved: %s" path detail in
   match
     Fs_compat.mkdir_p (Filename.dirname path);
     Fs_compat.save_file_atomic path (Yojson.Safe.to_string (days_to_json days))
   with
-  | Ok () -> true
-  | Error _ -> false
-  | exception (Sys_error _ | Unix.Unix_error _) -> false
+  | Ok () -> ()
+  | Error detail -> failed detail
+  | exception Sys_error detail -> failed detail
+  | exception Unix.Unix_error (error, operation, argument) ->
+    failed (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error))
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -277,9 +283,10 @@ let months : (string, month) Hashtbl.t = Hashtbl.create kept_months
 
 let keep path month =
   let month =
-    if month.unsaved_bytes >= save_after_bytes && save path month.days
-    then { month with unsaved_bytes = 0 }
-    else month
+    if month.unsaved_bytes < save_after_bytes then month
+    else (
+      save path month.days;
+      { month with unsaved_bytes = 0 })
   in
   if Hashtbl.length months >= kept_months && not (Hashtbl.mem months path)
   then Hashtbl.reset months;
@@ -316,7 +323,7 @@ let rec read_days ~masc_root ~path ~dates month =
 
 let dates_of month =
   List.init 31 (fun day -> Printf.sprintf "%s-%02d" month (day + 1))
-  |> List.filter (fun date -> Option.is_some (Dated_jsonl_layout.parse_date date))
+  |> List.filter (fun date -> Option.is_some (Dated_jsonl.Layout.parse_date date))
 ;;
 
 (* A read suspends while it holds its turn: a file is read by a system-thread

@@ -16,6 +16,7 @@
   fs_compat
   masc_core
   masc_cost_ledger
+  masc_log
   masc_tool_types
   masc_types
   unix

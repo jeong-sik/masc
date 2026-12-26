@@ -357,8 +357,28 @@ let calls_of root ~keeper =
      | None -> 0)
 ;;
 
+(* A per-request row of a gateway that reports its own spend. *)
+let append_gateway_row costs ~agent ~turn ?(cost_usd = 0.0) ?billing_source ?list_cost_usd
+    ?allowance_usd projection =
+  Dated_jsonl.append costs
+    (CL.to_json
+       ~extra_fields:
+         (Gateway_spend_fields.to_fields
+            (Some { Gateway_spend_fields.billing_source; list_cost_usd; allowance_usd }))
+       (cost_row ~agent ~turn ~input_tokens:10 ~output_tokens:5 ~cost_usd projection))
+;;
+
+let gateway_row (window : KE.Gateway_spend.window) ~keeper ~billing_source =
+  List.find_opt
+    (fun (row : KE.Gateway_spend.row) ->
+       String.equal row.KE.Gateway_spend.keeper keeper
+       && Option.equal String.equal row.KE.Gateway_spend.billing_source billing_source)
+    window.KE.Gateway_spend.rows
+;;
+
 let counted_once_tests =
   let tool_file root = today_day_file (Filename.concat root "tool_calls") in
+  let cost_file root = today_day_file (Filename.concat root "costs") in
   let saved_file root =
     Filename.concat root (Printf.sprintf "%s/%s.json" KE.cache_dirname (today_month ()))
   in
@@ -386,6 +406,14 @@ let counted_once_tests =
       with_masc_root (fun parent ->
           let root = Filename.concat parent "first" in
           Unix.mkdir root 0o755;
+          let costs = costs_store root in
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ "cache_read_tokens", `Int 75; "cache_creation_tokens", `Int 5 ]
+               (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:100 ~output_tokens:10
+                  ~cost_usd:0.5 Resolved));
+          append_gateway_row costs ~agent:"polisher" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
           Dated_jsonl.append (tool_store root) (tool_row ());
           check int "a short read" 1 (calls_of root ~keeper:"polisher");
           check bool "is not worth a save" false (Sys.file_exists (saved_file root));
@@ -393,13 +421,62 @@ let counted_once_tests =
           check int "a long one" 2 (calls_of root ~keeper:"polisher");
           check bool "is saved" true (Sys.file_exists (saved_file root));
           blot_out (tool_file root);
+          blot_out (cost_file root);
           (* Months are remembered by path, so under another name the same
              files are what a new process finds. *)
           let restarted = Filename.concat parent "restarted" in
           Unix.rename root restarted;
           Dated_jsonl.append (tool_store restarted) (tool_row ());
+          Dated_jsonl.append (costs_store restarted)
+            (CL.to_json
+               (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:20 ~output_tokens:2
+                  ~cost_usd:0.25 Resolved));
           check int "the saved rows and the new one" 3
-            (calls_of restarted ~keeper:"polisher")) )
+            (calls_of restarted ~keeper:"polisher");
+          let view =
+            KE.read_month ~masc_root:restarted ~month:(today_month ()) |> Result.get_ok
+          in
+          let polisher = keeper_row view "polisher" |> Option.get in
+          check int "a turn of the saved month is the same turn" 1 polisher.KE.turns;
+          near "cost" 0.75 polisher.KE.cost_usd;
+          check (option int) "cache reads" (Some 75) polisher.KE.cache_read_tokens;
+          let window =
+            KE.read_gateway_spend_window ~masc_root:restarted ~now:(Unix.time ()) ~days:1
+            |> Result.get_ok
+          in
+          let gateway =
+            gateway_row window ~keeper:"polisher" ~billing_source:(Some "go-plus") |> Option.get
+          in
+          near "gateway allowance" 0.25
+            gateway.KE.Gateway_spend.allowance_usd) )
+  ; ( "rows written and files renamed during the reads are each counted once"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let files = 20 in
+          let rows_per_file = 20 in
+          let written = Atomic.make false in
+          let write () =
+            Fun.protect ~finally:(fun () -> Atomic.set written true) (fun () ->
+                for file = 1 to files do
+                  for _ = 1 to rows_per_file do
+                    Dated_jsonl.append (tool_store root) (tool_row ())
+                  done;
+                  let current = tool_file root in
+                  Unix.rename current
+                    (Printf.sprintf "%s.%03d.jsonl" (Filename.remove_extension current) file)
+                done)
+          in
+          let writer = Thread.create write () in
+          let rec read_along last =
+            let calls = calls_of root ~keeper:"polisher" in
+            check bool "no row is counted twice, and none is taken back" true
+              (last <= calls && calls <= files * rows_per_file);
+            if not (Atomic.get written) then read_along calls
+          in
+          read_along 0;
+          Thread.join writer;
+          check int "every row" (files * rows_per_file) (calls_of root ~keeper:"polisher")) )
   ; ( "a saved month that does not decode is counted from the ledgers"
     , `Quick
     , fun () ->
@@ -567,25 +644,6 @@ let cache_and_window_tests =
              { past_view with month = KE.month_of_unix_time nov_2026_unix }
            = KE.Month_mtd) )
   ]
-
-(* A per-request row of a gateway that reports its own spend. *)
-let append_gateway_row costs ~agent ~turn ?(cost_usd = 0.0) ?billing_source ?list_cost_usd
-    ?allowance_usd projection =
-  Dated_jsonl.append costs
-    (CL.to_json
-       ~extra_fields:
-         (Gateway_spend_fields.to_fields
-            (Some { Gateway_spend_fields.billing_source; list_cost_usd; allowance_usd }))
-       (cost_row ~agent ~turn ~input_tokens:10 ~output_tokens:5 ~cost_usd projection))
-;;
-
-let gateway_row (window : KE.Gateway_spend.window) ~keeper ~billing_source =
-  List.find_opt
-    (fun (row : KE.Gateway_spend.row) ->
-       String.equal row.KE.Gateway_spend.keeper keeper
-       && Option.equal String.equal row.KE.Gateway_spend.billing_source billing_source)
-    window.KE.Gateway_spend.rows
-;;
 
 let utc_day time =
   let tm = Unix.gmtime time in

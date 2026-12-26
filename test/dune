@@ -371,7 +371,7 @@
 (test
  (name test_keeper_efficiency)
  (modules test_keeper_efficiency)
- (libraries masc_test_deps masc.agent_core.os_mutex eio_posix))
+ (libraries masc_test_deps masc.agent_core.os_mutex eio_posix threads.posix))
 
 (test
  (name test_keeper_verdict_readership)

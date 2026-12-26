@@ -30,6 +30,17 @@ describe('createFocusScope', () => {
     document.body.innerHTML = ''
   })
 
+  it('gives the focus back to what had it inside a shadow root', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const inside = document.createElement('button')
+    host.attachShadow({ mode: 'open' }).appendChild(inside)
+    inside.focus()
+    const scope = createFocusScope({ containerRef: () => container })
+    scope.activate()
+    scope.deactivate()
+    expect(host.shadowRoot?.activeElement).toBe(inside)
+  })
+
   it('tabbables() collects focusable descendants in DOM order, skipping disabled', () => {
     const scope = createFocusScope({ containerRef: () => container })
     const ids = scope.tabbables().map((el) => el.id)

@@ -182,6 +182,10 @@ const PENDING_FIELDS: ReadonlySet<string> = new Set([
 ])
 const PENDING_FIELDS_COUNT = 46
 
+/** The card over a Lanes look and the field in it wear the colours of that look (SPEC 4.3), so they do not move to the tokens. */
+const LOOK_CARDS: readonly string[] = ['lk-card']
+const LOOK_FIELDS: readonly string[] = ['lk-field']
+
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 
 // On mobile (#60936/#60937), tool calls inside an opened activity group or turn subgroup render
@@ -309,13 +313,16 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
 
   it('names every card and field class as migrated or pending, and pins how many are pending', () => {
     const cards = classNamesMatching(RULES, CARD_NAME)
-    const migratedCards = new Set([...CARDS, ...INSETS])
-    expect([...cards].filter((n) => !migratedCards.has(n) && !PENDING_CARDS.has(n)).sort()).toEqual([])
+    const named = new Set([...CARDS, ...INSETS, ...LOOK_CARDS])
+    expect([...cards].filter((n) => !named.has(n) && !PENDING_CARDS.has(n)).sort()).toEqual([])
+    expect(LOOK_CARDS.filter((n) => !cards.has(n))).toEqual([])
     expect([...PENDING_CARDS].filter((n) => !cards.has(n)).sort()).toEqual([])
     expect(PENDING_CARDS.size).toBe(PENDING_CARDS_COUNT)
 
     const fields = classNamesMatching(RULES, FIELD_NAME)
-    expect([...fields].filter((n) => !ALL_MIGRATED_FIELDS.includes(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
+    const namedFields = new Set([...ALL_MIGRATED_FIELDS, ...LOOK_FIELDS])
+    expect([...fields].filter((n) => !namedFields.has(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
+    expect(LOOK_FIELDS.filter((n) => !fields.has(n))).toEqual([])
     expect([...PENDING_FIELDS].filter((n) => !fields.has(n)).sort()).toEqual([])
     expect(PENDING_FIELDS.size).toBe(PENDING_FIELDS_COUNT)
   })

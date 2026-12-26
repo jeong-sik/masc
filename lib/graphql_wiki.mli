@@ -18,6 +18,9 @@ type authorized =
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** Execute on a pool domain ([Graphql_execution.create]'s
+            [pool_fields]): the roots and [WikiPage.detail] read the page files,
+            and every other field takes its value from what was read. *)
   ; mutation_fields : ('ctx, unit) Gql_field_error.Schema.field list
   ; wiki_page_typ : ('ctx, wiki_page_view option) Gql_field_error.Schema.typ
   ; load_wiki_page_node :

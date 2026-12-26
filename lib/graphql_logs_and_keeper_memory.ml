@@ -414,12 +414,17 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
 (* GraphQL schema builders (polymorphic in ['ctx]; all enums inside!)        *)
 (* ========================================================================= *)
 
-let make_fields (type ctx)
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Schema.field list
+  ; pool_fields : ('ctx, unit) Schema.field list
+  }
+
+let make_bundle (type ctx)
     ~(authorize :
        ctx ->
        parent:string ->
        field:string ->
-       (authorized, Gql_field_error.t) result) =
+       (authorized, Gql_field_error.t) result) : ctx bundle =
   (* --- Logs enums & objects --- *)
   let dashboard_log_level_enum =
     Schema.enum "DashboardLogLevel"
@@ -2394,8 +2399,9 @@ let make_fields (type ctx)
             ~resolve:(fun _ (v : memory_health_answer) -> v.totals)
         ]
   in
-  (* --- 7 Query fields --- *)
-  [ Schema.io_field "dashboardLogs"
+  (* --- Query fields --- *)
+  let dashboard_logs_field =
+    Schema.io_field "dashboardLogs"
       ~typ:(Schema.non_null dashboard_logs_typ)
       ~args:
         Arg.
@@ -2413,7 +2419,9 @@ let make_fields (type ctx)
         let* auth = authorize info.ctx ~parent:"Query" ~field:"dashboardLogs" in
         read_dashboard_logs ~config:auth.config ~limit ~level ~module_filter
           ~since_seq ~before_seq ~category ~exclude_category ~installation)
-  ; Schema.io_field "keeperSandboxLogs"
+  in
+  let keeper_sandbox_logs_field =
+    Schema.io_field "keeperSandboxLogs"
       ~typ:(Schema.non_null sandbox_logs_result_typ)
       ~args:
         Arg.
@@ -2433,7 +2441,9 @@ let make_fields (type ctx)
             Ok (slr_as_meta_read_failed (keeper, detail))
         | Error (Sandbox_logs_backend_failed detail) ->
             Ok (slr_as_backend_failed (keeper, detail)))
-  ; Schema.io_field "keeperMemoryFacts"
+  in
+  let keeper_memory_facts_field =
+    Schema.io_field "keeperMemoryFacts"
       ~typ:(Schema.non_null memory_facts_typ)
       ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
       ~resolve:(fun info () keeper ->
@@ -2442,7 +2452,9 @@ let make_fields (type ctx)
         in
         let* () = require_readable_keeper auth keeper in
         Ok (Keeper_memory_facts.read ~config:auth.config ~keeper))
-  ; Schema.io_field "keeperMemoryJournal"
+  in
+  let keeper_memory_journal_field =
+    Schema.io_field "keeperMemoryJournal"
       ~typ:(Schema.non_null journal_result_typ)
       ~args:
         Arg.
@@ -2463,7 +2475,9 @@ let make_fields (type ctx)
         with
         | Ok journal -> Ok (jr_as_snapshot journal)
         | Error error -> Ok (jr_as_read_error (keeper, error)))
-  ; Schema.io_field "keeperMemoryOsInternals"
+  in
+  let keeper_memory_os_internals_field =
+    Schema.io_field "keeperMemoryOsInternals"
       ~typ:(Schema.non_null memory_os_internals_typ)
       ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
       ~resolve:(fun info () keeper ->
@@ -2472,7 +2486,9 @@ let make_fields (type ctx)
         in
         let* () = require_readable_keeper auth keeper in
         Ok (Keeper_memory_internals.read ~config:auth.config ~keeper))
-  ; Schema.io_field "keeperPersonalMemory"
+  in
+  let keeper_personal_memory_field =
+    Schema.io_field "keeperPersonalMemory"
       ~typ:(Schema.non_null personal_memory_result_typ)
       ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
       ~resolve:(fun info () keeper ->
@@ -2487,7 +2503,9 @@ let make_fields (type ctx)
         | Ok None -> Ok (pmr_as_absent keeper)
         | Ok (Some inventory) -> Ok (pmr_as_present (keeper, inventory))
         | Error error -> Ok (pmr_as_read_error (keeper, error)))
-  ; Schema.io_field "keeperMemoryHealth"
+  in
+  let keeper_memory_health_field =
+    Schema.io_field "keeperMemoryHealth"
       ~typ:(Schema.non_null memory_health_typ)
       ~args:Arg.[ Arg.arg "keeper" ~typ:Arg.string ]
       ~resolve:(fun info () keeper ->
@@ -2495,7 +2513,24 @@ let make_fields (type ctx)
           authorize info.ctx ~parent:"Query" ~field:"keeperMemoryHealth"
         in
         read_keeper_memory_health ~auth ~keeper)
-  ]
+  in
+  { query_fields =
+      [ dashboard_logs_field
+      ; keeper_sandbox_logs_field
+      ; keeper_memory_facts_field
+      ; keeper_memory_journal_field
+      ; keeper_memory_os_internals_field
+      ; keeper_personal_memory_field
+      ; keeper_memory_health_field
+      ]
+  ; pool_fields =
+      [ dashboard_logs_field
+      ; keeper_memory_facts_field
+      ; keeper_memory_journal_field
+      ; keeper_memory_os_internals_field
+      ; keeper_personal_memory_field
+      ]
+  }
 
 module For_testing = struct
   let with_sandbox_logs_reader reader f =

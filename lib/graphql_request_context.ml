@@ -169,6 +169,7 @@ type live_ctx = {
   keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
   verification_page :
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
+  runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -203,6 +204,10 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
   let keeper_costs =
     answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
   in
+  let tool_series =
+    answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
+      sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
+  in
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
@@ -229,6 +234,9 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
             (fun ~window_minutes ~bucket_minutes ->
               models_metrics (window_minutes, bucket_minutes))
         ; keeper_costs = (fun ~window_minutes -> keeper_costs window_minutes)
+        ; tool_series =
+            (fun ~since_hours ~width ?utc_offset_min ?tool_name () ->
+              tool_series (since_hours, width, utc_offset_min, tool_name))
         };
       sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
       criterion_review_lookup =
@@ -254,6 +262,9 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       keeper_groups_cache = ref None;
       keeper_reader_cache = ref None;
       verification_page = answer_each_once (Verification_requests_page.answer ~config);
+      runtime_metrics =
+        answer_each_once (fun () ->
+          Runtime_metrics_history.history_now ~base_path:config.base_path);
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
       response_cache_taint = ref false;

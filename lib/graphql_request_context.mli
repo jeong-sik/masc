@@ -148,6 +148,7 @@ type live_ctx = {
      answer the request's own fiber waited for. *)
   verification_page :
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
+  runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;

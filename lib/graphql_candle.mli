@@ -18,4 +18,7 @@ val make_fields :
   ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize] returns [[ candleLedger; goalCandle ]].
     [authorize] must enforce [CanReadState] for [candleLedger] and [CanAdmin]
-    for [goalCandle]. *)
+    for [goalCandle].
+
+    Both execute on a pool domain ([Graphql_execution.create]'s [pool_fields]):
+    every field below them takes its value from what the root read. *)

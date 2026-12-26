@@ -442,8 +442,8 @@ let runtime_tools_usage_query_fields =
           })
 
 
-let logs_and_keeper_memory_query_fields =
-  Graphql_logs_and_keeper_memory.make_fields ~authorize:(fun ctx ~parent ~field ->
+let logs_and_keeper_memory_bundle =
+  Graphql_logs_and_keeper_memory.make_bundle ~authorize:(fun ctx ~parent ~field ->
     match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->
@@ -454,8 +454,8 @@ let logs_and_keeper_memory_query_fields =
           ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
-let ops_core_query_fields =
-  Graphql_ops_core.make_fields
+let ops_core_bundle =
+  Graphql_ops_core.make_bundle
     ~authorize:(fun ctx ~parent ~field ->
       match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
       | Error msg -> Error msg

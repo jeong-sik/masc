@@ -81,11 +81,10 @@ val candle_query_fields : (Graphql_request_context.ctx, unit) Gql_field_error.Sc
 val runtime_tools_usage_query_fields :
   (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
 
-val logs_and_keeper_memory_query_fields :
-  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+val logs_and_keeper_memory_bundle :
+  Graphql_request_context.ctx Graphql_logs_and_keeper_memory.bundle
 
-val ops_core_query_fields :
-  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+val ops_core_bundle : Graphql_request_context.ctx Graphql_ops_core.bundle
 
 val lane_addons_bundle : Graphql_request_context.ctx Graphql_lane_addons.bundle
 

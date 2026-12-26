@@ -57,7 +57,12 @@ val make_fields :
     [window_kind_of] are how the accounts say which limit a window is, so the
     history says it in the same type.
     [authorize] must enforce [CanReadState] for [dashboardTools] and
-    [CanAdmin] for [providerUsageHistory]. *)
+    [CanAdmin] for [providerUsageHistory].
+
+    Both are [Graphql_execution.create]'s [read_first_fields]: the request's own
+    fiber asks the Lane Add-on runtime for its exported names and reads the
+    history. {!type:request} keeps both answers, so the fields below them take
+    their values from it on a pool domain. *)
 
 module For_testing : sig
   val with_provider_usage_history_reader :

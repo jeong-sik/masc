@@ -823,6 +823,10 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
     in
     let* record = Record.load ~base_path ~keeper_name in
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+    let* () =
+      Record.require_listed_work_volumes ~base_path ~keeper_name ~listed
+        (Record.of_this_folder ~base_path record)
+    in
     let in_use =
       match record with
       | Some

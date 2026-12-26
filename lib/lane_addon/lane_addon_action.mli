@@ -21,6 +21,7 @@ type package_result = { status : package_status; result : Yojson.Safe.t; output 
     observation for a refusal or an uncertain effect. It is distinct
     from observing a table with no rows. Confirmations require evidence. *)
 
+val state_name : state -> string
 val to_json : receipt -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (receipt, string) result
 (** Confirmed receipts require a retained object result. Other states may have

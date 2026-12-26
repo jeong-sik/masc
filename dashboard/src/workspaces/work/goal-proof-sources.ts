@@ -45,7 +45,7 @@ export function GoalProofSources({ goal, busy, current, request }: Props) {
         <summary>검증 근거 선택${refs.length ? ` · ${refs.length}건` : ' (선택)'}</summary>
         <p className="wk-muted-sm">ID를 한 줄에 하나씩 적으세요. 요청할 때 공개 글과 댓글, 할 일의 현재 기록을 보관합니다.</p>
         <div className="wk-form-grid">
-          <label className="wk-field">공개 Board 글 ID
+          <label className="wk-field">Board 글 ID (Direct 제외)
             <textarea className="wk-textarea" value=${posts} disabled=${disabled || clear}
               onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => set({ posts: e.currentTarget.value })} />
           </label>
@@ -83,7 +83,7 @@ export function GoalProofSources({ goal, busy, current, request }: Props) {
           </ul>
         `}
         ${repeats && html`<p className="wk-muted-sm">${clear ? '이번 요청에서 이전 근거를 제외합니다.'
-          : refs.length ? '새로 고른 근거만 제출합니다.' : '이전 요청 때 보관한 근거를 그대로 사용합니다.'}</p>`}
+          : refs.length ? '새로 고른 근거만 제출합니다.' : '이전 요청에 보관한 근거가 있으면 그대로 사용합니다.'}</p>`}
       `}
       <div className="wk-actions">
         <button type="button" className="btn-primary" disabled=${disabled} onClick=${submit}>완료 검증 요청</button>

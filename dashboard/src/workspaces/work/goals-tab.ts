@@ -34,7 +34,7 @@ import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/Goa
 import { GoalLatestMeasurement } from './goal-evidence'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources } from './goal-proof-sources'
-import { proofReceipt, type ProofRequest } from './goal-proof-request'
+import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -737,15 +737,15 @@ export function GoalsTab(props: GoalsTabProps) {
     void transition.run(input.action, async wanted => {
       setActionFeedback(null)
       const wsRes = await readWorkspacePrecondition()
-      if (!isEpochCurrent(epoch) || !canWriteWorkspaceContent(authSession.peek())) return
+      if (!wanted() || !canWriteWorkspaceContent(authSession.peek())) return
       const isHere = () => wanted() && selectedGoalRef.current === goal.id
       const reportFailure = (message: string) => {
         if (isHere()) setActionFeedback({ kind: 'err', message })
         pushShellToast(`${goal.title} · ${message}`, 'error')
       }
-      if (!isHere() || resourceCache.peek(goalListKey) !== goalsRecorded) {
-        reportFailure('목표 정보가 변경되어 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
-        return
+      if (selectedGoalRef.current !== goal.id) return reportFailure('선택한 목표가 바뀌어 요청을 보내지 않았습니다.')
+      if (resourceCache.peek(goalListKey) !== goalsRecorded) {
+        return reportFailure('목표 정보가 변경되었습니다. 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
       }
       if (!wsRes.ok) return reportFailure(wsRes.error.message)
       const note = transitionNote.trim()
@@ -757,14 +757,14 @@ export function GoalsTab(props: GoalsTabProps) {
       })
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
-        reportFailure(res.error.message)
+        reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message) : res.error.message)
       } else if (input.action === 'request_complete') {
         const id = proofReceipt(res.value, goal.id, input)
         if (id) pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
         else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
       } else {
         if (isHere()) setTransitionNote('')
-        pushShellToast(`${goal.title} · ${input.action} 전이 적용됨`, 'success')
+        pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
       }
       if (res.ok || input.action === 'request_complete') {
         resourceCache.invalidateTopic('goals')

@@ -41,6 +41,21 @@ export function evidenceReferences(posts: string, tasks: string): readonly strin
   ])]
 }
 
+// A source refusal identifies the reason for rejecting the entire selection.
+// The server does not identify an individual reference in that response.
+export function proofFailure(message: string): string {
+  let refusal: unknown
+  try { refusal = parseUniqueJson(message) } catch { return message }
+  if (!isRecord(refusal) || typeof refusal.detail !== 'string') return message
+  switch (refusal.code) {
+    case 'verification_source_invalid_request': return '검증 근거의 형식이 올바르지 않습니다. 글과 할 일 ID를 확인해 주세요.'
+    case 'verification_source_access_denied': return '검증에 사용할 권한이 없는 근거가 있습니다. 선택한 글과 할 일을 확인해 주세요.'
+    case 'verification_source_unavailable': return '찾을 수 없는 검증 근거가 있습니다. 글과 할 일 ID를 확인해 주세요.'
+    case 'verification_source_storage_failed': return '저장소에서 검증 근거를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.'
+    default: return message
+  }
+}
+
 export function proofReceipt(value: unknown, goalId: string, request: ProofRequest): string | null {
   // The HTTP tool route wraps Tool_result.message in an activity response.
   if (!isRecord(value) || value.ok !== true || typeof value.message !== 'string') return null

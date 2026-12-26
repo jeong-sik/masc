@@ -9,7 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
-import { expectedVerification, proofReceipt, type ProofRequest } from './goal-proof-request'
+import { expectedVerification, proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
 
 const id = 'goal-one'
 const when = '2026-12-07T00:00:00Z'
@@ -32,13 +32,13 @@ const task = {
   id: btoa('Task:task-7'), taskId: 'task-7', title: 'Collect receipts', priority: 1,
   lifecycle: { __typename: 'TaskDone', assigneeName: 'seller' },
 }
-function goal(completion: typeof previous | typeof idle) {
+function goal(completion: typeof previous | typeof idle, goalId = id) {
   return {
-    id: btoa(`Goal:${id}`), goalId: id, criterionRevision: revision, title: criterion.title, measure,
+    id: btoa(`Goal:${goalId}`), goalId, criterionRevision: revision, title: criterion.title, measure,
     procedure: criterion.procedure, dueDate: null, priority: 1, lastReviewNote: null,
     phase: { kind: 'EXECUTING', resumePhase: null }, createdAt: when, updatedAt: when,
     criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
-    verification: { __typename: 'GoalVerificationRecord', goalId: id, completion },
+    verification: { __typename: 'GoalVerificationRecord', goalId, completion },
     linkedTaskSummary: { total: 1 }, tasks: [task], pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true, detail: 'No activity' },
     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
@@ -85,7 +85,7 @@ async function open(completion: typeof previous | typeof idle = idle) {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot',
         goals: [
           { ...goal(completion), criterionRevision: observedRevision },
-          { ...goal(idle), id: btoa('Goal:goal-two'), goalId: 'goal-two', title: 'Another goal', priority: 2 },
+          { ...goal(idle, 'goal-two'), title: 'Another goal', priority: 2 },
         ],
       } } })
     }
@@ -112,7 +112,7 @@ async function open(completion: typeof previous | typeof idle = idle) {
 
 it('submits selected Board and Task sources once, keeping the phase note out of the proof', async () => {
   const { section, submit } = await open()
-  const posts = section.getByLabelText('공개 Board 글 ID')
+  const posts = section.getByLabelText('Board 글 ID (Direct 제외)')
   fireEvent.change(posts, { target: { value: ' p-17\np-17\n\np:19 ' } })
   fireEvent.click(section.getByRole('button', { name: /Collect receipts/ }))
   fireEvent.input(section.getByLabelText('단계 전환 메모'), { target: { value: 'pause only' } })
@@ -142,13 +142,29 @@ it.each([false, true])('distinguishes reusing the previous snapshot from removin
   else expect(calls[0]).not.toHaveProperty('evidence_refs')
 })
 
+it('distinguishes access refusals from unavailable storage and preserves unrelated errors', () => {
+  const denial = (code: string) => JSON.stringify({ code, detail: 'source detail' })
+  expect(proofFailure(denial('verification_source_access_denied'))).toContain('권한')
+  expect(proofFailure(denial('verification_source_storage_failed'))).toContain('저장소')
+  expect(proofFailure(denial('verification_source_invalid_request'))).toContain('형식')
+  expect(proofFailure(denial('other'))).toBe(denial('other'))
+  expect(proofFailure('Goal changed')).toBe('Goal changed')
+})
+
 it('keeps denied sources for correction without sending them to a pause action', async () => {
   const { section, submit, view } = await open()
   const input = section.getByLabelText('할 일 ID') as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: 'unknown' } })
-  answer = () => Response.json({ ok: false, message: 'Source unavailable' }, { status: 400 })
+  const refusal = JSON.stringify({
+    code: 'verification_source_unavailable',
+    detail: 'referenced Task was not found in the primary backlog; no approval history or deletion is inferred',
+  })
+  answer = () => Response.json({ ok: false, message: refusal }, { status: 404 })
   fireEvent.click(submit)
-  await view.findByText('Source unavailable')
+  await view.findByText(/찾을 수 없는 검증 근거/)
+  expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
+    tone: 'error', message: expect.stringContaining('Review the sale · 찾을 수 없는 검증 근거'),
+  }))
   await waitFor(() => expect(submit.disabled).toBe(false))
   expect(input.value).toBe('unknown')
   expect(calls).toHaveLength(1)
@@ -196,19 +212,42 @@ it('does not submit after a session change while reading workspace identity', as
   await waitFor(() => expect(finish).toBeTypeOf('function'))
   await act(async () => { bumpSessionEpoch(); finish(Response.json({ paths })) })
   expect(calls).toEqual([])
+  expect(shellToasts.peek().some(toast => toast.message.includes(criterion.title))).toBe(false)
 })
 
-it('reports a failed request for the original goal after selecting another', async () => {
+it('names the unsent request when the selection changes during the workspace read', async () => {
+  let finish!: (response: Response) => void
+  health = () => new Promise(resolve => { finish = resolve })
+  const { submit, view } = await open()
+  fireEvent.click(submit)
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  fireEvent.keyDown(window, { key: 'End' })
+  await view.findByRole('heading', { name: 'Another goal' })
+  await act(async () => finish(Response.json({ paths })))
+  await waitFor(() => expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
+    tone: 'error', message: 'Review the sale · 선택한 목표가 바뀌어 요청을 보내지 않았습니다.',
+  })))
+  expect(calls).toEqual([])
+  expect(view.queryByText(/요청을 보내지 않았습니다/)).toBeNull()
+})
+
+it.each([false, true])('reports the original goal’s response after selecting another (accepted=%s)', async accepted => {
   let finish!: (response: Response) => void
   answer = () => new Promise(resolve => { finish = resolve })
   const { submit, view } = await open()
   fireEvent.click(submit)
   await waitFor(() => expect(calls).toHaveLength(1))
   fireEvent.click(view.getByText('Another goal'))
-  await act(async () => finish(Response.json({ ok: false, message: 'Source unavailable' }, { status: 400 })))
-  expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
-    tone: 'error', message: 'Review the sale · Source unavailable',
-  }))
+  await view.findByRole('heading', { name: 'Another goal' })
+  await act(async () => finish(accepted
+    ? Response.json(receipt([]))
+    : Response.json({ ok: false, message: 'Source unavailable' }, { status: 400 })))
+  await waitFor(() => expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
+    tone: accepted ? 'success' : 'error',
+    message: accepted ? 'Review the sale · 완료 검증 요청을 보냈습니다.' : 'Review the sale · Source unavailable',
+  })))
+  expect(calls.map(call => call.goal_id)).toEqual([id])
+  expect(view.queryByText('Source unavailable')).toBeNull()
 })
 
 it('carries a stale proof id under the new criterion and refuses an unreadable record', () => {

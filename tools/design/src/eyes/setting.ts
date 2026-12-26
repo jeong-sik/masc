@@ -43,7 +43,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
   // Where the letters of a line lie, asked of the font that draws them.
   const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
     const whole = { ink: { x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(q.bottom - q.top) }, setting: undefined }
-    if (s.writingMode !== 'horizontal-tb' || e.closest('textPath')) return whole
+    if (s.writingMode !== 'horizontal-tb' || e.closest('textPath, [textLength]')) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
     const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
     cell.font = font; cell.letterSpacing = spacing

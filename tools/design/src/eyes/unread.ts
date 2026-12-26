@@ -8,7 +8,7 @@ import { isInked } from './reading.ts'
 const SAYS = [
   ['over', 'whether anything lies over words that run downwards or along a path, that never stop moving, or that a canvas sets in another way'],
   ['filled', 'the contrast of words that are filled with a gradient or a picture'],
-  ['scrolled', 'words that come into view when something is scrolled or moved'],
+  ['scrolled', 'what comes into view when something is scrolled or moved'],
   ['behind', 'what lies under a bar or a layer that stays on the screen'],
   ['written', 'words that a style writes'],
   ['framed', 'what a frame shows'],
@@ -38,7 +38,7 @@ const whyNot = (l: Lettered): Unread['why'] | undefined => {
 }
 /** What a reading had to leave out. */
 export const unreadOf = ({ figures }: Pick<Facts, 'figures'>, lines: readonly Lettered[]): Unread[] => [
-  ...figures.filter(f => f.behind).map(({ at }): Unread => ({ why: 'behind', at })),
+  ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
   ...lines.filter(l => !l.drawn).flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
 ]
 

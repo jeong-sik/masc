@@ -78,6 +78,11 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],
   ['a picture in the colours of the page that shows something in itself', [], photo],
+  ['a drawing that holds words alone, letters that cut a shape, and words that are set to a length', [], `<svg width="200" height="150">
+    <text y="30" font-size="24" fill="${DARK}">Slow Bread</text><clipPath id="c"><text y="80" font-size="40" font-weight="700">BREAD</text></clipPath>
+    <rect y="40" width="200" height="50" fill="${DARK}" clip-path="url(#c)"/><text y="130" font-size="24" textLength="190" fill="${DARK}">Slow Bread</text></svg>`],
+  ['the second of two pictures in a box that shows one', [], `<div style="display:flex;overflow:hidden;width:200px">
+    ${`<svg style="flex:0 0 200px;height:60px"><path fill="${DARK}" d="M0 0h200v60H0z"/></svg>`.repeat(2)}</div>`],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
   ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],
   ['things of which hardly two are as far apart', [], row(0, 24, 10)],

@@ -1,6 +1,6 @@
 // The boxes of a page that show themselves, and what stands in them besides
 // words. Runs inside the page.
-import type { Inside } from './inside.ts'
+import type { Inside, Rect } from './inside.ts'
 import { setting, type Tint } from './setting.ts'
 
 export interface Box {
@@ -31,7 +31,7 @@ export interface Control extends Thing {
   readonly bounds: Bounds | null
 }
 
-/** A drawing or an icon. */
+/** A drawing or an icon, as far as its box lets it show before anything is scrolled. */
 export interface Figure extends Thing {
   /** Its author says that it means nothing. */
   readonly mute: boolean
@@ -56,7 +56,7 @@ export interface Boxes {
 }
 
 export function readBoxes(tools: Inside): Boxes {
-  const { width, back, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
+  const { width, back, tenth, paint, over, hex, style, shown, hidden, isKept, ground, under, onPage, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number }[] = []
@@ -65,7 +65,7 @@ export function readBoxes(tools: Inside): Boxes {
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
   const sideOf = (s: CSSStyleDeclaration, k: (typeof SIDES)[number]) => (s[`border${k}Style`] === 'none' || paint(s[`border${k}Color`])[3] < FAINT ? 0 : parseFloat(s[`border${k}Width`]))
-  const placed = (r: DOMRect): Area => ({ x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) })
+  const areaOf = ({ left, top, right, bottom }: Rect): Area => ({ x: tenth(left), y: tenth(top), w: tenth(Math.max(0, right - left)), h: tenth(Math.max(0, bottom - top)) })
   /** What is drawn around an element: its border, its outline, a shadow without blur, which is a line too, and its fill. */
   const drawnAround = (e: Element): Bounds => {
     const s = style(e), side = SIDES.find(k => sideOf(s, k) > 0), on = under(e.parentElement)
@@ -74,7 +74,7 @@ export function readBoxes(tools: Inside): Boxes {
       return !blur && (x || y || spread)
     }).map(([, colour = '']) => colour)
     const inks = [...(side ? [s[`border${side}Color`]] : []), ...(s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? [s.outlineColor] : []), ...rings, s.backgroundColor]
-    return { ...placed(e.getBoundingClientRect()), tints: inks.map(c => through(e, paint(c))).filter(t => t.strength > FAINT), on: on && hex(on) }
+    return { ...areaOf(onPage(e.getBoundingClientRect())), tints: inks.map(c => through(e, paint(c))).filter(t => t.strength > FAINT), on: on && hex(on) }
   }
   const TYPED = 'input:not([type="hidden"]), select, textarea', TALLER = 1.8, LOW = 72
   /** The box of a field can be drawn by an element that wraps it, and no other. */
@@ -104,6 +104,11 @@ export function readBoxes(tools: Inside): Boxes {
     const takesAll = (e: Element, side: string) => e.computedStyleMap().get(`margin-${side}`)?.toString() === 'auto'
     return !takesAll(a, down ? 'bottom' : 'right') && !takesAll(b, down ? 'top' : 'left')
   }
+  /** Whether a drawing holds more than words. */
+  const hasShapes = (svg: Element) => [...svg.querySelectorAll('path, circle, ellipse, rect, line, polyline, polygon, use, image, foreignObject')].some(e => {
+    const { fill, stroke } = style(e)
+    return !isKept(e) && (e.matches('use, image, foreignObject') || [fill, stroke].some(c => c !== 'none' && paint(c)[3] > FAINT))
+  })
   const NOT_TYPED = /^(checkbox|radio|range|color|file|image|submit|button|reset|hidden)$/
 
   for (const e of document.body.querySelectorAll('*')) {
@@ -115,7 +120,7 @@ export function readBoxes(tools: Inside): Boxes {
     const r = e.getBoundingClientRect()
     if (r.width < 1 || r.height < 1) continue
     const fill = paint(s.backgroundColor), tag = e.localName
-    const place = () => ({ at: placeOf(e), ...placed(r) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
+    const place = () => ({ at: placeOf(e), ...areaOf(onPage(r)) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
     const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const
     const shadow = s.boxShadow !== 'none', gradient = s.backgroundImage.includes('gradient(')
     const framed = border.filter(Boolean).length >= 3 || shadow || (fill[3] > FAINT && parseFloat(s.borderTopLeftRadius) > 0)
@@ -133,7 +138,7 @@ export function readBoxes(tools: Inside): Boxes {
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth })
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
-    if (tag === 'svg' || (tag === 'img' && !broken)) figures.push({ ...thing(), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
+    if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && !s.display.startsWith('inline')) || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
       controls.push({ ...thing(), bounds: isField && !e.matches(':disabled, [aria-disabled="true"]') ? boundsOf(e) : null })

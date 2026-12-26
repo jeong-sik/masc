@@ -88,7 +88,7 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, screen, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, isKept, under, onPage, both, extent, screen, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
   const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
@@ -124,7 +124,7 @@ export function readWords(tools: Inside): Words {
   for (; node && lines.length < MOST_LINES; node = walker.nextNode()) {
     if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
     const text = node.data, e = node.parentElement
-    if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
+    if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || isKept(e) || !shown(e) || hidden(e)) continue
     const s = style(e)
     if (FAR.test(s.textIndent)) continue
     let host: Element = e
@@ -171,7 +171,7 @@ export function readWords(tools: Inside): Words {
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
         filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && !down && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
+        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,

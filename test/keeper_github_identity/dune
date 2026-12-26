@@ -2,6 +2,10 @@
 (copy_files ../../lib/keeper/keeper_github_identity.mli)
 (copy_files ../../lib/process/process_exit_text.ml)
 (copy_files ../../lib/process/process_exit_text.mli)
+(copy_files ../../lib/process/runtime_empty_repository.ml)
+(copy_files ../../lib/process/runtime_empty_repository.mli)
+(copy_files ../../lib/process/runtime_process_folder.ml)
+(copy_files ../../lib/process/runtime_process_folder.mli)
 
 (test
  (name test_keeper_github_identity)
@@ -12,6 +16,8 @@
   keeper_secret_redaction
   process_eio
   process_exit_text
+  runtime_empty_repository
+  runtime_process_folder
   time_compat
   keeper_github_identity
   test_keeper_github_identity)

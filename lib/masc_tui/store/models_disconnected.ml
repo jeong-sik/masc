@@ -52,6 +52,9 @@ let spec_of settings lone =
       if other = owner && Int.equal nth index then Some step.spec else None)
     (Models_edit.every_step settings)
 
+let is_same_model ~before ~after lone =
+  Option.equal equal_spec (spec_of before lone) (spec_of after lone)
+
 (* The lists the steps were in, each with their models. *)
 let by_list settings steps =
   let gone = List.map at steps in

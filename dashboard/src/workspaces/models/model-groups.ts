@@ -132,7 +132,7 @@ function partlyWords(settings: ModelSettings, partly: readonly PartlyFit[]): rea
     if (!first) return []
     const on = first.accounts.map((account) => accountName(settings, account))
     const [ko, en] = those.length === 1 ? [`${first.model} 모델은`, first.model] : [`모델 ${those.length}개는`, `${those.length} models`]
-    return cannotWords({ ko: `${ko} ${on.map((name) => name.ko).join(', ')} 계정에서는`, en: `On ${on.map((name) => name.en).join(', ')}, ${en}` }, first.lack)
+    return cannotWords({ ko: `${ko} ${on.map((name) => name.ko).join(', ')} 계정에서는`, en: `On the ${on.map((name) => name.en).join(', the ')}, ${en}` }, first.lack)
   })
 }
 
@@ -200,7 +200,7 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
     const said = partlyWords(settings, toTell.filter(({ model }) => finds(query, service, model)))
     return {
       id,
-      head: say(`${ko} 계정에서 찾은 모델`, `Found on ${en}`),
+      head: say(`${ko} 계정에서 찾은 모델`, `Found on the ${en}`),
       rows,
       note: said.length > 0 ? said.join(' ')
         : count === 0 && unfit.length > 0 ? cannotWords({ ko: `찾은 모델 ${unfit.length}개는`, en: `The ${counted(unfit.length, 'model')} found` }, lackOf(unfit, uses))

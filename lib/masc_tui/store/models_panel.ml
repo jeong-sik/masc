@@ -155,8 +155,10 @@ let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   (* Other steps can call only this account by now, and nobody has agreed to those. *)
   | Disconnect { account; cost = stood } when not (String.equal before.revision after.revision)
     -> (
+      let same_models = List.for_all (Models_disconnected.is_same_model ~before ~after) in
       match stood, cost after account ~is_changed:true with
-      | Steps { steps; _ }, Steps { steps = now; _ } when steps = now -> panel
+      | Steps { steps; _ }, Steps { steps = now; _ } when steps = now && same_models steps ->
+          panel
       | (Steps _ | Whole_orders _), now -> Disconnect { account; cost = now })
   | Find finder -> Find (Models_find.follow ~before ~after finder)
   | Orders { subject = Users_go _; _ }

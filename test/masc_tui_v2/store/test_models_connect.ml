@@ -949,6 +949,23 @@ let test_only_what_was_read_goes_along () =
     (snd (press [ enter ] changed));
   Alcotest.check requests "on newer settings what they tell of is agreed to" asks_anew
     (snd (press (letters "y") changed));
+  let listed, _ = press (letters "d") (on glm) in
+  let enter_after settings = snd (press [ enter ] (fst (read settings listed))) in
+  Alcotest.check requests "the list that was read is still agreed to when it is the same"
+    asks_anew (enter_after newer);
+  let another_model =
+    let to_53 (step : step) =
+      if String.equal step.spec.model "glm-5.4" then
+        { step with spec = { step.spec with model = "glm-5.3" } }
+      else step
+    in
+    let in_main (o : order) =
+      if String.equal o.name "main" then { o with steps = List.map to_53 o.steps } else o
+    in
+    { newer with orders = List.map in_main newer.orders }
+  in
+  Alcotest.check requests "but not when another model stands at one of its places" []
+    (enter_after another_model);
   let late = refused [ main ] (fst (read newer asked)) in
   Alcotest.(check bool) "steps of the settings of before are not asked about" true
     (match open_now late with

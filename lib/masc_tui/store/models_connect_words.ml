@@ -289,12 +289,17 @@ let for_good settings account =
         ~en:
           "This cannot be undone. The saved login remains on this machine and can be reconnected \
            under “Connect a model account”."
-  | Some (New_key | Its_environment) | None ->
+  (* The settings do not say which of the two its key is. *)
+  | Some New_key ->
       Models_sentence.calm
-        ~ko:"되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요. 파일에 저장된 키는 지우지 않습니다."
+        ~ko:
+          "되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요. 키 파일은 남고, 설정 파일에 직접 적은 키는 지워집니다."
         ~en:
-          "This cannot be undone. To use it again, reconnect it. A key that is kept in a file is \
-           not deleted."
+          "This cannot be undone. To use it again, reconnect it. A key file stays, and a key \
+           written in the settings file is deleted."
+  | Some Its_environment | None ->
+      Models_sentence.calm ~ko:"되돌릴 수 없습니다. 다시 사용하려면 새로 연결하세요."
+        ~en:"This cannot be undone. To use it again, reconnect it."
 
 let left_empty steps =
   let is_of_a_job : Wire_models_write.lone_step -> bool = function

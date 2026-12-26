@@ -23,7 +23,7 @@ import { CardNote } from './save-note'
 import { accountWords, askedOf, hasNoProgram, toneOf } from './standing-words'
 import { UsageLines } from './usage-lines'
 import { wayInWords } from './way-in'
-import { agoWords, say } from './words'
+import { accountName, agoWords, say } from './words'
 
 /** Where an account stands among those every step calls. */
 export interface AccountPlace {
@@ -139,6 +139,7 @@ export function AccountRow(props: AccountRowProps) {
   const tone = toneOf(account.enabled, account.standing)
   const state = resolveCopy(accountWords(stored, service, account, now))
   const shared = sharedWith(service, account)
+  const name = accountName(stored, account.name)
   const close = () => setOpen(null)
   const asked = askedOf(service.kind, account)
   const isKeptOutside = asked !== null && wayInWords(service, account) === null
@@ -181,7 +182,7 @@ export function AccountRow(props: AccountRowProps) {
         ${mayChange && html`
           <${PopoverMenu}
             align="right" fitViewport=${true} items=${menuItems(props, view, asking, setOpen)}
-            ariaLabel=${say(`${service.label} 「${account.label}」 계정 고치기`, `Change the ${service.label} account “${account.label}”`)}
+            ariaLabel=${say(`${name.ko} 계정 고치기`, `Change the ${name.en}`)}
             triggerLabel="" triggerIcon=${html`<${ShellIcon} name="more" size=${15} />`} triggerClassName="mdl-close"
           />
         `}

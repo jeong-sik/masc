@@ -113,13 +113,13 @@ let answer settings ~own keeper
         ~ko:
           (Printf.sprintf "다음 턴은 %s 모델을 다시 시도합니다. %s 계정을 사용합니다." model.ko
              account.ko)
-        ~en:(Printf.sprintf "The next turn retries %s on %s." model.en account.en)
+        ~en:(Printf.sprintf "The next turn retries %s on the account %s." model.en account.en)
     else
       calm
         ~ko:
           (Printf.sprintf "다음 턴은 %s 모델이 응답합니다. %s 계정을 사용합니다." model.ko
              account.ko)
-        ~en:(Printf.sprintf "The next turn will use %s on %s." model.en account.en)
+        ~en:(Printf.sprintf "The next turn will use %s on the account %s." model.en account.en)
   in
   (called :: fallback settings ~own keeper next) @ then_spare settings ~own keeper next
 

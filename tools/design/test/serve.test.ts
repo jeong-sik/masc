@@ -37,6 +37,15 @@ test('an element is read where it was written, in the page or in the part that d
   for (const mark of ['e9', 'e3/e9', 'e2/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
 })
 
+test('an answer holds no half of a letter, whatever it was cut out of', async t => {
+  const { ask, hello, kept } = await start(t)
+  await hello()
+  // The sixtieth unit, where what a refusal repeats is cut, is the first half of the bread.
+  const old = `${'가'.repeat(59)}🍞`, answer = await ask({ ask: 'edit', sheet: await kept.put(PAGE), parts: [], edits: [{ old, new: '' }] })
+  assert.ok('no' in answer && answer.no.why === 'not_applied')
+  assert.ok(answer.no.say.every(line => line.isWellFormed()), answer.no.say.join())
+})
+
 test('without an edit the texts come back as they are, and every mark stands for itself', async t => {
   const { told, hello, kept } = await start(t)
   await hello()

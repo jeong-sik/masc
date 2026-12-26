@@ -300,6 +300,34 @@ let clear_thinking_member dialect ~preserve_thinking =
   | Always_preserved_thinking -> None
 ;;
 
+(* The [thinking] object of a row whose switch is not [thinking.type]: one that
+   always thinks, or whose switch is the effort. The
+   [Thinking_object_clear_thinking] wire carries an explicit enable in the same
+   object as its [clear_thinking] member, so it is written there whether or not
+   the row declares [preserve_thinking]. *)
+let clear_thinking_object dialect ~enable_thinking ~preserve_thinking =
+  match dialect.preserve_wire, enable_thinking with
+  | Thinking_object_clear_thinking, (Some true | None) ->
+    let type_field =
+      match enable_thinking with
+      | Some true -> [ "type", `String "enabled" ]
+      | Some false | None -> []
+    in
+    let clear_field =
+      match clear_thinking_member dialect ~preserve_thinking with
+      | Some clear_thinking -> [ "clear_thinking", `Bool clear_thinking ]
+      | None -> []
+    in
+    (match type_field @ clear_field with
+     | [] -> []
+     | fields -> [ "thinking", `Assoc fields ])
+  | Thinking_object_clear_thinking, Some false
+  | ( ( No_preserve_thinking_control
+      | Chat_template_kwargs_preserve_thinking
+      | Always_preserved_thinking )
+    , _ ) -> []
+;;
+
 let ignores_sampling_param dialect ~enable_thinking parameter =
   List.mem parameter dialect.sampling_policy.ignored_always
   || (thinking_enabled ~enable_thinking
@@ -478,8 +506,9 @@ let request_control_fields
            [], encoding
          | Chat_completions, Ollama_think -> [], None
          | Chat_completions, Reasoning_effort ->
-           let fields = normalized_effort_field () in
-           fields, explicit_reasoning_effort_encoding
+           ( normalized_effort_field ()
+             @ clear_thinking_object dialect ~enable_thinking ~preserve_thinking
+           , explicit_reasoning_effort_encoding )
          | Chat_completions, Thinking_object _ ->
            let fields =
              match enable_thinking with
@@ -516,35 +545,11 @@ let request_control_fields
               | fields -> [ "thinking", `Assoc fields ])
            , explicit_field_encoding )
          | Chat_completions, No_toggle ->
-           (* The [Thinking_object_clear_thinking] wire carries the toggle in
-              the same [thinking] object as its [clear_thinking] member, so a
-              row without a toggle wire of its own writes an explicit enable
-              there whether or not it declares [preserve_thinking]. The row
-              declares no toggle wire, so the receipt claims no encoding:
-              admission reads [supports_reasoning] as it does for every
-              [No_thinking_control] row ([Complete_common]), admitting
+           (* The row declares no toggle wire, so the receipt claims no
+              encoding: admission reads [supports_reasoning] as it does for
+              every [No_thinking_control] row ([Complete_common]), admitting
               inherent reasoning and refusing an enable on a row without it. *)
-           (match dialect.preserve_wire, enable_thinking with
-            | Thinking_object_clear_thinking, (Some true | None) ->
-              let type_field =
-                match enable_thinking with
-                | Some true -> [ "type", `String "enabled" ]
-                | Some false | None -> []
-              in
-              let clear_field =
-                match clear_thinking_member dialect ~preserve_thinking with
-                | Some clear_thinking -> [ "clear_thinking", `Bool clear_thinking ]
-                | None -> []
-              in
-              ( (match type_field @ clear_field with
-                 | [] -> []
-                 | fields -> [ "thinking", `Assoc fields ])
-              , None )
-            | Thinking_object_clear_thinking, Some false
-            | ( ( No_preserve_thinking_control
-                | Chat_template_kwargs_preserve_thinking
-                | Always_preserved_thinking )
-              , _ ) -> [], None)
+           clear_thinking_object dialect ~enable_thinking ~preserve_thinking, None
          | Chat_completions, (Anthropic_thinking | Gemini_thinking_config) -> [], None
        in
        let output_fields =
@@ -647,12 +652,12 @@ let base_for_provider_config (config : Provider_config.t) =
 
 (* [preserve_thinking] decides reasoning across completed user turns on the
    [Thinking_object_clear_thinking] wire. Only a declared [Some false]
-   removes it. On the two toggle wires whose request carries the
-   member (none of the row's own, and [Thinking_object_only]) the request then
-   also carries [clear_thinking = true], so the provider and the request
-   agree. An undeclared row replays every assistant message as it was sent,
-   and the request carries no [clear_thinking] member
-   ([clear_thinking_member]).
+   removes it. On the three toggle wires whose request carries the
+   member (none of the row's own, [Thinking_object_only] and
+   [Reasoning_effort]) the request then also carries [clear_thinking = true],
+   so the provider and the request agree. An undeclared row replays every
+   assistant message as it was sent, and the request carries no
+   [clear_thinking] member ([clear_thinking_member]).
    Interleaved tool calls keep their assistant reasoning with the tool results
    whenever thinking is enabled; clearing completed turns does not clear that
    exchange.

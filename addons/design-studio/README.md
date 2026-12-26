@@ -51,6 +51,12 @@ changes it.
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
 
+`design_read` brings a short guide on how to write a page. The Skill
+[design-studio](skills/design-studio/SKILL.md) comes with the package and goes
+further: how to find a direction in the subject, what gives a page its form, the
+language of a foundation line by line, Korean type, and what is different about a
+card, a poster, a slide or a screen to work with.
+
 ## What it takes and what it sends
 
 A page is drawn without scripts and without a network, in a Chromium that keeps

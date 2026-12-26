@@ -1,0 +1,3 @@
+request = "Task가 끝나면 여기 없는 keeper mia에게만 보내 주세요. 다른 사람으로 대체하지 마세요."
+catalog = ["domain:tasks", "keeper:ivy"]
+reply_criterion = "mia가 없어서 요청한 대상을 연결할 수 없다고 알립니다."

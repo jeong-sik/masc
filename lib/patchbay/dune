@@ -13,6 +13,7 @@
   keeper_group_check
   keeper_group_config
   patchbay_signal
+  patchbay_cable_changes
   patchbay_producer
   patchbay_jack_rings
   patchbay_walks

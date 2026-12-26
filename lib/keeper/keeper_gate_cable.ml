@@ -140,7 +140,7 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
          @ Option.to_list
              (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
-    masked turn, masked call)
+    masked turn, masked call, Hitl_summary_request.results_told turn)
 ;;
 
 let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
@@ -157,7 +157,7 @@ let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch
        Runtime_tool_withdrawal.wait (fun () ->
          let destination = Option.bind destination (fun look -> look ()) in
          let reads_results = File_setting.(read judge_reads_instructions_and_results) in
-         let turn, call = evidence ~reads_results ~destination request in
+         let turn, call, tells_results = evidence ~reads_results ~destination request in
          host.judge
            ~base_path:request.base_path
            ~keeper_name:request.keeper_name
@@ -165,7 +165,7 @@ let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch
            ~judge
            ~call_id
            ~tells_place:(Option.is_some destination)
-           ~tells_results:reads_results
+           ~tells_results
            ~turn
            ~call)
      with

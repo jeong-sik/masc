@@ -172,6 +172,20 @@ let request_context_key = "request_context"
 let instructions_told = Json_util.assoc_member_opt instructions_key
 let request_context_told = Json_util.assoc_member_opt request_context_key
 
+(* An attachment's saved turn can include later calls but never their results. *)
+let results_told turn =
+  let open Keeper_gate_types in
+  match Json_util.assoc_member_opt completed_calls_key turn with
+  | Some (`List calls) ->
+    List.exists
+      (fun call ->
+         match Json_util.assoc_member_opt returned_key call with
+         | Some (`String _) -> true
+         | None | Some _ -> false)
+      calls
+  | None | Some _ -> false
+;;
+
 (* The judge weighs whether a call belongs to the work this Keeper was given.
    Tasks and Goals say so for some of that work. The rest is written in the
    Keeper's instructions, and without them the judge asked a person whether a

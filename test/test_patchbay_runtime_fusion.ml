@@ -247,12 +247,14 @@ let test_panel_snapshot_and_replay () =
     | _ -> Alcotest.fail "one input cable starts this panel"
   in
   let emit = Patchbay_routing.emit_for_panel ~config in
-  let refuse ~patch_id:_ ~happened_at:_ ~outcome:_ _ = Error "delivery interrupted" in
-  dispatch ~emit:refuse "first";
-  put "left" "alpha" "Revised review";
+  dispatch ~emit "first";
+  write_raw (file "left") "[invalid";
   Queue.take pending ();
-  Alcotest.(check bool) "the first delivery is still owed" true
-    (List.is_empty (queued_events ~config "alpha"));
+  Host.publish_owed ~config ~emit;
+  check_rows "the rejected origin receives no result" [] (queued_events ~config "alpha");
+  check_rows "another patch cannot receive the rejected origin's result"
+    [] (queued_events ~config "beta");
+  put "left" "alpha" "Revised review";
   Host.publish_owed ~config ~emit;
   Alcotest.(check int) "the original patch receives the replay" 1
     (List.length (queued_events ~config "alpha"));

@@ -1060,6 +1060,50 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check (option string)) "browser op inner error text" (Some "tab closed")
     op_inner_err.error
 
+let test_study_observation () =
+  let open Wire_study in
+  let history = parse_json
+    {|{"asks":[{"declaration_id":"a","title":"Course","ask_id":"new","asked_at":10,
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "questions":[],"resolution":{"state":"open"}},
+       {"declaration_id":"a","title":"Course","ask_id":"done","asked_at":1,
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "questions":[],"resolution":{"state":"answered","answered_at":2,"answered_question_ids":["q"]}}]}|} in
+  let target = match expect_ok "last answered study" (decode Latest history) with
+    | Latest_answer (Some target) -> target
+    | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
+  in
+  let observe id kind =
+    let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
+                           "runtime_presence", `String "live"] in
+    let row lane fields =
+      `Assoc ["lane_id", `String (id ^ "/" ^ lane); "fields", `Assoc fields]
+    in
+    let fields = Yojson.Safe.Util.to_assoc (parse_json
+      {|{"topic":"cursor","item_id":"i1","question":{"question_id":"q","header":"Records",
+         "prompt":"What advances?","mode":"single","choices":[{"choice_id":"x","label":"session"},
+           {"choice_id":"y","label":"clock"}]},"response":{"kind":"chose","choice_ids":["y"]},
+         "key":{"kind":"choices","choice_ids":["x"]},"judgments":[],
+         "sources":[{"source_id":"notes","pin":"demo@2","quote":"A posed session advances."}]}|}) in
+    let rows = [row "lessons" ["ask_id", `String "earlier"];
+                row "lessons" (["ask_id", `String "done"; "verdict", `String kind] @ fields);
+                row "review" (("latest", `String kind) :: fields);
+                row "score" ["score", parse_json {|{"n":2,"d":3}|};
+                             "participation", parse_json {|{"n":3,"d":4}|};
+                             "recovery", parse_json {|{"n":0,"d":0}|}]] in
+    decode (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
+  in
+  (match expect_ok "latest installed observation" (observe "active" "incorrect") with
+   | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
+                           verdict = Incorrect; sources = [{ pin = "demo@2"; _ }]; _ }];
+               review = [{ item_id = "i1"; _ }];
+               measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } } -> ()
+   | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
+  Alcotest.(check bool) "a replacement instance cannot supply this grade" true
+    (Result.is_error (observe "replaced" "incorrect"));
+  Alcotest.(check bool) "unknown verdict is not graded" true
+    (Result.is_error (observe "active" "submitted"))
+
 let suites =
   [ ( "operator_waves"
     , [ Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick
@@ -1070,5 +1114,7 @@ let suites =
             test_wave4_layer3_wire_codecs
       ; Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick
             test_wave4_layer4_wire_codecs
+      ; Alcotest.test_case "Study answers and citations belong to the live installation" `Quick
+            test_study_observation
       ] )
   ]

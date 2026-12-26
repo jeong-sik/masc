@@ -1,0 +1,194 @@
+open Json_decode_fields
+open Wire_common
+open Result.Syntax
+
+type target = {
+  declaration_id : string;
+  ask_id : string;
+  title : string;
+  study : Wire_lane_addons.study;
+}
+
+type query = Latest | Snapshot of target
+type request = { generation : int; query : query }
+
+type fraction = { n : int; d : int }
+type measures = { score : fraction; participation : fraction; recovery : fraction }
+type citation = { source_id : string; pin : string; quote : string }
+type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
+type expectation = Choices of string list | Rubric of string list
+
+type card = {
+  item_id : string;
+  topic : string;
+  prompt : string;
+  choices : string list;
+  response : string list option;
+  expected : expectation;
+  verdict : verdict;
+  grading_problem : string option;
+  rationale : string option;
+  sources : citation list;
+}
+
+type report = { round : card list; review : card list; measures : measures option }
+type reply = Latest_answer of target option | Results of report
+
+let path = function
+  | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
+  | Snapshot target ->
+      Wire_lane_addons.lane_addons_path ^ "?instance_id="
+      ^ percent_encode target.study.instance_id
+
+let latest json =
+  let* asks = Wire_lane_addons.decode_lane_addon_asks json in
+  let newer held (row : Wire_lane_addons.lane_addon_ask_row) =
+    match row.study, row.resolution with
+    | Some study, Wire_approvals.Ask_answered { answered_at; _ } ->
+        (match held with
+         | Some (at, _) when at >= answered_at -> held
+         | Some _ | None ->
+             Some (answered_at,
+               { declaration_id = row.declaration_id; ask_id = row.ask_id;
+                 title = row.title; study }))
+    | None, Wire_approvals.Ask_answered _
+    | (Some _ | None), (Wire_approvals.Ask_open | Wire_approvals.Ask_withdrawn _) ->
+        held
+  in
+  Ok (Latest_answer (Option.map snd (List.fold_left newer None asks)))
+
+let fraction fields name =
+  let* value = required_object_field fields name in
+  let* n = required_nonnegative_int_field value "n" in
+  let* d = required_nonnegative_int_field value "d" in
+  if n > d then Error ("invalid fraction in " ^ name) else Ok { n; d }
+
+let measures fields =
+  let* score = fraction fields "score" in
+  let* participation = fraction fields "participation" in
+  let* recovery = fraction fields "recovery" in
+  Ok { score; participation; recovery }
+
+let citation fields =
+  let* source_id = required_nonblank_string fields "source_id" in
+  let* pin = required_nonblank_string fields "pin" in
+  let* quote = required_nonblank_string fields "quote" in
+  Ok { source_id; pin; quote }
+
+let verdict = function
+  | "correct" -> Some Correct
+  | "incorrect" -> Some Incorrect
+  | "skipped" -> Some Skipped
+  | "awaiting_judgment" -> Some Awaiting_judgment
+  | "void" -> Some Void
+  | _ -> None
+
+let grading_problem fields =
+  let* grading = optional_object_field fields "grading" in
+  match grading with
+  | None -> Ok None
+  | Some status ->
+      let* state = required_nonblank_string status "state" in
+      match state with
+      | "failed" -> Result.map Option.some (required_nonblank_string status "kind")
+      | "waiting" ->
+          let* delivery = optional_object_field status "delivery" in
+          (match delivery with
+           | None -> Ok None
+           | Some d -> Result.map Option.some (required_nonblank_string d "state"))
+      | _ -> Error ("unknown grading state: " ^ state)
+
+let card ~field fields =
+  let* item_id = required_nonblank_string fields "item_id" in
+  let* topic = required_nonblank_string fields "topic" in
+  let* verdict = decode_enum ~field verdict fields in
+  let* grading_problem = grading_problem fields in
+  let* question = required_object_field fields "question" in
+  let* q = Wire_approvals.decode_ask_question question in
+  let label id =
+    match List.find_opt (fun (c : Wire_approvals.ask_choice) ->
+        String.equal c.choice_id id) q.choices with
+    | Some choice -> Ok choice.label
+    | None -> Error ("unknown choice in study result: " ^ id)
+  in
+  let* response = required_object_field fields "response" in
+  let* given = Wire_approvals.decode_ask_response response in
+  let* response =
+    match given with
+    | Ask_chose ids -> Result.map Option.some (map_result label ids)
+    | Ask_wrote text -> Ok (Some [ text ])
+    | Ask_skipped -> Ok None
+  in
+  let* key = required_object_field fields "key" in
+  let* kind = required_nonblank_string key "kind" in
+  let* expected =
+    match kind with
+    | "choices" ->
+        let* ids = required_string_list key "choice_ids" in
+        let* labels = map_result label ids in
+        if labels = [] then Error "missing study answer" else Ok (Choices labels)
+    | "rubric" ->
+        let* points = required_string_list key "points" in
+        if points = [] then Error "missing study rubric" else Ok (Rubric points)
+    | _ -> Error ("unknown study key: " ^ kind)
+  in
+  let* judgments = required_list_field fields "judgments" in
+  let* rationale = match List.rev judgments with
+    | [] -> Ok None
+    | last :: _ -> Result.map Option.some (required_nonblank_string last "rationale")
+  in
+  let* sources = required_list_field fields "sources" in
+  let* sources = decode_list "sources" citation sources in
+  let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) q.choices in
+  Ok { item_id; topic; prompt = q.prompt; choices; response; expected;
+       verdict; grading_problem; rationale; sources }
+
+let snapshot target json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* instances = required_list_field body "instances" in
+  let* instance =
+    match instances with
+    | [ instance ] -> Ok instance
+    | [] | _ :: _ :: _ -> Error "study requires exactly one installation"
+  in
+  let* presence = required_nonblank_string instance "runtime_presence" in
+  let* instance_id = required_nonblank_string instance "instance_id" in
+  let* configuration = required_object_field instance "configuration" in
+  let* declaration_id = required_nonblank_string configuration "id" in
+  let* () =
+    if String.equal presence "live"
+       && String.equal instance_id target.study.instance_id
+       && String.equal declaration_id target.declaration_id
+    then Ok () else Error "the study installation has changed"
+  in
+  let* rows = required_list_field body "rows" in
+  let lane name = instance_id ^ "/" ^ name in
+  let questions = lane target.study.questions_lane in
+  let review_lane = lane target.study.review_lane in
+  let scores = lane target.study.measures_lane in
+  let rec read round review stats = function
+    | [] ->
+        Ok (Results { round = List.rev round; review = List.rev review; measures = stats })
+    | row :: rest ->
+        let* id = required_nonblank_string row "lane_id" in
+        let* fields = required_object_field row "fields" in
+        if String.equal id questions then
+          let* ask_id = required_nonblank_string fields "ask_id" in
+          if String.equal ask_id target.ask_id then
+            let* answer = card ~field:"verdict" fields in
+            read (answer :: round) review stats rest
+          else read round review stats rest
+        else if String.equal id review_lane then
+          let* missed = card ~field:"latest" fields in
+          read round (missed :: review) stats rest
+        else if String.equal id scores then
+          match stats with
+          | Some _ -> Error "the installation reported several totals"
+          | None ->
+              let* value = measures fields in
+              read round review (Some value) rest
+        else read round review stats rest
+  in
+  read [] [] None rows
+
+let decode = function Latest -> latest | Snapshot target -> snapshot target

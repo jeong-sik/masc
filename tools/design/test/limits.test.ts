@@ -2,29 +2,40 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import type { Browser } from '../src/eyes/browser.ts'
-import { within } from '../src/serve/limits.ts'
+import { type Limits, secondsIn, within } from '../src/serve/limits.ts'
 import { Refused } from '../src/serve/refused.ts'
+
+const NONE: Limits = { work: 1e6, megabytes: 1e6, seconds: 1e6 }
 
 /** A browser that is this test's own process, and whose work ends when it is closed. */
 function browser() {
-  const { promise: gone, resolve: end } = Promise.withResolvers<void>()
-  return { product: 'none', open: () => { throw new Error('nothing is drawn here') }, programs: async () => [process.pid], close: async () => { end() }, gone } satisfies Browser
+  const { promise: gone, resolve: end } = Promise.withResolvers<void>(), state = { ended: false }
+  void gone.then(() => { state.ended = true })
+  return { product: 'none', state, open: () => { throw new Error('nothing is drawn here') }, programs: async () => [process.pid], close: async () => { end() }, gone } satisfies Browser & { state: object }
 }
-const heavy = (problem: unknown) => problem instanceof Refused && problem.why === 'too_heavy'
-const until = ({ gone }: Browser) => gone.then(() => { throw new Error('the browser ended') })
+type Fake = ReturnType<typeof browser>
+const waiting = ({ gone }: Fake) => gone.then(() => { throw new Error('the browser ended') })
+async function busy({ state }: Fake): Promise<never> {
+  while (!state.ended) { for (const until = performance.now() + 50; performance.now() < until;); await pause(1) }
+  throw new Error('the browser ended')
+}
+const heavy = (words: RegExp) => (problem: unknown) => problem instanceof Refused && problem.why === 'too_heavy' && words.test(problem.message)
 
-test('a drawing that takes too long, or too much memory, ends with its browser and says which', async () => {
-  const slow = browser(), large = browser()
-  await assert.rejects(within(slow, () => until(slow), { seconds: 0.2, megabytes: 1e6 }), problem => heavy(problem) && /within 0.2 s/.test(String(problem)))
-  await assert.rejects(within(large, () => until(large), { seconds: 60, megabytes: 1 }), problem => heavy(problem) && /MB of memory/.test(String(problem)))
+test('a drawing that takes too much of anything ends with its browser and says of what', async () => {
+  const [late, large, hard] = [browser(), browser(), browser()]
+  await assert.rejects(within(late, () => waiting(late), { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
+  await assert.rejects(within(large, () => waiting(large), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
+  await assert.rejects(within(hard, () => busy(hard), { ...NONE, work: 0.2 }), heavy(/processor's time/))
 })
 
 test('a drawing within its limits keeps its browser, and a fault of its own stays that', async () => {
   const one = browser()
-  let ended = false
-  void one.gone.then(() => { ended = true })
-  assert.equal(await within(one, async () => 7, { seconds: 0.1, megabytes: 1e6 }), 7)
-  await assert.rejects(within(one, async () => { throw new TypeError('ours') }, { seconds: 0.1, megabytes: 1e6 }), TypeError)
+  assert.equal(await within(one, async () => 7, { ...NONE, seconds: 0.1 }), 7)
+  await assert.rejects(within(one, async () => { throw new TypeError('ours') }, { ...NONE, seconds: 0.1 }), TypeError)
   await pause(200)
-  assert.equal(ended, false)
+  assert.equal(one.state.ended, false)
+})
+
+test('the time of a program is read as macOS and as Linux write it', () => {
+  assert.deepEqual(['0:01.23', '125:07.50', '00:01:02', '1-02:03:04'].map(secondsIn), [1.23, 7507.5, 62, 93784])
 })

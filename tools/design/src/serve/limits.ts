@@ -1,4 +1,4 @@
-// A drawing may take so much time and memory, and no more. One that goes past
+// A drawing may take so much work and memory, and no more. One that goes past
 // that ends with its browser, and the next one gets a new browser.
 import { execFile } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -6,17 +6,27 @@ import { promisify } from 'node:util'
 import type { Browser } from '../eyes/browser.ts'
 import { Refused } from './refused.ts'
 
-export interface Limits { readonly seconds: number; readonly megabytes: number }
-// A page of 20,000 elements takes 36 s on a machine with 700 programs waiting,
-// and a common one 600 MB. An SVG that draws itself ten times over, nine times
-// in a row, asks for a gigabyte a second.
-const DRAWING: Limits = { seconds: 60, megabytes: 3_000 }
-const EVERY = 250
+export interface Limits {
+  /** Of the processor's time. By the clock, a busy machine would make a common page look heavy. */
+  readonly work: number
+  readonly megabytes: number
+  /** By the clock, for a browser that no longer does anything. */
+  readonly seconds: number
+}
+// An essay of 14,000 px at two widths takes 5 s of work, and 28 s by the clock
+// on a machine with 900 programs waiting. A common page holds 600 MB. An SVG
+// that uses itself ten times over, nine levels deep, asks for 1 GB a second.
+const DRAWING: Limits = { work: 60, megabytes: 3_000, seconds: 300 }
+const EVERY = 1000
 
 const run = promisify(execFile)
-async function megabytes(programs: readonly number[]): Promise<number> {
-  const { stdout } = await run('ps', ['-o', 'rss=', '-p', programs.join(',')])
-  return stdout.split('\n').reduce((sum, kilobytes) => sum + Number(kilobytes), 0) / 1024
+const UNITS = [1, 60, 3600, 86_400]
+/** `0:01.23` on macOS, `1-02:03:04` on Linux. */
+export const secondsIn = (time: string): number => time.split(/[-:]/).reverse().reduce((sum, part, i) => sum + Number(part) * UNITS[i]!, 0)
+
+async function weigh(programs: readonly number[]) {
+  const rows = (await run('ps', ['-o', 'pid=,rss=,time=', '-p', programs.join(',')])).stdout.trim().split('\n').map(row => row.trim().split(/\s+/))
+  return { megabytes: rows.reduce((sum, [, kilobytes]) => sum + Number(kilobytes), 0) / 1024, worked: new Map(rows.map(([program, , time]) => [program!, secondsIn(time!)])) }
 }
 
 export async function within<T>(browser: Browser, work: () => Promise<T>, limits: Limits = DRAWING): Promise<T> {
@@ -24,15 +34,22 @@ export async function within<T>(browser: Browser, work: () => Promise<T>, limits
   const stop = (why: string) => { if (working && !stopped) { stopped = why; void browser.close() } }
   const clock = setTimeout(() => stop(`the page was not drawn within ${limits.seconds} s`), limits.seconds * 1000)
   const watch = async () => {
-    while (working && !stopped) {
-      const programs = await browser.programs(), held = programs.length ? await megabytes(programs) : 0
-      if (held > limits.megabytes) stop(`the page took ${Math.round(held)} MB of memory, and a drawing may take ${limits.megabytes}`)
-      await pause(EVERY)
+    // The browser drew other pages before this one.
+    let before: ReadonlyMap<string, number> | undefined
+    for (;;) {
+      await pause(EVERY, undefined, { ref: false })
+      if (!working || stopped) return
+      const programs = await browser.programs()
+      if (!programs.length) continue
+      const { megabytes, worked } = await weigh(programs)
+      before ??= worked
+      const spent = [...worked].reduce((sum, [program, seconds]) => sum + seconds - (before!.get(program) ?? 0), 0)
+      if (megabytes > limits.megabytes) stop(`the page took ${Math.round(megabytes)} MB of memory, and a drawing may take ${limits.megabytes}`)
+      if (spent > limits.work) stop(`the page took more than ${limits.work} s of the processor's time to draw`)
     }
   }
-  const watching = watch()
   // Its browser can end while it is being weighed. Then the drawing tells of that.
-  watching.catch(() => undefined)
+  watch().catch(() => undefined)
   try { return await work() }
   catch (problem) { throw stopped ? new Refused('too_heavy', [stopped]) : problem }
   finally { working = false; clearTimeout(clock) }

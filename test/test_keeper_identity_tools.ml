@@ -578,7 +578,7 @@ let rec mkdir_p path =
     mkdir_p (Filename.dirname path);
     Unix.mkdir path 0o700)
 
-let write_gh_identity ~base_path ~keeper_name token =
+let write_gh_hosts ~base_path ~keeper_name contents =
   let config = Masc.Workspace.default_config base_path in
   mkdir_p (Masc.Workspace.keepers_runtime_dir config);
   let config_dir =
@@ -590,8 +590,12 @@ let write_gh_identity ~base_path ~keeper_name token =
   let channel = open_out_bin hosts in
   Fun.protect
     ~finally:(fun () -> close_out_noerr channel)
-    (fun () -> output_string channel (Printf.sprintf "github.com:\n  oauth_token: %s\n" token));
+    (fun () -> output_string channel contents);
   Unix.chmod hosts 0o600
+
+let write_gh_identity ~base_path ~keeper_name token =
+  write_gh_hosts ~base_path ~keeper_name
+    (Printf.sprintf "github.com:\n  oauth_token: %s\n" token)
 
 (* GitHub publishes no registration endpoint, so nothing ever writes
    GITHUB_ACCESS_TOKEN into the projection. The declaration says the bearer is
@@ -636,6 +640,33 @@ let test_github_cli_credential_follows_a_relogin () =
   | Error _ -> Alcotest.fail "the second credential did not authorize the call"
   | Ok _ ->
       check (Alcotest.option str) "the newer login is spent"
+        (Some "Bearer gho_second") (bearer sent)
+
+(* Logging a Keeper in as a second account leaves the first one in the file,
+   as gh writes it here. The call goes out as the account in use, which is the
+   one gh in the sandbox acts as and [masc keeper-github status] shows. *)
+let test_github_cli_credential_is_that_of_the_account_in_use () =
+  let base_path = temp_base () in
+  let keeper_name = "acme-daycare" in
+  write_gh_hosts ~base_path ~keeper_name
+    "github.com:\n\
+    \    users:\n\
+    \        first-account:\n\
+    \            oauth_token: gho_first\n\
+    \        second-account:\n\
+    \            oauth_token: gho_second\n\
+    \    git_protocol: https\n\
+    \    user: second-account\n\
+    \    oauth_token: gho_second\n";
+  let post, sent = recording_transport () in
+  match
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
+      ~provider:(github_provider ()) ~remote_name:"list_issues"
+      ~arguments:(`Assoc []) ()
+  with
+  | Error _ -> Alcotest.fail "the account in use did not authorize the call"
+  | Ok _ ->
+      check (Alcotest.option str) "the second account is the one that acts"
         (Some "Bearer gho_second") (bearer sent)
 
 (* The field has to gate, not decorate. A provider that did not declare the gh
@@ -2655,6 +2686,8 @@ let () =
             test_github_cli_credential_is_what_gets_sent;
           Alcotest.test_case "the gh CLI credential follows a relogin" `Quick
             test_github_cli_credential_follows_a_relogin;
+          Alcotest.test_case "the gh CLI credential is that of the account in use" `Quick
+            test_github_cli_credential_is_that_of_the_account_in_use;
           Alcotest.test_case "an OAuth provider ignores the gh credential" `Quick
             test_an_oauth_provider_ignores_the_gh_credential;
           Alcotest.test_case "the projected token is the one sent" `Quick

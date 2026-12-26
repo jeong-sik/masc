@@ -110,10 +110,9 @@ val microvm_git_credential_env :
   (string * string) list
 (** [[git_config_global_env_name,
     git_credential_config_path ~config_dir:container_config_dir]] for a running
-    microVM guest's mounted [container_config_dir] when the keeper has a
-    configured GitHub host, and [[]] otherwise, gated by the same
-    configured-host condition that writes [gitconfig] into the guest's boot
-    snapshot. *)
+    microVM guest's mounted [container_config_dir] when the keeper is logged in
+    to a GitHub host, and [[]] otherwise. A boot snapshot of such a keeper
+    always holds that [gitconfig]. *)
 
 val default_hostname : string
 (** The GitHub host a login, a status read and a token read address when the
@@ -133,8 +132,10 @@ val stored_token
   -> keeper_name:string
   -> hostname:string
   -> (string, string) result
-(** The token this host's copy of the Keeper's gh CLI holds for [hostname],
-    read from the hosts.yml under {!config_dir} at the moment of asking.
+(** The token this host's copy of the Keeper's gh CLI sends to [hostname],
+    read from the hosts.yml under {!config_dir} at the moment of asking. gh
+    keeps every account it was logged in as; this is the token of the account
+    in use, and never that of another one.
 
     masc keeps no second copy: gh rewrites that file on login and logout, so
     a copy would answer with a credential the Keeper no longer has. This reads
@@ -215,14 +216,15 @@ val docker_args_persistent :
 val refresh_git_credential_config :
   config:Workspace.config -> keeper_name:string -> (bool, string) result
 
-(** The stable config directory, when the keeper has one at all. Readers that
-    only need "where would hosts.yml live" use this instead of provisioning
-    with [ensure_config_dir]. *)
+(** The stable config directory of a keeper that is logged in: its hosts.yml
+    gives gh a token for at least one host. [None] for any other keeper. An
+    unsafe directory and a hosts.yml that cannot be read are errors. This
+    creates nothing; [ensure_config_dir] does. *)
 val existing_config_dir :
   config:Workspace.config -> keeper_name:string -> (string option, string) result
 
 (** Per-dispatch identity for a Docker tool. Missing state and a safe
-    directory without a stored token in [hosts.yml] are [Unconfigured]. Each
+    directory whose [hosts.yml] gives gh no token are [Unconfigured]. Each
     dispatch receives an immutable read-only snapshot, including when the
     Keeper is unconfigured, plus an explicit cleanup capability. A host login
     that happens while a tool is running cannot change that tool's credential

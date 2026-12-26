@@ -350,6 +350,19 @@ let test_tool_projection_is_nonblocking_without_identity () =
     (Sys.file_exists after_login_snapshot)
 ;;
 
+(* What gh leaves when the account in use keeps its token in the machine's
+   keyring: the only token in the file is the other account's, and gh sends
+   none of it. *)
+let other_account_hosts =
+  "github.com:\n\
+  \    users:\n\
+  \        other-user:\n\
+  \            oauth_token: gho_other\n\
+  \        user-in-use:\n\
+  \    git_protocol: https\n\
+  \    user: user-in-use\n"
+;;
+
 let test_empty_existing_identity_remains_unconfigured () =
   with_temp_base @@ fun _base_path config ->
   let keeper_name = "empty-existing-identity" in
@@ -379,7 +392,8 @@ let test_empty_existing_identity_remains_unconfigured () =
     "github.com:\n  user: logged-out-user\n  git_protocol: https\n";
   assert_unconfigured
     "empty account credential"
-    "github.com:\n  users:\n    logged-out-user:\n      oauth_token: \"\"\n"
+    "github.com:\n  users:\n    logged-out-user:\n      oauth_token: \"\"\n";
+  assert_unconfigured "the token of an account that is not in use" other_account_hosts
 ;;
 
 let test_malformed_hosts_yaml_is_rejected () =
@@ -583,9 +597,19 @@ let test_tool_projection_uses_safe_existing_identity () =
     | Ok path -> path
   in
   let hosts = Filename.concat host_dir "hosts.yml" in
-  write_file
-    hosts
-    "github.com:\n  user: stored-user\n  users:\n    stored-user:\n      oauth_token: stored-token\n";
+  let logged_in_as user token =
+    Printf.sprintf
+      "github.com:\n\
+      \    users:\n\
+      \        %s:\n\
+      \            oauth_token: %s\n\
+      \    git_protocol: https\n\
+      \    user: %s\n\
+      \    oauth_token: %s\n"
+      user token user token
+  in
+  let stored = logged_in_as "stored-user" "stored-token" in
+  write_file hosts stored;
   Unix.chmod hosts 0o600;
   let container_masc_dir = "/tmp/masc-runtime/.masc" in
   let container_dir = Github.container_config_dir ~container_masc_dir ~keeper_name in
@@ -622,11 +646,9 @@ let test_tool_projection_uses_safe_existing_identity () =
     ("[credential \"https://github.com\"]\n\thelper = \n\thelper = !gh auth git-credential\n"
      ^ "[credential \"https://gist.github.com\"]\n\thelper = \n\thelper = !gh auth git-credential\n")
     (read_file (Filename.concat docker_snapshot "gitconfig"));
-  write_file
-    hosts
-    "github.com:\n  user: changed-after-dispatch\n  users:\n    changed-after-dispatch:\n      oauth_token: changed-token\n";
+  write_file hosts (logged_in_as "changed-after-dispatch" "changed-token");
   Alcotest.(check string) "Docker snapshot is immutable across host login changes"
-    "github.com:\n  user: stored-user\n  users:\n    stored-user:\n      oauth_token: stored-token\n"
+    stored
     (read_file (Filename.concat docker_snapshot "hosts.yml"));
   docker_projection.cleanup ();
   Alcotest.(check bool) "Docker snapshot is cleaned" false
@@ -845,18 +867,41 @@ let test_stored_token_reads_the_host_scalar () =
   | Ok token -> Alcotest.(check string) "host scalar is the token" "gho_fixture" token
 ;;
 
-(* The other shape the decoder admits: the token under the host's [users]
-   mapping. Both are gh's, so both have to answer. *)
-let test_stored_token_reads_the_users_scalar () =
+let test_stored_token_refuses_an_account_that_is_not_in_use () =
   with_temp_base @@ fun _base_path config ->
-  let keeper_name = "token-users" in
-  write_hosts
-    ~config
-    ~keeper_name
-    "github.com:\n  users:\n    anyang-keepers:\n      oauth_token: gho_nested\n";
+  let keeper_name = "token-other-account" in
+  write_hosts ~config ~keeper_name other_account_hosts;
   match Github.stored_token ~config ~keeper_name ~hostname:"github.com" with
-  | Error message -> Alcotest.fail message
-  | Ok token -> Alcotest.(check string) "nested scalar is the token" "gho_nested" token
+  | Ok token -> Alcotest.fail ("an account that is not in use answered with " ^ token)
+  | Error _ -> ()
+;;
+
+(* gh reads each of these as one login. The git in a sandbox has only the
+   gitconfig written from the same file, and a Keeper's GitHub tools have only
+   the token read from it. *)
+let test_a_login_edited_by_hand_reads_as_gh_reads_it () =
+  with_temp_base @@ fun _base_path config ->
+  let reads (keeper_name, contents) =
+    let label what = Printf.sprintf "%s: %s" keeper_name what in
+    write_hosts ~config ~keeper_name contents;
+    (match Github.stored_token ~config ~keeper_name ~hostname:"github.com" with
+     | Error message -> Alcotest.fail (label message)
+     | Ok token -> Alcotest.(check string) (label "the token") "gho_edited" token);
+    (match Github.refresh_git_credential_config ~config ~keeper_name with
+     | Error message -> Alcotest.fail (label message)
+     | Ok has_git_wiring ->
+       Alcotest.(check bool) (label "git gets a credential helper") true has_git_wiring);
+    Alcotest.(check string) (label "the helper is for the host that is logged in")
+      (github_credential_wiring "github.com" ^ github_credential_wiring "gist.github.com")
+      (read_file (Filename.concat (Github.config_dir ~config ~keeper_name) "gitconfig"))
+  in
+  List.iter reads
+    [ "space-after-the-host", "github.com: \n    user: someone\n    oauth_token: gho_edited\n"
+    ; "windows-line-ends", "github.com:\r\n    user: someone\r\n    oauth_token: gho_edited\r\n"
+    ; ( "comments"
+      , "# work\ngithub.com: # the public one\n    # someone\n    oauth_token: gho_edited # new\n" )
+    ; "quotes", "\"github.com\":\n    user: 'someone'\n    oauth_token: \"gho_edited\"\n"
+    ]
 ;;
 
 (* Two hosts in one file is ordinary once an enterprise remote is added. The
@@ -1440,9 +1485,13 @@ let () =
             `Quick
             test_stored_token_reads_the_host_scalar
         ; Alcotest.test_case
-            "stored_token reads the users scalar"
+            "stored_token refuses an account that is not in use"
             `Quick
-            test_stored_token_reads_the_users_scalar
+            test_stored_token_refuses_an_account_that_is_not_in_use
+        ; Alcotest.test_case
+            "a login edited by hand reads as gh reads it"
+            `Quick
+            test_a_login_edited_by_hand_reads_as_gh_reads_it
         ; Alcotest.test_case
             "stored_token is scoped to the named host"
             `Quick

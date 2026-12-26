@@ -47,10 +47,6 @@ type t =
         (** Directory for runtime log files
             ([auto-responder.log], [auto_debug.log], ...).  [<tmp>] from
             [host ()]. *)
-  ; run_dir : string
-        (** Host-selected root for runtime state files (PID locks, sockets).
-            Default [<tmp>]. This process-local root must not cross PID
-            namespaces. *)
   ; base_path_lease_root : base_path_lease_root
         (** [Lease_dir_override] when [MASC_BASE_PATH_LEASE_DIR] is set,
             otherwise [Beside_base_path]. *)

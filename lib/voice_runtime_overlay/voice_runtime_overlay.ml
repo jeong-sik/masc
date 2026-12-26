@@ -466,7 +466,11 @@ let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message 
        MP3 one: measured 2026-09-13 on macOS 26, [say -o clip.mp3] exits 0
        having written a 16-byte empty MP3 tag frame -- silence that reaches
        the listener with no error anywhere. Named here, the same sentence
-       came back as 111KB of 16-bit mono WAVE. *)
+       came back as 111KB of 16-bit mono WAVE.
+
+       The message rides behind "--". say reads every argument that starts
+       with a dash as an option until it meets that marker, and a Keeper's
+       sentence may start with one (measured 2026-12-25, macOS 27.2). *)
     Ok
       { argv =
           (command :: voice_args)
@@ -474,6 +478,7 @@ let tts_command_for_endpoint (endpoint : Voice_config.endpoint) ~voice ~message 
             ; "--data-format=" ^ macos_say_data_format
             ; "-o"
             ; output_file
+            ; "--"
             ; message
             ]
       }

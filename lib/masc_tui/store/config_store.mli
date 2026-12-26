@@ -64,7 +64,7 @@ type save_state =
   | Save_in_flight of Wire_config.patch_op String_map.t
       (** The edits the save sent, by [full_key]. *)
   | Save_succeeded of Wire_config.patch_response
-  | Save_failed of string
+  | Save_failed of { reason : string; invalid_field : string option }
 
 type t = {
   active_tab : Nav.settings_tab;
@@ -182,7 +182,7 @@ val apply_patch_response :
 (** [ops] are the edits the request carried. A save unstages those and keeps
     an edit staged or changed while the save was out. *)
 val apply_patch_error :
-  ?target:Wire_config.config_target -> dry_run:bool -> string -> t -> t
+  patch:Wire_config.patch_request -> invalid_field:string option -> string -> t -> t
 
 val section_title_say : settings_tree_section -> Say.t
 (** Localized display title for a settings tree section. *)

@@ -47,7 +47,7 @@ let send ~config ~caller ~dry_run m =
             (function
               | Cmd.Http_post { req = Cmd.Post_config_patch req; _ } -> Some req
               | _ -> None)
-            (Cmd.flatten commands) with
+            commands with
     | [ req ] -> req
     | _ -> Alcotest.fail "expected one settings request"
   in
@@ -123,13 +123,28 @@ let run ~config ~base_path ~caller ~name ~instructions ~check_unwritten =
   let delayed = receive refusal { pending with config = revised } in
   Alcotest.(check bool) "an older save cannot redirect the revised draft" true
     (Nav.equal_settings_tab delayed.config.active_tab Settings_keepers_companies);
+  Alcotest.(check bool) "an old refusal does not label revised fields invalid" true
+    (delayed.config.save_state = Save_idle);
+  let edited_after_failure =
+    Config_store.stage_patch ~full_key:"keeper.instructions"
+      (Set_scalar { table = "keeper"; key = "instructions"; value = "Another role" })
+      unrelated.config
+  in
+  Alcotest.(check bool) "editing does not settle a store error" true
+    (match edited_after_failure.save_state with Save_failed _ -> true | _ -> false);
   let profile = receive refusal pending in
   check_focus Settings_sandbox_ssh "keeper.sandbox_profile" profile;
+  Alcotest.(check bool) "the current form carries the refused field" true
+    (match profile.config.save_state with
+     | Save_failed { invalid_field = Some "keeper.sandbox_profile"; _ } -> true
+     | _ -> false);
   let image = profile |> enter |> submit ~dry_run:true in
   check_focus Settings_sandbox_ssh "keeper.sandbox_image" image;
   let reviewed = image |> enter |> submit ~dry_run:true in
   Alcotest.(check bool) "the complete draft previews" true
     (match reviewed.config.dry_run_preview with Dry_run_ready _ -> true | _ -> false);
+  Alcotest.(check bool) "the corrected draft no longer carries the refusal" true
+    (reviewed.config.save_state = Save_idle);
   check_unwritten ();
   let saved = submit ~dry_run:false reviewed in
   Alcotest.(check bool) "the submitted draft was saved" true

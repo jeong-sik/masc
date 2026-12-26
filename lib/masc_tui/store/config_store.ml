@@ -56,7 +56,7 @@ type save_state =
   | Save_idle
   | Save_in_flight of Wire_config.patch_op String_map.t
   | Save_succeeded of Wire_config.patch_response
-  | Save_failed of string
+  | Save_failed of { reason : string; invalid_field : string option }
 
 type t = {
   active_tab : Nav.settings_tab;
@@ -1064,6 +1064,13 @@ let mark_dry_run_loading t =
 let mark_save_in_flight t =
   { t with save_state = Save_in_flight t.dirty_fields }
 
+(* A field refusal describes one draft. A failed write may have reached
+   the server, so editing or previewing does not settle that failure. *)
+let retire_field_refusal = function
+  | Save_failed { invalid_field = Some _; _ } -> Save_idle
+  | (Save_idle | Save_in_flight _ | Save_succeeded _ | Save_failed { invalid_field = None; _ }) as state ->
+      state
+
 let clear_in_flight t =
   let dry_run_preview =
     match t.dry_run_preview with
@@ -1082,7 +1089,10 @@ let apply_patch_response ?target ~dry_run ~ops (resp : Wire_config.patch_respons
   let matches_current = equal_config_target req_target t.target in
   if dry_run then
     if matches_current then
-      { t with dry_run_preview = Dry_run_ready resp; dry_run_scroll_offset = 0 }
+      { t with
+        dry_run_preview = Dry_run_ready resp;
+        dry_run_scroll_offset = 0;
+        save_state = retire_field_refusal t.save_state }
     else t
   else
     let last_snapshot_id =
@@ -1114,12 +1124,20 @@ let apply_patch_response ?target ~dry_run ~ops (resp : Wire_config.patch_respons
       }
     else { t with dirty_by_target; last_snapshot_id }
 
-let apply_patch_error ?target ~dry_run reason t =
-  let req_target = Option.value target ~default:t.target in
-  if not (equal_config_target req_target t.target) then t
-  else if dry_run then
+let patch_ops fields =
+  String_map.fold (fun _ op acc -> op :: acc) fields [] |> List.rev
+
+let apply_patch_error ~(patch : Wire_config.patch_request) ~invalid_field reason t =
+  if not (equal_config_target patch.target t.target) then t
+  else if patch.dry_run then
     { t with dry_run_preview = Dry_run_failed reason; dry_run_scroll_offset = 0 }
-  else { t with save_state = Save_failed reason }
+  else
+    match t.save_state with
+    | Save_in_flight sent when patch_ops sent <> patch.ops -> t
+    | Save_in_flight _ when Option.is_some invalid_field && patch_ops t.dirty_fields <> patch.ops ->
+        { t with save_state = Save_idle }
+    | Save_in_flight _ -> { t with save_state = Save_failed { reason; invalid_field } }
+    | Save_idle | Save_succeeded _ | Save_failed _ -> t
 
 let visible_fields t =
   match Observed.to_option t.schema with
@@ -1445,6 +1463,7 @@ let with_dirty_fields dirty_fields t =
   {
     t with
     dirty_fields;
+    save_state = retire_field_refusal t.save_state;
     dirty_by_target = drafts_with dirty_fields t;
     discard_confirm_armed = false;
     dry_run_preview = Dry_run_idle;
@@ -1755,9 +1774,7 @@ let step_keeper_field ?lang ~delta t =
         (step_field ~delta f t)
 
 let build_patch_request ~dry_run t =
-  let ops =
-    String_map.fold (fun _ op acc -> op :: acc) t.dirty_fields [] |> List.rev
-  in
+  let ops = patch_ops t.dirty_fields in
   let empty_ops_allowed =
     match t.target with
     | Wire_config.Target_keeper_create -> true

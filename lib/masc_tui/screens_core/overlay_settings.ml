@@ -849,10 +849,10 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)
                    ~en:(Printf.sprintf "%s Saved · snapshot:%s · %s"
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)) )
-      | Config_store.Save_failed err ->
+      | Config_store.Save_failed { reason; _ } ->
           Some
             ( Typography.status ~bg ~bold:true theme Theme.Status_critical,
-              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) err )
+              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) reason )
       | Config_store.Save_idle -> (
           match model.config.last_snapshot_id with
           | Some sid ->

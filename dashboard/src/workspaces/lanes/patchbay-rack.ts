@@ -87,6 +87,8 @@ import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
 import { PatchPlanAction } from './patchbay-plan-sheet'
+import { ReviewVersions } from './patchbay-review-sheet'
+import { rememberBeforePlan } from './patchbay-revisions'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
@@ -858,6 +860,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
   const session = authSession.value
   const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
+  const paused = saving || forms.hasInput || pendingMove !== null || (loading && draft === null)
+  const replaceDraft = (next: PatchbayPatch, cause: 'plan' | 'restore') => {
+    if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canPlan) return
+    menu.close()
+    desk.dropDelete()
+    dropCable()
+    focus.deselectCable()
+    if (draft === null) moves.startNew(next)
+    else {
+      if (cause === 'plan') rememberBeforePlan(draft)
+      switchMode('edit')
+      desk.replace(next)
+    }
+    setNotice(cause === 'restore' ? '초안으로 복원했습니다. 저장하기 전까지 실행 중인 패치는 그대로입니다.'
+      : next.enabled ? '초안에 반영했습니다. 저장하면 켜진 패치에 변경이 적용됩니다.'
+        : '초안에 반영했습니다. 연결을 확인한 뒤 켜고 저장하세요. 첫 신호는 케이블에서 확인할 수 있습니다.')
+  }
   const planner = canPlan && isSignedInAccountMember(session) && transport.planner && transport.viewDraft ? html`
     <${PatchPlanAction}
       key=${JSON.stringify([epoch, session.accountId, draftId])}
@@ -865,21 +884,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
       draft=${draft} isNew=${desk.isNew} stored=${wiring.savedPatch} groups=${groupNameById}
       goals=${goals} taken=${takenPatchIds}
       planner=${transport.planner} view=${transport.viewDraft}
-      disabled=${saving || forms.hasInput || pendingMove !== null || (loading && draft === null)}
+      disabled=${paused}
       onOpen=${() => { menu.close(); desk.dropDelete() }}
-      apply=${(next: PatchbayPatch) => {
-        if (writes.inFlightRef.current || latestRef.current.draft !== draft) return
-        dropCable()
-        focus.deselectCable()
-        if (draft === null) moves.startNew(next)
-        else {
-          switchMode('edit')
-          desk.replace(next)
-        }
-        setNotice(next.enabled
-          ? '초안에 반영했습니다. 저장하면 켜진 패치에 변경이 적용됩니다.'
-          : '초안에 반영했습니다. 연결을 확인한 뒤 켜고 저장하세요. 첫 신호는 케이블에서 확인할 수 있습니다.')
-      }}
+      apply=${(next: PatchbayPatch) => replaceDraft(next, 'plan')}
     />
   ` : null
   const header = html`
@@ -898,7 +905,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
         cover=${cover}
         pickerRef=${patchPickerRef}
         onSelect=${moves.select}
-        draftActions=${planner}
+        draftActions=${html`
+          ${planner}
+          ${canPlan && draft !== null && html`
+            <${ReviewVersions}
+              key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
+              draft=${draft} stored=${wiring.savedPatch} dirty=${dirty} isNew=${desk.isNew}
+              groups=${groupNameById} disabled=${paused}
+              apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
+            />
+          `}
+        `}
         onNewPatch=${canWrite && !inWalkthrough
           ? () => {
               menu.close()

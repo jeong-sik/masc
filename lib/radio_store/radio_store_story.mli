@@ -54,6 +54,10 @@ val find : Radio_store_database.t -> string -> (kept option, string) result
 val on_piece : Radio_store_database.t -> string -> (kept option, string) result
 (** The story that this piece of the playout reads. *)
 
+val on_pieces : Radio_store_database.t -> string list -> ((string * source option) list, string) result
+(** Every piece linked to a story, in story order. The source is present
+    only for aired news whose source was verified. *)
+
 val heard_source : Radio_store_database.t -> string -> (source option, string) result
 (** The source to name while this piece plays: a presenter has read it. *)
 

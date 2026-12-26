@@ -68,6 +68,8 @@ type discovery =
 | Bad_limit
 | Search_for of int
 
+val page_size : int -> int -> count -> int option
+
 val discover : int -> int -> bool -> count -> discovery
 
 val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list
@@ -81,3 +83,7 @@ val wished :
   'a1 option -> 'a2 list -> 'a3 option -> ('a1, 'a2, 'a3) wish option
 
 val is_for_now : int option -> int -> bool
+
+val may_read : bool -> bool -> bool
+
+val next_script : int -> int -> int option

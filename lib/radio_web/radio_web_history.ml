@@ -1,0 +1,100 @@
+module Config = Radio_station.Config
+module History = Radio_store.History
+module Instant = Radio_store.Instant
+module Json = Addon_records.Json
+module Laws = Radio_web_laws
+module Pages = Radio_web_pages
+module Piece = Radio_store.Piece
+module Query = Radio_web_query
+module Reply = Radio_web_reply
+module Server = Radio_web_server
+module Song = Radio_web_song
+module Story = Radio_store.Story
+open Result.Syntax
+
+let optional show = function Some value -> show value | None -> `Null
+let text s = `String s
+let seconds t = `Float t
+let theirs result = Result.map_error (Reply.problem 400) result
+
+let page_size query usual =
+  Option.to_result ~none:"Invalid limit" (Laws.page_size usual 60 (Query.count (query "limit")))
+
+let song (played : History.song) =
+  let segment = played.piece and piece = played.piece.piece in
+  `Assoc
+    [ "id", text piece.pc_id; "channel", text piece.pc_channel;
+      "title", optional text segment.title; "speaker", optional text segment.speaker_name;
+      "listen_for", optional text piece.pc_words; "station_original", `Bool played.original;
+      "started_at", seconds played.started; "duration", seconds played.duration;
+      "track", optional Song.public played.recording ]
+
+let playlist db config ~now ~warn (asked : Server.asked) =
+  let query = asked.query in
+  Reply.either
+    (let* ch = theirs (Pages.channel ~playlist:true config (query "ch")) in
+     let* most = theirs (page_size query 30) in
+     let* before = theirs (Query.before (query "before")) in
+     let+ rows = Reply.own ~warn (History.playlist db ~channel:ch.id ~now ~before ~most) in
+     let next = List.fold_left (fun _ (item : History.song) -> seconds item.started) `Null rows in
+     Reply.json (`Assoc [ "channel", text ch.id; "items", `List (List.map song rows); "next_before", next ]))
+
+let source (item : Story.source) =
+  `Assoc
+    [ "publisher", text item.credit.cr_publisher; "url", text item.url;
+      "published_at", seconds item.published_at; "expires_at", seconds (Instant.instant item.credit.cr_until);
+      "verified_at", optional seconds item.verified_at ]
+
+let speaker (config : Config.t) (spoken : Piece.kept) =
+  match spoken.speaker_name with
+  | Some name when name <> "" -> name
+  | Some _ | None ->
+    match spoken.piece.pc_speaker with
+    | None | Some "" -> config.name
+    | Some handle -> Config.credit config handle
+
+let script config (item : History.script) =
+  let segment = item.spoken and piece = item.spoken.piece in
+  let newsroom, standby = match item.role with
+    | Regular -> false, false
+    | Newsroom -> true, false
+    | Relief -> false, true in
+  `Assoc
+    [ "id", text piece.pc_id; "channel", text piece.pc_channel; "kind", text (Piece.sort_to_string piece.pc_sort);
+      "is_panel", `Bool piece.pc_panel; "is_newsroom", `Bool newsroom; "is_standby", `Bool standby;
+      "speaker", text (speaker config segment); "title", optional text segment.title;
+      "text", optional text piece.pc_words; "started_at", seconds item.at; "duration", seconds segment.duration;
+      "thread_id", optional text piece.pc_thread; "source", optional source item.source ]
+
+let kind value =
+  let name = Option.value value ~default:"all" |> Json.stripped |> String.lowercase_ascii in
+  match name with
+  | "all" -> Ok (name, History.Words)
+  | "voice" -> Ok (name, History.Voices)
+  | "spot" -> Ok (name, History.Spots)
+  | _ -> Error "kind must be 'all', 'voice', or 'spot'"
+
+let cursor query =
+  let* at = Query.before (query "before") in
+  match at, query "before_id" with
+  | None, None -> Ok History.Latest
+  | Some at, None -> Ok (History.Before at)
+  | None, Some _ | Some _, Some "" -> Error "before_id requires a timestamp and a non-empty segment ID"
+  | Some at, Some id -> Ok (History.Before_piece (at, id))
+
+let scripts db config ~warn (asked : Server.asked) =
+  let query = asked.query in
+  Reply.either
+    (let* ch = theirs (Pages.channel config (query "ch")) in
+     let* size = theirs (page_size query 25) in
+     let* name, kind = theirs (kind (query "kind")) in
+     let* cursor = theirs (cursor query) in
+     let+ rows = Reply.own ~warn (History.scripts db ~channel:ch.id ~kind ~cursor ~most:(size + 1)) in
+     let next = Option.bind (Laws.next_script size (List.length rows)) (List.nth_opt rows) in
+     let at, id = match next with
+       | None -> `Null, `Null
+       | Some item -> seconds item.at, text item.spoken.piece.pc_id in
+     let items = List.map (script config) (List.filteri (fun index _ -> index < size) rows) in
+     Reply.json
+       (`Assoc [ "channel", text ch.id; "kind", text name; "items", `List items;
+                 "next_before", at; "next_before_id", id ]))

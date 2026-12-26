@@ -170,18 +170,23 @@ type discovery =
 | Bad_limit
 | Search_for of int
 
+(** val page_size : int -> int -> count -> int option **)
+
+let page_size usual most = function
+| Unspecified -> Some usual
+| Malformed -> None
+| Negative -> Some (Stdlib.Int.succ 0)
+| Given amount ->
+  Some (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min amount most))
+
 (** val discover : int -> int -> bool -> count -> discovery **)
 
 let discover usual most blank asked =
   if blank
   then No_search
-  else (match asked with
-        | Unspecified -> Search_for usual
-        | Malformed -> Bad_limit
-        | Negative -> Search_for (Stdlib.Int.succ 0)
-        | Given amount ->
-          Search_for
-            (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min amount most)))
+  else (match page_size usual most asked with
+        | Some n -> Search_for n
+        | None -> Bad_limit)
 
 (** val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list **)
 
@@ -220,3 +225,13 @@ let is_for_now asked starts =
   match asked with
   | Some shown -> (=) shown starts
   | None -> true
+
+(** val may_read : bool -> bool -> bool **)
+
+let may_read playlist enabled =
+  (||) playlist enabled
+
+(** val next_script : int -> int -> int option **)
+
+let next_script size seen =
+  if (<) size seen then Some (newest size) else None

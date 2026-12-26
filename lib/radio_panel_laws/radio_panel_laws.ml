@@ -628,3 +628,21 @@ let addressed guest l a =
         (named l.lt_host a.ak_host))
       (named l.lt_channel a.ak_channel))
     (named l.lt_thread a.ak_thread)
+
+type duty =
+| Regular
+| Newsroom
+| Relief
+
+(** val duty_of : bool -> bool -> duty **)
+
+let duty_of news stood_in =
+  if stood_in then Relief else if news then Newsroom else Regular
+
+(** val standalone : piece -> duty -> bool -> bool -> bool -> bool **)
+
+let standalone p role intro response invitation =
+  match role with
+  | Regular -> (&&) (voice p) (negb ((||) ((||) intro response) invitation))
+  | Newsroom -> false
+  | Relief -> false

@@ -23,7 +23,6 @@ let f_request = "request"
 let f_from = "from"
 let f_operation = "operation"
 let f_keeper = "keeper"
-let f_tool = "tool"
 let f_fork = "fork"
 let f_run = "run"
 
@@ -42,7 +41,6 @@ type kind =
   | Kind_task_cancelled
   | Kind_workspace_message
   | Kind_delegate
-  | Kind_composition
   | Kind_fork
   | Kind_check_run
   | Kind_patchbay_event
@@ -62,7 +60,6 @@ let kind_token = function
   | Kind_task_cancelled -> "task_cancelled"
   | Kind_workspace_message -> "workspace_message"
   | Kind_delegate -> "delegate"
-  | Kind_composition -> "composition"
   | Kind_fork -> "fork"
   | Kind_check_run -> "check_run"
   | Kind_patchbay_event -> "patchbay_event"
@@ -83,7 +80,6 @@ let kinds =
   ; Kind_task_cancelled
   ; Kind_workspace_message
   ; Kind_delegate
-  ; Kind_composition
   ; Kind_fork
   ; Kind_check_run
   ; Kind_patchbay_event
@@ -166,7 +162,6 @@ let fields = function
   | Workspace_message { request; from } ->
     Kind_workspace_message, [ f_request, request; f_from, from ]
   | Delegate { operation; keeper } -> Kind_delegate, [ f_operation, operation; f_keeper, keeper ]
-  | Composition { request; tool } -> Kind_composition, [ f_request, request; f_tool, tool ]
   | Fork { fork; receipt } -> Kind_fork, [ f_fork, fork; f_receipt, receipt ]
   | Check_run { run } -> Kind_check_run, [ f_run, run ]
   | Patchbay_event { event } -> Kind_patchbay_event, [ f_event, event ]
@@ -295,11 +290,6 @@ let of_json json =
     let* operation = text f_operation in
     let* keeper = text f_keeper in
     Ok (Delegate { operation; keeper })
-  | Kind_composition ->
-    let* () = exact [ f_request; f_tool ] in
-    let* request = text f_request in
-    let* tool = text f_tool in
-    Ok (Composition { request; tool })
   | Kind_fork ->
     let* () = exact [ f_fork; f_receipt ] in
     let* fork = text f_fork in

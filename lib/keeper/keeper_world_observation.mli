@@ -70,13 +70,11 @@ type pending_board_event_kind =
     }
       (** A human answered a question this Keeper asked. [answered_by] is
           fixed from the answer's responder when the row is made, so the
-          conversation can say who answered without reading the row text. Like
-          {!Composition_completed} the row carries the answer itself: the
+          conversation can say who answered without reading the row text. The row carries the answer itself: the
           asker has nowhere else to read it mid-cycle, and a wake with no
           content is a wake it cannot act on. [input] preserves the complete
           original question context and exact per-question answers for the
           ordinary durable user turn, independently of the display preview. *)
-  | Composition_completed
   | Fork_completed of
       { completion : Keeper_event_queue.fork_completion
       ; made_in : Ids.Turn_ref.t option list  (** {!Keeper_fork_join.made_in} *)

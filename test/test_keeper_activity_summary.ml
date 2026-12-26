@@ -195,7 +195,6 @@ let test_only_tool_call_rows_are_calls () =
     count
       [ row ~turn:1 ~ts:110.0 "read"
       ; row ~turn:1 ~kind:"lifecycle_event" ~ts:111.0 "vision_candidate"
-      ; row ~turn:1 ~kind:"composition_run" ~ts:112.0 "skill_run"
       ; row ~ts:113.0 "outside_a_turn"
       ]
   in

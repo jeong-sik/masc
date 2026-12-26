@@ -516,8 +516,6 @@ let test_checkpoint_preserves_results_and_services_successors () =
       [ Q.Delegate_completed {dc_operation_id="original-delegate";dc_keeper="delegate";
                               dc_terminal=Delegate_replied "complete original answer";
                               dc_writers=None}
-      ; Q.Composition_completed {cc_request_id="original-composition";cc_tool="keeper_compose_original";
-                                 cc_terminal=Composition_succeeded}
       ; Q.Check_run_finished {cr_run_id="original-check";cr_sentence="original check sentence";
                               cr_channel=channel}
       ; Q.Workspace_message {wmsg_request_id="original-message";wmsg_from="another-keeper"}

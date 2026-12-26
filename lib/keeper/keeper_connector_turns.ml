@@ -114,7 +114,7 @@ let cause_of_stimulus : Turn_log.stimulus -> cause = function
   | Turn_log.Connector _ -> Other { kind = Room_message; from = None }
   | Turn_log.Ask _ -> Other { kind = Ask_answer; from = None }
   | Turn_log.Hitl _ -> Other { kind = Approval; from = None }
-  | Turn_log.Tool_result _ | Turn_log.Composition _ | Turn_log.Fork _ ->
+  | Turn_log.Tool_result _ | Turn_log.Fork _ ->
     Other { kind = Tool_result; from = None }
   | Turn_log.Patchbay_event _ -> Other { kind = Patchbay_event; from = None }
   | Turn_log.Check_run _ -> Other { kind = Check_run; from = None }
@@ -528,7 +528,6 @@ let calls_of ~connected ~choose =
            by_turn
        | Some _ | None -> by_turn)
     | ( ( Keeper_tool_call_log.Tool_call
-        | Keeper_tool_call_log.Composition_run
         | Keeper_tool_call_log.Lifecycle_event )
       , (Some _ | None)
       , (Some _ | None) ) -> by_turn
@@ -940,7 +939,7 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
           (match front with
            | _ :: rest -> Ok (n + 1, rest, back)
            | [] -> Ok (n + 1, List.drop 1 (List.rev back), []))
-      | (Keeper_tool_call_log.Tool_call | Composition_run | Lifecycle_event), _ -> state
+      | (Keeper_tool_call_log.Tool_call | Lifecycle_event), _ -> state
     in
     let* result =
       Keeper_tool_call_index.fold_spans ~store

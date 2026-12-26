@@ -51,8 +51,7 @@ type classification =
 type named_tool =
   | Handler of Keeper_tool_descriptor.runtime_handler
   | Not_descriptor_backed
-      (** Composition-surface tools carry no descriptor id at all — see
-          {!Keeper_tool_call_log.log_call}. They do not write files. *)
+      (** The row carries no descriptor id. No built-in tool wrote it. *)
   | Unknown_descriptor of string
       (** A descriptor id this build does not define. *)
 

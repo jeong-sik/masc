@@ -13,9 +13,8 @@ open Tool_args
 
 (* Argument and pre-effect lane failures are refusals. [Effect_unknown]
    remains a runtime failure with unknown effect disposition. Left
-   undeclared, a failure reads as effect-outcome-unknown, and a composition
-   that ran this tool ends the Keeper's turn over it instead of handing it
-   back: "no MSX machine is loaded" after a server restart failed the whole
+   undeclared, a failure reads as effect-outcome-unknown and ends the
+   Keeper's turn instead of handing it back: "no MSX machine is loaded" after a server restart failed the whole
    request, when the Keeper only needed to restore and go on. *)
 let refuse ~class_ ~tool_name ~start_time message =
   Tool_result.make_err ~tool_name ~class_ ~start_time

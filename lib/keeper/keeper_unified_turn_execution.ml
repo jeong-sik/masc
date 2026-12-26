@@ -106,7 +106,7 @@ let request_of_wake ~user_message (observation : Keeper_world_observation.world_
       Some counterpart.Keeper_counterpart_observation.content
     | Keeper_world_observation.Board_post_created _ | Board_post_updated _
     | Board_comment_added _ | Board_reaction_changed _ | Board_vote_cast _
-    | Delegate_completed _ | Ask_answered_row _ | Composition_completed | Fork_completed _
+    | Delegate_completed _ | Ask_answered_row _ | Fork_completed _
     | Schedule_due _ | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
     | Work_event _ -> None
   in

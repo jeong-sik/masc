@@ -92,8 +92,6 @@ let continuation_binding_of_source source =
   | Keeper_event_queue.Workspace_message _
   (* The answer arriving is the reply; it names no further destination. *)
   | Keeper_event_queue.Delegate_completed _
-  (* The submitter is the destination; there is nothing further to route. *)
-  | Keeper_event_queue.Composition_completed _
   (* The cable names a Keeper, not a conversation. *)
   | Keeper_event_queue.Patchbay_event _ ->
     No_channel

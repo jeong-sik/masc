@@ -143,8 +143,6 @@ let stimulus (queued : Keeper_event_queue.stimulus) : Turn_log.stimulus =
     Workspace_message { request = wmsg_request_id; from = wmsg_from }
   | Delegate_completed { dc_operation_id; dc_keeper; _ } ->
     Delegate { operation = dc_operation_id; keeper = dc_keeper }
-  | Composition_completed { cc_request_id; cc_tool; _ } ->
-    Composition { request = cc_request_id; tool = cc_tool }
   | Fork_completed { fk_id = fork; fk_receipt = receipt; _ } -> Fork { fork; receipt }
   | Check_run_finished
       { cr_run_id; cr_sentence = (_ : string); cr_channel = (_ : Keeper_continuation_channel.t) }

@@ -322,7 +322,6 @@ let test_external_attention_projects_to_prompt_event () =
    | WO.Delegate_completed _
    | WO.Ask_answered_row _
    | WO.Fork_completed _
-   | WO.Composition_completed
    | WO.Work_event _ ->
      fail "connector attention must retain its typed counterpart projection")
 

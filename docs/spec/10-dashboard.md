@@ -102,11 +102,8 @@ malformed facts and read failures remain explicit. A committed write may
 coexist with a failed tool response. Same-turn actions do not establish a
 single stimulus's causality or a deliberate no-action decision; no new
 settlement authority is introduced. Board navigation retains its own reader
-permissions. The TurnRecord producer adds inline composition child IDs only
-after their canonical rows commit, using the run's exact Keeper, trace and
-absolute turn. It seals that collector when the turn takes the stable union
-with its direct trajectory IDs. Async completions after settlement do not
-amend an already finished TurnRecord.
+permissions. A TurnRecord names the calls of its own turn in the order they were
+made, from the turn's trajectory.
 
 Operators configure multi-model panel deliberation (`[fusion]`) through
 [Patchbay](../guides/patchbay-walkthrough.md).

@@ -616,7 +616,6 @@ let stimulus_owns_turn_reaction (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Task_cancelled _
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
@@ -651,7 +650,6 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
        | Keeper_event_queue.Task_cancelled _
        | Keeper_event_queue.Workspace_message _
        | Keeper_event_queue.Delegate_completed _
-       | Keeper_event_queue.Composition_completed _
        | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
        | Keeper_event_queue.Fork_completed _
        | Keeper_event_queue.Task_outcome _
@@ -852,7 +850,7 @@ type batch_disposition = Turn_exit.disposition =
 let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> Checkpoint.source = function
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _
+  | Keeper_event_queue.Tool_result_ready _
   | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Workspace_message _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Completion_authority_rejected _ | Keeper_event_queue.Task_cancelled _
@@ -1087,8 +1085,8 @@ let settle_hitl_selection ~projections ~acknowledge
   | Keeper_event_queue.Bootstrap | Board_routing_pending _ | Board_signal _
   | Board_attention _ | Schedule_due _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ ->
+  | Workspace_message _ | Delegate_completed _ | Tool_result_ready _ | Check_run_finished _
+  | Fork_completed _ | Task_outcome _ | Patchbay_event _ ->
     acknowledge ~selection
 ;;
 
@@ -1390,10 +1388,9 @@ let run_keepalive_unified_turn
       Keeper_owner_registry.run_autonomous_turn
         ~base_path:ctx.config.base_path
         ~keeper_name:meta_after_triage.name
-        (* Keep the caller's Tool/HTTP observer bindings captured before the
-           Owner forks its child. *)
-        (Keeper_tool_call_log.capture_commit_observer
-         @@ Llm_provider.Http_request_observer.capture (fun () ->
+        (* Keep the caller's HTTP observer binding captured before the Owner
+           forks its child. *)
+        (Llm_provider.Http_request_observer.capture (fun () ->
            Keeper_turn_dispatch_authority.run (fun admission_token ->
     let meta_after_triage = current_keepalive_meta ~ctx ~fallback:meta_after_triage in
     (* The request may have waited behind a chat turn, so the wake is read

@@ -21,7 +21,7 @@ let identity_payload = function
     | Schedule_due _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _
     | Completion_authority_rejected _ | Workspace_message _
-    | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+    | Delegate_completed _ | Tool_result_ready _
     | Fork_completed _ | Task_outcome _
     | Patchbay_event _ ) as payload ->
     payload
@@ -91,7 +91,6 @@ let payload_identity_of_payload = function
     | Task_cancelled _
     | Workspace_message _
     | Delegate_completed _
-    | Composition_completed _
     | Tool_result_ready _
     | Check_run_finished _ | Fork_completed _
     | Task_outcome _ ) as payload ->
@@ -388,21 +387,6 @@ let compare_delegate_terminal left right =
     , (Delegate_replied _ | Delegate_no_reply | Delegate_failed _) ) ->
     Int.compare (delegate_terminal_rank left) (delegate_terminal_rank right)
 
-let composition_terminal_rank = function
-  | Composition_succeeded -> 0
-  | Composition_failed _ -> 1
-  | Composition_cancelled _ -> 2
-
-let compare_composition_terminal left right =
-  match left, right with
-  | Composition_succeeded, Composition_succeeded -> 0
-  | Composition_failed l, Composition_failed r
-  | Composition_cancelled l, Composition_cancelled r ->
-    String.compare l r
-  | ( (Composition_succeeded | Composition_failed _ | Composition_cancelled _)
-    , (Composition_succeeded | Composition_failed _ | Composition_cancelled _) ) ->
-    Int.compare (composition_terminal_rank left) (composition_terminal_rank right)
-
 let stimulus_payload_rank = function
   | Board_signal _ -> 0
   | Board_routing_pending _ -> 16
@@ -417,7 +401,6 @@ let stimulus_payload_rank = function
   | Task_cancelled _ -> 10
   | Workspace_message _ -> 11
   | Delegate_completed _ -> 12
-  | Composition_completed _ -> 13
   | Fork_completed _ -> 18
   | Task_outcome _ -> 15
   | Patchbay_event _ -> 17
@@ -511,13 +494,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
          compare_chain
            (String.compare l.dc_keeper r.dc_keeper)
            (fun () -> compare_delegate_terminal l.dc_terminal r.dc_terminal))
-  | Composition_completed l, Composition_completed r ->
-    compare_chain
-      (String.compare l.cc_request_id r.cc_request_id)
-      (fun () ->
-         compare_chain
-           (String.compare l.cc_tool r.cc_tool)
-           (fun () -> compare_composition_terminal l.cc_terminal r.cc_terminal))
   | Fork_completed l, Fork_completed r ->
     compare_chain (String.compare l.fk_id r.fk_id) (fun () ->
       compare_chain (String.compare l.fk_receipt r.fk_receipt) (fun () ->
@@ -573,7 +549,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Task_cancelled _
       | Workspace_message _
       | Delegate_completed _
-      | Composition_completed _
       | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ )
@@ -590,7 +565,6 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Task_cancelled _
       | Workspace_message _
       | Delegate_completed _
-      | Composition_completed _
       | Check_run_finished _ | Fork_completed _
       | Task_outcome _
       | Patchbay_event _ ) ) ->
@@ -690,8 +664,7 @@ let admission_identity (stimulus : stimulus) =
   | Board_attention _ | Bootstrap
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _
   | Completion_authority_rejected _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _
-  | Task_outcome _ -> identity
+  | Delegate_completed _ | Task_outcome _ -> identity
 ;;
 
 let admission_identity_equal left right =

@@ -32,6 +32,8 @@ Print Assumptions Composition.StoredMessage.guest_recheck_exact.
 Print Assumptions Composition.StoredMessage.a_guests_message_names_no_person.
 Print Assumptions Composition.StoredMessage.a_guests_message_acts_for_nobody.
 Print Assumptions Composition.LiveChat.approval_across_settlement.
+Print Assumptions Composition.LiveChat.release_exact.
+Print Assumptions Composition.LiveChat.correction_exact.
 Print Assumptions Composition.LateChat.approval_has_a_source.
 Print Assumptions Composition.LateChat.a_consume_remains_spent.
 Print Assumptions Composition.LateChat.an_untimely_answer_supersedes_earlier_approvals.

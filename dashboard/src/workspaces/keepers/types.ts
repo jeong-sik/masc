@@ -308,6 +308,8 @@ export type ChatDeliveryState =
 
 export interface ChatToolBlock {
   readonly id?: string
+  /** Provider call IDs can repeat. Only the exact approval can update this decision. */
+  readonly approval?: { readonly id: string; readonly outcome?: import('./tool-approval-outcome').Settlement }
   /** Set when the tool name came only from JSON in a message body. */
   readonly inferredName?: true
   /** The trajectory can clip this field. An execution id addresses the original. */

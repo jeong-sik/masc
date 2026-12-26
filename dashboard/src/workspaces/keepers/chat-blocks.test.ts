@@ -37,6 +37,7 @@ import { screenShortSide, viewportHeight, viewportWidth } from '../../shell/shel
 import { KeeperChatTab } from './keeper-chat-tab'
 import { previewForObservedTurn, retainTurnPreview, type ReceivedTurnPreview } from './chat-turn-progress'
 import type { ChatTranscriptEntry, KeeperActiveTurn, KeeperRosterItem } from './types'
+import { toolApprovalRequested, toolApprovalSettled, toolResultReady, toolStarted } from './chat-live-tools'
 
 describe('owner-scoped turn progress', () => {
   const sample = (ownerKey: string, revision: number, receivedAt: number): ReceivedTurnPreview => ({
@@ -878,7 +879,36 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
 
+    send(...['approve_stopped_denied', 'approve'].map(outcome => ({
+      type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+        approval_id: 'approval-1', tool_call_id: '', outcome },
+    })))
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'bad'], ['command make deploy', 'warn']]))
+
     await act(async () => { send(runFinished()) })
+  })
+})
+
+describe('approval and tool execution', () => {
+  it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {
+    const toolCallId = 'call_0'
+    const approvalId = crypto.randomUUID()
+    const ask = { approvalId, toolCallId, toolName: 'Edit' }
+    const pending = toolApprovalRequested(toolStarted([], ask.toolName, toolCallId, 'first'), ask)
+    const grant = toolApprovalSettled(pending, { ...ask, outcome })
+    expect(grant[0]?.status).toBe('awaiting_result')
+    const result = { streamKey: 'first', toolCallId, executionId: crypto.randomUUID(), isError: false }
+    expect(toolResultReady(grant, result)[0]?.status).toBe('completed')
+
+    const second = { ...ask, approvalId: crypto.randomUUID() }
+    const both = toolApprovalRequested(grant, second)
+    const stop = { ...ask, outcome: `${outcome}_stopped_failed` }
+    const stopped = toolApprovalSettled(both, stop)
+    const late = toolApprovalSettled(toolApprovalRequested(stopped, ask), { ...ask, outcome })
+    expect(toolResultReady(late, result).map(t => [t.approval?.id, t.status])).toEqual([
+      [approvalId, 'interrupted'], [second.approvalId, 'awaiting_approval'],
+    ])
+    expect(toolApprovalSettled(toolApprovalSettled(pending, stop), { ...ask, outcome })[0]?.status).toBe('interrupted')
   })
 })
 

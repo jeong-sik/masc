@@ -345,6 +345,7 @@ let check_chat_question ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
     ?(call = (tool_name, input)) ?(redact_text = Fun.id)
     ?(on_approval = Fun.id) ?(accepted = true) ?(released = accepted)
+    ?(on_stop = fun _ _ -> ())
     ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
   let tool_name, input = call in
   let base_path = installation.base_path and registry = Registry.create () in
@@ -365,6 +366,8 @@ let check_chat_question ?(before_request = fun call -> call ())
       check bool "only the original current scope can be answered" accepted settled
     | Keeper_chat_events.Tool_approval_settled { outcome = Answered_approve; _ } ->
       on_approval ()
+    | Keeper_chat_events.Tool_approval_settled { outcome = Stopped_after_approval (source, why); _ } ->
+      on_stop source why
     | _ -> ()
   in
   let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
@@ -793,7 +796,11 @@ let test_reinvited_during_settlement () =
     revoke ();
     replacement := Some (reinvite ())
   in
-  check_chat_question ~on_approval ~released:false ~origin ~clock ~installation ~turn ();
+  let stopped = ref [] in
+  let on_stop source reason = stopped := (source, reason) :: !stopped in
+  check_chat_question ~on_approval ~on_stop ~released:false ~origin ~clock ~installation ~turn ();
+  check bool "re-inviting the same person stops the original grant" true
+    (!stopped = [Keeper_chat_events.Live_answer, Keeper_chat_events.Recheck_denied]);
   match !replacement with
   | None -> fail "the owner's approval must reach publication"
   | Some channel ->

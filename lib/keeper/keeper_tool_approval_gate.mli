@@ -81,11 +81,14 @@ val create :
     the approval timeout starts after publication completes.
 
     Every [Tool_approval_requested] the gate tries to publish is followed by
-    one try to publish [Tool_approval_settled] for the same approval, also
+    one resolution of the same approval via [Tool_approval_settled], also
     when the question's publication raised: [failed], or [cancelled] under
     cancellation. The question may have reached a reader before the
     failure, and the settlement stops it showing as open. The question is
-    not published again.
+    not published again. If the final check after an approval was published
+    prevents release, the same ID receives a terminal [Stopped_after_approval]
+    update. This neither resolves another wait nor restores a spent answer.
+    Nothing is published between a successful final check and returning it.
 
     [timeout_sec] is read at each wait and optionally bounds it. [None] parks the
     call durably until an operator answers, a duplicate call id displaces it,

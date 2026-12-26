@@ -7514,6 +7514,36 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
   })
 
+  it.each(['sender', 'receiver', 'filter'] as const)('keeps a restored draft’s passage log tied to both saved jacks after a %s edit', async (edit) => {
+    const snapshot = makeFixtureSnapshot()
+    const draft = snapshot.patches[0]!
+    const picked = draft.cables.find((c) => c.id === 'gate-to-review')!
+    const change = edit === 'sender' ? { fromJack: 'utility:release-gate.out.fire' }
+      : edit === 'receiver' ? { toJack: 'keeper:r-1.in.inbox' } : { whenFilter: 'has_ref:task' }
+    const saved = { ...draft, cables: draft.cables.map((c) => c.id === picked.id ? { ...c, ...change } : c) }
+    keepUnsavedPatch({ ...draft, toml: renderPatchToml(draft) }, false)
+    const read = vi.fn(async () => ok({
+      kind: 'lines' as const, total: 0, newest: [], waiting: null, unreadQueues: [],
+    }))
+    await mountRack({ ...snapshot, patches: [{ ...saved, toml: renderPatchToml(saved) }] }, {
+      transport: { ...makeMockTransport([]), cablePassages: read },
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-cable-gate-to-review"] .pb-cable-hit')!)
+    })
+    const strip = within(within(container).getByTestId('patchbay-cable-strip'))
+    const open = strip.queryByTestId('pb-cable-passages-btn')
+    if (edit === 'filter') {
+      expect(open).not.toBeNull()
+      await act(async () => { fireEvent.click(open!) })
+      expect(read).toHaveBeenCalledWith(draft.id, picked.id, picked.fromJack, picked.toJack,
+        CABLE_PASSAGES_SHOWN, expect.anything())
+    } else {
+      expect(open).toBeNull()
+      expect(read).not.toHaveBeenCalled()
+    }
+  })
+
   it('reads a saved cable’s passage lines only when its log is opened, and says why the log is empty', async () => {
     const asked: Array<{
       readonly patchId: string

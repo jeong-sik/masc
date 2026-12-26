@@ -85,7 +85,7 @@ import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from '.
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
-import { useRackCables } from './patchbay-rack-cables'
+import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
 import { useRackForms } from './patchbay-rack-forms'
@@ -969,7 +969,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const { selectedCable, inspectedCable } = highlight
     if (selectedCable !== null) {
-      const savedCable = wiring.savedCables.find((c) => c.id === selectedCable.id)
+      const route = savedPassageRoute(wiring, selectedCable, epoch)
       return html`
         <${CableStrip}
           cable=${selectedCable}
@@ -985,10 +985,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
           groupNameById=${groupNameById}
           utilById=${utilById}
           nowSec=${nowSec}
-          passages=${savedPatchId !== null && savedCable !== undefined && transport.cablePassages !== undefined
+          passages=${route !== null && transport.cablePassages !== undefined
             ? {
-                patchId: savedPatchId,
-                cable: savedCable,
+                ...route,
                 oldestAt: snapshot?.passageOldestAt ?? null,
                 unreadableLines: snapshot?.passageUnreadableLines ?? null,
                 read: transport.cablePassages,

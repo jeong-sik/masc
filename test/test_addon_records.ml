@@ -444,6 +444,31 @@ let show_grants grants =
   String.concat ";" (List.map (fun (grant : Grant.t) ->
     Printf.sprintf "%s:%s:%s" grant.source_id (Grant.kind_name grant.kind) (String.concat "," (Grant.paths grant))) grants)
 
+let grant_scopes () =
+  let scope text =
+    match ok "scope" (Grant.scopes_of_binding (binding text)) with
+    | [ "feed", digest ] -> digest
+    | _ -> Alcotest.fail "wrong source" in
+  let a = scope {|{"records":[{"kind":"artifacts","source_id":"feed","visibilities":["shared","private"]}]}|} in
+  let b = scope {|{"records":[{"source_id":"feed","visibilities":["private","shared"],"kind":"artifacts"}]}|} in
+  let c = scope {|{"records":[{"kind":"artifacts","source_id":"feed","visibilities":["shared"]}]}|} in
+  Alcotest.(check string) "same grant" a b;
+  Alcotest.(check bool) "narrower grant" false (String.equal a c);
+  let repo id paths =
+    scope (Printf.sprintf
+      {|{"records":[{"kind":"repository","source_id":"feed","repository_id":"%s","paths":%s}]}|} id paths) in
+  let first = repo "product" {|["docs/","src/"]|} in
+  Alcotest.(check string) "same paths" first (repo "product" {|["src/","docs/"]|});
+  Alcotest.(check bool) "different repository" false
+    (String.equal first (repo "other" {|["docs/","src/"]|}));
+  Alcotest.(check bool) "different paths" false
+    (String.equal first (repo "product" {|["docs/"]|}));
+  List.iter (fun kind ->
+    let value = grant "feed" kind [] in
+    let logged = ok "logged" (Grant.of_json (Grant.to_json value)) in
+    Alcotest.(check bool) "logged kind" true (value = logged))
+    [ "artifacts"; "tasks"; "goals" ]
+
 (* Each outcome is what records.py at 8b99be90f7c gives for the same text. *)
 let bindings_read_as_python_reads_them () =
   List.iter (fun (text, want) ->
@@ -869,7 +894,8 @@ let () =
       ( "next_read",
         [ Alcotest.test_case "pieces, then pages, then files" `Quick next_read_order;
           Alcotest.test_case "file reads are matched by source" `Quick file_reads_are_matched_by_source ] );
-      ("bindings", [ Alcotest.test_case "bindings read as Python reads them" `Quick bindings_read_as_python_reads_them ]);
+      ("bindings", [ Alcotest.test_case "bindings read as Python reads them" `Quick bindings_read_as_python_reads_them;
+                     Alcotest.test_case "a grant change gives a new scope" `Quick grant_scopes ]);
       ( "results",
         [ Alcotest.test_case "a result the log cannot keep is refused" `Quick a_result_the_log_cannot_keep_is_refused;
           Alcotest.test_case "results parse as in Python" `Quick results_parse_as_in_python;

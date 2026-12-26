@@ -1,8 +1,9 @@
 (** The Lane Add-on packages this server carries: the DOS and MSX packages
     (RFC server-carries-its-machine-addon-packages 3.1) and the
     candle-appraiser, webhook, camera, operator-quiz, signal-triggers,
-    trpg-table, vst-phrase and music-studio packages, whose worker is
-    [masc-addon-worker] (add-on OCaml RFC #60623 §3). Every one runs on the host.
+    trpg-table, vst-phrase, music-studio and design-studio packages, whose
+    worker is [masc-addon-worker] (add-on OCaml RFC #60623 §3). Every one runs
+    on the host.
 
     A declaration names one with [package = "<name>"]. The server resolves it
     to the folder {!folder}, and attaches it only when that folder holds
@@ -12,7 +13,7 @@
 
 type id =
   | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera | Operator_quiz
-  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio
+  | Signal_triggers | Trpg_table | Vst_phrase | Music_studio | Design_studio
 
 val all : id list
 
@@ -31,12 +32,13 @@ type file = { path : string; contents : string }
 val package_files : id -> file list
 (** The carried package in path order. The DOS and MSX packages carry
     [lane.host.toml] and the [.md] files under [skills]. The webhook, camera,
-    signal-triggers and vst-phrase packages carry their [lane.toml] alone, and
-    the music-studio package also the files of [studio] when the build had
-    them ([scripts/build-music-studio.sh]); the candle-appraiser, operator-quiz and trpg-table
-    packages carry their [lane.toml] and the exact-output schemas under
-    [schemas], which the manifest names, and the trpg-table package its Skill
-    under [skills]. *)
+    signal-triggers and vst-phrase packages carry their [lane.toml] alone. The
+    candle-appraiser, operator-quiz and trpg-table packages carry their
+    [lane.toml] and the exact-output schemas under [schemas], which the
+    manifest names, and the trpg-table package its Skill under [skills]. The
+    music-studio and design-studio packages carry their [lane.toml] and, when
+    the build had them, the files of [studio] ([scripts/build-music-studio.sh])
+    and of [engine] ([scripts/build-design-studio.sh]). *)
 
 val manifest_name : id -> string
 (** The manifest file in the package: [lane.toml] for the packages

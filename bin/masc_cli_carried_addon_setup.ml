@@ -54,8 +54,8 @@ let cmd =
              "Every package runs on the host. dos-machine-host and msx-machine-host are \
               written only with --host-packages, which an install passes when it put \
               their workers beside this masc. candle-appraiser, webhook, camera, \
-              operator-quiz, signal-triggers, trpg-table, vst-phrase and \
-              music-studio are written without it: \
+              operator-quiz, signal-triggers, trpg-table, vst-phrase, music-studio \
+              and design-studio are written without it: \
               their worker, masc-addon-worker, is installed with every masc. \
               A declaration that names one finds its worker beside masc."
          ; `P

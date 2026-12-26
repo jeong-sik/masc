@@ -70,7 +70,8 @@
 # scripts/install-pele.sh. A prefix with none is given none, because Pele needs
 # Node.js 22 and pnpm. A failed Pele install is a warning, not a failed install.
 #
-# masc carries Music Studio (scripts/build-music-studio.sh). The terminal's music
+# masc carries Music Studio (scripts/build-music-studio.sh) and the program that
+# draws for Design Studio (scripts/build-design-studio.sh). The terminal's music
 # programs, masc-alphatex, go with masc the same way as Pele (#57537): a prefix
 # that holds them gets this checkout's tools/alphatex through
 # scripts/install-alphatex.sh, a prefix with none is given none, and a failed
@@ -314,13 +315,18 @@ step_done() {
 }
 
 if [ "$skip_build" = false ]; then
-  # dune carries the page and the programs of Music Studio, so they come first.
-  # Without Node.js or pnpm the install goes on, and masc says that this build
-  # has no Studio.
+  # dune carries the page and the programs of Music Studio and the program that
+  # draws for Design Studio, so they come first. Without Node.js or pnpm the
+  # install goes on, and masc says what this build does not have.
   if "$repo/scripts/build-music-studio.sh"; then
     step_done "Music Studio build"
   else
     echo "install-local-build: WARN Music Studio was not built; it needs Node.js 22 and pnpm" >&2
+  fi
+  if "$repo/scripts/build-design-studio.sh"; then
+    step_done "Design Studio build"
+  else
+    echo "install-local-build: WARN Design Studio was built without the program that draws; that needs Node.js 22.18 and pnpm" >&2
   fi
   # Built through dune-local.sh, which stops before Dune runs when the active
   # switch's OCaml is not the one dune-project names, when an external pin

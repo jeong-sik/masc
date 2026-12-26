@@ -94,6 +94,9 @@ assets/dashboard/
 tools/alphatex/node_modules/
 addons/music-studio/studio/
 addons/music-studio/.studio-*/
+# What scripts/build-design-studio.sh makes
+addons/design-studio/engine/
+addons/design-studio/.engine-*/
 
 *.jar
 

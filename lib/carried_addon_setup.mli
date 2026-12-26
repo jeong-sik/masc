@@ -14,10 +14,10 @@ type scope =
       (** The packages the workspace's Lane declarations name with
           [package] ({!Lane_addon_config.declared_carried}), and the packages
           [masc-addon-worker] runs (candle-appraiser, webhook, camera,
-          operator-quiz, signal-triggers, trpg-table, vst-phrase, music-studio),
-          which every install writes so that a module made in the Dashboard finds
-          its folder. A workspace without a config root declares none and still
-          gets those eight. *)
+          operator-quiz, signal-triggers, trpg-table, vst-phrase, music-studio,
+          design-studio), which every install writes so that a module made in
+          the Dashboard finds its folder. A workspace without a config root
+          declares none and still gets those. *)
 
 type host_packages =
   | Write_host_packages

@@ -34,7 +34,7 @@ let still_asked (save : Models_save.t) t =
 let take_away at =
   let takes_it : Models_save.action -> bool = function
     | Change edit -> Models_edit.takes_away edit at
-    | Take_back -> true
+    | Go _ -> true
     | Connect _ | Read_file -> false
   in
   List.exists (fun (action, _) -> takes_it action)

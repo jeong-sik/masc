@@ -18,8 +18,10 @@
       caller puts it down at once, because its window has all that was
       written, and a key with it.
     - What is taken back is what was asked for last. Asking for that again before
-      it is done does nothing more, and once it is done makes the save again. When
-      the save itself did not happen, taking it back is dropped.
+      it is done does nothing more, and once it is done takes back the save before
+      it. When the save itself did not happen, taking it back is dropped.
+    - What was taken back can be made again until something else is saved. A save
+      that nothing takes back ends the way back.
     - An order that reads less with a change, with an account or with what is taken
       back is said with it once the settings that save left are read. When somebody
       saved after it nothing is said: it could be their doing. *)
@@ -49,10 +51,14 @@ type joined = {
 }
 (** An account that was connected, and what calls it. *)
 
+type way =
+  | Back  (** Takes the last save back. *)
+  | Again  (** Makes the save again that was taken back last. *)
+
 type action =
   | Change of Models_edit.t
   | Connect of joining
-  | Take_back  (** The last save. *)
+  | Go of way
   | Read_file  (** Has the server read the file that changed outside MASC. *)
 
 type sent = {
@@ -100,13 +106,17 @@ type progress =
       since : since;
     }  (** No answer came. What was sent may have been saved. *)
 
-type undo = {
+type kept = {
   changes : Wire_models_write.undo;
-  again : bool;  (** The last save took one back, so this makes it again. *)
+  did : Say.t;  (** What goes back, or is made again. *)
+}
+
+type history = {
   left : string;
-      (** The revision the last save left. The changes go back on that one. When
-          somebody saved after it the person decides. *)
-  did : Say.t;  (** What goes back. *)
+      (** The revision the last save left. The changes go on that one. When somebody
+          saved after it the person decides. *)
+  back : kept list;  (** The last save first. *)
+  again : kept list;  (** What was taken back last first. *)
 }
 
 type said = {
@@ -117,7 +127,7 @@ type said = {
 type t = {
   progress : progress;
   waiting : action list;  (** Asked for while another is on its way. *)
-  undo : undo option;
+  history : history option;  (** Nothing was saved yet, or nobody knows what it left. *)
   said : said option;
       (** Of the last save, or that it was not taken back as its file was not read. *)
 }
@@ -135,6 +145,9 @@ type failure = {
 }
 
 val quiet : t
+
+val ahead : way -> t -> kept list
+(** What can be done that way, the nearest first. *)
 
 val ask : Wire_models.t -> action -> t -> t * request list
 val answered : Wire_models.t -> (answer, failure) result -> t -> t * request list

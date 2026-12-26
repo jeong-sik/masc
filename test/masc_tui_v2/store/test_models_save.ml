@@ -93,6 +93,9 @@ let first_at_the_end settings =
   | first :: rest -> rest @ [ first ]
   | [] -> Alcotest.fail "the fixture's order has three steps"
 
+let goes way (store : Models_store.t) =
+  not (List.is_empty (Models_save.ahead way store.save))
+
 let test_undo_goes_back_as_it_came () =
   let settings = Fixture.settings in
   let store, sent = Models_store.ask (first_later settings) (opened settings) in
@@ -104,7 +107,7 @@ let test_undo_goes_back_as_it_came () =
   let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
   let store, sent = read ~from:store settings in
   Alcotest.check requests "nothing else is sent" [] sent;
-  let store, sent = Models_store.ask Take_back store in
+  let store, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "the server's own changes go back, on the new revision"
     [
       Settings
@@ -112,8 +115,9 @@ let test_undo_goes_back_as_it_came () =
     ]
     sent;
   let store, _ = Models_store.answered (saved ~undo:`Null "r3") store in
-  Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
-    (store.save.undo = None);
+  Alcotest.(check (pair bool bool)) "what nothing turns round is not made again"
+    (false, false)
+    (goes Back store, goes Again store);
   let deed =
     Models_deed.of_edit Fixture.settings
       (Move_step { at = at Fixture.settings "main" 0; by = Later })
@@ -123,7 +127,7 @@ let test_undo_goes_back_as_it_came () =
      | Some { what; warnings = _ } -> String.ends_with ~suffix:(deed.en ^ ".") what.en
      | None -> false);
   let store, _ = read ~from:store { settings with revision = "r3" } in
-  let _, sent = Models_store.ask Take_back store in
+  let _, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "and sends nothing" [] sent
 
 (* The settings [revision] left, where "main" reads this much. *)
@@ -176,7 +180,7 @@ let test_what_going_back_took_is_said_too () =
   let store, _ = Models_store.answered (saved "r2") store in
   let store, _ = read ~from:store (main_reads 400_000 ~revision:"r2" Fixture.settings) in
   let said_with ~revision window =
-    let store, _ = Models_store.ask Take_back store in
+    let store, _ = Models_store.ask (Go Back) store in
     let store, _ = Models_store.answered (saved "r3") store in
     said (fst (read ~from:store (main_reads window ~revision Fixture.settings)))
   in
@@ -218,13 +222,13 @@ let test_undo_asks_before_it_writes_over_a_later_change () =
     saved_as "r9" ~name:"main" ~specs:(List.rev (specs settings "main")) settings
   in
   let store, _ = read ~from:store theirs in
-  let store, sent = Models_store.ask Take_back store in
+  let store, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "it goes back on what the save left" (back "r2") sent;
   let store, _ = Models_store.answered (Ok Revision_conflict) store in
   let store, sent = read ~from:store theirs in
   Alcotest.check requests "nothing is written over their change" [] sent;
   Alcotest.(check bool) "the person is asked" true (why store = Some Overtaken);
-  let _, sent = Models_store.ask Take_back store in
+  let _, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "asking for it again is no answer" (back "r2") sent;
   let _, sent = Models_store.go_on store in
   Alcotest.check requests "and may still take it back" (back "r9") sent
@@ -233,6 +237,30 @@ let offers letter store =
   let { here; anywhere } : Models_keys.hints = Models_keys.hints store in
   List.mem_assoc letter (here @ anywhere)
 
+let test_each_step_goes_on_what_the_one_before_it_left () =
+  let settings = Fixture.settings in
+  let lands revision store =
+    let store, _ = Models_store.answered (saved revision) store in
+    fst (read ~from:store { settings with revision })
+  in
+  let change store = fst (Models_store.ask (first_later settings) store) in
+  let store = opened settings |> change |> lands "r2" |> change |> lands "r3" in
+  let goes_on revision (action : Models_save.action) store =
+    let store, sent = Models_store.ask action store in
+    let changes = Undo (undo_of_answer undo_json) in
+    Alcotest.check requests ("it goes on " ^ revision)
+      [ Settings (Write { expected_revision = revision; changes }) ]
+      sent;
+    store
+  in
+  let keys store = (offers "u" store, offers "y" store) in
+  let store = store |> goes_on "r3" (Go Back) |> lands "r4" in
+  Alcotest.(check (pair bool bool)) "halfway there is a key each way" (true, true) (keys store);
+  let store = store |> goes_on "r4" (Go Back) |> lands "r5" in
+  Alcotest.(check (pair bool bool)) "at the end only one" (false, true) (keys store);
+  store |> goes_on "r5" (Go Again) |> lands "r6" |> goes_on "r6" (Go Again) |> lands "r7"
+  |> goes_on "r7" (Go Back) |> ignore
+
 (* A key that is held down asks for it again before the first answer is there. *)
 let test_a_held_undo_asks_once () =
   let settings = Fixture.settings in
@@ -240,7 +268,7 @@ let test_a_held_undo_asks_once () =
   let store, _ = Models_store.answered (saved "r2") store in
   let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
   let store, _ = read ~from:store settings in
-  let press store = fst (Models_store.ask Take_back store) in
+  let press store = fst (Models_store.ask (Go Back) store) in
   let store = press (press (press store)) in
   let store, _ = Models_store.answered (Ok Revision_conflict) store in
   let store, sent = read ~from:store { settings with revision = "r9" } in
@@ -410,7 +438,8 @@ let goes_out events =
       | Cap tokens ->
           let cap = Set_context_cap { tokens = Some tokens } in
           (Models_store.ask (Change (Set cap)) store, number)
-      | Undo_key -> (Models_store.ask Take_back store, number)
+      | Undo_key -> (Models_store.ask (Go Back) store, number)
+      | Redo_key -> (Models_store.ask (Go Again) store, number)
       | Saved -> answered (number + 1) [ back (number + 1) ]
       | Changed_nothing -> answered number []
       | Declined -> (Models_store.answered (Ok (Refused [])) store, number)
@@ -436,62 +465,79 @@ let goes_out events =
     (store, sent @ List.filter_map said requests, number)
   in
   let store, sent, _ = List.fold_left step (opened settings, [], 0) events in
-  (sent, Option.is_some store.save.undo)
+  (sent, (goes Back store, goes Again store))
 
 let test_what_goes_out_in_which_order () =
   let back number = Printf.sprintf {|[{"change":%d}]|} number in
   List.iter
-    (fun (says, events, sent, has_undo) ->
-      Alcotest.(check (pair (list string) bool)) says (sent, has_undo) (goes_out events))
+    (fun (says, events, sent, ways) ->
+      Alcotest.(check (pair (list string) (pair bool bool))) says (sent, ways)
+        (goes_out events))
     [
       ( "what waited goes before what is chosen after it",
         [ Cap 1; Cap 2; Declined; Cap 3; Saved; Saved ],
         [ "1"; "2"; "3" ],
-        true );
+        (true, false) );
       ( "a save that changes nothing leaves the one before it to take back",
         [ Cap 1; Cap 1; Saved; Changed_nothing; Undo_key ],
         [ "1"; "1"; back 1 ],
-        true );
+        (true, false) );
       ( "pressed over and over, it goes back once",
         [ Cap 1; Saved; Undo_key; Undo_key; Undo_key; Saved ],
         [ "1"; back 1 ],
-        true );
+        (false, true) );
       ( "also before the change itself is saved",
         [ Cap 1; Undo_key; Undo_key; Saved; Saved ],
         [ "1"; back 1 ],
-        true );
-      ( "pressed again once it went back, it is changed again",
-        [ Cap 1; Saved; Undo_key; Saved; Undo_key ],
-        [ "1"; back 1; back 2 ],
-        true );
+        (false, true) );
+      ( "pressed again once it went back, it takes the save before it back",
+        [ Cap 1; Saved; Cap 2; Saved; Undo_key; Saved; Undo_key; Saved; Undo_key ],
+        [ "1"; "2"; back 2; back 1 ],
+        (false, true) );
+      ( "the saves are made again in the order they were made",
+        [
+          Cap 1; Saved; Cap 2; Saved;
+          Undo_key; Saved; Undo_key; Saved;
+          Redo_key; Saved; Redo_key; Saved; Undo_key; Saved;
+        ],
+        [ "1"; "2"; back 2; back 1; back 4; back 3; back 6 ],
+        (true, true) );
+      ( "a new change leaves nothing to make again",
+        [ Cap 1; Saved; Undo_key; Saved; Cap 2; Saved; Redo_key ],
+        [ "1"; back 1; "2" ],
+        (true, false) );
+      ( "one that the server refuses to take back is as far as it goes",
+        [ Cap 1; Saved; Cap 2; Saved; Undo_key; Declined; Put_away; Undo_key ],
+        [ "1"; "2"; back 2 ],
+        (false, false) );
       ( "a change in between is taken back on its own",
         [ Cap 1; Saved; Undo_key; Cap 2; Undo_key; Saved; Saved; Saved ],
         [ "1"; back 1; "2"; back 3 ],
-        true );
+        (false, true) );
       ( "what was refused is not taken back, nor the save before it",
         [ Cap 1; Saved; Cap 2; Undo_key; Undo_key; Declined ],
         [ "1"; "2" ],
-        true );
+        (true, false) );
       ( "nor when no answer came and the person put it away",
         [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Put_away ],
         [ "1"; "2" ],
-        true );
+        (true, false) );
       ( "nor when it turns out not to be there and another is chosen",
         [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Not_there; Cap 3; Saved; Undo_key ],
         [ "1"; "2"; "3"; back 2 ],
-        true );
+        (true, false) );
       ( "nor when it is sent once more",
         [ Cap 1; Saved; Cap 2; No_answer; Undo_key; Not_there; Send_again; Saved ],
         [ "1"; "2"; "2" ],
-        true );
+        (true, false) );
       ( "after a refusal it is what waited that goes back",
         [ Cap 1; Saved; Cap 2; Cap 3; Declined; Undo_key; Undo_key; Saved; Saved ],
         [ "1"; "2"; "3"; back 2 ],
-        true );
+        (true, true) );
       ( "nothing is changed again when somebody else had taken it back",
-        [ Cap 1; Saved; Undo_key; Changed_nothing; Undo_key ],
+        [ Cap 1; Saved; Undo_key; Changed_nothing; Redo_key ],
         [ "1"; back 1 ],
-        false );
+        (false, false) );
     ]
 
 (* As a panel says it. *)
@@ -732,7 +778,7 @@ let test_a_file_leaves_the_undo_as_it_is () =
   let store, _ = Models_store.ask Read_file store in
   let store, _ = Models_store.answered (saved ~undo:(`List []) "r5") store in
   let store, _ = read ~from:store { settings with revision = "r5" } in
-  let _, sent = Models_store.ask Take_back store in
+  let _, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "the save before it can still be taken back"
     [
       Settings
@@ -748,7 +794,7 @@ let undo_on_a_changed_file () =
   let store, _ = Models_store.answered (saved "r2") store in
   let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
   let store, _ = read ~from:store { settings with file = changed "r5" } in
-  let store, sent = Models_store.ask Take_back store in
+  let store, sent = Models_store.ask (Go Back) store in
   Alcotest.check requests "nothing goes back over a file nobody has read" [] sent;
   let store, sent = Models_store.go_on store in
   Alcotest.check requests "the file is read first" (writes ~on:"r5" []) sent;
@@ -778,7 +824,7 @@ let test_an_undo_is_left_when_a_file_was_read_without_an_answer () =
       Settings
         (Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) });
     ]
-    (snd (Models_store.ask Take_back store))
+    (snd (Models_store.ask (Go Back) store))
 
 let test_no_answer_is_looked_up () =
   let settings = Fixture.settings in
@@ -875,6 +921,8 @@ let () =
             test_what_somebody_else_took_is_not_said;
           Alcotest.test_case "undo after somebody else's change" `Quick
             test_undo_asks_before_it_writes_over_a_later_change;
+          Alcotest.test_case "undo and redo, step by step" `Quick
+            test_each_step_goes_on_what_the_one_before_it_left;
           Alcotest.test_case "an undo that is held down" `Quick test_a_held_undo_asks_once;
           Alcotest.test_case "a conflict elsewhere" `Quick
             test_a_conflict_sends_the_same_change_again;

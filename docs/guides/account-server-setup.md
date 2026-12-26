@@ -404,7 +404,11 @@ requests below.
   and every sign-in but the one they ask from with
   `POST /api/v1/auth/sessions/end-others`. An Admin reads the sign-ins and
   tokens of everybody at `GET /api/v1/auth/credentials` and ends any of them
-  with the same two requests. An Admin issues none for somebody else. In the
+  with the same two requests. An Admin issues none for somebody else. The same
+  answer says who let each Slack guest of an Operator Keeper in and when, and
+  how many guests a person's Keeper has. Any Admin ends a guest of an Operator
+  Keeper with `DELETE
+  /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<name>`. In the
   dashboard a person does this in Account → Profile & UI
   (`/dashboard#/account/profile`) and Account → Access Tokens
   (`/dashboard#/account/pats`), and an Admin for everybody in Account →

@@ -61,6 +61,14 @@ let owner_refusal (state : Authz_state.t) engine_name =
      | Authz_state.Acting -> None)
 ;;
 
+type guest =
+  { grant_id : Slack_guest_grant_id.t
+  ; team_id : Slack_team_id.t
+  ; slack_user_id : Slack_user_id.t
+  ; let_in : Authz_slack_guest_state.let_in
+  ; admitted : bool
+  }
+
 let invitation state owner id owner_link =
   let open Connector_laws in
   match owner with
@@ -69,31 +77,38 @@ let invitation state owner id owner_link =
   | Some _ | None -> Another_owner_link
 ;;
 
+(* Only this asks the law, so a guest who is shown as admitted is one whom
+   {!admits} lets in. *)
+let guests (state : Authz_state.t) ~engine_name =
+  let owner = Authz_state.slack_owner state engine_name in
+  let guest (grant_id, (grant : Authz_slack_guest_state.grant), let_in) =
+    match grant.subject with
+    | Authz_slack_guest_event.Person _ | Authz_slack_guest_event.Channel _ -> None
+    | Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id } ->
+      (match invitation state owner grant_id owner_link with
+       | Connector_laws.No_code | Connector_laws.Another_owner_link -> None
+       | (Connector_laws.Held | Connector_laws.Current) as invitation ->
+         let admitted = Connector_laws.guest_permitted (Option.is_some owner) invitation in
+         Some { grant_id; team_id; slack_user_id; let_in; admitted })
+  in
+  List.filter_map
+    guest
+    (Authz_slack_guest_state.let_in_to_keeper state.Authz_state.slack_guests engine_name)
+;;
+
 let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id =
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match owner_refusal state engine_name with
   | Some refusal -> Error refusal
   | None ->
-    let owner = Authz_state.slack_owner state engine_name in
-    let classify id (grant : Authz_slack_guest_state.grant) =
-      let open Connector_laws in
-      match grant.subject with
-      | By_code code when Slack_team_id.equal team_id code.team_id
-                          && Slack_user_id.equal slack_user_id code.slack_user_id ->
-        invitation state owner id code.owner_link
-      | By_code _ | Person _ | Channel _ -> No_code
+    let sent (guest : guest) =
+      Slack_team_id.equal team_id guest.team_id
+      && Slack_user_id.equal slack_user_id guest.slack_user_id
     in
-    let rec decide = function
-      | [] -> Error Not_a_guest
-      | (id, grant) :: rest ->
-        let invitation = classify id grant in
-        if Connector_laws.guest_permitted (Option.is_some owner) invitation then Ok id
-        else
-          match invitation with
-          | Held -> Error (Person_grant_revocation_pending id)
-          | No_code | Another_owner_link | Current -> decide rest
-    in
-    decide (Authz_state.slack_guests_of state engine_name)
+    (match List.find_opt sent (guests state ~engine_name) with
+     | None -> Error Not_a_guest
+     | Some { admitted = true; grant_id; _ } -> Ok grant_id
+     | Some { admitted = false; grant_id; _ } -> Error (Person_grant_revocation_pending grant_id))
 ;;
 
 (* Patchbay saves the path on behalf of the one active owner. The same
@@ -111,13 +126,8 @@ let current_keepers (trusted : Authz_zone.trusted) ~principal ~installation =
   | Principal.Human caller ->
     let current keeper =
       match Authz_state.slack_owner state keeper with
-      | Some ((_, account) as registration) as owner when User_id.equal caller account.owner ->
-        let active (id, grant) =
-          match grant.Authz_slack_guest_state.subject with
-          | By_code code -> Connector_laws.guest_permitted true (invitation state owner id code.owner_link)
-          | Person _ | Channel _ -> false
-        in
-        List.exists active (Authz_state.slack_guests_of state keeper)
+      | Some ((_, account) as registration) when User_id.equal caller account.owner ->
+        List.exists (fun (guest : guest) -> guest.admitted) (guests state ~engine_name:keeper)
         && Option.exists (fun (app_id, team_id) ->
              Authz_slack_link_state.matches_installation registration ~app_id ~team_id)
              (installation keeper)

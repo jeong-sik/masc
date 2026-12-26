@@ -12,12 +12,18 @@ type grant =
   ; subject : E.subject
   }
 
+type let_in =
+  { by : User_id.t
+  ; at_ms : int
+  }
+
 type status =
   | Live
   | Revoked
 
 type entry =
   { grant : grant
+  ; let_in : let_in
   ; status : status
   }
 
@@ -30,34 +36,40 @@ let mem t grant_id = Grant_map.mem grant_id t
 
 let find t grant_id =
   match Grant_map.find_opt grant_id t with
-  | Some { grant; status = Live } -> Some grant
-  | Some { grant = _; status = Revoked } | None -> None
+  | Some { grant; let_in = _; status = Live } -> Some grant
+  | Some { grant = _; let_in = _; status = Revoked } | None -> None
 ;;
 
 let live_grants t =
   Seq.filter_map
     (fun (grant_id, entry) ->
       match entry with
-      | { grant; status = Live } -> Some (grant_id, grant)
-      | { grant = _; status = Revoked } -> None)
+      | { grant; let_in; status = Live } -> Some (grant_id, grant, let_in)
+      | { grant = _; let_in = _; status = Revoked } -> None)
     (Grant_map.to_seq t)
 ;;
 
-let grants_of_keeper t engine_name =
+let let_in_to_keeper t engine_name =
   List.of_seq
-    (Seq.filter (fun (_, grant) -> Engine_name.equal grant.engine_name engine_name) (live_grants t))
+    (Seq.filter
+       (fun (_, grant, _) -> Engine_name.equal grant.engine_name engine_name)
+       (live_grants t))
+;;
+
+let grants_of_keeper t engine_name =
+  List.map (fun (grant_id, grant, (_ : let_in)) -> grant_id, grant) (let_in_to_keeper t engine_name)
 ;;
 
 let keepers t =
   live_grants t
-  |> Seq.map (fun (_, grant) -> grant.engine_name)
+  |> Seq.map (fun (_, grant, _) -> grant.engine_name)
   |> List.of_seq
   |> List.sort_uniq Engine_name.compare
 ;;
 
 let live_grant_of t ~engine_name subject =
   Seq.find_map
-    (fun (grant_id, grant) ->
+    (fun (grant_id, grant, (_ : let_in)) ->
       if Engine_name.equal grant.engine_name engine_name && E.equal_subject grant.subject subject
       then Some grant_id
       else None)
@@ -68,9 +80,9 @@ let forget_keeper t engine_name =
   Grant_map.map
     (fun entry ->
       match entry with
-      | { grant; status = Live } when Engine_name.equal grant.engine_name engine_name ->
+      | { grant; let_in = _; status = Live } when Engine_name.equal grant.engine_name engine_name ->
         { entry with status = Revoked }
-      | { grant = _; status = Live | Revoked } -> entry)
+      | { grant = _; let_in = _; status = Live | Revoked } -> entry)
     t
 ;;
 
@@ -147,30 +159,32 @@ let may_change ~author ~is_active ~is_admin ~keeper_of engine_name =
     else Ok ()
 ;;
 
-let grant t ~author ~is_active ~is_admin ~keeper_of ~grant_id ~engine_name ~subject =
+let grant t ~author ~at_ms ~is_active ~is_admin ~keeper_of ~grant_id ~engine_name ~subject =
   if Grant_map.mem grant_id t
   then Error (Grant_id_used grant_id)
   else
     let* () = may_change ~author ~is_active ~is_admin ~keeper_of engine_name in
     match live_grant_of t ~engine_name subject with
     | Some granted -> Error (Already_granted granted)
-    | None -> Ok (Grant_map.add grant_id { grant = { engine_name; subject }; status = Live } t)
+    | None ->
+      let let_in = { by = author; at_ms } in
+      Ok (Grant_map.add grant_id { grant = { engine_name; subject }; let_in; status = Live } t)
 ;;
 
 let revoke t ~author ~is_active ~is_admin ~keeper_of ~grant_id =
   match Grant_map.find_opt grant_id t with
-  | None | Some { grant = _; status = Revoked } -> Error (Not_granted grant_id)
-  | Some ({ grant; status = Live } as entry) ->
+  | None | Some { grant = _; let_in = _; status = Revoked } -> Error (Not_granted grant_id)
+  | Some ({ grant; let_in = _; status = Live } as entry) ->
     let* () = may_change ~author ~is_active ~is_admin ~keeper_of grant.engine_name in
     Ok (Grant_map.add grant_id { entry with status = Revoked } t)
 ;;
 
 (* The author is matched before the event, so a branch says what each author
    may write. *)
-let apply t ~(author : Author.t) ~is_active ~is_admin ~keeper_of (event : E.t) =
+let apply t ~(author : Author.t) ~at_ms ~is_active ~is_admin ~keeper_of (event : E.t) =
   match author, event with
   | Author.Authenticated (Principal.Human id), E.Granted { grant_id; engine_name; subject } ->
-    grant t ~author:id ~is_active ~is_admin ~keeper_of ~grant_id ~engine_name ~subject
+    grant t ~author:id ~at_ms ~is_active ~is_admin ~keeper_of ~grant_id ~engine_name ~subject
   | Author.Authenticated (Principal.Human id), E.Revoked { grant_id } ->
     revoke t ~author:id ~is_active ~is_admin ~keeper_of ~grant_id
   | Author.Authenticated (Principal.Service _ as principal), (E.Granted _ | E.Revoked _) ->

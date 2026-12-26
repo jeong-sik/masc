@@ -73,14 +73,17 @@ let refusal_name : S.refusal -> string = function
   | S.Not_granted id -> "not granted " ^ Slack_guest_grant_id.to_string id
 ;;
 
+(* No rule here reads the time of a record. *)
+let at_ms = 1_000
+
 let apply_ok ?(author = bob) t event =
-  match S.apply t ~author ~is_active ~is_admin ~keeper_of event with
+  match S.apply t ~author ~at_ms ~is_active ~is_admin ~keeper_of event with
   | Ok t -> t
   | Error refusal -> Alcotest.failf "refused: %s" (refusal_name refusal)
 ;;
 
 let check_refused label ?(author = bob) t event expected =
-  match S.apply t ~author ~is_active ~is_admin ~keeper_of event with
+  match S.apply t ~author ~at_ms ~is_active ~is_admin ~keeper_of event with
   | Ok _ -> Alcotest.failf "%s: the event was taken" label
   | Error refusal -> Alcotest.(check string) label expected (refusal_name refusal)
 ;;

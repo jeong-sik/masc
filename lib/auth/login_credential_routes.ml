@@ -2,6 +2,8 @@
 
 module A = Login_credential_answers
 module Bs = Authz_browser_session
+module Guests = Authz_slack_guest
+module Keepers = Authz_keeper_state
 module P = Authz_principal_state
 module Pats = Authz_pat_state
 module Players = Authz_player_credential_state
@@ -64,6 +66,41 @@ let players zone (state : S.t) ~now_ms =
     (Players.bindings state.player_credentials)
 ;;
 
+(* An Admin ends a guest of an Operator Keeper ({!Slack_guest_routes.revoke}), so
+   each has a row. The guests of a person's Keeper are its owner's to end, so an
+   Admin reads only how many of them are let in. A Slack id is for the registered
+   owner alone, so no row holds one. *)
+let slack_guests (state : S.t) =
+  List.concat_map
+    (fun engine_name ->
+      let keeper = T.Engine_name.to_string engine_name in
+      let guests = Guests.guests state ~engine_name in
+      match Keepers.engine_owner state.keepers keeper with
+      | None -> []
+      | Some Keepers.Operator ->
+        List.map
+          (fun { Guests.grant_id; let_in = { by; at_ms }; _ } ->
+            `Assoc
+              [ "grant_id", `String (T.Slack_guest_grant_id.to_string grant_id)
+              ; "keeper", `String keeper
+              ; "let_in_by", `String (T.User_id.to_string by)
+              ; "let_in_at_ms", `Int at_ms
+              ; A.status_of_active state (Subject.Slack_guest_grant grant_id)
+              ])
+          guests
+      | Some (Keepers.Person (owner, (_ : T.Keeper_id.t))) ->
+        (match List.filter (fun (guest : Guests.guest) -> guest.admitted) guests with
+         | [] -> []
+         | _ :: _ as admitted ->
+           [ `Assoc
+               [ "keeper", `String keeper
+               ; "owner", `String (T.User_id.to_string owner)
+               ; "guests", `Int (List.length admitted)
+               ]
+           ]))
+    (S.keepers_with_slack_guests state)
+;;
+
 let list (t : R.t) request =
   as_admin t request (fun ~admin:(_ : T.User_id.t) ~current ~state ->
     let zone = t.R.zone in
@@ -108,6 +145,7 @@ let list (t : R.t) request =
         ; "pats", `List pats
         ; "service_credentials", `List (services zone state)
         ; "player_credentials", `List (players zone state ~now_ms)
+        ; "slack_guests", `List (slack_guests state)
         ])
 ;;
 

@@ -1,22 +1,24 @@
-(* An Admin sees every session and token that acts, and ends
-   all of one person's, through these routes. *)
+(* An Admin sees every session and token that acts, and who from
+   outside a Keeper answers, and ends all of one person's, through these
+   routes. *)
 
 (** What the Admin's routes over everybody's credentials answer (RFC
     a-person-sees-and-ends-where-they-are-signed-in, section 3).
 
     Every request acts through a browser session ({!Login_routes.acting}) of a
     person who is an active Admin; anybody else gets a 403. An Admin ends what
-    is somebody else's and issues nothing for them. One session or one PAT is
-    ended through {!Login_session_routes.end_one} and
-    {!Login_pat_routes.revoke}. *)
+    is somebody else's and issues nothing for them. One session, one PAT or one
+    Slack guest of an Operator Keeper is ended through
+    {!Login_session_routes.end_one}, {!Login_pat_routes.revoke} and
+    {!Slack_guest_routes.revoke}. *)
 
 (** [/api/v1/auth/credentials]. *)
 val path : string
 
 (** What acts now, of the trusted snapshot that judged the session:
     [{"recorded_since_ms", "people", "sessions", "pats", "service_credentials",
-    "player_credentials"}]. One whose end was given up before it reached the log
-    is there too, with the [status] that says so
+    "player_credentials", "slack_guests"}]. One whose end was given up before it
+    reached the log is there too, with the [status] that says so
     ({!Login_credential_answers.status_of_active}). Nothing of a person is there
     when it is their stop that was given up: the members say it
     ({!Login_member_routes.list}).
@@ -29,7 +31,14 @@ val path : string
     [{"credential_id", "service_id", "issued_at_ms", "status",
     "last_used_at_ms", "client"}] and a player credential [{"credential_id",
     "player_name", "issued_at_ms", "expires_at_ms", "status",
-    "last_used_at_ms", "client"}]. *)
+    "last_used_at_ms", "client"}].
+
+    A Slack guest ({!Authz_slack_guest.guests}) of an Operator Keeper is
+    [{"grant_id", "keeper", "let_in_by", "let_in_at_ms", "status"}]: the engine
+    name of the Keeper, and the [user_id] of whoever let them in and when. The
+    guests of a person's Keeper are one row [{"keeper", "owner", "guests": n}],
+    how many are let in now, and none when nobody is: they are its owner's to
+    end. No row holds a Slack id or a Slack name. *)
 val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer
 
 (** Ends every active session of the person [user_id] and then every PAT, who

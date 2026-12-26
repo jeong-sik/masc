@@ -127,7 +127,7 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 | `GET /api/v1/auth/pats` | 본인 | 지금 답에 `recorded_since_ms` 와 토큰마다 `name`, `last_used_at_ms`, `client` 를 더한다 |
 | `POST /api/v1/auth/pats` | 본인 | 본문은 `{"name", "scope", "expires_at_ms"}` 이 순서로 셋 |
 | `DELETE /api/v1/auth/pats/<id>` | 본인, 관리자 | 지금과 같다. 관리자는 남의 것도 끝낸다 |
-| `GET /api/v1/auth/credentials` | 관리자 | 200 `{"recorded_since_ms", "people", "sessions", "pats", "service_credentials", "player_credentials"}`. 통하는 것과, 끝내는 기록이 로그에 닿지 못한 것. 멈추는 기록이 닿지 못한 사람의 것은 없다 |
+| `GET /api/v1/auth/credentials` | 관리자 | 200 `{"recorded_since_ms", "people", "sessions", "pats", "service_credentials", "player_credentials", "slack_guests"}`. 통하는 것과, 끝내는 기록이 로그에 닿지 못한 것. 멈추는 기록이 닿지 못한 사람의 것은 없다 |
 | `POST /api/v1/auth/members/<id>/end-credentials` | 관리자 | 200 `{"user_id", "ended_sessions": n, "ended_pats": m}`. 그 사람은 계속 구성원이다. 도중에 관리자가 아니게 되면 403 |
 
 세션 하나:
@@ -140,6 +140,7 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 - `status` 는 `open` 또는 `revocation_pending` 이다. 뒤의 것은 끝내는 기록이 로그에 닿지 못한 것이고, 그동안 통하지 않는다. 다시 끝내면 닫힌다. PAT, 서비스, 손님의 `status` 도 같은 값을 쓴다.
 - `last_used_at_ms` 와 `client` 는 본 적이 없으면 `null` 이다.
 - 모두의 것을 보는 답에서는 항목마다 `user_id`(서비스는 `service_id`, 손님은 `player_name`)가 있다. `people` 은 지금 활동하는 사람마다 `{"user_id", "identity", "role"}` 이다. ID 만으로는 누구의 것인지 알 수 없기 때문이다.
+- `slack_guests` 는 Slack 에서 말을 거는 바깥 사람이다. 운영 Keeper 는 손님마다 `{"grant_id", "keeper", "let_in_by", "let_in_at_ms", "status"}` 한 줄이고, 어느 관리자나 `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<name>` 로 끝낸다. 사람의 Keeper 는 `{"keeper", "owner", "guests": n}` 한 줄이고, 지금 들어올 수 있는 손님 수만 센다. 그 손님은 Keeper 의 주인만 끝낸다. 어느 줄에도 Slack id 와 이름은 없다.
 
 여러 개를 끝내는 요청은 하나마다 기록 한 줄을 쓴다. 그사이 다른 곳에서 먼저 끝난 것은 세지 않고 지나간다. 로그에 쓰지 못하면 그 자리에서 멈추고, 오류 답에 그때까지 끝낸 수를 같이 싣는다. 그런 로그는 서버를 다시 켜야 다시 쓸 수 있다. 다시 켠 뒤 같은 요청을 부르면 남은 것부터 이어진다.
 

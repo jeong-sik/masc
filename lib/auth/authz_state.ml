@@ -1027,7 +1027,14 @@ let slack_guest state (record : R.t) =
         by_owner engine_name (Some owner_link)
       | Revoked { grant_id } ->
         (match Authz_slack_guest_state.find state.slack_guests grant_id with
-         | Some { engine_name; subject = By_code _ } -> by_owner engine_name None
+         | Some { engine_name; subject = By_code _ } ->
+           (match guest_keeper state engine_name with
+            (* The registered owner may be away, so every active Admin ends a
+               guest of an Operator Keeper. [Authz_slack_guest_state.apply]
+               asks for the role. *)
+            | Some Authz_slack_guest_state.Operator_keeper -> Ok ()
+            | Some (Authz_slack_guest_state.Person_keeper (_ : Authz_types.User_id.t)) | None ->
+              by_owner engine_name None)
          | Some { subject = Person _ | Channel _; _ } | None -> Ok ())
       | Granted { subject = Person _ | Channel _; _ } -> Ok ()
     in
@@ -1038,6 +1045,7 @@ let slack_guest state (record : R.t) =
        Authz_slack_guest_state.apply
          state.slack_guests
          ~author:record.R.author
+         ~at_ms:record.R.at_ms
          ~is_active:(Authz_principal_state.is_active state.principals)
          ~is_admin:(Authz_principal_state.is_admin state.principals)
          ~keeper_of:(guest_keeper state)

@@ -587,7 +587,7 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
       ~response_emitted:(ref false))
 ;;
 
-(* The replacement System channel supports files in print mode. Keep complete
+(* Both system prompt flags support files in print mode. Keep complete
    projected context off argv (Linux limits each argument independently), and
    keep the private file alive until the child and its scoped fibers exit. *)
 let remove_system_prompt_file path =
@@ -645,7 +645,14 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
     with_idle_timeout clock config.Runtime_claude_command.admission_timeout_s callback
   in
   try
-    with_system_prompt_file ~with_admission_timeout config.Runtime_claude_command.system_prompt (fun system_prompt_file ->
+    let contents =
+      Option.map
+        (function
+          | Runtime_claude_command.Replace_for_session text
+          | Runtime_claude_command.Append_for_turn text -> text)
+        config.Runtime_claude_command.system_prompt
+    in
+    with_system_prompt_file ~with_admission_timeout contents (fun system_prompt_file ->
     (* One job: the notations walk .masc/accounts, and the arguments carry the
        output schema and the server set as JSON. *)
     let* argv, environment =

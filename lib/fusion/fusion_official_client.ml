@@ -85,7 +85,7 @@ let claude_config ~base_dir ~system_prompt ~output_schema
   ; cwd = base_dir
   ; model = execution.model
   ; native = Runtime_native_tools.claude_code_default
-  ; system_prompt
+  ; system_prompt = Option.map (fun text -> Runtime_claude_command.Replace_for_session text) system_prompt
   ; admission_timeout_s = execution.timeout_s
   ; output_schema
   ; autocompact_window

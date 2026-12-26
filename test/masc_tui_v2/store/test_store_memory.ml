@@ -41,13 +41,9 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let wm : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "sha-wm";
-      claims_count = 3;
-      facts_count = 10;
-      conflicts_count = 0;
       claims = [];
       edges = [];
-      active_conflicts = [];
+      conflicts = [];
       briefing =
         {
           status = Wire_world_memory.Briefing_current;

@@ -262,7 +262,7 @@ export function WorldMemoryRelationMatrix({
             }} />
         </div>
       `}
-      <p className="wm-matrix-conflicts">충돌 기록은 하단의 충돌 검사에서 확인할 수 있습니다.</p>
+      <p className="wm-matrix-conflicts">충돌은 아래 「충돌」 탭에서 볼 수 있습니다.</p>
     </section>
   `
 }

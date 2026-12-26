@@ -3,7 +3,6 @@ import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
   mapRelayPulseGoals,
   mapRelayPulseShell,
-  mapRelayPulseWorldMemory,
 } from './pulse-data'
 import { buildAttentionQueue, formatApprovalExpiry } from './pulse-model'
 import type { PendingApprovalItem } from '../../shell/shell-state'
@@ -115,84 +114,6 @@ describe('tool approvals', () => {
     })
     expect(item!.expiresAtSec).toBeNull()
     expect(item!.detail).toBe('Run?')
-  })
-})
-
-describe('mapRelayPulseWorldMemory', () => {
-  it('maps AVAILABLE with digest, AVAILABLE without digest, and MISSING with exact REST parity', () => {
-    const withDigest = mapRelayPulseWorldMemory({
-      state: 'AVAILABLE',
-      digest: { text: 'Daily briefing', wikiCount: 14, artifactCount: 7 },
-      claims: [{ claimId: 'c1' }, { claimId: 'c2' }],
-      conflicts: [{ fromFactId: 'f1' }],
-    })
-    expect(withDigest).toEqual({
-      ok: true,
-      value: {
-        source: 'world_memory_db',
-        ledger_state: 'available',
-        claims_count: 2,
-        conflicts_count: 1,
-        briefing_status: 'current',
-        briefing_text: 'Daily briefing',
-        wiki_count: 14,
-        artifact_count: 7,
-      },
-    })
-
-    const noDigest = mapRelayPulseWorldMemory({
-      state: 'AVAILABLE',
-      digest: null,
-      claims: [{ claimId: 'c1' }],
-      conflicts: [],
-    })
-    expect(noDigest).toEqual({
-      ok: true,
-      value: {
-        source: 'world_memory_db',
-        ledger_state: 'available',
-        claims_count: 1,
-        conflicts_count: 0,
-        briefing_status: 'missing',
-        briefing_text: null,
-        wiki_count: 0,
-        artifact_count: 0,
-      },
-    })
-
-    const missing = mapRelayPulseWorldMemory({
-      state: 'MISSING',
-      digest: null,
-      claims: [],
-      conflicts: [],
-    })
-    expect(missing).toEqual({
-      ok: true,
-      value: {
-        source: 'world_memory_db',
-        ledger_state: 'missing',
-        claims_count: 0,
-        conflicts_count: 0,
-        briefing_status: 'missing',
-        briefing_text: null,
-        wiki_count: null,
-        artifact_count: null,
-      },
-    })
-  })
-
-  it('fails closed on unknown WorldMemoryState or null payload', () => {
-    const unknown = mapRelayPulseWorldMemory({
-      state: '%future added value',
-      digest: null,
-      claims: [],
-      conflicts: [],
-    })
-    expect(unknown.ok).toBe(false)
-    if (!unknown.ok) expect(unknown.error.code).toBe('invalid_world_memory')
-
-    const missingPayload = mapRelayPulseWorldMemory(null)
-    expect(missingPayload.ok).toBe(false)
   })
 })
 

@@ -103,6 +103,11 @@ let selected_addon_instance (t : Runtime_state.t) =
       | Some (Worker instance) -> Some instance
       | Some (Installation ({ enabled = false; _ }, _) | Record _ | Issue _) | None -> None)
 
+let selected_question_to_answer ~session t =
+  if Rbac.can_admin session && t.Runtime_state.addon_view = Installations then
+    List.nth_opt (selected_open_asks t) 0
+  else None
+
 let selected_live_machine t =
   match selected_addon_instance t with
   | Some inst -> (

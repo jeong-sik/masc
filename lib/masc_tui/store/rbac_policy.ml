@@ -25,7 +25,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_machine_screen _ -> Rbac.Machine_play
   (* Admin_only reads (CanAdmin browser/local operator session) *)
   | Cmd.Get_config_schema _
-  | Cmd.Get_lane_addon_asks _
   | Cmd.Get_study _
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_exact_lane_run_detail _
@@ -132,6 +131,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_lane_addons
   | Cmd.Get_addon_history
   | Cmd.Get_addon_impact _
+  | Cmd.Get_lane_addon_asks _
   | Cmd.Get_lane_addon_declaration _
   | Cmd.Get_addon_package_catalog
   | Cmd.Get_addon_package_preview _
@@ -526,7 +526,8 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Preset_delete _ ) ->
       Rbac.Admin_only
   | Slash.Addon
-      ( Slash.Addon_slice _
+      ( Slash.Addon_asks _
+      | Slash.Addon_slice _
       | Slash.Addon_decl_read _
       | Slash.Addon_status _ ) ->
       Rbac.Workspace_read
@@ -538,7 +539,6 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Addon_detach _
       | Slash.Addon_decl_new _
       | Slash.Addon_retain _
-      | Slash.Addon_asks _
       | Slash.Addon_ask_answer _
       | Slash.Addon_operator _ ) ->
       Rbac.Admin_only
@@ -815,7 +815,8 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           match m.runtime.active_tab with
           | Nav.Runtime_addons_browser ->
               if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then Rbac.Admin_only
-              else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
+              else if Option.is_some (Runtime_addons_store.selected_question_to_answer
+                        ~session:m.auth_session m.runtime) then
                 Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Runtime_models

@@ -31,6 +31,11 @@ val inspected_instance : Runtime_state.t -> Wire_lane_addons.addon_instance opti
 
 val selected_addon_instance : Runtime_state.t -> Wire_lane_addons.addon_instance option
 
+val selected_question_to_answer :
+  session:Rbac.auth_session -> Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row option
+(** Members can read shared questions. Only the operator's action key
+    switches from running an installation to answering for it. *)
+
 val selected_live_machine : Runtime_state.t -> (Wire_machine_stream.source * string) option
 
 val open_machine_view : instance_id:string -> Wire_machine_stream.source -> Runtime_state.t -> Runtime_state.t

@@ -363,7 +363,7 @@ let open_addon_attach_modal source (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let chosen = List.nth_opt (Runtime_addons_store.selected_open_asks m.runtime) 0 in
+  let chosen = Runtime_addons_store.selected_question_to_answer ~session:m.auth_session m.runtime in
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info

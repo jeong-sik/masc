@@ -322,7 +322,7 @@ let walk_patch =
      memory = \"none\"\n\
      instructions = \"Answer.\"\n"
 
-let test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests () =
+let test_a_walk_takes_an_event_but_cannot_intercept_the_channel () =
   let walk = addr "walk:answer" in
   let placed =
     docked
@@ -331,20 +331,79 @@ let test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests () =
   in
   Alcotest.check strings "the walk has a card" [ "walk:answer" ]
     (List.map FC.module_addr_to_string placed.mounted);
-  let wired =
-    docked
-      (dock ~is_admin:true placed
-         (Patchbay_drop_board.Drag_cable_from_card (addr "keeper:scout"))
-         (Patchbay_drop_board.Snap_in_card walk)
-         ~answers:[ ("out_port", Patchbay_drop_intake.Ans_string "connector_message") ])
+  let connect port =
+    dock ~is_admin:true placed
+      (Patchbay_drop_board.Drag_cable_from_card (addr "keeper:scout"))
+      (Patchbay_drop_board.Snap_in_card walk)
+      ~answers:[ ("out_port", Patchbay_drop_intake.Ans_string port) ]
   in
-  Alcotest.check wire_list "the words of the Keeper's guests run it"
-    [ ("keeper:scout.out.connector_message -> walk:answer.in.run", "any") ]
-    (wires wired);
+  (* A reply from the card's previous target must not put a connector
+     message into a walk. The reader can still pick a real event. *)
+  (match connect "connector_message" with
+   | Dock.Needs_answers
+       { rejected = Some (Patchbay_drop.Answers_refused
+           (Patchbay_drop_board.Refuse_no_compatible_ports _)); _ } -> ()
+   | _ -> Alcotest.fail "the dock must refuse the stale pair and allow a new answer");
+  let wired = docked (connect "task_created") in
+  (match (stored wired).cables with
+   | [ cable ] ->
+       Alcotest.(check bool) "a task actually reaches the chosen walk" true
+         (FC.equal_out_port cable.from_jack.port FC.Out_task_created
+          && FC.equal_in_port cable.to_jack.port FC.In_walk_run
+          && FC.equal_module_addr cable.to_jack.target walk)
+   | _ -> Alcotest.fail "expected one task cable");
   Alcotest.check wire_list "and the document reads back the same" (wires wired)
     (wires (stored wired));
   Alcotest.check Alcotest.int "with the walk it declares" 1
     (List.length (stored wired).walks)
+
+let test_a_channel_can_be_drawn_one_cable_at_a_time () =
+  let owner = addr "keeper:scout" in
+  let draw doc src dst =
+    dock ~is_admin:true doc
+      (Patchbay_drop_board.Drag_cable_from_card owner)
+      (Patchbay_drop_board.Snap_in_card owner)
+      ~answers:[ ("out_port", Patchbay_drop_intake.Ans_string (FC.out_port_to_string src))
+               ; ("in_port", Patchbay_drop_intake.Ans_string (FC.in_port_to_string dst)) ]
+  in
+  let rules (doc : Patchbay_toml.patch_doc) =
+    Patchbay_walks.check ~is_operator_keeper:(String.equal "scout")
+      [ doc.id, doc.walks, doc.cables ]
+  in
+  let empty = patch_of "operator_authority = true\n" in
+  let _, rejected = asked (draw empty FC.Out_connector_message FC.In_connector_reply) in
+  Alcotest.(check bool) "a request cannot skip its turn" true rejected;
+  let request = stored (docked (draw empty FC.Out_connector_message FC.In_connector_turn)) in
+  (match rules request with
+   | [ Patch_walk_laws.Connector_path_unpaired _ ] -> ()
+   | _ -> Alcotest.fail "the draft must still need its reply when saved");
+  let both =
+    stored
+      (docked (draw request (FC.Out_connector_answer { review = None }) FC.In_connector_reply))
+  in
+  (match rules both with
+   | [] -> ()
+   | problem :: _ -> Alcotest.fail (Patchbay_walks.refusal_to_string problem));
+  let module Path = Patchbay_connector_path in
+  let module Law = Outside_text_laws in
+  let guest_only =
+    let limit (cable : Patchbay_signal.cable) =
+      { cable with filter = Patchbay_signal.Filter_writers [ Law.Guest ] }
+    in
+    stored { both with cables = List.map limit both.cables }
+  in
+  let check_routes path =
+    let choice doc ~required writer =
+      Path.choose ~required ~writer (path ~keeper_name:"scout" [ doc ])
+    in
+    match choice both ~required:true Law.Guest, choice both ~required:false Law.Stranger,
+          choice guest_only ~required:true Law.Guest, choice guest_only ~required:false Law.Stranger,
+          choice guest_only ~required:true Law.Stranger with
+    | Law.Test_gate, Law.Test_gate, Law.Test_gate, Law.Ordinary_route, Law.Path_required -> ()
+    | _ -> Alcotest.fail "writer selection changed the route or granted admission"
+  in
+  check_routes Path.message_path;
+  check_routes Path.answer_path
 
 let () =
   Alcotest.run "patchbay_dock"
@@ -379,7 +438,9 @@ let () =
             "an owned patch keeps its owner and offers no promotion" `Quick
             test_an_owned_patch_keeps_its_owner_and_offers_no_promotion
         ; Alcotest.test_case
-            "a walk is put on the stages and takes its Keeper's guests" `Quick
-            test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests
+            "a walk can take an event but cannot intercept a channel request" `Quick
+            test_a_walk_takes_an_event_but_cannot_intercept_the_channel
+        ; Alcotest.test_case "a channel can be drawn one cable at a time" `Quick
+            test_a_channel_can_be_drawn_one_cable_at_a_time
         ] )
     ]

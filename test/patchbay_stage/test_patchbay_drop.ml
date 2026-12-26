@@ -788,6 +788,46 @@ let test_guest_jacks_are_offered_on_the_keepers_own_cable () =
   Alcotest.(check bool) "no guest input without operator authority" false
     (asks_input not_admin)
 
+let test_a_host_path_checks_both_ends_before_landing () =
+  let ctx = empty_ctx ~operator_authority:true () in
+  let paths =
+    [ (FC.Out_connector_message, FC.In_connector_turn)
+    ; (FC.Out_connector_answer { review = None }, FC.In_connector_reply)
+    ; (FC.Out_tool_input { judge = None }, FC.In_tool_run) ]
+  in
+  let settles owner port target input =
+    let source = Board.Drag_cable_from_jack { FC.owner; port } in
+    let destination = Board.Snap_in_jack { FC.target; port = input } in
+    Result.is_ok (lands ~ctx source destination)
+  in
+  List.iter
+    (fun (out, accepted) ->
+      Alcotest.(check bool) "pair on the same Keeper" true
+        (settles keeper_a out keeper_a accepted);
+      Alcotest.(check bool) "same ports on different Keepers" false
+        (settles keeper_a out (keeper "b") accepted);
+      Alcotest.(check bool) "no host output into the inbox" false
+        (settles keeper_a out keeper_a FC.In_keeper_inbox);
+      Alcotest.(check bool) "no ordinary event into a host input" false
+        (settles keeper_a FC.Out_task_created keeper_a accepted);
+      List.iter
+        (fun (_, input) ->
+          if not (FC.equal_in_port accepted input) then
+            Alcotest.(check bool) "different path on the same Keeper" false
+              (settles keeper_a out keeper_a input))
+        paths)
+    paths;
+  let request = from_jack "keeper:a.out.connector_message" in
+  refused "a group with a choice of quorum is no connector turn"
+    ~expected:no_ports (lands ~ctx request (on_card (group "builders")));
+  let original = cable "request" "keeper:a.out.connector_message" "keeper:a.in.connector_turn" in
+  let ctx = { ctx with cables = [ original ] } in
+  List.iter
+    (fun subject ->
+      refused "no intermediate module on a request" ~expected:no_ports
+        (lands ~ctx subject (on_cable original.id)))
+    [ bound (group "builders"); template Board.Tpl_utility_gate ]
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "patchbay_drop"
@@ -824,8 +864,10 @@ let () =
           case "a template asks its output" test_a_spliced_template_asks_its_output;
           case "a Keeper takes its inbox" test_a_spliced_keeper_takes_its_inbox;
         ] );
-      ( "walks and guest jacks",
+      ( "walks and host paths",
         [
+          case "a host path checks both ends before landing"
+            test_a_host_path_checks_both_ends_before_landing;
           case "a walk is wired on the stages" test_a_walk_is_wired_on_the_stages;
           case "a guest path is wired on the stages"
             test_a_guest_path_is_wired_on_the_stages;

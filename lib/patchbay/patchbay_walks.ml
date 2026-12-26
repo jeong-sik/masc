@@ -319,16 +319,10 @@ let law_source ~patch_id (jack : FC.out_jack) : (law_walk, connector_keeper) Law
       match walk_end_of_port jack.port with
       | Some walk_end -> Laws.From_walk ((patch_id, walk_id), walk_end)
       | None -> Laws.From_other)
-  | FC.Mod_keeper keeper -> (
-      let guests = { connector_keeper = keeper; patch_id } in
-      match FC.path_source_of_port jack.port with
-      | Some FC.Connector_message_source -> Laws.From_connector_message guests
-      | Some (FC.Connector_answer_source review) ->
-          (* The reviewer is a walk of this patch, as every walk address is. *)
-          Laws.From_connector_answer
-            (guests, Option.map (fun walk_id -> (patch_id, walk_id)) review)
-      (* {!Patchbay_tool_cables} reads a tool cable. *)
-      | Some (FC.Tool_input_source (_ : FC.slug option)) | None -> Laws.From_other)
+  | FC.Mod_keeper keeper ->
+      Patchbay_path_jacks.connector_source
+        ~keeper:{ connector_keeper = keeper; patch_id }
+        ~review:(fun walk_id -> (patch_id, walk_id)) jack.port
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
@@ -362,18 +356,10 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
       | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
           Laws.To_other)
-  | FC.Mod_keeper keeper -> (
-      match jack.port with
-      | FC.In_keeper_inbox ->
-          if leaves_walk_hosted_by ~walks ~keeper source then Laws.To_host_inbox
-          else Laws.To_other
-      | FC.In_connector_turn -> Laws.To_connector_turn { connector_keeper = keeper; patch_id }
-      | FC.In_connector_reply -> Laws.To_connector_reply { connector_keeper = keeper; patch_id }
-      | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
-      | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
-      | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run
-      | FC.In_tool_run ->
-          Laws.To_other)
+  | FC.Mod_keeper keeper ->
+      Patchbay_path_jacks.connector_target
+        ~keeper:{ connector_keeper = keeper; patch_id }
+        ~host_inbox:(leaves_walk_hosted_by ~walks ~keeper source) jack.port
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
   | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
   | FC.Mod_tool _ | FC.Mod_utility _ ->

@@ -211,15 +211,18 @@ let test_a_goal_filter_hears_tasks_created_under_its_goal () =
     (Patchbay_runtime.chain_task_created
        (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> ()))
     (fun () ->
-      create ~goal_id:"goal-1" "under goal-1";
-      Alcotest.(check (list string))
-        "a Task created under goal-1 wakes the planner" [ "planner" ]
-        (woken_keepers ~config [ "planner" ]);
       create ~goal_id:"goal-2" "under goal-2";
       create "under no Goal";
+      check_rows "no wake outside the cable's Goal" []
+        (queued_events ~config "planner");
+      create ~goal_id:"goal-1" "under goal-1";
+      let urgencies =
+        List.map (fun (_, urgency, _) -> urgency) (queued_events ~config "planner")
+      in
       Alcotest.(check (list string))
-        "no other creation wakes the planner" [ "planner" ]
-        (woken_keepers ~config [ "planner" ]))
+        "the matching task_created cable requests one immediate wake"
+        [ Keeper_event_queue.urgency_to_string Keeper_event_queue.Immediate ]
+        urgencies)
 
 (* A submission reads its Task's Goals from the link registry, so a goal
    filter on task_submitted hears a Task linked to that Goal, and a filter on

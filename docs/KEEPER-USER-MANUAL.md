@@ -1664,8 +1664,11 @@ operator pause and shutdown still prevent execution. The global
 The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
 saved value holds at once. While nothing comes, the next waits are twice and
 then four times as long. The shipped 1800 seconds make that 30 minutes, 1 hour,
-then every 2 hours. Wake hints do
-not reset its pending deadline or create work by themselves. A completed
+then every 2 hours. By default, an idle Keeper sees a new Task at its next
+wake. A Patchbay cable from `task_created` with `wake = "now"` requests an
+immediate wake for the selected Keeper when the Task matches its filter.
+Check that connection before sending a message to hand the Task over.
+Wake hints do not reset the pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after
 completion. If the same turn also reacted to a message, that next self-wake

@@ -49,13 +49,18 @@ let solution lang (card : Wire_study.card) =
     | Some choices -> String.concat " · " choices
     | None -> say "건너뜀" "Skipped"
   in
-  let expected =
+  let note heading = function
+    | None -> []
+    | Some text -> [Heading, heading; Text, text]
+  in
+  let explanation = note (say "출제 해설" "Author’s explanation") card.explanation in
+  let lesson =
     match card.expected with
     | Wire_study.Withheld -> []
     | Choices labels ->
-        [Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels]
+        (Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels) :: explanation
     | Rubric points ->
-        (Heading, say "채점 기준" "Rubric") :: List.map (fun p -> Text, "• " ^ p) points
+        (Heading, say "채점 기준" "Rubric") :: (List.map (fun p -> Text, "• " ^ p) points @ explanation)
   in
   let quote (c : Wire_study.citation) =
     [ Caption, c.source_id ^ "  ·  " ^ c.pin; Text, "“" ^ c.quote ^ "”" ]
@@ -75,16 +80,10 @@ let solution lang (card : Wire_study.card) =
         in
         [Status Theme.Status_critical, message]
   in
-  let note heading body =
-    match body with
-    | None -> []
-    | Some text -> [Heading, heading; Text, text]
-  in
   [Text, say "내 답   " "Your answer   " ^ response]
   @ trouble
   @ note (say "판정 이유" "Grader’s rationale") card.rationale
-  @ expected
-  @ note (say "출제 해설" "Author’s explanation") card.explanation
+  @ lesson
   @ [Caption, ""] @ List.concat_map quote card.sources
 
 let card_lines lang ~hidden (card : Wire_study.card) =

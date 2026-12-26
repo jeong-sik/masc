@@ -179,9 +179,12 @@ let test_answers_and_review () =
   Alcotest.(check bool) "recalling an answer does not grade it" true
     (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
      && shown turned = Some "missed" && not (posted effects));
-  let reordered, _ = answer turned second (Results (report [remaining; missed])) in
+  let overturned = { missed with expected = Withheld } in
+  let reordered, _ = answer turned second (Results (report [remaining; overturned])) in
   Alcotest.(check bool) "the open card follows its item" true
     (shown reordered = Some "missed" && reordered.runtime.study_session.revealed);
+  Alcotest.(check (list string)) "a changed judgment hides the original lesson on the open card"
+    ["The answer omitted the second event."] (visible_notes reordered);
   let reading, reads = grade_changed reordered in
   let replaced, _ = answer reading (request reads) (Results (report [remaining])) in
   Alcotest.(check bool) "a recovered item leaves the next answer hidden" true

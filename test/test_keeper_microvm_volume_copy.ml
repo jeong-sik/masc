@@ -461,6 +461,43 @@ let test_forgetting_one_copy_keeps_an_earlier_one () =
       (Record.partial_copies (record machine)))
 ;;
 
+let test_losing_the_original_during_a_copy () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let copy = copy_name ~base_path 1 in
+    let lose_source argv =
+      let answer = run_helper machine argv in
+      machine.volumes <- [ copy ];
+      ok (Record.update ~base_path ~keeper_name (fun _ -> None));
+      answer
+    in
+    Alcotest.(check bool) "the unowned result cannot be published" true
+      (Result.is_error (copying_with ~run_helper:lose_source machine));
+    Alcotest.(check (list string)) "the only volume stays" [ copy ] machine.volumes;
+    Alcotest.(check (list string)) "it is tracked" [ copy ] (Record.partial_copies (record machine));
+    Alcotest.(check (list string)) "no automatic delete" [] machine.deleted);
+  with_machine (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    machine.stop <- Before_the_helper;
+    (match copying machine with
+     | exception Server_stopped -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the server did not stop");
+    machine.stop <- Never;
+    let lose_source machine ~timeout_sec argv =
+      let result = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "list"; "--all"; "--format"; "json" ] -> machine.volumes <- [ copy ]
+       | _ -> ());
+      result
+    in
+    Alcotest.(check bool) "a retry cannot reuse the destination without its source" true
+      (Result.is_error (copying_with ~run:lose_source ~run_helper:(run_helper machine) machine));
+    Alcotest.(check (list string)) "the retry did not erase the copy" [] machine.deleted;
+    Alcotest.(check (list string)) "the existing copy remains" [ copy ] machine.volumes;
+    Alcotest.(check (option string)) "the next decision still concerns this copy" (Some copy)
+      (Option.bind (record machine) (fun record -> record.Record.copying_to)))
+;;
+
 let test_a_copy_for_a_removed_keeper_is_not_used () =
   with_machine (fun machine ->
     let run_helper argv =
@@ -844,6 +881,8 @@ let () =
             test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one
+        ; Alcotest.test_case "losing the original during publication or retry preserves the copy" `Quick
+            test_losing_the_original_during_a_copy
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
             test_a_keeper_whose_removal_stopped_can_copy
         ; Alcotest.test_case "a copy for a removed Keeper is not used" `Quick

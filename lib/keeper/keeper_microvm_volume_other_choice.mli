@@ -10,11 +10,15 @@ type t =
   | Switch_to of string  (** To another volume that is still there. *)
   | Start_empty
 
+type inventory =
+  | Listed of string list
+  | Unavailable  (** The last recorded volume has not been confirmed on disk. *)
+
 val offered :
   base_path:string ->
   keeper_name:string ->
   current:string ->
-  listed:string list ->
+  inventory:inventory ->
   Keeper_microvm_volume_record.t option ->
   (t list, string) result
 (** What can be chosen while the Keeper uses [current]. A volume whose name holds
@@ -23,7 +27,7 @@ val offered :
     other workspaces may use too. *)
 
 val question :
-  current:string -> copying:string -> t list -> (Keeper_ask.question, string) result
+  current:string -> inventory:inventory -> copying:string -> t list -> (Keeper_ask.question, string) result
 (** [copying] says what a copy takes. *)
 
 type answer =

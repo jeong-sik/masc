@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
 import { ConnectorTimeline } from './connector-timeline'
-import { connectorCalls, type TimelineSource } from './connector-timeline-model'
+import { connectorCalls, receiptRow, type TimelineCall, type TimelineRow, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
 import type { KeeperToolCallEntry } from './types'
 
@@ -28,6 +28,33 @@ function makeCall(i: number, ts: number): KeeperToolCallEntry {
   }
 }
 
+function message(service: 'slack' | 'discord', id: string, ts: number, thread?: string) {
+  return receiptRow({
+    id, ts, service, kind: 'message', state: 'received', keeper: source.name,
+    tenantId: 'team', label: null, http: null,
+    message: {
+      status: 'shown', author: null, authorId: null, writer: 'sender', text: id, truncated: false,
+      context: thread ? { kind: 'thread', id: thread } : undefined,
+      blocks: [{ t: 'table', head: [{ value: 'ID', numeric: false }], rows: [[{ value: id, numeric: false }]] }],
+    },
+  })
+}
+
+function keyboardTimeline(initial: TimelineRow[], columns: 'stream' | 'service') {
+  const key = 'ct-keyboard'
+  window.localStorage.setItem(key, JSON.stringify({ compact: true, columns, webhooks: 'all', filters: {} }))
+  const inspect = (row: TimelineCall) => html`<output data-testid="execution">${row.entry.execution_id}</output>`
+  const Wrapped = ({ rows }: { rows: TimelineRow[] }) => html`
+    <${ConnectorTimeline} sources=${[source]} rows=${rows}
+      renderResult=${inspect} preferences=${useTimelinePreferences(key)} />
+  `
+  const content = (rows: TimelineRow[]) => html`<${Wrapped} rows=${rows} />`
+  const view = render(content(initial))
+  const update = (rows: TimelineRow[]) => view.rerender(content(rows))
+  const press = (key: string) => fireEvent.keyDown(window, { key, code: key })
+  return { view, update, press }
+}
+
 describe('ConnectorTimeline spatial & keyboard UX', () => {
   const prevWidth = viewportWidth.value
 
@@ -40,6 +67,52 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     cleanup()
     window.localStorage.clear()
     viewportWidth.value = prevWidth
+  })
+
+  it.each(['stream', 'service'] as const)('opens the selected Slack table after a Discord receipt arrives in %s', columns => {
+    const selected = message('slack', 'slack-receipt', 120)
+    const arriving = message('discord', 'discord-receipt', 180)
+    const { view, update, press } = keyboardTimeline([selected], columns)
+    press('Home')
+    update([arriving, selected])
+    press('Enter')
+    const cell = view.getByRole('cell')
+    expect(cell.textContent).toBe(selected.receipt.id)
+    expect(view.container.querySelector('[data-kbd-cursor="true"]')?.contains(cell)).toBe(true)
+    press('Enter')
+    update([arriving])
+    press('Enter')
+    expect(view.queryByRole('table')).toBeNull()
+    update([arriving, selected])
+    press('Enter')
+    expect(view.queryByRole('table')).toBeNull()
+    press('Home')
+    press('Enter')
+    expect(view.getByRole('cell').textContent).toBe(arriving.receipt.id)
+  })
+
+  it('keeps a thread apart from a newly arrived thread with the same name on another service', () => {
+    const selected = [message('slack', 's2', 120, 'same'), message('slack', 's1', 110, 'same')]
+    const other = [message('discord', 'd2', 180, 'same'), message('discord', 'd1', 170, 'same')]
+    const { view, update, press } = keyboardTimeline(selected, 'stream')
+    press('Home')
+    update([...other, ...selected])
+    press('Enter')
+    expect(view.getByText('s1')).toBeTruthy()
+    expect(view.queryByText('d1')).toBeNull()
+  })
+
+  it('opens the intended execution when a refreshed tool page inserts a newer call', () => {
+    const selected = makeCall(1, 120)
+    const { view, update, press } = keyboardTimeline(connectorCalls(source, [selected]), 'stream')
+    press('Home')
+    update(connectorCalls(source, [makeCall(2, 180), { ...selected }]))
+    press('Enter')
+    expect(view.getByTestId('execution').textContent).toBe(selected.execution_id)
+    press('Enter')
+    update(connectorCalls(source, [{ ...selected, trace_id: 'different-lifetime' }]))
+    press('Enter')
+    expect(view.queryByTestId('execution')).toBeNull()
   })
 
   it('defaults to focused 1-line header on desktop, toggles with KeyF, persists preference, and marks search input', () => {

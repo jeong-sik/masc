@@ -13,7 +13,7 @@ import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-c
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
-import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
+import { repeatedCalls, streamItemId, streamItems, type StreamItem, type TurnGroup } from './connector-timeline-turns'
 import { ConversationRow, TurnRow } from './connector-timeline-turn'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
@@ -195,7 +195,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
-  const [cursorIndex, setCursorIndex] = useState(-1)
+  const [cursorId, setCursorId] = useState<string | null>(null)
   const [expanded, toggleRow, setExpanded] = useExpandedRows()
   const toggleTurn = (group: TurnGroup) => setExpanded(prev => {
     const next = new Set(prev)
@@ -222,7 +222,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const returnToStart = () => {
     pendingScroll.current = true
     setLimit(batch)
-    setCursorIndex(-1)
+    setCursorId(null)
   }
   useLayoutEffect(() => {
     // Keep the picker still during multi-select. Move the list once it
@@ -386,18 +386,26 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
   // A direct receipt link always keeps its target at the top level.
-  const items = useMemo(() => mode === 'stream' ? streamItems(shown, !linked) : null, [mode, shown, linked])
+  const items = useMemo<StreamItem[]>(() => mode === 'stream' ? streamItems(shown, !linked)
+    : shown.map(row => ({ kind: 'row' as const, row })), [mode, shown, linked])
   const repeats = useMemo(() => repeatedCalls(results), [results])
-  const folded = useMemo(() => new Set(items?.flatMap(item =>
-    item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : []) ?? []), [items, expanded])
+  const folded = useMemo(() => new Set(items.flatMap(item =>
+    item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : [])), [items, expanded])
   const remaining = results.length - shown.length
-  const navCount = mode === 'stream' ? (items?.length ?? 0) : shown.length
-  useEffect(() => {
-    if (cursorIndex < 0) return
-    const node = start.current?.querySelector<HTMLElement>(`[data-ct-nav-index="${cursorIndex}"]`)
+  // A receipt can arrive, disappear or fold into a thread between keys.
+  // Never open the new occupant of an old position.
+  const navCount = items.length
+  const cursorIndex = cursorId === null ? -1 : items.findIndex(item => streamItemId(item) === cursorId)
+  useLayoutEffect(() => {
+    if (cursorId === null) return
+    if (cursorIndex < 0) {
+      setCursorId(null)
+      return
+    }
+    const node = start.current?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
     node?.scrollIntoView?.({ block: 'nearest' })
-  }, [cursorIndex, navCount])
-  useEffect(() => {
+  }, [cursorId, cursorIndex, mode, scale])
+  useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (isEditableTarget(event.target) || isInteractiveControl(event.target)) return
@@ -429,11 +437,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
 
       if (navCount === 0) return
 
+      const moveTo = (index: number) => {
+        const item = items[index]
+        if (item) setCursorId(streamItemId(item))
+      }
       if (event.code === 'KeyJ' || event.code === 'ArrowDown') {
         event.preventDefault()
         const nextIdx = Math.min(navCount - 1, cursorIndex + 1)
-        setCursorIndex(nextIdx)
-        if (remaining > 0 && nextIdx >= navCount - 3) {
+        moveTo(nextIdx)
+        if (remaining > 0 && nextIdx === navCount - 1) {
           setLimit((n) => n + batch)
         }
         return
@@ -441,44 +453,35 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
 
       if (event.code === 'KeyK' || event.code === 'ArrowUp') {
         event.preventDefault()
-        setCursorIndex((prev) => (prev <= 0 ? 0 : prev - 1))
+        moveTo(Math.max(0, cursorIndex - 1))
         return
       }
 
       if (event.code === 'Home') {
         event.preventDefault()
-        setCursorIndex(0)
+        moveTo(0)
         return
       }
 
       if (event.code === 'End') {
         event.preventDefault()
-        const endIdx = navCount - 1
-        setCursorIndex(endIdx)
+        moveTo(navCount - 1)
         if (remaining > 0) setLimit((n) => n + batch)
         return
       }
 
-      if ((event.key === ' ' || event.key === 'Enter') && cursorIndex >= 0 && cursorIndex < navCount) {
+      const item = items[cursorIndex]
+      if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
-        if (mode === 'stream' && items) {
-          const entryItem = items[cursorIndex]
-          if (!entryItem) return
-          if (entryItem.kind === 'chat') toggleRow(entryItem.id)
-          else if (entryItem.kind === 'turn') toggleTurn(entryItem)
-          else if (entryItem.row.flow === 'in') toggleReceipt(entryItem.row.id)
-          else toggleRow(entryItem.row.id)
-        } else {
-          const row = shown[cursorIndex]
-          if (!row) return
-          if (row.flow === 'in') toggleReceipt(row.id)
-          else toggleRow(row.id)
-        }
+        if (item.kind === 'chat') toggleRow(item.id)
+        else if (item.kind === 'turn') toggleTurn(item)
+        else if (item.row.flow === 'in') toggleReceipt(item.row.id)
+        else toggleRow(item.row.id)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focused, navCount, remaining, cursorIndex, mode, items, shown])
+  }, [focused, navCount, remaining, cursorIndex, items])
   useEffect(() => {
     if (!openReceipts.size) return
     const visible = new Set(shown.map(row => row.id))
@@ -593,6 +596,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
   const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
+    cursor=${mode !== 'stream' && cursorId === row.id}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
@@ -612,11 +616,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ` : html`
         <div className="ct-stream">
         <div className="ct-list">
-          ${(items ?? []).map((item, i) => {
+          ${items.map((item, i) => {
             const lead = item.kind === 'row' ? item.row : item.rows[0]
-            const before = items?.[i - 1]
+            const before = items[i - 1]
             const previous = before && (before.kind === 'row' ? before.row : before.rows[0])
-            return html`<div key=${item.kind === 'row' ? item.row.id : item.id}>
+            return html`<div key=${streamItemId(item)}>
               ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}

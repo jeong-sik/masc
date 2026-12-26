@@ -9,8 +9,8 @@ import { outlookOfTurn } from './walk'
 import { counted, say } from './words'
 
 export interface Trouble {
-  /** `keepers` is about some of them, `halt` about all of them and every job, `jobs` about the internal jobs. */
-  readonly about: 'halt' | 'keepers' | 'jobs'
+  /** `keepers` is about some that have a model, `unassigned` about those without one, `halt` about all of them and every job, `jobs` about the internal jobs. */
+  readonly about: 'halt' | 'keepers' | 'unassigned' | 'jobs'
   /** `rest` may pass without anybody's help, `bad` waits for a person. */
   readonly tone: 'rest' | 'bad'
   readonly says: string
@@ -50,7 +50,7 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
     ) })
   }
   if (without > 0) {
-    troubles.push({ about: 'keepers', tone: 'bad', says: say(
+    troubles.push({ about: 'unassigned', tone: 'bad', says: say(
       `Keeper ${without}명은 아직 모델이 없습니다.`,
       `${counted(without, 'Keeper')} ${without === 1 ? 'has' : 'have'} no model yet.`,
     ) })

@@ -69,6 +69,16 @@ it('names the order whose first model is passed over, and none that no Keeper wa
   expect(said).not.toContain('unused')
 })
 
+it('says how many places need a person, and nothing of it when none does', () => {
+  const login = makeAccount('a', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'CREDENTIAL', until: null } })
+  const luna = makeStep('codex', 'luna')
+  const keepers = [makeKeeper('planner', 'main'), makeKeeper('writer', null), makeKeeper('triage', null)]
+  const orders = [makeOrder('main', [luna, makeStep('codex', 'sol', { refusal: why })])]
+  // The login, the card of the Keepers without a model, the job and the model that does not fit.
+  expect(headlineOf({ services: [makeService('codex', [login])], keepers, orders, jobs: [makeJob('stuck', [luna])] })).toContain('조치할 곳 4')
+  expect(headlineOf({ orders: [makeOrder('main', [luna])] })).not.toContain('조치할 곳')
+})
+
 it('names a program that is not on the computer, and neither promises an answer nor asks for a login', () => {
   const service = makeService('claude-code', [
     makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } }),

@@ -1624,7 +1624,6 @@ let with_open_tool_approvals ~clock ~base_path body =
 
 let with_gate_state f =
   let reset () =
-    Graphql_dashboard_gate.For_testing.clear_caches ();
     Keeper_approval_queue.For_testing.reset_runtime_state ();
     Gate_audit.For_testing.reset_store ()
   in

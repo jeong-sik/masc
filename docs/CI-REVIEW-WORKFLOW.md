@@ -47,9 +47,9 @@ changed `dashboard/` file; a native stack runs it once, at its top.
 The same diff selects the optional jobs. Only a change to an OCaml source
 or interface starts suite selection. At the top of a native stack the selector
 compares the tested tree with the stack base, including changes below the top.
-Lower layers of a native stack skip `select-ocaml-suites` and `targeted-ocaml`,
-so merging a lower layer on its own has no per-layer targeted OCaml test result
-until the stack top runs.
+Lower layers skip `select-ocaml-suites` and `targeted-ocaml`. The result at
+the top covers the combined tree. A layer split out for independent delivery
+needs a fresh selection against its own base to obtain a standalone result.
 The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
 workflow inputs selected by `pr_source_changes.py`. They also support manual
@@ -132,6 +132,10 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
+Run full stack regression manually when the combined changes warrant it.
+Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
+run URL. Stack size and time of day do not trigger a full run. Release
+candidates still need every stage of `release-candidate.yml` at the candidate SHA.
 When a restack starts two runs for one merge commit, the first runs those
 suites. The second shows `targeted-ocaml` skipped, and the summary of its
 `select-ocaml-suites` job links the first run.

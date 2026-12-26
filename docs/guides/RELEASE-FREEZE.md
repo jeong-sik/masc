@@ -30,10 +30,11 @@ publication. Release preparation does not use the switch or an exemption.
    version from the nearest ancestor tag.
 2. Create `release/vX.Y.Z` at that commit. Set the version on that branch
    with `scripts/bump-version.sh X.Y.Z`. Review the version in `dune-project`,
-   `masc.opam`, the release notes and the folded fragments through an
-   independently approved PR (merged into `release/vX.Y.Z`, or an open ready PR
-   from `release/vX.Y.Z` to `main`). The release heading must use the candidate
-   commit's UTC date. Do not merge a version bump to `main` to start the release.
+   `masc.opam`, the release notes and the folded fragments. Use the candidate
+   commit's UTC date in the release heading. Open one PR from the release
+   branch to `main` for review of the complete diff. It can stay in Draft.
+   If you already reviewed the changes in PRs merged into the release branch,
+   those PRs can supply the same evidence. Keep `main` open for ordinary work.
 3. Record the exact candidate SHA and ref. Dispatch `release-candidate.yml`
    on the branch. A numbered ref such as `release/vX.Y.Z-rc2` also identifies
    a candidate of that version. Leave the selected ref at that SHA through
@@ -101,21 +102,26 @@ Public artifact publication and production deployment have separate evidence.
 
 After operator approval, tag the verified SHA. For a branch RC,
 `scripts/ci/prepare-release-publication.py` matches the version, the current
-release branch tip, the RC head and the tag target, and verifies that every
-branch commit outside `main` is covered by an independently approved PR (merged
-into a release branch for that version, or an open non-draft PR from that
-release branch to `main`) with no unresolved change requests. The receipt must
-name the same ref and attempt. Staging and the final check both read the tag,
-branch, commit reviews and latest RC again. The branch commit can be published
-before it reaches `main`. A separate RC dispatched directly on a version tag
-has no verified release branch, so that path still requires the commit in `main`.
+release branch tip, the RC head and the tag target. The receipt must identify
+the same ref and attempt. Each commit outside `main` needs a covering PR for
+that version with an independent approval at its head and no outstanding
+change request. One reviewed PR can cover multiple commits.
 
-After publication, open a separate PR from the latest `main`. Bring back
+The publisher reads the checks required on `main` and verifies the existing
+PR jobs at that reviewed head. A skipped type or proof check needs a complete
+file list showing no relevant inputs changed. An optional job can be pending.
+Staging and the last check before publication both read this evidence, the
+tag, the branch and the latest RC. A direct tag RC still requires its commit
+in `main` because it has no verified release branch.
+
+After publication, open a backport PR from the latest `main`. Bring back
 the version bump, release notes, removal of the folded fragments and any
 release-only fixes. Check which repairs already landed on `main` before
 applying them. Preserve new fragments and other work added after the cut.
 Review the resulting diff and run `scripts/check-version-truth.sh`. Record
 the backport PR and its integration separately from the published tag.
+Link any Draft used for candidate review to the backport and close it once
+the backport lands so the same changes cannot land twice.
 
 See [release evidence](../RELEASE-EVIDENCE.md) for the commands and the
 [GitHub comparison guide](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests)

@@ -377,7 +377,7 @@ grep -rnE \
   | 쓰던 것 | 대신 쓸 것 |
   |---|---|
   | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다 |
-  | `runtime/config/fusion` | `POST /api/v1/runtime/config/raw`로 `[fusion]`을 고칩니다 |
+  | `runtime/config/fusion` | 0.90.0에서는 `POST /api/v1/runtime/config/raw`로 파일 전체를 저장합니다. 현재 버전에서는 [패치베이에서 패널과 심판을 편집합니다](patchbay-walkthrough.md#패널-심의와-심판-배선하기) |
   | `setup/host-accounts/add`, `setup/host-accounts/unused/check`, `setup/host-accounts/unused/add`, `setup/host-providers/add`, `setup/host-providers/models` | `POST /api/v1/runtime/models/accounts` |
   | `setup/host-accounts/models/<행>`, `setup/host-providers/models/<공급자>` | GraphQL `modelSettings`, `modelConnections`의 `offers`. 칸은 위 표에 있습니다 |
   | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |
@@ -606,12 +606,8 @@ runtime.toml refused path=…: runtime config parse failed (…):
   적을 것은 없습니다. 같은 줄에 나오는 계정과 모델 적는 법은 이 표와 상관없습니다.
 - **`capabilities`만 나오면** 사본에서 `supports-reasoning-budget` 줄을 지우고
   `"no-thinking-control"`을 `"none"`으로 바꿉니다.
-- **Fusion 자리만 나오면** 사본에서 파일에 있는 순서의 이름으로 바꿉니다. 서버는 이런 파일로도
-  Keeper를 시작하고 로그에 경고를 남깁니다. 그 프리셋은 돌릴 때마다 실패합니다.
-
-  ```text
-  [fusion.presets.trio].judge: no order is called "fusion-judge"; the orders are main
-  ```
+- **0.90.0에서 패널이나 심판이 쓸 순서를 찾지 못하면** 파일에 있는 순서 이름으로 고칩니다.
+  이 경우 서버는 Keeper를 시작하지만 해당 심의는 실패합니다.
 
 - **옛 표나 키가 나오면** 아래 두 길 가운데 하나로 사본을 새로 적습니다.
 
@@ -620,8 +616,8 @@ runtime.toml refused path=…: runtime config parse failed (…):
   | [손으로 옮겨 적기](#손으로-옮겨-적기) | 레인을 직접 만들었거나 Keeper마다 모델이 다릅니다 |
   | [기본 파일에서 다시 시작하기](#기본-파일에서-다시-시작하기) | 모델 설정을 거의 고치지 않았습니다 |
 
-까닭은 한 번에 모두 나오지 않습니다. 예를 들어 Fusion 자리는 옛 표를 다 고친 뒤에 나옵니다. 남은
-것은 [사본을 검사할 때](#사본을-미리-검사하기) 나옵니다.
+옛 표를 고친 다음 [사본을 다시 검사합니다](#사본을-미리-검사하기).
+처음에는 드러나지 않던 순서 이름 오류가 나올 수 있습니다.
 
 #### 손으로 옮겨 적기
 
@@ -665,13 +661,12 @@ runtime.toml refused path=…: runtime config parse failed (…):
    [0.89.0의 참고서](https://github.com/jeong-sik/masc/blob/v0.89.0/docs/RUNTIME-TOML-REFERENCE.md)에
    있습니다.
 
-4. **이름을 부르는 곳을 봅니다.** `[runtime]`의 `default`와 `spare`, `[runtime.assignments]`,
-   `[fusion.presets]`의 자리에는 순서 이름만 적습니다. 레인 이름을 그대로 순서 이름으로 썼다면
-   고치지 않아도 됩니다. 0.89.0에서 이미 만든 순서가 있으면 그 이름을 적고 레인은 지웁니다.
-   `<계정>.<모델>`을 적은 곳은 칸이 하나인 순서를 만들어 그 이름을 적습니다. 그 서비스에 계정이
-   둘 이상이면 칸에 `accounts = ["<계정>"]`도 적습니다. Fusion 자리는
-   `panel`, `judge`, `[[fusion.presets.<프리셋>.judges]]`의 `model`입니다. 0.88.0의 기본
-   파일은 여기에 `<계정>.<모델>`과 레인 `fusion-judge`를 적었습니다.
+4. **순서 이름을 확인합니다.** `[runtime]`의 `default`와 `spare`, `[runtime.assignments]`에는 순서 이름을 적습니다.
+   0.90.0에서 패널과 심판을 쓴다면 각 자리가 부를 순서 이름도 확인합니다.
+   레인 이름을 그대로 순서 이름으로 썼다면 고치지 않아도 됩니다.
+   0.89.0에서 이미 만든 순서가 있으면 그 이름을 적고 레인은 지웁니다.
+   `<계정>.<모델>`을 적은 곳은 칸이 하나인 순서를 만들어 그 이름을 적습니다.
+   그 서비스에 계정이 둘 이상이면 칸에 `accounts = ["<계정>"]`도 적습니다.
 5. **빠진 것을 더합니다.**
    - 칸이 부르는 서비스에 켜진 계정이 둘 이상이면 `[runtime.services.<서비스>]`의
      `accounts`에 부를 차례를 적습니다. **칸에 `accounts`가 없으면 그 계정을 모두 부릅니다.** 두 번째
@@ -805,7 +800,7 @@ scout = "glm"
    기본 파일에 없던 표는 통째로 옮깁니다. `[slack_guests]`는 옮기지 않습니다. 모델을 정하는
    표(`[providers]`, `[models]`, `[model_sets]`, `[runtime]`과 그 아래 표,
    `[<계정>.<모델>]`)는 아래 넷을 빼고 옮기지 않습니다.
-   - 직접 고친 Fusion 프리셋은 옮기고, 모델 자리에 순서 이름 `main`을 적습니다.
+   - 0.90.0에서 패널 심의를 계속 쓰려면 각 자리의 지시문을 옮기고 순서 이름 `main`을 적습니다.
    - Add-on 작업의 `[runtime.addon_exact_lanes]` 표는 `slots`와 `thinking`을 빼고 옮깁니다.
      그러면 기본 순서를 따릅니다. 남는 키가 없어도 표 이름은 적습니다. 표가 없으면 그
      작업은 돌지 않습니다.

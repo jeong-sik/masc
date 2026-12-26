@@ -981,9 +981,8 @@ printenv AGENT_CORE_MODEL_CATALOG
   `install.sh --provider`, `install.sh --wizard`는
   [`[runtime.orders.<이름>]`](../RUNTIME-TOML-REFERENCE.md)으로 옮길 때까지 모델
   설정에서 멈춥니다 (#61973, #61974).
-- 남아 있어도 읽지 않는 것: `[slack_guests]` 표(#61491), `[fusion]`의
-  `default_preset`(#61857)과 `staged_judge_group_size`(#61856), `[graphql_hive]`의
-  `cdn_*` 키(#61828).
+- 0.89.0은 `[slack_guests]` 표(#61491)와 `[graphql_hive]`의 `cdn_*` 키(#61828)를 무시합니다.
+  패널 심의에서는 `default_preset`(#61857)과 `staged_judge_group_size`(#61856)를 무시합니다.
 
 ## 4. 모두 통과할 때까지 검사하기
 

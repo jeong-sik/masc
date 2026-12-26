@@ -2467,6 +2467,81 @@ let test_run_argv_with_stdin_held_open_preserves_open_pipe () =
   check bool "stdout captured" true (contains stdout "got:hello_stream")
 ;;
 
+(* The ready line and the command's first output can arrive in one read. Only
+   the line is taken off. *)
+let test_a_request_is_written_after_the_ready_line () =
+  with_runtime_reset @@ fun () ->
+  let chunks = Buffer.create 16 and writes = ref 0 in
+  match
+    Process_eio.run_argv_with_stdin_after_ready ~on_stdout_chunk:(Buffer.add_string chunks)
+      ~ready_line:"ready" ~ready_within_sec:10. ~timeout_sec:10.
+      ~on_request_write:(fun () -> incr writes) ~stdin_content:"request"
+      [ "/bin/sh"; "-c"; "printf 'ready\nfirst '; printf warning >&2; head -c 7; exit 3" ]
+  with
+  | Request_withheld _ -> fail "a ready child was not sent its request"
+  | Request_written (status, stdout, stderr) ->
+    check string "the child's own exit" "exited 3" (status_to_string status);
+    check string "its output, without the ready line" "first request" stdout;
+    check string "streamed the same" stdout (Buffer.contents chunks);
+    check string "stderr from before the request too" "warning" stderr;
+    check int "the caller was told once" 1 !writes
+;;
+
+(* What the child took from its stdin is in [taken]. *)
+let test_a_child_that_never_got_ready_is_sent_nothing () =
+  let module P = Process_eio in
+  let taken = Filename.temp_file "withheld-request-" "" in
+  let started = taken ^ ".started" in
+  let shell script = [ "/bin/sh"; "-c"; script ] in
+  let take = "exec cat > " ^ Filename.quote taken in
+  Fun.protect ~finally:(fun () -> Sys.remove taken) @@ fun () ->
+  List.iter
+    (fun (label, ready_within_sec, argv, expected, expected_stderr) ->
+       with_runtime_reset @@ fun () ->
+       match
+         P.run_argv_with_stdin_after_ready ~ready_line:"ready" ~ready_within_sec ~timeout_sec:10.
+           ~on_request_write:(fun () -> fail (label ^ ": the request was about to be written"))
+           ~stdin_content:"request" argv
+       with
+       | Request_written _ -> fail (label ^ ": the request was written")
+       | Request_withheld { cause; stderr } ->
+         check bool (label ^ ": the cause") true (expected cause);
+         check string (label ^ ": what the child said") expected_stderr stderr;
+         check int (label ^ ": it took no byte") 0 (Unix.stat taken).Unix.st_size)
+    [ ( "it ended first", 10., shell "printf refused >&2; exit 255"
+      , (function P.Ended_before_ready (Some (Unix.WEXITED 255)) -> true | _ -> false), "refused" )
+    ; ( "it said something else", 10., shell ("echo Welcome; " ^ take)
+      , (function P.Other_first_line "Welcome" -> true | _ -> false), "" )
+    ; ( "it said nothing in time", 0.5, shell take
+      , (function P.Ready_line_late -> true | _ -> false), "" )
+    ; ( "there was no time left", 0., shell (": > " ^ Filename.quote started)
+      , (function P.Ready_line_late -> true | _ -> false), "" )
+    ; ( "it did not start", 10., [ missing_program ]
+      , (function P.Failed_before_ready _ -> true | _ -> false), "" )
+    ];
+  check bool "with no time left, no child starts" false (Sys.file_exists started)
+;;
+
+(* The time given to the command is not spent on the connection, and running
+   out of it says the request was written. *)
+let test_the_commands_time_starts_at_the_ready_line () =
+  let run script =
+    with_runtime_reset @@ fun () ->
+    match
+      Process_eio.run_argv_with_stdin_after_ready ~ready_line:"ready" ~ready_within_sec:30.
+        ~timeout_sec:1. ~on_request_write:ignore ~stdin_content:""
+        [ "/bin/sh"; "-c"; script ]
+    with
+    | Request_withheld _ -> fail "a ready child was not sent its request"
+    | Request_written (status, stdout, _) -> status, stdout
+  in
+  check (pair string string) "a slow connection leaves the command its time" ("exited 0", "done")
+    (let status, stdout = run "sleep 1.5; echo ready; printf done" in
+     status_to_string status, stdout);
+  check bool "a command past its time has timed out" true
+    (fst (run "echo ready; exec sleep 30") = Process_eio.timed_out_status)
+;;
+
 (* A status carries OCaml's signal numbers. A real child ended by a signal
    must read with the signal's name, not [Sys.sigkill]'s -7. *)
 let test_exit_text_names_a_reaped_signal () =
@@ -2735,6 +2810,12 @@ let () =
             test_case "run_argv_with_stdin_held_open-preserves-open-pipe"
               `Quick
               test_run_argv_with_stdin_held_open_preserves_open_pipe;
+            test_case "a request is written after the ready line" `Quick
+              test_a_request_is_written_after_the_ready_line;
+            test_case "a child that never got ready is sent nothing" `Quick
+              test_a_child_that_never_got_ready_is_sent_nothing;
+            test_case "the command's time starts at the ready line" `Quick
+              test_the_commands_time_starts_at_the_ready_line;
          ] );
       ( "cancellation-grace",
         [

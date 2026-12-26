@@ -41,10 +41,17 @@ type transport =
   | Microvm of microvm
   | Docker_exec of container_exec
 
-(* The remote command is always this literal. Request data travels only in
-   the framed stdin protocol, never in the transport argv. *)
+(* The remote command names the shim and nothing from the request, whose data
+   travels only in the framed stdin protocol, never in the transport argv.
+   This is the name an endpoint without a tenant installs it under. *)
 let shim_command = "masc-exec-shim"
 let probe_flag = "--probe"
+
+(* What an OpenSSH machine prints before the shim reads its request. ssh
+   takes the request bytes as soon as it starts, before it has connected, so
+   having written them says nothing. This line says the connection is open and
+   the machine's shell runs. *)
+let ready_line = "ready"
 
 let lane_prefix = function
   | Openssh _ -> "remote_ssh"
@@ -63,6 +70,7 @@ let microvm_guest_local_unavailable_reason =
    this process. Dispatches are indexed by Keeper, while the endpoint view
    can read the most recent dispatch across Keepers. A restart empties it. *)
 type dispatch_failure =
+  | Not_sent
   | Local_timeout
   | Remote_timeout
   | Transport_failed
@@ -472,6 +480,10 @@ type carrier =
       { request : string list
       ; probe : string list
       }
+  | Ssh_client of
+      { request : string list
+      ; probe : string list
+      }
   | Guest_agent of
       { host_socket : string
       ; expected : Keeper_guest_socket.expected
@@ -490,8 +502,8 @@ let carrier t =
           (Filename.quote tenant.shim_config)
           (Filename.quote tenant.shim_path)
     in
-    Local_process
-      { request = prefix @ [ command ]
+    Ssh_client
+      { request = prefix @ [ Printf.sprintf "echo %s && exec %s" ready_line command ]
       ; probe = prefix @ [ command ^ " " ^ probe_flag ]
       }
   | Docker_exec c ->
@@ -611,13 +623,26 @@ let flush_stderr_payload = Stderr.flush_payload
 
 (* ── Runner ──────────────────────────────────────────────────────────── *)
 
-let dispatch_overhead_sec t =
-  (* Two seconds for the shim's TERM→KILL grace and one second for its final
-     pipe drain, plus one second for the channel to deliver the trailer. *)
-  float_of_int t.connect_timeout_sec +. 4.0
+(* Two seconds for the shim's TERM→KILL grace and one second for its final
+   pipe drain, plus one second for the channel to deliver the trailer. *)
+let finish_allowance_sec = 4.0
+
+let local_wall_budget t timeout_sec =
+  float_of_int t.connect_timeout_sec +. finish_allowance_sec +. timeout_sec
 ;;
 
-let local_wall_budget t timeout_sec = dispatch_overhead_sec t +. timeout_sec
+(* How long an endpoint's first answer may take: ssh's own limit for
+   connecting, then the login and the start of the remote command. *)
+let preflight_timeout_sec t = float_of_int t.connect_timeout_sec +. 5.0
+
+let dispatch_overhead_sec t =
+  match t.transport with
+  (* The request waits for the ready line, so a deadline leaves that line the
+     time the probe's answer has. With less, a machine that answers its probe
+     could be too slow for every request. *)
+  | Openssh _ -> preflight_timeout_sec t +. finish_allowance_sec
+  | Microvm _ | Docker_exec _ -> local_wall_budget t 0.
+;;
 
 (* Whether [path] is [root] or below it, both already normalized. *)
 let remote_path_within ~root path =
@@ -693,7 +718,26 @@ let log_first_dispatch t =
       c.container_name c.shim_path
 ;;
 
-let preflight_timeout_sec t = float_of_int t.connect_timeout_sec +. 5.0
+(* How long a request waits for {!ready_line}, connecting included. ssh gives
+   up a connect at the endpoint's own timeout and an open connection after 45
+   silent seconds ([ServerAliveInterval] and its count), so a minute is only
+   reached by a machine that keeps the connection and never starts the shell.
+   An operator who set a longer connect timeout gets that one. *)
+let ready_wait_sec t = Float.max 60. (preflight_timeout_sec t)
+
+let request_not_ready ~waited_sec (cause : Process_eio.unready) =
+  "the request was not sent: "
+  ^
+  match cause with
+  | Ready_line_late ->
+    Printf.sprintf "the machine did not say it was ready within %.0fs" waited_sec
+  | Other_first_line line ->
+    Printf.sprintf "the machine answered \"%s\" instead of \"%s\"" line ready_line
+  | Ended_before_ready (Some status) ->
+    Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
+  | Ended_before_ready None -> "the connection closed before the machine was ready"
+  | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
+;;
 
 (* Where a shim is installed is the transport's, so the repair is too. An
    OpenSSH endpoint keeps its shim on the remote host and the bootstrap
@@ -834,7 +878,7 @@ let run_probe_locked t =
   in
   let response =
     match carrier t with
-    | Local_process { probe; _ } ->
+    | Local_process { probe; _ } | Ssh_client { probe; _ } ->
       (try Ok (Process_eio.run_argv_with_stdin_and_status_split
          ~timeout_sec:(preflight_timeout_sec t)
          ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
@@ -1007,16 +1051,17 @@ let rec record_dispatch (shared : shared_state) ~dispatcher record =
   then record_dispatch shared ~dispatcher record
 ;;
 
-(* A transport failure is the endpoint not delivering the request, and so is
-   a local timeout: the host budget (connect + payload time + slack) ran out
-   before the shim answered, and the shim's own timer fires at the payload's
-   time, so the lane stalled. The other failures are the shim or the payload
-   answering: the lane works, the command did not. *)
+(* A request that was not sent and a transport failure are the endpoint not
+   delivering it, and so is a local timeout: the host budget (connect +
+   payload time + slack) ran out before the shim answered, and the shim's own
+   timer fires at the payload's time, so the lane stalled. The other failures
+   are the shim or the payload answering: the lane works, the command did
+   not. *)
 let lane_standing_of_dispatch ~endpoint = function
   | Payload_finished { at; status = _ } -> Lane_answering { at }
   | Dispatch_failed { at; failure; detail } ->
     (match failure with
-     | Transport_failed | Local_timeout -> Lane_failed { at; endpoint; detail }
+     | Not_sent | Transport_failed | Local_timeout -> Lane_failed { at; endpoint; detail }
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
@@ -1150,6 +1195,7 @@ type acceptance_evidence =
 type receipt_unavailable =
   | Request_not_sent
   | Request_withheld_at_deadline
+  | Connection_not_ready
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -1168,6 +1214,7 @@ let acceptance_name = function
 let receipt_unavailable_name = function
   | Request_not_sent -> "request_not_sent"
   | Request_withheld_at_deadline -> "request_withheld_at_deadline"
+  | Connection_not_ready -> "connection_not_ready"
   | Transport_unavailable _ -> "transport_unavailable"
   | Peer_receipt_missing -> "peer_receipt_missing"
   | Invalid_receipt _ -> "invalid_receipt"
@@ -1179,8 +1226,8 @@ let execution_observation_to_yojson = function
     let detail = match reason with
       | Transport_unavailable evidence -> ["acceptance_frame", `String (acceptance_name evidence)]
       | Invalid_receipt detail -> ["detail", `String detail]
-      | Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing
-      | Shim_refused_without_receipt -> []
+      | Request_not_sent | Request_withheld_at_deadline | Connection_not_ready
+      | Peer_receipt_missing | Shim_refused_without_receipt -> []
     in
     `Assoc
       ([ "status", `String "unavailable"; "reason", `String (receipt_unavailable_name reason) ] @ detail)
@@ -1210,19 +1257,27 @@ let completed_execution_observation record raw_stderr =
             | Dispatch_failed { failure = Shim_refused; _ } -> true
             | Payload_finished _
             | Dispatch_failed
-                { failure = Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; _ } -> false) ->
+                { failure =
+                    ( Not_sent | Local_timeout | Remote_timeout | Transport_failed
+                    | Trailer_disagreement )
+                ; _
+                } -> false) ->
          Execution_unavailable Shim_refused_without_receipt
        | Ok _, Ok None -> Execution_unavailable Peer_receipt_missing
        | Error detail, _ | _, Error detail -> Execution_unavailable (Invalid_receipt detail))
   | Dispatch_failed
-      { failure = Local_timeout | Transport_failed | Trailer_disagreement; _ } -> None
+      { failure = Not_sent | Local_timeout | Transport_failed | Trailer_disagreement; _ } -> None
 ;;
 
 module Stdio_request = struct
   type endpoint = t
 
   type carrier =
-    | Process of { argv : string list; env : string array }
+    | Process of
+        { argv : string list
+        ; env : string array
+        ; ready_within_sec : float option
+        }
     | Guest of
         { socket : string
         ; expected : Keeper_guest_socket.expected
@@ -1323,7 +1378,7 @@ module Stdio_request = struct
   let capture_binding ~(endpoint : endpoint) ~(request : Exec_ssh_protocol.request)
       ~(carrier : carrier) ~budget_sec ~frame : binding =
     let bound_carrier = match carrier with
-      | Process { argv; env } ->
+      | Process { argv; env; ready_within_sec = _ } ->
         Process_binding { argv; env_sha256 = json_sha256 (strings_json (Array.to_list env)) }
       | Guest { socket; expected; connect_budget_sec } ->
         Guest_binding { socket; uid = expected.uid; gid = expected.gid; connect_budget_sec }
@@ -1479,10 +1534,14 @@ module Stdio_request = struct
       match endpoint.transport with
       | Docker_exec _ -> Error Docker_unavailable
       | Microvm _ | Openssh _ ->
+        let process argv ~ready_within_sec =
+          Process { argv; ready_within_sec;
+            env = Env_keeper_scrub.filter_environment (Unix.environment ()) }
+        in
         (match carrier endpoint with
-         | Local_process { request; _ } ->
-           Ok (Process { argv = request;
-             env = Env_keeper_scrub.filter_environment (Unix.environment ()) })
+         | Local_process { request; _ } -> Ok (process request ~ready_within_sec:None)
+         | Ssh_client { request; _ } ->
+           Ok (process request ~ready_within_sec:(Some (ready_wait_sec endpoint)))
          | Guest_agent { host_socket; expected } ->
            Ok (Guest { socket = host_socket; expected;
              connect_budget_sec = float_of_int endpoint.connect_timeout_sec }))
@@ -1592,7 +1651,7 @@ module Stdio_request = struct
           | Error detail -> Error (Invalid_request detail)
           | Ok frame ->
             let carrier = match prepared.carrier with
-              | Process { argv; env } -> Process { argv; env = Array.copy env }
+              | Process process -> Process { process with env = Array.copy process.env }
               | Guest guest -> Guest guest
             in
             Ok (use { carrier; frame; budget_sec = prepared.budget_sec; acceptance_frame }))
@@ -1697,7 +1756,11 @@ type wire_end =
   | Wire_broken of string
 
 type wire =
-  | Wire_not_sent of string  (* nothing reached the shim *)
+  | Wire_not_sent of string  (* the guest agent took no request *)
+  | Wire_not_ready of  (* ssh never read the ready line, so nothing was written *)
+      { detail : string
+      ; raw_stderr : string
+      }
   | Wire_answered of
       { ended : wire_end
       ; stdout : string
@@ -1805,7 +1868,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
          before the shim answered: the shim's own timer fires at T, so this
          is a stalled lane, and a timeout status would invite a longer
          [timeout_sec] against it. *)
-      | Local_timeout | Transport_failed | Shim_refused | Trailer_disagreement ->
+      | Not_sent | Local_timeout | Transport_failed | Shim_refused | Trailer_disagreement ->
         Masc_exec.Sandbox_target.Lane_unavailable
     in
     Masc_exec.Sandbox_target.Transport_failed
@@ -1832,7 +1895,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
       | Openssh _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
         wire_env t env) with
-    | Error error -> transport_failed ~failure:Transport_failed error
+    | Error error -> transport_failed ~failure:Not_sent error
     | Ok env ->
       let injected = injected_env t in
       let env =
@@ -1845,7 +1908,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
       let stdin = Option.value stdin_content ~default:"" in
       let cwd = match cwd with Some cwd -> cwd | None -> request_root in
       (match remote_cwd t ~request_root cwd with
-       | Error error -> transport_failed ~failure:Transport_failed error
+       | Error error -> transport_failed ~failure:Not_sent error
        | Ok cwd ->
       Eio.Switch.run (fun sw ->
       (* Both probe a first-time endpoint, so the capability is read after
@@ -1870,11 +1933,11 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         (* Nothing was written and the endpoint did nothing wrong, so no lane
            failure is recorded. *)
         observation := Execution_unavailable Request_withheld_at_deadline;
-        transport_failed ~failure:Transport_failed (transport_error t detail)
+        transport_failed ~failure:Not_sent (transport_error t detail)
       | Start (Error detail, _) ->
         record_dispatch_for t
-          (Dispatch_failed { at = Unix.gettimeofday (); failure = Transport_failed; detail });
-        transport_failed ~failure:Transport_failed detail
+          (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
+        transport_failed ~failure:Not_sent detail
       | Start (Ok v, timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
@@ -1896,7 +1959,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
         }
       in
       (match Exec_ssh_protocol.encode_request request ~stdin with
-       | Error error -> transport_failed ~failure:Transport_failed error
+       | Error error -> transport_failed ~failure:Not_sent error
        | Ok frame ->
          if Atomic.compare_and_set t.shared.first_dispatch_logged false true
          then log_first_dispatch t;
@@ -1941,14 +2004,55 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            let receive_stderr bytes =
              deliver_stderr_payload (fun () -> stream_stderr_chunk stderr_stream bytes)
            in
-           let budget = local_wall_budget t timeout_sec in
-           observation :=
-             Execution_unavailable
-               (Transport_unavailable
-                  (if acceptance_frame then Acceptance_not_read else Acceptance_not_asked));
+           let carrier = carrier t in
+           let budget =
+             match carrier, deadline with
+             | Ssh_client _, Some _ ->
+               (* Counted from the ready line: the wait for it already spent
+                  the connect share of the deadline. *)
+               finish_allowance_sec +. timeout_sec
+             | Ssh_client _, None | (Local_process _ | Guest_agent _), (Some _ | None) ->
+               local_wall_budget t timeout_sec
+           in
+           let on_request_write () =
+             observation :=
+               Execution_unavailable
+                 (Transport_unavailable
+                    (if acceptance_frame then Acceptance_not_read else Acceptance_not_asked))
+           in
            let wire =
-             match carrier t with
+             match carrier with
+             | Ssh_client { request; _ } ->
+               observation := Execution_unavailable Connection_not_ready;
+               let ready_within_sec =
+                 match deadline with
+                 | None -> ready_wait_sec t
+                 | Some deadline ->
+                   Monotonic_deadline.remaining_seconds deadline -. budget
+                   |> Float.min (ready_wait_sec t)
+                   |> Float.max 0.
+               in
+               (match
+                  Process_eio.run_argv_with_stdin_after_ready
+                    ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+                    ?on_stdout_chunk:stdout_emit
+                    ~on_stderr_chunk:receive_stderr
+                    ~ready_line
+                    ~ready_within_sec
+                    ~timeout_sec:budget
+                    ~on_request_write
+                    ~stdin_content:frame
+                    request
+                with
+                | Process_eio.Request_withheld { cause; stderr } ->
+                  Wire_not_ready
+                    { detail = request_not_ready ~waited_sec:ready_within_sec cause
+                    ; raw_stderr = stderr
+                    }
+                | Process_eio.Request_written (status, stdout, raw_stderr) ->
+                  Wire_answered { ended = Wire_status status; stdout; raw_stderr })
              | Local_process { request; _ } ->
+               on_request_write ();
                let status, stdout, raw_stderr =
                  Process_eio.run_argv_with_stdin_held_open_and_status_split
                    ~timeout_sec:budget
@@ -1960,6 +2064,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
                in
                Wire_answered { ended = Wire_status status; stdout; raw_stderr }
              | Guest_agent { host_socket; expected } ->
+               on_request_write ();
                (match
                   run_agent_socket t
                     ?on_stdout_chunk:stdout_emit
@@ -1977,15 +2082,24 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
                 | Ok (Keeper_guest_socket.Broken { reason; stdout; stderr }) ->
                   Wire_answered { ended = Wire_broken reason; stdout; raw_stderr = stderr })
            in
-           match wire with
-           | Wire_not_sent detail ->
-             (* No byte of the request was written, so it cannot have run. *)
-             observation := Execution_unavailable Request_not_sent;
+           (* No byte of the request was written, so it cannot have run. *)
+           let not_sent ?prefix_stderr detail =
              let error = transport_error t detail in
              record_dispatch_for t
                (Dispatch_failed
-                  { at = Unix.gettimeofday (); failure = Transport_failed; detail = error });
-             transport_failed ~failure:Transport_failed error
+                  { at = Unix.gettimeofday (); failure = Not_sent; detail = error });
+             transport_failed ?prefix_stderr ~failure:Not_sent error
+           in
+           match wire with
+           | Wire_not_sent detail ->
+             observation := Execution_unavailable Request_not_sent;
+             not_sent detail
+           | Wire_not_ready { detail; raw_stderr } ->
+             observation := Execution_unavailable Connection_not_ready;
+             deliver_stderr_payload (fun () ->
+               settle_stderr_head stderr_stream;
+               flush_stderr_payload stderr_stream (Stderr.tail stderr_stream));
+             not_sent ~prefix_stderr:raw_stderr detail
            | Wire_answered { ended; stdout; raw_stderr = wire_preview } ->
            deliver_stderr_payload (fun () -> settle_stderr_head stderr_stream);
            (* Process/guest captures are previews, not a control-frame owner.

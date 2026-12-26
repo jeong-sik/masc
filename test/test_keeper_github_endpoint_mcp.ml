@@ -238,6 +238,13 @@ let test_every_way_the_script_ends_reads_as_its_send_result () =
         }
       , "unsent"
       , "deadline left no time" )
+    ; ( "the connection never opened"
+      , { stdout = ""
+        ; receipt = Some (Remote.Execution_unavailable Remote.Connection_not_ready)
+        ; outcome = transport_failed Target.Lane_unavailable "ssh: connection refused"
+        }
+      , "unsent"
+      , "connection refused" )
     ; ( "gh printed something that is not a token"
       , { stdout = token_shape
         ; receipt = Some (observed ~exit:1 ())

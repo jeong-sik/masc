@@ -6,6 +6,7 @@
 open Keeper_meta_contract
 
 let failure_label = function
+  | Keeper_sandbox_remote.Not_sent -> "not_sent"
   | Keeper_sandbox_remote.Local_timeout -> "local_timeout"
   | Keeper_sandbox_remote.Remote_timeout -> "remote_timeout"
   | Keeper_sandbox_remote.Transport_failed -> "transport_failed"
@@ -16,6 +17,13 @@ let failure_label = function
 (* Who acts, per class. The text is guidance for the keeper reading it; the
    decision of which text is the variant's, never the detail string's. *)
 let action_of_failure = function
+  | Keeper_sandbox_remote.Not_sent ->
+    "The request was not sent, so the command did not run and there is nothing \
+     to inspect. The detail names what stopped it: the endpoint could not be \
+     reached, did not let this server in, said something else before it was \
+     ready, or has a shim this server cannot use. A later Execute asks again. \
+     If it fails the same way, repairing the endpoint or its shim is the \
+     operator's."
   | Keeper_sandbox_remote.Local_timeout ->
     "The host timed out without a completed shim reply. Whether the payload \
      started or produced effects is unknown; an earlier probe does not prove \
@@ -29,9 +37,8 @@ let action_of_failure = function
      transport, or protocol may be unavailable; this does not establish that \
      the machine is powered off. The operator must inspect the endpoint; if \
      the detail names remote_ssh_version_error, the operator has to replace the \
-     shim. If it names effect_box_missing, nothing was sent and the detail says \
-     how the operator replaces the shim. A \
-     dispatched effect may have happened; inspect it before running it again."
+     shim. A dispatched effect may have happened; inspect it before running it \
+     again."
   | Keeper_sandbox_remote.Shim_refused ->
     "The shim reported an error instead of a payload result. It can name a \
      cwd outside its jail, a config it cannot read, a box it could not build, \

@@ -204,7 +204,8 @@ let process_step root operation =
             `Assoc ["guest", `String (Keeper_sandbox_remote.name first_endpoint);
               "host_socket", `String host_socket;
               "uid", `Int expected.Keeper_guest_socket.uid; "gid", `Int expected.gid]
-          | Keeper_sandbox_remote.Local_process _ -> fail "the Apple guest is reached without its agent"
+          | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Ssh_client _ ->
+            fail "the Apple guest is reached without its agent"
         in
         let remote_root = Keeper_sandbox_remote.workspace_root first_endpoint in
         (* This is the exact pre-change projection. Credential and route

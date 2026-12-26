@@ -190,7 +190,7 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
                     code after [run] will not run on the exception path. *)
                  match observation with
                  | Keeper_sandbox_remote.Execution_unavailable
-                     (Request_not_sent | Request_withheld_at_deadline) ->
+                     (Request_not_sent | Request_withheld_at_deadline | Connection_not_ready) ->
                    ignore (mark_cleanup ~expected:Build_cleanup_effect_unverified Build_cleanup_skipped_not_sent)
                  | Keeper_sandbox_remote.Execution_observed _
                  | Keeper_sandbox_remote.Execution_unavailable

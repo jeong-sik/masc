@@ -6,6 +6,8 @@ type 'e failure =
   | Process_unavailable of Process_eio.stdio_refusal
   | Guest_unavailable of Keeper_guest_socket.stdio_error
   | Runtime_unavailable of string
+  | Connection_not_ready of string
+      (** The OpenSSH connection never said it was ready. Nothing was sent. *)
   | Host_timeout
 
 val with_stdio :
@@ -20,7 +22,9 @@ val with_stdio :
 (** Calls [on_dispatch] under the endpoint lease before spawning the request
     carrier or writing any request byte. Refusal sends no payload request.
     A partial first frame write may have dispatched: receipt evidence changes
-    before that write, not after it succeeds.
+    before that write, not after it succeeds. An OpenSSH request is written,
+    and [use] is called, only after the machine printed
+    {!Keeper_sandbox_remote.ready_line}; the host budget counts from there.
 
     Without an active Eio fiber, returns [Runtime_unavailable _] before
     probing or acquiring the lease. Process carriers require the initialized

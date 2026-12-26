@@ -683,9 +683,9 @@ sentence saying so is not.
 | `remote_ssh_env_not_allowlisted` | Typed env is not in the endpoint allowlist. | Remove it or explicitly review and add the non-secret name. |
 | `remote_ssh_path_jail_violation` | cwd/path escapes the keeper's remote root. | Correct the logical keeper path; do not weaken the jail. |
 | `remote_ssh_redirect_unavailable` | Execute requested a remote file redirect not represented by typed remote file operations. | Use stdout/stderr or a supported remote read/write workflow; track masc#31442. |
-| `remote_ssh_local_timeout` | The host-side connect+run+drain wall clock expired. | Check network/host load; compare with remote timeout evidence. |
+| `remote_ssh_local_timeout` | The host-side wall clock expired after the request was sent, so the command may have run. It starts when the endpoint is ready and covers the run and the drain. | Check network/host load; compare with remote timeout evidence. |
 | `remote_ssh_remote_timeout` | The shim's payload timer expired. | Reduce the operation or deliberately increase its typed timeout. |
-| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. | Inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
+| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. A detail that starts with `the request was not sent` means the endpoint never said it was ready, and the command did not run. | `the request was not sent`: check host/port, sshd, key authorization, network, and that the account's shell startup files print nothing. Anything else: inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
 | `remote_ssh_version_error` | A request or result frame has an unsupported protocol version. | Align MASC and shim revisions. |
 | `remote_ssh_shim_config_error` | `/etc/masc-exec-shim.conf` is missing, invalid, owned by neither root nor the shim's account, or may be written by its group or every user; or the `env_file=` it names is not a regular file, cannot be read, has a malformed line, or fails the same owner and mode rule. | A detail that names the env file's path (`cannot read env_file <path>`, `env_file <path> is not a regular file`, `env_file <path> line N: ...`, `env_file <path> is owned by uid N`, `env_file <path> is writable by ...`): fix that file. The bootstrap keeps `env_file=` when it is rerun. `config file <path> is owned by uid N` or `config file <path> is writable by ...`: make the config root-owned `0644` with `sudo chown root:root` and `sudo chmod 0644`; rerunning bootstrap resets the mode but keeps the owner of an existing file. Any other detail is about the config file, including `env_file must not be empty` and `env_file must be an absolute path` (the `env_file=` line itself is wrong): fix the line in `/etc/masc-exec-shim.conf`. Rerunning the bootstrap does not repair a config it cannot read: it parses the existing one with the shim's rules and stops on the error. Or the config breaks an Effect box rule and the detail says which: `remote_root must not be, contain or lie inside a system read root` and `read_roots must not name, contain or lie inside remote_root` (the same for `write_roots`): move `remote_root` or the entries; the bootstrap stops on the same config, so repair the file first. Or `read_roots and write_roots must not lie inside the shared tmp directory`, `read_roots must not lie inside a write_roots entry`, `path entry N lies under a write_roots entry`, `path entry N is not under a system read root or a read_roots entry`, `env_file must not lie inside the shared tmp directory` or `... a write_roots entry`. Add `read_roots=` for the directory `path=` names outside the system roots, and move what Keepers must not share out of `/tmp` and `write_roots`. |
 | `remote_ssh_shim_error` | The shim failed before producing a payload result. | Inspect the named shim detail and remote system state. |
@@ -696,7 +696,10 @@ sentence saying so is not.
 
 A shim refusal (`remote_ssh_shim_config_error`, `effect_box_unsupported`,
 `effect_box_error`) reaches a Keeper as a failed lane whose detail is the
-shim's text. `keeper_lane_status` shows it as `shim_refused`.
+shim's text. `keeper_lane_status` shows it as `shim_refused`. A request that
+never left this server shows as `not_sent`, and its command did not run. One
+that left and whose answer could not be read shows as `transport_failed`, and
+its command may have run.
 
 When reporting an incident, include timestamp, endpoint, keeper, exact error,
 MASC source revision, shim probe/version, retryability, and observed recovery.

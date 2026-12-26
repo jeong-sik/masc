@@ -392,7 +392,8 @@ let carrier_text : string Keeper_sandbox_remote_stdio.failure -> string = functi
     "the session's carrier process could not start"
   | Keeper_sandbox_remote_stdio.Guest_unavailable error ->
     Keeper_guest_socket.stdio_error_to_string error
-  | Keeper_sandbox_remote_stdio.Runtime_unavailable reason -> reason
+  | Keeper_sandbox_remote_stdio.Runtime_unavailable reason
+  | Keeper_sandbox_remote_stdio.Connection_not_ready reason -> reason
   | Keeper_sandbox_remote_stdio.Host_timeout -> "the host's budget for the session ran out"
 ;;
 
@@ -407,7 +408,8 @@ let session_failure ~budget_sec = function
   | Session.Session_failed
       (( Keeper_sandbox_remote_stdio.Refused _ | Keeper_sandbox_remote_stdio.Dispatch_declined _
        | Keeper_sandbox_remote_stdio.Process_unavailable _
-       | Keeper_sandbox_remote_stdio.Runtime_unavailable _ ) as failure) ->
+       | Keeper_sandbox_remote_stdio.Runtime_unavailable _
+       | Keeper_sandbox_remote_stdio.Connection_not_ready _ ) as failure) ->
     (* Each of these ends before the carrier sends a request byte. *)
     ( "session_failed"
     , sandbox ("the sandbox session did not run: " ^ carrier_text failure)

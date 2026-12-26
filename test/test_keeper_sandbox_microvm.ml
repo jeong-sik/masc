@@ -5230,7 +5230,7 @@ let test_running_guest_is_a_remote_endpoint () =
           invented. *)
        Alcotest.(check (pair int int)) "expects the runtime's uid:gid" (0, 0)
          (expected.uid, expected.gid)
-     | Masc.Keeper_sandbox_remote.Local_process _ ->
+     | Masc.Keeper_sandbox_remote.Local_process _ | Masc.Keeper_sandbox_remote.Ssh_client _ ->
        Alcotest.fail "an Apple guest is reached through its agent, not an exec");
     Alcotest.(check string) "keeper root is on the work volume" "/masc-work/lane-smith"
       (Masc.Keeper_sandbox_remote.workspace_root endpoint);

@@ -8,7 +8,27 @@ type 'e failure =
   | Process_unavailable of Process_eio.stdio_refusal
   | Guest_unavailable of Keeper_guest_socket.stdio_error
   | Runtime_unavailable of string
+  | Connection_not_ready of string
   | Host_timeout
+
+exception Not_ready of string
+
+(* Raised, not returned: a callback that returns has its session closed by
+   end of input, which an ssh client that is still connecting does not read.
+   One that raises has its client stopped. *)
+let await_ready clock ~within_sec input =
+  let not_ready cause =
+    raise (Not_ready (Remote.request_not_ready ~waited_sec:within_sec cause))
+  in
+  match
+    Eio.Time.with_timeout clock within_sec (fun () ->
+      Ok (Eio_process_capture.read_first_line input ~expected:Remote.ready_line))
+  with
+  | Ok Eio_process_capture.Expected_line -> ()
+  | Ok (Eio_process_capture.Other_line line) -> not_ready (Process_eio.Other_first_line line)
+  | Ok Eio_process_capture.No_line -> not_ready (Process_eio.Ended_before_ready None)
+  | Error `Timeout -> not_ready Process_eio.Ready_line_late
+;;
 
 let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
     ~on_stdout_tail use =
@@ -47,24 +67,39 @@ let with_stdio prepared ~on_dispatch ~on_receipt ~on_stderr_chunk
       Ok (value, completion)
     in
     match runtime, launch.carrier with
-    | `Process context, Request.Process { argv; env } ->
+    | `Process context, Request.Process { argv; env; ready_within_sec } ->
       (
          match on_dispatch () with
          | Error refusal -> Error (Dispatch_declined refusal)
          | Ok () ->
+           let clock = Process_eio.stdio_context_clock context in
+           (* The host budget starts now, or for OpenSSH at the ready line. *)
+           let ready, resolve_ready = Eio.Promise.create () in
+           if Option.is_none ready_within_sec then Eio.Promise.resolve resolve_ready ();
            let run () =
              match Process_eio.with_stdio ~context ~env
                  ~on_stderr_chunk:(Stderr.stream_chunk stderr) ~on_stdout_tail
                  argv (fun ~input ~output ->
+                   Option.iter (fun within_sec ->
+                     await_ready clock ~within_sec input;
+                     Eio.Promise.resolve resolve_ready ()) ready_within_sec;
                    on_request_write ();
                    Eio.Flow.copy_string launch.frame output;
                    use ~input ~output)
              with
              | Error refusal -> Error (Process_unavailable refusal)
              | Ok (value, status) -> finish value (Request.Local_status status)
+             | exception Not_ready detail ->
+               observation := Remote.Execution_unavailable Remote.Connection_not_ready;
+               Request.record_incomplete prepared ~failure:Remote.Not_sent ~detail;
+               Error (Connection_not_ready detail)
            in
-           let clock = Process_eio.stdio_context_clock context in
-           match Eio.Time.with_timeout clock launch.budget_sec (fun () -> Ok (run ())) with
+           let budget_spent () =
+             Eio.Promise.await ready;
+             Eio.Time.sleep clock launch.budget_sec;
+             Error `Timeout
+           in
+           match Eio.Fiber.first budget_spent (fun () -> Ok (run ())) with
            | Ok result -> result
            | Error `Timeout ->
              Request.record_incomplete prepared ~failure:Remote.Local_timeout

@@ -115,6 +115,40 @@ val spawn_and_drain_both :
 (** Both streams have one draining fiber each. Optional callbacks use the
     same EOF/capture/cleanup path as ordinary execution. Await follows EOF. *)
 
+type first_line =
+  | Expected_line
+  | Other_line of string
+      (** The stream began with this text instead, trimmed and cut to one
+          short line. *)
+  | No_line  (** The stream ended before any text. *)
+
+val read_first_line :
+  [> Eio.Flow.source_ty] Eio.Resource.t -> expected:string -> first_line
+(** Read [expected] and its newline off the front of the stream and nothing
+    after them. After [Other_line] the read position is unspecified. *)
+
+type held_child =
+  { first_line : expected:string -> first_line
+      (** {!read_first_line} on the child's stdout, before [exchange]. *)
+  ; exchange : stdin_content:string -> Unix.process_status
+      (** Write the request, drain both outputs to EOF and await the exit.
+          stdin stays open meanwhile, for protocols where EOF is
+          cancellation. *)
+  ; await_exit : unit -> Unix.process_status
+      (** Await stderr EOF, then the exit. *)
+  }
+
+val with_held_child :
+  ?pipe:pipe -> ?phase_ref:phase ref -> sw:Eio.Switch.t ->
+  Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
+  ?env:string array -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  string list ->
+  ?on_stdout_chunk:(string -> unit) -> ?on_stderr_chunk:(string -> unit) ->
+  Exec_buffer.t -> Exec_buffer.t -> (held_child -> 'a) -> 'a
+(** Start a child and lend it to the callback while its stderr drains. When
+    the callback returns or raises, stdin closes, and a child whose exit was
+    not read gets TERM, the grace and KILL. *)
+
 val spawn_and_drain_both_with_stdin_held_open :
   ?pipe:pipe -> ?phase_ref:phase ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->

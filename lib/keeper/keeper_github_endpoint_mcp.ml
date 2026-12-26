@@ -259,7 +259,10 @@ let before_curl dispatch ~boundary : Masc_exec.Sandbox_target.run_outcome -> sen
 
 let without_output dispatch ~receipt outcome : sent =
   match (receipt : Keeper_sandbox_remote.execution_observation option) with
-  | Some (Keeper_sandbox_remote.Execution_unavailable Keeper_sandbox_remote.Request_withheld_at_deadline) ->
+  | Some
+      (Keeper_sandbox_remote.Execution_unavailable
+         (Keeper_sandbox_remote.Request_withheld_at_deadline
+         | Keeper_sandbox_remote.Connection_not_ready)) ->
     Error (Mcp_client.Unsent (at dispatch (outcome_text dispatch outcome)))
   | Some (Keeper_sandbox_remote.Execution_unavailable Keeper_sandbox_remote.Request_not_sent) ->
     Error (Mcp_client.Unsendable (at dispatch (outcome_text dispatch outcome)))
@@ -317,9 +320,8 @@ let send dispatch ~hostname ~deadline_s ~deadline ~url ~headers ~body : sent =
          (at
             dispatch
             (Printf.sprintf
-               "the endpoint's connect timeout and drain allowance (%.0fs) leave no time \
-                for a request in the %.0fs MCP deadline; lower the endpoint's connect \
-                timeout"
+               "the endpoint's connect and drain allowance (%.0fs) leaves no time for a \
+                request in the %.0fs MCP deadline; lower the endpoint's connect timeout"
                dispatch.overhead_sec
                deadline_s)))
   else

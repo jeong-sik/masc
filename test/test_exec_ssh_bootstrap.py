@@ -164,9 +164,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
             self.assertTrue(shim.is_symlink())
             commands = [shlex.split(json.loads(event)[-1])
                         for event in self.events.read_text().splitlines()]
-            framed = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim)]
-            self.assertIn(framed, commands)
-            self.assertIn([*framed, "--probe"], commands)
+            probe = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim), "--probe"]
+            self.assertIn(probe, commands)
+            self.assertIn(["echo", "ready", "&&", "exec", *probe[:-1]], commands)
         self.assertFalse(self.config.exists())
         self.assertFalse((self.workspace / "keeper-a").exists())
         for event in self.events.read_text().splitlines():

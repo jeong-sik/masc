@@ -108,6 +108,10 @@ let stub_main () =
            ; boot_id = None
            });
     exit 0);
+  (* Over ssh the machine's shell says it is ready before the shim reads. A
+     guest's exec starts the shim itself, and nothing says so. *)
+  if List.exists (String.starts_with ~prefix:"echo ready && exec ") args
+  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
@@ -352,7 +356,8 @@ let status_testable =
 let process_argvs state =
   match Keeper_sandbox_remote.carrier state with
   | Keeper_sandbox_remote.Local_process { request; probe } -> request, probe
-  | Keeper_sandbox_remote.Guest_agent _ -> fail "this guest is carried by a local process"
+  | Keeper_sandbox_remote.Ssh_client _ | Keeper_sandbox_remote.Guest_agent _ ->
+    fail "this guest is carried by a local process"
 ;;
 
 let test_transport_and_probe_argv () =
@@ -423,9 +428,13 @@ let test_openssh_probe_stays_one_word () =
       (Keeper_sandbox_remote.workspace_root state);
     check string "Keeper control root" "/srv/masc/playground/keeper-a"
       (Keeper_sandbox_remote.keeper_control_root state);
-    (match List.rev (snd (process_argvs state)) with
-     | last :: _ -> check string "probe word" "masc-exec-shim --probe" last
-     | [] -> fail "empty probe argv");
+    (match Keeper_sandbox_remote.carrier state with
+     | Keeper_sandbox_remote.Ssh_client { probe; _ } ->
+       (match List.rev probe with
+        | last :: _ -> check string "probe word" "masc-exec-shim --probe" last
+        | [] -> fail "empty probe argv")
+     | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+       fail "ssh carries an OpenSSH endpoint");
     check string "lane prefix" "remote_ssh"
       (Keeper_sandbox_remote.lane_prefix (Keeper_sandbox_remote.transport state))
 ;;
@@ -1044,7 +1053,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Shim_refused; detail; _ }) ->
      check bool "the shim's own words" true (contains "remote_ssh_path_jail_violation" detail)
-   | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; detail; _ }) ->
+   | Some (Dispatch_failed { failure = Not_sent | Local_timeout | Remote_timeout | Transport_failed | Trailer_disagreement; detail; _ }) ->
      fail ("wrong class for a shim_error trailer: " ^ detail)
    | Some (Payload_finished _) | None -> fail "a shim_error trailer is a lane failure");
   let cli, _ = make_stub ~dir:base_path ~mode:"malformed" in
@@ -1052,7 +1061,7 @@ let test_the_lane_report_is_what_the_last_dispatch_said () =
   let _ = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~cwd:None () in
   (match (Keeper_sandbox_remote.report state).last_dispatch with
    | Some (Dispatch_failed { failure = Transport_failed; _ }) -> ()
-   | Some (Dispatch_failed { failure = Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
+   | Some (Dispatch_failed { failure = Not_sent | Local_timeout | Remote_timeout | Shim_refused | Trailer_disagreement; detail; _ }) ->
      fail ("wrong class for an unreadable trailer: " ^ detail)
    | Some (Payload_finished _) | None -> fail "an unreadable trailer is a lane failure");
   (match standing () with
@@ -1506,7 +1515,14 @@ let test_the_lane_status_names_who_acts () =
         { major = Exec_ssh_protocol.V3; capabilities = []; release = Some Build_version.current; observed_at = 2.0
         ; boot = { boot_id = None; change = Boot_unreported; last_changed_at = None } }) in
   check bool "a successful probe does not settle an uncertain dispatch" true
-    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" reconnected)))
+    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" reconnected)));
+  let unsent = report
+      (Some (Keeper_sandbox_remote.Dispatch_failed { at; failure = Not_sent; detail = "refused" }))
+      Keeper_sandbox_remote.Probe_not_asked in
+  check string "a request that was not sent is a class of its own" "not_sent"
+    (Yojson.Safe.Util.to_string (field "failure" (field "last_dispatch" unsent)));
+  check bool "and sends nobody to look for effects" false
+    (contains "effect may have happened" (Yojson.Safe.Util.to_string (field "operator_action" unsent)))
 ;;
 
 let test_lane_error_codes () =
@@ -1625,8 +1641,8 @@ let test_interrupted_wire_publishes_unknown_receipt () =
   | [] | _ :: _ :: _
   | [Execution_observed _]
   | [Execution_unavailable
-       (Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing | Invalid_receipt _
-       | Shim_refused_without_receipt)] ->
+       (Request_not_sent | Request_withheld_at_deadline | Connection_not_ready
+       | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)] ->
     fail "an interrupted wire did not publish its uncertain effect"
 ;;
 

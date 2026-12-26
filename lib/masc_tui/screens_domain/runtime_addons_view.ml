@@ -20,486 +20,190 @@ let addon_phase_badge ~lang = function
   | Wire_lane_addons.Addon_phase_other s ->
       (Grapheme.truncate_to_width ~max_width:8 s, Theme.Status_historical)
 
-(* The add-on instances, and the selected one below them. *)
-let draw_instances ~(model : Model.t) ~cache
-    ~(addons : Wire_lane_addons.addon_instance list) ~rect:(left_rect : Rect.t)
-    ~(theme : Theme.t) ~bp grid =
-  let lang = model.lang in
-  let rt = model.runtime in
-  let observer_glyph, observer_label, observer_tone =
-    Masc_tui_screens_core.Render_util.freshness_pill ~model ~compact:false
-  in
-  let left_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
-      (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
-         ~badge:
-           (H.make_badge ~glyph:observer_glyph ~tone:observer_tone observer_label)
-         ~hotkey:
-           (Say.resolve lang
-              (if Rbac.is_allowed model.auth_session Rbac.Admin_only
-                  && Option.is_some (Option.bind (Runtime_addons_store.selected_addon_instance rt)
-                                       Wire_music.studio_instance)
-               then Say.make ~ko:"[Enter] Music Studio 열기 · [O] 관측"
-                      ~en:"[Enter] Open Music Studio · [O] Observe"
-               else Say.make
-                 ~ko:"[n] 연결 · [e] 액션 · [c] 응답/실행 · [O] 관측 · [D] 슬라이스 · [x] 분리"
-                 ~en:"[n] Attach · [e] Action · [c] Ask/Act · [O] Obs · [D] Slice · [x] Detach"))
-         (Say.resolve lang (Say.make ~ko:"Add-on Lane" ~en:"Add-on Lanes")))
-  in
-  if not (Rect.is_empty left_inner) then begin
-    let table, detail = Runtime_panes.addon_instances left_inner rt in
-    (match rt.lane_addons with
-     | Observed.Value _ when addons <> [] ->
-         let rows =
-           List.map
-             (fun (inst : Wire_lane_addons.addon_instance) ->
-               let pres_lbl, pres_tone =
-                 match inst.runtime_presence with
-                 | Wire_lane_addons.Addon_live ->
-                     (Say.resolve lang (Say.make ~ko:"실행 중" ~en:"Live"), Theme.Status_ok)
-                 | Wire_lane_addons.Addon_retained ->
-                     (Say.resolve lang (Say.make ~ko:"보존" ~en:"Retained"), Theme.Status_historical)
-               in
-               let ph_lbl, ph_tone = addon_phase_badge ~lang inst.phase in
-               let exec_txt =
-                 match inst.execution_kind with
-                 | Some "host_process" -> "host"
-                 | Some "container" -> "container"
-                 | Some s -> s
-                 | None -> Glyph.to_utf8 Glyph.Missing_absent
-               in
-               let obs_txt =
-                 Printf.sprintf "#%d/%d%s" inst.observation_seq inst.rows_count
-                   (if inst.observation_pending then "*" else "")
-               in
-               let decl_txt =
-                 match Runtime_addons_store.declaration_for_addon inst rt with
-                 | Some d ->
-                     Printf.sprintf "%s/%s"
-                       (if d.enabled then "on" else "off")
-                       d.application_kind
-                 | None -> Glyph.to_utf8 Glyph.Missing_absent
-               in
-               let title_s =
-                 if String.equal inst.title inst.addon_id then inst.title
-                 else Printf.sprintf "%s (%s)" inst.title inst.addon_id
-               in
-               {
-                 Table.id = inst.instance_id;
-                 cells =
-                   [
-                     ("addon", Table.text_cell title_s);
-                     ( "pres"
-                     , Table.Badge
-                         { glyph = None; text = pres_lbl; tone = pres_tone } );
-                     ( "phase"
-                     , Table.Badge
-                         { glyph = None; text = ph_lbl; tone = ph_tone } );
-                     ( "exec"
-                     , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
-                         exec_txt );
-                     ("obs", Table.text_cell obs_txt);
-                     ( "decl"
-                     , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                         decl_txt );
-                   ];
-               })
-             addons
-         in
-         let sel = Text_util.clamp_index (List.length addons) rt.addon_selected_index in
-         ignore
-           (Table.draw grid ~rect:table ~theme ~caps:H.default_caps ~lang
-              ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_scroll_offset
-              ~selected:sel ~focused:(Pane_focus.pane_focused model 0)
-              ~columns:Runtime_table_columns.addon_instances rows)
-     | Observed.Value _ ->
-         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp table) ~theme
-           (Say.resolve lang
-              (if String.equal (String.trim rt.filter_query) "" then
-                 Say.make ~ko:"실행 중인 Add-on Lane 없음"
-                   ~en:"No Add-on lanes observed"
-               else
-                 Say.make ~ko:"필터에 일치하는 Add-on 없음"
-                   ~en:"No Add-on lanes match filter"))
-     | ( Observed.Loading _
-       | Observed.Absent
-       | Observed.Unreported
-       | Observed.Failed _ ) as obs ->
-         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp table)
-           ~theme ~lang obs);
-    if not (Rect.is_empty detail) then begin
-      match Runtime_addons_store.selected_addon_instance rt with
-      | None -> ()
-      | Some inst ->
-          let det_r = H.pad_content ~bp detail in
-          let y = ref det_r.y and bot = Rect.bottom det_r in
-          if !y < bot then begin
-            H.draw_divider ~grid ~rect:det_r ~y:!y ~theme
-              ~label:inst.instance_id ();
-            incr y
-          end;
-          if !y < bot then begin
-            let vis_s =
-              match inst.visibility_kind, inst.visibility_keeper with
-              | Some k, Some kp -> Printf.sprintf "%s:@%s" k kp
-              | Some k, None -> k
-              | None, _ -> Glyph.to_utf8 Glyph.Missing_absent
-            in
-            let host_s =
-              match inst.host_cycles, inst.host_issue_kind with
-              | Some c, Some iss ->
-                  Printf.sprintf "cycles=%d wait=%d issue=%s" c
-                    inst.host_waiting_count iss
-              | Some c, None ->
-                  Printf.sprintf "cycles=%d wait=%d" c inst.host_waiting_count
-              | None, _ -> Glyph.to_utf8 Glyph.Missing_absent
-            in
-            let line =
-              Printf.sprintf "vis=%s · host[%s]%s" vis_s host_s
-                (match inst.resolved_image with
-                | Some img -> " · img=" ^ H.short_hash ~len:14 img
-                | None -> "")
-            in
-            ignore
-              (H.put_clipped ~grid ~clip:det_r ~x:det_r.x ~y:!y ~max_w:det_r.w
-                 ~style:(H.secondary_style ~theme ()) line);
-            incr y
-          end;
-          if !y < bot then begin
-            let acts =
-              if inst.action_names = [] then
-                Say.resolve lang (Say.make ~ko:"액션 스키마 없음" ~en:"no action_schema")
-              else String.concat ", " inst.action_names
-            in
-            H.put_kv ~grid ~clip:det_r ~x:det_r.x ~y:!y ~max_w:det_r.w ~theme
-              ~key_w:8 ~key:"Actions" acts;
-            incr y
-          end;
-          if !y < bot then begin
-            let op_status =
-              let rec_part =
-                match Observed.to_option rt.addon_last_action_receipt with
-                | Some r ->
-                    let d =
-                      match r.detail with
-                      | Some s -> " · " ^ H.redact_secrets_in_text s
-                      | None -> ""
-                    in
-                    Printf.sprintf "act=%s(%s)%s" r.state r.request_id d
-                | None -> ""
-              in
-              let slice_part =
-                match Observed.to_option rt.addon_slice with
-                | Some sl -> Printf.sprintf "slice=%d rows" sl.row_count
-                | None -> ""
-              in
-              let ask_part =
-                match Observed.to_option rt.lane_addon_asks with
-                | Some (_ :: _ as xs) ->
-                    Printf.sprintf "asks=%d" (List.length xs)
-                | Some [] | None -> ""
-              in
-              [ rec_part; slice_part; ask_part ]
-              |> List.filter (fun s -> not (String.equal s ""))
-              |> String.concat " · "
-            in
-            if not (String.equal op_status "") then
-              H.put_kv ~grid ~clip:det_r ~x:det_r.x ~y:!y ~max_w:det_r.w ~theme
-                ~key_w:8 ~key:"Op" op_status
-          end
-    end
-  end
+let say lang ko en = Say.resolve lang (Say.make ~ko ~en)
 
-(* The packages that can be attached, and a preview of the selected one. *)
-let draw_catalog ~(model : Model.t) ~cache ~(panes : Pane_split.t)
-    ~(theme : Theme.t) ~bp grid =
-  let lang = model.lang in
-  let rt = model.runtime in
+let application ~lang = function
+  | Wire_lane_addons.Starting -> say lang "시작 중" "Starting", Theme.Status_active
+  | Cleaning -> say lang "정리 중" "Cleaning", Theme.Status_attention
+  | Applied -> say lang "실행 중" "Running", Theme.Status_ok
+  | Inactive -> say lang "꺼짐" "Disabled", Theme.Status_historical
+  | Failed -> say lang "실패" "Failed", Theme.Status_critical
+  | Unknown -> say lang "미확인" "Unknown", Theme.Status_attention
+
+let inventory_row ~lang row =
+  let name, package, (text, tone) = match row with
+    | Runtime_addon_rows.Installation (d, _) ->
+        d.id, d.title, application ~lang d.application_kind
+    | Worker inst ->
+        let owner = match inst.config_declaration_id with
+          | None -> say lang "수동" "Manual"
+          | Some id -> id
+        in
+        inst.title, owner, addon_phase_badge ~lang inst.phase
+    | Record inst ->
+        let owner = Option.value ~default:inst.title inst.config_declaration_id in
+        owner, inst.instance_id, addon_phase_badge ~lang inst.phase
+    | Issue issue ->
+        Option.value ~default:issue.source_path issue.id, issue.message,
+        (say lang "오류" "Error", Theme.Status_critical)
+  in
+  let count = match Runtime_addon_rows.worker row with
+    | Some instance -> string_of_int instance.rows_count
+    | None -> Glyph.to_utf8 Glyph.Missing_absent
+  in
+  let cell value = Table.text_cell (H.sanitize_single_line (H.redact_secrets_in_text value)) in
+  { Table.id = Runtime_addon_rows.id row;
+    cells = [ "addon", cell name; "state", Table.Badge { glyph = None; text; tone };
+              "package", cell package; "rows", Table.text_cell count ] }
+
+let list_keys (model : Model.t) =
+  let rt = model.runtime and lang = model.lang in
+  match rt.addon_view with
+  | History -> say lang "[D] 관측 기록" "[D] Observations"
+  | Browser | Logs -> say lang "[Esc] 설치 목록" "[Esc] Installations"
+  | Catalog -> say lang "[n] 수동 연결 · [e] 등록" "[n] Attach · [e] Register"
+  | Installations when Runtime_addons_store.selected_open_asks rt <> [] ->
+      say lang "[c] 질문에 답하기" "[c] Answer"
+  | Installations ->
+      match Runtime_addons_store.selected_addon_instance rt with
+      | None -> say lang "[p] 패키지 찾기" "[p] Browse packages"
+      | Some inst when Rbac.is_allowed model.auth_session Rbac.Admin_only
+                       && Option.is_some (Wire_music.studio_instance inst) ->
+          say lang "[Enter] Music Studio 열기" "[Enter] Music Studio"
+      | Some _ when Option.is_some (Runtime_addons_store.selected_live_machine rt) ->
+          say lang "[Enter] 머신 열기" "[Enter] Machine"
+      | Some _ ->
+          say lang "[c] 실행 · [O] 관측 · [x] 분리" "[c] Act · [O] Observe · [x] Detach"
+
+let draw_inventory ~(model : Model.t) ~cache ~rect ~theme ~bp grid =
+  let rt = model.runtime and lang = model.lang in
+  let rows = Runtime_addon_rows.rows rt in
+  let title =
+    if rt.addon_view = History then say lang "지난 실행" "Past runs"
+    else say lang "설치와 수동 실행" "Installations and manual runs"
+  in
+  let focused = Pane_focus.pane_focused model 0 in
+  let content = Card.draw ~cache grid ~rect ~theme
+    (H.card_spec ~focused ~hotkey:(list_keys model) title)
+  in
+  if not (Rect.is_empty content) then
+    let render ~empty_msg observation =
+      match observation with
+      | Observed.Value _ when rows <> [] ->
+          let selected = if rt.addon_selected_index < 0 then None else Some rt.addon_selected_index in
+          ignore (Table.draw grid ~rect:content ~theme ~caps:H.default_caps ~lang
+            ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_scroll_offset
+            ?selected ~focused ~columns:Runtime_table_columns.addon_instances
+            (List.map (inventory_row ~lang) rows))
+      | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+          H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp content) ~theme ~lang
+            ~empty_msg ~filter_query:rt.filter_query observation
+    in
+    if rt.addon_view = History then
+      render ~empty_msg:(Say.make ~ko:"지난 실행이 없습니다" ~en:"No past runs") rt.addon_history
+    else
+      render ~empty_msg:(Say.make ~ko:"[p]에서 패키지를 고르세요" ~en:"Choose a package with [p]") rt.lane_addons
+
+let draw_catalog ~(model : Model.t) ~cache ~rect ~(theme : Theme.t) ~bp grid =
+  let rt = model.runtime and lang = model.lang in
   let entries = Runtime_addons_store.filtered_addon_catalog_entries rt in
-  let dir_sub =
-    match Observed.to_option rt.addon_package_catalog with
-    | Some cat -> Some cat.root
-    | None -> None
-  in
-  let cat_inner =
-    Card.draw ~cache grid ~rect:panes.list ~theme
-      (H.card_spec ?subtitle:dir_sub ~focused:(Pane_focus.pane_focused model 0)
-         ~hotkey:
-           (Say.resolve lang
-              (Say.make ~ko:"[Enter] 열기/미리보기 · [p] 런타임"
-                 ~en:"[Enter] Open/Preview · [p] Runtime"))
-         (Say.resolve lang
-            (Say.make ~ko:"Add-on 패키지 카탈로그" ~en:"Add-on Package Catalog")))
-  in
-  if not (Rect.is_empty cat_inner) then begin
+  let focused = Pane_focus.pane_focused model 0 in
+  let content = Card.draw ~cache grid ~rect ~theme
+    (H.card_spec ~focused ~hotkey:(list_keys model) (say lang "패키지" "Packages")) in
+  if not (Rect.is_empty content) then
     match rt.addon_package_catalog with
     | Observed.Value _ when entries <> [] ->
-        let rows =
-          List.mapi
-            (fun idx entry ->
-              match entry with
-              | Wire_lane_addon_packages.Catalog_package
-                  { manifest_path; id; title; revision; description; ui_category } ->
-                  let cat_s = Option.value ~default:"addon" ui_category in
-                  let desc_s =
-                    Option.value ~default:manifest_path description
-                  in
-                  {
-                    Table.id = Printf.sprintf "pkg:%s" manifest_path;
-                    cells =
-                      [
-                        ( "kind"
-                        , Table.Badge
-                            {
-                              glyph = None;
-                              text = "PKG";
-                              tone = Theme.Status_ok;
-                            } );
-                        ( "cat"
-                        , Table.text_cell
-                            ~fg:(Color.of_rgb theme.text_secondary) cat_s );
-                        ( "name"
-                        , Table.text_cell (Printf.sprintf "%s @ %s" id revision) );
-                        ( "desc"
-                        , Table.text_cell
-                            (H.sanitize_single_line
-                               (Printf.sprintf "%s · %s" title desc_s)) );
-                      ];
-                  }
-              | Wire_lane_addon_packages.Catalog_issue { path; message } ->
-                  {
-                    Table.id = Printf.sprintf "iss:%d:%s" idx path;
-                    cells =
-                      [
-                        ( "kind"
-                        , Table.Badge
-                            {
-                              glyph = Some Glyph.Warning_triangle;
-                              text = "ERR";
-                              tone = Theme.Status_critical;
-                            } );
-                        ("cat", Table.text_cell "issue");
-                        ("name", Table.text_cell path);
-                        ( "desc"
-                        , Table.text_cell (H.sanitize_single_line message) );
-                      ];
-                  })
-            entries
+        let row = function
+          | Wire_lane_addon_packages.Catalog_package { manifest_path; id; title; revision; description; ui_category } ->
+              let desc = match description with None -> title | Some text -> title ^ " · " ^ text in
+              { Table.id = manifest_path;
+                cells = [ "kind", Table.text_cell "PKG";
+                          "cat", Table.text_cell (Option.value ~default:"—" ui_category);
+                          "name", Table.text_cell (id ^ " @ " ^ revision);
+                          "desc", Table.text_cell (H.sanitize_single_line desc) ] }
+          | Catalog_issue { path; message } ->
+              { Table.id = path;
+                cells = [ "kind", Table.Badge { glyph = Some Glyph.Warning_triangle;
+                                              text = "ERR"; tone = Theme.Status_critical };
+                          "cat", Table.text_cell "—"; "name", Table.text_cell path;
+                          "desc", Table.text_cell (H.redact_secrets_in_text message) ] }
         in
-        let sel =
-          Text_util.clamp_index (List.length entries) rt.addon_catalog_selected_index
-        in
-        ignore
-          (Table.draw grid ~rect:cat_inner ~theme ~caps:H.default_caps ~lang
-             ~col_gap:(Layout.table_col_gap bp)
-             ~scroll:rt.addon_catalog_scroll_offset ~selected:sel
-             ~focused:(Pane_focus.pane_focused model 0)
-             ~columns:Runtime_table_columns.addon_packages rows)
-    | Observed.Value _ ->
-        H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp cat_inner) ~theme
-          (Say.resolve lang
-             (Say.make ~ko:"일치하는 Add-on 패키지 없음"
-                ~en:"No Add-on packages found"))
-    | ( Observed.Loading _
-      | Observed.Absent
-      | Observed.Unreported
-      | Observed.Failed _ ) as obs ->
-        H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp cat_inner)
-          ~theme ~lang obs
-  end;
-  let prev_inner =
-    Card.draw ~cache grid ~rect:panes.detail ~theme
-      (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
-         ~hotkey:
-           (Say.resolve lang
-              (if Model.is_zoomed_active model then
-                 Say.make ~ko:"[↑↓] 스크롤 · [p] 런타임"
-                   ~en:"[↑↓] Scroll · [p] Runtime"
-               else
-                 Say.make ~ko:"[→/Tab] 스크롤 · [↑↓] 이동 · [p] 런타임"
-                   ~en:"[→/Tab] Scroll · [↑↓] Move · [p] Runtime"))
-         (Say.resolve lang
-            (Say.make ~ko:"패키지 미리보기" ~en:"Package Preview")))
-  in
-  let rc = H.pad_content ~bp prev_inner in
-  if not (Rect.is_empty rc) then begin
-    match Runtime_addons_store.selected_addon_catalog_entry rt with
-    | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; title; _ }) -> (
-        match Runtime_addons_store.addon_preview_for ~manifest_path rt with
-        | Some preview ->
-            let lines =
-              Runtime_detail_lines.addon_catalog_preview_lines ~width:rc.w preview
-            in
-            let max_skip = Int.max 0 (List.length lines - rc.h) in
-            let skip = Int.min max_skip (Int.max 0 rt.detail_scroll_offset) in
-            let y = ref rc.y and bot = Rect.bottom rc in
-            List.iter
-              (fun (ln : Detail_text.styled_line) ->
-                if !y < bot then begin
-                  let st =
-                    match ln.tone with
-                    | Detail_text.Line_section | Detail_text.Line_accent ->
-                        H.accent_style ~theme ~attrs:Attr.bold ()
-                    | Detail_text.Line_error ->
-                        H.status_style ~theme Theme.Status_critical
-                    | Detail_text.Line_warn ->
-                        H.status_style ~theme Theme.Status_attention
-                    | Detail_text.Line_ok ->
-                        H.status_style ~theme Theme.Status_ok
-                    | Detail_text.Line_selected | Detail_text.Line_plain ->
-                        H.text_style ~theme ()
-                  in
-                  ignore
-                    (H.put_clipped ~grid ~clip:rc ~x:rc.x ~y:!y ~max_w:rc.w
-                       ~style:st ln.text);
-                  incr y
-                end)
-              (List.drop skip lines)
-        | None -> (
-            match rt.addon_package_preview with
-            | (Observed.Loading _ | Observed.Failed _) as obs ->
-                H.draw_observed_placeholder ~grid ~rect:rc ~theme ~lang obs
-            | Observed.Value _ | Observed.Absent | Observed.Unreported ->
-                H.draw_empty_notice ~grid ~rect:rc ~theme
-                  (Printf.sprintf "%s · %s" title
-                     (Say.resolve lang
-                        (Say.make ~ko:"[Enter] 패키지 미리보기 조회"
-                           ~en:"Press [Enter] to load package preview")))))
-    | Some (Wire_lane_addon_packages.Catalog_issue { path; message }) ->
-        H.draw_empty_notice ~grid ~rect:rc ~theme
-          (Printf.sprintf "%s · %s" path message)
-    | None ->
-        H.draw_observed_placeholder ~grid ~rect:rc ~theme ~lang
+        let selected = Text_util.clamp_index (List.length entries) rt.addon_catalog_selected_index in
+        ignore (Table.draw grid ~rect:content ~theme ~caps:H.default_caps ~lang
+          ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_catalog_scroll_offset
+          ~selected ~focused ~columns:Runtime_table_columns.addon_packages (List.map row entries))
+    | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+        H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp content) ~theme ~lang
           ~filter_query:rt.filter_query rt.addon_package_catalog
+
+let draw_detail ~(model : Model.t) ~cache ~rect ~theme ~bp grid =
+  let rt = model.runtime and lang = model.lang in
+  let title = match rt.addon_view with
+    | History -> say lang "실행 기록" "Run details"
+    | Logs -> say lang "설치별 로그" "Installation logs"
+    | Catalog -> say lang "설치 전 미리보기" "Installation preview"
+    | Installations | Browser -> say lang "등록과 해제" "Install and remove"
+  in
+  let hotkey = match rt.addon_view with
+    | Logs -> say lang "[r] 다시 읽기 · [Esc] 돌아가기" "[r] Refresh · [Esc] Back"
+    | Installations | Catalog | History | Browser -> say lang "[Tab] 이동 · [↑↓] 스크롤" "[Tab] Focus · [↑↓] Scroll"
+  in
+  let content = Card.draw ~cache grid ~rect ~theme
+    (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model) ~hotkey title)
+    |> H.pad_content ~bp
+  in
+  if not (Rect.is_empty content) then begin
+    let lines = Runtime_addon_detail.lines ~width:content.w model in
+    let skip = Int.min rt.detail_scroll_offset (Detail_text.rows_max_scroll content (List.length lines)) in
+    let draw i (row : Detail_text.styled_line) =
+      let style = match row.tone with
+        | Line_section | Line_accent -> H.accent_style ~theme ~attrs:Attr.bold ()
+        | Line_error -> H.status_style ~theme Theme.Status_critical
+        | Line_warn -> H.status_style ~theme Theme.Status_attention
+        | Line_ok -> H.status_style ~theme Theme.Status_ok
+        | Line_plain | Line_selected -> H.text_style ~theme ()
+      in
+      ignore (H.put_clipped ~grid ~clip:content ~x:content.x ~y:(content.y + i)
+        ~max_w:content.w ~style row.text)
+    in
+    if lines = [] then H.draw_empty_notice ~grid ~rect:content ~theme
+      (say lang "목록에서 항목을 고르세요" "Select an item in the list")
+    else List.drop skip lines |> List.take content.h |> List.iteri draw
   end
 
-let render ~(model : Model.t) ~cache ~(rect : Rect.t)
-    ~(theme : Theme.t) ~bp grid =
-  let lang = model.lang in
+let draw_bar ~(model : Model.t) ~rect ~theme grid =
+  let rt = model.runtime and lang = model.lang in
+  let label = match Observed.to_option rt.lane_addons with
+    | Some snap when snap.configuration_complete ->
+        Printf.sprintf "%s %d" (say lang "설치" "Installed") (List.length snap.declarations)
+    | Some _ -> say lang "설치 · 일부 미확인" "Installed · incomplete"
+    | None -> say lang "설치" "Installed"
+  in
+  let tab view label = { H.label; active = rt.addon_view = view; tone = None; glyph = None } in
+  let tabs =
+    [ tab Runtime_state.Installations label;
+      tab Catalog (say lang "[p] 패키지" "[p] Packages");
+      tab History (say lang "[H] 지난 실행" "[H] History") ]
+    @ (if Rbac.is_allowed model.auth_session Rbac.Admin_only then
+         [ tab Logs (say lang "[L] 로그" "[L] Logs") ] else [])
+    @ [ tab Browser (say lang "[t] 브라우저" "[t] Browser") ]
+  in
+  ignore (H.draw_pills ~grid ~rect ~theme tabs)
+
+let render ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =
   let rt = model.runtime in
-  let addons = Runtime_addons_store.filtered_addon_instances rt in
-  let clients = Runtime_browser_store.filtered_browser_clients rt in
-  let tabs = Runtime_browser_store.filtered_browser_tabs rt in
-  let live_addons =
-    List.fold_left
-      (fun acc (inst : Wire_lane_addons.addon_instance) ->
-        match inst.runtime_presence with
-        | Wire_lane_addons.Addon_live -> acc + 1
-        | Wire_lane_addons.Addon_retained -> acc)
-      0 addons
-  in
-  let addons_label =
-    let name = Say.resolve lang (Say.make ~ko:"Add-on" ~en:"Add-ons") in
-    match Observed.to_option rt.lane_addons with
-    | Some snap ->
-        Printf.sprintf "%s %d/%d (%d decl)" name live_addons (List.length addons)
-          (List.length snap.declarations)
-    | None -> name
-  in
-  let browser_label =
-    let name = Say.resolve lang (Say.make ~ko:"브라우저" ~en:"Browser") in
-    let tabs_label =
-      match
-        Option.bind (Runtime_browser_store.selected_browser_client rt)
-          (fun (client : Wire_browser_lane.browser_client_row) ->
-            Observed.to_option
-              (Runtime_browser_store.browser_tabs_for ~client_id:client.client_id rt))
-      with
-      | Some _ ->
-          Printf.sprintf " · %s %d"
-            (Say.resolve lang (Say.make ~ko:"탭" ~en:"Tabs"))
-            (List.length tabs)
-      | None -> ""
-    in
-    match Observed.to_option rt.browser_lane with
-    | Some _ -> Printf.sprintf "%s %d%s" name (List.length clients) tabs_label
-    | None -> name
-  in
-  let browser_issues =
-    match Observed.to_option rt.browser_lane with
-    | Some bl -> bl.issues
-    | None -> []
-  in
   let panes = Runtime_panes.addons ~bp rect model in
-  let addon_asks_pill =
-    match Observed.to_option rt.lane_addon_asks with
-    | Some (_ :: _ as xs) ->
-        [
-          {
-            H.label =
-              Printf.sprintf "%s %d"
-                (Say.resolve lang (Say.make ~ko:"Add-on 질문" ~en:"Add-on Asks"))
-                (List.length xs);
-            active = true;
-            tone = Some Theme.Status_attention;
-            glyph = Some Glyph.Warning_triangle;
-          };
-        ]
-    | Some [] | None -> []
-  in
-  let pills =
-    [
-      {
-        H.label = addons_label;
-        active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 0;
-        tone = Some (if live_addons > 0 then Theme.Status_ok else Theme.Status_historical);
-        glyph = Some (if live_addons > 0 then Glyph.Live_healthy else Glyph.Live_idle);
-      };
-      {
-        H.label = browser_label;
-        active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 1;
-        tone = Some (if clients <> [] then Theme.Status_active else Theme.Status_historical);
-        glyph = None;
-      };
-      {
-        H.label =
-          Say.resolve lang
-            (Say.make ~ko:"[p] 패키지 카탈로그" ~en:"[p] Package Catalog");
-        active = rt.addon_catalog_mode;
-        tone = Some Theme.Status_ai;
-        glyph = None;
-      };
-    ]
-    @ addon_asks_pill
-    @
-    if browser_issues <> [] then
-      [
-        {
-          H.label =
-            Printf.sprintf "%s %d"
-              (Say.resolve lang (Say.make ~ko:"이슈" ~en:"Issues"))
-              (List.length browser_issues);
-          active = true;
-          tone = Some Theme.Status_attention;
-          glyph = Some Glyph.Warning_triangle;
-        };
-      ]
-    else []
-  in
-  let zoomed_catalog = rt.addon_catalog_mode && Model.is_zoomed_active model in
-  ignore
-    (H.draw_pills ~grid ~rect:panes.bar ~theme
-       ~right_hint:
-         (if zoomed_catalog then
-            Say.resolve lang
-              (Say.make ~ko:"[↑↓] 스크롤 · [p] 런타임 복귀"
-                 ~en:"[↑↓] Scroll · [p] Runtime view")
-          else if rt.addon_catalog_mode then
-            Say.resolve lang
-              (Say.make ~ko:"[Enter] 열기/미리보기 · [Tab] 좌/우 · [p] 런타임 복귀"
-                 ~en:"[Enter] Open/Preview · [Tab] Pane · [p] Runtime view")
-          else
-            Say.resolve lang
-              (Say.make ~ko:"[n] 부착 · [c] 실행/조작 · [O] 관측/씬 · [p] 카탈로그"
-                 ~en:"[n] Attach · [c] Act/Interact · [O] Obs/Scene · [p] Catalog"))
-       pills);
-  if rt.addon_catalog_mode then
-    draw_catalog ~model ~cache ~panes ~theme ~bp grid
-  else begin
-    draw_instances ~model ~cache ~addons ~rect:panes.list ~theme ~bp grid;
+  draw_bar ~model ~rect:panes.bar ~theme grid;
+  if rt.addon_view = Catalog then draw_catalog ~model ~cache ~rect:panes.list ~theme ~bp grid
+  else draw_inventory ~model ~cache ~rect:panes.list ~theme ~bp grid;
+  if rt.addon_view = Browser then
+    let clients = Runtime_browser_store.filtered_browser_clients rt in
+    let tabs = Runtime_browser_store.filtered_browser_tabs rt in
+    let browser_issues = match Observed.to_option rt.browser_lane with
+      | Some bl -> bl.issues | None -> [] in
     Runtime_browser_view.draw ~model ~cache ~clients ~tabs ~browser_issues
       ~rect:panes.detail ~theme ~bp grid
-  end
+  else draw_detail ~model ~cache ~rect:panes.detail ~theme ~bp grid
 
 let render_machine_stream ~(model : Model.t) ~(view : Runtime_state.machine_view)
     ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =

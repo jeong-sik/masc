@@ -72,11 +72,11 @@ let draw ~(model : Model.t) ~cache
          ~hotkey:
            (Say.resolve lang
               (Say.make
-                 ~ko:"[Space] 전환 · [c] 조작 · [O] 씬 · [W] 캡처 · [o] 열기"
-                 ~en:"[Space] Switch · [c] Act · [O] Scene · [W] Shot · [o] Open"))
+                 ~ko:"[t] 탭 조회 · [Space] 전환 · [c] 조작 · [O] 씬 · [W] 캡처 · [o] 열기"
+                 ~en:"[t] Read tabs · [Space] Switch · [c] Act · [O] Scene · [W] Shot · [o] Open"))
          (Say.resolve lang
-            (Say.make ~ko:"브라우저 레인 클라이언트 · 탭"
-               ~en:"Browser Clients & Open Tabs")))
+            (Say.make ~ko:"작업공간 브라우저 · 탭"
+               ~en:"Workspace Browser Clients & Tabs")))
   in
   if not (Rect.is_empty right_inner) then begin
     let {

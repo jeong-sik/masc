@@ -1832,7 +1832,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     && Option.fold ~none:true ~some:(fun id ->
                          Nav.equal_workspace m.nav.workspace Nav.Runtime
                          && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
-                         && Pane_focus.pane_focused m 0 && not m.runtime.addon_catalog_mode
+                         && Pane_focus.pane_focused m 0 && m.runtime.addon_view = Installations
                          && Option.equal String.equal (Some id)
                               (Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                                  Masc_tui_protocol.Wire_music.studio_instance)) selected)

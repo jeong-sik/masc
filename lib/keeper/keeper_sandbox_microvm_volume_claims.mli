@@ -24,8 +24,8 @@ type volume_workspaces =
   { claimed : string list  (** The workspaces the marker names. *)
   ; left : string list  (** Those that wrote that they no longer use the volume. *)
   ; gone : missing_workspace list
-      (** Confirmed missing folders still named in [claimed]. Older clients
-          can release a claim without clearing its absence entry. *)
+      (** All missing-folder decisions on disk. Use [departures] to tell
+          which still apply to a current claim. *)
   }
 
 val volume_workspaces_of_output : string -> (volume_workspaces, string) result
@@ -35,8 +35,9 @@ val departures :
   base_path:string ->
   volume_workspaces ->
   (string list * missing_workspace list, string) result
-(** The workspaces still away, and the missing-folder decisions to withdraw
-    because a folder has returned. An unreadable path leaves this undecided. *)
+(** The workspaces still away, and the decisions to withdraw because a
+    claim ended or a folder returned. An unreadable path with a current
+    claim leaves this undecided. *)
 
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable

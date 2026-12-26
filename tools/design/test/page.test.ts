@@ -35,13 +35,37 @@ test('every font that a page writes with is asked for, also where no text stands
   assert.ok(used.some(u => u.stack.includes('Point') && u.letters.includes('가')))
 })
 
-test('the ground cuts a word that would run out of its box, and none to make a box narrower', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
+test('the ground preserves words in text-sized boxes and lets narrow grids shrink', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
   const browser = await startBrowser(program!)
   t.after(() => browser.close())
   const page = await browser.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
-  await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style><p style="width: min-content">땅콩 알레르기</p><p style="width: 60px">incomprehensibilities</p>` })
-  const { lines } = await page.run(readPage), [nuts, allergy, ...long] = lines
+  const frameId = frameTree.frame.id
+  const groundCss = ground(new Map())
+  await page.call('Page.setDocumentContent', { frameId, html: `<!doctype html><html lang="ko">
+    <style>${groundCss}</style>
+    <p data-wrap="words" style="width: min-content">땅콩 알레르기</p>
+    <p data-wrap="words" style="width: 60px">incomprehensibilities</p>` })
+  const { lines } = await page.run(readPage), [nuts, allergy, ...fixed] = lines
   assert.deepEqual([nuts?.text.trim(), allergy?.text.trim()], ['땅콩', '알레르기'])
-  assert.equal(long.map(line => line.text.trim()).join(''), 'incomprehensibilities')
-  assert.ok(long.every(line => line.w <= 60))
+  assert.equal(fixed.map(line => line.text.trim()).join(''), 'incomprehensibilities')
+  assert.ok(fixed.every(line => line.w <= 60))
+
+  await page.call('Page.setDocumentContent', { frameId, html: `<!doctype html><html lang="ko">
+    <style>
+      ${groundCss}
+      #grid { display: grid; grid-template-columns: 1fr auto; width: 320px; }
+    </style>
+    <div id="grid"><p>${'longaddress'.repeat(30)}</p><button>열기</button></div>` })
+  const grid = await page.run(() => {
+    const container = document.querySelector('#grid')!
+    const action = container.querySelector('button')!
+    return {
+      width: container.clientWidth,
+      content: container.scrollWidth,
+      actionEnd: action.getBoundingClientRect().right - container.getBoundingClientRect().right,
+    }
+  })
+  assert.equal(grid.width, 320)
+  assert.equal(grid.content, grid.width, 'long text must wrap inside the grid')
+  assert.ok(grid.actionEnd <= 0, 'the second column must stay inside the grid')
 })

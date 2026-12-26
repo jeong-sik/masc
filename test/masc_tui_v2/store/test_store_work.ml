@@ -912,13 +912,84 @@ let test_work_and_board_crud_requests_and_guards () =
          | _ -> false)
        (Cmd.flatten bdeleted_cmds))
 
+let test_goal_block () =
+  let base = Model.initial ~auth_session:Rbac.worker_session ~cols:150 ~rows:42 () in
+  let workspace : Wire_common.workspace_identity =
+    { instance_id = Some "work"; base_path = "/work"; masc_root = "/work/.masc";
+      workspace_sha256 = None }
+  in
+  let selected ?(zoomed = false) phase =
+    let goals =
+      [ sample_goal ~id:"another" ~phase:Wire_goals.Executing ();
+        sample_goal ~id:"picked" ~phase () ]
+    in
+    let work = Work_store.apply_planning_goals ~observed_at:t0 goals base.work in
+    let server_identity = { base.server_identity with workspace = Some workspace } in
+    fst (Nav_jump.jump_to_goal ~zoomed { base with work; server_identity } "picked")
+  in
+  let posts m event =
+    let _, cmds = Update.step ~now:t1 m (Msg.Key_event event) in
+    Cmd.flatten cmds
+    |> List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
+  in
+  let check m event expected =
+    match posts m event with
+    | [ (Cmd.Post_goal_transition { goal_id; action; note; _ } as req) ] ->
+        Alcotest.(check string) "only the selected Goal changes" "picked" goal_id;
+        Alcotest.(check bool) "the key selects the right transition" true
+          (action = expected && Option.is_none note);
+        let open Yojson.Safe.Util in
+        let body = Cmd.post_request_body req in
+        Alcotest.(check string) "the server receives the public action"
+          (if expected = Wire_goals.Block then "block" else "unblock")
+          (body |> member "action" |> to_string);
+        let ws = member "expected_workspace" body in
+        Alcotest.(check string) "the selected workspace travels with the change"
+          workspace.base_path (ws |> member "base_path" |> to_string);
+        Alcotest.(check string) "the selected MASC root travels with the change"
+          workspace.masc_root (ws |> member "masc_root" |> to_string)
+    | _ -> Alcotest.fail "expected exactly one Goal transition"
+  in
+  let block = char_key ~shift:true "b" in
+  let ignores label m = Alcotest.(check bool) label true (posts m block = []) in
+  let live = selected Wire_goals.Executing in
+  check live block Wire_goals.Block;
+  check (selected ~zoomed:true Wire_goals.Verifying) (char_key "B") Wire_goals.Block;
+  check (selected Wire_goals.Awaiting_confirmation) block Wire_goals.Block;
+  check (selected (Wire_goals.Paused Wire_goals.Resume_verifying)) block Wire_goals.Block;
+  let blocked = selected (Wire_goals.Blocked Wire_goals.Resume_verifying) in
+  check blocked (char_key "a") Wire_goals.Unblock;
+  ignores "a blocked Goal is not blocked twice" blocked;
+  ignores "a completed Goal stays closed" (selected Wire_goals.Completed);
+  ignores "a dropped Goal stays closed" (selected Wire_goals.Dropped);
+  ignores "the key needs a workspace"
+    { live with server_identity = { live.server_identity with workspace = None } };
+  ignores "a player cannot change Goals" { live with auth_session = Rbac.player_session };
+  ignores "an invalidated list cannot change a Goal"
+    { live with work = Work_store.invalidate_planning live.work };
+  ignores "an empty list cannot change a Goal"
+    { live with work = Work_store.apply_planning_goals ~observed_at:t1 [] live.work };
+  ignores "filter text cannot change a Goal"
+    { live with nav = { live.nav with filter_focused = true } };
+  ignores "a verification inspector hides the Goal"
+    { live with nav = { live.nav with inspector = Some (Nav.Verification_inspector "request") } };
+  Alcotest.(check bool) "fixture has a separate linked card" true
+    (Pane_layout.work_pipeline_has_linked_card live);
+  ignores "focus on the linked card leaves the Goal alone"
+    { live with nav = { live.nav with pane_index = 1 } };
+  ignores "the Tasks tab leaves the selected Goal alone"
+    { live with work = Work_store.set_tab Nav.Work_tasks live.work };
+  Alcotest.(check bool) "lowercase b sends no change" true (posts live (char_key "b") = [])
+
 let suites =
   [ ( "work_and_board_crud"
     , [ Alcotest.test_case "tasks/goals MCP + link-goal + board reply/upvote/pin/delete"
             `Quick test_work_and_board_crud_requests_and_guards
       ] )
   ; ( "goals_and_verification"
-    , [ Alcotest.test_case "Task selection preserves filtered row identity"
+    , [ Alcotest.test_case "block and unblock the selected Goal in the observed workspace"
+            `Quick test_goal_block
+      ; Alcotest.test_case "Task selection preserves filtered row identity"
             `Quick test_selected_task_uses_filtered_row_order
       ; Alcotest.test_case "Fix 6: Work Inbox triage, unified task filters & split-pane Tab clamping"
             `Quick test_nav_fix6_work_inbox_filter_and_split_pane_clamping

@@ -1427,7 +1427,7 @@ let test_payload_that_fails_leaves_nothing_behind () =
     (fun command ->
        check_payload (command ^ " fails the payload")
          ~env:(env_with_shim ~command ~swap:"exit 1") ~exit:1 ~bytes:[ "original" ])
-    [ "stat"; "cat"; "chmod"; "mv" ];
+    [ "stat"; "cat"; "flock"; "chmod"; "mv" ];
   (* The rename is done and its command is killed before it can say so. *)
   check_payload "a killed rename is told apart from one that failed"
     ~env:
@@ -1581,6 +1581,73 @@ let test_a_folder_that_another_write_makes_first_is_written_in () =
           ~mode:Keeper_tool_filesystem_remote_write.Replace_whole ~root ~remote_path:file)
      = Unix.WEXITED 0);
   check string "with the bytes" "text" (read_file file)
+;;
+
+(* Two writes of one file at once: an edit has compared the file and is about to
+   rename, and another write comes to the endpoint. The two know nothing of each
+   other, because they came by two names or from two servers. The later one goes by
+   the file that the edit leaves. *)
+let test_a_write_that_comes_during_an_edit_goes_by_what_the_edit_leaves () =
+  skip_on_macos_without_the_payload_forms ();
+  with_eio @@ fun () ->
+  let edit =
+    Keeper_tool_filesystem_remote_write.Replace_source
+      { source = Agent_core_sha256.digest_string "source" }
+  in
+  let check_later what ~argv_of ~name mode ~exit ~left =
+    let dir = Unix.realpath (temp_dir ()) in
+    let signs = temp_dir () in
+    let sign name = Filename.quote (Filename.concat signs name) in
+    let shown name = Sys.file_exists (Filename.concat signs name) in
+    let run ~command ~swap ~stdin ~name mode =
+      Some
+        (run_payload ~timeout_sec:20.0 ~env:(env_with_shim ~command ~swap) ~stdin
+           (argv_of ~dir ~file:(Filename.concat dir name) mode))
+    in
+    save (Filename.concat dir "a.txt") "source";
+    Unix.mkdir (Filename.concat dir "links") 0o700;
+    Unix.symlink "../a.txt" (Filename.concat dir "links/a.txt");
+    let first = ref None and later = ref None in
+    Eio.Fiber.both
+      (fun () ->
+        first :=
+          run ~command:"mv"
+            ~swap:
+              (Printf.sprintf ": > %s; until [ -e %s ]; do sleep 0.02; done"
+                 (sign "compared") (sign "later is there"))
+            ~stdin:"first" ~name:"a.txt" edit)
+      (fun () ->
+        while Option.is_none !first && not (shown "compared") do
+          Eio_unix.sleep 0.01
+        done;
+        later :=
+          run ~command:"flock" ~swap:(": > " ^ sign "later is there") ~stdin:"+later" ~name mode;
+        (* A write that waits for nothing has ended, and the edit goes on. *)
+        save (Filename.concat signs "later is there") "");
+    check bool (what ^ ": the edit is written") true (!first = Some (Unix.WEXITED 0));
+    check bool (what ^ ": how the later write ends") true (!later = Some (Unix.WEXITED exit));
+    check string (what ^ ": what the file holds") left (read_file (Filename.concat dir "a.txt"));
+    check (list string) (what ^ ": nothing is left beside it") [ "a.txt"; "links" ]
+      (List.sort String.compare (Array.to_list (Sys.readdir dir)))
+  in
+  List.iter
+    (fun (where, argv_of, name) ->
+      let changed = Keeper_tool_filesystem_remote_write.patch_source_changed_exit in
+      check_later (where ^ ", an edit") ~argv_of ~name edit ~exit:changed ~left:"first";
+      check_later (where ^ ", an append") ~argv_of ~name
+        Keeper_tool_filesystem_remote_write.Append_tail ~exit:0 ~left:"first+later";
+      check_later (where ^ ", an overwrite") ~argv_of ~name:"a.txt"
+        Keeper_tool_filesystem_remote_write.Replace_whole ~exit:0 ~left:"+later")
+    [ ( "Keeper's folder"
+      , (fun ~dir ~file mode ->
+          Keeper_tool_filesystem_remote_write.write_argv ~mode ~root:dir ~remote_path:file)
+      , "links/a.txt" )
+    ; ( "declared root"
+      , (fun ~dir ~file mode ->
+          Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
+            ~endpoint_path:file ~roots:[ dir ])
+      , "a.txt" )
+    ]
 ;;
 
 (* An approval is spent only on the Gate input it was given. Replay rebuilds
@@ -1998,6 +2065,8 @@ let () =
               test_an_append_asks_for_the_name_again_after_the_count
           ; test_case "a folder that another write makes first is written in" `Quick
               test_a_folder_that_another_write_makes_first_is_written_in
+          ; test_case "a write that comes during an edit goes by what the edit leaves" `Quick
+              test_a_write_that_comes_during_an_edit_goes_by_what_the_edit_leaves
           ; test_case "patch without a source is a workflow rejection" `Quick
               test_patch_without_a_source_is_a_workflow_rejection
           ; test_case "endpoint failure is a runtime failure" `Quick

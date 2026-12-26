@@ -84,7 +84,9 @@ type content_mode =
           Reading it followed a link at the path, so in the Keeper's folder this
           follows it too. When that file holds other bytes, the payload writes
           nothing and exits {!patch_source_changed_exit}: the file or the link
-          changed after the read, or the read lost its end. *)
+          changed after the read, or the read lost its end. No other payload of
+          this module changes a file of that directory between this look and the
+          rename: each holds a lock on the directory. *)
   | Append_tail
 
 val write_argv : mode:content_mode -> root:string -> remote_path:string -> string list

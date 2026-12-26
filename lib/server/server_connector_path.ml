@@ -51,8 +51,8 @@ let open_turn ~config ~keeper_name ~chat_writer ~route ~pending_continuation mem
 ;;
 
 (* The outbound text and a description of each block and file. *)
-let draft_of_reply ({ text; blocks; files; unavailable_files; stage = _ } : Keeper_chat_slack.outgoing_reply) =
-  let file ({ filename; title; content_type; size_bytes; stand_in } : Keeper_chat_slack.outgoing_file) =
+let draft_of_reply ({ text; blocks; files; unavailable_files; stage = _ } : Keeper_chat_slack_release.reply) =
+  let file ({ filename; title; content_type; size_bytes; stand_in } : Keeper_chat_slack_release.file) =
     Keeper_chat_review.File
       { name = Some filename; title; media_type = content_type; bytes = size_bytes; stand_in }
   in
@@ -68,7 +68,7 @@ let release_answer ~ground ~config ~keeper_name ~chat_writer ~operation_id
     ~message ~route ~tell =
   Keeper_connector_answer.release_draft ~ground ~config ~keeper_name ~chat_writer
     ~operation_id ~message ~route
-  |> Option.map (fun release (reply : Keeper_chat_slack.outgoing_reply) ->
+  |> Option.map (fun release (reply : Keeper_chat_slack_release.reply) ->
        match release ~draft:(draft_of_reply reply) with
        | Ok () -> Ok ()
        | Error _ as held ->

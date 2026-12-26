@@ -686,9 +686,10 @@ manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에
 - host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내거나 다른 `keeper` 를 적으면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
 - 운영자가 답할 때까지 결과는 주지 않고 `awaiting_operator` 로 기다린다. 답하면 그 설치의 주기가 돌아 `{"status": "answered", "answers", "responder", "answered_at"}` 를 준다. worker 가 내려가 있으면 답은 저장돼 있다가 다음 worker 가 질문을 다시 낼 때 전달된다.
 - 철회는 패키지만 한다: `{"kind": "withdraw_ask", "request_id", "ask_id", "reason"}`. 결과는 `withdrawn` 이고, 이미 답한 질문이면 `already_answered` 다. 그 뒤 질문 자체도 `{"status": "withdrawn"}` 로 끝난다.
-- 운영자 세션(`CanAdmin`)으로 `GET /api/v1/lane-addons/asks`에서 열린 질문을 본다. 다른 계정과 PAT는 403을 받는다. GraphQL의 `laneAddonAsks`와 `LaneAddonAsk` Node도 같은 권한이 필요하다.
-- `include_resolved=true`를 붙이면 답하거나 철회한 질문도 나온다. 질문과 상태는 Keeper 질문 목록과 같은 모양이다. 각 행의 `declaration_id`와 `ask_id`가 질문을 구분한다. `title`과 `keeper`도 함께 온다. 학습 결과를 읽을 워커가 하나일 때는 `study`에 그 워커와 결과 위치가 온다.
-- `GET /api/v1/lane-addons/asks?declaration_id=설치ID`로 그 설치의 학습 기록 위치만 찾는다. 응답은 `declaration_id`, `ask_id`, `resolution`, `study` 네 칸이다. 이때 `ask_id`와 `resolution`은 `null`이다.
+- `GET /api/v1/lane-addons/asks`는 읽을 수 있는 설치의 열린 질문을 보여 준다. 질문을 만들 때 정한 공개 범위에도 속해야 한다. GraphQL의 `laneAddonAsks`와 `LaneAddonAsk` Node가 같은 규칙을 쓴다.
+- 기록 권한이 있는 설치, 삭제된 설치의 질문과 공개 범위를 기록하지 않은 질문은 운영자만 읽는다. 설치 ID가 같아도 예전 질문의 답을 더 넓은 범위의 워커에 전하지 않는다.
+- `include_resolved=true`를 붙이면 답하거나 철회한 질문도 나온다. 질문과 상태는 Keeper 질문 목록과 같은 모양이다. 각 행의 `declaration_id`와 `ask_id`가 질문을 구분한다. `title`과 `keeper`도 함께 온다. 학습 결과를 읽을 워커가 하나일 때 운영자에게만 `study`에 그 워커와 결과 위치가 온다.
+- 운영자 세션(`CanAdmin`)에서만 `GET /api/v1/lane-addons/asks?declaration_id=설치ID`로 그 설치의 학습 기록 위치만 찾는다. 응답은 `declaration_id`, `ask_id`, `resolution`, `study` 네 칸이다. 이때 `ask_id`와 `resolution`은 `null`이다.
 - `&ask_id=질문ID`를 더하면 `resolution.state`에 `open`, `answered`, `withdrawn` 중 하나가 온다. 모르는 질문은 `resolution`이 `null`이다. 이 조회는 답한 질문에만 `study`를 준다. 워커가 교체 중이거나 위치를 특정할 수 없으면 `study`가 `null`이다.
 - 두 조회 모두 질문 내용과 답을 보내지 않는다. `include_resolved`를 함께 쓰거나 ID를 비우거나 중복하면 400을 받는다.
 - 답은 `POST /api/v1/lane-addons/ask-answer` 에 `{"declaration_id", "ask_id", "answers", "session_id"}` 로 보낸다. `answers` 는 Keeper 질문에 답할 때와 같다. 운영자(admin) 토큰만 답할 수 있고, Keeper 토큰은 403 이다. 없는 질문은 404, 이미 답했거나 철회된 질문은 409, 질문에 맞지 않는 답은 400 이다.

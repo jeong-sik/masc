@@ -230,9 +230,13 @@ null, `waiting` with optional delivery details, or `failed` with a failure
 kind. Scores and ratios are `{"n":2,"d":5}` pairs. A zero denominator means
 the ratio is unavailable. Clients read the worker's scores and verdicts.
 
-An operator session with `CanAdmin` reads the installation questions. Resolve
-each by `(declaration_id, ask_id)`. The host includes `study.instance_id` and
-the lane names only when one live worker serves that installation. A client
+Resolve a question by `(declaration_id, ask_id)`. Its reader must be able to
+read both the current installation and the original question. Only the operator
+can read questions with no recorded audience, questions of removed installations
+and questions from installations with record grants. Only an operator session
+with `CanAdmin` may submit answers or look up individual receipts. The host sends
+that session `study.instance_id` and the lane names when one live worker serves
+the installation. A client
 must check the current installation before showing that worker's rows.
 Multiline text is escaped as text.
 

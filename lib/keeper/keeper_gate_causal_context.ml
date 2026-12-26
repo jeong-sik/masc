@@ -190,7 +190,9 @@ let row call extra =
 (* A waiting question may lose permission. Both windows spend the same byte
    budget independently. Ordinary calls that fit beside the additions form a
    suffix of the ordinary window. Keep just its displaced prefix as well, once,
-   without returned text. The question omits these internal markers. *)
+   without returned text. The question omits these internal markers. The second
+   count is written even where it is the same as the first: it says that an empty
+   list of calls leaves none out. *)
 let extended t newest_first ~calls ~more =
   captured t (fun () ->
     let shown, omitted = completed_calls_within_budget newest_first in
@@ -200,11 +202,8 @@ let extended t newest_first ~calls ~more =
       List.take (List.length basic - shared) basic
       |> List.map (fun call -> only false call.fields)
     in
-    let more =
-      if omitted = basic_omitted then more
-      else (Keeper_gate_types.ordinary_omitted_key, `Int basic_omitted) :: more
-    in
-    render t (displaced @ calls shown) omitted more)
+    render t (displaced @ calls shown) omitted
+      ((Keeper_gate_types.ordinary_omitted_key, `Int basic_omitted) :: more))
 ;;
 
 let with_results ~base_path ~keeper_name = function

@@ -121,12 +121,12 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
       |> Keeper_tool_approval_policy.printed_input
            ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
     in
-    let turn =
+    let saved =
       match request.causal_context with
       | None -> `Null
-      | Some { Keeper_gate_types.snapshot; _ } ->
-        fst (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest (snapshot ()))
+      | Some { Keeper_gate_types.snapshot; _ } -> snapshot ()
     in
+    let turn = fst (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest saved) in
     let call =
       `Assoc
         ([ "tool", `String request.operation
@@ -140,7 +140,7 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
          @ Option.to_list
              (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
-    masked turn, masked call, Hitl_summary_request.results_told ~reads_results turn)
+    masked turn, masked call, Hitl_summary_request.results_told ~reads_results saved)
 ;;
 
 let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =

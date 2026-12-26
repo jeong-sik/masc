@@ -57,7 +57,8 @@ val omitted_calls_key : string
 (** How many earlier calls exceeded the budget. *)
 
 val ordinary_omitted_key : string
-(** The count without the additional calls, when different. Never sent. *)
+(** The count without the additional calls. Only a turn that was saved while judges may
+    read results holds it. Never sent. *)
 
 val only_when_reading_results_key : string
 (** A call for just one setting carries that boolean. Never sent. *)

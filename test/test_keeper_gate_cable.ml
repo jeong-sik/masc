@@ -653,7 +653,16 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
       check_shown "while enabled" ~turn ~tells:true
         ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
       let turn, expected = Masc_test_deps.Judge_turn.media () in
-      check_shown "attachment without results" ~turn ~expected ~tells:false);
+      check_shown "attachment without results" ~turn ~expected ~tells:false;
+      check_shown "the first call of a turn" ~tells:true
+        ~turn:(Masc_test_deps.Judge_turn.first_call ~base_path ~keeper_name)
+        ~expected:(Masc_test_deps.Judge_turn.without_calls ~omitted:0);
+      check_shown "saved before the operator allowed it" ~tells:false
+        ~turn:(Masc_test_deps.Judge_turn.saved_before ())
+        ~expected:(Masc_test_deps.Judge_turn.without_calls ~omitted:0);
+      check_shown "behind a call too long to be listed" ~tells:false
+        ~turn:(Masc_test_deps.Judge_turn.behind_a_long_call ~base_path ~keeper_name)
+        ~expected:(Masc_test_deps.Judge_turn.without_calls ~omitted:1));
     check_shown "after the operator turns it off" ~turn ~tells:false
       ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false))
 ;;

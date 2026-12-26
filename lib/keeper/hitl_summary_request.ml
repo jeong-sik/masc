@@ -173,13 +173,24 @@ let instructions_told = Json_util.assoc_member_opt instructions_key
 let request_context_told = Json_util.assoc_member_opt request_context_key
 
 (* An attachment's saved turn can include later calls but never their results, and a call
-   that waits since before the operator allowed them holds none either. Before the first call
-   of a turn nothing is missing. *)
-let results_told ~reads_results turn =
+   that waits since before the operator allowed them holds none either. That one also lists
+   no call to an attached service, so its empty list does not say that none ended. Before the
+   first call of a turn nothing is missing. *)
+let results_told ~reads_results saved =
   let open Keeper_gate_types in
-  let holds_result call = Option.is_some (Json_util.assoc_member_opt returned_key call) in
-  match Json_util.assoc_member_opt completed_calls_key turn with
-  | Some (`List calls) -> reads_results && List.for_all holds_result calls
+  let holds key json = Option.is_some (Json_util.assoc_member_opt key json) in
+  let left_none_out =
+    holds ordinary_omitted_key saved
+    &&
+    match Json_util.assoc_member_opt omitted_calls_key saved with
+    | Some (`Int omitted) -> omitted = 0
+    | None | Some _ -> false
+  in
+  reads_results
+  &&
+  match Json_util.assoc_member_opt completed_calls_key (permitted_evidence ~reads_results saved) with
+  | Some (`List []) -> left_none_out
+  | Some (`List calls) -> List.for_all (holds returned_key) calls
   | None | Some _ -> false
 ;;
 
@@ -307,8 +318,8 @@ let capture_context_bundle ~reads_results ~(entry : pending_approval) =
     project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest ~entry
   in
   let tells_results =
-    match request_context_told projected with
-    | Some turn -> results_told ~reads_results turn
+    match entry.request_context with
+    | Some saved -> results_told ~reads_results saved
     | None -> false
   in
   let bundle =

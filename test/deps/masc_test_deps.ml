@@ -342,10 +342,46 @@ module Judge_turn = struct
   let returned = "the page of the day"
   let description = "Starts a show."
 
+  let start () =
+    Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
+  ;;
+
+  (* A call to an attached service, the Skill reader or the tool listing. *)
+  let record_additional turn input =
+    let answer = Ok { Agent_core.Types.content = returned; content_blocks = None; _meta = None } in
+    Evidence.record turn
+      (Evidence.answered_call ~operation:"read" ~input:(`String input) answer
+         (Tool_result.Completed ()))
+  ;;
+
+  (** What a judge is shown of each of the next three. *)
+  let without_calls ~omitted =
+    `Assoc
+      [ "initial", initial
+      ; "completed_tool_calls", `List []
+      ; "completed_tool_calls_omitted", `Int omitted
+      ]
+  ;;
+
+  (** The first call of a turn, saved while the judges may read results. *)
+  let first_call ~base_path ~keeper_name = Evidence.for_judge ~base_path ~keeper_name (start ())
+
+  (** A call that waits since before they might, behind one to an attached service. *)
+  let saved_before () =
+    let turn = start () in
+    record_additional turn "a page";
+    Evidence.snapshot turn
+  ;;
+
+  (** A call behind one that is too long to be listed. *)
+  let behind_a_long_call ~base_path ~keeper_name =
+    let turn = start () in
+    record_additional turn (String.make Evidence.evidence_budget_bytes 'x');
+    Evidence.for_judge ~base_path ~keeper_name turn
+  ;;
+
   let media () =
-    let turn =
-      Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
-    in
+    let turn = start () in
     let record input =
       Evidence.record turn
         (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
@@ -374,22 +410,15 @@ module Judge_turn = struct
 
   let capture ~base_path ~keeper_name =
     with_judges_told_more @@ fun () ->
-    let turn =
-      Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
-    in
+    let turn = start () in
     let ordinary input =
       Evidence.record turn
         (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
            (Tool_result.Completed ()))
-    and additional input =
-      let answer = Ok { Agent_core.Types.content = returned; content_blocks = None; _meta = None } in
-      Evidence.record turn
-        (Evidence.answered_call ~operation:"read" ~input:(`String input) answer
-           (Tool_result.Completed ()))
     in
     ordinary "original page";
-    additional (String.make Evidence.evidence_budget_bytes 'x');
-    additional "additional page";
+    record_additional turn (String.make Evidence.evidence_budget_bytes 'x');
+    record_additional turn "additional page";
     ordinary "recent page";
     Alcotest.check (Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal)
       "the default budget only counts ordinary calls" (expected ~reads_results:false)

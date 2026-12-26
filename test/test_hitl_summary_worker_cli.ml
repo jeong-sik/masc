@@ -410,7 +410,21 @@ let test_a_field_is_explained_where_the_question_has_it () =
     ~told:undeclared ~untold:shipped;
   (* Nothing is missing before the first call, so its judge is not told that it is. *)
   check string "the first call of a turn is judged by the same text" undeclared
-    (where_told_more (pending_entry ~input_tag:"first call" ~base_path ()));
+    (where_told_more
+       (pending_entry
+          ~turn:(Masc_test_deps.Judge_turn.first_call ~base_path ~keeper_name:"keeper")
+          ~input_tag:"first call" ~base_path ()));
+  (* These list no call either, and one has ended. *)
+  List.iter
+    (fun (label, turn) ->
+       check bool (label ^ ": the results are said to be missing") true
+         (holds
+            (Prompt_registry.get_prompt Prompt_names.judge_effect_results_unseen)
+            (where_told_more (pending_entry ~turn ~input_tag:label ~base_path ()))))
+    [ "saved before the operator allowed it", Masc_test_deps.Judge_turn.saved_before ()
+    ; ( "behind a call too long to be listed"
+      , Masc_test_deps.Judge_turn.behind_a_long_call ~base_path ~keeper_name:"keeper" )
+    ];
   declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
   explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
     ~told:(where_told_more (pending_entry ~keeper_name:"declared" ~base_path ()))

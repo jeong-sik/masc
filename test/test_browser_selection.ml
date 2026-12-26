@@ -15,7 +15,7 @@ let present clients = {empty with live_clients=clients;
       ({space_id=space.id;observed_at=42.;state=Present} : Masc.Browser_ego_space_observation.presence)) info.space)
     clients}
 let route info = Lane.Live_route (Some info.Lane.client_id)
-let choose ?(verb=Lane.Tabs_list) ?(bound=false) snapshot = Selection.choose ~verb ~bound ~snapshot Selection.Automatic
+let choose ?(bound=false) snapshot = Selection.choose ~bound ~snapshot Selection.Automatic
 let selected (expected : Selection.selected) = function
   | Ok actual -> check bool "selected route and reason" true (actual=expected)
   | Error error -> fail (Selection.error_message error)
@@ -32,7 +32,7 @@ let test_space_presence () =
     check bool "missing/unknown Space preserves the connected transport identity" true
       (Selection.target ~verb:Lane.Tabs_list ~snapshot:observed (route ego)=Ok ego);
     selected {route=route ego;reason=Selection.Explicit_browser}
-      (Selection.choose ~verb:Lane.Tabs_list ~bound:false ~snapshot:observed (Selection.Exact (route ego))))
+      (Selection.choose ~bound:false ~snapshot:observed (Selection.Exact (route ego))))
     [O.Missing;O.Unknown (O.Transport_unavailable "offline")];
   check bool "disconnection is a separate route error" true
     (Selection.target ~verb:Lane.Tabs_list ~snapshot:empty (route ego)=Error (Lane.Selected_client_disconnected ego.client_id));
@@ -50,22 +50,22 @@ let test_explicit_binding () =
     | Ok request -> Lane.Page_native_workflow request | Error detail -> fail detail in
   check bool "native workflow is bound to its observed tab" true (Selection.bound workflow);
   check bool "native workflow cannot silently select another browser" true
-    (choose ~verb:workflow ~bound:(Selection.bound workflow)
+    (choose ~bound:(Selection.bound workflow)
       {empty with live_clients=[client "3" Lane.Ego_task_space]}=Error Selection.Binding_required);
   check bool "automatic bound request cannot change browser" true (choose ~bound:true empty=Error Selection.Binding_required);
   let explicit=Lane.Live_route (Some (client "1" Lane.Ego_task_space).client_id) in
   selected {route=explicit;reason=Selection.Explicit_browser}
-    (Selection.choose ~verb:Lane.Tabs_list ~bound:true ~snapshot:empty (Selection.Exact explicit));
+    (Selection.choose ~bound:true ~snapshot:empty (Selection.Exact explicit));
   let unnamed=Selection.Exact (Lane.Live_route None) in
   List.iter (fun info ->
     check bool "an unbound live lane cannot adopt a different client's observed tab" true
-      (Selection.choose ~verb:(Lane.Page_read {tab_id=Some 0;max_chars=None}) ~bound:true
+      (Selection.choose ~bound:true
         ~snapshot:{empty with live_clients=[info]} unnamed=Error Selection.Binding_required))
     [client "1" Lane.Ego_task_space;client "2" Lane.Ego_task_space];
   check bool "bound live lane requires client identity before runtime observation" true
-    (Selection.choose ~verb:Lane.Tabs_list ~bound:true ~snapshot:empty unnamed=Error Selection.Binding_required);
+    (Selection.choose ~bound:true ~snapshot:empty unnamed=Error Selection.Binding_required);
   selected {route=Lane.Live_route None;reason=Selection.Explicit_browser}
-    (Selection.choose ~verb:Lane.Tabs_list ~bound:false ~snapshot:empty unnamed)
+    (Selection.choose ~bound:false ~snapshot:empty unnamed)
 
 let test_native_workflow_binding () =
   let workflow = match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 7;
@@ -78,10 +78,10 @@ let test_native_workflow_binding () =
   check bool "a workflow's tab requires its original browser" true bound;
   List.iter (fun preference ->
     check bool "observed clients cannot supply a missing workflow browser identity" true
-      (Selection.choose ~verb ~bound ~snapshot preference=Error Selection.Binding_required))
+      (Selection.choose ~bound ~snapshot preference=Error Selection.Binding_required))
     [Selection.Automatic;Selection.Exact (Lane.Live_route None)];
   selected {route=route second;reason=Selection.Explicit_browser}
-    (Selection.choose ~verb ~bound ~snapshot (Selection.Exact (route second)))
+    (Selection.choose ~bound ~snapshot (Selection.Exact (route second)))
 
 let test_eligibility () =
   check bool "disabled login is not selected" true
@@ -89,7 +89,7 @@ let test_eligibility () =
   let drag=Lane.Page_interact {tab_id=0;expected_url=None;action=Lane.Drag_to {
     source="#from";destination="#to"}} in
   check bool "a bound drag still requires its exact browser" true
-    (choose ~verb:drag ~bound:true {empty with live_clients=[client "1" Lane.Ego_task_space]}=Error Selection.Binding_required)
+    (choose ~bound:(Selection.bound drag) {empty with live_clients=[client "1" Lane.Ego_task_space]}=Error Selection.Binding_required)
 let test_wire () =
   check string "wire gives exact backend identity and reason"
     {|{"lane":"live","clientId":"00000000-0000-4000-8000-000000000001","reason":"existing_login"}|}
@@ -362,7 +362,7 @@ let () = run "browser selection" ["policy",[
   test_case "connected login and connected browsers" `Quick test_connections;
   test_case "exact browser binding" `Quick test_explicit_binding;
   test_case "native workflow retains its original browser" `Quick test_native_workflow_binding;
-  test_case "capability and activity eligibility" `Quick test_eligibility;
+  test_case "activity eligibility" `Quick test_eligibility;
   test_case "selection wire contract" `Quick test_wire;
   test_case "ambiguous selection names its recovery" `Quick test_ambiguous_selection_recovery;
   test_case "receipts bind Space identity and reject forged context" `Quick test_space_binding;

@@ -15,7 +15,7 @@ type snapshot =
 (** What one browser worker reported in its [Snapshot] reply, read by the host
     when it chooses. *)
 val choose : ?required_actions:Browser_capabilities.operation list ->
-  verb:Browser_lane.verb -> bound:bool -> snapshot:snapshot -> preference ->
+  bound:bool -> snapshot:snapshot -> preference ->
   (selected, error) result
 (** Pure selection. Automatic requests containing a tab/document binding must
     first provide its exact browser identity. Explicit routes never fall back. *)

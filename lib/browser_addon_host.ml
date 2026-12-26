@@ -537,7 +537,7 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
              | conflict::_ -> refuse (Browser_addon_observation.conflict_message conflict)
              | [] -> Ok ())
         | Exact (Browser_lane.Live_route None) -> Ok () in
-      let* selected=Browser_selection.choose ~required_actions ~verb ~bound:(Browser_selection.bound verb) ~snapshot preference
+      let* selected=Browser_selection.choose ~required_actions ~bound:(Browser_selection.bound verb) ~snapshot preference
         |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
       let* client=Browser_selection.target ~verb ~snapshot selected.route
         |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in

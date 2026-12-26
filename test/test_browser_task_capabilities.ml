@@ -20,7 +20,7 @@ let test_required_actions_schema_lists_every_operation () =
 
 let test_bound_request_keeps_its_browser () =
   check bool "bound automatic request cannot be reselected by capabilities" true
-    (Selection.choose ~required_actions:[Cap.Type_text] ~verb:Lane.Tabs_list ~bound:true
+    (Selection.choose ~required_actions:[Cap.Type_text] ~bound:true
        ~snapshot:{live_activity=Lane.Enabled;live_clients=[];live_space_presence=[]}
        Selection.Automatic
       = Error Selection.Binding_required)
@@ -52,8 +52,8 @@ let snapshot () : Selection.snapshot =
   {live_activity=Lane.Enabled;live_clients=clients;
    live_space_presence=List.filter_map (fun (info:Lane.client_info) -> Option.map (fun (space:Lane.ego_space) ->
      info.client_id,{Masc.Browser_ego_space_observation.space_id=space.id;observed_at=0.;state=Present}) info.space) clients}
-let automatic ?(verb=Lane.Tabs_list) names =
-  Selection.choose ~required_actions:(operations names) ~verb ~bound:false
+let automatic names =
+  Selection.choose ~required_actions:(operations names) ~bound:false
     ~snapshot:(snapshot ()) Selection.Automatic
 let chosen = function
   | Ok (selected : Selection.selected) -> Some selected.route
@@ -68,7 +68,7 @@ let none_serves = function
    other browser tests use answers commands itself, so it never runs this. *)
 let admitted names route =
   let snapshot=snapshot () in
-  match Selection.choose ~required_actions:(operations names) ~verb:Lane.Tabs_list ~bound:false ~snapshot
+  match Selection.choose ~required_actions:(operations names) ~bound:false ~snapshot
           (Selection.Exact route) with
   | Error error -> Error error
   | Ok selected ->
@@ -173,9 +173,9 @@ let test_invocations () =
     ; Cap.Read_network, Cap.Read, None, Some "network"
     ; Cap.Read_console, Cap.Read, None, Some "console" ]
 
-(* The catalog claims on an Ego connection only what its peer does
-   (Browser_lane.live_transport_serves Ego_task_space). Page operations retain
-   explicit conditions; the peer tests exercise their actual admission. *)
+(* The catalog claims on an Ego connection only what its peer does. Page
+   operations retain explicit conditions; the peer tests exercise their actual
+   admission. *)
 let test_ego_table () =
   let reachable = List.filter (fun operation -> match Cap.support Lane.Ego_task_space operation with
     | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false) Cap.operations in

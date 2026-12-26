@@ -134,9 +134,8 @@ let test_the_scripts_parse_as_modules () =
     | _ -> ())
     !scripts
 
-(* Every live capability is either served, or refused before any page
-   script, as Browser_lane.live_transport_serves says of ego. *)
-let test_the_peer_serves_what_the_lane_table_says () =
+(* The peer answers one verb of each kind the live lane carries. *)
+let test_the_peer_serves_every_kind_of_work () =
   let directory = capture_directory () in
   let upload_file = Filename.concat directory "note.txt" in
   Out_channel.with_open_bin upload_file (fun channel -> Out_channel.output_string channel "hello");
@@ -185,64 +184,59 @@ let test_the_peer_serves_what_the_lane_table_says () =
   let viewport : Lane.Pointer.viewport = {document_id="observed"; width=800.; height=600.; scroll_x=0.; scroll_y=0.} in
   let point : Lane.Pointer.point = {x=0.5;y=0.5} in
   let interact action = Lane.Page_interact {tab_id=1; expected_url=Some "https://app.slack.com/"; action} in
-  let verb_asking_for : Lane.live_capability -> Lane.verb = Lane.(function
-    | Tab_listing -> Tabs_list
-    | Text_read -> Page_read {tab_id=Some 1; max_chars=None}
-    | Document_source -> Page_document {tab_id=1}
-    | Element_inventory -> Page_elements {tab_id=Some 1;filter={within=None;selector=None}}
-    | Viewport_capture -> Page_capture {tab_id=1;options=None}
-    | Scene_read -> Page_scene {tab_id=1; max_chars=1000; view=Content; scope=None}
-    | Accessibility_snapshot -> Page_snapshot {tab_id=1; max_chars=1000; scope=Snapshot_viewport}
-    | Native_workflow ->
-      (match Native_workflow.of_json (`Assoc ["tabId",`Int 1;"expectedUrl",`String "https://app.slack.com/";
-        "steps",`List [];"maxChars",`Int 1000]) with
-       | Ok request -> Page_native_workflow request | Error detail -> fail detail)
-    | Snapshot_target_input -> interact (Click_target (Target_ref 12))
-    | Dom_interaction -> interact (Click "#button")
-    | Point_click -> interact (Click_at {point;viewport;button=Pointer.Primary})
-    | Point_scroll -> interact (Scroll_at {point;viewport;x=0;y=120})
-    | Trusted_hover -> interact (Hover_at {point;viewport})
-    | Trusted_drag -> interact (Drag_to {source="#source";destination="#destination"})
-    | Trusted_double_click -> interact (Double_click_at {point;viewport})
-    | Trusted_button_click -> interact (Click_at {point;viewport;button=Pointer.Secondary})
-    | Viewport_resize -> interact (Set_viewport (Fit {width=800;height=600}))
-    | Touch_input -> interact (Swipe {from=point;to_={x=0.75;y=0.5};viewport;via=[];duration_ms=0})
-    | Trusted_keyboard ->
-      let key=match Keyboard.of_wire ~key:"Enter" ~modifiers:[] with Ok key->key|Error message->fail message in
-      interact (Press_key {document_id=viewport.document_id;key})
-    | Page_recovery -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Stop_loading})
-    | Tab_history -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Back})
-    | Tab_closing -> Page_act (Action.On_tab {tab_id=3;interaction=Action.Close_tab})
-    | Tab_navigation -> Page_goto {url="https://example.test/next";tab_id=Some 1}
-    | Tab_activation -> interact Activate_tab
-    | Tab_creation -> Page_act (Action.Open_tab "https://example.test/new")
-    | Dialog_read -> Page_context {tab_id=1}
-    | Dialog_answer -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Dismiss_dialog})
-    | Operator_handoff -> Page_act (Action.Control Action.Hand_off)
-    | Page_management -> Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}))
-    | Download_listing -> Page_downloads {tab_id=1}
-    | File_upload -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Upload {target=Action.File_input "#file";paths=[upload_file]}})
-    | Environment_emulation -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}})
-    | Request_blocking -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Block_requests ["ads.example.com"]})
-    | Storage_listing -> Page_cookies {tab_id=1}
-    | Request_listing -> Page_network {tab_id=1}
-    | Console_reading -> Page_console {tab_id=1}
-    | Cookie_writing -> Page_act (Action.On_tab {tab_id=1;interaction=Action.Delete_cookie "n"})) in
-  List.iter (fun capability ->
-    let name = Lane.live_capability_to_wire capability in
-    let asked = verb_asking_for capability in
-    check bool (name ^ " is what its verb asks for") true (Lane.live_capability asked = capability);
+  let native_workflow = match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 1;"expectedUrl",`String "https://app.slack.com/";
+      "steps",`List [];"maxChars",`Int 1000]) with
+    | Ok request -> Lane.Page_native_workflow request | Error detail -> fail detail in
+  let enter = match Lane.Keyboard.of_wire ~key:"Enter" ~modifiers:[] with Ok key -> key | Error message -> fail message in
+  let live_verbs : Lane.verb list = Lane.[
+    Tabs_list;
+    Page_read {tab_id=Some 1; max_chars=None};
+    Page_document {tab_id=1};
+    Page_elements {tab_id=Some 1;filter={within=None;selector=None}};
+    Page_capture {tab_id=1;options=None};
+    Page_scene {tab_id=1; max_chars=1000; view=Content; scope=None};
+    Page_snapshot {tab_id=1; max_chars=1000; scope=Snapshot_viewport};
+    interact (Click_target (Target_ref 12));
+    native_workflow;
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Stop_loading});
+    interact (Click "#button");
+    interact (Click_at {point;viewport;button=Pointer.Primary});
+    interact (Scroll_at {point;viewport;x=0;y=120});
+    interact (Hover_at {point;viewport});
+    interact (Drag_to {source="#source";destination="#destination"});
+    interact (Double_click_at {point;viewport});
+    interact (Click_at {point;viewport;button=Pointer.Secondary});
+    interact (Swipe {from=point;to_={x=0.75;y=0.5};viewport;via=[];duration_ms=0});
+    interact (Press_key {document_id=viewport.document_id;key=enter});
+    interact (Set_viewport (Fit {width=800;height=600}));
+    interact Activate_tab;
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Back});
+    Page_goto {url="https://example.test/next";tab_id=Some 1};
+    Page_act (Action.On_tab {tab_id=3;interaction=Action.Close_tab});
+    Page_act (Action.Open_tab "https://example.test/new");
+    Page_context {tab_id=1};
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Dismiss_dialog});
+    Page_act (Action.Control Action.Hand_off);
+    Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}));
+    Page_downloads {tab_id=1};
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Upload {target=Action.File_input "#file";paths=[upload_file]}});
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}});
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Block_requests ["ads.example.com"]});
+    Page_cookies {tab_id=1};
+    Page_network {tab_id=1};
+    Page_console {tab_id=1};
+    Page_act (Action.On_tab {tab_id=1;interaction=Action.Delete_cookie "n"}) ] in
+  List.iter (fun asked ->
     let wire = Lane.verb_json asked in
+    let name = Yojson.Safe.to_string wire in
     let verb = match Live.verb_of_wire Yojson.Safe.Util.(wire |> member "verb" |> to_string) with
       | Some verb -> verb
       | None -> failf "the lane put a verb on the wire that the peer does not decode: %s" name in
-    let served = Lane.live_transport_serves Lane.Ego_task_space capability in
-    match dispatch peer verb (Yojson.Safe.Util.member "args" wire), served with
-    | Ok _, true | Error (Live.Before_effect _), false -> ()
-    | Ok _, false -> failf "the peer served %s, which the lane table says ego does not" name
-    | Error (Live.Before_effect detail), true | Error (Live.Outcome_unknown detail | Live.Observed_failure {message=detail;_} | Live.Partial_failure {message=detail;_}), _ ->
-      failf "the peer did not serve %s (%s), which the lane table says ego does" name detail)
-    Lane.all_of_live_capability
+    match dispatch peer verb (Yojson.Safe.Util.member "args" wire) with
+    | Ok _ -> ()
+    | Error (Live.Before_effect detail | Live.Outcome_unknown detail | Live.Observed_failure {message=detail;_} | Live.Partial_failure {message=detail;_}) ->
+      failf "the peer did not serve %s (%s)" name detail)
+    live_verbs
 
 (* The history scripts run in node against a stand-in for ego: one agent page
    whose history holds a.test then b.test. A move to an entry lands a little
@@ -490,6 +484,6 @@ let suites =
       ; test_case "history moves one entry and waits for it" `Quick test_history_moves_one_entry
       ; test_case "SDK-timed navigation waits the command's reply window" `Quick test_sdk_timed_navigation_waits_the_reply_window
       ; test_case "a new tab that threw is told by the tabs there" `Quick test_a_new_tab_that_threw_is_told_by_the_tabs_there
-      ; test_case "the peer serves what the lane table says" `Quick test_the_peer_serves_what_the_lane_table_says
+      ; test_case "the peer serves every kind of work" `Quick test_the_peer_serves_every_kind_of_work
       ] )
   ]

@@ -163,13 +163,10 @@ let prepare_read json =
   | `Screenshot ->
       let* tab_id=tab request in prepared request (Screenshot (tab_id,options)) (B.Page_capture {tab_id;options})
   | `Downloads ->
-      (* A live connection that does not list downloads refuses at selection
-         (Browser_lane.live_transport_serves). *)
       let* ()=match request.route with Browser_selection.Exact (B.Live_route _) -> Ok ()
         | Automatic -> Error "downloads require an explicit live browser" in
       let* tab_id=tab request in prepared request Raw (B.Page_downloads {tab_id})
-  (* Names and attributes only, never a value. A connection that does not
-     list them refuses at selection (Browser_lane.live_transport_serves). *)
+  (* Names and attributes only, never a value. *)
   | `Cookies ->
       let* ()=match request.route with Browser_selection.Exact (B.Live_route _) -> Ok ()
         | Automatic -> Error "cookie and storage names require an explicit live browser" in

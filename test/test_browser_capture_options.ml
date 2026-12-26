@@ -22,13 +22,7 @@ let route_and_wait () =
   let native=B.Page_capture {tab_id=7;options=Some (ok (C.of_json options))} in
   let ordinary=B.Page_capture {tab_id=7;options=None} in
   check bool "native capture uses SDK execution ownership" true (B.ego_reply_policy native=B.Executor_owned);
-  check bool "viewport capture also uses SDK execution ownership" true (B.ego_reply_policy ordinary=B.Executor_owned);
-  check bool "native options require Ego capability" true
-    (B.live_capability native=B.Native_workflow
-      && B.live_transport_serves B.Ego_task_space B.Native_workflow);
-  check bool "ordinary capture is a viewport capture" true
-    (B.live_capability ordinary=B.Viewport_capture
-      && B.live_transport_serves B.Ego_task_space B.Viewport_capture)
+  check bool "viewport capture also uses SDK execution ownership" true (B.ego_reply_policy ordinary=B.Executor_owned)
 let () = run "native screenshot request" ["boundary",[
   test_case "native option contract and owned path" `Quick native_options;
-  test_case "SDK wait and transport admission" `Quick route_and_wait]]
+  test_case "SDK wait" `Quick route_and_wait]]

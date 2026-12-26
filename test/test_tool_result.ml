@@ -6,10 +6,6 @@ module Time_compat = Time_compat
 module Keeper_tool_execution = Masc.Keeper_tool_execution
 module Keeper_tools_agent_core = Masc.Keeper_tools_agent_core
 
-let tool_ok ?(tool_name = "") message =
-  Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ()) ~data:(`String message) ()
-;;
-
 let test_with_message_gives_the_message () =
   let ok data = Tool_result.make_ok ~tool_name:"probe" ~start_time:(Tool_timing.start ()) ~data () in
   let long = String.make (Json_text.inline_bytes + 1) 'x' in

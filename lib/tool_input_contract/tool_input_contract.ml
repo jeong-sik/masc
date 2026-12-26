@@ -7,8 +7,7 @@
     held to the same rule. A mistyped scalar (e.g. string for integer) is a
     deterministic rejection carrying the field name, not a silent repair.
 
-    Tools without a registered schema are rejected fail-closed.  Empty
-    schemas are accepted only for empty/no-arg calls. *)
+    Empty schemas are accepted only for empty/no-arg calls. *)
 let is_internal_marker_key key = String.length key > 0 && Char.equal key.[0] '_'
 
 let strip_internal_marker_args (args : Yojson.Safe.t) : Yojson.Safe.t =
@@ -57,7 +56,7 @@ type violation =
 
 type rejection =
   { tool_name : string
-  ; schema : Yojson.Safe.t option
+  ; schema : Yojson.Safe.t
   ; violation : violation
   ; message : string
   }

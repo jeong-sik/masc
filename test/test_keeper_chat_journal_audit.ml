@@ -748,6 +748,22 @@ let test_sweep_reports_unreadable_journal () =
                   (List.length other.verdicts))
        end)
 
+let check_unlisted label expected (pass : Audit.pass) =
+  Alcotest.(check (list string)) label expected
+    (List.map (fun (entry : Audit.unlisted_folder) -> entry.folder) pass.unlisted)
+
+let test_sweep_reports_a_file_at_the_events_root () =
+  let base_dir = temp_base_path "keeper-chat-journal-audit-root" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
+    let root = L.events_dir ~base_dir in
+    Fs_compat.mkdir_p (Filename.dirname root);
+    check_unlisted "a missing events folder is empty" [] (sweep ~liveness:settled base_dir);
+    Out_channel.with_open_bin root (fun _ -> ());
+    let pass = sweep ~liveness:settled base_dir in
+    check_unlisted "a file blocks the events folder" [ root ] pass;
+    Alcotest.(check (list (triple string string verdict)))
+      "the blocked folder produces no operation verdicts" [] pass.verdicts)
+
 (* One Keeper's folder that cannot be listed is reported, and a broken journal
    of another Keeper is still found in the same pass. *)
 let test_sweep_audits_past_a_folder_it_cannot_list () =
@@ -761,11 +777,12 @@ let test_sweep_audits_past_a_folder_it_cannot_list () =
        in
        let locked = write "locked-keeper" match_events in
        let (_ : string) = write "broken-keeper" in_flight_events in
+       let root = L.events_dir ~base_dir in
+       Out_channel.with_open_bin (Filename.concat root "notes") (fun _ -> ());
        let broken = "broken-keeper", "op-1", Audit.Journal_truncated in
        let check label ~unlisted =
          let pass = sweep ~liveness:settled base_dir in
-         Alcotest.(check (list string)) label unlisted
-           (List.map (fun (unlisted : Audit.unlisted_folder) -> unlisted.folder) pass.unlisted);
+         check_unlisted label unlisted pass;
          pass
        in
        (* root lists a 0o000 folder, so the refusal cannot be observed there. *)
@@ -779,13 +796,12 @@ let test_sweep_audits_past_a_folder_it_cannot_list () =
            let pass = check "the folder that cannot be listed" ~unlisted:[ locked ] in
            Alcotest.(check (list (triple string string verdict)))
              "the other Keeper was audited" [ broken ] pass.verdicts);
-         let root = L.events_dir ~base_dir in
          with_mode 0o000 root (fun () ->
            let pass = check "the folder above every Keeper" ~unlisted:[ root ] in
            Alcotest.(check int) "nothing was audited" 0 (List.length pass.verdicts))
        end;
        Fs_compat.remove_tree locked;
-       let pass = check "a removed Keeper's folder is not a failure" ~unlisted:[] in
+       let pass = check "a removed folder and a plain file are skipped" ~unlisted:[] in
        Alcotest.(check (list (triple string string verdict)))
          "and the rest is audited" [ broken ] pass.verdicts)
 
@@ -902,6 +918,10 @@ let () =
             "reports an unreadable journal"
             `Quick
             test_sweep_reports_unreadable_journal
+        ; Alcotest.test_case
+            "a file at the events root blocks the pass"
+            `Quick
+            test_sweep_reports_a_file_at_the_events_root
         ; Alcotest.test_case
             "a folder that cannot be listed does not stop the pass"
             `Quick

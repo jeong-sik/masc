@@ -378,15 +378,6 @@ let file_peek_display_lines ~width ~wrapped (content : string) :
       raw_lines;
     List.rev !acc
 
-let artifact_json_wrapped_lines ~width raw_body : string list =
-  let w = max 1 width in
-  let pretty =
-    match Yojson.Safe.from_string raw_body with
-    | j -> Yojson.Safe.pretty_to_string j
-    | exception Yojson.Json_error _ -> raw_body
-  in
-  String.split_on_char '\n' pretty |> List.concat_map (Detail_text.wrap_lines ~width:w)
-
 let log_detail_fold_above = 12
 
 let log_detail_visible_tree_lines ~fold (tree_lines : Masc_tui_ui.Json_tree.line list) =

@@ -14,8 +14,6 @@ val exact_run_inspector_lines :
 val file_peek_display_lines :
   width:int -> wrapped:bool -> string -> (int option * string) list
 
-val artifact_json_wrapped_lines : width:int -> string -> string list
-
 val log_detail_fold_above : int
 (** A log's attributes fold when there are more lines than this. *)
 

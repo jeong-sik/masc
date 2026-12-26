@@ -901,7 +901,7 @@ artifact automatically fetches its full content
 right pane (`Tab` to scroll). Across the Artifacts list, **Artifact Dive**
 (`Enter`), and **Media Viewer**:
 
-- **`v`** — Toggle rendered view vs raw source.
+- **`v`** — Toggle rendered view vs raw source. Raw source has line numbers, and long lines go on in the next row.
 - **`< / >`** (`{` / `}` alias) — Step artifact revisions (older / newer).
 - **`/`** — Search within **Artifact Dive** (`Enter` to dive, then `n` / `N` jump to next / previous match).
 - **`c`** — Toggle verification check (`POST /api/v1/published-artifact-checks`).

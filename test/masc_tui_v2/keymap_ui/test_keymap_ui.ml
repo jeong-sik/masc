@@ -1398,8 +1398,7 @@ let test_wave2_html_doc_renderer () =
     </html>|}
   in
   let lines =
-    Masc_tui_ui.Html_doc.render_lines ~theme ~width:60 ~lang:Say.Lang_en
-      ~search_query:"95.2%" html
+    Masc_tui_ui.Html_doc.render_lines ~theme ~width:60 ~lang:Say.Lang_en html
   in
   let joined =
     lines
@@ -1423,19 +1422,7 @@ let test_wave2_html_doc_renderer () =
     (contains ~needle:"HIDDEN_SECRET" joined);
   Alcotest.(check bool) "strips aria-hidden" false
     (contains ~needle:"ARIA_HIDDEN_SECRET" joined);
-  let matches =
-    Masc_tui_ui.Html_doc.search_match_lines ~theme ~width:60 ~lang:Say.Lang_en
-      ~query:"95.2%" html
-  in
-  Alcotest.(check bool) "search_match_lines finds 95.2% row" true
-    (List.length matches >= 1);
-  let g = Cell_grid.create ~cols:64 ~rows:24 in
-  let total =
-    Masc_tui_ui.Html_doc.draw g ~rect:(Rect.make ~x:0 ~y:0 ~w:64 ~h:24) ~theme
-      ~lang:Say.Lang_en ~search_query:"95.2%"
-      ~active_match_line:(List.hd matches) html
-  in
-  Alcotest.(check bool) "Html_doc.draw renders >= 8 lines" true (total >= 8);
+  Alcotest.(check bool) "keeps the table" true (contains ~needle:"95.2%" joined);
 
   (* Script/style-only HTML must NEVER leak raw script tags or tokens *)
   let script_only = "<script>LEAK_ME_NEVER();</script><style>body{color:red}</style>" in

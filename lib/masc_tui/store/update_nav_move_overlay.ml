@@ -1,6 +1,5 @@
 open Masc_tui_core
 open Masc_tui_keymap
-open Masc_tui_protocol
 
 let move_palette ~delta (m : Model.t) =
   let len = Palette_search.palette_len m in
@@ -192,65 +191,12 @@ let scroll_help ~delta (m : Model.t) =
   in
   ({ m with nav = { m.nav with help_scroll_offset } }, [])
 
-let media_viewer_max_scroll (m : Model.t) =
-  let w = min (max 0 (m.viewport.cols - 4)) 78 in
-  let h = min (max 0 (m.viewport.rows - 2)) 15 in
-  if w < 2 || h < 2 then 0
-  else
-    let inner_w = max 0 (w - 2) in
-    let inner_h = max 0 (h - 2) in
-    let pad_x = if inner_w >= 48 then 2 else 1 in
-    let content_w = max 1 (inner_w - (2 * pad_x)) in
-    let content_h = inner_h in
-    let body_h = max 0 (content_h - 3) in
-    if body_h <= 0 then 0
-    else
-      let total_lines =
-        match Pane_focus.focused_artifact m with
-        | None -> 0
-        | Some art -> (
-            let detail_opt =
-              Knowledge_documents_store.artifact_detail_for_entry art m.knowledge
-            in
-            let raw_body =
-              match detail_opt with
-              | Some d -> d.content
-              | None -> ""
-            in
-            if String.equal (String.trim raw_body) "" then 0
-            else
-              let theme = Theme.of_preset m.theme_preset in
-              match
-                ( m.knowledge.artifact_view_mode
-                , Wire_artifacts.artifact_format_of_entry art )
-              with
-              | `Document, `Html ->
-                  List.length
-                    (Masc_tui_ui.Html_doc.render_lines ~theme
-                       ~width:content_w ~lang:m.lang raw_body)
-              | `Document, `Markdown ->
-                  let is_json = Knowledge_documents_store.is_json_artifact art in
-                  if is_json then
-                    let pretty =
-                      match Yojson.Safe.from_string raw_body with
-                      | j -> Yojson.Safe.pretty_to_string j
-                      | exception Yojson.Json_error _ -> raw_body
-                    in
-                    List.length (String.split_on_char '\n' pretty)
-                  else
-                    List.length
-                      (Masc_tui_ui.Markdown.render_lines ~theme ~width:content_w raw_body)
-              | `Raw_source, (`Html | `Markdown) ->
-                  List.length (String.split_on_char '\n' raw_body))
-      in
-      max 0 (total_lines - body_h)
-
 let scroll_media_viewer ~delta (m : Model.t) (dir : Keymap.move_dir) =
   match dir with
   | Keymap.Left | Keymap.Right -> (m, [])
   | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down
   | Keymap.Home | Keymap.End ->
-      let max_scroll = media_viewer_max_scroll m in
+      let max_scroll = System_gate_layout.viewer_max_scroll m in
       let detail_scroll_offset =
         Store_scroll.clamp_scroll ~max_scroll (m.knowledge.detail_scroll_offset + delta)
       in

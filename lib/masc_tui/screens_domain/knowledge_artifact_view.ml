@@ -7,6 +7,55 @@ module H = Domain_helpers
 
 (* --- 2b. Rich HTML & Markdown Artifacts Renderer (1st-class sub-tab + Dive) --- *)
 
+(* [top] is the row of [rect] that the first one goes on. Negative when the
+   first ones are scrolled away. *)
+let draw_history ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~top history =
+  let first = Int.max 0 top in
+  let draw_row y row =
+    Cell_grid.fill_rect ~clip:rect grid
+      ~rect:(Rect.make ~x:rect.x ~y ~w:rect.w ~h:1)
+      ~style:(H.secondary_style ~theme ()) ();
+    match row with
+    | Artifact_body.Heading label ->
+        Card.draw_hairline ~pad_x:0 ~bg:(Color.of_rgb theme.surface_1) ~label grid ~rect ~y
+          ~theme
+    | Artifact_body.Entry text ->
+        ignore
+          (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y ~max_w:rect.w
+             ~style:(H.secondary_style ~theme ()) text)
+  in
+  List.drop (first - top) history
+  |> List.take (Int.max 0 (rect.h - first))
+  |> List.iteri (fun offset row -> draw_row (rect.y + first + offset) row)
+
+let draw_body ~grid ~(rect : Rect.t) ~theme ~scroll ?search rows history =
+  let max_scroll = Int.max 0 (Artifact_body.total_rows rows history - rect.h) in
+  let scroll = Store_scroll.clamp_scroll ~max_scroll scroll in
+  Masc_tui_screens_core.Artifact_body_view.draw grid ~rect ~theme ~scroll ?search rows;
+  let above_history = match rows with [] -> 0 | _ :: _ -> List.length rows + 1 in
+  draw_history ~grid ~rect ~theme ~top:(above_history - scroll) history
+
+let draw_absent_body ~grid ~rect ~theme ~lang (k : Knowledge_state.t) artifact =
+  let notice text = H.draw_empty_notice ~grid ~rect ~theme (Say.resolve lang text) in
+  match
+    ( Knowledge_documents_store.artifact_detail_for_entry artifact k
+    , Knowledge_documents_store.artifact_detail_failure_for_entry artifact k )
+  with
+  | Some _, _ ->
+      notice (Say.make ~ko:"(산출물 본문이 비어 있습니다)" ~en:"(Empty artifact body)")
+  | None, Some reason ->
+      notice
+        (Say.make
+           ~ko:(Printf.sprintf "본문 조회 실패: %s · [r] 재시도" reason)
+           ~en:(Printf.sprintf "Body fetch failed: %s · [r] retry" reason))
+  | None, None -> (
+      match k.active_artifact_detail with
+      | Observed.Failed _ | Observed.Absent ->
+          H.draw_observed_placeholder ~grid ~rect ~theme ~lang k.active_artifact_detail
+      | Observed.Loading _ | Observed.Unreported | Observed.Value _ ->
+          notice
+            (Say.make ~ko:"산출물 본문을 불러오는 중..." ~en:"Loading artifact body..."))
+
 let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~(k : Knowledge_state.t) ~scroll ~show_published_fallback ~focused
     (art_opt : Wire_artifacts.artifact_entry option) =
@@ -100,7 +149,6 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let title_s =
           if String.trim eff_art.title <> "" then eff_art.title else eff_art.id
         in
-        let fmt = Wire_artifacts.artifact_format_of_entry eff_art in
         let band_h = if inner.h >= 7 then 2 else 1 in
         let eff_rev = eff_art.revision in
         let check_opt =
@@ -162,83 +210,26 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                  ~max_w:content.w ~style:(H.whisper_style ~theme ()) meta_line);
             incr y
           end;
-          let raw_body =
-            match detail_opt with
-            | Some d -> d.content
-            | None -> ""
+          let rows = Artifact_body.rows ~theme ~lang ~width:content.w k a in
+          let search =
+            Artifact_body.search ~query:k.artifact_search_query
+              ~position:k.artifact_search_match_idx rows
           in
-          let is_json = Knowledge_documents_store.is_json_artifact eff_art in
-          let json_pretty_lines =
-            match (k.artifact_view_mode, fmt) with
-            | `Document, `Markdown
-              when is_json && not (String.equal (String.trim raw_body) "") ->
-                Some
-                  (Inspector_lines.artifact_json_wrapped_lines
-                     ~width:(Int.max 1 content.w) raw_body)
-            | `Document, (`Html | `Markdown) | `Raw_source, (`Html | `Markdown) ->
-                None
-          in
-          let search_q = String.trim k.artifact_search_query in
-          let active_match_line =
-            if not (String.equal search_q "") && !y < bot then begin
-              let matches =
-                let q_lc = String.lowercase_ascii search_q in
-                let collect_strings lines =
-                  let rec collect i acc = function
-                    | [] -> List.rev acc
-                    | ln :: rest ->
-                        let next =
-                          if Text_util.contains_ci ~needle:q_lc ln then i :: acc
-                          else acc
-                        in
-                        collect (i + 1) next rest
-                  in
-                  collect 0 [] lines
-                in
-                match (k.artifact_view_mode, fmt) with
-                | `Document, `Html ->
-                    Html_doc.search_match_lines ~theme ~width:content.w ~lang
-                      ~query:search_q raw_body
-                | `Document, `Markdown when is_json ->
-                    collect_strings (Option.value ~default:[] json_pretty_lines)
-                | `Document, `Markdown ->
-                    let rendered =
-                      Markdown.render_lines ~width:content.w ~theme raw_body
-                    in
-                    let line_texts =
-                      List.map
-                        (fun (ln : Markdown.rendered_line) ->
-                          ln.spans
-                          |> List.map (fun (s : Markdown.styled_span) -> s.text)
-                          |> String.concat "")
-                        rendered
-                    in
-                    collect_strings line_texts
-                | `Raw_source, (`Html | `Markdown) ->
-                    collect_strings (String.split_on_char '\n' raw_body)
-              in
-              let n_matches = List.length matches in
-              let cur_idx =
-                if n_matches = 0 then 0
-                else Int.max 0 (Int.min (n_matches - 1) k.artifact_search_match_idx)
-              in
-              let banner =
-                if n_matches = 0 then
-                  Printf.sprintf "/%s · 0 matches" search_q
-                else
-                  Printf.sprintf "/%s · %d/%d ([n]/[N])" search_q (cur_idx + 1)
-                    n_matches
-              in
-              ignore
-                (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                   ~max_w:content.w
-                   ~style:(H.status_style ~theme ~attrs:Attr.bold Theme.Status_attention)
-                   banner);
-              incr y;
-              List.nth_opt matches cur_idx
-            end
-            else None
-          in
+          (match search with
+           | Some { query; found; position; _ } when !y < bot ->
+               let banner =
+                 match List.length found with
+                 | 0 -> Printf.sprintf "/%s · 0 matches" query
+                 | count ->
+                     Printf.sprintf "/%s · %d/%d ([n]/[N])" query (position + 1) count
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
+                    ~max_w:content.w
+                    ~style:(H.status_style ~theme ~attrs:Attr.bold Theme.Status_attention)
+                    banner);
+               incr y
+           | Some _ | None -> ());
           if !y < bot then begin
             H.draw_divider ~grid ~rect:content ~y:!y ~theme ();
             incr y
@@ -247,173 +238,14 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             Rect.make ~x:content.x ~y:!y ~w:content.w
               ~h:(Int.max 0 (bot - !y))
           in
-          if not (Rect.is_empty doc_r) then begin
-            let rev_lines : (Detail_text.line_tone * string) list =
-              match detail_opt with
-              | Some d when d.revisions <> [] ->
-                  ( Detail_text.Line_section
-                  , Say.resolve lang
-                        (Say.make ~ko:"리비전 이력 (< / >)"
-                           ~en:"Revision History (< / >)") )
-                  :: List.map
-                       (fun (r : Wire_artifacts.artifact_revision_summary) ->
-                         let cur =
-                           if Int.equal r.revision eff_art.revision then "● "
-                           else "  "
-                         in
-                         ( Detail_text.Line_plain
-                         , Printf.sprintf "%sr%d · %s · %s · %s" cur r.revision
-                             r.title r.author (H.short_hash ~len:8 r.sha256) ))
-                       d.revisions
-              | Some _ | None ->
-                  if not show_published_fallback then []
-                  else (
-                    match Observed.to_option k.artifacts with
-                    | Some items when List.length items > 1 ->
-                        ( Detail_text.Line_section
-                        , Say.resolve lang
-                              (Say.make ~ko:"발행 산출물 목록"
-                                 ~en:"Published Artifacts") )
-                        :: List.map
-                             (fun (it : Wire_artifacts.artifact_entry) ->
-                               let cur =
-                                 if String.equal it.id a.id then "● " else "  "
-                               in
-                               ( Detail_text.Line_plain
-                               , Printf.sprintf "%sr%d · %s · %s" cur
-                                   it.revision
-                                   (if String.trim it.title <> "" then it.title
-                                    else it.id)
-                                   (H.short_hash ~len:8 it.body.sha256) ))
-                             items
-                    | Some _ | None -> [])
+          if not (Rect.is_empty doc_r) then
+            let history =
+              Artifact_body.history ~lang ~published:show_published_fallback k a
             in
-            let draw_trailing_revs ~body_total =
-              if rev_lines <> [] then begin
-                let start_in_doc = body_total - Int.max 0 scroll in
-                let rev_skip = Int.max 0 (-start_in_doc) in
-                let dy = ref (doc_r.y + Int.max 0 start_in_doc) in
-                let bg = Color.of_rgb theme.surface_1 in
-                let clear_style = H.secondary_style ~theme () in
-                List.iter
-                  (fun (tone, ln) ->
-                    if !dy < Rect.bottom doc_r then begin
-                      let row_rect =
-                        Rect.make ~x:doc_r.x ~y:!dy ~w:doc_r.w ~h:1
-                      in
-                      Cell_grid.fill_rect ~clip:doc_r grid ~rect:row_rect
-                        ~style:clear_style ();
-                      (match tone with
-                       | Detail_text.Line_section ->
-                           Card.draw_hairline ~pad_x:0 ~bg ~label:ln grid
-                             ~rect:doc_r ~y:!dy ~theme
-                       | Detail_text.Line_accent ->
-                           ignore
-                             (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
-                                ~max_w:doc_r.w ~style:(H.accent_style ~theme ())
-                                ln)
-                       | Detail_text.Line_plain
-                       | Detail_text.Line_selected
-                       | Detail_text.Line_ok
-                       | Detail_text.Line_warn
-                       | Detail_text.Line_error ->
-                           ignore
-                             (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
-                                ~max_w:doc_r.w
-                                ~style:(H.secondary_style ~theme ())
-                                ln));
-                      incr dy
-                    end)
-                  (List.drop rev_skip rev_lines)
-              end
-            in
-            if String.equal (String.trim raw_body) "" then
-              (match detail_opt with
-              | Some _ ->
-                  if rev_lines <> [] then draw_trailing_revs ~body_total:0
-                  else
-                    H.draw_empty_notice ~grid ~rect:doc_r ~theme
-                      (Say.resolve lang
-                         (Say.make ~ko:"(산출물 본문이 비어 있습니다)"
-                            ~en:"(Empty artifact body)"))
-              | None -> (
-                  match Knowledge_documents_store.artifact_detail_failure_for_entry a k with
-                  | Some reason ->
-                      H.draw_empty_notice ~grid ~rect:doc_r ~theme
-                        (Say.resolve lang
-                           (Say.make
-                              ~ko:(Printf.sprintf "본문 조회 실패: %s · [r] 재시도"
-                                     reason)
-                              ~en:(Printf.sprintf "Body fetch failed: %s · [r] retry"
-                                     reason)))
-                  | None -> (
-                      match k.active_artifact_detail with
-                      | Observed.Failed _ | Observed.Absent ->
-                          H.draw_observed_placeholder ~grid ~rect:doc_r ~theme
-                            ~lang k.active_artifact_detail
-                      | Observed.Loading _ | Observed.Unreported
-                      | Observed.Value _ ->
-                          H.draw_empty_notice ~grid ~rect:doc_r ~theme
-                            (Say.resolve lang
-                               (Say.make ~ko:"산출물 본문을 불러오는 중..."
-                                  ~en:"Loading artifact body...")))))
-            else
-              let body_total =
-                match (k.artifact_view_mode, fmt) with
-                | `Document, `Html ->
-                    Html_doc.draw grid ~rect:doc_r ~theme ~lang
-                      ~scroll:(Int.max 0 scroll)
-                      ~clamp_scroll:(rev_lines = [])
-                      ?search_query:
-                        (if String.equal search_q "" then None
-                         else Some search_q)
-                      ?active_match_line
-                      ~image_rows:Html_doc.default_workspace_image_rows
-                      raw_body
-                | `Document, `Markdown -> (
-                    match json_pretty_lines with
-                    | Some lines ->
-                        let skip = Int.max 0 scroll in
-                        let dy = ref doc_r.y in
-                        List.iter
-                          (fun ln ->
-                            if !dy < Rect.bottom doc_r then begin
-                              ignore
-                                (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
-                                   ~max_w:doc_r.w ~style:(H.text_style ~theme ())
-                                   ln);
-                              incr dy
-                            end)
-                          (List.drop skip lines);
-                        List.length lines
-                    | None ->
-                        Markdown.draw grid ~rect:doc_r ~theme ~osc8:true
-                          ~scroll:(Int.max 0 scroll) raw_body)
-                | `Raw_source, (`Html | `Markdown) ->
-                    let lines = String.split_on_char '\n' raw_body in
-                    let skip = Int.max 0 scroll in
-                    let dy = ref doc_r.y in
-                    List.iteri
-                      (fun idx ln ->
-                        if !dy < Rect.bottom doc_r then begin
-                          let line_num = skip + idx + 1 in
-                          let num_s = Printf.sprintf "%4d " line_num in
-                          let nw = Grapheme.display_width num_s in
-                          ignore
-                            (H.put_clipped ~grid ~clip:doc_r ~x:doc_r.x ~y:!dy
-                               ~max_w:nw ~style:(H.whisper_style ~theme ())
-                               num_s);
-                          ignore
-                            (H.put_clipped ~grid ~clip:doc_r ~x:(doc_r.x + nw)
-                               ~y:!dy ~max_w:(Int.max 0 (doc_r.w - nw))
-                               ~style:(H.text_style ~theme ()) ln);
-                          incr dy
-                        end)
-                      (List.drop skip lines);
-                    List.length lines
-              in
-              draw_trailing_revs ~body_total:(body_total + 1)
-          end
+            match rows, history with
+            | [], [] -> draw_absent_body ~grid ~rect:doc_r ~theme ~lang k a
+            | rows, history ->
+                draw_body ~grid ~rect:doc_r ~theme ~scroll ?search rows history
 
 let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =

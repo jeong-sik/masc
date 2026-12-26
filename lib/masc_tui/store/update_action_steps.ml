@@ -514,73 +514,21 @@ let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
     , [] )
   else (m, [])
 
-let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry) =
-  let q = String.trim m.knowledge.artifact_search_query in
-  if String.equal q "" then []
-  else
-    let detail_opt = Knowledge_documents_store.artifact_detail_for_entry a m.knowledge in
-    let raw_opt =
-      match detail_opt with
-      | Some d when not (String.equal d.content "") -> Some d.content
-      | Some _ | None -> None
-    in
-    match raw_opt with
-    | None -> []
-    | Some raw -> (
-        let theme = Theme.of_preset m.theme_preset in
-        let bp = Surface_frame.ui_bp m in
-        let detail =
-          (Knowledge_panes.artifacts ~bp (Surface_frame.ui_body_rect m) m).panes.detail
-        in
-        let width =
-          max 1 (Surface_frame.ui_pad_content ~bp (Surface_frame.ui_card_inner detail)).w
-        in
-        let is_json = Knowledge_documents_store.is_json_artifact a in
-        match
-          (m.knowledge.artifact_view_mode, Wire_artifacts.artifact_format_of_entry a)
-        with
-        | `Document, `Html ->
-            Masc_tui_ui.Html_doc.search_match_lines ~theme ~width ~lang:m.lang
-              ~query:q raw
-        | `Document, `Markdown when is_json ->
-            let lines = Inspector_lines.artifact_json_wrapped_lines ~width raw in
-            let needle = String.lowercase_ascii q in
-            let acc = ref [] in
-            List.iteri
-              (fun i ln ->
-                if Text_util.contains_ci ~needle ln then acc := i :: !acc)
-              lines;
-            List.rev !acc
-        | `Document, `Markdown ->
-            let lines = Masc_tui_ui.Markdown.render_lines ~width ~theme raw in
-            let needle = String.lowercase_ascii q in
-            let acc = ref [] in
-            List.iteri
-              (fun i (ln : Masc_tui_ui.Markdown.rendered_line) ->
-                let txt =
-                  ln.spans
-                  |> List.map (fun (s : Masc_tui_ui.Markdown.styled_span) ->
-                         s.text)
-                  |> String.concat ""
-                in
-                if Text_util.contains_ci ~needle txt then acc := i :: !acc)
-              lines;
-            List.rev !acc
-        | `Raw_source, (`Html | `Markdown) ->
-            let lines = String.split_on_char '\n' raw in
-            let needle = String.lowercase_ascii q in
-            let acc = ref [] in
-            List.iteri
-              (fun i ln ->
-                if Text_util.contains_ci ~needle ln then acc := i :: !acc)
-              lines;
-            List.rev !acc)
+let artifact_search_match_rows (m : Model.t) (a : Wire_artifacts.artifact_entry) =
+  let bp = Surface_frame.ui_bp m in
+  let detail =
+    (Knowledge_panes.artifacts ~bp (Surface_frame.ui_body_rect m) m).panes.detail
+  in
+  let width = (Surface_frame.ui_pad_content ~bp (Surface_frame.ui_card_inner detail)).w in
+  Artifact_body.rows ~theme:(Theme.of_preset m.theme_preset) ~lang:m.lang ~width
+    m.knowledge a
+  |> Artifact_body.matches ~query:m.knowledge.artifact_search_query
 
 let step_artifact_search ~now ~delta (m : Model.t) =
   match active_artifact_target m with
   | None -> (m, [])
   | Some art -> (
-      let matches = artifact_search_match_lines m art in
+      let matches = artifact_search_match_rows m art in
       match matches with
       | [] ->
           ( Model.with_toast ~now ~level:Model.Toast_info

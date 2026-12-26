@@ -1,9 +1,5 @@
-(** System gate overlay ({!Masc_tui_core.Nav.System_gate}).
-
-    Draws the modal for [gate] in a rectangle centred in [rect]. With an image
-    open, the media viewer takes {!Masc_tui_store.Image_inspector_model.inspector_modal_rect};
-    every other case takes at most 78 columns by 15 rows. Draws nothing when
-    that rectangle is empty. *)
+(** The windows of {!Masc_tui_core.Nav.System_gate}, drawn in the middle of
+    [rect]. An open picture takes the place of the artifact viewer. *)
 
 open Masc_tui_core
 open Masc_tui_term

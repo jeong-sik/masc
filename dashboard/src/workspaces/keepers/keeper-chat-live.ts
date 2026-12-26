@@ -119,8 +119,11 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       // before it settles, and another `async` around it would delay that.
       read: (read, run) => {
         switch (read) {
-          case 'history':
-            return loadLatest(run)
+          case 'history': {
+            const loaded = loadLatest(run)
+            void loaded.then(observed.followRunning)
+            return loaded
+          }
           case 'queue':
             return loadQueue(run, () => reads.isAskedAgain('queue'))
           case 'delivery':
@@ -137,11 +140,12 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       reads.abort()
       dropEarlierRead()
       invalidateTurn()
+      observed.catchUp()
       reads.refresh('history', 'queue', 'waiting', 'delivery')
       rereadAutonomous()
     }
 
-    const followOperation = createObserverFollower({
+    const observed = createObserverFollower({
       keeperName,
       isActive,
       operations,
@@ -169,7 +173,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
           if (event.queueChanged) reads.refresh('queue', 'delivery')
           break
         case 'chat_operation_event':
-          followOperation(event)
+          observed.receive(event)
           break
         case undefined:
           break

@@ -43,8 +43,10 @@ export interface AssistantStreamHost {
   readonly toolResults: Pick<ToolResults, 'current' | 'request'>
 }
 
-interface AssistantStream {
+export interface AssistantStream {
   readonly callbacks: StreamKeeperChatCallbacks
+  /** Puts `text` in the place of the words drawn so far. */
+  readonly showWords: (text: string) => void
   /** Writes the text still held for the next frame, then ignores what follows. */
   readonly flushAndCancel: () => void
   /** Drops the text still held for the next frame and ignores what follows. */
@@ -440,6 +442,20 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
 
   return {
     callbacks,
+    showWords: (text) => {
+      pendingTextDelta = ''
+      if (text === '') {
+        updateExistingAssistant((m) => (m.content === '' ? m : { ...m, content: '' }))
+        return
+      }
+      markUserDelivered()
+      updateAssistant((m) => ({
+        ...m,
+        content: text,
+        providerRetry: undefined,
+        deliveryState: promoteStreaming(m.deliveryState),
+      }), 'Streaming')
+    },
     flushAndCancel: () => {
       flushPendingDeltas()
       disposed = true

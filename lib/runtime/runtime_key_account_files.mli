@@ -124,8 +124,7 @@ type remove_error =
     again.
 
     Each of the two folders has the id of the account as its name, and no
-    other account has that id, of a key or of a login. For an account that
-    was made without a home, nothing is there. *)
+    other account has that id, of a key or of a login. *)
 val remove
   :  runtime_root:string
   -> account_id:Authz_types.Provider_account_id.t

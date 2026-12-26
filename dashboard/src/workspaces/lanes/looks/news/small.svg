@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 225">
+  <path fill="#ffdfd3" d="M0 0h400v225H0z"/>
+  <path fill="#201826" d="M337 9h54v63h-54zM11 78h380v4H11zM11 178h380v2H11z"/>
+  <g font-family="serif" font-weight="900"><text x="16" y="25" font-size="11">오늘의 질문</text><text x="12" y="64" font-size="36">첫 소식을 전할까요?</text>
+  <text x="345" y="35" font-size="20" fill="#ffdfd3">촛불<tspan x="345" y="58">일보</tspan></text></g>
+  <path d="M10 90H100V100H136V93H173V114H207V96H253V114H296V120H252V129H206V124H172V131H136V122H100V136H10Z" fill="#db301d"/>
+  <path d="M10 141H101V152H132V138H174V148H206V136H253V129H296V157H253V151H206V158H173V164H132V161H101V172H10Z" fill="#224ac5"/>
+  <g font-family="sans-serif" font-weight="bold"><text x="19" y="124" font-size="31" fill="white">1,845</text><text x="20" y="163" fill="white" font-size="19">511</text><text x="313" y="146" font-size="56" fill="#201826">35</text></g>
+  <path stroke="#201826" stroke-width="5" stroke-dasharray="34 5 18 14" d="M11 190H390M11 201H390M11 212H390"/>
+</svg>

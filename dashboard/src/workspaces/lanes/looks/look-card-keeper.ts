@@ -3,20 +3,11 @@
 import type { ReadonlySignal } from '@preact/signals-react'
 import { html } from '../../../lib/html'
 import { keeperPath } from '../../../routes/paths'
-import type { LaneActivity } from '../lanes-model'
+import { ACTIVITY_WORD } from '../lane-activity'
 import { digits, waitingText } from './look-card-words'
 import { DayBars, Face, Running } from './look-parts'
 import type { Faces } from './open-stage'
 import type { LanesScene, SceneKeeper } from './scene'
-
-/** In the words of the Keeper lamps (`module-lamps.ts`). */
-export const ACTIVITY_WORD: Readonly<Record<LaneActivity, string>> = {
-  turning: '턴 도는 중',
-  idle: '턴 없음',
-  resting: '모델 휴식',
-  down: '멈춤',
-  unobserved: '턴 안 보임',
-}
 
 /** A queue that was not read is not an empty one. What waits for its time stands in the same queue. */
 const numbersOf = (keeper: SceneKeeper) => [

@@ -29,7 +29,7 @@ export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
 /** What the Lanes screen is drawn as: the list, or a look of `workspaces/lanes/looks/catalogue.ts`. */
-export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink', 'news'] as const
 export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
 /** What the picture button offers until this tab has shown a picture. */
 export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'list'>

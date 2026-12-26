@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { html } from '../../../lib/html'
 import { isDismissEscape, isSubmitEnter } from '../../../lib/keyboard'
 import { matchesSearchQuery } from '../lanes-keyboard'
-import { ACTIVITY_WORD } from './look-card-keeper'
+import { ACTIVITY_WORD } from '../lane-activity'
 import { Face } from './look-parts'
 import type { Faces } from './open-stage'
 import type { SceneKeeper } from './scene'

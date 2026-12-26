@@ -10,6 +10,7 @@ import { html } from '../../lib/html'
 import { keeperPath, ROUTE } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from '../keepers/turn-elapsed'
+import { runningCount } from './lane-activity'
 import type { LanesListSnapshot, SpotlightActor } from './lanes-model'
 import { ModuleLamps } from './module-lamps'
 
@@ -77,8 +78,7 @@ export function KeeperSection(props: KeeperSectionProps) {
   const runningRead: CountRead =
     props.rosterRead === 'value' ? props.turnsRead : props.rosterRead
   // With some turns unread the count is the least there can be, and none seen says nothing.
-  const runningText = runningRead !== 'value' || unreadTurnCount === 0 ? countText(runningRead, running)
-    : running === 0 ? countText('failed', 0) : `${running}+`
+  const runningText = runningRead === 'value' ? runningCount(running, unreadTurnCount) : countText(runningRead, running)
 
   const openKeeperChat = (name: string) => onNavigate(keeperPath(name, 'chat'))
 

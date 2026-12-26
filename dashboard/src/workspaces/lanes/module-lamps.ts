@@ -1,5 +1,6 @@
 import { html } from '../../lib/html'
 import type { RackLamp } from '../runtime/addon-rack'
+import { ACTIVITY_WORD } from './lane-activity'
 import type { LaneActivity } from './lanes-model'
 
 /**
@@ -36,12 +37,8 @@ export function LampFace(props: {
   `
 }
 
-const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; readonly label: string }>> = {
-  turning: { light: 'pulse', label: '턴 도는 중' },
-  idle: { light: 'dim', label: '턴 없음' },
-  resting: { light: 'amber', label: '모델 휴식' },
-  down: { light: 'off', label: '멈춤' },
-  unobserved: { light: 'unseen', label: '턴 안 보임' },
+const KEEPER_ACT: Readonly<Record<LaneActivity, ActLight>> = {
+  turning: 'pulse', idle: 'dim', resting: 'amber', down: 'off', unobserved: 'unseen',
 }
 
 /**
@@ -49,8 +46,7 @@ const KEEPER_ACT: Readonly<Record<LaneActivity, { readonly light: ActLight; read
  * its own `!`.
  */
 export function ModuleLamps(props: { readonly activity: LaneActivity }) {
-  const act = KEEPER_ACT[props.activity]
-  return html`<${LampFace} light=${act.light} label=${act.label} err=${null} />`
+  return html`<${LampFace} light=${KEEPER_ACT[props.activity]} label=${ACTIVITY_WORD[props.activity]} err=${null} />`
 }
 
 export interface AddonAct {

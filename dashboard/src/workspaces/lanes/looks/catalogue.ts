@@ -13,6 +13,7 @@ import glass from './glass/small.webp'
 import ink from './ink/small.webp'
 import type { LookModule } from './look'
 import machine from './machine/small.webp'
+import news from './news/small.svg'
 
 export type LookId = Exclude<LanesLookPref, 'list'>
 
@@ -68,5 +69,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.476 0.164 30)',
     small: ink,
     load: () => import('./ink/index'),
+  },
+  news: {
+    name: '촛불일보',
+    ground: 'oklch(0.933 0.037 46)',
+    ink: 'oklch(0.22 0.027 320)',
+    accent: 'oklch(0.475 0.17 21)',
+    small: news,
+    load: () => import('./news/index'),
   },
 }

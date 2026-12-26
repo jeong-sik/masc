@@ -32,10 +32,10 @@ import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalE
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
+import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources } from './goal-proof-sources'
 import { proofReceipt, type ProofRequest } from './goal-proof-request'
 import { useOneWrite } from '../../lib/use-request'
-import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
@@ -503,7 +503,7 @@ export function GoalsTab(props: GoalsTabProps) {
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
   const transition = useOneWrite<GoalAction>()
-  const [otherAction, setActionBusy] = useState<string | null>(null)
+  const [otherAction, setOtherAction] = useState<string | null>(null)
   const actionBusy = transition.running ?? otherAction
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
 
@@ -778,7 +778,7 @@ export function GoalsTab(props: GoalsTabProps) {
         || resourceCache.peek(goalListKey) !== goalsRecorded
         || selectedGoalRef.current !== confirmation.goalId
         || liveConfirmRev !== confirmation.criterionRevision) return
-    setActionBusy('confirm')
+    setOtherAction('confirm')
     setActionFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/goals/confirmation', {
       goal_id: confirmation.goalId,
@@ -790,7 +790,7 @@ export function GoalsTab(props: GoalsTabProps) {
       expected_runtime_instance_id: confirmation.runtimeInstanceId,
     })
     if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
+    setOtherAction(null)
     if (!res.ok) {
       setActionFeedback({ kind: 'err', message: `완료 확정 실패: ${res.error.message}` })
       return
@@ -826,7 +826,7 @@ export function GoalsTab(props: GoalsTabProps) {
       setActionFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
     }
-    setActionBusy(`verif:${req.requestId}`)
+    setOtherAction(`verif:${req.requestId}`)
     setActionFeedback(null)
     const body: Record<string, unknown> = {
       task_id: req.taskId,
@@ -836,7 +836,7 @@ export function GoalsTab(props: GoalsTabProps) {
     if (verdict === 'reject') body.reason = reason
     const res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
     if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
+    setOtherAction(null)
     if (!res.ok) {
       setActionFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
       return

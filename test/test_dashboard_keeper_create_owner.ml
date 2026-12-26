@@ -634,6 +634,30 @@ let test_a_name_that_is_no_text_is_refused () =
       ])
 ;;
 
+(* [null] takes a setting out for a change that says so or names no op. Any
+   other op names something else to do, and it took the setting out as well. *)
+let test_null_removes_only_when_the_op_says_so () =
+  with_a_keeper (fun ~config ~name preview ->
+    write_runtime_toml
+      ~config
+      (one_order ^ Printf.sprintf "\n[runtime.assignments]\n%s = \"main\"\n" name);
+    let taken_off op =
+      preview
+        ~target:("keeper:" ^ name)
+        (`Assoc (op @ [ "table", `String "keeper"; "key", `String "runtime"; "value", `Null ]))
+    in
+    let named op = [ "op", `String op ] in
+    List.iter
+      (fun (label, op) ->
+         Alcotest.(check bool) (label ^ " takes the Keeper off its order") true
+           (List.mem ("-" ^ name ^ " = \"main\"") (changed_lines label (taken_off op))))
+      [ "no op", []; "remove", named "remove" ];
+    List.iter
+      (fun op ->
+         Alcotest.(check int) (op ^ " does not") 422 (status_of (taken_off (named op))))
+      [ "set_string"; "rename" ])
+;;
+
 (* No settings file holds a setting above its tables. A switch written there
    under the name of a table was saved, and that table could not be written any
    more. *)
@@ -796,6 +820,10 @@ let () =
             "a name that is no text is refused"
             `Quick
             test_a_name_that_is_no_text_is_refused
+        ; Alcotest.test_case
+            "null removes only when the op says so"
+            `Quick
+            test_null_removes_only_when_the_op_says_so
         ; Alcotest.test_case
             "a setting outside every table is refused"
             `Quick

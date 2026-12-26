@@ -444,17 +444,15 @@ let parse_patch_op idx = function
       | None, None, Some full_key -> table_and_key "full_key" full_key
       | Some _, None, _ | None, None, None -> refuse "key" "key is required"
     in
-    let op_kind = Option.value op ~default:"set" in
-    (match op_kind with
-     | "remove" | "remove_key" -> Ok (Op_remove { path; key })
-     | _ ->
-       (match List.assoc_opt "value" fields with
-        | None -> refuse "value" "value is required"
-        | Some `Null -> Ok (Op_remove { path; key })
-        | Some vjson ->
-          (match parse_patch_value ~op_kind vjson with
-           | Ok value -> Ok (Op_set { path; key; value })
-           | Error msg -> refuse "value" msg)))
+    (match op, List.assoc_opt "value" fields with
+     | Some ("remove" | "remove_key"), _ | None, Some `Null -> Ok (Op_remove { path; key })
+     | _, None -> refuse "value" "value is required"
+     | Some _, Some `Null ->
+       refuse "value" {|null removes a setting only with the op "remove" or with no op|}
+     | _, Some json ->
+       (match parse_patch_value ~op_kind:(Option.value op ~default:"set") json with
+        | Ok value -> Ok (Op_set { path; key; value })
+        | Error message -> refuse "value" message))
   | _ -> Error (Printf.sprintf "changes[%d]" idx, "each change must be a JSON object")
 ;;
 

@@ -1,7 +1,7 @@
 /** The fields a time is set in: a clock, a date and the seven days of a week. */
 import { useRef, useState, type MouseEvent, type PointerEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { dayName, WEEK_DAYS, type WeekDay } from './schedule-calendar'
+import { dayName, LAST_DAY, WEEK_DAYS, type WeekDay } from './schedule-calendar'
 import { clockWords } from './schedule-words'
 
 export const textOf = (event: SyntheticEvent) => (event.currentTarget as HTMLInputElement | HTMLSelectElement).value
@@ -37,9 +37,6 @@ export function ClockInput({ label, dayMinute, second = 0, disabled, onChange, .
       }} />
   `
 }
-
-// A browser takes years up to 275760 unless told otherwise. `Date` reads no year of five digits.
-const LAST_DAY = '9999-12-31'
 
 /**
  * A date in figures, as `2027-01-04`. A day before `today` is only shown, for 2027 is typed by way of the year 202, and

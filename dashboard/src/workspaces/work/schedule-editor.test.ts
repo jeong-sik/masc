@@ -316,7 +316,7 @@ describe('ScheduleActionDialog', () => {
 
   it('keeps the server instant when a zone cannot be previewed and drops it from a changed rule', () => {
     const due = '2027-02-01T03:12:00.000Z'
-    const { view, form, sent } = editor(editing({
+    const { view, form, sent, send, button } = editor(editing({
       repeat: { kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'Pacific/Unknown' }, nextDueAt: due,
     }))
     const saved = () => form.querySelector<HTMLTimeElement>('[data-source="server"] time')
@@ -326,12 +326,20 @@ describe('ScheduleActionDialog', () => {
     expect(form.querySelector('.wk-when-next[role="status"]')).not.toBeNull()
     fireEvent.submit(form)
     expect(sent()).not.toHaveProperty('recurrence_timezone')
+    fireEvent.change(view.getByLabelText('실행 시각', { selector: 'input' }), { target: { value: '10:00' } })
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(1)
     fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: 'UTC' } })
     expect(form.querySelector('.wk-when-next[role="status"]')).toBeNull()
     expect(saved()).toBeNull()
-    const first = new Date(preview()!.dateTime)
-    expect(first.getTime()).toBeGreaterThan(NOW.getTime())
-    expect(first.getUTCHours()).toBe(9)
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('시작 날짜'))
+    fireEvent.change(view.getByLabelText('시작 날짜', { selector: 'input' }), { target: { value: '2027-02-01' } })
+    expect(preview()?.dateTime).toBe('2027-02-01T10:00:00.000Z')
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', recurrence_start_date: '2027-02-01', recurrence_hour: 10 })
   })
 
   it('previews each day on the chosen clock and sends the start date for the server to resolve', () => {

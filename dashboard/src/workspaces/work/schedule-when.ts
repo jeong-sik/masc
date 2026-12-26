@@ -333,6 +333,15 @@ export function editRuns(edit: WhenEdit, now: number, count: number): {
 /** The arguments to save it with: none while it is what the server already has, which leaves the next run alone. */
 export function whenEditArguments(edit: WhenEdit, now: number): Result<Record<string, unknown>, string> {
   if (isAsStored(edit)) return ok({})
-  const timing = whenArguments(chosenWhen(edit.draft), now)
+  const when = chosenWhen(edit.draft)
+  // A future first date is implicit in the saved instant. Without the
+  // original clock, dropping it could move the first run forward by months.
+  if (edit.stored !== null && edit.due !== null && edit.due > now && 'zone' in when && when.from === null) {
+    const original = chosenWhen(edit.stored)
+    if ('zone' in original && calendarZone(original.zone) === null) {
+      return err('저장된 시간대에서 시작일을 확인할 수 없습니다. 시간대와 시작 날짜를 직접 골라 주세요.')
+    }
+  }
+  const timing = whenArguments(when, now)
   return timing.ok && edit.expiry !== null ? ok({ ...timing.value, expires_at_unix: edit.expiry }) : timing
 }

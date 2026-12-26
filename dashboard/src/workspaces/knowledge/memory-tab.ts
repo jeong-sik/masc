@@ -71,6 +71,7 @@ import {
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
+import { CuratorConflicts } from './curator-conflicts'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -1653,6 +1654,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
         ${world && visibleSection === 'conflicts' && html`
           <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
+            <${CuratorConflicts} key=${epoch} />
             <h3>공개 기억 간 충돌${conflictCount === null ? '' : ` · ${conflictCount}건`}</h3>
             <div className="kn-notice kn-notice--info" role="note">
               읽기 전용 충돌 검사기에서 현재 공개된 두 기억과 각각을 뒷받침하는 Keeper를 비교합니다.

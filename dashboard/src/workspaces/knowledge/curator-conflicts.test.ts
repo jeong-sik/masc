@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { html } from '../../lib/html'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { graphqlOperation } from '../../test-support/graphql-request'
+import { CuratorConflicts } from './curator-conflicts'
+
+const entry = { id: 'c-1', text: 'The two branches give different opening times.' }
+function respond(status: string, conflicts: readonly (typeof entry)[] = []) {
+  return Response.json({ data: { workspaceMemoryLedger: { status, conflicts } } })
+}
+
+let answer: () => Response | Promise<Response>
+const calls: string[] = []
+beforeEach(() => {
+  resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  calls.length = 0
+  answer = () => respond('AVAILABLE', [entry])
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const op = graphqlOperation(input, init)
+    if (op !== 'CuratorConflictsQuery') return new Response('', { status: 404 })
+    calls.push(op)
+    return answer()
+  }))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  resetRelayEnvironmentForTest()
+  resetAuthStateForTests()
+})
+
+it('reads only on demand, distinguishes an absent ledger from an empty one, and replaces the last result', async () => {
+  render(html`<${CuratorConflicts} />`)
+  expect(calls).toEqual([])
+  const button = screen.getByRole('button')
+  fireEvent.click(button)
+  await screen.findByText(entry.text)
+  expect(calls).toHaveLength(1)
+  expect(screen.getByRole('article').textContent).toContain(entry.id)
+  answer = () => respond('MISSING')
+  fireEvent.click(button)
+  await screen.findByText('저장된 분류 기록이 없습니다.')
+  expect(screen.queryByRole('article')).toBeNull()
+  expect(screen.queryByText(/충돌 0건/)).toBeNull()
+  answer = () => respond('AVAILABLE')
+  fireEvent.click(button)
+  await screen.findByText(/충돌 0건/)
+  expect(screen.queryByText('저장된 분류 기록이 없습니다.')).toBeNull()
+  expect(calls).toHaveLength(3)
+})
+
+it('refuses an unknown or unavailable result and lets the reader try again', async () => {
+  render(html`<${CuratorConflicts} />`)
+  const button = screen.getByRole('button')
+  for (const failed of [
+    () => Response.json({ errors: [{ message: 'ledger unavailable' }] }),
+    () => respond('UNKNOWN'),
+    () => respond('AVAILABLE', [entry, entry]),
+  ]) {
+    answer = failed
+    fireEvent.click(button)
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.queryByText(/충돌 0건/)).toBeNull()
+    answer = () => respond('AVAILABLE', [entry])
+    fireEvent.click(button)
+    await screen.findByText(entry.text)
+    expect(screen.queryByRole('alert')).toBeNull()
+  }
+})
+
+it('withholds a previous session response and offers no read to a player', async () => {
+  let finish!: (value: Response) => void
+  answer = () => new Promise(resolve => { finish = resolve })
+  const view = render(html`<${CuratorConflicts} />`)
+  fireEvent.click(screen.getByRole('button'))
+  await waitFor(() => expect(calls).toHaveLength(1))
+  act(() => {
+    authSession.value = makePlayerSession()
+    bumpSessionEpoch()
+  })
+  view.rerender(html`<${CuratorConflicts} />`)
+  await act(async () => finish(respond('AVAILABLE', [entry])))
+  expect(screen.queryByRole('button')).toBeNull()
+  act(() => { authSession.value = makeSignedInSession({ accountId: 'different' }); bumpSessionEpoch() })
+  view.rerender(html`<${CuratorConflicts} />`)
+  expect(screen.getByRole('button')).toBeTruthy()
+  expect(screen.queryByText(entry.text)).toBeNull()
+  expect(calls).toHaveLength(1)
+})

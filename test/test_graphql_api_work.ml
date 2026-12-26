@@ -1333,6 +1333,12 @@ let with_board ~base_path f =
       | Masc.Board_dispatch.Workspace_binding_refused _ ) ->
       Alcotest.fail "the Board refused the test's base path"
 
+let errors_of json =
+  match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
+
+let error_messages json =
+  List.map (fun e -> gql_string (gql_member "message" e)) (errors_of json)
+
 (* [node(id:)] answers a caller the way the root field of the id's type does
    (RFC every-entity-is-a-node §3.1 points 2 and 4). A caller that root lets
    in is let in, and a missing object is null without an error. A caller it
@@ -1354,9 +1360,9 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Goal_verification_review_run_node ->
         "{ goals { __typename } }"
     | Graphql_node_ref.Mcp_client_node -> "{ mcpClients { __typename } }"
-    | Graphql_node_ref.Task_node -> "{ tasks { __typename } }"
+    | Graphql_node_ref.Task_node
     | Graphql_node_ref.Verification_run_node ->
-        "{ verificationRuns { __typename } }"
+        "{ tasks { __typename } }"
     | Graphql_node_ref.Keeper_group_node -> "{ keeperGroups { __typename } }"
     | Graphql_node_ref.Keeper_tool_approval_node ->
         "{ keeperToolApprovals { __typename } }"
@@ -1430,9 +1436,6 @@ let test_node_answers_like_its_root () =
           ; turn_ref = Ids.Turn_ref.make ~trace_id:"no-such-trace" ~absolute_turn:1
           }
   in
-  let errors_of json =
-    match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
-  in
   let forbidden_messages json =
     List.filter_map
       (fun error ->
@@ -1450,9 +1453,6 @@ let test_node_answers_like_its_root () =
       ~board_reader:Masc_board_handlers.Board_access.Operator
       ~reads_attachment:(fun _ _ -> Ok true) ?variables_json
       query
-  in
-  let error_messages json =
-    List.map (fun e -> gql_string (gql_member "message" e)) (errors_of json)
   in
   let node_answer caller id =
     run caller
@@ -1520,52 +1520,144 @@ let test_node_answers_like_its_root () =
     ; ("a type that is not a Node", Base64.encode_string "Query:root")
     ]
 
-(* [verificationRuns] and [keeperGroups] answer [Unavailable] when their store
-   read raises. [node(id:)] answers an id of either type with a field error
-   that carries the same detail. The memo observer raises where the store
-   read starts. *)
+(* [keeperGroups] answers [Unavailable] when its store read raises.
+   [node(id:)] answers an id of that type with a field error that carries the
+   same detail. The memo observer raises where the store read starts. *)
 let test_node_fails_where_its_root_is_unavailable () =
   with_workspace @@ fun ~base_path:_ ~config ->
-  let errors_of json =
-    match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
+  let failure = Failure "keeper_groups store down" in
+  let raise_on observed =
+    if String.equal observed "keeper_groups" then raise failure
   in
-  List.iter
-    (fun (label, root_field, unavailable, node_ref) ->
-      let failure = Failure (label ^ " store down") in
-      let raise_on observed = if String.equal observed label then raise failure in
-      let root, node =
-        Graphql_response_cache.For_testing.with_memo_load_observer raise_on (fun () ->
-            let root =
-              exec_ok ~config
-                (Printf.sprintf "{ %s { ... on %s { detail } } }" root_field
-                   unavailable)
-            in
-            let node =
-              exec_ok ~config
-                ~variables_json:
-                  (`Assoc
-                    [ ("id", `String (Graphql_node_ref.encode node_ref)) ])
-                "query Q($id: ID!) { node(id: $id) { __typename } }"
-            in
-            (root, node))
-      in
-      let detail =
-        gql_string
-          (gql_member "detail" (gql_member root_field (gql_member "data" root)))
-      in
-      Alcotest.(check string) (label ^ ": the root names the failure")
-        (Printexc.to_string failure) detail;
-      Alcotest.(check (list string)) (label ^ ": node fails with that detail")
-        [ detail ]
-        (List.map (fun e -> gql_string (gql_member "message" e)) (errors_of node));
-      Alcotest.(check bool) (label ^ ": the failed node is null") true
-        (gql_member "node" (gql_member "data" node) = `Null))
-    [ ( "verification_runs", "verificationRuns", "VerificationRunsUnavailable",
-        Graphql_node_ref.Verification_run "any-run" )
-    ; ( "keeper_groups", "keeperGroups", "KeeperGroupsUnavailable",
-        Graphql_node_ref.Keeper_group
-          (Graphql_node_ref.Keeper_group_ref.Named "any-group") )
-    ]
+  let root, node =
+    Graphql_response_cache.For_testing.with_memo_load_observer raise_on (fun () ->
+        let root =
+          exec_ok ~config
+            "{ keeperGroups { ... on KeeperGroupsUnavailable { detail } } }"
+        in
+        let node =
+          exec_ok ~config
+            (Printf.sprintf "{ node(id: %S) { __typename } }"
+               Graphql_node_ref.(
+                 encode (Keeper_group (Keeper_group_ref.Named "any-group"))))
+        in
+        (root, node))
+  in
+  let detail =
+    gql_string
+      (gql_member "detail" (gql_member "keeperGroups" (gql_member "data" root)))
+  in
+  Alcotest.(check string) "the root names the failure"
+    (Printexc.to_string failure) detail;
+  Alcotest.(check (list string)) "node fails with that detail" [ detail ]
+    (error_messages node);
+  Alcotest.(check bool) "the failed node is null" true
+    (gql_member "node" (gql_member "data" node) = `Null)
+
+let register_review ~verification_id ~task_id ~started_at =
+  let module Vrr = Masc.Verification_run_registry in
+  Vrr.register_running (Vrr.global ()) ~verification_id ~task_id
+    ~producer:"keeper-a" ~authority_kind:Vrr.System_llm_agent_kind
+    ~authority_actor:"verifier-1" ~started_at
+
+(* The registry holds the runs of every Task. A Task pages through its own,
+   newest start first, and each run leads back to the Task. *)
+let test_task_pages_through_only_its_own_review_runs () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task id =
+    make_test_task ~id ~title:id ~created_at:"2026-01-01T00:00:00Z"
+      Masc_domain.Todo
+  in
+  write_test_tasks config [ task "runs-a"; task "runs-b"; task "runs-none" ];
+  let base = 1_800_000_000.0 in
+  register_review ~verification_id:"runs-a-1" ~task_id:"runs-a" ~started_at:base;
+  (* Same start: the larger id comes first. It is registered first, so the
+     registry's own order (later registration first) puts it second. *)
+  register_review ~verification_id:"runs-a-2b" ~task_id:"runs-a"
+    ~started_at:(base +. 1.0);
+  register_review ~verification_id:"runs-a-2a" ~task_id:"runs-a"
+    ~started_at:(base +. 1.0);
+  register_review ~verification_id:"runs-b-1" ~task_id:"runs-b"
+    ~started_at:(base +. 2.0);
+  let open Yojson.Safe.Util in
+  let runs_of ?(args = "") task_id =
+    exec_ok ~config
+      (Printf.sprintf
+         {|{ node(id: %S) { ... on Task { verificationRuns%s {
+               totalCount
+               edges { node { verificationId task { taskId } } }
+               pageInfo { hasNextPage endCursor }
+             } } } }|}
+         Graphql_node_ref.(encode (Task task_id))
+         args)
+    |> member "data" |> member "node" |> member "verificationRuns"
+  in
+  let ids runs =
+    runs |> member "edges" |> to_list
+    |> List.map (fun edge ->
+           let run = edge |> member "node" in
+           ( run |> member "verificationId" |> to_string
+           , run |> member "task" |> member "taskId" |> to_string ))
+  in
+  let has_next runs = runs |> member "pageInfo" |> member "hasNextPage" |> to_bool in
+  let first_page = runs_of "runs-a" ~args:"(first: 2)" in
+  Alcotest.(check (list (pair string string))) "the newest two"
+    [ ("runs-a-2b", "runs-a"); ("runs-a-2a", "runs-a") ]
+    (ids first_page);
+  Alcotest.(check int) "the count is of this Task's runs" 3
+    (first_page |> member "totalCount" |> to_int);
+  Alcotest.(check bool) "there is a next page" true (has_next first_page);
+  let after = first_page |> member "pageInfo" |> member "endCursor" |> to_string in
+  let second_page =
+    runs_of "runs-a" ~args:(Printf.sprintf "(first: 2, after: %S)" after)
+  in
+  Alcotest.(check (list (pair string string))) "the page after the cursor"
+    [ ("runs-a-1", "runs-a") ]
+    (ids second_page);
+  Alcotest.(check bool) "it is the last" false (has_next second_page);
+  Alcotest.(check (list (pair string string))) "another Task's runs"
+    [ ("runs-b-1", "runs-b") ]
+    (ids (runs_of "runs-b"));
+  Alcotest.(check (list (pair string string))) "a Task without a run" []
+    (ids (runs_of "runs-none"))
+
+(* The runs are in another store than the Task. While that store cannot be
+   read, the Task keeps its other fields, and [node(id:)] of a run fails with
+   the same detail. *)
+let test_unreadable_review_runs_leave_the_task () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  write_test_tasks config
+    [ make_test_task ~id:"runs-down" ~title:"Runs down"
+        ~created_at:"2026-01-01T00:00:00Z" Masc_domain.Todo
+    ];
+  let failure = Failure "verification_runs store down" in
+  let response =
+    Graphql_response_cache.For_testing.with_memo_load_observer
+      (fun label ->
+        if String.equal label "verification_runs" then raise failure)
+      (fun () ->
+        exec_ok ~config
+          (Printf.sprintf
+             {|{
+                 task: node(id: %S) {
+                   ... on Task { title verificationRuns { totalCount } }
+                 }
+                 run: node(id: %S) { id }
+               }|}
+             Graphql_node_ref.(encode (Task "runs-down"))
+             Graphql_node_ref.(encode (Verification_run "any-run"))))
+  in
+  let data = gql_member "data" response in
+  let task = gql_member "task" data in
+  Alcotest.(check string) "the Task is still there" "Runs down"
+    (gql_string (gql_member "title" task));
+  Alcotest.(check bool) "its runs are null" true
+    (gql_member "verificationRuns" task = `Null);
+  Alcotest.(check bool) "the run's node is null" true
+    (gql_member "run" data = `Null);
+  let detail = Printexc.to_string failure in
+  Alcotest.(check (list string)) "both name the failure" [ detail; detail ]
+    (error_messages response)
 
 (* [Any_caller] lets every signed-in caller past the gate. [Query.node] alone
    may use it, because the Node type an id names makes its root's check. *)
@@ -1594,6 +1686,10 @@ let suites =
             `Quick test_node_answers_like_its_root
       ; test_case "Query.node fails where its root answers Unavailable"
             `Quick test_node_fails_where_its_root_is_unavailable
+      ; test_case "a Task pages through only its own review runs"
+            `Quick test_task_pages_through_only_its_own_review_runs
+      ; test_case "a Task keeps its fields while its review runs cannot be read"
+            `Quick test_unreadable_review_runs_leave_the_task
       ; test_case "Query.node is the only Any_caller field"
             `Quick test_only_node_lets_any_caller_in
       ] )

@@ -1,35 +1,6 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 
-type verification_tool_disposition =
-  | Vtd_completed
-  | Vtd_deferred
-  | Vtd_failed
-[@@deriving enumerate]
-
-let verification_tool_disposition_of = function
-  | Tool_result.Completed () -> Vtd_completed
-  | Tool_result.Deferred () -> Vtd_deferred
-  | Tool_result.Failed () -> Vtd_failed
-
-let verification_tool_disposition_name = function
-  | Vtd_completed -> "COMPLETED"
-  | Vtd_deferred -> "DEFERRED"
-  | Vtd_failed -> "FAILED"
-
-type verification_infrastructure_stage =
-  | Vis_review_preparation
-  | Vis_lookup_surface
-[@@deriving enumerate]
-
-let verification_infrastructure_stage_of = function
-  | Verification_run_registry.Review_preparation -> Vis_review_preparation
-  | Verification_run_registry.Lookup_surface -> Vis_lookup_surface
-
-let verification_infrastructure_stage_name = function
-  | Vis_review_preparation -> "REVIEW_PREPARATION"
-  | Vis_lookup_surface -> "LOOKUP_SURFACE"
-
 type goal_evaluated_verdict_decision =
   | Gevd_approved
   | Gevd_rejected
@@ -89,87 +60,10 @@ let goal_verification_review_run_unavailable_as_result =
 (* Verification run & Task leaf types (shared by Schema.fix entity graph)    *)
 (* ------------------------------------------------------------------------- *)
 
-type verification_tool_call = {
-  tool : Verification_run_registry.tool_observation;
-  words_readable : bool;
-}
-
-let tool_calls ~words_readable tools =
-  List.map (fun tool -> { tool; words_readable }) tools
-
 type verification_run_completed_view = {
   vr_outcome : Verification_run_registry.outcome;
   vr_evaluator_runtime : string option;
-  vr_elapsed_seconds : float;
-  vr_tools : verification_tool_call list;
 }
-
-type verification_runs_snapshot = {
-  vr_generated_at : string;
-  vr_runs : Verification_run_registry.run list;
-}
-
-let verification_tool_disposition_typ =
-  Schema.enum "VerificationToolDisposition"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (verification_tool_disposition_name v) ~value:v)
-         all_of_verification_tool_disposition)
-
-let verification_infrastructure_stage_typ =
-  Schema.enum "VerificationInfrastructureStage"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value
-             (verification_infrastructure_stage_name v)
-             ~value:v)
-         all_of_verification_infrastructure_stage)
-
-let verification_tool_observation_typ =
-  Schema.obj "VerificationToolObservation"
-    ~fields:
-      [ Schema.field "toolName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            call.tool.tool_name)
-      ; Schema.field "inputJson"
-          ~doc:"What the verifier asked the tool, as JSON. Null when the caller may not read the files the verifier read."
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            if call.words_readable then
-              Some (Yojson.Safe.to_string call.tool.input)
-            else None)
-      ; Schema.field "disposition"
-          ~typ:(Schema.non_null verification_tool_disposition_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            verification_tool_disposition_of call.tool.disposition)
-      ; Schema.field "outputExcerpt"
-          ~doc:"The start of the tool's answer. Null when the caller may not read the files the verifier read."
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            if call.words_readable then Some call.tool.output_excerpt else None)
-      ; Schema.field "outputTruncated"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            call.tool.output_truncated)
-      ; Schema.field "durationMs"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            call.tool.duration_ms)
-      ; Schema.field "finishedAt"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (call : verification_tool_call) ->
-            call.tool.finished_at)
-      ]
 
 let string_field_obj type_name field_name =
   Schema.obj type_name
@@ -187,17 +81,7 @@ let verification_outcome_rejected_typ =
   string_field_obj "VerificationOutcomeRejected" "reason"
 
 let verification_outcome_infrastructure_unavailable_typ =
-  Schema.obj "VerificationOutcomeInfrastructureUnavailable"
-    ~fields:
-      [ Schema.field "stage"
-          ~typ:(Schema.non_null verification_infrastructure_stage_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (stage, _detail) -> stage)
-      ; Schema.field "detail"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_stage, detail) -> detail)
-      ]
+  string_field_obj "VerificationOutcomeInfrastructureUnavailable" "detail"
 
 let verification_outcome_not_reviewed_typ =
   Schema.obj "VerificationOutcomeNotReviewed"
@@ -271,10 +155,8 @@ let vo_as_superseded =
 let wrap_verification_outcome = function
   | Verification_run_registry.Approved { reason } -> Ok (vo_as_approved reason)
   | Verification_run_registry.Rejected { reason } -> Ok (vo_as_rejected reason)
-  | Verification_run_registry.Infrastructure_unavailable { stage; detail } ->
-      Ok
-        (vo_as_infrastructure_unavailable
-           (verification_infrastructure_stage_of stage, detail))
+  | Verification_run_registry.Infrastructure_unavailable { stage = _; detail } ->
+      Ok (vo_as_infrastructure_unavailable detail)
   | Verification_run_registry.Not_reviewed { gate; detail } -> (
       match Graphql_harness_health.harness_evaluation_gate_of_stored_string gate with
       | Error detail -> Error (Gql_field_error.Failed detail)
@@ -313,17 +195,6 @@ let verification_run_completed_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : verification_run_completed_view) ->
             c.vr_evaluator_runtime)
-      ; Schema.field "elapsedSeconds"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) ->
-            c.vr_elapsed_seconds)
-      ; Schema.field "tools"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_tool_observation_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : verification_run_completed_view) -> c.vr_tools)
       ]
 
 let verification_run_state_typ :
@@ -481,6 +352,21 @@ let gvr_state_as_running =
   Schema.add_type goal_verification_run_state_typ
     goal_verification_run_running_typ
 
+let verification_run_key_codec =
+  Graphql_connections.make_timed_id_key_codec ~prefix:"VerificationRun"
+
+let verification_run_key (run : Verification_run_registry.run) =
+  (run.started_at, run.verification_id)
+
+(* One Task's review runs in connection order. *)
+let task_review_runs (held : Graphql_request_context.memoized_verification_runs)
+    ~task_id =
+  held.mvr_runs
+  |> List.filter (fun (run : Verification_run_registry.run) ->
+         String.equal run.task_id task_id)
+  |> Graphql_connections.in_cursor_order ~codec:verification_run_key_codec
+       ~key_of:verification_run_key
+
 let goal_verification_review_run_key_codec =
   Graphql_connections.make_timed_id_key_codec ~prefix:"GoalVerificationReviewRun"
 
@@ -496,11 +382,19 @@ let goal_review_runs (live : Graphql_request_context.live_ctx) ~goal_id =
   |> Graphql_connections.in_cursor_order ~codec:goal_verification_review_run_key_codec
        ~key_of:goal_verification_review_run_key
 
-let goal_verification_review_run_total_count_doc =
+let review_run_total_count_doc ~owner ~kept =
   Printf.sprintf
-    "Count of this Goal's review runs that the verification-run registry still \
-     holds. Across every Goal the registry keeps the %d completed review runs \
+    "Count of this %s's review runs that the verification-run registry still \
+     holds. Across every %s the registry keeps the %d completed review runs \
      that started last and the runs still running in this server process. \
      Older completed runs leave this count as newer ones complete. A restart \
      drops the running ones until the verifier publishes them again."
-    Goal_verification_run_registry.max_completed_retained
+    owner owner kept
+
+let verification_run_total_count_doc =
+  review_run_total_count_doc ~owner:"Task"
+    ~kept:Verification_run_registry.max_completed_retained
+
+let goal_verification_review_run_total_count_doc =
+  review_run_total_count_doc ~owner:"Goal"
+    ~kept:Goal_verification_run_registry.max_completed_retained

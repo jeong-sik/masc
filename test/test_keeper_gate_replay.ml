@@ -29,14 +29,13 @@ let cleanup_dir dir =
   | Sys_error _ -> ()
 ;;
 
-let projected_model_text ~base_path
+let projected_model_text
     (message : Masc.Keeper_gate_replay.model_message) =
   match message.replay_evidence with
   | [] | _ :: _ :: _ -> Alcotest.fail "model message requires one replay evidence"
   | [ evidence ] ->
     (match
        Masc.Keeper_gate_replay.project_model_input
-         ~base_path
          evidence
          [ Agent_core.Types.user_msg message.text ]
      with
@@ -481,7 +480,7 @@ let test_applied_replay_result_is_model_visible () =
          false
          (String_util.contains_substring message.text "\"title\":\"durable\"");
        let evidence =
-         projected_model_text ~base_path message
+         projected_model_text message
          |> String.split_on_char '\n'
          |> List.rev
          |> List.hd
@@ -599,7 +598,7 @@ let test_large_replay_result_stays_reference_only () =
           Alcotest.fail "canonical replay evidence lost its typed artifact reference"
         | Tool_output.Invalid_normalized_artifact_ref { detail } ->
           Alcotest.failf "canonical replay artifact reference is invalid: %s" detail);
-       let projected = projected_model_text ~base_path message in
+       let projected = projected_model_text message in
        let projected_evidence =
          projected
          |> String.split_on_char '\n'
@@ -685,7 +684,6 @@ let test_multimodal_goal_projects_replay_reference () =
             raw_output);
        match
          Masc.Keeper_gate_replay.project_model_input
-           ~base_path
            evidence
            [ canonical_message ]
        with
@@ -736,7 +734,6 @@ let test_replay_projection_recovers_when_canonical_reference_is_absent () =
        in
        match
          Masc.Keeper_gate_replay.project_model_input
-           ~base_path
            evidence
            [ Agent_core.Types.user_msg "reference was dropped" ]
        with

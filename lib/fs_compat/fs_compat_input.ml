@@ -73,7 +73,7 @@ let with_open_impl ~before_close ~path ~open_input f =
   match with_open_result_impl ~before_close ~path ~open_input:open_result
     (fun input -> Ok (f input)) with
   | Ok value -> value
-  | Error impossible -> .
+  | Error _ -> .
 ;;
 
 let with_open ~path ~open_input f =

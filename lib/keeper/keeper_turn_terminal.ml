@@ -59,7 +59,7 @@ let of_disposition ?source ?summary ?next_action disposition =
 ;;
 
 let success () = make ~source:"turn_result" "success"
-let of_failure ~raw_error:_ err =
+let of_failure err =
   let source = "typed_error" in
   let code () = Keeper_agent_error.terminal_reason_code_of_core_error_typed err in
   let provider ?summary ?next_action () =

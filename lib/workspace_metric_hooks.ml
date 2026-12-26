@@ -9,7 +9,7 @@ let warn_telemetry_drop ~(event : Workspace_telemetry_drop_event.t) exn =
       ; "exception", `String exn_str
       ]
   in
-  Telemetry_observe.observe_silent ~kind:"workspace_telemetry_drop_log" (fun () ->
+  Telemetry_observe.observe_silent (fun () ->
     Log.Workspace.emit
       Log.Warn
       ~details
@@ -17,7 +17,7 @@ let warn_telemetry_drop ~(event : Workspace_telemetry_drop_event.t) exn =
          "telemetry/audit dropped (non-Eio context): %s/%s"
          event_family
          event_kind));
-  Telemetry_observe.observe_silent ~kind:"workspace_telemetry_drop_metric" (fun () ->
+  Telemetry_observe.observe_silent (fun () ->
     Otel_metric_store.inc_counter
       Otel_metric_store.metric_workspace_telemetry_drop
       ~labels:(Workspace_telemetry_drop_event.to_metric_labels event)
@@ -513,9 +513,8 @@ let install () =
        Verification_protocol.delete_verification_request ~config ~verification_id);
 
   Atomic.set Workspace_hooks.verification_notify_submit_fn
-    (fun config ~task ~assignee ~verification_id ~claim ->
+    (fun _config ~task ~assignee ~verification_id ~claim ->
        Verification_protocol.notify_submit_for_verification
-         ~config
          ~task
          ~assignee
          ~verification_id

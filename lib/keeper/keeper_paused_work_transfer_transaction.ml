@@ -150,7 +150,7 @@ let read_meta config keeper_name =
   | Ok (Some meta) -> Ok meta
 ;;
 
-let validate_source_owner request (meta : Keeper_meta_contract.keeper_meta) =
+let validate_source_owner (meta : Keeper_meta_contract.keeper_meta) =
   match
     Keeper_lifecycle_admission.state
       ~paused:meta.paused
@@ -160,7 +160,7 @@ let validate_source_owner request (meta : Keeper_meta_contract.keeper_meta) =
   | Keeper_lifecycle_admission.Paused _ -> Ok meta
 ;;
 
-let validate_target_owner request (meta : Keeper_meta_contract.keeper_meta) =
+let validate_target_owner (meta : Keeper_meta_contract.keeper_meta) =
   match
       Keeper_lifecycle_admission.state
         ~paused:meta.paused
@@ -220,9 +220,9 @@ let receipt_matches_request ~from_keeper ~to_keeper request receipt =
 
 let create_receipt config ~from_keeper ~to_keeper request =
   let* source_meta = read_meta config from_keeper in
-  let* source_meta = validate_source_owner request source_meta in
+  let* source_meta = validate_source_owner source_meta in
   let* target_meta = read_meta config to_keeper in
-  let* target_meta = validate_target_owner request target_meta in
+  let* target_meta = validate_target_owner target_meta in
   let* () = validate_source_queue config ~from_keeper request in
   let transfer : Keeper_paused_work_disposition_receipt.transfer_owner =
     { from_keeper

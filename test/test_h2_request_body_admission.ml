@@ -468,7 +468,7 @@ let with_gateway_and_switch ?(prepare_workspace=Fun.id) f =
                ~agent_name:None);
           Server_auth.For_testing.restore_server_state (Some state);
           let gateway =
-            Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env))
+            Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~sw ~clock:(Eio.Stdenv.clock env))
               ~trust_policy:(trust_policy ())
           in
           let handler h2_reqd =

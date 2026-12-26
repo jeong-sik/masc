@@ -5,10 +5,10 @@
 module Trail = Masc.Keeper_chat_tool_trail
 module Events = Masc.Keeper_chat_events
 
-let subject ~name ~args = Trail.tool_subject ~redact_text:Fun.id ~name ~args
+let subject ~args = Trail.tool_subject ~redact_text:Fun.id ~args
 
 let check_subject description ~args expected =
-  Alcotest.(check (option string)) description expected (subject ~name:"Tool" ~args)
+  Alcotest.(check (option string)) description expected (subject ~args)
 ;;
 
 (* --- subject ------------------------------------------------------------- *)
@@ -78,7 +78,7 @@ let test_subject_reaches_a_nested_identity () =
    the budget spent itself on. This is the pair that made it visible. *)
 let test_two_skills_from_one_source_read_apart () =
   let subject_of args =
-    subject ~name:"keeper_skill" ~args
+    subject ~args
   in
   let first =
     subject_of
@@ -149,7 +149,7 @@ let test_subject_partial_json () =
 
 let test_subject_keeps_path_tail () =
   let long = "repos/masc/" ^ String.concat "" (List.init 20 (fun _ -> "nested/")) ^ "target.ml" in
-  match subject ~name:"Read" ~args:(Printf.sprintf {|{"file_path":%S}|} long) with
+  match subject ~args:(Printf.sprintf {|{"file_path":%S}|} long) with
   | None -> Alcotest.fail "a long path should still name the call"
   | Some rendered ->
     Alcotest.(check bool) "keeps the file name" true (Filename.basename rendered = "target.ml");

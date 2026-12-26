@@ -507,8 +507,7 @@ let test_undecodable_primary_retains_wal_and_absence_recovers () =
       pending |> fun q -> Queue.enqueue q (stimulus "completed" 1.0)
               |> fun q -> Queue.enqueue q (stimulus "sibling" 2.0))
     |> require_ok "seed sibling sources";
-    let selection = select_queue_entry ~base_path ~keeper_name
-      ~now:3.0 ~ready:(fun _ -> true)
+    let selection = select_queue_entry ~base_path ~keeper_name ~ready:(fun _ -> true)
       |> require_ok "select" |> require_some "selection" in
     Persistence.terminalize_pending_turn_completed_result
       ~base_path ~keeper_name ~applied_at:4.0 ~selection ()
@@ -569,7 +568,6 @@ let test_durable_peek_ack_restart () =
       select_queue_entry
         ~base_path
         ~keeper_name
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "durable peek"
       |> require_some "durable selection"

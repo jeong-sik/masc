@@ -228,12 +228,11 @@ let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
        Log.Server.warn "world_memory curator index sync kept %s, which did not open: %s"
          entry_id reason)
     unread;
-  let* upserted, pruned, digest, digest_changed =
+  let* upserted, _, digest, digest_changed =
     Store.sync_index_batch ~base_path ~now ~actor:"world_curator"
       ~unread:(List.map fst unread) inputs
     |> Result.map_error Store.error_to_string
   in
-  let _ = pruned in
   Ok (upserted, digest, digest_changed)
 ;;
 

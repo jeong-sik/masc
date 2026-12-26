@@ -164,7 +164,6 @@ let check_ocamllsp_command_not_found ~path =
         ~sw
         ~servers:Lsp_process_manager.command_of_language
         ~lang_id:"ocaml"
-        ~workspace_root:path
         (Eio.Stdenv.process_mgr env)
     with
     | Error (Lsp_process_manager.Command_not_found "ocamllsp") -> ()

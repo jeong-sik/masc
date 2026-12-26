@@ -21,4 +21,4 @@ val render_tool_detail_rows : theme:Masc_tui_core.Theme.t -> lang:Masc_tui_core.
 
 val markdown_rows : ?rail_rgb:Masc_tui_core.Theme.rgb -> theme:Masc_tui_core.Theme.t -> width:int -> prefix:string -> cont_prefix:string -> prefix_fg:Masc_tui_core.Theme.rgb -> bg_rgb:Masc_tui_term.Color.rgb -> ?full_bleed_bg:bool -> ?embeds:Masc_tui_ui.Markdown.embed list -> string -> transcript_row list
 
-val draw_transcript_rows_arr : Masc_tui_term.Cell_grid.t -> rect:Masc_tui_core.Rect.t -> theme:Masc_tui_core.Theme.t -> model:Masc_tui_store.Model.t -> pad_x:int -> scroll:int -> transcript_row array -> unit
+val draw_transcript_rows_arr : Masc_tui_term.Cell_grid.t -> rect:Masc_tui_core.Rect.t -> theme:Masc_tui_core.Theme.t -> pad_x:int -> scroll:int -> transcript_row array -> unit

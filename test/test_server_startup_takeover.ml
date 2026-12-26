@@ -592,7 +592,7 @@ let test_base_path_lock_shares_one_lease_across_realpath_spellings () =
         (fun () ->
           let check_owner name = function
             | Server_startup_takeover.Owner_this_process _ -> ()
-            | owner ->
+            | _ ->
               Alcotest.failf
                 "%s observed an unexpected owner (expected this process)"
                 name

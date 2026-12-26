@@ -152,7 +152,7 @@ let update : type a value error.
                   |> Result.map_error (fun error -> Underlying_update_failed (append_error access error))
                   |> Result.map (fun () -> completed access value)) in
     run_blocking_private_file_transaction
-        ~label:"fs-compat-owned-private-file-update" ~path
+        ~label:"fs-compat-owned-private-file-update"
         (fun () -> with_append_path_mutex path transaction)
 
 let update_owned_private_file_durable_locked_result ?owner_uid ~ownership_root path decide =

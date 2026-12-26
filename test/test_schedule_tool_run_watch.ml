@@ -867,10 +867,8 @@ let test_a_row_names_the_turn_that_wrote_its_message () =
 let test_a_waiting_row_names_the_turn_that_wrote_its_message () =
   with_pooled_config
   @@ fun config ->
-  let meta = wake_target_meta config in
   let waiting (request : Schedule_domain.schedule_request) =
-    Keeper_world_observation.pending_board_event_of_scheduled_wake
-      ~meta ~post_id:"the-occurrence" ~arrived_at:1.
+    Keeper_world_observation.pending_board_event_of_scheduled_wake ~post_id:"the-occurrence" ~arrived_at:1.
       { occurrence_id = "the-occurrence"
       ; schedule_instance_id = request.schedule_instance_id
       ; schedule_id = request.schedule_id

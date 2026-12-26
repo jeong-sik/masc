@@ -303,8 +303,7 @@ let markdown_rows ?rail_rgb ~(theme : Theme.t) ~width ~prefix ~cont_prefix
       in
       head :: tail
 
-let draw_transcript_rows_arr grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~pad_x ~scroll (arr : transcript_row array) =
+let draw_transcript_rows_arr grid ~(rect : Rect.t) ~(theme : Theme.t) ~pad_x ~scroll (arr : transcript_row array) =
   let total = Array.length arr in
   if Rect.is_empty rect || total = 0 then ()
   else

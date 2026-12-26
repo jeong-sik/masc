@@ -563,7 +563,7 @@ let add_routes router =
                 reqd
             | Ok (limit, offset) ->
               let base = base_path_of_state state in
-              (match resolve_ide_scope_for_query ~state ~uri with
+              (match resolve_ide_scope_for_query ~uri with
                | Error err -> respond_ide_error ~status:`Bad_request ~request err reqd
                | Ok scope ->
                  (let reads_keeper =

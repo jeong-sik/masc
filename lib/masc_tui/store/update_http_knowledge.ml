@@ -18,7 +18,7 @@ let board_feed ~now ~filter
           m with
           knowledge = Knowledge_board_store.apply_board ~observed_at:now feed m.knowledge;
         }
-        |> Pulse_scorecard.sync_effective_scorecard ~now
+        |> Pulse_scorecard.sync_effective_scorecard
       in
       let next, thread_cmds =
         if

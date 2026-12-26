@@ -42,7 +42,6 @@ let context_of_agent_core_checkpoint (cp : Agent_core.Checkpoint.t) : working_co
   context_of_turn_history (Keeper_turn_history.Full cp)
 
 let checkpoint_for_persistence
-    ~base_path:_
     ~(session : session_context)
     ~(agent_name : string)
     ~(ctx : working_context)
@@ -69,7 +68,6 @@ let checkpoint_for_persistence
       }
 
 let save_agent_core_checkpoint_classified
-    ~base_path
     ~keeper_name
     ~session
     ~agent_name
@@ -77,7 +75,6 @@ let save_agent_core_checkpoint_classified
   =
   match
     checkpoint_for_persistence
-      ~base_path
       ~session
       ~agent_name
       ~ctx
@@ -99,7 +96,6 @@ let save_agent_core_checkpoint_classified
      | Error error -> Error (Persistence_error error))
 
 let save_agent_core_checkpoint
-    ~base_path
     ~keeper_name
     ~session
     ~agent_name
@@ -107,7 +103,6 @@ let save_agent_core_checkpoint
   =
   match
     save_agent_core_checkpoint_classified
-      ~base_path
       ~keeper_name
       ~session
       ~agent_name

@@ -1089,7 +1089,7 @@ let test_tool_document_audio_degrade_without_declared_capability () =
      | [ ToolResult { content_blocks = Some [ Text _; _; Text text; _ ]; _ } ] ->
        text = doc_omission
      | _ -> false);
-  let inline_messages, inline_count =
+  let _, inline_count =
     Api_common.degrade_document_messages
       ~wire_form:Api_common.Document_inline_data
       ~supports_document_input:false messages

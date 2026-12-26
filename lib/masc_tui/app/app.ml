@@ -2092,8 +2092,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                         ~bytes_emitted:diff_stats.bytes_emitted !scheduler
                 | Frame_scheduler.Skip_backpressure _ ->
                     scheduler :=
-                      Frame_scheduler.record_skipped_backpressure
-                        ~now_ns:now_after_ns !scheduler
+                      Frame_scheduler.record_skipped_backpressure !scheduler
                 | Frame_scheduler.Wait_until _ | Frame_scheduler.Sleep_idle -> ());
 
                 (* 6. Sleep until next monotonic deadline or Wake_bell ring.

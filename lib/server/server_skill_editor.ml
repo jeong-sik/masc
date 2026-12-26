@@ -493,8 +493,8 @@ let authoring_tools_to_yojson descriptors =
          ; "tools", `List (List.map snd tools) ]
 ;;
 
-let validate_source ~descriptors ~directory source_text =
-  Keeper_skill_catalog.validate_authored_source ~descriptors ~directory source_text
+let validate_source ~directory source_text =
+  Keeper_skill_catalog.validate_authored_source ~directory source_text
   |> Result.map_error (function
     | Keeper_skill_catalog.Source_too_large { bytes; max_bytes } ->
       Source_too_large { bytes; max_bytes }
@@ -504,8 +504,8 @@ let validate_source ~descriptors ~directory source_text =
 
 let near_miss_diagnostics _skill = [] ;;
 
-let validate_candidate ~descriptors target reference source_text =
-  let* skill = validate_source ~descriptors ~directory:target.entry.directory source_text in
+let validate_candidate target reference source_text =
+  let* skill = validate_source ~directory:target.entry.directory source_text in
   let candidate_reference =
     Skill_reference.make
       ~identity:reference.Skill_reference.identity
@@ -530,11 +530,11 @@ let load ~base_path reference =
     }
 ;;
 
-let preview ~descriptors ~base_path reference ~source_text =
+let preview ~base_path reference ~source_text =
   let* target = resolve_target ~base_path reference in
   let* _, actual = read_current target in
   let* () = require_expected_revision reference actual in
-  validate_candidate ~descriptors target reference source_text
+  validate_candidate target reference source_text
 ;;
 
 let with_path_lock path f =
@@ -564,7 +564,7 @@ let shadow_winner snapshot identity =
     (Skill_catalog_snapshot.shadows snapshot)
 ;;
 
-let save ~descriptors ~base_path ~reference ~source_text ~refresh =
+let save ~base_path ~reference ~source_text ~refresh =
   let* initial_target = resolve_target ~base_path reference in
   if initial_target.access = Read_only
   then Error Source_read_only
@@ -576,7 +576,7 @@ let save ~descriptors ~base_path ~reference ~source_text ~refresh =
       else
         let* current_source, actual = read_current target in
         let* () = require_expected_revision reference actual in
-        let* preview = validate_candidate ~descriptors target reference source_text in
+        let* preview = validate_candidate target reference source_text in
         if String.equal current_source source_text
         then
           Ok
@@ -660,13 +660,13 @@ let find_writable_source snapshot source_id =
 
 type expected_kind = Instruction_kind | Composition_kind
 
-let preview_new ~expected_kind ~descriptors ~source_id ~package_id source_text =
+let preview_new ~expected_kind ~source_id ~package_id source_text =
   let* parsed_package_id =
     Skill_reference.package_id_of_directory package_id
     |> Result.map_error (fun error ->
       Invalid_package_id (Skill_reference.package_id_error_to_string error))
   in
-  let* skill = validate_source ~descriptors ~directory:package_id source_text in
+  let* skill = validate_source ~directory:package_id source_text in
   let* () = match expected_kind, skill.surface with
     | None, _ | Some Instruction_kind, Keeper_skill_catalog.Instruction -> Ok ()
     | Some Composition_kind, Keeper_skill_catalog.Instruction ->
@@ -754,9 +754,9 @@ let with_missing_source_root_created ~base_path ~refresh snapshot source_id =
         | Ok (_ : Skill_catalog_snapshot_service.publication) -> current_snapshot ~base_path))
 ;;
 
-let create ~expected_kind ~descriptors ~base_path ~source_id ~package_id ~source_text ~refresh =
+let create ~expected_kind ~base_path ~source_id ~package_id ~source_text ~refresh =
   let* snapshot = current_snapshot ~base_path in
-  let* preview = preview_new ~expected_kind ~descriptors ~source_id ~package_id source_text in
+  let* preview = preview_new ~expected_kind ~source_id ~package_id source_text in
   let* snapshot = with_missing_source_root_created ~base_path ~refresh snapshot source_id in
   let* source_root = find_writable_source snapshot source_id in
   let package_dir = Filename.concat source_root package_id in

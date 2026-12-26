@@ -167,7 +167,7 @@ let register
   let clock = Eio.Stdenv.clock env in
   let router =
     router
-    |> Server_routes_http.add_routes_with_transport ~port:0 ~host:"" ~sw ~transport_sw ~clock
+    |> Server_routes_http.add_routes_with_transport ~sw ~transport_sw ~clock
     |> Server_route.get Server_route.Always_public Server_health_paths.health (health ~base_path login)
     |> Server_route.Serving.get Server_route.Always_public Server_health_paths.liveness liveness
     |> Server_route.get

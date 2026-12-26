@@ -117,7 +117,7 @@ let with_fixture f =
     let trust_policy = require_ok Server_request_authority.trust_policy_error_to_string
       (Server_request_authority.make_trust_policy ~bind_host:"localhost"
         ~bind_port:8935 ~https_port:None ~explicit_base_url:None) in
-    let gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
+    let gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
     (* Every answer comes at once, far inside the 90 s flush bound. *)
     let handler h2_reqd = gateway
       ~stream_end:(Masc.Http_h2_stream.Stream_end.create ~stream_sw:sw ~clock:(Eio.Stdenv.clock env)

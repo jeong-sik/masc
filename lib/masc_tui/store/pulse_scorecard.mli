@@ -36,6 +36,6 @@ val pulse_hero_metrics : Model.t -> pulse_hero_metrics
     can answer, each from the reading that has it. A screen draws one that is
     missing here as missing. *)
 
-val sync_effective_scorecard : now:Clock.Mono.t -> Model.t -> Model.t
+val sync_effective_scorecard : Model.t -> Model.t
 (** Project {!effective_scorecard} back onto [fleet.shell.scorecard_24h] when
     shell is loaded so Pulse views read consistent metrics. *)

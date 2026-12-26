@@ -63,7 +63,7 @@ let simulate_tool_call () = compute_intensive ()
 
 (** One warm-up iteration per workload to amortise JIT cold-start,
     page-fault, and cache-cold noise before the timed runs. *)
-let warmup clock dm =
+let warmup clock =
   Eio.Switch.run (fun sw ->
     let p =
       Eio.Fiber.fork_promise ~sw (fun () ->
@@ -157,7 +157,7 @@ let () =
   Eio_main.run (fun env ->
     let dm = Eio.Stdenv.domain_mgr env in
     let clock = Eio.Stdenv.clock env in
-    warmup clock dm;
+    warmup clock;
     Printf.printf "scenario,workload,keeper_count,domain_count,wall_clock_s,run\n%!";
     (* ── Pure IO ──────────────────────────────────────────── *)
     for k = 0 to Array.length keeper_counts - 1 do

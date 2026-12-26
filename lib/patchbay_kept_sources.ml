@@ -203,7 +203,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                        (* Running the other effects tells the screens. With
                           none, the line just written is told here. *)
                        match others with
-                       | [] -> Patchbay_routing.broadcast_patchbay_updated ~effect_count:1
+                       | [] -> Patchbay_routing.broadcast_patchbay_updated ()
                        | _ :: _ ->
                            let (_ :
                                  (Patchbay_engine.dispatched_effect

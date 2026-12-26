@@ -106,7 +106,7 @@ module For_testing : sig
 
   val commit_original : config:Workspace_utils_backend_setup.config -> task:Masc_domain.task ->
     store:Verifier_review_owner.store -> attempt:int -> installation_id:string -> package_id:string ->
-    verification_id:string -> notes:string -> (unit, string) result
+    verification_id:string -> (unit, string) result
   (** The actual host commitment adapter, including original-intent validation,
       authoritative Task readback and the domain verdict boundary. *)
 
@@ -121,7 +121,7 @@ module For_testing : sig
       (unit, commit_apply_error) result) ->
     config:Workspace_utils_backend_setup.config -> task:Masc_domain.task ->
     store:Verifier_review_owner.store -> attempt:int -> installation_id:string -> package_id:string ->
-    verification_id:string -> notes:string -> (unit, string) result
+    verification_id:string -> (unit, string) result
   (** The same private production commitment runner, with scoped effect wrappers
       for measuring calls that delegate to [observe_original]/[apply_original].
       Production is fixed to those real effects; no global hook is installed. *)

@@ -133,7 +133,7 @@ let tell_presenter t db (now : Presenters.t) presenter ~edition items ~at =
       "items", Option.fold items ~none:`Null ~some:texts; tools ]
     ~key:(String.concat ":" [ Alert.wire; channel; edition ]) ~returns ~at ()
 
-let tell_editor t db channel (editor, binding) reason ~edition items ?coalesce ~at () =
+let tell_editor db channel (editor, binding) reason ~edition items ?coalesce ~at () =
   Signals.post db ~binding Radio_signals_laws.Newsroom_brief
     [ "source", `String Alert.editorial; "channel", `String channel; "recipient", `String editor;
       "reason", `String reason; "edition", `String edition; "items", items; tools ]
@@ -150,11 +150,11 @@ let call t db config (now : Presenters.t) presenter desk ~at (call : string Laws
   | Review items, Some desk ->
     let items = texts (List.sort String.compare items) in
     let* edition = Signal.digest [ items ] in
-    Result.map Option.some (tell_editor t db channel desk Alert.review ~edition items ~at ())
+    Result.map Option.some (tell_editor db channel desk Alert.review ~edition items ~at ())
   | Silent, Some desk ->
     let* edition = today config ~at in
     Result.map Option.some
-      (tell_editor t db channel desk Alert.unavailable ~edition `Null ~coalesce:(Alert.unavailable ^ ":" ^ channel) ~at ())
+      (tell_editor db channel desk Alert.unavailable ~edition `Null ~coalesce:(Alert.unavailable ^ ":" ^ channel) ~at ())
 
 (* Whether the editor is new here, or nobody was here last time. *)
 let comes_to_the_desk db channel desk =

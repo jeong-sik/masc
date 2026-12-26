@@ -302,7 +302,7 @@ let fail_once_on_write_stage expected =
 
 let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
   with_eio_env
-  @@ fun env ->
+  @@ fun _env ->
   let base_path = temp_dir "keeper-msg-reservation-collision-" in
   Fun.protect
     ~finally:(fun () ->
@@ -1509,12 +1509,12 @@ let test_voice_output_turn_serializes_speakers () =
   let second_done, notify_second_done = Eio.Promise.create () in
   let second_entered = Atomic.make false in
   Eio.Fiber.fork ~sw (fun () ->
-    Voice_bridge_core.with_voice_output_turn ~agent_id:"first" (fun () ->
+    Voice_bridge_core.with_voice_output_turn (fun () ->
       Eio.Promise.resolve notify_first_entered ();
       Eio.Promise.await release_first));
   Eio.Promise.await first_entered;
   Eio.Fiber.fork ~sw (fun () ->
-    Voice_bridge_core.with_voice_output_turn ~agent_id:"second" (fun () ->
+    Voice_bridge_core.with_voice_output_turn (fun () ->
       Atomic.set second_entered true;
       Eio.Promise.resolve notify_second_done ()));
   for _ = 1 to 10 do

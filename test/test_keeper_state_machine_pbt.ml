@@ -98,7 +98,6 @@ let check_invariants_sequence events =
       let new_state = apply_event_sim prev_state event in
       let violations = IC.check_step_invariants
           ~prev_phase:prev_state.phase
-          ~prev_conditions:prev_state.conditions
           ~prev_restart_count:prev_state.restart_count
           ~new_phase:new_state.phase
           ~new_conditions:new_state.conditions

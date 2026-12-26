@@ -186,7 +186,7 @@ let parse_json_response body =
 ;;
 
 (** Make a single HTTP POST request to the Voice MCP server. *)
-let single_voice_mcp_call ~net:_ ~uri ~headers_list ~body_str =
+let single_voice_mcp_call ~uri ~headers_list ~body_str =
   match
     Masc_http_client.post_sync ~url:(Uri.to_string uri)
       ~headers:headers_list ~body:body_str ()
@@ -242,7 +242,7 @@ let extract_mcp_result json =
   | e -> Error (Printf.sprintf "Parse error: %s" (Printexc.to_string e))
 ;;
 
-let call_voice_mcp_endpoint ~clock ~net ~endpoint ~tool_name ~arguments =
+let call_voice_mcp_endpoint ~clock ~endpoint ~tool_name ~arguments =
   let uri =
     match Voice_runtime_overlay.session_mcp_url_of_endpoint endpoint with
     | Ok url -> Uri.of_string url
@@ -265,7 +265,7 @@ let call_voice_mcp_endpoint ~clock ~net ~endpoint ~tool_name ~arguments =
       Option.value endpoint.timeout_seconds ~default:(request_timeout_seconds ())
     in
     with_timeout ~clock ~timeout (fun () ->
-      single_voice_mcp_call ~net ~uri ~headers_list ~body_str)
+      single_voice_mcp_call ~uri ~headers_list ~body_str)
   in
   operation ()
 ;;
@@ -484,13 +484,12 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                   | Voice_runtime_overlay.By_mcp_tool ->
                     let voice = voice () in
                     answer
-                      (match Eio_context.get_clock_opt (), Eio_context.get_net_opt () with
-                       | Some clock, Some net ->
-                         with_voice_output_turn ~agent_id (fun () ->
+                      (match Eio_context.get_clock_opt () with
+                       | Some clock ->
+                         with_voice_output_turn (fun () ->
                            match
                              call_voice_mcp_endpoint
                                ~clock
-                               ~net
                                ~endpoint
                                ~tool_name:"agent_speak"
                                ~arguments:
@@ -505,7 +504,7 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                            | Ok json ->
                              Result.map (fun _ -> mcp_spoke_detail ~voice)
                                (extract_mcp_result json))
-                       | None, _ | _, None ->
+                       | None ->
                          Error
                            "no event loop is running in this process to bound the MCP \
                             call with")
@@ -518,9 +517,7 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
 
 (** Get voice configuration for an agent *)
 let attempt_tts_endpoint
-      ~sw
       ~clock
-      ~net
       ~account_request
       ~agent_id
       ~message
@@ -545,7 +542,7 @@ let attempt_tts_endpoint
     let* audio_file = allocate_audio_file ~format:(clip_format_for_kind endpoint.Voice_config.kind) in
     (match
        with_pending_clip audio_file (fun ~on_opened ->
-         let* file_size =
+         let* (_ : int) =
            match adapter.transport with
            | Voice_runtime_overlay.Macos_say
            | Voice_runtime_overlay.Espeak_ng ->
@@ -585,10 +582,10 @@ let attempt_tts_endpoint
          in
          (* The player records dedup before it starts. Do not retry a
             cancelled playback or remove a clip handed to macOS open. *)
-         let playback = run_local_playback ~on_opened ~sw ~agent_id ~message ~audio_file () in
-         Ok (file_size, playback))
+         let playback = run_local_playback ~on_opened ~agent_id ~message ~audio_file () in
+         Ok playback)
      with
-     | Ok (file_size, playback_result) ->
+     | Ok playback_result ->
        (match playback_result with
         | `Dedup_hit ->
           remove_quietly audio_file;
@@ -620,7 +617,7 @@ let attempt_tts_endpoint
                     ]
                     @ audio_payload_fields ~audio_file ~audio_device))
                endpoint)
-        | `Opened handoff_seconds ->
+        | `Opened _ ->
           Ok
             (append_provider_metadata
                (`Assoc
@@ -668,11 +665,10 @@ let attempt_tts_endpoint
         ; "priority", `Int priority
         ]
     in
-    with_voice_output_turn ~agent_id (fun () ->
+    with_voice_output_turn (fun () ->
       match
         call_voice_mcp_endpoint
           ~clock
-          ~net
           ~endpoint
           ~tool_name:"agent_speak"
           ~arguments:args
@@ -698,9 +694,7 @@ let attempt_tts_endpoint
     clip so the dashboard can play the utterance. The MCP server still
     owns local playback; the HTTP clip is dashboard-only. *)
 let agent_speak_json
-      ~sw
       ~clock
-      ~net
       ~account_request
       ~agent_id
       ~message
@@ -760,9 +754,7 @@ let agent_speak_json
         | endpoint :: rest ->
           (match
              attempt_tts_endpoint
-               ~sw
                ~clock
-               ~net
                ~account_request
                ~agent_id
                ~message
@@ -803,9 +795,7 @@ let agent_speak_json
 ;;
 
 let agent_speak
-      ~sw
       ~clock
-      ~net
       ~account_request
       ~agent_id
       ~message
@@ -816,9 +806,7 @@ let agent_speak
   =
   match
     agent_speak_json
-      ~sw
       ~clock
-      ~net
       ~account_request
       ~agent_id
       ~message

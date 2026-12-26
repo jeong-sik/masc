@@ -10,7 +10,6 @@ let microvm_profile_check (meta : keeper_meta) =
 let build_microvm_endpoint
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
-      ~container_root
       ~uid
       ~gid
       ~container_name
@@ -21,8 +20,7 @@ let build_microvm_endpoint
     let gh_config_dir =
       Keeper_github_identity.container_config_dir
         ~container_masc_dir:
-          (Keeper_sandbox_runtime_setup.container_masc_dir
-             ~container_root)
+          Keeper_sandbox_runtime_setup.container_masc_dir
         ~keeper_name:meta.name
     in
     let injected_env = identity_environment in

@@ -85,7 +85,7 @@ let test_a_settle_racing_the_timeout_is_the_answer_it_counts () =
             { Registry.answered_total = 1; timed_out_total = 0 } (totals registry)))
 
 let test_a_failed_settle_counts_nothing () =
-  with_env (fun ~clock ->
+  with_env (fun ~clock:_ ->
       let registry = Registry.create () in
       check bool "nothing was waiting" false
         (Registry.settle registry ~keeper_name:keeper ~tool_call_id:"nope"

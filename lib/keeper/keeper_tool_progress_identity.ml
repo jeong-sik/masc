@@ -177,7 +177,7 @@ let memory_identity_fingerprint = function
     digest_json (`Assoc [ "tool", `String "retract"; "memory_id", `String memory_id ])
 ;;
 
-let digest_tool_input ~tool_name:_ input =
+let digest_tool_input input =
   Some (digest_json (redacted_input input))
 ;;
 
@@ -219,7 +219,7 @@ let compute_tool_io ~base_path ~tool_name ~input ~output_text =
     let fingerprint = memory_identity_fingerprint identity in
     Some { input_fingerprint = fingerprint; output_fingerprint = fingerprint }
   | None ->
-    (match digest_tool_input ~tool_name input, evidence_fingerprint evidence with
+    (match digest_tool_input input, evidence_fingerprint evidence with
      | Some input_fingerprint, Some output_fingerprint ->
        Some { input_fingerprint; output_fingerprint }
      | None, _ | _, None -> None)

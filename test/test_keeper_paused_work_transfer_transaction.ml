@@ -7,8 +7,8 @@ module Receipt = Keeper_paused_work_disposition_receipt
 module Transaction = Keeper_paused_work_transfer_transaction
 
 (* The production peek, read back as the exact pending selection. *)
-let select_ready ~now ~ready state =
-  Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
+let select_ready ~ready state =
+  Option.bind (Keeper_event_queue_state.peek_when ~ready state) (fun source ->
     List.find_opt
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
          Keeper_event_queue.stimulus_identity_equal selection.source source)
@@ -16,9 +16,9 @@ let select_ready ~now ~ready state =
 ;;
 
 (* The production loader with the production peek. *)
-let select_queue_entry ~base_path ~keeper_name ~now ~ready =
+let select_queue_entry ~base_path ~keeper_name ~ready =
   Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
-  |> Result.map (select_ready ~now ~ready)
+  |> Result.map (select_ready ~ready)
 ;;
 
 let test_switch : Eio.Switch.t option ref = ref None
@@ -155,7 +155,6 @@ let with_transfer_lane ?(source_of = Fun.id) f =
          Persistence.load_state_result ~base_path ~keeper_name:from_keeper
          |> require_ok "load transfer source incarnation"
          |> select_ready
-              ~now:(Unix.gettimeofday ())
               ~ready:(Queue.stimulus_identity_equal source)
          |> require_some "select transfer source"
          |> fun selection -> selection.admitted_revision
@@ -460,7 +459,6 @@ let test_replay_after_target_consumption_has_no_second_effect () =
       select_queue_entry
         ~base_path
         ~keeper_name:to_keeper
-        ~now:(Unix.gettimeofday ())
         ~ready:(fun _ -> true)
       |> require_ok "peek transferred target source"
       |> require_some "transferred target selection"
@@ -517,7 +515,6 @@ let test_later_identical_source_transfers_as_new_incarnation () =
     select_queue_entry
       ~base_path
       ~keeper_name:to_keeper
-      ~now:(Unix.gettimeofday ())
       ~ready:(Queue.stimulus_identity_equal request.source)
     |> require_ok "select first target incarnation"
     |> require_some "first target incarnation"
@@ -535,7 +532,6 @@ let test_later_identical_source_transfers_as_new_incarnation () =
     select_queue_entry
       ~base_path
       ~keeper_name:from_keeper
-      ~now:(Unix.gettimeofday ())
       ~ready:(Queue.stimulus_identity_equal request.source)
     |> require_ok "select later source incarnation"
     |> require_some "later source incarnation"

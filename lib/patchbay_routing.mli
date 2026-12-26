@@ -106,7 +106,7 @@ val next_event_id : prefix:string -> string
 
 val config_root_of : Workspace.config -> string
 
-val broadcast_patchbay_updated : effect_count:'a -> unit
+val broadcast_patchbay_updated : unit -> unit
 
 type host_emit =
   happened_at:float ->

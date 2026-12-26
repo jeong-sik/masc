@@ -199,7 +199,7 @@ let public_fs_edit_call
     ~args
     ()
 
-let seed_single_playground_repo ~config ~(meta : Keeper_meta_contract.keeper_meta) playground =
+let seed_single_playground_repo ~config playground =
   let repo = Filename.concat playground "repos/masc" in
   ensure_dir (Filename.concat repo ".git");
   let repository : Repo_manager_types.repository =
@@ -1536,7 +1536,7 @@ let test_tab_only_mode_is_rejected () =
 
 let test_public_edit_file_uses_explicit_repo_path () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
-  let repo = seed_single_playground_repo ~config ~meta playground in
+  let repo = seed_single_playground_repo ~config playground in
   let path = Filename.concat repo "lib/src.ml" in
   ensure_dir (Filename.dirname path);
   Fs_compat.save_file path "let x = 1\n";
@@ -1563,7 +1563,7 @@ let test_public_edit_file_uses_explicit_repo_path () =
    patch contract and the file keeps its bytes. *)
 let test_public_edit_with_content_key_never_overwrites () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
-  let repo = seed_single_playground_repo ~config ~meta playground in
+  let repo = seed_single_playground_repo ~config playground in
   let path = Filename.concat repo "lib/src.ml" in
   ensure_dir (Filename.dirname path);
   Fs_compat.save_file path "let x = 1\n";
@@ -1606,7 +1606,7 @@ let test_edit_translation_pins_patch_even_with_content () =
 
 let test_public_write_file_uses_explicit_repo_path () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
-  let repo = seed_single_playground_repo ~config ~meta playground in
+  let repo = seed_single_playground_repo ~config playground in
   let path = Filename.concat repo "lib/generated.ml" in
   let raw =
     public_fs_edit_call

@@ -64,20 +64,12 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
     const button = btnRefs.current[selectedIndex]
     const row = button?.parentElement
     if (!button || !row || getComputedStyle(row).overflowX !== 'auto') return
-    const reveal = () => {
-      if (row.scrollWidth <= row.clientWidth) return
-      const item = button.getBoundingClientRect()
-      const left = row.getBoundingClientRect().left + row.clientLeft
-      const right = left + row.clientWidth
-      if (item.left < left) row.scrollLeft += item.left - left
-      else if (item.right > right) row.scrollLeft += item.right - right
-    }
-    reveal()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(reveal)
-    observer.observe(row)
-    observer.observe(button)
-    return () => observer.disconnect()
+    if (row.scrollWidth <= row.clientWidth) return
+    const item = button.getBoundingClientRect()
+    const left = row.getBoundingClientRect().left + row.clientLeft
+    const right = left + row.clientWidth
+    if (item.left < left) row.scrollLeft += item.left - left
+    else if (item.right > right) row.scrollLeft += item.right - right
   }, [selectedIndex, value])
 
   const selectByIndex = (idx: number) => {

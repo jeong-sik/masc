@@ -819,8 +819,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       const section = container.querySelector('[data-testid="personal-provider-accounts-section"]')
       expect(section?.querySelector('[data-testid="person-connect-list"]')).toBeTruthy()
       expect(section?.querySelector('[data-testid="person-connect-row"]')).toBeNull()
-      expect(section?.textContent).toContain('연결한 계정이 없습니다.')
-      expect(section?.textContent).not.toContain('아래에서 연결하세요.')
+      expect(section?.querySelector('[data-testid="person-connect-list"] button')).toBeNull()
     })
   })
 

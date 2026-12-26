@@ -26,8 +26,8 @@ let message_phase_of_string = function
    Commentary still streams but is never the reply, so a turn whose only
    messages are commentary has none. A partial answer, an absent or null
    phase and an unrecognized one are fallbacks, as every message was before
-   the member existed: {!terminal_result} takes the newest fallback when no
-   final answer came. *)
+   the member existed: {!Runtime_codex_messages.reply} takes the newest fallback
+   when no final answer came. *)
 type reply_candidacy =
   | Final_reply
   | Fallback_reply
@@ -71,6 +71,31 @@ let agent_message_content_of_item ~stage item =
        item is valid protocol but is not a visible assistant-message candidate. *)
     let* message_text = Runtime_codex_error.required_string_any stage "text" fields in
     Ok (Some { message_id; declared_phase; message_text })
+;;
+
+let agent_messages_of_items ~stage items =
+  let+ messages = Masc_result_list.map (agent_message_content_of_item ~stage) items in
+  List.filter_map Fun.id messages
+;;
+
+let reasoning_of_item ~stage item =
+  let* fields = assoc_at stage item in
+  let* item_id = required_string stage "id" fields in
+  let text name = function
+    | `String text -> Ok text
+    | _ -> Runtime_codex_error.protocol_error stage (name ^ " entries must be strings")
+  in
+  let parts name part =
+    match List.assoc_opt name fields with
+    | None -> Ok []
+    | Some (`List values) ->
+      let+ texts = Masc_result_list.map (text name) values in
+      List.mapi (fun index text -> part index, text) texts
+    | Some _ -> Runtime_codex_error.protocol_error stage (name ^ " must be an array")
+  in
+  let* summary = parts "summary" (fun index -> Runtime_codex_turn.Summary index) in
+  let+ content = parts "content" (fun index -> Runtime_codex_turn.Content index) in
+  item_id, summary @ content
 ;;
 
 (* Model items and host-owned dynamic calls do not prove a native effect.
@@ -159,15 +184,24 @@ let decode_codex_image_payload ?declared_mime raw =
       Some (mime_type, data_bytes)
 ;;
 
-let decode_image_generation_item ?(fallback_idx = 0) (item : Yojson.Safe.t) : Runtime_codex_turn.media_output option =
+let own_id = function
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields with
+     | Some (`String id) when String.trim id <> "" -> Some (String.trim id)
+     | Some _ | None -> None)
+  | _ -> None
+;;
+
+(* An image without an id of its own is named by [unnamed]. *)
+let image_of_item ~unnamed (item : Yojson.Safe.t) : Runtime_codex_turn.media_output option =
   match item with
   | `Assoc fields ->
     (match List.assoc_opt "type" fields with
      | Some (`String "imageGeneration") ->
        let item_id =
-         match List.assoc_opt "id" fields with
-         | Some (`String s) when String.trim s <> "" -> String.trim s
-         | _ -> Printf.sprintf "image_generation_%d" fallback_idx
+         match own_id item with
+         | Some id -> id
+         | None -> Printf.sprintf "image_generation_%d" unnamed
        in
        let declared_mime =
          match
@@ -211,7 +245,16 @@ let decode_image_generation_item ?(fallback_idx = 0) (item : Yojson.Safe.t) : Ru
   | _ -> None
 ;;
 
-let decode_image_generation_item_for_tests item = decode_image_generation_item item
+let decode_image_generation_item = image_of_item ~unnamed:0
+
+let images_of_items items =
+  let image unnamed item =
+    match image_of_item ~unnamed item with
+    | Some _ as image when Option.is_none (own_id item) -> unnamed + 1, image
+    | (Some _ | None) as image -> unnamed, image
+  in
+  List.fold_left_map image 0 items |> snd |> List.filter_map Fun.id
+;;
 
 (* An item the app-server executes outside the model stream: it opens with
    [item/started], may write nothing while it runs, and closes with
@@ -258,15 +301,6 @@ let tool_item_of_item ~stage item =
   | Unclassified_item kind -> tool_item ~observation:(built_in kind)
 ;;
 
-let active_turn_item ~stage ~thread_id ~turn_id params =
-  let* fields = assoc_at stage params in
-  let* item_thread_id = required_string stage "threadId" fields in
-  let* item_turn_id = required_string stage "turnId" fields in
-  if item_thread_id <> thread_id || item_turn_id <> turn_id
-  then Runtime_codex_error.protocol_error stage "item identity does not match the active turn"
-  else required_member stage "item" fields
-;;
-
 let native_completion_of_item ~stage ~kind item =
   let* fields = assoc_at stage item in
   let* outcome = match kind with
@@ -295,35 +329,4 @@ let native_completion_of_item ~stage ~kind item =
       | Compaction_item | Dynamic_tool_item | Unclassified_item _), _ -> Ok None
   in
   Ok ({outcome; exit_code} : Runtime_native_tools.completion)
-;;
-
-(* The terminal list's newest final answer and newest fallback, whether it
-   lists an agent message, and whether it lists one that no [item/completed]
-   in [notified] reported: such a message completed at a point this client
-   never saw. *)
-let messages_of_items ~stage ~notified = function
-  | `List items ->
-    let rec loop final fallback completed unnotified = function
-      | [] -> Ok (final, fallback, completed, unnotified)
-      | item :: rest ->
-        let* message = agent_message_content_of_item ~stage item in
-        (match message with
-         | None -> loop final fallback completed unnotified rest
-         | Some { message_id; declared_phase; message_text } ->
-           let unnotified =
-             unnotified
-             || (match message_id with
-                 | Some item_id -> not (Hashtbl.mem notified item_id)
-                 | None -> true)
-           in
-           if String.trim message_text = ""
-           then loop final fallback true unnotified rest
-           else (
-             match reply_candidacy declared_phase with
-             | Final_reply -> loop (Some message_text) fallback true unnotified rest
-             | Fallback_reply -> loop final (Some message_text) true unnotified rest
-             | Not_a_reply -> loop final fallback true unnotified rest))
-    in
-    loop None None false false items
-  | _ -> Runtime_codex_error.protocol_error stage "turn items must be an array"
 ;;

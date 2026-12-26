@@ -32,8 +32,8 @@ interface Page {
   readonly figures: Facts['figures']
   /** The size that most of its letters have. */
   readonly body: number
-  /** The lines of the largest words before the fold, and what bounds them. */
-  readonly title: { readonly lines: readonly Line[]; readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | undefined
+  /** The lines of the largest words before the fold, the faces that their styles ask for, and what bounds them. */
+  readonly title: { readonly lines: readonly Line[]; readonly faces: string; readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | undefined
   /** What the styles come to, without what every element begins with. */
   readonly styles: readonly Readonly<Record<string, string>>[]
 }
@@ -51,20 +51,20 @@ function mostOf<K>(pairs: Iterable<readonly [K, number]>): K | undefined {
 function pageOf({ frame, whole, facts, palette, worn }: Looked): Page {
   const lines = facts.lines.filter(l => !l.drawn && l.w > 0), boxes = facts.boxes.filter(b => !b.inline), fold = Math.min(frame.height, whole.height), all = whole.width * whole.height
   const first = lines.filter(l => l.y < fold), largest = first.reduce<Line | undefined>((most, l) => (!most || l.size > most.size ? l : most), undefined)
-  const words = largest ? first.filter(l => l.block === largest.block) : []
+  const words = largest ? first.filter(l => l.block === largest.block) : [], at = largest && facts.blocks[largest.block]?.at
   const coloured = [...lines.map(l => [l.colour, l.w * l.h] as const), ...boxes.flatMap(b => (b.fill && b.w * b.h <= all * ACCENT_AREA ? [[b.fill, b.w * b.h] as const] : []))]
   const accent = mostOf(coloured.filter(([hex]) => colourOf(hex).c >= COLOURED))
   return {
     width: whole.width, fold, whole, lines, boxes, figures: facts.figures, body: mostOf(lines.map(l => [l.size, l.chars] as const)) ?? 0,
     ground: palette[0]?.colour ?? colourOf(facts.page), accent: accent === undefined ? undefined : colourOf(accent),
-    title: words.length ? { lines: words, left: Math.min(...words.map(l => l.x)), top: Math.min(...words.map(l => l.ink.y)), right: Math.max(...words.map(l => l.x + l.w)), bottom: Math.max(...words.map(l => l.y + l.h)) } : undefined,
+    title: words.length ? { lines: words, faces: worn.dresses[worn.looks[at ?? '']?.dress ?? -1]?.style['font-family'] ?? words[0]!.family, left: Math.min(...words.map(l => l.x)), top: Math.min(...words.map(l => l.ink.y)), right: Math.max(...words.map(l => l.x + l.w)), bottom: Math.max(...words.map(l => l.y + l.h)) } : undefined,
     styles: worn.dresses.flatMap(d => [d.style, d.before ?? {}, d.after ?? {}]),
   }
 }
 
-// Families that no table names, since a machine brings them.
+// Families that no table names, since a machine brings them. A list of faces ends with what stands in for all of them.
 const OWN_SERIF = /^(serif|ui-serif|times|times new roman|georgia|cambria|iowan old style|palatino( linotype)?|baskerville|hoefler text|didot|bodoni 72|charter|applemyungjo|batang|바탕|궁서|gungsuh)$/i
-const inSerif = ({ family }: Line) => families.get(family.toLowerCase())?.category === 'serif' || OWN_SERIF.test(family)
+const inSerif = (faces: string, { family }: Line) => (families.get(family.toLowerCase())?.category ?? (OWN_SERIF.test(family) || /,\s*(ui-)?serif$/.test(faces) ? 'serif' : undefined)) === 'serif'
 
 const FEWEST = 3, NEAR = 6
 /** Whether three or more of them stand beside each other at one height. */
@@ -103,7 +103,7 @@ const HABITS: readonly (Habit & { readonly in: (page: Page) => boolean })[] = [
   { key: 'blue', say: 'blue as the accent', by: 'accent', in: ({ accent }) => accent !== undefined && between(accent.h, 235, 275) },
   { key: 'violet', say: 'violet as the accent', by: 'accent', in: ({ accent }) => accent !== undefined && between(accent.h, 275.1, 320) },
   { key: 'green', say: 'a deep green as the accent', by: 'accent', in: ({ accent }) => accent !== undefined && between(accent.h, 135, 195) && accent.l < 0.6 },
-  { key: 'serif', say: 'the largest words in a serif', by: 'title.face', in: ({ title }) => title !== undefined && inSerif(title.lines[0]!) },
+  { key: 'serif', say: 'the largest words in a serif', by: 'title.face', in: ({ title }) => title !== undefined && inSerif(title.faces, title.lines[0]!) },
   { key: 'eyebrow', say: 'a small line right above the title', in: eyebrow },
   { key: 'word', say: 'some words of the title in the accent colour', in: ({ title }) => title !== undefined && new Set(title.lines.map(l => l.colour)).size > 1 && title.lines.some(l => colourOf(l.colour).c >= COLOURED) },
   { key: 'split', say: 'the title at the left and a picture at its right', in: pictureAtRight },

@@ -4826,6 +4826,36 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.deletePatch).toHaveBeenCalledWith('blank-rack', snapshot.patches[0]!.revision)
   })
 
+  it('keeps dirty edits but requires a new delete confirmation after a refresh withdraws permission', async () => {
+    const snapshot = blankRackSnapshot()
+    const patch = snapshot.patches[0]!
+    const withAccess = (deletable: boolean) => ({
+      ...snapshot, patches: [{ ...patch, access: { editable: deletable, deletable, owner: null } }],
+    })
+    const transport = makeMockTransport([])
+    const initialSnapshot = withAccess(true)
+    const rack = (refreshToken: number) => h(PatchbayRack, {
+      initialSnapshot, isAdmin: true, canWrite: true, transport, refreshToken,
+    })
+    const remove = () => act(async () => { fireEvent.click(q('patchbay-delete-btn')!) })
+    const refresh = async (token: number, deletable: boolean) => {
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok(withAccess(deletable)))
+      await act(async () => { render(rack(token), { container }) })
+      await waitFor(() => expect(chassisEl().getAttribute('data-loading')).toBe('false'))
+    }
+    await act(async () => { render(rack(0), { container }) })
+    await act(async () => { fireEvent.click(q('patchbay-toggle-enabled')!) })
+    await remove()
+    await refresh(1, false)
+    expect(q('patchbay-delete-btn')).toBeNull()
+    await refresh(2, true)
+    expect(saveButton().disabled).toBe(false)
+    await remove()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    await remove()
+    expect(transport.deletePatch).toHaveBeenCalledWith(patch.id, patch.revision)
+  })
+
   it('lights a cable from the turn that took its row until a read says the turn ended', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!

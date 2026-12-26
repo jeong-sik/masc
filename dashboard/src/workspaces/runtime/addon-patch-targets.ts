@@ -117,18 +117,21 @@ function RoutingEditor({
   const dirty = changed.length > 0 || removed > 0
   const held = unsavedPatch()?.patch.id === draft.id
   const locked = saving || notice?.kind === 'reload'
+  // Keep the picker available so readers can inspect this route and switch
+  // to a patch they can edit. Only new patches have no stored decision.
+  const routesLocked = locked || held || (base !== null && !base.access?.editable)
   const repeated = new Set(managed.map(c => c.fromJack)).size < managed.length
   const policy = deliveryRule(base, addFrom)
 
   function update(next: PatchbayPatch) {
-    if (savingNow.current || held || locked) return
+    if (savingNow.current || routesLocked) return
     setNotice(null)
     setEditor({ snapshot, base, draft: next })
   }
 
   async function save() {
     const signal = controller.current?.signal
-    if (!signal || savingNow.current || !dirty || held || locked) return
+    if (!signal || savingNow.current || !dirty || routesLocked) return
     const active = () => !signal.aborted && isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek())
     savingNow.current = true
     setSaving(true)
@@ -148,6 +151,7 @@ function RoutingEditor({
     const oldTarget = old && parseInJack(old.toJack)?.target
     const missing = old && !people.some(p => p.jack === old.toJack)
     const choose = (event: ChangeEvent<HTMLSelectElement>) => {
+      if (routesLocked) return
       const to = event.currentTarget.value
       if (!outputs.has(from) || !people.some(p => p.jack === to && p.members?.length !== 0)) return
       const next = retarget(draft, base, from, to, old)
@@ -193,13 +197,15 @@ function RoutingEditor({
             const id = e.currentTarget.value
             select(snapshot, patches.find(p => p.id === id) ?? null)
           }}>
-          ${patches.map(p => html`<option key=${p.id} value=${p.id}>${p.name} · ${p.enabled ? '켜짐' : '꺼짐'}</option>`)}
+          ${patches.map(p => html`
+            <option key=${p.id} value=${p.id}>${p.access?.editable ? '' : '읽기 전용 · '}${p.name} · ${p.enabled ? '켜짐' : '꺼짐'}</option>
+          `)}
           <option value="">새 Patch 만들기</option>
         </select>` : html`<strong>새 Patch · ${draft.name}</strong>`}
         ${link}
       </div>
       ${held && html`<p role="alert" className="apt-error">Patchbay에 저장 전인 편집이 있습니다. 그곳에서 먼저 마무리해 주세요.</p>`}
-      <fieldset disabled=${locked || held} className="apt-routes">
+      <fieldset disabled=${routesLocked} className="apt-routes">
         ${managed.map(c => {
           const id = outputs.get(c.fromJack)!
           const name = label(id)
@@ -242,7 +248,7 @@ function RoutingEditor({
         ${notice?.kind === 'reload' ? retry : html`
           ${dirty ? html`<button type="button" className="btn-ghost" disabled=${saving}
             onClick=${() => select(snapshot, base)}>되돌리기</button>` : retry}
-          <button type="button" className="btn-primary" disabled=${!dirty || held || locked} onClick=${save}>
+          <button type="button" className="btn-primary" disabled=${!dirty || routesLocked} onClick=${save}>
             ${saving ? '확인 중…' : '연결 저장'}
           </button>
         `}

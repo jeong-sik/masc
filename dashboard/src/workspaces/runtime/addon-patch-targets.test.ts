@@ -44,6 +44,7 @@ function doc(patch: PatchbayPatch) {
 }
 const patch = doc({
   ...createEmptyPatch('inbox', '검토 흐름'), enabled: true, operatorAuthority: true,
+  access: { editable: true, deletable: true, owner: null },
   mounted: ['group:review'], description: '함께 검토', cables: [primary, other],
   walks: [{ id: 'read', keeper: 'lee', tools: [], memory: 'none', review: null, instructions: '검토' }],
 })
@@ -98,6 +99,33 @@ afterEach(() => {
 })
 
 const reassigned = doc({ ...patch, cables: [{ ...primary, toJack: solo }, other] })
+
+it('leaves a read-only route intact and lets the reader switch to an editable patch', async () => {
+  const foreign = doc({
+    ...patch, id: 'other', operatorAuthority: false, walks: [],
+    access: { editable: false, deletable: true, owner: { id: 'another', mine: false } },
+  })
+  const editable = doc({ ...patch, enabled: false })
+  const changed = doc({ ...reassigned, enabled: false })
+  const t = setup({ ...snapshot, patches: [foreign, editable] })
+  await t.open()
+  const picker = t.screen.getByLabelText('편집할 Patch')
+  expect(picker).toHaveProperty('value', foreign.id)
+  expect(picker).toHaveProperty('disabled', false)
+  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', true)
+  t.choose('초안 검토 담당자', solo)
+  t.save()
+  expect(t.viewDraft).not.toHaveBeenCalled()
+  expect(t.savePatch).not.toHaveBeenCalled()
+
+  t.choose('편집할 Patch', editable.id)
+  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', false)
+  t.choose('초안 검토 담당자', solo)
+  t.accept(changed)
+  t.save()
+  await t.screen.findByRole('status')
+  expect(t.savePatch).toHaveBeenCalledWith(editable.id, changed.toml, false, editable.revision)
+})
 
 it('retargets one event and adds a team on another, preserving the conditions, walks and unrelated cables', async () => {
   const t = setup()
@@ -225,7 +253,9 @@ it('keeps a route with multiple policies in the full editor instead of adding an
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
-it.each(['changed patch', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft'] as const)(
+it.each([
+  'changed patch', 'withdrawn edit access', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft',
+] as const)(
   'does not overwrite a stale %s', async condition => {
     const t = setup()
     await t.open()
@@ -234,6 +264,11 @@ it.each(['changed patch', 'changed instance', 'incomplete config', 'output stopp
     switch (condition) {
       case 'changed patch':
         t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [doc({ ...patch, enabled: false })] }))
+        break
+      case 'withdrawn edit access':
+        t.loadSnapshot.mockResolvedValue(ok({
+          ...snapshot, patches: [{ ...patch, access: { editable: false, deletable: false, owner: null } }],
+        }))
         break
       case 'changed instance':
         t.readAddons.mockResolvedValue(ok({ ...installed, instances: [{ ...installed.instances[0]!, incarnation: 'two' }] }))

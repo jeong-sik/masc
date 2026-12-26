@@ -359,10 +359,12 @@ durable 항목은 턴이 실어온 것을 그대로 보존하고 프롬프트만
 대부분은 이미 지나간 사고다. 두 설정을 같은 durable 큐에 대고 비교할 수 있으므로,
 어느 값이 맞는지는 측정으로 정한다.
 
-Keeper 와 그룹의 지시문, 이 턴의 도구가 돌려준 글, 효과를 모르는 도구의 설명은
-`approval.judge_reads_instructions_and_results` 를 켜야 심판에게 보낸다. 기본값은 `false` 다.
-심판 모델의 제공자는 Keeper 의 제공자와 다를 수 있다. 그래서 자동 판정을 켰다는 것만으로
-이 글까지 보내지 않는다. 끄면 심판은 이 설정이 생기기 전과 같은 글로 질문을 받는다
+`approval.judge_reads_instructions_and_results` 의 기본값은 `false` 다.
+켰을 때만 도구 결과와 Skill 읽기, 도구 찾기, 연결한 서비스 호출의 입력도 심판에게 보낸다.
+첨부파일을 읽을지 물을 때는 읽기 도구를 준비한 뒤 끝난 호출도 보낸다.
+자동 판정에는 Keeper 와 그룹의 지시문, 효과를 모르는 도구의 설명도 보낸다.
+심판 모델의 제공자는 Keeper 의 제공자와 다를 수 있다.
+승인을 기다리던 도중에 끄면 판정과 실행 기록에는 기존 범위의 입력만 남는다
 ([남의 글 RFC](../rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md) §3.7.1).
 
 #### 8.4 Auto Judge 는 Keeper 별로 bounded parallel 이다

@@ -584,7 +584,7 @@ let test_strict_directory () =
   let link = Filename.concat root "link" in
   let cache = File_version_cache.Strict.create () in
   let reads = ref 0 in
-  let list path =
+  let names_in path =
     File_version_cache.Strict.load_directory cache path ~decode:(fun () ->
       incr reads;
       match Sys.readdir path with
@@ -592,7 +592,7 @@ let test_strict_directory () =
       | exception Sys_error _ -> Error ())
   in
   let answer label expected path =
-    check (result (Alcotest.list string) unit) label expected (list path)
+    check (result (list string) unit) label expected (names_in path)
   in
   answer "a missing directory answers with the decode's error" (Error ()) names;
   Unix.mkdir names 0o755;
@@ -608,6 +608,25 @@ let test_strict_directory () =
   answer "through a link" (Ok [ "a"; "b" ]) link;
   answer "through a link again" (Ok [ "a"; "b" ]) link;
   check int "a link is read each time" (before_the_link + 2) !reads
+;;
+
+let test_strict_missing_path_takes_no_room () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  let_files_settle ();
+  let cache = File_version_cache.Strict.create ~max_entries:1 () in
+  let runs = ref 0 in
+  let answer label expected path =
+    check (result string unit) label expected
+      (File_version_cache.Strict.load_regular cache path ~decode:(fun () ->
+         incr runs;
+         if Sys.file_exists path then Ok (read path) else Error ()))
+  in
+  answer "the file" (Ok "one") path;
+  answer "a missing path" (Error ()) (path ^ ".missing");
+  answer "the file again" (Ok "one") path;
+  check int "the file was read once" 2 !runs
 ;;
 
 let test_strict_stamp_remember_and_bound () =
@@ -694,6 +713,8 @@ let () =
             test_strict_lstat_force_and_hit_callback
         ; test_case "unchanged file cached and chmod 000 invalidates" `Quick
             test_strict_unchanged_and_chmod_invalidates
+        ; test_case "a missing path takes no room" `Quick
+            test_strict_missing_path_takes_no_room
         ; test_case "lstat rejects symlinks while stat tracks target" `Quick
             test_strict_lstat_rejects_symlinks
         ; test_case "a file that changed as the read began is not kept" `Quick

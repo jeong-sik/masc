@@ -265,8 +265,12 @@ let names_last_first path =
   |> List.sort (fun left right -> String.compare right left)
 ;;
 
+(* A Keeper has a handful of stores and a store has a directory a month, so a
+   hundred Keepers over a few months stay below this. *)
+let kept_listings_max = 4096
+
 let kept_listings : string list File_version_cache.Strict.t =
-  File_version_cache.Strict.create ~max_entries:1024 ()
+  File_version_cache.Strict.create ~max_entries:kept_listings_max ()
 ;;
 
 let list_directory_result ~missing_is_empty path =

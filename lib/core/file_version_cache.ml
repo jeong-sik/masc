@@ -228,7 +228,9 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
-  (* Wider than one step of the coarsest file clock in use (4 ms on ext4). *)
+  (* Wider than one step of the file clocks in use: APFS writes nanoseconds,
+     ext4 steps by up to 4 ms. A disk that writes whole seconds, such as HFS+,
+     is not supported. *)
   let settle_window_s = 0.05
 
   let settled ~now version =
@@ -260,7 +262,7 @@ module Strict = struct
   ;;
 
   type 'a slot =
-    { version : version option
+    { version : version
     ; mutable value : 'a option
     ; mutable readers : int
     }
@@ -309,7 +311,7 @@ module Strict = struct
       else
         let slot =
           match attached with
-          | Some slot when Option.equal same_version slot.version current -> slot
+          | Some slot when same_version slot.version current -> slot
           | Some _ | None ->
             let slot = { version = current; value = None; readers = 0 } in
             insert_slot_locked t path slot;
@@ -353,23 +355,28 @@ module Strict = struct
   let rec load_slow ~inspect ~on_hit t path ~decode =
     let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
     let now = Unix.gettimeofday () in
-    let current = inspect path in
-    match lookup t path ~seen current with
-    | None -> load_slow ~inspect ~on_hit t path ~decode
-    | Some (Kept value) -> on_hit (); Ok value
-    | Some (Decode slot) ->
-      let completion = ref Leave_unfilled in
-      Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
-        let decoded = decode () in
-        (match decoded, current with
-         | Ok value, Some before ->
-           completion :=
-             (match inspect path with
-              | Some after when same_version before after ->
-                if settled ~now before then Publish value else Leave_unfilled
-              | Some _ | None -> File_changed)
-         | Ok _, None | Error _, (Some _ | None) -> ());
-        decoded)
+    match inspect path with
+    | None ->
+      (* Nothing here to keep, so nothing kept makes room for it. *)
+      Mutex.protect t.mutex (fun () -> Hashtbl.remove t.slots path);
+      decode ()
+    | Some current ->
+      (match lookup t path ~seen current with
+       | None -> load_slow ~inspect ~on_hit t path ~decode
+       | Some (Kept value) -> on_hit (); Ok value
+       | Some (Decode slot) ->
+         let completion = ref Leave_unfilled in
+         Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
+           let decoded = decode () in
+           (match decoded with
+            | Ok value ->
+              completion :=
+                (match inspect path with
+                 | Some after when same_version current after ->
+                   if settled ~now current then Publish value else Leave_unfilled
+                 | Some _ | None -> File_changed)
+            | Error _ -> ());
+           decoded))
   ;;
 
   let load_with ~stat_fn ~kind ~inspect ~on_hit t path ~decode =
@@ -377,12 +384,12 @@ module Strict = struct
     | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag kind) ->
       Mutex.lock t.mutex;
       (match Hashtbl.find t.slots path with
-       | { version = Some cached; value = Some value; readers = _ }
-         when same_stats_version stats cached ->
+       | { version; value = Some value; readers = _ }
+         when same_stats_version stats version ->
          Mutex.unlock t.mutex;
          on_hit ();
          Ok value
-       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+       | { version = _; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
          load_slow ~inspect ~on_hit t path ~decode
        | exception Not_found ->
@@ -418,11 +425,11 @@ module Strict = struct
     | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
       Mutex.lock t.mutex;
       (match Hashtbl.find t.slots path with
-       | { version = Some cached; value = Some value; readers = _ }
-         when same_stats_version stats cached ->
+       | { version; value = Some value; readers = _ }
+         when same_stats_version stats version ->
          Mutex.unlock t.mutex;
          Some value
-       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+       | { version = _; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
          None
        | exception Not_found ->
@@ -454,7 +461,7 @@ module Strict = struct
           insert_slot_locked
             t
             path
-            { version = Some after; value = Some value; readers = 0 })
+            { version = after; value = Some value; readers = 0 })
     | Some _ | None -> ()
   ;;
 end

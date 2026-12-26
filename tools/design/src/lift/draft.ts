@@ -62,8 +62,6 @@ export function draft({ name, about, screen }: Head, lines: readonly Line[]): Dr
   }
 }
 
-/** The text of a foundation that promises these things as well, such as `contrast(ink, paper) >= 7`. */
-export function promising(read: Foundation, promises: readonly string[]): string {
-  const made = promises.map(text => { const { made, wrong } = readRow(`keep ${text}`, 0, undefined); return made && !isDefinition(made) ? made : refuse(`${text}: ${wrong}`) })
-  return write({ ...read, promises: made })
-}
+/** A foundation that promises these things as well, such as `contrast(ink, paper) >= 7`. */
+export const promising = (read: Foundation, promises: readonly string[]): Foundation =>
+  ({ ...read, promises: promises.map(text => { const { made, wrong } = readRow(`keep ${text}`, 0, undefined); return made && !isDefinition(made) ? made : refuse(`${text}: ${wrong}`) }) })

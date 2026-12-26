@@ -155,7 +155,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
 }
 
-const sayLost = (lost: readonly Loss[]) => { for (const { in: where, what, outcome, say: why } of lost) say(`${outcome} in ${where}: ${what}. ${why}`) }
+const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
 
 /** What a file is read as, by its ending. */
 const READ_AS: Readonly<Record<string, From>> = { '.html': 'page', '.htm': 'page', '.css': 'css', '.json': 'tokens', '.md': 'design.md', '.png': 'picture', '.jpg': 'picture', '.jpeg': 'picture', '.webp': 'picture' }
@@ -164,13 +164,10 @@ async function read(path: string, name: string): Promise<void> {
   const from = READ_AS[extname(path).toLowerCase()] ?? stop(`${path} has none of these endings: ${Object.keys(READ_AS).join(' ')}`), bytes = await readFile(path), browser = await started()
   const made = await lift(from, bytes, name, values.lang, browser).catch((problem: unknown) => { if (problem instanceof Refusal) return problem; throw problem }).finally(() => browser.close())
   if (made instanceof Refusal) return stop(`${path}: ${made.message}`)
-  const { foundation, sheet, lost } = made, stem = join(values.out, name)
+  const { foundation, sheet, say: account, lost } = made, files: Readonly<Record<string, string | undefined>> = { txt: foundation, html: sheet, 'lost.txt': linesOf(lost) }
   await mkdir(values.out, { recursive: true })
-  await writeFile(`${stem}.txt`, foundation)
-  if (sheet !== undefined) await writeFile(`${stem}.html`, sheet)
-  say(foundation)
-  sayLost(lost)
-  say(`written to ${stem}.txt${sheet === undefined ? '' : ` and ${stem}.html`}`)
+  say(account.join('\n'))
+  for (const [ending, text] of Object.entries(files)) if (text) { const path = join(values.out, `${name}.${ending}`); await writeFile(path, text); say(`written to ${path}`) }
 }
 
 /** Writes a release: a folder, and the same as one file. */
@@ -178,7 +175,7 @@ async function pack(release: Release): Promise<void> {
   const { name, version } = release, { files, lost } = await carry(release, openFonts(values.fonts))
   for (const { name: path, data } of files) { await mkdir(dirname(join(values.out, path)), { recursive: true }); await writeFile(join(values.out, path), data) }
   await writeFile(join(values.out, `${name}-${version}.tar`), tar(files))
-  sayLost(lost)
+  process.stdout.write(linesOf(lost))
   say(`${files.length} files in ${join(values.out, name)}, and as one in ${name}-${version}.tar`)
 }
 

@@ -1,6 +1,6 @@
 // What did not come along from where a foundation was read, in sentences.
 import type { Span, Value } from '../expression.ts'
-import type { Loss, Outcome } from '../loss.ts'
+import type { Outcome } from '../loss.ts'
 import { deep, termsOf } from '../syntax.ts'
 import type { Comes } from './ask.ts'
 import type { Choice, Stays } from './choices.ts'
@@ -12,26 +12,29 @@ import { pictured, type Readings } from './readings.ts'
 import { GENERIC, isVivid, textOf } from './value.ts'
 import { grown, stepsOf, type Stop, TABLET } from './widths.ts'
 
-export type Tell = (what: string, outcome: Outcome, say: string) => Loss
-export const teller = (from: string): Tell => (what, outcome, say) => ({ in: from, what, outcome, say })
+/** One sentence, and all that it is said of. */
+export interface Told {
+  readonly what: readonly string[]
+  /** What they are, where that does not show. */
+  readonly kind: string | undefined
+  readonly outcome: Outcome
+  readonly say: string
+}
+export const tell = (what: string, outcome: Outcome, say: string): Told => ({ what: [what], kind: undefined, outcome, say })
+/** The same of each of them. Of an empty list there is nothing to tell. */
+export const tellAll = (what: readonly string[], outcome: Outcome, say: string, kind?: string): Told[] => (what.length ? [{ what: [...new Set(what)], kind, outcome, say }] : [])
 
 const SORTS: Readonly<Record<Sort, string>> = {
   colour: 'colours', face: 'font families', size: 'sizes', ratio: 'ratios', weight: 'weights', lead: 'line heights', track: 'letter spacings', space: 'spaces', measure: 'widths',
   radius: 'corners', line: 'widths of lines', shadow: 'shadows', time: 'durations', curve: 'curves',
 }
 const MANY = 12
-export function listed(all: readonly string[], most = MANY): string {
-  const each = [...new Set(all)]
-  return each.length > most ? `${each.slice(0, most).join(', ')} and ${each.length - most} more` : each.join(', ')
-}
-
-/** Tells of all in a list at once. Of an empty one there is nothing to tell. */
-export const listing = (tell: Tell) => (all: readonly string[], outcome: Outcome, say: string): Loss[] => (all.length ? [tell(listed(all), outcome, say)] : [])
+export const listed = (all: readonly string[], most = MANY): string => (all.length > most ? `${all.slice(0, most).join(', ')} and ${all.length - most} more` : all.join(', '))
 
 /** The values that are in no line, by their kind and by why. `rest` says where they are. */
-export function leftOut(stay: readonly Stays[], tell: Tell, outcome: Outcome, rest: string, others = 'values'): Loss[] {
+export function leftOut(stay: readonly Stays[], outcome: Outcome, rest: string, others = 'values'): Told[] {
   const kindOf = ({ what, sort }: Stays) => (what.startsWith('--') ? 'custom properties' : sort ? SORTS[sort] : others)
-  return [...Map.groupBy(stay, kindOf)].flatMap(([kind, some]) => [...Map.groupBy(some, s => s.why)].map(([why, all]) => tell(`${kind}: ${listed(all.map(s => s.what))}`, outcome, `${rest}, since ${why}.`)))
+  return [...Map.groupBy(stay, kindOf)].flatMap(([kind, some]) => [...Map.groupBy(some, s => s.why)].flatMap(([why, all]) => tellAll(all.map(s => s.what), outcome, `${rest}, since ${why}.`, kind)))
 }
 
 export const ALONE = 'They were made of other values in a way that a foundation has no words for, or that comes to another value there. Each is a value by itself now.'
@@ -43,8 +46,8 @@ const ANEW: readonly (readonly [is: (text: string, comes: Comes) => boolean, say
 ]
 /** A line whose value stands there itself, and the texts that it was read from. */
 export interface Itself { readonly name: string; readonly from: readonly (readonly [text: string, comes: Comes])[] }
-export const anew = (lines: readonly Itself[], tell: Tell): Loss[] =>
-  ANEW.flatMap(([is, say]) => listing(tell)(lines.filter(({ from }) => from.some(([text, comes]) => is(text, comes))).map(({ name }) => name), 'approximated', say))
+export const anew = (lines: readonly Itself[]): Told[] =>
+  ANEW.flatMap(([is, say]) => tellAll(lines.filter(({ from }) => from.some(([text, comes]) => is(text, comes))).map(({ name }) => name), 'approximated', say))
 
 const px = (length: number): string => `${Number(length.toFixed(1))}px`
 /** As much as somebody can see. */
@@ -52,24 +55,23 @@ const SEEN = 0.5
 /** A line, and what its length was on every screen, wherever that was read. */
 interface Went { readonly name: string; readonly light: Value; readonly choices: readonly { readonly went: readonly Stop[] }[] }
 /** How lengths that now grow in a straight line went before, where that was another way. */
-export function grew(lines: readonly Went[], screen: Span, tell: Tell): Loss[] {
+export function grew(lines: readonly Went[], screen: Span): Told[] {
   const each = lines.flatMap(({ name, light, choices }) => (light.kind === 'number' && light.narrow !== light.wide ? choices.map(({ went }) => ({ name, light, went })) : []))
   const steps = new Map(each.flatMap(({ name, light, went }) => {
     const [first, then] = stepsOf(went) ?? []
     return first && then ? [[`${name} ${then.width}`, tell(name, 'approximated', `${px(first.px)} below ${then.width}px and ${px(then.px)} from there on became ${textOf(light)}, so it grows between ${screen.narrow}px and ${screen.wide}px instead of stepping.`)] as const] : []
   }))
-  const off = new Set(each.flatMap(({ name, light, went }) => { const was = went.find(stop => stop.width === TABLET)?.px, is = grown(light, screen, TABLET); return was !== undefined && Math.abs(was - is) >= SEEN ? [`${name} is ${px(is)} and was ${px(was)}`] : [] }))
-  return [...steps.values(), ...(off.size ? [tell(`a screen ${TABLET}px wide`, 'approximated', `There ${[...off].join(', ')}.`)] : [])]
+  const off = each.flatMap(({ name, light, went }) => { const was = went.find(stop => stop.width === TABLET)?.px, is = grown(light, screen, TABLET); return was !== undefined && Math.abs(was - is) >= SEEN ? [`${name} is ${px(is)} and was ${px(was)}`] : [] })
+  return [...steps.values(), ...tellAll(off, 'approximated', `Here a length grows in a straight line from ${screen.narrow}px to ${screen.wide}px.`, `on a screen ${TABLET}px wide`)]
 }
 
 /** What the lines say in other words than the style sheets did. */
-export function reworded(decisions: readonly Decision[], lines: readonly Line[], plainly: ReadonlySet<Line>, readings: Readings, tell: Tell): Loss[] {
+export function reworded(decisions: readonly Decision[], lines: readonly Line[], plainly: ReadonlySet<Line>, readings: Readings): Told[] {
   const itself = new Set(lines.filter(l => !l.made || plainly.has(l)).map(l => l.name)), alone = decisions.filter(d => itself.has(d.name))
   const from = ({ own, places }: Choice) => pictured(readings).flatMap(({ rooted, comes }) => (own === undefined ? places.map(p => p.text) : rooted[own] === undefined ? [] : [rooted[own]]).map(text => [text, comes] as const))
-  return [...anew(alone.map(({ name, choices }) => ({ name, from: choices.flatMap(from) })), tell), ...listing(tell)(alone.filter(wasMade).map(d => d.name), 'frozen', ALONE)]
+  return [...anew(alone.map(({ name, choices }) => ({ name, from: choices.flatMap(from) }))), ...tellAll(alone.filter(wasMade).map(d => d.name), 'frozen', ALONE)]
 }
 
-export const noted = (notes: readonly string[], tell: Tell): Loss[] =>
-  (notes.length ? [tell(`comments: ${listed(notes)}`, 'dropped', 'They stood beside values that are lines of the foundation now. One that tells why can be written there after the word because.')] : [])
-export const askedFor = (addresses: readonly string[], tell: Tell): Loss[] =>
-  (addresses.length ? [tell(listed(addresses, 4), 'dropped', 'It asks for them from elsewhere, and nothing was fetched. What they style or show was not read.')] : [])
+export const noted = (notes: readonly string[]): Told[] =>
+  tellAll(notes, 'dropped', 'They stood beside values that are lines of the foundation now. One that tells why can be written there after the word because.', 'comments')
+export const askedFor = (addresses: readonly string[]): Told[] => tellAll(addresses, 'dropped', 'It asks for them from elsewhere, and nothing was fetched. What they style or show was not read.')

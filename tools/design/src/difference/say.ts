@@ -4,7 +4,8 @@ import type { Thing } from './laid.ts'
 
 /** Some letters, such as an emoji, are two units long. A piece of a text begins and ends with whole ones. */
 export const piece = (text: string, from: number, to: number): string => text.slice(from, to).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '')
-export const quoted = (text: string, most: number): string => `"${text.length > most ? `${piece(text, 0, most).trimEnd()}…` : text}"`
+export const cut = (text: string, most: number): string => (text.length > most ? `${piece(text, 0, most).trimEnd()}…` : text)
+export const quoted = (text: string, most: number): string => `"${cut(text, most)}"`
 
 /** A length, without digits that nobody sees. */
 export const px = (n: number): string => String(Math.abs(n) < 10 ? Math.round(n * 10) / 10 : Math.round(n))

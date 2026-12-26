@@ -3,6 +3,7 @@
 import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
 import type { Answers, Lift } from '../protocol.ts'
+import { answerOf, type Lifted } from './account.ts'
 import { fromCss } from './css.ts'
 import { fromDesignMd } from './design-md.ts'
 import { fromPage } from './page.ts'
@@ -16,14 +17,18 @@ function textOf(bytes: Uint8Array): string {
   catch { return refuse('this is no text in UTF-8, so nothing was read; save it in UTF-8 and import it again') }
 }
 
-export async function lift(from: From, bytes: Uint8Array, name: string, lang: string, browser: Browser): Promise<Answers['lift']> {
+function readAs(from: Exclude<From, 'picture'>, text: string, name: string, lang: string, browser: Browser): Promise<Lifted> {
   switch (from) {
-    case 'page': return fromPage(textOf(bytes), name, lang, browser)
+    case 'page': return fromPage(text, name, lang, browser)
     // A style sheet for Tailwind is CSS to whoever has it, and has its values in a theme.
-    case 'css': { const text = textOf(bytes); return (holdsTheme(text) ? fromTailwind : fromCss)(text, name, lang, browser) }
-    case 'tokens': return fromTokens(textOf(bytes), name, browser)
-    case 'tailwind': return fromTailwind(textOf(bytes), name, lang, browser)
-    case 'design.md': return fromDesignMd(textOf(bytes), name, browser)
-    case 'picture': return refuse(`this program does not read ${from} yet; it reads a page, css, tokens, tailwind or design.md`)
+    case 'css': return (holdsTheme(text) ? fromTailwind : fromCss)(text, name, lang, browser)
+    case 'tokens': return fromTokens(text, name, browser)
+    case 'tailwind': return fromTailwind(text, name, lang, browser)
+    case 'design.md': return fromDesignMd(text, name, browser)
   }
+}
+
+export async function lift(from: From, bytes: Uint8Array, name: string, lang: string, browser: Browser): Promise<Answers['lift']> {
+  if (from === 'picture') return refuse(`this program does not read a ${from} yet; it reads a page, css, tokens, tailwind or design.md`)
+  return answerOf(await readAs(from, textOf(bytes), name, lang, browser))
 }

@@ -2,10 +2,10 @@
 // values in YAML, and words that say why. Many such files have no YAML, or miss
 // a group in it, so what lists and tables say is read where YAML does not.
 import { OPENING } from '../carry/guide.ts'
+import { cut } from '../difference/say.ts'
 import type { Browser } from '../eyes/browser.ts'
 import { refuse } from '../expression.ts'
-import type { Loss } from '../loss.ts'
-import type { Answers } from '../protocol.ts'
+import type { Lifted } from './account.ts'
 import type { Stays } from './choices.ts'
 import { plainName, worded } from './decisions.ts'
 import { type Branch, isBranch, isList, type Json, pointed, type Token, under, wordsUnder } from './dtcg.ts'
@@ -13,7 +13,7 @@ import { nameFrom, type Naming } from './lines-of-tokens.ts'
 import { type Leave, type Part, pathOf } from './parts.ts'
 import { NOTHING, proseOf } from './prose.ts'
 import { besides, type Group, GROUPS, saidOf, stated } from './stated.ts'
-import { leftOut, listed, listing, type Tell, teller } from './told.ts'
+import { leftOut, tell, tellAll, type Told } from './told.ts'
 import { fromTree } from './tree.ts'
 import { type Odd, yamlOf } from './yaml.ts'
 
@@ -107,15 +107,15 @@ const naming = (nameless: ReadonlySet<string>): Naming => (part, come) => (namel
 const HEAD: ReadonlySet<string> = new Set(['version', 'name', 'description', 'components', 'omitted'])
 const SHORT = 80, FIRST = /^.*?[.。](?=\s|$)/s
 const saysOf = (json: Json): string => (isList(json) ? json.map(saysOf).join(', ') : isBranch(json) ? Object.entries(json).map(([name, one]) => `${name}: ${saysOf(one)}`).join(', ') : String(json ?? ''))
-function rest(tree: Branch, odd: readonly Odd[], source: string, sections: readonly string[], tell: Tell): Loss[] {
-  const some = listing(tell), components = under(tree, 'components'), omitted = under(tree, 'omitted'), isShort = (text: string) => (text.length > SHORT ? `${text.slice(0, SHORT)}…` : text)
+function rest(tree: Branch, odd: readonly Odd[], source: string, sections: readonly string[]): Told[] {
+  const components = under(tree, 'components'), omitted = under(tree, 'omitted')
   return [
-    ...[...Map.groupBy(odd, ({ why }) => why)].map(([why, [first, ...more]]) => tell(`${more.length ? 'lines' : 'line'} ${listed([first, ...more].flatMap(one => (one ? [String(one.line)] : [])))}`, first?.outcome ?? 'dropped', why)),
-    ...some(isBranch(components) ? Object.keys(components).map(part => `components.${part}`) : [], 'dropped', 'They say which part wears which value. That belongs into a style sheet, so it stays in the file.'),
-    ...some(omitted === undefined ? [] : [`omitted: ${isShort(saysOf(omitted))}`], 'dropped', 'Its author left these out on purpose.'),
-    ...some(Object.entries(tree).filter(([name]) => !isGroup(name) && !HEAD.has(name)).map(([name, json]) => `${name}: ${isShort(saysOf(json))}`), 'dropped', 'A foundation has no place for them.'),
-    ...some([...source.matchAll(/`@([^`\s]+)`/g)].map(([, file = '']) => file), 'dropped', 'The file names these others, and none of them was read.'),
-    ...some(sections, 'dropped', 'Of these sections the values came along that stand by themselves in a list or a table, and what is said of each. What sentences say, how parts look and what not to do stands in the file, so read it before you draw.'),
+    ...odd.map(({ line, outcome, why }) => tell(`line ${line}`, outcome, why)),
+    ...tellAll(isBranch(components) ? Object.keys(components).map(part => `components.${part}`) : [], 'dropped', 'They say which part wears which value. That belongs into a style sheet, so it stays in the file.'),
+    ...tellAll(omitted === undefined ? [] : [`omitted: ${cut(saysOf(omitted), SHORT)}`], 'dropped', 'Its author left these out on purpose.'),
+    ...tellAll(Object.entries(tree).filter(([name]) => !isGroup(name) && !HEAD.has(name)).map(([name, json]) => `${name}: ${cut(saysOf(json), SHORT)}`), 'dropped', 'A foundation has no place for them.'),
+    ...tellAll([...source.matchAll(/`@([^`\s]+)`/g)].map(([, file = '']) => file), 'dropped', 'The file names these others, and none of them was read.'),
+    ...tellAll(sections, 'dropped', 'Of these sections the values came along that stand by themselves in a list or a table, and what is said of each. What sentences say, how parts look and what not to do stands in the file, so read it before you draw.'),
   ]
 }
 
@@ -127,9 +127,9 @@ function headOf(tree: Branch, title: string | undefined): { readonly about: stri
   return { about: [wordsUnder(tree, 'name'), first].filter(Boolean).join(': ') || title, isCut: first !== all }
 }
 
-export async function fromDesignMd(source: string, name: string, browser: Browser): Promise<Answers['lift']> {
+export async function fromDesignMd(source: string, name: string, browser: Browser): Promise<Lifted> {
   if (source.includes(OPENING)) return refuse('Design Studio wrote this file itself. The foundation.txt beside it has the same lines as they were written, with every reason and promise, so take that text for the foundation')
-  const tell = teller('design.md'), some = listing(tell), stay: Stays[] = [], leave: Leave = (what, why) => { stay.push({ what, sort: undefined, why }) }
+  const stay: Stays[] = [], leave: Leave = (what, why) => { stay.push({ what, sort: undefined, why }) }
   const text = source.replace(/\r\n?/g, '\n'), [front = '', yaml] = YAML_FIRST.exec(text) ?? []
   const { title, sections, blocks, entries } = proseOf(text.slice(front.length), front.split('\n').length)
   const { tree, odd } = treeOf([...(yaml === undefined ? [] : [{ line: 2, text: yaml }]), ...blocks])
@@ -147,20 +147,20 @@ export async function fromDesignMd(source: string, name: string, browser: Browse
   if (!all.size) return refuse(stay.length ? `none of its values can be a token, since ${[...new Set(stay.map(s => s.why))].join('; ')}` : NO_VALUES)
 
   const { day, night } = themed(all), after = night ?? (other.length ? day : undefined), of = (tokens: Known) => ({ all: tokens, strays: [], described: [] })
-  const { about, isCut } = headOf(tree, title), { foundation, lost, taken } = await fromTree({
+  const { about, isCut } = headOf(tree, title), { read, told, taken } = await fromTree({
     day: of(day), night: after && of(new Map([...after, ...other.map(token => [pathOf(token), token] as const)])), ours: undefined, about, renamed: RENAMED,
     nameOf: naming(nameless), ruled: part => (nameless.has(pathOf(part.token)) ? undefined : worded(wordsOf(part).join('.'))),
-  }, name, browser, tell), there = groups.filter(group => taken.some(isIn(group)))
+  }, name, browser), there = groups.filter(group => taken.some(isIn(group)))
   return {
-    foundation,
-    lost: [
-      ...some(there.filter(group => wanted.has(group)), 'approximated', 'No YAML says them, so they were read from the lists and tables under their headings. Look them over.'),
+    from: 'design.md', read, sheet: undefined,
+    told: [
+      ...tellAll(there.filter(group => wanted.has(group)), 'approximated', 'No YAML says them, so they were read from the lists and tables under their headings. Look them over.'),
       tell('names', 'approximated', `A foundation has no groups. Here ${there.map(group => RULES[group]).join('; ')}.`),
-      ...lost,
-      ...some(besides(entries, written, wanted), 'dropped', 'The words name these, and the YAML has no such value. What the YAML says holds.'),
-      ...some(isCut ? ['description'] : [], 'dropped', 'Its first sentence stands at the head of the foundation, and the rest in the file.'),
-      ...leftOut(stay, tell, 'dropped', 'They are not in the foundation', 'values'),
-      ...rest(tree, odd, text, sections, tell),
+      ...told,
+      ...tellAll(besides(entries, written, wanted), 'dropped', 'The words name these, and the YAML has no such value. What the YAML says holds.'),
+      ...tellAll(isCut ? ['description'] : [], 'dropped', 'Its first sentence stands at the head of the foundation, and the rest in the file.'),
+      ...leftOut(stay, 'dropped', 'They are not in the foundation', 'values'),
+      ...rest(tree, odd, text, sections),
     ],
   }
 }

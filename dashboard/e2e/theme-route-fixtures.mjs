@@ -133,6 +133,8 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/keepers/dawn/gift-windows':
+      return Response.json({ keeper: 'dawn', gifts: [] })
     case '/api/v1/keepers/dawn/items':
       return Response.json({
         keeper: 'dawn', status: 'ready', owned_items: ['crown'], balance_milli: '1000',

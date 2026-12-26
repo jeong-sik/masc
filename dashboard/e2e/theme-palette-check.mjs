@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
+import { waitForColours } from './theme-inspection.mjs'
 
 async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -81,58 +82,60 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   assert.equal(await page.locator('html[data-local-palette]').count(), 0)
   assert.equal(await swatch.count(), 0)
   await choose('dark')
-  const plain = await checkSharedStorage(page, example)
-  await checkPlainBases(page, visit, choose, plain, file => capture(page, 'routes/' + size + '/' + file))
-  await choose('dark')
+  const other = await page.context().newPage()
+  try {
+    const palettes = await checkSharedStorage(page, other, example)
+    const save = file => capture(page, 'routes/' + size + '/' + file)
+    await checkPlainBases({ page, other, visit, choose, palettes, capture: save })
+    assert.deepEqual((await other.pageErrors()).map(e => e.message), [])
+  } finally {
+    await other.close()
+  }
   await visit(ROUTE.lanes)
   await page.locator('.ln-spot-card').first().waitFor()
+  await choose('dark')
   console.info(size, 'palette download, install, contrast, reload and removal')
 }
 
 // The other tab exists before the first import. Its next preference write
 // must not erase the first file, and importing there must preserve both.
-async function checkSharedStorage(page, example) {
-  const other = await page.context().newPage()
+async function checkSharedStorage(page, other, example) {
   const dark = { ...example, base: 'dark', id: 'night', name: '밤바다' }
   const light = {
     base: 'light', id: 'chalk', name: '백지', background: '#ffffff', panel: '#ffffff',
     text: '#595959', accent: '#175295', action: '#8c3636',
   }
-  try {
-    const profile = tab => tab.getByTestId('account-appearance')
-    const files = tab => profile(tab).locator('.dl-files')
-    const selected = (tab, id) => profile(tab).locator('[data-theme-option="palette:' + id + '"][aria-pressed=true]').waitFor()
-    await other.goto(page.url())
-    await files(other).locator('summary').click()
-    await files(page).locator('summary').click()
-    await upload(files(page), dark)
-    await selected(other, dark.id)
-    const scale = profile(other).getByRole('slider', { name: '전체 크기' })
-    const initial = await scale.inputValue()
-    await scale.press('ArrowRight')
-    assert.notEqual(await scale.inputValue(), initial)
-    await upload(files(other), light)
-    await selected(page, light.id)
-    await page.reload()
-    await selected(page, light.id)
-    assert.equal(await profile(page).locator('.dl-local-grid button').count(), 2)
-    assert.equal(await profile(page).getByRole('slider', { name: '전체 크기' }).inputValue(), await scale.inputValue())
-    await scale.press('ArrowLeft')
-    await page.waitForFunction(value =>
-      document.querySelector('[data-testid=account-appearance] input[type=range]')?.value === value, initial)
-    assert.deepEqual((await other.pageErrors()).map(e => e.message), [])
-  } finally {
-    await other.close()
-  }
+  const profile = tab => tab.getByTestId('account-appearance')
+  const files = tab => profile(tab).locator('.dl-files')
+  const selected = (tab, id) => profile(tab).locator('[data-theme-option="palette:' + id + '"][aria-pressed=true]').waitFor()
+  await other.goto(page.url())
+  await files(other).locator('summary').click()
+  await files(page).locator('summary').click()
+  await upload(files(page), dark)
+  await selected(other, dark.id)
+  const scale = profile(other).getByRole('slider', { name: '전체 크기' })
+  const initial = await scale.inputValue()
+  await scale.press('ArrowRight')
+  assert.notEqual(await scale.inputValue(), initial)
+  await upload(files(other), light)
+  await selected(page, light.id)
+  await page.reload()
+  await selected(page, light.id)
+  assert.equal(await profile(page).locator('.dl-local-grid button').count(), 2)
+  assert.equal(await profile(page).getByRole('slider', { name: '전체 크기' }).inputValue(), await scale.inputValue())
+  await scale.press('ArrowLeft')
+  await page.waitForFunction(value =>
+    document.querySelector('[data-testid=account-appearance] input[type=range]')?.value === value, initial)
   return [dark, light]
 }
 
-async function checkPlainBases(page, visit, choose, palettes, capture) {
+async function checkPlainBases({ page, other, visit, choose, palettes, capture }) {
   await visit(patchbayPath())
   const chassis = page.locator('[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]').first()
   await chassis.waitFor()
   for (const file of palettes) {
     await choose('palette:' + file.id)
+    await waitForColours(chassis)
     const colours = await chassis.evaluate(el => {
       const context = document.createElement('canvas').getContext('2d')
       const css = getComputedStyle(el)
@@ -172,8 +175,15 @@ async function checkPlainBases(page, visit, choose, palettes, capture) {
   await wall.click()
   const paper = page.getByRole('article', { name: '영수증 7' })
   await paper.waitFor()
+  // On phones the Keeper detail replaces the top bar. Change the theme
+  // from the account tab and check that the open drawer stays mounted.
+  const original = await paper.elementHandle()
   for (const file of palettes) {
-    await choose('palette:' + file.id)
+    await other.getByTestId('account-appearance').locator('[data-theme-option="palette:' + file.id + '"]').click()
+    await page.locator('html[data-local-palette="' + file.id + '"]').waitFor()
+    await waitForColours(wall)
+    await waitForColours(paper)
+    assert(await paper.evaluate((node, before) => node === before, original), 'Keep the receipt open')
     const actual = await paper.evaluate(node => {
       const css = getComputedStyle(node)
       const wall = getComputedStyle(document.querySelector('button.kp-shopkeeper-wall'))
@@ -187,4 +197,5 @@ async function checkPlainBases(page, visit, choose, palettes, capture) {
     await paper.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await capture('receipt-' + file.base)
   }
+  await original.dispose()
 }

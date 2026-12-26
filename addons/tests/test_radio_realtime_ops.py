@@ -46,7 +46,8 @@ from models import (
 )
 from search import TrackSearcher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
-from worker import SIGNAL_POLL_SECONDS, HostLogFormatter, RadioWorker, pump_signals_once, signal_loop
+from signal_delivery import SIGNAL_POLL_SECONDS, pump_signals_once, signal_loop
+from worker import HostLogFormatter, RadioWorker
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -332,7 +333,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
                 samples.append(await pending())
             return patchbay_signal.event_id(station, wire, delivery), False
 
-        with (patch("worker.deliver", respond), self.assertLogs("radio.store", level="INFO") as logs):
+        with (patch("signal_delivery.deliver", respond), self.assertLogs("radio.store", level="INFO") as logs):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.air.wired_outputs.discard("return-host-a")
             self.air.wired_outputs.discard("mic-host-a")
@@ -369,11 +370,11 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
 
     async def _paused_receipt_lifetime(self, kind, expires):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         signal, = [s for s in self.store.due_signals(self.clock(), limit=30) if s["kind"] == kind
                    and (kind != SignalKind.BREAK_DUE or json.loads(s["payload_json"]).get("reason") == "pre_break")]
-        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch):
             await deliver_signal(self.air, self.root, 8935, "radio", signal)
 
         def count():
@@ -387,7 +388,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.store.signal_pending(signal["id"]))
 
     async def _try_returns(self):
-        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         return [(c.args[3], c.args[5]) for c in send.call_args_list if c.args[3].startswith("return-")]
 
@@ -489,7 +490,7 @@ enabled = {str(lounge).lower()}''')
         self.air.wired_outputs.discard("return-host-b")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
         await self.air.tick()
-        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertFalse(any(c.args[5] == "radio_shift_prepare" for c in send.call_args_list))
 
@@ -519,7 +520,7 @@ enabled = {str(lounge).lower()}''')
         cut = self._handover_to()
         await self.air.tick()
         self.clock.now = cut - 3
-        with patch("worker.deliver", return_value=(None, False)):
+        with patch("signal_delivery.deliver", return_value=(None, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.clock.now = cut - 0.08
         retry = asyncio.Event()
@@ -538,7 +539,7 @@ enabled = {str(lounge).lower()}''')
                 opened.set()
             return "webhook:ok", False
 
-        with patch("worker.deliver", new=stalled):
+        with patch("signal_delivery.deliver", new=stalled):
             loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(retry.wait(), 2)
@@ -562,7 +563,7 @@ enabled = {str(lounge).lower()}''')
         self.air.wired_outputs.add("panel-host-b")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
         await self.air.tick()
-        with patch("worker.deliver", return_value=(None, False)):
+        with patch("signal_delivery.deliver", return_value=(None, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.clock.advance(3)
         waiting = asyncio.Event()
@@ -583,7 +584,7 @@ enabled = {str(lounge).lower()}''')
                 question.set()
             return "webhook:ok", False
 
-        with patch("worker.deliver", new=deliver):
+        with patch("signal_delivery.deliver", new=deliver):
             loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(waiting.wait(), 2)
@@ -702,7 +703,7 @@ enabled = {str(lounge).lower()}''')
 
     async def test_a_paused_preparation_mismatch_still_expires_at_handover(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         cut = self._handover_to()
         await self.air.tick()
@@ -712,7 +713,7 @@ enabled = {str(lounge).lower()}''')
             await self._operator("radio_control", {"channel": "main", "command": "pause"})
             raise patchbay_signal.ReceiptMismatch
 
-        with patch("worker.deliver", pause):
+        with patch("signal_delivery.deliver", pause):
             await deliver_signal(self.air, self.root, 8935, "radio", first)
         self.assertTrue(self.store.signal_pending(first["id"]))
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
@@ -721,12 +722,12 @@ enabled = {str(lounge).lower()}''')
 
     async def test_paused_receipt_mismatch_respects_a_new_successor_before_handover(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         self._handover_to()
         await self.air.tick()
         first, = self._preparations()
-        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch):
             await deliver_signal(self.air, self.root, 8935, "radio", first)
         await self._operator("radio_control", {"channel": "main", "command": "pause"})
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
@@ -736,7 +737,7 @@ enabled = {str(lounge).lower()}''')
 
     async def test_paused_late_mismatch_follows_a_reinstated_successor_on_the_same_wire(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         self._handover_to()
         await self.air.tick()
@@ -752,7 +753,7 @@ enabled = {str(lounge).lower()}''')
         def pending():
             return self.store.receipt_mismatches_pending(self.air.receipt_current)
 
-        with patch("worker.deliver", delay), self.assertNoLogs("radio.store", level="WARNING"):
+        with patch("signal_delivery.deliver", delay), self.assertNoLogs("radio.store", level="WARNING"):
             await deliver_signal(self.air, self.root, 8935, "radio", original)
             self.assertEqual(pending(), 0)
         await self._operator("radio_shifts", {"action": "release", "shift_id": cover})
@@ -797,7 +798,7 @@ enabled = {str(lounge).lower()}''')
         await self.air.tick()
         original, = self._preparations()
         self.air.wired_outputs.discard("return-host-b")
-        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertFalse(any(c.args[5] == "radio_shift_prepare" for c in send.call_args_list))
         self._arm_returns()
@@ -908,7 +909,7 @@ enabled = {str(lounge).lower()}''')
         self.clock.advance(60)
         self.assertFalse(await self._try_returns())
         self.air.controller_attached()
-        with patch("worker.deliver", return_value=(None, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(None, False)) as send:
             for _ in range(2):
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         send.assert_awaited_once()
@@ -952,7 +953,7 @@ enabled = {str(lounge).lower()}''')
         self.assertTrue(self.store.signal_pending(call["id"]))
         self.air.wired_outputs.add("return-host-a")
         self.clock.advance(2)
-        with patch("worker.deliver", return_value=(None, True)) as send:
+        with patch("signal_delivery.deliver", return_value=(None, True)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertIn(call["id"], [item.args[4] for item in send.call_args_list])
         self.air.controller_attached()
@@ -977,7 +978,7 @@ enabled = {str(lounge).lower()}''')
                 retried.set()
             return "receipt-" + signal_id, False
 
-        with patch("worker.deliver", send):
+        with patch("signal_delivery.deliver", send):
             task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
@@ -1009,7 +1010,7 @@ enabled = {str(lounge).lower()}''')
                 return None, False
             return "late-" + signal_id, False
 
-        with patch("worker.deliver", reconnect):
+        with patch("signal_delivery.deliver", reconnect):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.air.controller_attached()
         self.assertFalse(await self._try_returns())
@@ -1034,7 +1035,7 @@ enabled = {str(lounge).lower()}''')
             self.store.fail_signal(call["id"], self.clock())
         self.clock.advance(first["expires_at"] - self.clock())
         self.air.controller_attached()
-        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertNotIn(call["id"], [c.args[4] for c in send.call_args_list])
         await self.air.tick()
@@ -1044,7 +1045,8 @@ enabled = {str(lounge).lower()}''')
         self.assertNotEqual(following["relief_host"], first["relief_host"])
 
     async def test_controller_recovery_between_selection_and_send_keeps_the_new_failure_delay(self):
-        from worker import NotSent, _SignalDeliveries
+        from patchbay_signal import NotSent
+        from signal_delivery import _SignalDeliveries
         self._arm_returns()
         await self.air.tick()
         call, = [r for r in self.store.due_signals(self.clock())
@@ -1054,7 +1056,7 @@ enabled = {str(lounge).lower()}''')
         self.clock.advance(256)
         deliveries = _SignalDeliveries(asyncio.Event())
         self.addAsyncCleanup(deliveries.close)
-        with patch("worker.deliver", side_effect=NotSent()) as send:
+        with patch("signal_delivery.deliver", side_effect=NotSent()) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, deliveries=deliveries)
             self.air.controller_attached()
             await asyncio.gather(*deliveries.jobs.values())
@@ -1105,7 +1107,7 @@ enabled = {str(lounge).lower()}''')
                 self.assertEqual(row["attempts"], 1)
                 self.assertEqual(row["binding"], mic)
                 self.assertEqual(send(reopened, final), event)
-                with patch("worker.deliver", return_value=("webhook:receipt", False)) as deliver:
+                with patch("signal_delivery.deliver", return_value=("webhook:receipt", False)) as deliver:
                     await pump_signals_once(reopened, self.root, 8935, "radio", now=self.clock())
                     self.assertEqual([c.args[3:5] for c in deliver.call_args_list], [(target, event)])
                     self.assertEqual(send(reopened, through), event)
@@ -1127,7 +1129,7 @@ enabled = {str(lounge).lower()}''')
         ):
             self.store.enqueue_signal(binding="mic-host-a", kind=kind, dedup_key=reason,
                                       payload={"host": "host-a", "reason": reason}, now=self.clock())
-            with patch("worker.deliver", return_value=("webhook:ok", False)) as deliver:
+            with patch("signal_delivery.deliver", return_value=("webhook:ok", False)) as deliver:
                 await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
                 self.assertEqual([c.args[3] for c in deliver.call_args_list], [expected])
 
@@ -2030,7 +2032,7 @@ id = "lounge"''',
 
     async def test_relief_inbox_gives_time_and_topic_for_one_live_line_without_a_song(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         self._write_station(STATION_TOML.replace('title = "Evening Talk"',
                                                 'title = "Evening Talk"\ntopic = "Last train"'))
@@ -3312,7 +3314,7 @@ id = "lounge"''',
         self.assertEqual(self.store.current_segment("main")["speaker"], "relief-e")
 
     async def _pump_news(self):
-        with patch("worker.deliver", return_value=("webhook:receipt", False)) as deliver:
+        with patch("signal_delivery.deliver", return_value=("webhook:receipt", False)) as deliver:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
             return [c.args[3] for c in deliver.call_args_list if c.args[5] == SignalKind.NEWSROOM_BRIEF]
 
@@ -3489,7 +3491,7 @@ end_hour = 24"""
         original, = [s["id"] for s in self.store.due_signals(self.clock(), prepare_panel=True)
                      if s["kind"] == SignalKind.PANEL_ASK]
         self.air.prepare_panel = False
-        with patch("worker.deliver", return_value=("webhook:ack", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:ack", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertFalse(any(c.args[5] == SignalKind.PANEL_ASK for c in send.call_args_list))
             self.assertTrue(self.store.signal_pending(original))
@@ -3521,7 +3523,7 @@ end_hour = 24"""
         try:
             air = AirEngine(upgraded, self.config, self.voice, local_playback=self.local, clock=self.clock)
             await air.tick()
-            with patch("worker.deliver", return_value=("webhook:ack", False)) as send:
+            with patch("signal_delivery.deliver", return_value=("webhook:ack", False)) as send:
                 await pump_signals_once(upgraded, self.root, 8935, "radio", air=air)
             starts = [c for c in send.call_args_list
                       if c.args[3] == "mic-host-a" and c.args[5] == SignalKind.SHIFT_START]
@@ -4481,7 +4483,7 @@ panelists = ["guest-d"]
             delivered_order.append((binding, sig_id))
             return f"webhook:{sig_id[:8]}", False
 
-        with patch("worker.deliver", side_effect=_fake_deliver):
+        with patch("signal_delivery.deliver", side_effect=_fake_deliver):
             # Wave 1 delivers at most 1 highest-priority signal per binding (zero cross-binding HOL blocking!)
             wave1 = await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
             self.assertEqual(wave1, 2)
@@ -4566,7 +4568,7 @@ panelists = ["guest-d"]
                                       payload={"channel": "main"}, dedup_key=f"panel-{i}", now=self.clock())
         self.store.enqueue_signal(binding="script-host-a", kind=SignalKind.SCRIPT_CHANGES,
                                   payload={"channel": "main"}, dedup_key="changes", now=self.clock())
-        with patch("worker.deliver", return_value=("webhook:request", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:request", False)) as send:
             count = await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
         self.assertEqual(count, 1)
         self.assertEqual(send.call_args.args[5], SignalKind.SCRIPT_CHANGES)
@@ -4668,7 +4670,7 @@ panelists = ["guest-d"]
             await self.air.tick()
 
     async def test_panel_guest_is_released_from_relief_and_does_not_receive_another_offer(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
         await self.air.tick()
         self.clock.advance(95)
         await self.air.tick()
@@ -4679,7 +4681,7 @@ panelists = ["guest-d"]
         turn = await self.air.speak(actor="host-a", channel="main", text="Can we come back to you?",
                                     consent=True, ask_guest="guest-c")
         self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", sig)
             send.assert_not_called()
         # The primary is still missing. Offer the next turn to someone else.
@@ -4691,7 +4693,7 @@ panelists = ["guest-d"]
         self.assertNotIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
 
     async def test_late_standby_page_releases_the_offer_when_relief_host_is_booked_elsewhere(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
         await self.air.tick()
         self.clock.advance(95)
         await self.air.tick()
@@ -4701,7 +4703,7 @@ panelists = ["guest-d"]
         _, start, end = self.config.station.channel("lounge").current_show(self.clock(), self.config.station.tz())
         self.store.upsert_shift(channel="lounge", slot_start=start, slot_end=end, show_title="Lounge Hour",
                                 host=offer["relief_host"], now=self.clock())
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", sig)
             send.assert_not_called()
         self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
@@ -4727,7 +4729,7 @@ panelists = ["guest-d"]
         for n in range(25):
             self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.SCRIPT_CHANGES,
                                       payload={"channel": "main"}, dedup_key=f"desk-{n}", now=n + 1)
-        with patch("worker.deliver", deliver):
+        with patch("signal_delivery.deliver", deliver):
             task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
@@ -4743,7 +4745,7 @@ panelists = ["guest-d"]
         self.assertEqual(self.store.pending_signals_count(), 25)
 
     async def test_signal_loop_serializes_return_wires_and_releases_all_workers_on_stop(self):
-        from worker import SIGNAL_BATCH_CONCURRENCY
+        from signal_delivery import SIGNAL_BATCH_CONCURRENCY
 
         started = asyncio.Event()
         release = asyncio.Event()
@@ -4767,7 +4769,7 @@ panelists = ["guest-d"]
                                             payload={"channel": "main"}, dedup_key=f"note-{i}", now=i + 1)
             if i < 2:
                 self.store.db.execute("UPDATE signals SET return_binding='return-shared' WHERE id=?", (sig,))
-        with patch("worker.deliver", deliver), patch.object(self.air, "return_ready", return_value=True):
+        with patch("signal_delivery.deliver", deliver), patch.object(self.air, "return_ready", return_value=True):
             loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(started.wait(), 3)
@@ -4818,7 +4820,7 @@ panelists = ["guest-d"]
 
     async def test_one_retry_delay_for_a_wave_of_failed_receipt_writes(self):
         import sqlite3
-        from worker import SIGNAL_BATCH_CONCURRENCY, SIGNAL_POLL_SECONDS
+        from signal_delivery import SIGNAL_BATCH_CONCURRENCY, SIGNAL_POLL_SECONDS
 
         seen, delays = [], []
         arrived = asyncio.Event()
@@ -4846,7 +4848,7 @@ panelists = ["guest-d"]
             delays.append(delay)
             await sleep(0)
 
-        with (patch("worker.deliver", send), patch.object(self.store, "mark_signal_delivered", save),
+        with (patch("signal_delivery.deliver", send), patch.object(self.store, "mark_signal_delivered", save),
               patch("worker.asyncio.sleep", backoff)):
             loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
@@ -4882,7 +4884,7 @@ panelists = ["guest-d"]
                         raise sqlite3.OperationalError("mock write failure")
                     return record(*args, **kwargs)
 
-                with patch("worker.deliver", deliver), patch.object(self.store, method, fail_once):
+                with patch("signal_delivery.deliver", deliver), patch.object(self.store, method, fail_once):
                     task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
                     try:
                         await asyncio.wait_for(retried.wait(), timeout=2.0)

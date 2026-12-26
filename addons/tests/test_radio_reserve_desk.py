@@ -9,7 +9,8 @@ from models import PlaybackMode, SignalKind, TrackSource
 from patchbay_signal import delivery_body, event_id
 from search import TrackSearcher
 from store import RadioStore
-from worker import RadioWorker, deliver_signal
+from signal_delivery import deliver_signal
+from worker import RadioWorker
 
 
 class DeskStation(ReserveStation):
@@ -44,7 +45,7 @@ class DeskStation(ReserveStation):
 
     async def deliver(self, signal, binding, reason):
         receipt = event_id("radio", binding, signal["id"])
-        with patch("worker.deliver", return_value=(receipt, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(receipt, False)) as send:
             await deliver_signal(self.air, self.home, 0, "radio", signal)
             send.assert_awaited_once()
         args = send.await_args
@@ -356,7 +357,7 @@ class Curation(DeskStation):
                                 artist="하늘", title=self.track["title"], seconds=self.track["seconds"])
         self.assertTrue(self.air.receipt_current(offer))
         self.block_upload()
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", offer)
             send.assert_not_awaited()
         self.assertFalse(self.store.signal_pending(offer["id"]))
@@ -367,7 +368,7 @@ class Curation(DeskStation):
         await self.call("curator", "radio_newsroom", **args)
         offer = self.signals()[-1]
         self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", offer)
             send.assert_not_awaited()
         self.assertNotIn("curation", await self.reserve_status())
@@ -420,7 +421,7 @@ class Curation(DeskStation):
         await self.call("curator", "radio_newsroom", **args)
         offer = self.signals()[-1]
         self.configure()
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", offer)
             send.assert_not_awaited()
         self.assertFalse(self.store.signal_pending(offer["id"]))
@@ -554,7 +555,7 @@ class Curation(DeskStation):
         self.assertEqual(channel["next_break"]["panel_song_intro"]["suggested_call"]["thread_id"], thread)
         self.assertEqual(channel["music_reserve"]["curation"]["edition"], args["edition"])
         self.assertFalse(self.air.receipt_current(cue))
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", cue)
             send.assert_not_awaited()
         self.assertFalse(self.store.signal_pending(cue["id"]))

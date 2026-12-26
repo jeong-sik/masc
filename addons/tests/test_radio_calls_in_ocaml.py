@@ -1,7 +1,7 @@
 """The OCaml station calls its presenters as the Python station does.
 
 A server on this computer stands in for MASC. It keeps the call, says so for another
-one, refuses it, or gives no whole answer. radio-store-driver and worker.py make the
+one, refuses it, or gives no whole answer. radio-store-driver and signal_delivery.py make the
 same calls, and must send the same bytes and leave the same signals.
 """
 
@@ -36,9 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from models import SignalKind  # noqa: E402
 import patchbay_signal  # noqa: E402
+import signal_delivery  # noqa: E402
 import test_radio_signals_in_ocaml as signals  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-import worker  # noqa: E402
 
 FOLDERS = 5
 STEPS = 70
@@ -164,8 +164,8 @@ class Station(signals.Station):
             config=SimpleNamespace(station=SimpleNamespace(channel=lambda _: None)))
         before = self.row(signal_id)
         assert before is not None
-        with mock.patch.object(worker, "deliver", deliver):
-            await worker.deliver_signal(air, workspace, port, STATION, dict(before))
+        with mock.patch.object(signal_delivery, "deliver", deliver):
+            await signal_delivery.deliver_signal(air, workspace, port, STATION, dict(before))
         if said:
             return said[-1]
         after = self.row(signal_id)

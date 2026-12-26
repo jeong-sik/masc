@@ -79,11 +79,11 @@ val withdrawn : path:string -> Keeper_tool_execution.t
 
 type content_mode =
   | Replace_whole
-  | Replace_source of { source_bytes : int }
-      (** Replace the file a patch was made from. Reading it followed a link at
-          the path, so in the Keeper's folder this follows it too. When that file
-          is not [source_bytes] long, the payload writes nothing and exits
-          {!patch_source_changed_exit} with both lengths on stderr: the file
+  | Replace_source of { source : Agent_core_sha256.t }
+      (** Replace the file a patch was made from, whose bytes had this digest.
+          Reading it followed a link at the path, so in the Keeper's folder this
+          follows it too. When that file holds other bytes, the payload writes
+          nothing and exits {!patch_source_changed_exit}: the file or the link
           changed after the read, or the read lost its end. *)
   | Append_tail
 

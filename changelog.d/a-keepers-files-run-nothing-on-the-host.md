@@ -8,7 +8,7 @@
 - If you have SSH or microVM Keepers and the address of a registered repository holds a password or a token, replace that token. Other programs in those sandboxes could read it.
 - Every Docker Keeper gets a new container, for which its image has to be on the server's computer. The container that an earlier version made, running or stopped, is not used any more and stays. When the new ones work, call `masc_keeper_sandbox_stop` with `container_kind` set to `all` and a `timeout_sec`, such as 60. It removes the containers of both versions, and the new one is made again at the next command.
 - If you build the sandbox image yourself, keep `python3` and `git` in it: the checkout list of a Docker Keeper is made with them. Before you update, move the files you want to keep out of the folders that the image declares as volumes. The new container does not have them, and they go with the old one.
-- Write and Edit on an SSH endpoint or in a microVM need `mv -T`, `readlink -f` and `stat -c` there. GNU coreutils has them.
+- Write and Edit on an SSH endpoint or in a microVM need `mv -T`, `readlink -f`, `stat -c` and `sha256sum` there. GNU coreutils has them.
 - If the `command` of a `macos_say` voice names a program of your own, it now gets `--` before the text.
 - The installer keeps its downloads in the folder it installs to until it ends, so they need room there.
 - A masc that was killed may have left copies of sign-ins and tokens in the temporary folder, and masc does not remove those any more. The guide has a command that finds them.
@@ -31,6 +31,7 @@
 - A message that starts with `-` is spoken by the macOS `say` voice as it is written. `say` read it as one of its own options, and such a message could replace a file on the server's computer.
 - Write and Edit on an SSH endpoint or in a microVM no longer leave the Keeper's folder through a symbolic link without an approval. Append no longer changes a file outside the folder that has a second name (a hard link) inside it.
 - Write refuses a folder, a named pipe and a device as its target on an SSH endpoint and in a microVM. With a folder it said that it had succeeded, and left a hidden file in that folder.
+- An Edit on an SSH endpoint or in a microVM replaces a file only while the file holds the text the Edit read. It compared the length alone, so in the Keeper's folder it could write over other text of the same length, or over another file when a link had changed since.
 - When a write in the Keeper's folder on an SSH endpoint or in a microVM fails before it changed the file, the answer says that nothing was written. When the text of an append stopped on its way, the answer says that a part of it may be in the file.
 - The diff view answers for the asked file only. A folder, a pattern or an object that is not a commit could show lines of files that the file view refuses.
 - When reading or searching files in a Docker Keeper's container fails, the error holds what the command said. It held only the exit code and a digest.

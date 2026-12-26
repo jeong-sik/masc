@@ -230,7 +230,7 @@ val package_to_json : package -> Yojson.Safe.t
 val execution_package_json : package -> Yojson.Safe.t
 (** The package as a declaration revision reads it: every field except
     [ui_category], object keys sorted. *)
-val execution_package_revision : package -> string
+val execution_package_revision : package -> Agent_core_sha256.t
 (** Preview identity, calculated from {!execution_package_json}. It covers
     the worker configuration even when a manifest author reuses a version. *)
 val same_execution_package : package -> package -> bool

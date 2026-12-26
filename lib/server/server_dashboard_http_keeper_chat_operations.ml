@@ -887,7 +887,9 @@ let parse_preparation_retry body =
          | _ -> Error (invalid_input "expected_revision must be a non-negative int64"))
       | _ -> Error (invalid_input "expected_revision must be a non-negative int64") in
     let* execution_digest = match List.assoc "execution_digest" fields with
-      | `String value -> Ok value
+      | `String value ->
+        Agent_core_sha256.of_hex value |> Result.map_error (fun error ->
+          invalid_input ("execution_digest: " ^ Agent_core_sha256.hex_error_to_string error))
       | _ -> Error (invalid_input "execution_digest must be a string") in
     Ok (expected_revision,execution_digest)
 ;;
@@ -936,7 +938,8 @@ let handle_mutation state request reqd route body =
          | Error error -> Error error
          | Ok (expected_revision,execution_digest) ->
            Registry.retry_direct_preparation ~base_path:(base_path state)
-             ~keeper_name:route.keeper_name ~operation_id ~expected_revision ~execution_digest
+             ~keeper_name:route.keeper_name ~operation_id ~expected_revision
+             ~execution_digest:(Agent_core_sha256.to_hex execution_digest)
            |> Result.map_error api_error_of_command_error)
       | Cancel ->
         (match parse_empty "cancel" body with

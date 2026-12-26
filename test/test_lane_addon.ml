@@ -305,7 +305,7 @@ let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir
       "expected_execution_revision", expected; "binding", `Assoc ["sources", `List []]] in
   let package = Lane_addon_manifest.load ~path
     |> Result.map_error Lane_addon_manifest.error_to_string |> unwrap in
-  let preview p = `String (Types.execution_package_revision p) in
+  let preview p = `String (Agent_core_sha256.to_hex (Types.execution_package_revision p)) in
   let instances () = member "instances" (inspect config) in
   let before = instances () in
   List.iter (fun expected ->

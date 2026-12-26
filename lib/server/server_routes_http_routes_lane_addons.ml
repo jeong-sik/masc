@@ -230,7 +230,7 @@ let package_preview_payload state fields =
         `Assoc ["kind",`String "container";"image_name",`String container.image;"image",image] in
   Ok (`Assoc ["manifest_path",`String path;"package",Lane_addon_types.package_to_json package;
               "impact",Lane_addon_impact.preview package;
-              "execution_revision",`String (Lane_addon_types.execution_package_revision package);
+              "execution_revision",`String (Agent_core_sha256.to_hex (Lane_addon_types.execution_package_revision package));
               "execution",execution])
 
 

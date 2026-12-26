@@ -133,7 +133,7 @@ let render {path; backend; grants; refused_grants; lane_grants; name = _} =
 ;;
 
 let revision name contents =
-  Agent_core_sha256.hex (name ^ "\000" ^ contents)
+  Agent_core_sha256.digest_string (name ^ "\000" ^ contents)
 ;;
 
 let keeper_revision keeper uid = revision (Name.to_string keeper) (Uid.to_string uid)
@@ -519,7 +519,7 @@ let remove_checked ~base_path ~name ~expected_revision =
   @@ fun ~root ~registry ~config:_ ->
   with_writer registry @@ fun () ->
   let* _folder, data = load ~missing:Registration_changed ~root ~registry name in
-  if not (String.equal (revision name data) expected_revision)
+  if not (Agent_core_sha256.equal (revision name data) expected_revision)
   then Error Registration_changed
   else
     let* () =
@@ -1327,7 +1327,7 @@ let candidates ~base_path ~reads_keeper =
 ;;
 
 type change =
-  | Grant of { keeper : Name.t; access : access; keeper_revision : string }
+  | Grant of { keeper : Name.t; access : access; keeper_revision : Agent_core_sha256.t }
   | Revoke of string
 
 let edit ~base_path ~name ~expected_revision update =
@@ -1336,7 +1336,7 @@ let edit ~base_path ~name ~expected_revision update =
   @@ fun ~root ~registry ~config ->
   with_writer registry @@ fun () ->
   let* folder, data = load ~missing:Registration_changed ~root ~registry name in
-  if not (String.equal (revision name data) expected_revision)
+  if not (Agent_core_sha256.equal (revision name data) expected_revision)
   then Error Registration_changed
   else
     let verify () = verify_folder_target ~root ~registry ~config folder in
@@ -1360,7 +1360,7 @@ let change_grant ~base_path ~name ~expected_revision ~reads_keeper change =
         let previous = List.find_opt target folder.grants in
         let* () = if reads_keeper (Name.to_string keeper) then Ok () else Error Denied in
         let* uid = assignable_uid ~base_path keeper |> Option.to_result ~none:Keeper_changed in
-        if not (String.equal (keeper_revision keeper uid) expected)
+        if not (Agent_core_sha256.equal (keeper_revision keeper uid) expected)
            || Option.exists (fun g -> not (Uid.equal g.uid uid)) previous
         then Error Keeper_changed
         else
@@ -1405,7 +1405,7 @@ type inspection =
   { name : string
   ; path : string
   ; backend : inspection_backend
-  ; revision : string
+  ; revision : Agent_core_sha256.t
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
   ; refused_grants : string granted list

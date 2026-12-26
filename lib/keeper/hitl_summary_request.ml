@@ -170,6 +170,7 @@ let instructions_key = "keeper_instructions"
 let request_context_key = "request_context"
 
 let instructions_told = Json_util.assoc_member_opt instructions_key
+let request_context_told = Json_util.assoc_member_opt request_context_key
 
 (* The judge weighs whether a call belongs to the work this Keeper was given.
    Tasks and Goals say so for some of that work. The rest is written in the

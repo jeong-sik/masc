@@ -14,6 +14,7 @@ spoil what is there.
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | Every change after that | `design_edit`; it answers with the measured difference |
 | See one closer, or several beside each other | `design_look` |
+| Put drafts before a person | `design_show`; the answer comes as that person's message |
 
 ## 1. Find the direction in the subject
 
@@ -93,7 +94,20 @@ nothing.
 Do not ask a model for a list of faults, yourself included. It finds some on good screens as well. Repair what
 was measured and what you saw.
 
-## 5. Say only what you were given
+## 5. Let a person choose
+
+- Show two to four drafts that differ in what comes first and in how they are built. One page in three
+  colours is one choice.
+- Draw each from its own direction and to the same finish. People take what looks finished.
+- Ask one question in their language, about what the page is for:
+  「처음 온 손님이 무엇부터 보면 좋을까요?」. Name no favourite.
+- End the turn after `design_show`. The person answers when they are ready.
+- "This one, with the letters of that one" is `take` in `design_edit`. It is computed; do not retype it.
+- If they name one thing, change that thing and leave the rest.
+- If they turn everything down, go back to the facts for one that you have not used. A variation of
+  what was turned down is turned down again.
+
+## 6. Say only what you were given
 
 - Prices, opening hours, addresses, telephone numbers, quotations, numbers of customers: what the
   brief does not say, the page does not say. Ask for it in your message, and draw the page so that it

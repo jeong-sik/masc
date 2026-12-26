@@ -248,8 +248,8 @@ let for_contract output_contract config =
     Keeper_structured_output_schema.anti_rationalization_reviewer_provider_config config
 ;;
 
-let provider_config turn (runtime : Runtime_instance.t) sealed =
-  let* config = Keeper_turn_account.authorize_api (account_request turn runtime) sealed in
+let provider_config ?grant turn (runtime : Runtime_instance.t) sealed =
+  let* config = Keeper_turn_account.authorize_api ?grant (account_request turn runtime) sealed in
   let* config =
     match turn.provider_config_transform with
     | None -> Ok config

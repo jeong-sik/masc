@@ -93,16 +93,16 @@ let account_refused refusal =
     refused Keeper_account_refusal.Host_account_refused
 ;;
 
-let authorize request account =
-  Runtime_account_access.authorize request account
+let authorize ?grant request account =
+  Runtime_account_access.authorize ?grant request account
   |> Result.map_error account_refused
 ;;
 
 let with_call_slot ~request ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
   match Runtime_execution.provider_account_id runtime.execution with
-  | None -> f ()
+  | None -> f None
   | Some account_id ->
-    let run (_ : Runtime_account_call.t) = f () in
+    let run call = f (Runtime_account_call.grant call) in
     let acquired =
       if has_remaining_candidates
       then
@@ -174,8 +174,8 @@ let authorize_host request client =
 (* An Agent_core candidate authorizes either the host operator key
    (Operator / Host_tool) or the person's API key account via
    [authorize_api_for]. *)
-let authorize_api request sealed =
-  Runtime_account_access.authorize_api_for request sealed
+let authorize_api ?grant request sealed =
+  Runtime_account_access.authorize_api_for ?grant request sealed
   |> Result.map_error account_refused
 ;;
 

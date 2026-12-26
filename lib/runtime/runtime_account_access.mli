@@ -387,13 +387,34 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
+(** What the authorization log gave one turn of a person's account: enough to
+    read the account without the log. *)
+type grant =
+  { provider_account_id : Authz_types.Provider_account_id.t
+  ; runtime_root : string  (** Of the person whose account it is. *)
+  ; kind : Authz_provider_account_state.kind
+  }
+
+val grant_for
+  :  request
+  -> Authz_types.Provider_account_id.t
+  -> (grant, refusal) result
+(** Judge the request on the log, for a Keeper process that does not open it.
+    The process of a Keeper takes the grant the server gives it with the call
+    of the account; every process that opens the log judges for itself and
+    ignores a grant. *)
+
 (** Authorizes [sealed] for [request] by the access the process published.
     A key file under [.masc/accounts] is judged here, by who asks: the
     runtime of a person's Claude Code key account is captured on that file
     ({!Runtime_account_runtime.of_template}), and an operator request on an
     account captured there is [Operator_cannot_use_person_home] or
     [No_operator]. *)
-val authorize : request -> 'client sealed -> ('client authorized, refusal) result
+val authorize
+  :  ?grant:grant
+  -> request
+  -> 'client sealed
+  -> ('client authorized, refusal) result
 
 (** What the log says of a turn of a person's Keeper, judged before the
     account it would run on is read: the part of {!authorize} that looks at
@@ -604,7 +625,11 @@ val api_declaration : api_sealed -> Llm_provider.Provider_config.t
     verifies owner, active principal, account availability and key-account kind,
     reads the current-generation key file ({!Runtime_api_key_file.read}), and
     injects the person's key and wire-default headers into the template. *)
-val authorize_api_for : request -> api_sealed -> (Llm_provider.Provider_config.t, refusal) result
+val authorize_api_for
+  :  ?grant:grant
+  -> request
+  -> api_sealed
+  -> (Llm_provider.Provider_config.t, refusal) result
 
 (** The configuration to send with, by {!authorize_host_for} {!Operator_call}
     [Api_provider] (for host-only callers). Refuses person-owned configurations via

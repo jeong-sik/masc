@@ -365,9 +365,9 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
       ~has_remaining_candidates:candidate.has_remaining_candidates
       ~runtime
       ~on_busy:refused
-      (fun () ->
+      (fun grant ->
          match
-           Keeper_turn_account.authorize (account_request turn candidate) config.account_home
+           Keeper_turn_account.authorize ?grant (account_request turn candidate) config.account_home
          with
          | Error error -> refused error
          | Ok account ->
@@ -545,7 +545,7 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
       ~has_remaining_candidates:candidate.has_remaining_candidates
       ~runtime
       ~on_busy:refused
-      (fun () ->
+      (fun grant ->
          (* Runtime load refuses a declaration the client cannot take
             ([Runtime_config_validation.validate_runtime_max_context]), so an
             [Error] here is a runtime that skipped that load. *)
@@ -556,7 +556,7 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
          | Error detail -> refused (Host.internal_error detail)
          | Ok autocompact_window ->
            (match
-              Keeper_turn_account.authorize (account_request turn candidate) config.account_home
+              Keeper_turn_account.authorize ?grant (account_request turn candidate) config.account_home
             with
             | Error error -> refused error
             | Ok account ->

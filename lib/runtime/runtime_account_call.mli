@@ -16,6 +16,9 @@ type t
 (** The account the call is of. *)
 val account : t -> Authz_types.Provider_account_id.t
 
+val grant : t -> Runtime_account_access.grant option
+(** What the process that counts the calls gave with a borrowed one. *)
+
 (** Outcome of a non-blocking account-slot acquisition. *)
 type 'a acquire_result =
   | Acquired of 'a
@@ -89,10 +92,14 @@ val call_in_turn_of_with_timeout
 exception Not_lent of Keeper_account_refusal.t
 (** Raised by a lender that refuses the turn the account. *)
 
+type loan =
+  { lender : Llm_provider.Slot_scheduler.lender
+  ; granted : unit -> Runtime_account_access.grant option
+        (** What came with the call that was lent. *)
+  }
+
 val borrow_from
-  :  (Runtime_account_access.request
-      -> Authz_types.Provider_account_id.t
-      -> Llm_provider.Slot_scheduler.lender)
+  :  (Runtime_account_access.request -> Authz_types.Provider_account_id.t -> loan)
   -> unit
 (** From now on every call of an account is borrowed, and none can be counted
     here. *)

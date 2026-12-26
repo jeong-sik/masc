@@ -313,6 +313,23 @@ let reread_board (m : Model.t) =
   in
   ({ m with knowledge }, cmds)
 
+(* The Keeper memory tab's health and journal pages each draw a read of their
+   own, sent only while that page is open. A refused journal waits for r. *)
+let memory_page_reads ~keeper (m : Model.t) =
+  match m.nav.workspace, m.knowledge.keeper_memory_subview with
+  | Nav.Keepers, Knowledge_state.Kmem_health ->
+      [ Cmd.Get_keeper_memory_health { keeper = Some keeper } ]
+  | Nav.Keepers, Knowledge_state.Kmem_journal
+    when not
+           (Knowledge_state.String_set.mem keeper
+              m.knowledge.keeper_memory_journal_auth_denied) ->
+      [ Cmd.Get_keeper_memory_journal { keeper; limit = Some 50 } ]
+  | ( Nav.Keepers
+    , ( Knowledge_state.Kmem_diff_flow | Knowledge_state.Kmem_facts_tree
+      | Knowledge_state.Kmem_journal ) )
+  | (Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Runtime | Nav.Infra), _ ->
+      []
+
 (* The named Keeper's slots turn stale; with no Keeper named, every Keeper's
    slots do. *)
 let invalidate_memory_health ?keeper (m : Model.t) =
@@ -326,13 +343,33 @@ let invalidate_memory_health ?keeper (m : Model.t) =
           (Option.map Observed.invalidate)
           slots
   in
+  let concerns name = Option.fold ~none:true ~some:(String.equal name) keeper in
+  (* These slots hold one Keeper's answer at a time, beside its name. *)
+  let mark_held slot =
+    match Observed.to_option slot with
+    | Some (held, _) when not (concerns held) -> slot
+    | Some _ | None -> Observed.invalidate slot
+  in
+  (* The World diff is made of what every Keeper wrote. *)
+  let memory_diffs =
+    Knowledge_state.Memory_diff_map.mapi
+      (fun (scope, _) diff ->
+        if Option.fold ~none:true ~some:concerns scope then
+          Observed.invalidate diff
+        else diff)
+      m.knowledge.memory_diffs
+  in
   let knowledge =
     {
       m.knowledge with
       world_memory = Observed.invalidate m.knowledge.world_memory;
+      memory_diffs;
       keeper_memory_health =
         Observed.invalidate m.knowledge.keeper_memory_health;
+      memory_health_keeper = mark_held m.knowledge.memory_health_keeper;
       keeper_memory_facts = mark_scoped m.knowledge.keeper_memory_facts;
+      keeper_memory_activity = mark_scoped m.knowledge.keeper_memory_activity;
+      keeper_memory_journal = mark_held m.knowledge.keeper_memory_journal;
       memory_os_internals = mark_scoped m.knowledge.memory_os_internals;
     }
   in
@@ -344,21 +381,23 @@ let invalidate_memory_health ?keeper (m : Model.t) =
   let mem_cmds =
     if not (is_viewing_memory m) then []
     else
-      let keeper_cmds =
-        match active_memory_keeper m, keeper with
-        | Some kp, None ->
+      let window = m.knowledge.memory_diff_window in
+      let scope_reads =
+        match active_memory_keeper m with
+        | Some kp when concerns kp ->
             [
-              get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-              get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
+              Cmd.Get_memory_diff { keeper = Some kp; window };
+              Cmd.Get_keeper_memory_activity { keeper = kp; limit = 50 };
+              Cmd.Get_keeper_memory_facts { keeper = kp };
+              Cmd.Get_keeper_memory_os_internals { keeper = kp };
             ]
-        | Some kp, Some target when String.equal kp target ->
-            [
-              get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-              get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
-            ]
-        | Some _, Some _ | None, (Some _ | None) -> []
+            @ memory_page_reads ~keeper:kp m
+        | None when Nav.equal_workspace ws Nav.Knowledge ->
+            [ Cmd.Get_memory_diff { keeper = None; window } ]
+        | Some _ | None -> []
       in
-      get_cmd e (Cmd.Get_keeper_memory_health { keeper = None }) :: keeper_cmds
+      List.map (get_cmd e)
+        (Cmd.Get_keeper_memory_health { keeper = None } :: scope_reads)
   in
   ({ m with knowledge }, base_cmds @ mem_cmds)
 
@@ -893,7 +932,6 @@ let apply_observation_changed ~now (m : Model.t)
   | `Host_disk -> apply_host_disk_invalidation m
   | `Provider_accounts -> reread_provider_accounts m
   | `Personal_keepers -> reread_personal_keepers m
-  | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m
   | `Published_artifacts | `Artifact_checks ->
@@ -928,9 +966,11 @@ let apply_observation_changed ~now (m : Model.t)
   | `Ide_presence -> reread_clients m
   | `Installation_asks -> reread_lane_addon_asks m
   (* The TUI follows these through the Keeper's own events (tool approval
-     waits, approval mode, asks, waiting list, event queue); reading on the
-     notice too would read twice. *)
-  | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue ->
+     waits, approval mode, asks, waiting list, event queue) and the
+     [memory_health] dataset notice; reading on this notice too would read
+     twice. *)
+  | `Tool_approval_waits | `Tool_approval_mode | `Keeper_asks | `Keeper_queue
+  | `Keeper_memory_health ->
       (m, [])
   | `Chat_operation -> (
       match payload.scope with
@@ -1509,65 +1549,6 @@ let apply_observer_event ~now (m : Model.t) = function
       ({ m with fleet }, [])
   | Wire_observer.Keeper_turn_changed { keeper; preview_only } ->
       keeper_turns_changed ~keeper ~preview_only m
-  | Wire_observer.Keeper_memory_journal_appended { keeper; _ } ->
-      let mark_keeper_slot slots =
-        Knowledge_state.String_map.update keeper
-          (Option.map Observed.invalidate)
-          slots
-      in
-      let memory_diffs =
-        Knowledge_state.Memory_diff_map.mapi
-          (fun (scope_keeper, _) obs ->
-            match scope_keeper with
-            | None -> Observed.invalidate obs
-            | Some k when String.equal k keeper -> Observed.invalidate obs
-            | Some _ -> obs)
-          m.knowledge.memory_diffs
-      in
-      let knowledge =
-        {
-          m.knowledge with
-          memory_diffs;
-          keeper_memory_activity =
-            mark_keeper_slot m.knowledge.keeper_memory_activity;
-          keeper_memory_facts = mark_keeper_slot m.knowledge.keeper_memory_facts;
-          keeper_memory_health =
-            Observed.invalidate m.knowledge.keeper_memory_health;
-          memory_os_internals =
-            mark_keeper_slot m.knowledge.memory_os_internals;
-        }
-      in
-      let e = m.epoch in
-      let cmds =
-        if not (is_viewing_memory m) then []
-        else
-          match active_memory_keeper m with
-          | Some kp when String.equal kp keeper ->
-              [
-                get_cmd e
-                  (Cmd.Get_memory_diff
-                     { keeper = Some kp; window = knowledge.memory_diff_window });
-                get_cmd e
-                  (Cmd.Get_keeper_memory_activity { keeper = kp; limit = 50 });
-                get_cmd e (Cmd.Get_keeper_memory_facts { keeper = kp });
-                get_cmd e (Cmd.Get_keeper_memory_os_internals { keeper = kp });
-                get_cmd e (Cmd.Get_keeper_memory_health { keeper = None });
-              ]
-          | Some _ ->
-              [ get_cmd e (Cmd.Get_keeper_memory_health { keeper = None }) ]
-          | None ->
-              [
-                get_cmd e
-                  (Cmd.Get_memory_diff
-                     { keeper = None; window = knowledge.memory_diff_window });
-                get_cmd e (Cmd.Get_keeper_memory_health { keeper = None });
-              ]
-      in
-      let next = { m with knowledge } in
-      let next, scene = match Model.selected_keeper_name next with
-        | Some name when String.equal name keeper -> Memory_scene_view.refresh next
-        | _ -> next, [] in
-      (next, cmds @ scene)
   | Wire_observer.Board_changed _ -> reread_board m
   | Wire_observer.Approval_changed ev -> (
       match ev with

@@ -92,10 +92,9 @@ let ledger ~events : Wire_candle.candle_ledger =
     ledger_state = Wire_candle.Ledger_present;
     total_events = events;
     balance_error = None;
-    policy_configuration = "policy";
+    policy_configuration = Wire_candle.Configuration_enabled;
     pricing_mode = "fixed";
-    disabled_reason = None;
-    half_life_sec = None;
+    half_life = Wire_candle.Half_life_off;
     issued_milli = "1";
     burned_milli = "0";
     circulating_milli = "1";
@@ -678,7 +677,7 @@ let test_harness_list () =
 (* A half-life puts its curve over the balances. *)
 let test_balances_list () =
   List.iter
-    (fun half_life_sec ->
+    (fun half_life ->
       check_list Nav.Work_candle_scorecard ~prefix:"keeper" (fun ~name ~count ->
           let row i : Wire_candle.candle_balance_row =
             {
@@ -690,9 +689,9 @@ let test_balances_list () =
             }
           in
           Work_store.apply_candle_ledger ~observed_at:at
-            { (ledger ~events:0) with half_life_sec; balances = List.init count row }
+            { (ledger ~events:0) with half_life; balances = List.init count row }
             Work_store.empty))
-    [ None; Some 3600. ]
+    [ Wire_candle.Half_life_off; Wire_candle.Half_life_hours 1 ]
 
 let test_candle () =
   check_pane ~pane_of:(fun _ -> 1) Nav.Work_candle_scorecard (work ())

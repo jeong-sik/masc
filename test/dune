@@ -3724,7 +3724,7 @@
 (rule
  (alias runtest-browser-native-screenshot)
  (deps ../bin/masc_native_addon_launcher.exe)
- (action (run %{exe:test_keeper_vision_tool.exe} test "browser screenshot")))
+ (action (run %{exe:test_keeper_vision_tool.exe} --browser-screenshot)))
 
 (test
  (name test_keeper_image_dimensions)

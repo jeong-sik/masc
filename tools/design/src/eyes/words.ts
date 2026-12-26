@@ -47,6 +47,8 @@ export interface Line {
   readonly rolls: boolean
   /** The line ends inside a Hangul word. */
   readonly cut: boolean
+  /** Its words are kept whole as long as they fit. */
+  readonly kept: boolean
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
   readonly lost: number
   /** How much of it shows before anything is scrolled, from 0 to 1. */
@@ -165,7 +167,7 @@ export function readWords(tools: Inside): Words {
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
         filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
+        cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,

@@ -110,9 +110,10 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
 
   const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)
   for (const [why, here] of Map.groupBy(own, l => note.meantAt('cut', at(l)))) {
-    const cut = here.filter(l => l.cut), first = cut[0]
-    if (first) note('cut', [cut.length, 1], `${cut.length > 1 ? `${cut.length} lines end` : 'a line ends'} inside a word: "${first.text}|" at ${at(first)}; set word-break: keep-all`, why === undefined ? undefined : at(first))
-    else note('cut', [0, 1], '', undefined)
+    const cut = here.filter(l => l.cut), first = cut.find(l => !l.kept) ?? cut[0]
+    if (!first) { note('cut', [0, 1], '', undefined); continue }
+    const those = cut.length > 1 ? `${cut.length} lines end` : 'a line ends', way = first.kept ? 'the word is wider than its line, so set it smaller or break it by hand' : 'set word-break: keep-all'
+    note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : at(first))
   }
   for (const same of Map.groupBy(words, l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', at(l))])).values()) {
     const l = same[0]!, hangul = HANGUL.test(l.text)

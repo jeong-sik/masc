@@ -311,6 +311,36 @@ async function chooseDirectly(page, engine) {
   assert.deepEqual([...new Set(data.pictures)], ['quiet','dusk'])
   await page.reload()
   await page.locator('[data-look="dusk"] .lk-stage .scroll canvas').waitFor()
+  // Return to the bottom tile from a landscape desktop window that needs the list.
+  await page.setViewportSize({ width:780, height:512 })
+  await page.locator('[data-testid="lanes-view-flows"][aria-pressed="true"]').waitFor()
+  await page.getByTestId('lanes-looks').click()
+  await page.locator('.lk-looks').waitFor()
+  for (const [width, height] of [[780,512], [1050,620], [780,512]]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    const result = await page.evaluate(() => {
+      const active = document.activeElement
+      const menu = document.querySelector('.lk-looks')
+      const box = el => {
+        const {left,top,right,bottom,width,height} = el.getBoundingClientRect()
+        return {left,top,right,bottom,width,height}
+      }
+      return { id:active.getAttribute('data-testid'), selected:window.tabProbe.chosen(), panel:box(menu), tile:box(active),
+        extra:menu.scrollWidth - menu.clientWidth, scrollTop:menu.scrollTop, outer:window.scrollY }
+    })
+    record({label:engine+'-picker-'+width, ...result})
+    const {panel,tile} = result
+    assert.equal(result.id, 'lanes-look-dusk')
+    assert.equal(result.selected,'dusk')
+    assert.ok(panel.left >= 0 && panel.right <= width && panel.bottom <= height)
+    assert.ok(tile.top >= panel.top && tile.bottom <= panel.bottom)
+    assert.equal(result.extra,0)
+    if (engine === 'chromium') await page.screenshot({path:join(out, 'picker-'+width+'.png')})
+  }
+  await page.keyboard.press('Escape')
+  await page.locator('.lk-looks').waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(() => window.tabProbe.chosen()),'dusk')
 }
 
 async function keyboard(page, ids) {

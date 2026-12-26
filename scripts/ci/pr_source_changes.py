@@ -79,7 +79,7 @@ ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and
-# runs the receiver's Node tests beside it (radio_player.test.cjs,
+# runs the receiver's Node tests beside it (radio_player/,
 # radio_report.test.cjs, radio_nacre.test.cjs, radio_replay.test.cjs).
 # test_radio_receiver_version.py checks the version
 # report a public receiver sends and the page a receiver follows. The Python
@@ -91,6 +91,7 @@ CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_sourc
 # it reads a station's settings or radio-store-driver how it keeps a station's
 # records. `type-check` builds all three, so the sources that answer count too.
 RADIO_PACKAGE = "addons/radio/"
+RADIO_PLAYER_TESTS = "addons/tests/radio_player/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py",
                "addons/tests/test_radio_recording_decider.py", "addons/tests/test_radio_canonical_recordings.py")
 RADIO_IN_OCAML = re.compile(r"addons/tests/test_radio_\w+_in_ocaml\.py")
@@ -99,7 +100,6 @@ RADIO_PROGRAMS = ("lib/radio_", "bin/masc_radio_recording.ml", "lib/iana_zone/",
                   "bin/masc_addon_worker.ml")
 RADIO_TEST_FIXTURES = (
     "addons/tests/radio_page.py",
-    "addons/tests/radio_player.test.cjs",
     "addons/tests/radio_report.test.cjs",
     "addons/tests/radio_nacre.test.cjs",
     "addons/tests/radio_replay.test.cjs",
@@ -172,6 +172,7 @@ def needs_rocq_check(paths: Iterable[str]) -> bool:
 def is_radio_web_input(path: str) -> bool:
     return (
         path.startswith(RADIO_PACKAGE)
+        or path.startswith(RADIO_PLAYER_TESTS)
         or path.startswith(RADIO_PROGRAMS)
         or path in RADIO_TESTS
         or RADIO_IN_OCAML.fullmatch(path) is not None

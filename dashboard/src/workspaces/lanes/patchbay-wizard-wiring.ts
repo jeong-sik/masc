@@ -238,7 +238,7 @@ export function useWizardWiring(input: {
       return { ok: false, message: '현재 패치에서 방금 연결한 케이블이 제거되었거나 되돌려졌습니다.' }
     }
     if (rack.hasFormInput) {
-      return { ok: false, message: '열려 있는 패치 이름·그룹 입력 폼을 먼저 적용하거나 취소해 주세요.' }
+      return { ok: false, message: '패치베이에서 입력 중인 이름, 그룹 또는 승인 규칙을 먼저 적용하거나 취소해 주세요.' }
     }
     if (mode === 'activate' && (rack.dirty || rack.isNew)) {
       return { ok: false, message: '저장되지 않은 패치 변경 사항이 있습니다. 먼저 패치를 저장해 주세요.' }

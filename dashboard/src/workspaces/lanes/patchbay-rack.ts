@@ -267,7 +267,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const presetSheet = usePresetSheetState(saving)
   const exits = useRackExits({ desk, sandbox, focus, forms, view, writes, resetPresetSheet: presetSheet.reset })
   const { pendingMove, dropMove, exitPreset, exitWalkthrough } = exits
-  const latest: LatestRack = { draft, pendingMove, hasFormInput: forms.hasInput, patches }
+  const leavePreset = () => { if (!forms.keepRule()) exitPreset() }
+  const latest: LatestRack = {
+    draft, pendingMove, hasFormInput: forms.hasInput, hasPendingRule: forms.hasPendingRule, patches,
+  }
   const latestRef = useRef(latest)
   latestRef.current = latest
   const landing = useSnapshotLanding({
@@ -316,7 +319,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     forms,
     walkFormOpen,
     practising: practice !== null,
-    leaveSandbox: presetId !== null ? exitPreset : walkthroughId !== null ? exitWalkthrough : null,
+    leaveSandbox: presetId !== null ? leavePreset : walkthroughId !== null ? exitWalkthrough : null,
     fullscreen,
     closeFullscreen,
   })
@@ -588,6 +591,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
   const switchMode = (next: RackMode) => {
     if (next === 'view') {
+      if (forms.keepRule()) return
       dropCable()
       menu.close()
       desk.dropDelete()
@@ -1015,8 +1019,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ? {
               saving,
               applyRef: applyPresetRef,
-              onApply: canWrite && !viewing ? () => { if (!saving) presetSheet.open() } : null,
-              onExit: exitPreset,
+              onApply: canWrite && !viewing ? () => { if (!saving && !forms.keepRule()) presetSheet.open() } : null,
+              onExit: leavePreset,
             }
           : null}
       />
@@ -1090,7 +1094,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
         <${ApprovalRules}
-          key=${draft.id}
+          key=${JSON.stringify([epoch, presetId, draft.id])}
+          pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}

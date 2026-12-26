@@ -32,10 +32,14 @@ export interface RackForms {
   readonly inputRef: RefObject<HTMLInputElement | null>
   /** The second bar shows a form. */
   readonly naming: boolean
-  /** A form holds text that has not reached the patch or its dirty flag. */
+  /** A form holds input that has not reached the patch or its dirty flag. */
   readonly hasInput: boolean
-  /** Sends the reader back to a form that holds typed text. True when it did, and the step they took is off. */
-  readonly keepBeforeMove: () => boolean
+  /** A cable or rename can leave a new rule open on the same patch. */
+  readonly keepBeforeMove: (options?: { keepsRule: true }) => boolean
+  readonly hasPendingRule: boolean
+  readonly pendingRuleField: (field: HTMLSelectElement | null) => void
+  /** Returns to a rule that would otherwise be lost or left out of the save. */
+  readonly keepRule: () => boolean
   /** Closes the forms of the second bar. Typed text of a new patch or group is kept. */
   readonly putAway: () => void
 
@@ -85,9 +89,22 @@ export function useRackForms(input: {
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
 
   const inputRef = useRef<HTMLInputElement>(null)
-  const hasInput = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
+  // ApprovalRules owns the selection. It attaches this ref only for an
+  // unfinished edit and releases it on apply, cancel or loss of edit access.
+  const [ruleField, pendingRuleField] = useState<HTMLSelectElement | null>(null)
+  const hasPendingRule = ruleField !== null
+  const hasText = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || hasNewPatchInput(newPatch)
     || (newGroup !== null && hasGroupInput(newGroup))
+  const keepRule = () => {
+    if (!ruleField) return false
+    input.closePopover()
+    const section = ruleField.closest('details')
+    if (section) section.open = true
+    ruleField.focus()
+    pushShellToast('입력 중인 승인 규칙에서 「패치에 추가」 또는 「취소」를 선택해 주세요.', 'info')
+    return true
+  }
   useEffect(() => {
     if (isAdmin) return
     setGroupForm(null)
@@ -107,10 +124,13 @@ export function useRackForms(input: {
   return {
     inputRef,
     naming: renaming !== null || newPatch !== null || newGroup !== null,
-    hasInput,
+    hasInput: hasText || hasPendingRule,
+    hasPendingRule,
+    pendingRuleField,
+    keepRule,
     // Only the form's own submit or cancel decides what happens to typed input.
-    keepBeforeMove: () => {
-      if (!hasInput) return false
+    keepBeforeMove: options => {
+      if (!hasText) return !options?.keepsRule && keepRule()
       input.closePopover()
       inputRef.current?.focus()
       const action = newPatch !== null ? '만들기' : newGroup !== null ? '그룹 저장' : '적용'

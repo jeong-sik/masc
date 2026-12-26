@@ -5781,6 +5781,65 @@ describe('PatchbayRack DOM integration', () => {
       await click(container.querySelector('.pb-approval summary')!)
     }
 
+    it('saves the replacement rule and cable together, never just the removal', async () => {
+      const first = withRules([rule])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await remove()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      const section = container.querySelector<HTMLDetailsElement>('.pb-approval details')!
+      const pending = within(section)
+      section.open = false
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      expect(section.open).toBe(true)
+      expect(document.activeElement).toBe(pending.getByRole('combobox', { description: /패치에 추가/ }))
+      await click(control('코드 실행'))
+      await connectByDrag()
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[0]!.id)
+      expect(q('patchbay-unsaved-discard')).toBeNull()
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      await click(control('패치에 추가'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      expect(parseToml(wrote(transport))).toMatchObject({
+        outside_text: [rule], cables: [{ from: OUT_JACK, to: IN_JACK }],
+      })
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
+    })
+
+    it('lets a user leave a new rule untouched, undo its choices, or explicitly cancel', async () => {
+      const first = withRules([])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await click(control('승인 규칙 추가'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[1]!.id)
+      await choosePatch(first.patches[0]!.id)
+      await start()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[0]!.id)
+      await click(control('초대받은 손님'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[1]!.id)
+      await choosePatch(first.patches[0]!.id)
+      await start()
+      await click(powerButton())
+      await click(control('승인 규칙 추가'))
+      await click(control('코드 실행'))
+      await click(control('취소'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      expect(parseToml(wrote(transport)).outside_text).toBeUndefined()
+    })
+
     it('distinguishes a new draft from a file with the same id created elsewhere', async () => {
       const first = withRules([])
       const other = { ...first.patches[0]!, id: 'fresh', name: 'other tab', revision: 'theirs' }
@@ -5856,7 +5915,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
     })
 
-    it('keeps new edits while deleting as a create-only draft', async () => {
+    it.each(['added', 'pending'] as const)('keeps a rule %s during deletion in a create-only draft', async state => {
       const first = withRules([])
       const transport = makeMockTransport([])
       const { id } = first.patches[0]!
@@ -5871,11 +5930,22 @@ describe('PatchbayRack DOM integration', () => {
       await click(q('patchbay-delete-btn')!)
       await click(q('patchbay-delete-btn')!)
       expect(transport.deletePatch).toHaveBeenCalledOnce()
-      await add()
+      if (state === 'added') await add()
+      else {
+        await click(control('승인 규칙 추가'))
+        await click(control('초대받은 손님'))
+      }
       await act(async () => { finish() })
       expect(leavePage()).toBe(true)
+      if (state === 'pending') {
+        await save()
+        expect(transport.savePatch).not.toHaveBeenCalled()
+        await click(control('코드 실행'))
+        await click(control('패치에 추가'))
+      }
       await save()
-      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([id, expect.stringContaining('[[outside_text]]'), true, undefined])
+      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([id, expect.any(String), true, undefined])
+      expect(parseToml(wrote(transport)).outside_text).toEqual([rule])
     })
 
     it('cancels a delete confirmation when the stored rules change', async () => {

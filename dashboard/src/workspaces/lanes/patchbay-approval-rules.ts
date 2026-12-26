@@ -33,6 +33,8 @@ interface Props {
   rules: readonly Rule[]
   enabled: boolean
   editable: boolean
+  /** The rack can return to the first field of a rule still outside the patch. */
+  pendingField?: (field: HTMLSelectElement | null) => void
   onChange: (rules: readonly Rule[]) => void
 }
 
@@ -79,14 +81,20 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, keepers, rules, enabled, editable, onChange }: Props) {
-  const [adding, setAdding] = useState<Rule | null>(null)
+export function ApprovalRules({ policy, keepers, rules, enabled, editable, pendingField, onChange }: Props) {
+  // A preselected Keeper is not user input. Its initial value stays put if
+  // a later read of the roster adds or removes a Keeper.
+  const [adding, setAdding] = useState<{ initialKeeper: string; rule: Rule } | null>(null)
   const id = useId()
   if (!editable && rules.length === 0) return null
+  const pending = editable && adding !== null && (
+    adding.rule.writers.length > 0 || adding.rule.ask.length > 0
+    || (adding.rule.keeper !== '' && adding.rule.keeper !== adding.initialKeeper)
+  )
 
   const form = (rule: Rule, index: number | null) => {
     const change = (next: Rule) => {
-      if (index === null) setAdding(next)
+      if (index === null) setAdding(before => before && { ...before, rule: next })
       else onChange(rules.map((row, i) => i === index ? next : row))
     }
     const knownKeeper = keepers.includes(rule.keeper)
@@ -97,6 +105,8 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
         <div className="pb-approval-head">
           <label>Keeper
             <select className="pb-dsl-select" value=${rule.keeper}
+              ref=${index === null && pending ? pendingField : undefined}
+              aria-describedby=${index === null && pending ? id : undefined}
               onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
                 change({ ...rule, keeper: event.currentTarget.value })}>
               <option value="">선택</option>
@@ -113,9 +123,11 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
         ${options('writers', policy, rule, change, historyId)}
         ${options('ask', policy, rule, change)}
         ${complete
-          ? html`<p><strong>${rule.keeper}</strong>가 ${display(rule.writers)} 중 한 곳의 글을 읽으면
-              <strong>${display(rule.ask)}</strong> 전에 승인을 요청합니다.</p>`
+          ? html`<p>${approvalSummary(rule)}</p>`
           : html`<p role="status">Keeper와 출처, 작업을 각각 선택해 주세요.</p>`}
+        ${index === null && pending && html`
+          <p id=${id}>아직 패치에 없는 규칙입니다. 「패치에 추가」를 누른 뒤 패치를 저장하세요.</p>
+        `}
         ${index === null && html`
           <div className="pb-approval-actions">
             <button type="button" disabled=${!complete} onClick=${() => {
@@ -132,15 +144,20 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
   return html`
     <div className="pb-approval">
       <details>
-        <summary>도구 실행 승인 · ${rules.length}개 ${!enabled && ' · 패치 꺼짐'}</summary>
+        <summary>도구 실행 승인 · ${rules.length}개${!enabled && ' · 패치 꺼짐'}${pending && ' · 새 규칙 입력 중'}</summary>
         <div className="pb-approval-body">
-          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 내부에서 읽는 작업은 묻지 않습니다. 턴의 마지막 답도 묻지 않고 나갑니다. 「같은 대화에 게시」는 도구로 올리는 글, 이모지 반응, 질문 카드를 묻습니다.</p>
+          <p>켜진 패치의 규칙 중 하나라도 해당하면 도구 실행 전에 한 번 묻습니다.
+            ${policy.effects.includes('answers_here') && html`「${label('answers_here')}」는 도구로 올리는 글, 이모지 반응, 질문 카드에 적용됩니다.`}
+            최종 답장 검토는 답장 케이블에서 따로 설정합니다.</p>
           ${rules.map((rule, index) => editable
             ? form(rule, index)
             : html`<p key=${index}>${approvalSummary(rule)}</p>`)}
-          ${editable && (adding !== null ? form(adding, null)
+          ${editable && (adding !== null ? form(adding.rule, null)
             : html`<button type="button" disabled=${keepers.length === 0}
-                onClick=${() => setAdding({ keeper: keepers.length === 1 ? keepers[0]! : '', writers: [], ask: [] })}>
+                onClick=${() => {
+                  const initialKeeper = keepers.length === 1 ? keepers[0]! : ''
+                  setAdding({ initialKeeper, rule: { keeper: initialKeeper, writers: [], ask: [] } })
+                }}>
                 승인 규칙 추가
               </button>`)}
           ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}

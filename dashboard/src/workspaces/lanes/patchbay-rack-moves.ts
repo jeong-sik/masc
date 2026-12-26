@@ -204,7 +204,7 @@ export function rackMoves(input: {
     },
     startNew,
     createFromForm: () => {
-      if (forms.newPatch === null) return
+      if (forms.newPatch === null || forms.keepRule()) return
       const slug = forms.newPatch.slug.trim().toLowerCase()
       if (!validatePatchSlug(slug)) {
         writes.setNotice('패치 ID는 영소문자·숫자·하이픈만 가능합니다')

@@ -74,6 +74,29 @@ describe('Patchbay tool approval', () => {
     expect(view.getAllByRole('checkbox', selected)).toEqual([excluded, included])
   })
 
+  it('tracks an explicit Keeper choice across roster refreshes, only while the form is editable', () => {
+    const onChange = vi.fn()
+    let field: HTMLSelectElement | null = null
+    const pendingField = (input: HTMLSelectElement | null) => { field = input }
+    const editor = (keepers: string[], editable = true) => h(ApprovalRules, {
+      keepers, rules: [rule], enabled: false, policy, editable, pendingField, onChange,
+    })
+    const { container, rerender } = render(editor(['desk', 'lab']))
+    const view = within(container)
+    fireEvent.click(container.querySelector('summary')!)
+    fireEvent.click(view.getByText('승인 규칙 추가'))
+    const choice = view.getAllByRole('combobox')[1]!
+    expect(field).toBeNull()
+    fireEvent.change(choice, { target: { value: 'lab' } })
+    expect(field).toBe(choice)
+    rerender(editor(['lab']))
+    expect(field).toBe(choice)
+    rerender(editor(['lab'], false))
+    expect(field).toBeNull()
+    expect(view.queryByRole('combobox')).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('changes only the intended row, even when two rules use one Keeper', () => {
     const other = { ...rule, writers: ['linked_person'], ask: ['runs_code'] }
     const { view, onChange } = mount([rule, other], true)

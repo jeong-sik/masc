@@ -24,6 +24,7 @@ export interface LatestRack {
   readonly draft: PatchbayPatch | null
   readonly pendingMove: PendingMove | null
   readonly hasFormInput: boolean
+  readonly hasPendingRule: boolean
   readonly patches: readonly PatchbayPatch[]
 }
 
@@ -149,7 +150,7 @@ export function usePatchSaves(input: {
     const latest = latestRef.current
     const remaining = latest.patches.filter((p) => p.id !== deletedId)
     store.update((prev) => prev && { ...prev, patches: remaining })
-    if (latest.draft !== draft) {
+    if (latest.draft !== draft || latest.hasPendingRule) {
       if (latest.draft?.editBase === draft?.editBase && latest.draft?.id === deletedId) {
         // The file is gone. Edits after the confirmation can only create
         // a fresh file, never replace one recreated in another tab.
@@ -164,7 +165,7 @@ export function usePatchSaves(input: {
   }
 
   const remove = async () => {
-    if (draft === null || !input.canDelete || saving) return
+    if (draft === null || !input.canDelete || saving || forms.keepRule()) return
     if (input.inPreset) {
       exits.exitPreset()
       return

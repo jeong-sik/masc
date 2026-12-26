@@ -2872,6 +2872,8 @@ let test_html_artifact_workspace_images_and_graphics () =
   let hex_b = String.make 64 'b' in
   let att_path = "/api/v1/attachments/att_" ^ hex_a in
   let media_path = "/api/v1/media/" ^ hex_b in
+  (* Enough text below the images to scroll both of them away. *)
+  let text = String.concat "" (List.init 60 (Printf.sprintf "<p>Line %d</p>")) in
   let html_body =
     Printf.sprintf
       {|<html><body>
@@ -2880,8 +2882,9 @@ let test_html_artifact_workspace_images_and_graphics () =
           <img alt="MediaPlot" src="./api/v1/media/%s" />
           <img alt="BlockedExt" src="https://evil.invalid/leak.png" />
           <img alt="BlockedTrav" src="../api/v1/attachments/att_%s" />
+          %s
         </body></html>|}
-      att_path hex_b hex_a
+      att_path hex_b hex_a text
   in
   let art_entry : Wire_artifacts.artifact_entry =
     {
@@ -2987,7 +2990,7 @@ let test_html_artifact_workspace_images_and_graphics () =
     [ (media_path, Html_doc.default_workspace_image_rows) ]
     (retained_paths_of (render_artifact m_mid_scroll));
 
-  (* Scrolling past the HTML body into trailing revisions leaves 0 overlapping placements *)
+  (* Scrolling past both images leaves 0 placements *)
   let m_scrolled =
     {
       m_html with

@@ -9,6 +9,7 @@ import { readers, type Piece, type Results } from './design-answers'
 /** What can be read, by the worker's name for it. */
 export interface Readings {
   readonly board: { readonly offset?: number }
+  readonly design: { readonly design: string; readonly offset?: number }
   readonly picture: { readonly sha: string; readonly from?: number }
 }
 
@@ -59,8 +60,8 @@ export interface Line {
 
 /**
  * The worker answers one call at a time. A call sent beside another waits at the server, where nothing can go before it
- * any more: the questions would wait for every picture that was asked for earlier. So one call is out at a time, and the
- * pieces of pictures go last.
+ * any more: a question that is opened would wait for every picture that was asked for earlier. So one call is out at a
+ * time, and the pieces of pictures go last.
  */
 export function openLine(post: Post): Line {
   const waiting: (() => Promise<void>)[] = []

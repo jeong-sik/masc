@@ -1,10 +1,10 @@
-// The board shows what the design studio of its installation keeps.
+// The board shows what the design studio of its installation keeps, and its keys are its own.
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designBoardPath } from '../../routes/paths'
+import { designBoardPath, designQuestionLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
@@ -54,6 +54,19 @@ function openAt(link: string) {
   resetRouterForTests(link)
   return render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
 }
+const openQuestion = () => openAt(designQuestionLink(board, { design: 'slow-bread', round: 3 }))
+
+it('turns to the draft of a digit before the shell takes the key for another workspace', async () => {
+  const shell = vi.fn((event: KeyboardEvent) => event.defaultPrevented)
+  document.addEventListener('keydown', shell)
+  openQuestion()
+  await screen.findByRole('button', { name: '3번 보기' })
+  fireEvent.keyDown(document.body, { key: '3', code: 'Numpad3' })
+  document.removeEventListener('keydown', shell)
+
+  expect(shell).toHaveReturnedWith(true)
+  expect(screen.getByRole('button', { name: '3번 보기' }).getAttribute('aria-current')).toBe('true')
+})
 
 it('reads the studio again when asked, after a reading that failed', async () => {
   let down = true
@@ -74,5 +87,5 @@ it('goes on with the worker that runs after a restart', async () => {
   cleanup()
   studio.restart()
   openAt(designBoardPath(board))
-  await screen.findByText('어느 쪽이 가게 앞 같으세요?')
+  await screen.findByRole('link', { name: /어느 쪽이 가게 앞 같으세요/ })
 })

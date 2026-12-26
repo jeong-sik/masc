@@ -203,6 +203,13 @@ export function designBoardPath(installationId: string): string {
   return `${entityPath(ROUTE.lanesAddons, installationId)}/${DESIGN_BOARD_SEGMENT}`
 }
 
+/** One question on that board. */
+export function designQuestionLink(
+  installationId: string, { design, round }: { readonly design: string; readonly round: number },
+): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design, round: String(round) })}`
+}
+
 /** The path of one Keeper's tab. */
 export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`

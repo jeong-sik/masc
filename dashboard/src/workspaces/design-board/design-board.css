@@ -118,6 +118,26 @@
   touch-action: manipulation;
 }
 
+.db-sign:is([aria-pressed="true"], .db-back) {
+  color: var(--db-ink);
+}
+
+.db-sign[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.db-pair {
+  display: flex;
+  flex: none;
+}
+
+@media (hover: hover) {
+  .db-sign:hover {
+    color: var(--db-ink);
+    background: color-mix(in srgb, var(--db-soft), var(--db-ink) 9%);
+  }
+}
+
 /* ── A few words in an empty room ── */
 
 .db-alone {
@@ -189,6 +209,7 @@
   display: flex;
   align-items: flex-start;
   filter: drop-shadow(0 1px 1px var(--db-drop)) drop-shadow(0 8px 10px var(--db-drop));
+  transition: transform var(--t-med) var(--ease-out);
 }
 
 /* The clip that holds the drafts of one question together, by their edge. */
@@ -246,4 +267,14 @@
   color: var(--db-on-mat-quiet);
   font-size: var(--fs-14);
   line-height: 1.5;
+}
+
+@media (hover: hover) {
+  .db-bundle:hover .db-leaves {
+    transform: translateY(-4px);
+  }
+}
+
+.db-bundle:active .db-leaves {
+  transform: translateY(1px);
 }

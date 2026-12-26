@@ -77,6 +77,15 @@ let test_a_piped_result_is_not_the_workspaces () =
   check "runs_code [workspace,unknown]"
     (execute [ "stdin_result", `String (String.make 64 'a') ])
 
+(* The answer quotes the document, and the store keeps no writer of a file. *)
+let test_a_published_file_is_not_the_keepers () =
+  let publish document =
+    E.of_call ~sandbox:Sandbox.(Docker, Network_none) (descriptor "keeper_artifact_publish")
+      (`Assoc [ document ])
+  in
+  check "posts_elsewhere []" (publish ("content", `String "# 보고서"));
+  check "posts_elsewhere [unknown]" (publish ("artifact", `String (String.make 64 'a')))
+
 (* Who wrote what an Add-on relays is not known; which Add-on relayed it is. *)
 let test_an_exported_tool_names_its_addon () =
   let export =
@@ -359,6 +368,8 @@ let () =
         ; Alcotest.test_case "the kind stated before a call" `Quick test_the_kind_before_a_call
         ; Alcotest.test_case "a piped result is not the workspace's" `Quick
             test_a_piped_result_is_not_the_workspaces
+        ; Alcotest.test_case "a published file is not the Keeper's text" `Quick
+            test_a_published_file_is_not_the_keepers
         ; Alcotest.test_case "an exported tool names its Add-on" `Quick
             test_an_exported_tool_names_its_addon
         ; Alcotest.test_case "a named read of an Add-on keeps its writers" `Quick

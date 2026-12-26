@@ -1,9 +1,54 @@
+open Result.Syntax
+
 let fail class_ message = Keeper_tool_execution.failure ~class_ message
+
+let stored_file_key = "artifact"
+
+let names_stored_file : Yojson.Safe.t -> bool = function
+  | `Assoc fields -> List.mem_assoc stored_file_key fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+
+let stored_text ~base_path (file : Keeper_peer_artifact_ref.t) =
+  let sha256 = (file :> string) in
+  (* The whole file is read and hashed: a host thread's work. *)
+  match Systhread_host.run ~label:"artifact-publish-read" (fun () ->
+      Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256
+        ~max_bytes:Tool_blob_store.max_served_bytes) with
+  | Ok (Some text) when String.is_valid_utf_8 text -> Ok text
+  | Ok (Some (_ : string)) ->
+    Error (Tool_result.Policy_rejection, "The stored file is not UTF-8 text.")
+  | Ok None ->
+    Error ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent
+          , Printf.sprintf "No stored file has the sha256 %s." sha256 )
+  | Error (Tool_blob_store.Too_large { path = (_ : string); actual; maximum }) ->
+    Error ( Tool_result.Policy_rejection
+          , Printf.sprintf "The stored file has %d bytes; a document has at most %d." actual maximum )
+  | Error (( Tool_blob_store.Invalid_sha256 _ | Tool_blob_store.Owned_read_failed _
+           | Tool_blob_store.Invalid_max_bytes _ | Tool_blob_store.Integrity_mismatch _ ) as error) ->
+    Error ( Keeper_blob_lookup_failure.failure_class_of_blob_store_error error
+          , Tool_blob_store.fetch_error_to_string error )
+
+(* The text of a stored file stands in the request as its content, so one
+   reader decides what a request may say. *)
+let request_of_args ~base_path (args : Yojson.Safe.t) =
+  let rejected message = Tool_result.Policy_rejection, message in
+  let* args = match args with
+    | `Assoc fields ->
+      (match List.assoc_opt stored_file_key fields with
+       | None -> Ok args
+       | Some (_ : Yojson.Safe.t) when List.mem_assoc "content" fields ->
+         Error (rejected "Give the text as content or name a stored file as artifact, not both.")
+       | Some named ->
+         let* file = Keeper_peer_artifact_ref.of_json named |> Result.map_error rejected in
+         let* text = stored_text ~base_path file in
+         Ok (`Assoc (("content", `String text) :: List.remove_assoc stored_file_key fields)))
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok args in
+  Published_artifact.request_of_json args |> Result.map_error rejected
 
 let handle_with_manifest ~persist_manifest ~public_base ~base_path ~author ~args =
   let start_time = Tool_timing.start () in
-  match Published_artifact.request_of_json args with
-  | Error message -> fail Tool_result.Policy_rejection message
+  match request_of_args ~base_path args with
+  | Error (class_, message) -> fail class_ message
   | Ok request ->
     match Published_artifact_store.publish ~base_path ~author request with
     | Ok (artifact, revision) ->

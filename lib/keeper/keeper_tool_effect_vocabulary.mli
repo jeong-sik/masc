@@ -123,6 +123,10 @@ val artifact_draft : Yojson.Safe.t -> t
 (** [Tool_artifact_draft]: {!Keeper_artifact_draft.Action.t}. Publishing puts
     the document where people open it: [Posts_elsewhere]. *)
 
+val artifact_publish : Yojson.Safe.t -> t
+(** [Tool_artifact_publish]: [Posts_elsewhere]. The answer quotes the document:
+    the Keeper's own text, or a stored file's, whose writer is unknown. *)
+
 val browser_act : Yojson.Safe.t -> t
 (** [Tool_browser_act]: {!Browser_lane.Action.t}. Opening a tab, going back or
     forward, reloading and uploading are requests to addresses the page or

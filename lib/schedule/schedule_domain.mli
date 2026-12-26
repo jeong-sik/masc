@@ -173,6 +173,25 @@ val create_request :
   unit ->
   (schedule_request, string) result
 
+val prepare_request :
+  schedule_id:string ->
+  requested_by:actor ->
+  scheduled_by:actor ->
+  requested_at:float ->
+  due_at:float ->
+  ?expires_at:float ->
+  ?written_in:keeper_turn ->
+  payload:Yojson.Safe.t ->
+  source:schedule_source ->
+  ?recurrence:recurrence ->
+  unit ->
+  (schedule_request, string) result
+(** Parse fields before the store chooses which timing to keep under its lock.
+    Unlike {!create_request}, this accepts a stored zone that is unavailable. *)
+
+val validate_new_timing : schedule_request -> (unit, string) result
+(** Check the final due time and recurrence together on a new or changed timing. *)
+
 val make_cancellation :
   cancelled_by:actor -> reason:string -> (cancellation, string) result
 (** Refuses a blank [cancelled_by.id] or [reason]. The decoder applies the

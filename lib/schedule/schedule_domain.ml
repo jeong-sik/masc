@@ -767,7 +767,7 @@ let schedule_request_of_yojson = function
   | _ -> Error "expected schedule_request object"
 ;;
 
-let create_request
+let prepare_request
   ~schedule_id
   ~requested_by
   ~scheduled_by
@@ -791,17 +791,7 @@ let create_request
     | Some expires_at -> Result.map Option.some (valid_unix_seconds "expires_at" expires_at)
   in
   let* payload = payload_of_yojson payload in
-  let* recurrence = validate_recurrence recurrence in
-  (* An explicit first instant may be independent of the calendar rule.
-     It must not turn an impossible repeat into a one-shot. *)
-  let* () =
-    match recurrence with
-    | One_shot | Interval _ -> Ok ()
-    | Daily _ | Cron _ ->
-      match first_due_after ~now:due_at recurrence with
-      | Some _ -> Ok ()
-      | None -> Error "recurrence has no occurrence after the first due time"
-  in
+  let* recurrence = stored_recurrence recurrence in
   Ok
     { schedule_instance_id = Random_id.uuid_v7 ()
     ; schedule_id
@@ -821,6 +811,29 @@ let create_request
     ; cancellation = None
     ; cancelled_at = None
     }
+;;
+
+(* A proposed first instant can be independent of its calendar rule.
+   Check the final pair, after a partial edit has inherited the stored
+   recurrence. An unchanged pair needs no new time zone lookup. *)
+let validate_new_timing (request : schedule_request) =
+  let* recurrence = validate_recurrence request.recurrence in
+  match recurrence with
+  | One_shot | Interval _ -> Ok ()
+  | Daily _ | Cron _ ->
+    match first_due_after ~now:request.due_at recurrence with
+    | Some _ -> Ok ()
+    | None -> Error "recurrence has no occurrence after the first due time"
+;;
+
+let create_request ~schedule_id ~requested_by ~scheduled_by ~requested_at ~due_at
+    ?expires_at ?written_in ~payload ~source ?recurrence () =
+  let* request =
+    prepare_request ~schedule_id ~requested_by ~scheduled_by ~requested_at ~due_at
+      ?expires_at ?written_in ~payload ~source ?recurrence ()
+  in
+  let+ () = validate_new_timing request in
+  request
 ;;
 
 let expired_at ~now (request : schedule_request) =

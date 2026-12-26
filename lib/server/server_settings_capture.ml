@@ -451,15 +451,16 @@ let read_presets ~base_path ~masc_root =
 ;;
 
 (* A lone user name is an account for a web URL, where a token is written so,
-   and the plain login of [ssh://git@host]. *)
+   and the plain login of [ssh://git@host]. [git@host:path] is no URL: git gives
+   it to ssh, and it holds no password. *)
 let url_holds_an_account url =
-  let uri = Uri.of_string url in
-  match Uri.password uri with
-  | Some (_ : string) -> true
-  | None ->
-    (match Uri.scheme uri with
-     | Some ("http" | "https") -> Option.is_some (Uri.userinfo uri)
-     | Some (_ : string) | None -> false)
+  match Url_userinfo.find url with
+  | None -> false
+  | Some userinfo ->
+    (match Option.map Uri.scheme (Url_text.read url) with
+     | None | Some (Some ("http" | "https")) -> true
+     | Some (Some (_ : string)) -> String.contains userinfo ':'
+     | Some None -> false)
 ;;
 
 let read_repositories ~base_path =

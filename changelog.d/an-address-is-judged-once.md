@@ -18,6 +18,7 @@
 - A click on a macOS notice opens the dashboard on a server without a public address. It opened nothing.
 - `masc_web_fetch` says that the address is wrong when it holds a space or a line break, or a port above 65535. It said that the service was not available, although it had sent nothing there.
 - A request to an address without a server is refused. It went to `localhost`.
+- The settings export names every repository whose address holds an account, as a place where the file may hold a secret. It left some of them out. A repository address that cannot be read no longer stops the export.
 - The server starts when `registry_url` or `usage_url` of `[graphql_hive]` holds an address that cannot be read. That part of Hive is off and the log names the setting, as for any other wrong address there.
 
 ### Changed

@@ -31,22 +31,25 @@ let authority_start value =
     | Some _ | None -> 0)
 ;;
 
-let redact value =
+(* Where the userinfo starts, and where the "@" that ends it stands. *)
+let bounds value =
   let auth_start = authority_start value in
   let auth_end = authority_end value auth_start in
-  if auth_end <= auth_start
-  then value
-  else (
-    match String.rindex_opt (String.sub value auth_start (auth_end - auth_start)) '@' with
-    | None -> value
-    | Some at_idx ->
-      let host_offset = auth_start + at_idx in
-      String.concat
-        ""
-        [ String.sub value 0 auth_start
-        ; redaction
-        ; String.sub value host_offset (String.length value - host_offset)
-        ])
+  String.rindex_opt (String.sub value auth_start (auth_end - auth_start)) '@'
+  |> Option.map (fun at -> auth_start, auth_start + at)
+;;
+
+let find value =
+  Option.map (fun (start, at) -> String.sub value start (at - start)) (bounds value)
+;;
+
+let redact value =
+  match bounds value with
+  | None -> value
+  | Some (start, at) ->
+    String.concat
+      ""
+      [ String.sub value 0 start; redaction; String.sub value at (String.length value - at) ]
 ;;
 
 (* In running text a URL ends at whitespace as well: "git clone https://tok@h x@y"

@@ -156,7 +156,7 @@ function WaysIn({ session, service, state }: ServiceBodyProps) {
   const isWaiting = state.phase.kind === 'busy'
   const login = state.phase.kind === 'signing_in' ? state.phase.login : null
   const signIn = () => { void flow.signIn(row, service.service, what) }
-  const connect = (way: WayIn) => { void flow.connect(row, { ...what, connecting: { service: service.service, with: way } }) }
+  const connect = (way: WayIn) => flow.connect(row, { ...what, connecting: { service: service.service, with: way } })
   const named = serviceNamed(stored, service.service)
   const connecting = say('연결하는 중', 'Connecting')
   const { way } = service
@@ -174,7 +174,7 @@ function WaysIn({ session, service, state }: ServiceBodyProps) {
     ${way.kind === 'terminal' && html`<${TerminalLogin} command=${way.command} />`}
     ${(way.kind === 'terminal' || way.kind === 'open') && html`
       <div className="mdl-form-acts">
-        <${Press} look="primary" saves=${true} isWaiting=${isWaiting} waits=${connecting} onPress=${() => connect(way.kind === 'open' ? {} : { own_login: true })}>${
+        <${Press} look="primary" saves=${true} isWaiting=${isWaiting} waits=${connecting} onPress=${() => { void connect(way.kind === 'open' ? {} : { own_login: true }) }}>${
           way.kind === 'open' ? say('연결', 'Connect') : say('로그인했습니다', 'I have signed in')
         }<//>
       </div>
@@ -219,9 +219,8 @@ export function OwnServerRow({ session, server }: { readonly session: ConnectSes
       <${WaitingAccounts} session=${session} services=${own} connectable=${undefined} />
       <${AddressForm}
         outcome=${ofForm(state).outcome} isWaiting=${ofForm(state).phase.kind !== 'idle'}
-        onServer=${(address: { readonly address: string; readonly key: string | null }, name: string) => {
-          void session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: ALONE, first: null })
-        }}
+        onServer=${(address: { readonly address: string; readonly key: string | null }, name: string) =>
+          session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: ALONE, first: null })}
       />
       <p className="mdl-hint">${resolveCopy(planWords(stored, ALONE))}</p>
     <//>

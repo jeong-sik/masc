@@ -162,8 +162,16 @@ const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>
     en: 'The connection was cut. The login may have gone through.',
   },
   replace_key: {
-    ko: '서버의 답을 받지 못해 키가 바뀌었는지 모릅니다. 계정이 답하지 않으면 키를 다시 넣으세요.',
-    en: 'No answer came, so it is not known whether the key was replaced. If the account does not answer, paste the key again.',
+    ko: '키가 바뀌었는지 확인하지 못했습니다. 키를 다시 넣기 전에 계정 상태를 확인하세요.',
+    en: 'Could not confirm whether the key was replaced. Check the account status before pasting the key again.',
+  },
+  connect: {
+    ko: '계정이 연결됐는지 확인하지 못했습니다. 다시 연결하기 전에 계정 목록을 확인하세요.',
+    en: 'Could not confirm whether the account was connected. Check the account list before trying again.',
+  },
+  take_back: {
+    ko: '연결이 해제됐는지 확인하지 못했습니다. 다시 시도하기 전에 계정 목록을 확인하세요.',
+    en: 'Could not confirm whether the account was disconnected. Check the account list before trying again.',
   },
 }
 

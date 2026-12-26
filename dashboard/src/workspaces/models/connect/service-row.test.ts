@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../../lib/html'
 import { ok } from '../../../lib/result'
@@ -8,9 +8,10 @@ import { Headline } from '../headline'
 import type { ModelAccount } from '../model-types'
 import { ModelsContext } from '../models-view'
 import { createSaveLine } from '../save-line'
-import { openConnectSession, serviceRow, type ConnectSession } from './connect-session'
+import type { FlowServer } from './connect-flow'
+import { openConnectSession, OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
 import type { ConnectableService, Connections } from './connections-read'
-import { ServiceRow } from './service-row'
+import { OwnServerRow, ServiceRow } from './service-row'
 
 beforeEach(() => { Element.prototype.scrollIntoView = vi.fn() })
 afterEach(cleanup)
@@ -24,14 +25,20 @@ const MISSING: ModelAccount['standing'] = { state: 'BLOCKED_ACCOUNT', cause: 'PR
 const withAccount = (standing: ModelAccount['standing']) =>
   makeSettings({ services: [makeService('claude-code', [makeAccount('home', 0, { standing })], { label: 'Claude Code' })] })
 
+const REFUSED = { kind: 'refused', refusals: [{ code: 'key_refused' }] } as const
+
+const flowServer = (settings: ReturnType<typeof fakeLineServer>, connect: FlowServer['connect']): FlowServer => ({
+  stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings),
+  connect, replaceKey: vi.fn(), say: vi.fn(), check: vi.fn(), signIn: vi.fn(),
+})
+
 /** The headline, and over it the row of the service, unfolded for its account. */
 async function open(over: Partial<ConnectableService>) {
   const settings = fakeLineServer(withAccount(MISSING))
   const computer = { has: { ...claude, ...over } }
-  const session = openConnectSession({
-    stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings),
-    connect: async () => ({ kind: 'refused', refusals: [{ code: 'key_refused' }] }), replaceKey: vi.fn(), say: vi.fn(), check: vi.fn(), signIn: vi.fn(),
-  }, async () => ok<Connections>({ found: [], services: [computer.has], ownServer: null }), ROW, 'home')
+  const session = openConnectSession(
+    flowServer(settings, async () => REFUSED), async () => ok<Connections>({ found: [], services: [computer.has], ownServer: null }), ROW, 'home',
+  )
   await session.lookAgain()
   const Scene = ({ opened }: { readonly opened: ConnectSession }) => html`
     <${ModelsContext.Provider} value=${makeView(settings.held.value)}>
@@ -74,4 +81,29 @@ it.each([true, false])('has nobody sign in to a command that points nowhere, whe
   await lookAgain()
   expect(aboutCommand()).toBeNull()
   expect(signInAgain()).not.toBeNull()
+})
+
+const glm: ConnectableService = { ...claude, service: 'glm', label: 'GLM', way: { kind: 'key' }, connected: 0 }
+const own = { label: 'Own server', connected: 0 }
+
+it.each([
+  { what: 'a service', row: serviceRow(glm), Row: ServiceRow, address: null },
+  { what: 'a server at a wrong address', row: OWN_SERVER_ROW, Row: OwnServerRow, address: 'http://127.0.0.1:1/v1' },
+])('gives the key back to its field once $what was not connected, and not while that is asked', async ({ row, Row, address }) => {
+  const settings = fakeLineServer(makeSettings())
+  let answer = () => {}
+  const connect = vi.fn<FlowServer['connect']>(() => new Promise((resolve) => { answer = () => resolve(REFUSED) }))
+  const session = openConnectSession(flowServer(settings, connect), async () => ok<Connections>({ found: [], services: [glm], ownServer: own }), row)
+  render(html`<${ModelsContext.Provider} value=${makeView(settings.held.value)}>
+    <ul><${Row} session=${session} service=${glm} server=${own} /></ul>
+  <//>`)
+  if (address !== null) fireEvent.change(screen.getByLabelText('주소'), { target: { value: address } })
+  const field = screen.getByLabelText<HTMLInputElement>('키')
+  field.value = 'sk-made-up-0123456789'
+  fireEvent.click(screen.getByRole('button', { name: '연결' }))
+  await waitFor(() => expect(connect).toHaveBeenCalledOnce())
+  expect(field.value).toBe('')
+
+  await act(async () => { answer() })
+  await waitFor(() => expect(field.value).toBe('sk-made-up-0123456789'))
 })

@@ -6,6 +6,9 @@ export type Rgb = readonly [number, number, number]
 export type Hex = `#${string}`
 
 const TURN = 360
+const DIGITS = 4
+/** A number as CSS gets it, without the noise of arithmetic. */
+export const fine = (n: number): number => Number(n.toFixed(DIGITS))
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
 const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const toGamma = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)
@@ -87,14 +90,21 @@ export function mix(one: Colour, other: Colour, share: number): Colour {
 
 const luminance = (rgb: Rgb) => 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2])
 
+/** The colour as a screen shows it: from the digits that CSS gets, and in 8 bits. */
+const seen = ({ l, c, h, a }: Colour): Rgb => {
+  const [r, g, b] = toRgb({ l: fine(l), c: fine(c), h: fine(h), a }), step = (v: number) => Math.round(v * 255) / 255
+  return [step(r), step(g), step(b)]
+}
+
 /** The contrast ratio of WCAG 2, from 1 to 21. */
 export function contrast(one: Colour, other: Colour): number {
-  const [low, high] = [luminance(toRgb(one)), luminance(toRgb(other))].sort((a, b) => a - b) as [number, number]
+  const [low, high] = [luminance(seen(one)), luminance(seen(other))].sort((a, b) => a - b) as [number, number]
   return (high + 0.05) / (low + 0.05)
 }
 
-// A screen rounds colours to 8 bits, which must not take the last bit of contrast.
-const ROUNDING = 0.03
+// A browser reckons with other matrices, and one colour in thirty comes out a
+// step of 8 bits away. That takes less than a hundredth and a half of a contrast.
+const STEP = 1.015
 
 /**
  * The colour in the nearest lightness that reads on this ground with at least
@@ -102,19 +112,17 @@ const ROUNDING = 0.03
  */
 export function clear(colour: Colour, ground: Colour, least: number): Colour {
   if (contrast(colour, ground) >= least) return colour
-  const under = luminance(toRgb(ground)) + 0.05, wanted = Math.min(least + ROUNDING, 21)
-  const light = (l: number) => luminance(toRgb({ ...colour, l })) + 0.05
+  const at = (l: number) => contrast({ ...colour, l }, ground), wanted = least * STEP
   /** The first lightness from here to the end that reads, or undefined. */
   const towards = (end: 0 | 1): number | undefined => {
-    const reads = (l: number) => (end ? light(l) / under : under / light(l)) >= wanted
-    if (!reads(end)) return undefined
+    if (at(end) < wanted) return undefined
     let not = colour.l, does: number = end
     const STEPS = 24
-    for (let i = 0; i < STEPS; i++) { const middle = (not + does) / 2; if (reads(middle)) does = middle; else not = middle }
+    for (let i = 0; i < STEPS; i++) { const middle = (not + does) / 2; if (at(middle) >= wanted) does = middle; else not = middle }
     return does
   }
-  const found = [towards(0), towards(1)].filter(l => l !== undefined).sort((a, b) => Math.abs(a - colour.l) - Math.abs(b - colour.l))[0]
-  return { ...colour, l: found ?? (under / light(0) > light(1) / under ? 0 : 1) }
+  const [found] = [towards(0), towards(1)].filter(l => l !== undefined).sort((a, b) => Math.abs(a - colour.l) - Math.abs(b - colour.l))
+  return { ...colour, l: found ?? (at(0) > at(1) ? 0 : 1) }
 }
 
 /** How far apart two colours look: the distance in OKLab. */

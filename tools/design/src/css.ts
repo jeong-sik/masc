@@ -1,12 +1,10 @@
 // The foundation as CSS custom properties. `title.size` is var(--title-size).
-import { type Colour, toHex } from './colour.ts'
+import { type Colour, fine, toHex } from './colour.ts'
 import type { Span, Value } from './expression.ts'
 import { dashed, type Foundation } from './foundation.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
-const DIGITS = 4
-/** A number without the noise of arithmetic. */
-export const plain = (n: number): string => String(Number(n.toFixed(DIGITS)))
+export const plain = (n: number): string => String(fine(n))
 
 export const cssName = (name: string): string => `--${dashed(name)}`
 

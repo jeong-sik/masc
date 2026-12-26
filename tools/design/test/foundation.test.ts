@@ -118,12 +118,15 @@ colour
   by.day   = clear(orange, dawn, 4.5)
   by.night = clear(orange, night, 4.5)
   too.much = clear(orange, grey, 12)
+  almost   = clear(oklch(0.5795 0.1 20), #ffffff, 4.5)
   words    = over(dawn, #ffffff, #101010)
   letters  = over(night, #ffffff, #101010)`)
   const colour = (name: string) => { const v = values.get(name)!.light; assert.ok(v.kind === 'colour'); return v.colour }
   const day = colour('by.day')
   assert.ok(contrast(day, colour('dawn')) >= 4.5 && contrast(day, colour('dawn')) < 4.7 && day.h === 42)
   assert.deepEqual(colour('by.night'), colour('orange'))
+  // In 8 bits the red one would have 4.485.
+  assert.ok(contrast(fromHex(toHex(colour('almost')))!, fromHex('#ffffff')!) >= 4.5)
   // On a middle grey nothing reaches 12; black comes nearest.
   assert.equal(colour('too.much').l, 0)
   assert.deepEqual([toHex(colour('words')), toHex(colour('letters'))], ['#101010', '#ffffff'])

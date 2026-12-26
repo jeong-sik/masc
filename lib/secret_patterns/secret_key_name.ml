@@ -43,11 +43,19 @@ let mask_json json = Command_secret_mask.mask_values ~names_secret:is_secret jso
 
 let masked_whole = "[REDACTED]"
 
-(* The text as written when nothing in it was masked. [Yojson.Safe.equal] tells a NaN
-   from itself, [compare] does not. Yojson reads a NaN and an infinity, as Python prints
-   them, but refuses to print one. *)
+(* To [Yojson.Safe.equal] a NaN is another value than itself. *)
+let rec same_json (a : Yojson.Safe.t) (b : Yojson.Safe.t) =
+  match a, b with
+  | `Float a, `Float b -> Float.equal a b
+  | `List a, `List b -> List.equal same_json a b
+  | `Assoc a, `Assoc b ->
+    List.equal (fun (name, a) (other, b) -> String.equal name other && same_json a b) a b
+  | a, b -> Yojson.Safe.equal a b
+
+(* The text as written when nothing in it was masked. Yojson reads a NaN and an infinity,
+   as Python prints them, but refuses to print one. *)
 let print_masked ~text ~json masked =
-  if Stdlib.compare masked json = 0 then text
+  if same_json masked json then text
   else
     match Yojson.Safe.to_string masked with
     | printed -> printed
@@ -58,26 +66,39 @@ let mask_json_text text =
   | exception Yojson.Json_error _ -> text
   | json -> mask_json json |> Command_secret_mask.redact_json |> print_masked ~text ~json
 
-let rec mask_strings = function
-  | `String text -> `String (mask_every_json text)
-  | `Assoc fields -> `Assoc (List.map (fun (name, value) -> name, mask_strings value) fields)
-  | `List values -> `List (List.map mask_strings values)
-  | (`Bool _ | `Float _ | `Int _ | `Intlit _ | `Null) as value -> value
-
-and mask_every_json text =
-  (* Only an object has names. *)
-  if not (String.contains text '{') then text
+(* Only an object has names. *)
+let read_object text =
+  if not (String.contains text '{') then None
   else
     match Yojson.Safe.from_string text with
-    | exception Yojson.Json_error _ ->
-      (match String.split_on_char '\n' text with
-       | [] | [ _ ] -> text
-       | lines -> List.map mask_every_json lines |> String.concat "\n")
-    | json ->
-      mask_json json |> Command_secret_mask.redact_json |> mask_strings
-      |> print_masked ~text ~json
+    | json -> Some json
+    | exception Yojson.Json_error _ -> None
 
-let mask_read_text text =
-  match mask_every_json text with
+let mask_words = Prose_text_mask.redact_named ~names_secret:is_secret
+
+let rec mask_json_and_words ~redact text =
+  match read_object text with
+  | Some json -> mask_tree ~redact ~text json
+  | None ->
+    (match String.split_on_char '\n' (redact text) with
+     | [ line ] -> mask_words line
+     | lines -> List.map (mask_line ~redact) lines |> String.concat "\n")
+
+and mask_line ~redact line =
+  match read_object line with
+  | Some json -> mask_tree ~redact ~text:line json
+  | None -> mask_words line
+
+and mask_tree ~redact ~text json =
+  let rec mask_strings = function
+    | `String text -> `String (mask_json_and_words ~redact text)
+    | `Assoc fields -> `Assoc (List.map (fun (name, value) -> name, mask_strings value) fields)
+    | `List values -> `List (List.map mask_strings values)
+    | (`Bool _ | `Float _ | `Int _ | `Intlit _ | `Null) as value -> value
+  in
+  mask_json json |> Command_secret_mask.redact_json |> mask_strings |> print_masked ~text ~json
+
+let mask_read_text ~redact text =
+  match mask_json_and_words ~redact text with
   | masked -> masked
   | exception Stack_overflow -> masked_whole

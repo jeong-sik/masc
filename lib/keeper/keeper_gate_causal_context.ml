@@ -90,11 +90,13 @@ let head_and_tail text =
 ;;
 
 (* The question masks everything it holds. A text that is cut before that no longer
-   reads as JSON and can hold half a secret value, so this one is masked whole. *)
+   reads as JSON and can hold half a secret value, so this one is masked whole. The names
+   and the numbers of JSON are left to the last pass. *)
 let as_shown ~secrets text =
+  let redact = Keeper_secret_redaction.redact_prose secrets in
   String_util.sanitize_utf8 text
-  |> Secret_key_name.mask_read_text
-  |> Keeper_secret_redaction.redact_prose secrets
+  |> Secret_key_name.mask_read_text ~redact
+  |> redact
   |> head_and_tail
 ;;
 

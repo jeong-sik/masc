@@ -273,9 +273,9 @@ let follows_header_flag text i =
 ;;
 
 (* The end of the value of [header] in its line, which ends at [stop]: of its quoted text,
-   of its argument, or else of the line. [open_quotes] are the signs that are open in
-   front of it. *)
-let value_past text header ~stop ~open_quotes =
+   of the text it stands in, or else [bare_past], of a value with no quote sign.
+   [open_quotes] are the signs that are open in front of it. *)
+let value_past text header ~stop ~open_quotes ~bare_past =
   let is_open sign = List.exists (Char.equal sign) open_quotes in
   let quote = skip text header.value ~stop is_slash in
   if header.name > 0 && is_quote text.[header.name - 1]
@@ -290,19 +290,14 @@ let value_past text header ~stop ~open_quotes =
     let sign = String.sub text header.value (quote + 1 - header.value) in
     longest_quoted_past text (quote + 1) ~stop ~sign ~around:open_quotes)
   else (
-    match open_quotes with
-    | _ :: _ ->
-      List.fold_left
-        (fun past sign ->
-           let sign = String.make 1 sign in
-           min past
-             (longest_quoted_past text header.value ~stop ~sign ~around:(around sign open_quotes)))
-        stop
-        open_quotes
-    | [] ->
-      if follows_header_flag text header.name && not (is_blank text.[header.value - 1])
-      then argument_past text header.value ~stop
-      else stop)
+    let stop = bare_past () in
+    List.fold_left
+      (fun past sign ->
+         let sign = String.make 1 sign in
+         min past
+           (longest_quoted_past text header.value ~stop ~sign ~around:(around sign open_quotes)))
+      stop
+      open_quotes)
 ;;
 
 (* The quote signs that are open at [stop]. None is open at the start of a line. A single
@@ -468,11 +463,129 @@ let header_words text =
         | [] -> String.length text
       in
       let line_past = skip text header.value ~stop:next (fun c -> not (is_line_end c)) in
-      let past = value_past text header ~stop:line_past ~open_quotes in
+      let bare_past () =
+        match open_quotes with
+        | [] when follows_header_flag text header.name && not (is_blank text.[header.value - 1]) ->
+          argument_past text header.value ~stop:line_past
+        | [] | _ :: _ -> line_past
+      in
+      let past = value_past text header ~stop:line_past ~open_quotes ~bare_past in
       let stop = before_next_header text header.value ~stop:past in
       read header.name ~open_quotes (secret_words text header.value ~stop :: spans) later
   in
   read 0 ~open_quotes:[] [] (headers text)
+;;
+
+(* {1 Values behind a name} *)
+
+(* [DB_PASSWORD=x], [password: x], ["password": "x"], [token => x] and [--password x]. The
+   sign that closes the name can be one of printed JSON, as in [{\\"password\\":\\"x\\"}]. *)
+let named_value =
+  let open Re in
+  let name_char = alt [ rg 'a' 'z'; rg 'A' 'Z'; digit; char '_' ] in
+  let name = seq [ name_char; rep (alt [ name_char; char '-' ]) ] in
+  alt
+    [ seq
+        [ group name
+        ; group (opt (seq [ rep (char '\\'); set "\"'`" ]))
+        ; rep blank
+        ; alt [ str "=>"; str ":="; char ':'; rep1 (char '=') ]
+        ; rep blank
+        ]
+    ; seq [ str "--"; group name; rep1 blank ]
+    ]
+  |> compile
+;;
+
+(* Each with the sign that closes its name, or none. A name goes with its quote signs, for
+   what stands in front of them says what the value is in. *)
+let named_values ~names_secret line =
+  Re.all named_value line
+  |> List.filter_map (fun found ->
+    let name, sign =
+      if Re.Group.test found 1 then 1, Re.Group.get found 2 else 3, ""
+    in
+    if not (names_secret (Re.Group.get found name))
+    then None
+    else (
+      let first, past = Re.Group.offset found name in
+      let opening = first - String.length sign in
+      let name = if starts_at line opening sign then opening else first in
+      let name_stop = past + String.length sign in
+      Some ({ name; name_stop; value = Re.Group.stop found 0 }, sign)))
+;;
+
+(* No word with a letter stands in front of the one with the name, as in a file of settings
+   or in [12: password: x]. *)
+let is_first_word line name =
+  let rec word i = if i > 0 && not (is_blank line.[i - 1]) then word (i - 1) else i in
+  let start = word name in
+  skip line 0 ~stop:start (fun c -> not (is_letter c || is_other_script c)) = start
+;;
+
+(* The end of a value with no quote sign. Where the line begins with its name, the value
+   can hold blanks and is all of the rest. Elsewhere it is one word, and in a query it ends
+   at the next [&]. An object or a list that is not JSON to a parser has no end that is
+   known, so it takes the rest of the line. *)
+let bare_value_past line { name; value; _ } ~takes_the_line =
+  let stop = String.length line in
+  let is_in_a_query =
+    name > 0
+    && (match line.[name - 1] with
+        | '?' | '&' -> true
+        | _ -> false)
+  in
+  let is_a_tree =
+    value < stop
+    && (match line.[value] with
+        | '{' | '[' -> true
+        | _ -> false)
+    && Option.is_none (name_past line value ~stop)
+  in
+  if is_in_a_query
+  then
+    skip line value ~stop (function
+      | '&' | '#' -> false
+      | c -> not (is_blank c))
+  else if takes_the_line || is_a_tree
+  then stop
+  else fst (word_at line value ~stop)
+;;
+
+(* A value can hold the next name, as in [password: "my token: x"]. *)
+let named_words ~names_secret line =
+  let stop = String.length line in
+  let rec read seen ~past ~open_quotes spans = function
+    | [] -> List.concat (List.rev spans)
+    | (header, _) :: later when header.name < past -> read seen ~past ~open_quotes spans later
+    | (header, sign) :: later ->
+      let open_quotes = quotes_open_at line seen ~stop:header.name_stop open_quotes in
+      let bare_past () =
+        let takes_the_line =
+          seen = 0 && String.equal sign "" && is_first_word line header.name
+        in
+        bare_value_past line header ~takes_the_line
+      in
+      let quote = skip line header.value ~stop is_slash in
+      let past =
+        (* In a text that is cut in front it is not known which signs are open, so one in
+           front of the value opens it. *)
+        if quote < stop && is_quote line.[quote]
+        then (
+          let sign = String.sub line header.value (quote + 1 - header.value) in
+          longest_quoted_past line (quote + 1) ~stop ~sign ~around:(around sign open_quotes))
+        else value_past line header ~stop ~open_quotes ~bare_past
+      in
+      let words = secret_words line header.value ~stop:past in
+      read header.name_stop ~past ~open_quotes (words :: spans) later
+  in
+  read 0 ~past:0 ~open_quotes:[] [] (named_values ~names_secret line)
+;;
+
+let redact_named ~names_secret text =
+  String.split_on_char '\n' text
+  |> List.map (fun line -> cover line (named_words ~names_secret line))
+  |> String.concat "\n"
 ;;
 
 (* {1 The whole} *)

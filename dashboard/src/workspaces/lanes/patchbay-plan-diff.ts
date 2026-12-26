@@ -32,5 +32,8 @@ export function ConnectionChanges(props: {
       ${rows('제거', props.removed)}
       ${rows('추가', props.added)}
     </ul>
+    ${props.added.some((cable) => cable.gate !== null) && html`
+      <p className="pb-plan-note" role="note">통과 조건은 신호가 올 때 확인합니다. 조건이 맞지 않으면 이 연결은 신호를 건너뜁니다.</p>
+    `}
   `
 }

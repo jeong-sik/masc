@@ -1869,10 +1869,10 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
   }
 }
 
-/** The 통과 조건 that waits until no approval is pending: one name in every list and sentence. */
+/** Pass the signal only if no approval is pending when it arrives. */
 export const APPROVAL_CLEAR_LABEL = '승인 대기 없을 때'
 
-/** The 통과 조건 that waits for an idle member, before the group is picked. */
+/** Test for an idle member before picking a recipient. */
 export const GROUP_HAS_IDLE_LABEL = '그룹에 쉬는 Keeper 있을 때'
 
 export function humanGateLabel(

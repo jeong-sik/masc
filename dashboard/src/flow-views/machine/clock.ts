@@ -1,7 +1,7 @@
 /** The round clock on the desk: the hand shows the hour of the day, the pins how much was delivered in each half hour. */
 
 import { el, put } from '../kit/elements'
-import { amount, sumOf } from '../kit/words'
+import { sumOf, sumText } from '../kit/words'
 import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene } from '../scene'
 import { dayOfAll } from './display'
 import type { Plan } from './plan'
@@ -37,7 +37,7 @@ export function clockIn(layer: HTMLElement): Clock {
       if (at === null) return
       clock.style.cssText = `left:${at.x - at.size / 2}px;top:${at.y - at.size / 2}px;width:${at.size}px;height:${at.size}px;font-size:${at.size / 100}px`
       const sum = sumOf(scene.keepers.map((k) => k.scheduled))
-      put(count, sum === null ? '모름' : `${amount(sum.n)}${sum.least ? '+' : ''}`)
+      put(count, sumText(sum))
       const day = dayOfAll(scene), most = Math.max(1, ...day.map((n) => n ?? 0)), said = JSON.stringify([day, scene.dayStartsAt])
       if (said !== shown && pins !== null) {
         shown = said

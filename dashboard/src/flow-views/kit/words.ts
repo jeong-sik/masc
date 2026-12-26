@@ -21,11 +21,16 @@ export function measuring(): Measure {
 
 export const amount = (n: number): string => n.toLocaleString('ko-KR')
 
+export interface KnownSum { readonly n: number; readonly least: boolean }
+
 /** Adds up what is known. `least` when a part is not, so that the sum may be larger. Null when nothing is known. */
-export function sumOf(parts: readonly (number | null)[]): { readonly n: number; readonly least: boolean } | null {
+export function sumOf(parts: readonly (number | null)[]): KnownSum | null {
   const known = parts.filter((n) => n !== null)
   return known.length === 0 && parts.length > 0 ? null : { n: known.reduce((a, b) => a + b, 0), least: known.length < parts.length }
 }
+
+export const sumText = (sum: KnownSum | null): string =>
+  sum === null ? '모름' : `${amount(sum.n)}${sum.least ? '+' : ''}`
 
 export interface Span { readonly n: number; readonly unit: string }
 

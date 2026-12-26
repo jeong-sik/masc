@@ -1,6 +1,5 @@
 /** Draws the skyline and the light of the hour that is still running. */
 
-import type { FlowScene } from '../scene'
 import { shade } from './colours'
 import { DIM, type ShareOf } from './lit'
 import type { Plan } from './plan'
@@ -16,7 +15,7 @@ export function drawSkyline(o: Marks, plan: Plan, share: ShareOf): void {
   if (ground === null || skyline === null) return
   const { x, pitch, columns, dot } = ground, lead = (pitch - columns * dot + DOT_GAP) / 2, size = dot - DOT_GAP
   // A half hour that was counted has a row of unlit dots under it. One that was not has nothing.
-  for (const [slot, known] of skyline.known.entries()) if (known) {
+  for (const [slot, { count }] of skyline.slots.entries()) if (count !== null) {
     o.fillStyle = 'rgb(64,52,46)'
     for (let c = 0; c < columns; c++) o.fillRect(snap(x + slot * pitch + lead) + c * dot, floor - dot, size, size)
   }
@@ -57,9 +56,4 @@ export function finishSky(page: CanvasRenderingContext2D, plan: Plan, bottom: nu
     page.globalAlpha = 1
   }
   page.globalCompositeOperation = 'source-over'
-}
-
-export const dayTotal = (scene: FlowScene): number | null => {
-  const known = (scene.flows ?? []).flatMap((f) => f.delivered ?? [])
-  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0)
 }

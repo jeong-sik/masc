@@ -1,5 +1,6 @@
 /** What the display says: who works now, and while a hand is on something, that thing. */
 
+import { deliveriesBySlot } from '../kit/deliveries'
 import type { Pull } from '../kit/hand'
 import { flowOf } from '../kit/hand'
 import { hold, whoStays } from '../kit/places'
@@ -157,10 +158,7 @@ function idleScreen(dots: Dots, { scene, seats, unix, tick, candle }: Talk): voi
 
 /** What all flows delivered in each half hour. Null where none of them was counted. */
 export function dayOfAll(scene: FlowScene): readonly (number | null)[] {
-  return Array.from({ length: DAY_SLOTS }, (_, i) => {
-    const known = (scene.flows ?? []).flatMap((f) => f.day?.[i] ?? [])
-    return known.length === 0 ? null : known.reduce((all, n) => all + n, 0)
-  })
+  return deliveriesBySlot(scene.flows).map(total => total?.n ?? null)
 }
 
 const arrow = (dots: Dots, x: number, y: number): void => { dots.fill(x, y, 12, 2); for (let i = 0; i < 5; i++) dots.fill(x + 11 + i, y - 4 + i, 1, 10 - i * 2) }

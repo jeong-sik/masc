@@ -11,7 +11,7 @@ type Pen = CanvasRenderingContext2D
 export const font = (family: string, weight: number): FontAt => size => `${weight} ${size}px ${family}`
 
 /** Fit actual glyph widths before painting. Pixel counts never decide what a word means. */
-export function label(c: Pen, text: string, box: Box, face: FontAt, size: number, ink: string,
+export function label(c: Pen, text: string, box: Box, face: FontAt, size: number, ink: string | { fill: string; outline: string },
   align: 'left' | 'right' | 'center' = 'left', mode: 'line' | 'two' | 'name' | 'figure' = 'line') {
   if (box.width <= 0 || box.height < 12 || text === '') return
   const measure = (part: string, family: string) => { c.font = family; return c.measureText(part).width }
@@ -26,12 +26,21 @@ export function label(c: Pen, text: string, box: Box, face: FontAt, size: number
     : fitLines(text, box.width, sizes, canWrap ? 2 : 1, face, measure)
   const height = Math.max(12, Math.min(fitted.size, box.height / fitted.lines.length / 1.1))
   const x = align === 'left' ? box.x : align === 'right' ? box.x + box.width : box.x + box.width / 2
-  c.fillStyle = ink
+  c.fillStyle = typeof ink === 'string' ? ink : ink.fill
   c.textAlign = align
   c.font = face(height)
   c.textBaseline = 'middle'
   fitted.lines.forEach((line, i) => {
     const y = box.y + box.height / 2 + (i - (fitted.lines.length - 1) / 2) * height * 1.1
+    if (typeof ink !== 'string') {
+      // Knock out the drawing immediately behind the fitted glyphs.
+      c.save()
+      c.strokeStyle = ink.outline
+      c.lineWidth = Math.min(6, height / 3)
+      c.lineJoin = 'round'
+      c.strokeText(line, x, y, box.width)
+      c.restore()
+    }
     c.fillText(line, x, y, box.width)
   })
 }

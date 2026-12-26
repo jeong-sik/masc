@@ -74,6 +74,17 @@ let records_of (grant : Grant.t) source_id sha256 value =
   let entry kind text author at title body =
     let* pin = cite kind text in
     Ok { Material.pin; source_id; sha256; author; at; title; text = body } in
+  let read_snapshot kind =
+    let label = "a " ^ Pin.Kind.to_string kind in
+    let* id = string record "id" label in
+    let* author = nullable_string record "author" label in
+    let* at = string record "updated_at" label in
+    let* title = string record "title" label in
+    let* body = string record "body" label in
+    let* digest = Json.digest value
+      |> Result.map_error (fun problem -> `Invalid_result (Json.describe problem)) in
+    let* snapshot = entry kind (id ^ "@" ^ digest) author (Material.Text at) title body in
+    Ok [ snapshot ] in
   match grant.kind, get record "kind" with
   | Grant.Board, `String "post" ->
     let label = "a post" in
@@ -122,20 +133,11 @@ let records_of (grant : Grant.t) source_id sha256 value =
     let* report = entry Pin.Kind.Artifact (id ^ "@" ^ string_of_int revision)
         (Some author) (Material.Text created) title body in
     Ok [ report ]
-  | (Grant.Tasks, `String "task" | Grant.Goals, `String "goal") ->
-    let kind = if grant.kind = Grant.Tasks then Pin.Kind.Task else Pin.Kind.Goal in
-    let label = "a " ^ Pin.Kind.to_string kind in
-    let* id = string record "id" label in
-    let* author = nullable_string record "author" label in
-    let* at = string record "updated_at" label in
-    let* title = string record "title" label in
-    let* body = string record "body" label in
-    let* digest = Json.digest value
-      |> Result.map_error (fun problem -> `Invalid_result (Json.describe problem)) in
-    let* snapshot = entry kind (id ^ "@" ^ digest) author (Material.Text at) title body in
-    Ok [ snapshot ]
+  | Grant.Tasks, `String "task" -> read_snapshot Pin.Kind.Task
+  | Grant.Goals, `String "goal" -> read_snapshot Pin.Kind.Goal
+  | Grant.World_memory, `String "world_fact" -> read_snapshot Pin.Kind.World_fact
   | Grant.Github_pulls, `String "pull_request" -> pull_request entry record
-  | (Grant.Board | Grant.Repository _ | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals),
+  | (Grant.Board | Grant.Repository _ | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals | Grant.World_memory),
     ((`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) ->
     refuse ("a " ^ Grant.kind_name grant.kind ^ " page holds a record of kind " ^ Json.repr other)
 
@@ -156,7 +158,7 @@ let page fields (grant : Grant.t) =
   let* material = Masc_result_list.map (records_of grant source_id sha256) held in
   let* commits = match grant.kind with
     | Grant.Repository _ -> Masc_result_list.map (changed grant) held
-    | Grant.Board | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals -> Ok [] in
+    | Grant.Board | Grant.Wiki | Grant.Github_pulls | Grant.Artifacts | Grant.Tasks | Grant.Goals | Grant.World_memory -> Ok [] in
   let* next_cursor = nullable_string fields "next_cursor" label in
   let* complete = flag fields "complete" label in
   Ok (Answer (Page { sha256; next_cursor; complete; commits }), List.concat material)

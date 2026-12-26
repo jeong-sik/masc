@@ -1,6 +1,6 @@
 module Field = Addon_records_field
 
-type kind = Board | Repository of string list | Wiki | Github_pulls | Artifacts | Tasks | Goals
+type kind = Board | Repository of string list | Wiki | Github_pulls | Artifacts | Tasks | Goals | World_memory
 type t = { source_id : string; kind : kind }
 
 open Result.Syntax
@@ -13,14 +13,15 @@ let kind_name = function
   | Artifacts -> "artifacts"
   | Tasks -> "tasks"
   | Goals -> "goals"
+  | World_memory -> "world_memory"
 
 let paths grant = match grant.kind with
   | Repository paths -> paths
-  | Board | Wiki | Github_pulls | Artifacts | Tasks | Goals -> []
+  | Board | Wiki | Github_pulls | Artifacts | Tasks | Goals | World_memory -> []
 
 let without_paths name =
   List.find_opt (fun kind -> String.equal (kind_name kind) name)
-    [ Board; Wiki; Github_pulls; Artifacts; Tasks; Goals ]
+    [ Board; Wiki; Github_pulls; Artifacts; Tasks; Goals; World_memory ]
 
 let to_json grant =
   `Assoc [ "source_id", `String grant.source_id; "kind", `String (kind_name grant.kind);

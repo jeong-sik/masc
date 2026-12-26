@@ -9,6 +9,7 @@ type kind =
   | Artifacts
   | Tasks
   | Goals
+  | World_memory  (** shared, active facts in the retained change log *)
 
 type t = private { source_id : string; kind : kind }
 

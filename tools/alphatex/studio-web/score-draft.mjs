@@ -1,4 +1,5 @@
 import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { scoredPerformance } from '../studio-clock.mjs'
 import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
@@ -23,6 +24,7 @@ function editList(original, edited) {
           id: n.id,
           track: track.index,
           channel: n.channel ?? track.channel,
+          ...(n.release && { release: n.release }),
           ...noteValues(n),
         })
     }
@@ -48,7 +50,8 @@ export function scoreBody(song, draft) {
 // A structural edit touches every track. Check it against the actual
 // note-on/off pairs before replacing any part of the current revision.
 export function checkedDraft(song, draft) {
-  applySourceEdits(song.kind, song.midi, sourceEditsFor(song, draft))
+  const source = applySourceEdits(song.kind, song.midi, sourceEditsFor(song, draft))
+  if (draft.sheet?.clock) scoredPerformance(source, draft.sheet)
   validatePartRoutes(draft.parts, draft.tracks)
   return draft
 }

@@ -25,7 +25,7 @@ const dataOf = bytes => Buffer.from(bytes).toString('base64')
 const pattern = bytes => midiSourcePattern(importMidiSource(bytes))
 const read = async (run, id) => pattern(Buffer.from((await run({ op: 'export', id, format: 'midi' })).data, 'base64'))
 const played = music => music.notes.map(n => [n.pitch, n.start, n.duration]).sort((a, b) => a[1] - b[1] || a[0] - b[0])
-const save = (run, song, draft) => run({ op: 'save', ...scoreBody(song, checkedDraft(song, draft)) })
+const save = async (run, song, draft) => run({ op: 'save', ...scoreBody(song, checkedDraft(song, draft)) })
 
 test('a silent bar and a string choice survive the library, a later Keeper save and a copy', async t => {
   const run = await workspace(t)
@@ -130,6 +130,7 @@ test('insert across a held note and a change of meter, then delete and undo on t
   assert.equal(sound.ticks, 1560)
   assert.deepEqual(played(sound), [[62, 360, 120], [59, 840, 120], [62, 840, 120], [64, 1200, 120]])
   assert.deepEqual(played(pattern(preview)), played(sound))
+  assert.deepEqual(sound.events.find(e => e.tick === 960 && e.bytes?.[0] === 0x80).bytes, [0x80, 62, 11])
   assert.equal(sound.events.find(event => event.bytes?.[0] === 0xb0).tick, 1200)
   assert.deepEqual(clock(sound).filter(([tick]) => tick === 1200), [[1200, 150]])
   assert.equal(stringsFor(opened.sheet, opened.tracks[0]).size, 2)
@@ -143,6 +144,26 @@ test('insert across a held note and a change of meter, then delete and undo on t
   await save(run, deleted, undo)
   assert.deepEqual(played(await read(run, song.id)), played(sound))
   assert.equal((await run({ op: 'export', format: 'original', id: song.id })).data, dataOf(raw))
+})
+
+test('a bar splice preserves program, controller and attack order, and a copied note-on-zero release', async t => {
+  const run = await workspace(t)
+  const before = [[0xc0, 27], [0xb0, 7, 42], [0x90, 60, 85]]
+  for (const messages of [before, before.toReversed()]) {
+    const raw = smf([[...messages.map(bytes => midi(480, ...bytes)), midi(600, 0x90, 60, 0), meta(960, 0x2f)]])
+    const song = await run({ op: 'import', name: 'order.mid', data: dataOf(raw) })
+    const first = measure(0, 480)
+    const removed = editBars(song, draftOf(song), first, { kind: 'delete' })
+    const saved = await save(run, song, removed.draft)
+    const at = (sound, tick) => sound.events.filter(e => e.kind === 'channel' && e.tick === tick).map(e => e.bytes)
+    const played = await read(run, saved.id)
+    assert.deepEqual(at(played, 0), messages)
+    const doubled = editBars(saved, draftOf(saved), first, { kind: 'duplicate' })
+    await save(run, saved, doubled.draft)
+    const twice = await read(run, saved.id)
+    assert.deepEqual(at(twice, 0), messages)
+    assert.deepEqual(at(twice, 600), [[0x90, 60, 0]])
+  }
 })
 
 test('duplicate bars, change their meter, and set a tempo only over the selection', async t => {

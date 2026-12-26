@@ -95,6 +95,7 @@ function trackId(kind, index, channel) {
 
 export function describePerformance(doc, source, sounds = {}) {
   const info = midiSourceInfo(source), performance = scoredPerformance(source, doc.sheet)
+  const releases = new Map()
   const tracks = new Map(), tempos = [], meters = [], ports = new Map(), programs = new Map(), started = new Set()
   const addTrack = (index, channel) => {
     const id = trackId(doc.kind, index, channel)
@@ -116,6 +117,10 @@ export function describePerformance(doc, source, sounds = {}) {
     }
     if (event.kind === 'channel') {
       const [status, value, velocity] = event.bytes, type = status & 0xf0, track = addTrack(event.track, status & 15)
+      // An inserted fragment defaults to note-off at velocity zero. Keep
+      // other releases with the note when a bar creates a second attack.
+      if (type === 0x80 && velocity) releases.set(event.id, { kind: 'note-off', velocity })
+      if (type === 0x90 && velocity === 0) releases.set(event.id, { kind: 'note-on-zero' })
       // Any track can set a channel's instrument. A track without notes has the first of its own.
       if (type === 0xc0) {
         programs.set(routeOf(event), value)
@@ -129,7 +134,8 @@ export function describePerformance(doc, source, sounds = {}) {
   for (const note of performance.notes) {
     const track = addTrack(note.track, note.channel)
     track.notes.push({ id: note.id, track: note.track, tick: note.start, duration: note.duration,
-      port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity })
+      port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity,
+      ...(releases.has(note.off) && { release: releases.get(note.off) }) })
   }
   for (const track of tracks.values()) {
     if (ports.has(track.index)) track.ports = ports.get(track.index)

@@ -229,7 +229,7 @@ function releaseFirst(track, edited) {
   }
 }
 // `asStored` leaves the events of a tick in the order a document stores.
-function materialize(source, { asStored = false } = {}) {
+function materialize(source, { asStored = false, tickOf } = {}) {
   const parsed = original(source)
   const orders = source.orders === undefined ? [] : source.orders
   if (!Array.isArray(orders)) throw new Error('Invalid MIDI event orders')
@@ -273,6 +273,9 @@ function materialize(source, { asStored = false } = {}) {
   // Stable ordering retains original same-tick controller/note order. Inserted
   // events follow existing events at that tick and precede the end marker.
   for (const [trackIndex, track] of tracks.entries()) {
+    // Apply Studio's non-note clock before the stable sort. Sorting keys
+    // and controllers separately would lose their order at the same tick.
+    if (tickOf) for (const event of track) event.tick = integer(tickOf(event), 'MIDI event tick')
     const end = track.find(event => event.kind === 'meta' && event.type === 0x2f)
     for (const event of track) end.tick = Math.max(end.tick, event.tick)
     track.sort((a, b) => a.tick - b.tick || Number(a === end) - Number(b === end))
@@ -445,8 +448,8 @@ export function exportMidiSourcePattern(source, options = {}) {
   }
   return join([headerChunk(tracks.length === 1 ? 0 : 1, tracks.length, division), ...tracks.map(encodeTrack)])
 }
-export function midiSourcePattern(source, { pattern } = {}) {
-  const parsed = materialize(source)
+export function midiSourcePattern(source, { pattern, tickOf } = {}) {
+  const parsed = materialize(source, { tickOf })
   if (parsed.format === 2 && parsed.tracks.length > 1 && pattern === undefined) throw new Error('Select a format-2 MIDI pattern explicitly')
   const selected = pattern ?? 0
   integer(selected, 'MIDI pattern', 0, parsed.format === 2 ? parsed.tracks.length - 1 : 0)

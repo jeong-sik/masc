@@ -68,11 +68,17 @@ export function clockForEdit(song, sheet, move) {
 // Use the very same ordered events to describe, preview and export the song.
 // All conductor events go to the first track, ahead of what sounds there.
 export function scoredPerformance(source, sheet) {
-  const performance = midiSourcePattern(source)
   const clock = sheet?.clock
-  if (!clock) return performance
+  if (!clock) return midiSourcePattern(source)
   const moves = new Map(clock.moves.map(({ id, tick }) => [id, tick]))
   if (moves.size !== clock.moves.length) throw new Error('MIDI 이벤트 위치가 중복됐습니다.')
+  const performance = midiSourcePattern(source, { tickOf(event) {
+    if (!moves.has(event.id) || !timed(event)) return event.tick
+    const tick = moves.get(event.id)
+    moves.delete(event.id)
+    return tick
+  } })
+  if (moves.size) throw new Error('위치를 바꿀 수 없는 MIDI 이벤트입니다.')
   const meta = (tick, type, data) => ({ track: 0, tick, kind: 'meta', type, data })
   const events = [
     ...clock.tempos.map(({ tick, bpm }) => meta(tick, 0x51, tempoBytes(bpm))),
@@ -82,12 +88,8 @@ export function scoredPerformance(source, sheet) {
   for (const event of performance.events) {
     if (endMarker(event)) ends.push(event)
     else if (tempoEvent(event) || meterEvent(event)) continue
-    else if (timed(event) && moves.has(event.id)) {
-      events.push({ ...event, tick: moves.get(event.id) })
-      moves.delete(event.id)
-    } else events.push(event)
+    else events.push(event)
   }
-  if (moves.size) throw new Error('위치를 바꿀 수 없는 MIDI 이벤트입니다.')
   events.sort((a, b) => a.tick - b.tick || a.track - b.track)
   const ticks = Math.max(sheet.endTick, events.at(-1)?.tick ?? 0)
   for (const end of ends) events.push({ ...end, tick: ticks })

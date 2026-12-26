@@ -230,26 +230,35 @@ let host_marker_is_shorter text =
         < String.length text)
   | Error error -> Error (Tool_output.make_error_to_string error)
 
-(* [text] as its blob marker when that is shorter. [stored] holds the markers
-   this response wrote, so a body that [content] and a [Text] block share is
-   hashed and written once. A marker already names its bytes; marker-shaped
-   text that does not parse stays visible rather than getting a permanent
-   address, as in Keeper_model_input_demotion. *)
-let host_text_body store ~stored text =
-  match Tool_output.decode_from_agent_core text with
-  | Tool_output.Decoded _ | Tool_output.Invalid_marker _ -> Ok text
-  | Tool_output.Not_marker ->
-    match List.find_map (fun (body, marker) ->
-        if String.equal body text then Some marker else None) !stored with
-    | Some marker -> Ok marker
-    | None ->
+(* [text] as a receipt carries it: its blob marker when that is shorter, itself
+   otherwise. A marker already names its bytes; marker-shaped text that does not
+   parse stays visible rather than getting a permanent address, as in
+   Keeper_model_input_demotion.
+
+   One pool job. A marker holds up to 4 KiB of the body, and measuring it cuts
+   that preview, quotes it and writes it as JSON; the marker of a body that is
+   put is then written once more. *)
+let text_or_marker store text =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Tool_output.decode_from_agent_core text with
+    | Tool_output.Decoded _ | Tool_output.Invalid_marker _ -> Ok text
+    | Tool_output.Not_marker ->
       let* shorter = host_marker_is_shorter text in
       if not shorter then Ok text
       else
         let* reference = host_put store ~bytes:text ~mime:host_text_mime in
-        let marker = host_marker reference in
-        stored := (text, marker) :: !stored;
-        Ok marker
+        Ok (host_marker reference))
+
+(* [answered] holds what this response wrote for each body, so a body that
+   [content] and a [Text] block share is measured, hashed and written once. *)
+let host_text_body store ~answered text =
+  match List.find_map (fun (body, written) ->
+      if String.equal body text then Some written else None) !answered with
+  | Some written -> Ok written
+  | None ->
+    let* written = text_or_marker store text in
+    answered := (text, written) :: !answered;
+    Ok written
 
 (* A payload that does not decode is refused on its way to the vendor
    (Runtime_official_client_tool) and the model is told so. The receipt keeps
@@ -284,10 +293,10 @@ type response_blobs =
 
 let response_blobs ~base_path ~min_result_bytes ~text_bytes =
   let store = Tool_blob_store.create ~base_path in
-  let stored = ref [] in
+  let answered = ref [] in
   { media = host_media store
   ; text_body =
-      (if text_bytes >= min_result_bytes then host_text_body store ~stored else Result.ok)
+      (if text_bytes >= min_result_bytes then host_text_body store ~answered else Result.ok)
   }
 
 let host_response producer ~min_result_bytes ~success ~content ~content_blocks =

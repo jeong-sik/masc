@@ -23,7 +23,9 @@ type missing_workspace = private
 type volume_workspaces =
   { claimed : string list  (** The workspaces the marker names. *)
   ; left : string list  (** Those that wrote that they no longer use the volume. *)
-  ; gone : missing_workspace list  (** Folders the operator confirmed missing. *)
+  ; gone : missing_workspace list
+      (** Confirmed missing folders still named in [claimed]. Older clients
+          can release a claim without clearing its absence entry. *)
   }
 
 val volume_workspaces_of_output : string -> (volume_workspaces, string) result

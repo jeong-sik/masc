@@ -324,6 +324,32 @@ Module LiveChat.
       (still_their_call before /\ still_their_call after).
     Proof. rewrite !andb_true_iff, answered_exact, !accepts_exact. reflexivity. Qed.
 
+    (** After a positive decision, separate the two possible stops. The
+        stream can already contain the approval in the second case. A
+        release only permits dispatch, it says nothing about its result. *)
+    Inductive release_stage := BeforePublication | AfterPublication | Released.
+
+    Definition release (before after : reading) :=
+      if accepts before then
+        if accepts after then Released else AfterPublication
+      else BeforePublication.
+
+    Theorem release_exact before after :
+      release before after = Released <->
+      still_their_call before /\ still_their_call after.
+    Proof.
+      rewrite <- (accepts_exact before), <- (accepts_exact after). unfold release.
+      destruct (accepts before), (accepts after); intuition discriminate.
+    Qed.
+
+    Theorem correction_exact before after :
+      release before after = AfterPublication <->
+      still_their_call before /\ ~ still_their_call after.
+    Proof.
+      rewrite <- (accepts_exact before), <- (accepts_exact after). unfold release.
+      destruct (accepts before), (accepts after); intuition discriminate.
+    Qed.
+
     (** A retry after timeout uses the recorded reviewer. A positive answer
         recovered from disk still has to pass both live checks surrounding
         publication. The caller supplies the same retry identity to the

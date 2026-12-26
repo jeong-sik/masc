@@ -480,12 +480,25 @@ let observe_settlement ~base_path ~owner ~approval_id ~tool ~asked_at ~at outcom
           CREATE INDEX IF NOT EXISTS decisions_by_scope ON tool_decisions(scope,at DESC,id DESC);
         |} in
         let operation = "index tool decision" in
+        (* The two messages can reach the reader in either order. Only
+           the matching positive answer can be refined. Never replace
+           the row or move a timeline cursor when reporting a stop. *)
+        let replaces =
+          let open Keeper_chat_events in
+          match outcome with
+          | Stopped_after_approval (source, _) -> text (approval_settlement_to_string (approved source))
+          | Answered_approve | Answered_deny | Remembered_approve | Remembered_deny
+          | Remembered_withheld | Timed_out | Displaced | Cancelled | Failed -> Sqlite3.Data.NULL
+        in
         statement db ~operation {|
           INSERT INTO tool_decisions(scope,at,asked_at,approval_id,tool,outcome) VALUES (?,?,?,?,?,?)
-          ON CONFLICT(scope,approval_id) DO NOTHING
+          ON CONFLICT(scope,approval_id) DO UPDATE SET outcome=excluded.outcome
+          WHERE tool_decisions.outcome=? AND tool_decisions.tool=excluded.tool
+            AND tool_decisions.asked_at=excluded.asked_at
         |} (fun st ->
           let* () = bind db st [text (scope owner); Sqlite3.Data.FLOAT at; Sqlite3.Data.FLOAT asked_at;
-            text approval_id; text tool; text (Keeper_chat_events.approval_settlement_to_string outcome)] in
+            text approval_id; text tool; text (Keeper_chat_events.approval_settlement_to_string outcome);
+            replaces] in
           Sql.done_ ~error:storage_failure db st ~operation))
   in
   match write () with

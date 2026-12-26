@@ -1,9 +1,10 @@
 /** How each tool event of a live reply changes the reply's list of tool calls. */
 
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import { upsertStreamToolCall } from './chat-blocks'
+import { findToolCallIndex, upsertStreamToolCall } from './chat-blocks'
 import type { StreamKeeperChatCallbacks } from './chat-stream-frames'
 import type { ChatToolBlock } from './types'
+import { isSettlement, settlementLabels } from './tool-approval-outcome'
 
 type Tools = readonly ChatToolBlock[]
 type EventInfo<K extends keyof StreamKeeperChatCallbacks> = Parameters<NonNullable<StreamKeeperChatCallbacks[K]>>[0]
@@ -11,6 +12,10 @@ type EventInfo<K extends keyof StreamKeeperChatCallbacks> = Parameters<NonNullab
 /** The call runs, or waits for its result or for an approval. */
 export function isToolInFlight(tool: ChatToolBlock): boolean {
   return tool.status === 'running' || tool.status === 'awaiting_result' || tool.status === 'awaiting_approval'
+}
+
+function stoppedByGate(tool: ChatToolBlock): boolean {
+  return tool.approval !== undefined && (tool.status === 'interrupted' || tool.status === 'error')
 }
 
 /** A tool still open when its run ends, finished or cancelled: it completed
@@ -36,7 +41,7 @@ export function toolStarted(tools: Tools, name: string, toolCallId: string | und
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
-    (cur) => ({
+    (cur) => cur.approval ? cur : ({
       ...cur,
       id: toolCallId ?? cur.id,
       streamKey: cur.streamKey ?? streamKey,
@@ -88,7 +93,9 @@ export function toolResultReady(
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
-    (cur) => ({ ...cur, executionId, status: cur.status === 'error' ? 'error' : status }),
+    (cur) => stoppedByGate(cur) || cur.status === 'error'
+      ? { ...cur, executionId }
+      : { ...cur, executionId, status, progressLabel: cur.approval ? undefined : cur.progressLabel },
     () => ({ id: toolCallId, streamKey, executionId, name: 'tool', status }),
   )
 }
@@ -112,7 +119,7 @@ export function nativeToolProgressed(
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
-    (cur) => ({ ...cur, name: toolName ?? cur.name, progressLabel }),
+    (cur) => stoppedByGate(cur) ? cur : ({ ...cur, name: toolName ?? cur.name, progressLabel }),
     () => ({ id: toolCallId, streamKey, name: toolName ?? 'native_tool', status: 'running', progressLabel }),
   )
 }
@@ -124,7 +131,7 @@ export function nativeToolEnded(
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
-    (cur) => ({
+    (cur) => stoppedByGate(cur) ? cur : ({
       ...cur,
       name: toolName ?? cur.name,
       status,
@@ -142,8 +149,17 @@ function approvalRow({ approvalId, toolCallId }: { readonly approvalId: string; 
 
 export function toolApprovalRequested(tools: Tools, request: EventInfo<'onToolApprovalRequested'>): Tools {
   const { toolCallId, toolName, args, question, because } = request
+  const approval = { id: request.approvalId }
+  if (tools.some(tool => tool.approval?.id === approval.id)) return tools
   const progressLabel = question ?? because ?? '운영자 승인 대기 중'
   const row = approvalRow(request)
+  // A provider may reuse a call id. Only an unclaimed call can adopt
+  // this question. A previous answer belongs to its original card.
+  const current = tools[findToolCallIndex(tools, row)]
+  if (current && (current.approval || !isToolInFlight(current))) {
+    return [...tools, { id: toolCallId, name: toolName, args, approval,
+      status: 'awaiting_approval', progressLabel }]
+  }
   return upsertStreamToolCall(
     tools,
     row,
@@ -151,15 +167,22 @@ export function toolApprovalRequested(tools: Tools, request: EventInfo<'onToolAp
       ...cur,
       name: toolName,
       args: args ?? cur.args,
+      approval,
       status: 'awaiting_approval',
       progressLabel,
     }),
-    () => ({ id: toolCallId, streamKey: row.streamKey, name: toolName, args, status: 'awaiting_approval', progressLabel }),
+    () => ({ id: toolCallId, streamKey: row.streamKey, name: toolName, args, approval, status: 'awaiting_approval', progressLabel }),
   )
 }
 
 export function toolApprovalSettled(tools: Tools, settled: EventInfo<'onToolApprovalSettled'>): Tools {
-  const { outcome } = settled
-  const status = outcome === 'approve' || outcome === 'remembered_approve' ? 'running' : 'error'
-  return upsertStreamToolCall(tools, approvalRow(settled), (cur) => ({ ...cur, status, progressLabel: outcome }))
+  const { approvalId, outcome } = settled
+  if (!isSettlement(outcome)) return tools
+  const [decision, label, replaces] = settlementLabels[outcome]
+  return tools.map(cur => {
+    if (cur.approval?.id !== approvalId || !isToolInFlight(cur)) return cur
+    if (cur.approval.outcome !== undefined && cur.approval.outcome !== replaces) return cur
+    const status = decision === 'approved' ? 'awaiting_result' : decision === 'interrupted' ? 'interrupted' : 'error'
+    return { ...cur, approval: { id: approvalId, outcome }, status, progressLabel: label }
+  })
 }

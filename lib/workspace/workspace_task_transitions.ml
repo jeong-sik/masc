@@ -136,6 +136,13 @@ type committed_terminal =
   ; task : Masc_domain.task
   }
 
+(* What a saved change says to others once the backlog lock is released. *)
+type announcement =
+  { system_broadcast : (string * string) option (* content, sender *)
+  ; terminal : committed_terminal option
+  ; submission : verification_submission option
+  }
+
 type transition_request =
   | Agent_action of { agent_name : string; action : Masc_domain.task_action }
   | Operator_cancel of { operator_id : string }
@@ -163,20 +170,11 @@ let perform_task_transition
     | Shutdown_release { agent_name; _ } -> agent_name, Masc_domain.Release, Agent
   in
   let module Transaction = struct
-    type t =
-      | Noop of executed_transition
-      | Committed of
-          { submission : verification_submission option
-          ; terminal : committed_terminal option
-          ; system_broadcast : (string * string) option
-          ; execution : executed_transition
-          }
-
     (* What one look at the Task under the backlog lock came to. A look that
        is refused, or fails before it writes the backlog, is an [Error] beside
        these. *)
     type look =
-      | Settled of t
+      | Settled of executed_transition
       | Evidence_needed of obligation
       | Raised of Masc_domain.masc_error (* The write may have landed. *)
   end in
@@ -249,6 +247,8 @@ let perform_task_transition
     | _, Error e -> Error e
     | Ok _, Ok _ -> Ok ()
   in
+  (* What to tell of the change, set once it is known to be saved. *)
+  let announcement = ref None in
   (* One look at the Task under the backlog lock. [read] is the evidence read
      since the look before, for a submission. *)
   let look read =
@@ -342,9 +342,9 @@ let perform_task_transition
         in
         match prepared_transition with
         | Observe_shutdown_receipt task_id ->
-          Ok (Transaction.Settled (Transaction.Noop
+          Ok (Transaction.Settled
             { result = Ok { message = task_id ^ " shutdown release already receipted"; noop = true }
-            ; task_id; backlog_version = backlog.version }))
+            ; task_id; backlog_version = backlog.version })
         | Continue_transition handoff_context ->
         let projection_owner =
           match request with
@@ -558,14 +558,14 @@ let perform_task_transition
 (* Idempotent no-op: status unchanged, skip write/events. Match None explicitly so set_current=Some is never silently dropped. *)
           Log.TaskState.debug "task %s: %s on %s — no-op" task_id action_s
             (task_status_to_string task.task_status);
-          Ok (Transaction.Settled (Transaction.Noop
+          Ok (Transaction.Settled
             { result = Ok { message =
                 Printf.sprintf
                   "%s already %s (no-op)"
                   task_id
                   (task_status_to_string task.task_status)
             ; noop = true
-            }; task_id; backlog_version = backlog.version }))
+            }; task_id; backlog_version = backlog.version })
         end
         else (
           let backlog_update =
@@ -654,6 +654,22 @@ let perform_task_transition
               submitting := None;
               Masc_domain.System (Masc_domain.System_error.IoError detail))
           in
+          let terminal =
+            if Masc_domain.task_status_is_terminal new_status
+               && not (Masc_domain.task_status_is_terminal task.task_status)
+            then Some
+              { actor = (match request with
+                  | Agent_action { agent_name; _ } | Shutdown_release { agent_name; _ } ->
+                    Workspace_hooks.Task_terminal_agent agent_name
+                  | Operator_cancel { operator_id } ->
+                    Workspace_hooks.Task_terminal_operator operator_id)
+              ; task = backlog_update.transitioned_task }
+            else None
+          in
+          let system_broadcast =
+            transition_broadcast_content ~new_status ~task_id ~stated_reason
+            |> Option.map (fun content -> content, agent_name)
+          in
           let submission = match submitted with
            | None -> None
            | Some (obligation, _) ->
@@ -672,25 +688,10 @@ let perform_task_transition
                       | Masc_domain.Cancelled _ -> None)
                  }
           in
-          let system_broadcast =
-            transition_broadcast_content ~new_status ~task_id ~stated_reason
-            |> Option.map (fun content -> content, agent_name)
-          in
-          let terminal =
-            if Masc_domain.task_status_is_terminal new_status
-               && not (Masc_domain.task_status_is_terminal task.task_status)
-            then Some
-              { actor = (match request with
-                  | Agent_action { agent_name; _ } | Shutdown_release { agent_name; _ } ->
-                    Workspace_hooks.Task_terminal_agent agent_name
-                  | Operator_cancel { operator_id } ->
-                    Workspace_hooks.Task_terminal_operator operator_id)
-              ; task = backlog_update.transitioned_task }
-            else None
-          in
+          announcement := Some { system_broadcast; terminal; submission };
           record observation;
-          (* A projection error changes the public result, not the committed
-             submission or terminal snapshot. Cancellation still escapes. *)
+          (* A projection error changes the public result, not what is told of
+             the saved change. Cancellation still escapes. *)
           let result =
             try
               let run_post_commit label f =
@@ -838,8 +839,8 @@ let perform_task_transition
             | e ->
               Error (Masc_domain.System (Masc_domain.System_error.IoError (Printexc.to_string e)))
           in
-          Ok (Transaction.Settled (Transaction.Committed { submission; terminal; system_broadcast
-            ; execution = { result; task_id; backlog_version = persistence.committed_revision } })))
+          Ok (Transaction.Settled
+            { result; task_id; backlog_version = persistence.committed_revision }))
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
     | e ->
@@ -854,7 +855,7 @@ let perform_task_transition
      look asks for it ([Reading.only_the_first_look_reads]), so this ends. *)
   let rec settle read =
     match look read with
-    | Ok (Transaction.Settled transaction) -> Ok transaction
+    | Ok (Transaction.Settled execution) -> Ok execution
     | Ok (Transaction.Raised error) -> Error error
     | Ok (Transaction.Evidence_needed
             ({ assignee; verification_id; claim; _ } as obligation)) ->
@@ -870,10 +871,7 @@ let perform_task_transition
       Option.iter (fun (obligation, _) -> withdraw obligation) read;
       Error refusal
   in
-  match settle None with
-  | Error _ as error -> error
-  | Ok (Transaction.Noop execution) -> Ok execution
-  | Ok (Transaction.Committed { submission; terminal; system_broadcast; execution }) ->
+  let announce { system_broadcast; terminal; submission } =
     (* System records retain their explicit mention semantics, so broadcast
        delivery may acquire intake too. Keep the original broadcast -> terminal
        order after releasing backlog, using only the captured commit. *)
@@ -889,7 +887,6 @@ let perform_task_transition
               "task transition committed but broadcast was not persisted task_id=%s agent=%s action=%s detail=%s"
               task_id from_agent action_s (broadcast_error_to_string error)
         with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
         | exn ->
           Log.TaskState.error
             "task transition committed but broadcast failed task_id=%s agent=%s action=%s detail=%s"
@@ -902,7 +899,6 @@ let perform_task_transition
      | Some { actor; task } ->
        let delivery =
          try (Atomic.get Workspace_hooks.task_terminal_committed_fn) config ~actor ~task with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
          | exn -> Workspace_hooks.Task_terminal_delivery_degraded
              { kind = "hook_exception"; detail = Printexc.to_string exn }
        in
@@ -912,50 +908,62 @@ let perform_task_transition
           Log.TaskState.error
             "task terminal commit succeeded but reconciliation delivery degraded task_id=%s agent=%s kind=%s detail=%s"
             task.id agent_name kind detail));
-    (match submission with
-     | None -> ()
-     | Some
-         { task
-         ; obligation = { assignee; verification_id; claim; _ }
-         ; superseded_verification_id
-         } ->
-       (* Order matters: remove the superseded record before announcing the new
-          one, so no reader woken by the notification can see two open requests
-          for one task. A failed removal leaves a request no task points at --
-          visible in the dashboard, refused by [decide_verdict] on the id -- which
-          is why it degrades rather than failing the committed transition. *)
-       (match superseded_verification_id with
-        | None -> ()
-        | Some superseded ->
-          (match
-             (Atomic.get Workspace_hooks.verification_delete_request_fn) config
-               ~verification_id:superseded
-           with
-           | Ok () -> ()
-           | Error detail ->
+    match submission with
+    | None -> ()
+    | Some
+        { task
+        ; obligation = { assignee; verification_id; claim; _ }
+        ; superseded_verification_id
+        } ->
+      (* Order matters: remove the superseded record before announcing the new
+         one, so no reader woken by the notification can see two open requests
+         for one task. A failed removal leaves a request no task points at --
+         visible in the dashboard, refused by [decide_verdict] on the id -- which
+         is why it degrades rather than failing the committed transition. *)
+      Option.iter
+        (fun superseded ->
+           let degraded detail =
              Log.TaskState.error
                "verification supersede delete degraded after commit task_id=%s \
                 superseded=%s replaced_by=%s detail=%s"
                task_id
                superseded
                verification_id
-               detail));
-       (try
-          (Atomic.get Workspace_hooks.verification_notify_submit_fn)
-            config
-            ~task
-            ~assignee
-            ~verification_id
-            ~claim
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-          Log.TaskState.error
-            "verification submit notification degraded after commit task_id=%s verification_id=%s detail=%s"
-            task_id
-            verification_id
-            (Printexc.to_string exn)));
-    Ok execution
+               detail
+           in
+           match
+             (Atomic.get Workspace_hooks.verification_delete_request_fn) config
+               ~verification_id:superseded
+           with
+           | Ok () -> ()
+           | Error detail -> degraded detail
+           | exception exn -> degraded (Printexc.to_string exn))
+        superseded_verification_id;
+      (try
+         (Atomic.get Workspace_hooks.verification_notify_submit_fn)
+           config
+           ~task
+           ~assignee
+           ~verification_id
+           ~claim
+       with
+       | exn ->
+         Log.TaskState.error
+           "verification submit notification degraded after commit task_id=%s verification_id=%s detail=%s"
+           task_id
+           verification_id
+           (Printexc.to_string exn))
+  in
+  (* Nothing tells of a saved change later. A turn that is stopped in a step
+     after the save would leave the author of a cancelled Task waiting, so the
+     change is told of however [settle] ends. A failure to tell is logged and
+     not raised: the caller still ends the way [settle] did. *)
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter
+        (fun saved -> protect_backlog_commit_settlement (fun () -> announce saved))
+        !announcement)
+    (fun () -> settle None)
 ;;
 
 let transition_task_outcome_r config ~agent_name ~task_id ~action

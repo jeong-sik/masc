@@ -139,6 +139,52 @@ let test_cancel_of_an_unclaimed_task_is_announced_as_terminal () =
       (contents config ~baseline_seq))
 ;;
 
+exception Turn_stopped
+
+(* [change] saves a change of a Task, and its turn is stopped during that save.
+   The save goes on to its end, and the turn meets the stop at its next wait. *)
+let stopped_while_saving change =
+  let hook = Workspace_backlog.between_backlog_copy_writes_hook in
+  let previous = Atomic.get hook in
+  match
+    Fun.protect
+      ~finally:(fun () -> Atomic.set hook previous)
+      (fun () ->
+        Eio.Cancel.sub (fun turn ->
+          Atomic.set hook (fun () -> Eio.Cancel.cancel turn Turn_stopped);
+          change ();
+          Eio.Fiber.check ()))
+  with
+  | () -> Alcotest.fail "the change saved nothing"
+  | exception Eio.Cancel.Cancelled Turn_stopped -> ()
+;;
+
+(* The Task has ended by the time the turn meets the stop, and nothing tells of
+   it later. *)
+let test_a_turn_stopped_while_saving_still_tells_of_it () =
+  with_test_env (fun config ~baseline_seq ->
+    let previous = Atomic.get Workspace_hooks.task_terminal_committed_fn in
+    let ended = ref [] in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_hooks.task_terminal_committed_fn previous)
+      (fun () ->
+        Atomic.set Workspace_hooks.task_terminal_committed_fn
+          (fun _config ~actor:_ ~(task : D.task) ->
+            ended := (task.id, D.task_status_to_string task.task_status) :: !ended;
+            Workspace_hooks.Task_terminal_delivered);
+        seed config
+          (make_task ~id:"task-18" ~status:(D.InProgress { assignee = owner; started_at = now }));
+        stopped_while_saving (fun () ->
+          ignore
+            (transition config ~task_id:"task-18" ~action:D.Cancel
+               ~reason:"the premise is gone" ()));
+        Alcotest.(check (list string)) "the message log says how the Task ended"
+          [ "Cancelled task-18 - the premise is gone" ]
+          (contents config ~baseline_seq);
+        Alcotest.(check (list (pair string string))) "the end of the Task is reported once"
+          [ "task-18", "cancelled" ] !ended))
+;;
+
 (* Completion never commits here — the lifecycle demands verification first,
    and the approved verdict commits through [commit_verdict_r], which posts to
    Board. Pinned so that a future "Completed <id>" broadcast is recognised as
@@ -939,6 +985,8 @@ let () =
             test_cancel_broadcasts_reason
         ; Alcotest.test_case "an unclaimed cancel is terminal" `Quick
             test_cancel_of_an_unclaimed_task_is_announced_as_terminal
+        ; Alcotest.test_case "a turn stopped while saving still tells of it" `Quick
+            test_a_turn_stopped_while_saving_still_tells_of_it
         ; Alcotest.test_case "cancel without reason records none" `Quick
             test_cancel_without_reason_records_none
         ; Alcotest.test_case "release carries its reason" `Quick

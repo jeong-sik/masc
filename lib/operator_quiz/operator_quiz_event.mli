@@ -98,6 +98,9 @@ type grading =
 
 type t =
   | Session_opened of Session_opened.t
+  | Study_requested of Session_opened.t * Study.t
+      (** With a review, the opening and the exact questions to repeat
+          must survive together. No eligible items means no session. *)
   | Material_read of Material_read.t
   | Exact_requested of Exact_requested.t
   | Author_context_recorded of Author_context_recorded.t

@@ -46,7 +46,7 @@ let session_opened fields =
   let* questions = Field.count (get "questions") "questions" in
   let* language = Field.text (get "language") "language" in
   let* opened_at = Field.number (get "opened_at") "opened_at" in
-  Ok (Session_opened { session_id; action_request_id; questions; grants; language; opened_at })
+  Ok { Session_opened.session_id; action_request_id; questions; grants; language; opened_at }
 
 let exact_requested fields =
   let get = Field.get fields in
@@ -117,10 +117,17 @@ let of_json value : (t, Addon_records.Errors.log_error) result =
     | `String name -> Some name
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> None in
   let read label keys decode = let* fields = Field.exact value ("event" :: keys) label in decode fields in
+  let opening = [ "session_id"; "action_request_id"; "questions"; "grants"; "language"; "opened_at" ] in
   match name with
   | Some "session_opened" ->
-    read "session_opened" [ "session_id"; "action_request_id"; "questions"; "grants"; "language"; "opened_at" ]
-      session_opened
+    read "session_opened" opening (fun fields ->
+      let* session = session_opened fields in
+      Ok (Session_opened session))
+  | Some "study_requested" ->
+    read "study_requested" ("study" :: opening) (fun fields ->
+      let* session = session_opened fields in
+      let* study = Study.of_json ~grants:session.grants (Field.get fields "study") in
+      Ok (Study_requested (session, study)))
   | Some "material_read" ->
     read "material_read" [ "session_id"; "request_id"; "digest" ] (fun fields ->
       let get = Field.get fields in

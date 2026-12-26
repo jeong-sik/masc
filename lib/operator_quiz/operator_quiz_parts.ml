@@ -22,6 +22,82 @@ let only_kind value label = let* _ = Field.exact value [ "kind" ] label in Ok ()
 
 let request_id fields label = Field.text (Field.get fields "request_id") (label ^ ".request_id")
 
+module Study = struct
+  type format = Mixed | Quick | Explain
+  type 'targets mode =
+    | Read of { format : format; initial_window_hours : int option }
+    | Review of 'targets
+
+  type scopes = (string * string) list
+  type target = { ask_id : string; question_id : string }
+  type t = { mode : target list mode; scopes : scopes }
+
+  let formats = [ Mixed; Quick; Explain ]
+  let mixed = Read { format = Mixed; initial_window_hours = None }
+
+  let name = function
+    | Read { format = Mixed; _ } -> "mixed"
+    | Read { format = Quick; _ } -> "quick"
+    | Read { format = Explain; _ } -> "explain"
+    | Review _ -> "review"
+
+  let of_string text =
+    let modes = List.map (fun format -> Read { format; initial_window_hours = None }) formats in
+    List.find_opt (fun mode -> String.equal text (name mode)) (Review () :: modes)
+
+  let requested study = match study.mode with
+    | Read { format; initial_window_hours } -> Read { format; initial_window_hours }
+    | Review _ -> Review ()
+
+  (* The prompt may draw on uncited material too. A missing scope is not
+     permission to send a session to a model under a new binding. *)
+  let covers scopes = function
+    | None -> false
+    | Some study ->
+      List.for_all (fun (id, digest) -> List.assoc_opt id scopes = Some digest) study.scopes
+
+  let target_json target =
+    `Assoc [ "ask_id", `String target.ask_id; "question_id", `String target.question_id ]
+
+  let to_json { mode; scopes } =
+    let settings = match mode with
+      | Read { initial_window_hours; _ } ->
+        "initial_window_hours", (match initial_window_hours with None -> `Null | Some n -> `Int n)
+      | Review targets -> "targets", `List (List.map target_json targets) in
+    `Assoc [ "mode", `String (name mode);
+             "scopes", `Assoc (List.map (fun (id, digest) -> id, `String digest) scopes); settings ]
+
+  let target_of_json value =
+    let* fields = Field.exact value [ "ask_id"; "question_id" ] "study.target" in
+    let* ask_id = Field.text (Field.get fields "ask_id") "study.target.ask_id" in
+    let* question_id = Field.text (Field.get fields "question_id") "study.target.question_id" in
+    Ok { ask_id; question_id }
+
+  let of_json ~grants value =
+    let* mode, _ = tag value ~key:"mode" ~label:"study" in
+    let* mode = match Option.bind mode of_string with
+      | None -> refuse "unknown study mode"
+      | Some mode -> Ok mode in
+    let field = match mode with Read _ -> "initial_window_hours" | Review () -> "targets" in
+    let* fields = Field.exact value [ "mode"; "scopes"; field ] "study" in
+    let ids = List.map (fun (grant : Addon_records.Grant.t) -> grant.source_id) grants in
+    let* raw = Field.exact (Field.get fields "scopes") ids "study.scopes" in
+    let* scopes = Masc_result_list.map (fun (key, raw) ->
+        let* digest = Field.text raw "study.scope" in
+        Ok (key, digest)) raw in
+    let* mode = match mode, Field.get fields field with
+      | Read { format; _ }, `Null -> Ok (Read { format; initial_window_hours = None })
+      | Read { format; _ }, hours ->
+        let* hours = Field.count hours "study.initial_window_hours" in
+        Ok (Read { format; initial_window_hours = Some hours })
+      | Review (), `List targets ->
+        let* targets = Masc_result_list.map target_of_json targets in
+        Ok (Review targets)
+      | Review (), (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) ->
+        refuse "study.targets must be an array" in
+    Ok { mode; scopes }
+end
+
 module Response = struct
   type t = Chose of string list | Wrote of string | Skipped
 

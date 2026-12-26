@@ -109,6 +109,8 @@ let most_open = 200
 
 type added = Added of kept | Full
 
+let full_message = "Listener request queue is full for this channel"
+
 let add db ~channel ~listener ~query ~note ?song ~at () =
   let* there = pending (Database.reading db) ~channel () in
   if not (Laws.has_room most_open (List.length there)) then Ok Full

@@ -52,6 +52,9 @@ type added =
   | Added of kept
   | Full  (** The channel has two hundred open ones. *)
 
+val full_message : string
+(** The reply to the person who asked, when {!add} returns [Full]. *)
+
 val add :
   Radio_store_database.writing -> channel:string -> listener:string -> query:string -> note:string ->
   ?song:string -> at:float -> unit -> (added, string) result

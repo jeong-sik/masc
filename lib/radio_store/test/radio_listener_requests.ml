@@ -44,7 +44,7 @@ let piece db id = Result.bind (Piece.find db id) (Option.to_result ~none:"no suc
 let named db name add =
   let* added = add db in
   match added with
-  | Requests.Full -> Error "the channel has too many requests"
+  | Requests.Full -> Error Requests.full_message
   | Requests.Added kept ->
     let* (_ : int) =
       Database.change db "UPDATE listener_requests SET id = ? WHERE id = ?" [ Db.text name; Db.text kept.id ] in

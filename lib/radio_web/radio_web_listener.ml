@@ -271,7 +271,7 @@ let ask t _ sent =
              added, wakes)) in
        if wakes then t.station.wake ();
        match added with
-       | Requests.Full -> Error (Reply.problem 429 "Listener request queue is full for this channel")
+       | Requests.Full -> Error (Reply.problem 429 Requests.full_message)
        | Requests.Added { id; _ } ->
          Ok (Reply.json ~status:201
            (`Assoc

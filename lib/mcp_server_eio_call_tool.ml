@@ -325,13 +325,6 @@ let record_runtime_mcp_keeper_trajectory
       , Observability_redact.redact_preview ~max_len:4000 message ))
   in
   let turn = Option.value ~default:0 ctx.turn in
-  let round =
-    Trajectory.next_round
-      ~masc_root
-      ~keeper_name:ctx.keeper_name
-      ~trace_id
-      ~turn
-  in
   let runtime_contract =
     Keeper_runtime_contract.runtime_observability_contract_json_from_fields
       ~keeper_name:ctx.keeper_name
@@ -363,10 +356,8 @@ let record_runtime_mcp_keeper_trajectory
       ts = now;
       ts_iso = Masc_domain.iso8601_of_unix_seconds now;
       turn;
-      round;
       tool_name;
-      args_json = Yojson.Safe.to_string safe_input;
-      gate_decision = Trajectory.Pass;
+      args = safe_input;
       result = Some safe_output;
       duration_ms;
       error;

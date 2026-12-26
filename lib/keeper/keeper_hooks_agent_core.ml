@@ -1025,11 +1025,9 @@ let make_hooks
          | Some acc ->
            let keeper_name = (!meta_ref).name in
            let trace_id = acc.Trajectory.trace_id in
-           let safe_input, args_json, safe_output =
+           let safe_input, safe_output =
              Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
-               let safe_input = Observability_redact.redact_input_json input in
-               ( safe_input
-               , Yojson.Safe.to_string safe_input
+               ( Observability_redact.redact_input_json input
                , Observability_redact.redact_preview ~max_len:4000 observed_output ))
            in
            let runtime_contract =
@@ -1054,10 +1052,8 @@ let make_hooks
                ts = now;
                ts_iso = Masc_domain.iso8601_of_unix_seconds now;
                turn = acc.Trajectory.turn;
-               round = Trajectory.calls_in_current_turn acc + 1;
                tool_name;
-               args_json;
-               gate_decision = Trajectory.Pass;
+               args = safe_input;
                result = Some safe_output;
                duration_ms = trajectory_duration_ms duration_ms;
                error = (if outcome = Tool_result.Ok then None else Some safe_output);

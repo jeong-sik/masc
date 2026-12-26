@@ -1810,10 +1810,9 @@ let test_records_of_a_call_mask_the_secrets_of_its_command () =
       (match Trajectory.finalize trajectory_acc Trajectory.Completed with
        | Trajectory.Finalized _ -> ()
        | Trajectory.Finalization_pending _ -> fail "the trajectory was not written");
-      (match Trajectory.read_entries ~masc_root ~keeper_name ~trace_id with
-       | [ entry ] ->
-         check json "trajectory" masked (Yojson.Safe.from_string entry.Trajectory.args_json)
-       | entries -> failf "expected one entry, got %d" (List.length entries));
+      (match Trajectory.read_recent_lines ~masc_root ~keeper_name ~trace_id with
+       | [ Trajectory.Tool_call entry ] -> check json "trajectory" masked entry.args
+       | lines -> failf "expected one call, got %d lines" (List.length lines));
       let lines =
         Log.Ring.recent ~limit:50 ~since_seq ()
         |> List.map (fun (entry : Log.Ring.entry) -> entry.message)

@@ -49,6 +49,7 @@ export async function checkFlowFrames(browser, base) {
   const initial = { width: 1304, height: 730 }
   const resized = { width: 1040, height: 620 }
   const opaque = new Set(['glass', 'ink'])
+  const ambient = new Set(['quiet'])
   // The first page supplies the same ordered catalogue used by the picker.
   let views
   for (let index = 0; !views || index < views.length; index++) {
@@ -67,8 +68,8 @@ export async function checkFlowFrames(browser, base) {
       const view = views[index]
       // Include every registered drawing in the same read-only host. Each
       // gets a fresh document with no workspace, cards or edit callbacks.
-      await page.evaluate(options => window.mountView(options), { id: view, opaque: opaque.has(view) })
-      for (const size of opaque.has(view) ? [initial, resized] : [initial]) {
+      await page.evaluate(options => window.mountView(options), { id: view, opaque: opaque.has(view), ambient: ambient.has(view) })
+      for (const size of opaque.has(view) || ambient.has(view) ? [initial, resized] : [initial]) {
         await page.setViewportSize(size)
         await page.waitForFunction(({ width, height }) => {
           const state = window.frameProbe?.()
@@ -80,6 +81,15 @@ export async function checkFlowFrames(browser, base) {
         console.log({ view, ...state })
       }
       const { target, box } = await page.evaluate(() => window.frameProbe())
+      if (ambient.has(view)) {
+        const result = await page.evaluate(() => window.finishTurn())
+        console.log({ view, ...result })
+        assert.equal(result.ticks, 0, view + ' repainted an unchanged scene for a clock tick')
+        assert.equal(result.updates, 1, view + ' should repaint once for a scene change')
+        assert.equal(result.needsAnotherFrame, false, view + ' requested animation')
+        assert.equal(result.changed, true, view + ' did not show the end of the turn')
+        assert.deepEqual(result.box, box, view + ' shifted the target after a turn')
+      }
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
       await page.waitForFunction(() => window.frameProbe().opened !== null)
       assert.deepEqual(await page.evaluate(() => window.frameProbe().opened), target)

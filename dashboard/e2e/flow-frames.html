@@ -12,37 +12,70 @@
   import { FLOW_VIEW_IDS } from '../src/lib/flow-view-ids'
 
   window.frameViews = FLOW_VIEW_IDS
-  window.mountView = async ({ id, opaque }) => {
+  window.mountView = async ({ id, opaque, ambient }) => {
     const root = document.querySelector('#stage')
     const scene = sample(4, 2)
-    const current = signal(scene), lit = signal(null)
+    const source = signal(scene), clock = signal(NOW), lit = signal(null)
     window.question = text => {
       const [first] = scene.asks
-      current.value = { ...scene, asks: [{ ...first, text, questionCount: 3 }] }
+      source.value = { ...scene, asks: [{ ...first, text, questionCount: 3 }] }
       lit.value = null
       return { kind: 'ask', id: first.id }
     }
     window.focusTitle = name => {
       const [first, ...rest] = scene.flows
-      current.value = { ...scene, flows: [{ ...first, name }, ...rest] }
+      source.value = { ...scene, flows: [{ ...first, name }, ...rest] }
       lit.value = { kind: 'flow', id: first.id }
     }
     const before = { fonts: document.fonts.size, sheets: document.adoptedStyleSheets.length }
     const controller = new AbortController()
     window.addEventListener('pagehide', () => controller.abort(), { once: true })
     const snapshot = { opened: null, opens: 0 }
-    const drawing = await openStage(root, await LOOKS[id].load(), {
-      signal: controller.signal, scene: current, clock: signal(NOW), still: signal(true), lit,
+    const view = await LOOKS[id].load()
+    let draws = 0, needsAnotherFrame = false
+    const measured = ambient ? { ...view, mount(stage) {
+      const original = view.mount(stage)
+      return { ...original, draw(frame) {
+        draws++
+        needsAnotherFrame = original.draw(frame)
+        return needsAnotherFrame
+      } }
+    } } : view
+    const drawing = await openStage(root, measured, {
+      signal: controller.signal, scene: source, clock, still: signal(!ambient), lit,
       faces: { loaded: signal(new Map()), want: () => {} }, candles: signal(new Map()),
       hand: { point: () => {}, open: thing => { snapshot.opens++; snapshot.opened = thing } },
       onFail: error => { throw error },
     })
     const host = root.firstElementChild
-    const canvas = opaque ? host.shadowRoot.querySelector('canvas') : null
+    const canvas = opaque || ambient ? host.shadowRoot.querySelector('canvas') : null
     if (opaque && !canvas) throw new Error('Missing opaque canvas in ' + id)
     const surface = canvas ?? host
     // openStage resolves after mount and before requestAnimationFrame draws.
     snapshot.visibleAtMount = surface.getClientRects().length > 0
+    // The first person is turning. End that turn while the pointer stays
+    // still. The mark must change in place in one frame even with motion on.
+    if (ambient) window.finishTurn = async () => {
+      const paint = () => new Promise(resolve => requestAnimationFrame(resolve))
+      await paint()
+      const start = draws
+      clock.value++
+      await paint()
+      const ticks = draws - start
+      const first = scene.keepers[0]
+      const person = { kind: 'keeper', id: first.name }
+      const box = drawing.box(person)
+      const c = canvas.getContext('2d')
+      const pixels = () => c.getImageData(box.x, box.y, box.width, box.height).data
+      const before = pixels()
+      source.value = { ...scene, keepers: [
+        { ...first, activity: 'idle', turnStartedAt: null, tail: null }, ...scene.keepers.slice(1),
+      ] }
+      await paint()
+      const after = pixels()
+      return { ticks, updates: draws - start - ticks, needsAnotherFrame,
+        changed: after.some((value, i) => value !== before[i]), box: drawing.box(person) }
+    }
     window.frameProbe = () => {
       const target = scene.keepers.map(({ name }) => ({ kind: 'keeper', id: name }))
         .find(thing => {

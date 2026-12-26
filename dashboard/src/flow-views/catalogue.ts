@@ -19,6 +19,8 @@ import stitch from './stitch/small.webp'
 import najeon from './najeon/small.webp'
 import city from './city/small.webp'
 import samguk from './samguk/small.webp'
+import { paper } from './kit/ambient-colours'
+import quiet from './quiet/small.webp'
 
 export type { LookId }
 
@@ -122,5 +124,11 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.864 0.135 78)',
     small: samguk,
     load: () => import('./samguk/index'),
+  },
+  quiet: {
+    name: '여백',
+    ...paper,
+    small: quiet,
+    load: () => import('./quiet/index'),
   },
 }

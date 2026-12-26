@@ -110,6 +110,9 @@ export interface LookModule {
   /** Only `:host` and what is inside it. */
   readonly css: string
   readonly fonts: readonly LookFont[]
+  /** Set false when the passage of a second alone never changes a pixel.
+   * Draws triggered by data or interaction still receive the latest time. */
+  readonly followsClock?: boolean
   readonly mount: (stage: LookStage) => Drawing
 }
 

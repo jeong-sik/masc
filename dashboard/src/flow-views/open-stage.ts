@@ -148,7 +148,7 @@ export async function openStage(box: HTMLElement, look: LookModule, props: Stage
     void scene.value
     void props.faces.loaded.value
     void props.candles.value
-    void props.clock.value
+    if (look.followsClock !== false) void props.clock.value
     void props.lit.value
     void size.value
     host.toggleAttribute('data-still', props.still.value)

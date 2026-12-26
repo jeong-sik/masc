@@ -385,6 +385,7 @@ let alert_json = function
       [ "kind", `String "no_callable_candidate"
       ; "assignment_id", `String assignment_id
       ; "release_at", `Float release_at
+      ; "release_runtime_id", `String release_runtime_id
       ; "release_model", `String (model_name release_runtime_id)
       ; "keepers", names_json keepers
       ]
@@ -392,8 +393,11 @@ let alert_json = function
     `Assoc
       [ "kind", `String "verifier_lane_blocked"
       ; "lane_id", `String lane_id
+      ; "slot_ids", names_json slot_ids
       ; "models", names_json (model_names slot_ids)
       ; "release_at", Option.fold ~none:`Null ~some:(fun at -> `Float at) release_at
+      ; ( "release_runtime_id"
+        , Option.fold ~none:`Null ~some:(fun id -> `String id) release_runtime_id )
       ; ( "release_model"
         , Option.fold ~none:`Null ~some:(fun id -> `String (model_name id)) release_runtime_id )
       ]

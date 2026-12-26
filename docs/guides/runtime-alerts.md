@@ -89,14 +89,17 @@ server sees them again. The list does not report them as cleared.
       "kind": "no_callable_candidate",
       "assignment_id": "…",
       "release_at": 1797000000.0,
+      "release_runtime_id": "…",
       "release_model": "…",
       "keepers": ["…"]
     },
     {
       "kind": "verifier_lane_blocked",
       "lane_id": "verifier_exact",
+      "slot_ids": ["…"],
       "models": ["…"],
       "release_at": null,
+      "release_runtime_id": null,
       "release_model": null
     },
     {
@@ -109,18 +112,21 @@ server sees them again. The list does not report them as cleared.
 ```
 
 - `cause` is one of the five listed above under `account_needs_person`.
-- `accounts` are the names of the accounts as the **Models** screen shows them:
-  one account goes by several when they share its key or its login. `scope_id`
+- Names are for people, and two accounts can share one. Tell alerts, accounts
+  and models apart by their ids.
+- `accounts` are the names of the accounts as the **Models** screen shows them.
+  There are several when more than one uses the same key or login. `scope_id`
   is an opaque id.
-- `runtime_ids` lists what calls the account. A runtime id names an account and
-  what a step asks of it: `<account>.<model>`, followed by the effort and the
-  other values of the step.
+- A runtime id names an account and what a step asks of it:
+  `<account>.<model>`, followed by the effort and the other values of the step.
+  `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of
+  the job.
 - `models` are the models of the job, each with the name of its account:
-  `gpt-6.2-sol (Codex A)`.
+  `gpt-6.2-sol (Codex A)`. Two efforts of one model are one name.
 - `assignment_id` is the name of the order.
 - `release_at` is Unix seconds: the earliest release a service stated.
-  `release_model` is the model that can be called again then, with the name of
-  its account. Both are `null` for a
+  `release_runtime_id` is what can be called again then, and `release_model` is
+  its model with the name of its account. All three are `null` for a
   job that no stated time brings back.
 - An alert is named by its subject: `scope_id`, `assignment_id` or `lane_id`.
   When the cause, the release, the Keepers or the steps change, it is still the same

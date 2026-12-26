@@ -110,8 +110,9 @@ val equal : alert -> alert -> bool
 val to_json : instance_id:string -> alert list -> Yojson.Safe.t
 (** [{"instance_id": ..., "alerts": [...]}]. [instance_id] tells a reader
     which server and workspace the list is about, so a reader that sees a new
-    one reads the list as new. A model that is back first, or that a job
-    calls, goes by its own name and the one of its account. *)
+    one reads the list as new. Beside its runtime id, a model that is back
+    first or that a job calls goes by its own name and the one of its
+    account. Accounts can share a name, ids cannot. *)
 
 (** What the operator's desktop is told. An alert is named by its subject,
     the account scope or the assignment: one whose cause, release time or

@@ -188,6 +188,12 @@
   test_backend_openai_codec_responses
   test_backend_openai_codec_usage
   test_provider_agnostic_reasoning_replay
+  test_provider_agnostic_reasoning_replay_admitted
+  test_provider_agnostic_reasoning_replay_codecs
+  test_provider_agnostic_reasoning_replay_context
+  test_provider_agnostic_reasoning_replay_fixture
+  test_provider_agnostic_reasoning_replay_policy
+  test_provider_agnostic_reasoning_replay_prefix
   test_outside_context_origin
   test_backend_glm_coverage
   test_backend_gemini
@@ -416,7 +422,13 @@
 
 (test
  (name test_anthropic_input_token_count)
- (modules test_anthropic_input_token_count)
+ (modules
+   test_anthropic_input_token_count
+   test_anthropic_input_token_count_admission
+   test_anthropic_input_token_count_agent
+   test_anthropic_input_token_count_fixture
+   test_anthropic_input_token_count_narrower
+   test_anthropic_input_token_count_request)
  (libraries agent_core_test_deps agent_core llm_provider alcotest eio_main eio.mock))
 
 (test

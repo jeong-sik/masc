@@ -71,16 +71,21 @@ export const isBelow = (l: Line, { end }: Pick<Facts, 'end'>): boolean => end !=
 export function measureWords({ facts, lines, typed, meetings }: Sight, note: Notes): void {
   const { blocks } = facts, at = (l: Writing) => l.at, fields = typed.filter(t => !t.drawn)
   /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
-  const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number) => string) => {
+  const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number, here: readonly Lettered[]) => string) => {
     let well = false
     const known = all.flatMap(l => { const by = of(l); return by === null ? [] : [{ l, by }] })
     for (const here of Map.groupBy(known, ({ l }) => JSON.stringify([at(l), note.meantAt(check, l.by)])).values()) {
       const { l, by } = most(here, one => one.by), value = inParts(by, fine)
-      if (value[0] > 0) note(check, value, say(l, by), l.by, at(l)); else well = true
+      if (value[0] > 0) note(check, value, say(l, by, here.map(one => one.l)), l.by, at(l)); else well = true
     }
     if (well) note(check, [0, 1], '', undefined)
   }
-  each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" at ${at(l)} cannot be seen: its box or the page ends there`)
+  // A line can be made of several pieces, such as the words before and after a bold one.
+  const count = (pieces: readonly Lettered[]) => new Set(pieces.map(l => `${l.block} ${l.row}`)).size
+  each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, (l, by, here) => {
+    const cut = count(here.filter(one => one.lost > boundOf('clipped')))
+    return `${cut > 1 ? `${cut} of the ${count(lines.filter(one => at(one) === at(l)))} lines of ${at(l)} are cut off by up to ${by}px` : `${by}px of "${l.text}" at ${at(l)} cannot be seen`}: its box or the page ends there`
+  })
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.ceil(by * 100)}% of it`)
   each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)

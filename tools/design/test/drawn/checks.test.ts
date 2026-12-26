@@ -202,6 +202,14 @@ test('what an author means holds for a part of a line too, and beside what a box
   } finally { await browser.close() }
 })
 
+test('a text that is cut off is told by how many of its lines are, whatever stands in them', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured } = await see(browser, '<p style="margin:0;height:52px;overflow:hidden">One<br>Two<br>Three <b>and</b> a half<br>Four<br>Five</p>')
+    assert.match(measured.find(m => m.check === 'clipped')!.say, /\b3\b.*\b5\b.*\be1\b/)
+  } finally { await browser.close() }
+})
+
 test('a pale text over a gradient is one fault, however many lines it has', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {

@@ -235,7 +235,59 @@ let carried_selection () =
     check (list (pair string (option string))) "a refused build has no selectable copy"
       [] (choices ()))
 
+let installation_connections () =
+  let module Config = Masc.Lane_addon_config in
+  let module Impact = Masc.Lane_addon_impact in
+  let root = Filename.temp_dir "masc-addon-connections-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let packages = Filename.concat root "packages" in
+    Unix.mkdir packages 0o700;
+    let path = Filename.concat packages "lane.toml" in
+    write path (manifest ^ {|
+[world.outputs.counters]
+all_lanes = true
+[interface]
+presentation = '''{"readings":[{"lane_id":"stats","label":"Packets","path":["count"],"format":"number"}]}'''
+|});
+    let declare id run sources =
+      let source_text = Printf.sprintf
+        "id=%S\nrun_id=%S\nmanifest_path=%S\n[binding]\nsources=[%s]\n"
+        id run path sources in
+      Config.load_source ~packages ~manifest_scope:(Config.Declared_authority root)
+        ~source_path:(Filename.concat root (id ^ ".toml")) ~source_text |> ok in
+    let declaration = declare "meter" "hall" "" in
+    let input owner = Printf.sprintf
+      {|{source_id="feed",kind="lane_output",installation_id=%S,output_id="counters"}|} owner in
+    let peers = [declare "display" "hall" (input "meter");
+                 declare "other-run" "kiosk" (input "meter");
+                 declare "other-install" "hall" (input "second-meter")] in
+    let subscription run_id keeper_name : Masc.Lane_addon_subscription.subscription =
+      { run_id; keeper_name; installation_id="meter"; output_id="counters"; wake=false } in
+    let patchbay : Masc.Patchbay_addon_impact.t =
+      {inputs=[];outputs=[];references=[];complete=false} in
+    let data = Impact.installation ~declaration ~peers ~patchbay ~operator:true
+        ~subscriptions:[subscription "hall" "reader";subscription "kiosk" "another"]
+        ~schedules:["hourly"] ~complete:true in
+    let names kind effect json =
+      let open Yojson.Safe.Util in
+      member "items" json |> to_list |> List.filter_map (fun row ->
+        if member "kind" row = `String kind && member "effect" row = `String effect
+        then Some (member "name" row |> to_string) else None)
+      |> List.sort String.compare in
+    check (list string) "only consumers bound to the installed producer lose a source"
+      ["display";"hourly";"reader"] (names "consumer" "dependent" data);
+    check bool "unreadable patch files prevent a complete answer" false
+      Yojson.Safe.Util.(member "complete" data |> to_bool);
+    let preview = Impact.preview declaration.package in
+    check (list string) "saved consumers do not belong to a package" []
+      (names "consumer" "dependent" preview);
+    check (list string) "preview and installation expose the named output"
+      ["counters"] (names "output" "provided" preview);
+    check bool "the reading becomes a screen contribution" true
+      (List.mem "Packets" (names "screen" "provided" data)))
+
 let () = run "Package catalog manifest integration" ["manifest",[
+  test_case "installation effects follow named sources and subscriptions" `Quick installation_connections;
   test_case "carried selection follows the verified declaration" `Quick carried_selection;
   test_case "carried packages offer registration values for their consumers" `Quick registration_defaults;
   test_case "real parser controls selectable metadata" `Quick real_manifests;

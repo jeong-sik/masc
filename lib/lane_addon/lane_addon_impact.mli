@@ -1,0 +1,18 @@
+(** What a package declares, and what a specific installation is wired to.
+    Read-only projections. None of these fields enter the execution revision. *)
+
+val preview : Lane_addon_types.package -> Yojson.Safe.t
+(** A package on its own has no installation address or saved connections. *)
+
+val installation :
+  declaration:Lane_addon_config.declaration ->
+  peers:Lane_addon_config.declaration list ->
+  patchbay:Patchbay_addon_impact.t ->
+  subscriptions:Lane_addon_subscription.subscription list ->
+  schedules:string list ->
+  operator:bool ->
+  complete:bool ->
+  Yojson.Safe.t
+(** The caller supplies only peers, subscriptions and schedule IDs this
+    reader may see. [schedules] are the nonterminal requests targeting
+    this installation. Only the operator gets webhook addresses. *)

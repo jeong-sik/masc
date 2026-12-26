@@ -69,7 +69,7 @@ let toggle_section t =
 let turn_over t =
   match t.section, current t with
   | Review, Some _ -> { t with revealed = not t.revealed; scroll = 0 }
-  | Round, _ | Review, None -> t
+  | Round, (Some _ | None) | Review, None -> t
 
 let scroll_by ~max_scroll delta t =
   { t with scroll = Int.max 0 (Int.min max_scroll (Int.min t.scroll max_scroll + delta)) }

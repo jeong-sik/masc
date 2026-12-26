@@ -1365,6 +1365,8 @@ let footer_right_status_hint ~(model : Model.t) =
         | Some md -> (
             let live = Ask_modal_draft.ask_live_status model md in
             match live with
+            | Model.Ask_live_closed when Option.is_some md.lane_addon_declaration_id ->
+                Say.resolve lang (Say.make ~ko:"읽기 전용 · Esc 닫기" ~en:"Read-only · Esc close")
             | Model.Ask_live_closed ->
                 Say.resolve lang
                   (Say.make ~ko:"읽기 전용 · C 대화 · Esc 닫기"
@@ -1394,6 +1396,38 @@ let footer_right_status_hint ~(model : Model.t) =
         | Nav.System_gate Nav.Media_viewer ) ->
         Say.resolve lang (Say.make ~ko:"Esc 돌아가기" ~en:"Esc return")
     | None -> ""
+
+let addon_notice (model : Model.t) ~compact =
+  let say ko en = Say.resolve model.lang (Say.make ~ko ~en) in
+  if Option.is_some model.nav.overlay || Option.is_some (Model.active_machine_view model)
+     || not (Rbac.can_admin model.auth_session)
+  then None
+  else
+    let available = Study_window.available model in
+    let key = if available then "[" ^ Keymap.question_key ^ "] " else "" in
+    let review = "[" ^ Keymap.review_key ^ "] " ^ say "복습" "Review" in
+    match Study_window.announced model with
+    | Some ask ->
+        let count = List.length ask.questions in
+        let tag, tone =
+          match ask.study with
+          | Some _ -> say "퀴즈" "Quiz", Theme.Status_ai
+          | None -> say "질문" "Ask", Theme.Status_attention
+        in
+        let short = Printf.sprintf "%s%s %d" key tag count in
+        let text =
+          if compact then short
+          else
+            let title = Grapheme.truncate_to_width ~max_width:20 ask.title in
+            let more = if available && Option.is_some ask.study then "   " ^ review else "" in
+            short ^ "  " ^ title ^ more
+        in
+        Some (tone, text)
+    | None -> (
+        match model.runtime.study_session.page with
+        | Study_session.Loading | Grades _ | Failed _ when available ->
+            Some (Theme.Status_ai, review)
+        | Dormant | Loading | Grades _ | Failed _ | No_answers -> None)
 
 let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     ~breakpoint ~composer_folded =
@@ -1467,6 +1501,13 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
       in
       x := !x + f_adv + (if compact then 1 else 2)
     end;
+    (match addon_notice model ~compact with
+     | None -> ()
+     | Some (tone, text) ->
+         let style = Typography.status ~bg ~bold:true theme tone in
+         let fitted = Grapheme.truncate_to_width ~max_width:(Int.max 0 (right_edge - !x)) text in
+         let advance = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style fitted in
+         x := !x + advance + (if compact then 1 else 2));
     (* On Compact idle (when no overlay is open), fold composer cleanly into left side *)
     if composer_folded && Option.is_none model.nav.overlay && avail_w >= 16 then
       begin
@@ -1529,6 +1570,14 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         @ [ mk "Ctrl+Q" "종료" "Quit" Keymap.Quit_app ]
       else
       match model.nav.overlay with
+      | Some Nav.Ask_answer when Study_window.active model ->
+          [
+            mk "Tab" "풀이·복습" "Round/Review" (Keymap.Sub_tab Keymap.Next);
+            mk "←→" "문제" "Cards" (Keymap.Move Keymap.Right);
+            mk "↑↓" "본문" "Read" (Keymap.Move Keymap.Down);
+            mk "r" "갱신" "Reload" Keymap.Refresh;
+            mk "Esc" "닫기" "Close" Keymap.Pop_back_or_close;
+          ]
       | Some (Nav.System_gate Nav.Auth_gate) ->
           if model.account.token_editor.active then
             [

@@ -242,4 +242,3 @@ export function drawDisplay(dots: Dots, talk: Talk): void {
   else if (flow !== undefined) flowScreen(dots, flow, talk)
   else idleScreen(dots, talk)
 }
-

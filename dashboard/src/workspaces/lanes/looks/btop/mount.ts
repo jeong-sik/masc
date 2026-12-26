@@ -161,4 +161,3 @@ export function mount(stage: LookStage): Drawing {
     box: (thing) => plan === null ? null : boxOf(plan, thing),
   }
 }
-

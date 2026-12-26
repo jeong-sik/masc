@@ -179,6 +179,42 @@ describe('AddonSchedulesCard', () => {
     expect(pageReads).toHaveLength(2)
   })
 
+  it('reads the existing study schedule, preserves its target and saves separate review and reading rules', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST') {
+        calls.push({ url, body: JSON.parse(String(init.body)) })
+        return jsonRes({ ok: true, message: 'saved', data: { schedule_id: 'sched-1' } })
+      }
+      return jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(wireScheduleRow())],
+        { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+    }) as typeof fetch
+
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="Asia/Seoul" />`)
+    fireEvent.click(await view.findByLabelText('sched-1 수정'))
+    expect(calls).toEqual([])
+    expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()
+    fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '12' } })
+    fireEvent.click(view.getByRole('button', { name: '오답 다시 풀기' }))
+    expect(view.queryByLabelText('처음 읽을 기간 (시간)')).toBeNull()
+    await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
+    expect(calls).toEqual([{ url: SCHEDULE_UPDATE_TOOL_PATH, body: {
+      installation_id: 'quiz', schedule_id: 'sched-1', expected_schedule_instance_id: 'inst-1',
+      action: { kind: 'compose', mode: 'review', questions: 3 },
+    } }])
+
+    fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
+    fireEvent.click(view.getByRole('button', { name: '한 가지 고르기' }))
+    fireEvent.input(view.getByLabelText('문제 수'), { target: { value: '4' } })
+    fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '72' } })
+    await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
+    expect(calls[1]).toMatchObject({ url: SCHEDULE_CREATE_TOOL_PATH, body: {
+      installation_id: 'quiz', action: { kind: 'compose', questions: 4, mode: 'quick', initial_window_hours: 72 },
+      recurrence_kind: 'cron', recurrence_timezone: 'Asia/Seoul',
+    } })
+  })
+
   it('supports admin create, update, cancel, and preserves drafts on invalid input or server refusal', async () => {
     let rows: Record<string, unknown>[] = [
       wireScheduleRow(),

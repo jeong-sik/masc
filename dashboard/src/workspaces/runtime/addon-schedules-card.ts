@@ -1,8 +1,8 @@
 /**
  * Lanes → Add-ons: Layer 3 per-module `예약` card (`lane:<installationId>`).
  *
- * Wraps the card in a collapsed `<details>` and fetches `Query.scheduledAutomation`
- * strictly when opened (plus manual refresh and post-mutation reload), keeping 0 mount fetches.
+ * Read the schedules on open. A study installation opens this card at first
+ * to show whether it will actually ask on a schedule.
  * Admin sessions (`canAdmin`) may create (`masc_schedule_lane_act_create`), update active `lane`
  * schedules (`masc_schedule_lane_act_update`), and cancel non-terminal schedules (`masc_schedule_cancel`).
  */
@@ -28,6 +28,7 @@ import {
 import { fetchScheduledAutomationPage } from '../work/schedule-relay'
 import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '../work/schedule-when'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
+import { describePlan, starterPlan, storedPlan, studyAction, StudyPlanFields, studyTime, type StudyPlan } from './study-plan'
 import { isRecord } from '../../lib/type-guards'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
@@ -131,6 +132,7 @@ export interface AddonSchedulesCardProps {
   readonly installationId: string
   readonly canAdmin: boolean
   readonly onChanged?: () => void
+  readonly studyZone?: string
 }
 
 const INPUT_STYLE = {
@@ -140,8 +142,10 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 } as const
 
-export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: AddonSchedulesCardProps) {
-  const [open, setOpen] = useState(false)
+export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChanged }: AddonSchedulesCardProps) {
+  const study = studyZone !== undefined
+  const [open, setOpen] = useState(study)
+  const [plan, setPlan] = useState<StudyPlan | null>(null)
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'idle' })
   const [refreshing, setRefreshing] = useState(false)
   const [form, setForm] = useState<ActiveForm | null>(null)
@@ -188,6 +192,10 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
     setLoadState({ kind: 'loaded', projection: res.value })
   }
 
+  useEffect(() => {
+    if (study && !hasLoadedRef.current) void loadSchedules()
+  }, [study, installationId])
+
   const handleToggle = (event: SyntheticEvent) => {
     const nextOpen = (event.currentTarget as HTMLDetailsElement).open
     setOpen(nextOpen)
@@ -199,13 +207,16 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
     setFormError(null)
     setScheduleId('')
     setActionText('{}')
-    setForm({ kind: 'create', time: newWhenEdit(Date.now()) })
+    setPlan(study ? starterPlan : null)
+    setForm({ kind: 'create', time: study ? studyTime(Date.now(), studyZone) : newWhenEdit(Date.now()) })
   }
 
   const openEdit = (row: ScheduleRow) => {
     if (!canAdmin || busy) return
     setFormError(null)
-    setActionText(JSON.stringify(row.definition?.kind === 'lane' ? row.definition.action : {}, null, 2))
+    const action = row.definition?.kind === 'lane' ? row.definition.action : {}
+    setPlan(study ? storedPlan(action) : null)
+    setActionText(JSON.stringify(action, null, 2))
     setForm({ kind: 'edit', row, time: storedWhenEdit(row, Date.now()) })
   }
 
@@ -279,9 +290,15 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
       void runMutation(SCHEDULE_CANCEL_TOOL_PATH, built.value, `예약 ${form.row.scheduleId} 취소됨`, form.row.scheduleId)
       return
     }
+    const compose = plan && studyAction(plan)
+    if (compose && !compose.ok) {
+      setFormError(compose.error)
+      return
+    }
+    const action = compose ? JSON.stringify(compose.value) : actionText
     const built = form.kind === 'create'
-      ? buildLaneScheduleCreateBody(installationId, scheduleId, actionText, form.time, Date.now())
-      : buildLaneScheduleUpdateBody(form.row, installationId, actionText, form.time, Date.now())
+      ? buildLaneScheduleCreateBody(installationId, scheduleId, action, form.time, Date.now())
+      : buildLaneScheduleUpdateBody(form.row, installationId, action, form.time, Date.now())
     if (!built.ok) {
       setFormError(built.error)
       return
@@ -295,6 +312,8 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
 
   const projection = loadState.kind === 'loaded' ? loadState.projection : null
   const availableRows = projection?.state === 'available' ? projection.rows : []
+  const scheduledStudy = study && availableRows.some((row) =>
+    isActiveScheduleStatus(row.status) && row.definition?.kind === 'lane' && storedPlan(row.definition.action))
   const summaryCount = projection?.state === 'available' ? ` (${availableRows.length})` : ''
 
   return html`
@@ -305,9 +324,11 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
       onToggle=${handleToggle}
     >
       <summary style=${{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--fs-13)' }}>
-        실행 예약${summaryCount}
+        ${study ? '정기 출제' : '실행 예약'}${summaryCount}
         <span style=${{ fontWeight: 400, marginInlineStart: 'var(--sp-2)', color: 'var(--fg-2)' }}>
-          ${open ? `lane:${installationId}` : '정해진 시간에 할 작업 보기'}
+          ${study
+            ? scheduledStudy ? '예약 있음' : '출제 시간과 문제 수 설정'
+            : open ? `lane:${installationId}` : '정해진 시간에 할 작업 보기'}
         </span>
       </summary>
       ${open && html`
@@ -316,7 +337,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
               ${projection?.state === 'available' && projection.truncated
                 ? `최근 ${availableRows.length} / 전체 ${projection.totalCount}건 표시 중`
-                : '이 설치에 연결된 활성·최근 Lane action 예약'}
+                : study ? '설치별로 예약합니다. 복습을 따로 예약할 수 있습니다.' : '이 설치에 연결된 활성·최근 Lane action 예약'}
             </span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               ${canAdmin && html`
@@ -327,7 +348,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
                   disabled=${busy}
                   onClick=${openCreate}
                 >
-                  새 예약 추가
+                  ${study ? '출제 예약하기' : '새 예약 추가'}
                 </button>
               `}
               <button
@@ -376,7 +397,17 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
                   />
                 </label>
               `}
-              <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+              ${plan && html`
+                <${StudyPlanFields} plan=${plan} disabled=${busy}
+                  onChange=${(next: StudyPlan) => { setPlan(next); setFormError(null) }} />
+                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
+                  const built = studyAction(plan)
+                  if (!built.ok) { setFormError(built.error); return }
+                  setActionText(JSON.stringify(built.value, null, 2))
+                  setPlan(null)
+                }}>다른 작업을 JSON으로 예약</button>
+              `}
+              ${!plan && html`<label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
                 <span>action (JSON 객체)</span>
                 <textarea
                   rows=${4}
@@ -391,7 +422,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
                   }}
                   style=${{ ...INPUT_STYLE, fontSize: 'var(--fs-11)', background: 'var(--bg-0)' }}
                 />
-              </label>
+              </label>`}
               ${form.time === null
                 ? html`<p>저장된 반복 규칙을 읽지 못했습니다. 실행 시각은 그대로 둡니다.</p>`
                 : html`
@@ -479,7 +510,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
             </div>
           `}
           ${projection?.state === 'available' && availableRows.length === 0 && html`
-            <div className="dtable-absent" data-testid="addon-schedules-empty">이 모듈에 등록된 예약이 없습니다.</div>
+            <div className="dtable-absent" data-testid="addon-schedules-empty">${study ? '아직 출제 예약이 없습니다. 예약을 저장해야 정해진 시간에 문제가 옵니다.' : '이 모듈에 등록된 예약이 없습니다.'}</div>
           `}
           ${projection?.state === 'available' && availableRows.length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -487,7 +518,8 @@ export function AddonSchedulesCard({ installationId, canAdmin, onChanged }: Addo
                 const [statusLabel, statusTone] = scheduleStatus(row.status)
                 const due = row.nextDueAt ?? row.dueAt
                 const lastRun = row.lastWake === null ? null : runStatus(row.lastWake, row.queueStatus)
-                const actionSummary = formatActionSummary(row)
+                const saved = study && row.definition?.kind === 'lane' ? storedPlan(row.definition.action) : null
+                const actionSummary = saved ? describePlan(saved) : formatActionSummary(row)
                 const repeat = scheduleRepeatLabel(row)
                 const editable = canEditLaneSchedule(row)
                 const cancellable = isActiveScheduleStatus(row.status)

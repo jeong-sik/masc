@@ -62,9 +62,10 @@ export function waitedOn(rules: readonly Pick<Rule, 'on' | 'selector'>[], state:
  * all that is in it, or what is around it. Without a name, all of the page.
  * `null` when no element has the name. `waited` is what `waitedOn` gives,
  * `styles` the selectors of all rules, and `end` where the picture of the page
- * ends. Runs inside the page, so it holds everything it uses.
+ * ends. `every` gives all and not one of each kind, but for those that take the
+ * choice from each other. Runs inside the page, so it holds everything it uses.
  */
-export function readAble(state: State, at: string | null, waited: readonly string[], styles: string, end: number, MARK: string, HELD: string): Found | null {
+export function readAble(state: State, at: string | null, waited: readonly string[], styles: string, end: number, every: boolean, MARK: string, HELD: string): Found | null {
   const PRESSED = 'a[href], button, summary, input:is([type="submit"], [type="button"], [type="reset"], [type="image"]), [role="button"]'
   const CHOSEN = ['checkbox', 'radio', 'switch', 'tab', 'option', 'menuitemcheckbox', 'menuitemradio'].map(role => `[role="${role}"]`).join(', ')
   const NOT_TYPED = ['checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'image', 'hidden'].map(type => `[type="${type}"]`).join(', ')
@@ -157,6 +158,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
     return key
   }
 
+  const RIVALS = `[type="radio"], ${['radio', 'tab', 'option', 'menuitemradio'].map(role => `[role="${role}"]`).join(', ')}`
   const able: Able[] = [], held: HTMLElement[] = [], unseen: string[] = [], kinds = new Map<string, string[]>()
   for (const e of chosen()) {
     const mark = e.getAttribute(MARK), seat = seatOf(e)
@@ -165,7 +167,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
     const seen = state === 'focus' ? e.checkVisibility({ visibilityProperty: true }) : isSeen(seat) || (state === 'open' && e.matches('dialog, [popover]'))
     if (!seen) { unseen.push(mark); continue }
     // Two buttons that look the same can open a menu and a dialog.
-    const was = isSo(e), key = `${keyOf(e)} ${was} ${state === 'open' ? keyOf(goalOf(e)) : ''}`, known = kinds.get(key)
+    const was = isSo(e), key = `${keyOf(e)} ${was} ${state === 'open' ? keyOf(goalOf(e)) : ''}`, known = every && !e.matches(RIVALS) ? undefined : kinds.get(key)
     if (known) { known.push(mark); continue }
     const box = boxOf(seat), alike: string[] = []
     if (box.y >= end) { unseen.push(mark); continue }

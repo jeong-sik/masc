@@ -123,7 +123,18 @@ export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabl
 /** What a page looks like with content that its author did not think of. */
 export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
 
-/** A drawing, or a part of it at its own size or larger. Of `state`, `stress` and `moments` one at a time. */
+/**
+ * A page that something has happened to. `at` names the element that is in the
+ * state or holds the other content; without it, that is all of what is shown.
+ * There every box is checked, every field wrong, every button and field
+ * disabled. The pointer, the focus or a press is on one element of each kind,
+ * and of all that can open the first does.
+ */
+export type Case =
+  | { readonly state: State; readonly at?: string }
+  | { readonly stress: Stress; readonly at?: string }
+
+/** A drawing, or a part of it at its own size or larger. Of `state`, `stress`, `moments` and `cases` one at a time. */
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
@@ -137,6 +148,8 @@ export interface Look {
   readonly stress?: Stress
   /** Up to 12 instants, in ms after the page has opened: how it stands at each of them, or how the element does. */
   readonly moments?: readonly number[]
+  /** Up to 6: the drawing at rest, or the element, and beside it the same in each of these cases, all at one size. */
+  readonly cases?: readonly Case[]
 }
 
 /**

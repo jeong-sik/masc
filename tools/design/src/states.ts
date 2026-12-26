@@ -73,7 +73,7 @@ export interface Nothing { readonly missing: boolean; readonly unseen: readonly 
 /** So many kinds of elements are tried at once. */
 export const MOST = 24
 /** In px around an element, enough for a ring and for what lies next to it. */
-const MARGIN = 24
+export const MARGIN = 24
 
 /** What is told of two drafts and says nothing of one page. */
 const OF_DRAFTS: ReadonlySet<Kind> = new Set(['page', 'name', 'wrote', 'rule', 'lost', 'pixels', 'made'])
@@ -83,9 +83,9 @@ const NO_NAMES: ReadonlySet<string> = new Set()
 type Changes = Pick<Framed, 'laid' | 'findings'>
 
 /** The page at rest, to hold it in a state against. Where its lines break is not read again there, and its points are compared only where something changes. */
-const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen }, values, built), lined: {} })
+export const restOf = ({ seen, values, built }: Stage): Remembered => ({ ...remember({ seen }, values, built), lined: {} })
 /** What came out otherwise in the second of two drawings of one page. */
-function compared(before: Remembered, after: Remembered): Framed {
+export function compared(before: Remembered, after: Remembered): Framed {
   const framed = inFrame(before, after, { to: new Map(Object.keys(before.worn.looks).map(m => [m, m])) }, NO_NAMES)
   return { ...framed, findings: framed.findings.filter(f => !f.untold && !OF_DRAFTS.has(f.kind)) }
 }
@@ -109,7 +109,7 @@ export function clipped({ x, y, right, bottom }: Box, { width, height }: Pick<Re
 }
 
 /** Where something looks otherwise. What the page itself wears is seen on all of it. */
-const reachOf = ({ laid, findings }: Changes, { width, height }: Pick<Region, 'width' | 'height'>): Box[] => findings.flatMap(({ kind, thing }): Box[] => {
+export const reachOf = ({ laid, findings }: Changes, { width, height }: Pick<Region, 'width' | 'height'>): Box[] => findings.flatMap(({ kind, thing }): Box[] => {
   if (!thing || !LOOKS.has(kind)) return []
   return laid.page.includes(thing) ? [{ x: 0, y: 0, right: width, bottom: height }] : [thing.was, thing.is].flatMap(one => (one && reached(one, true)) ?? [])
 })
@@ -148,31 +148,31 @@ function groupsOf(tried: readonly Tried[], state: State): Tried[][] {
  * the look of what holds it. What lies under a menu or in the shade of a dialog
  * did not, and the button that opened it lies there too.
  */
-function touched(own: readonly Pick<Able, 'mark' | 'seat'>[], { laid, findings }: Changes, state: State): string[] {
+export function touched(own: readonly Pick<Able, 'mark' | 'seat'>[], { laid, findings }: Changes, state: State): string[] {
   const marks = (all: readonly Finding[]) => all.flatMap(f => f.thing?.mark ?? [])
   return [...marks(findings), ...withAll(laid, [...(state === 'open' ? [] : own.flatMap(({ mark, seat }) => [mark, seat])), ...marks(findings.filter(f => LOOKS.has(f.kind)))])]
 }
 
 /** Only one element at a time can be so, and with it what holds it. */
-const ONE_BY_ONE: ReadonlySet<State> = new Set(['hover', 'focus', 'pressed'])
+export const ONE_BY_ONE: ReadonlySet<State> = new Set(['hover', 'focus', 'pressed'])
 const PALE: ReadonlySet<Check> = new Set(['contrast', 'contrast.large'])
 /** The spaces in a row are uneven while one of its cards is lifted, and what cannot be used may be pale (WCAG 1.4.3). */
 const allowed = (state: State, check: Check): boolean => check === 'uneven' || (state === 'disabled' && PALE.has(check))
 /** What goes wrong only in the state, at one of the marks that it touches or on the page as a whole, which has none. */
-function wrongIn(state: State, touches: readonly string[], before: readonly Measured[], after: readonly Measured[]): Measured[] {
+export function wrongIn(state: State, touches: readonly string[], before: readonly Measured[], after: readonly Measured[]): Measured[] {
   const there = new Set(['body', ...touches])
   return fresh(before, after, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!)))
 }
 
-/** What can be in the state. */
-const ableIn = ({ drawing, seen: { whole, worn: { rules } } }: Stage, state: State, at: string | undefined) =>
-  drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, MARK, HELD)
+/** What can be in the state: of each kind one, or all. */
+export const ableIn = ({ drawing, seen: { whole, worn: { rules } } }: Stage, state: State, at: string | undefined, every: boolean) =>
+  drawing.run(readAble, state, at ?? null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, every, MARK, HELD)
 
 export async function inState(stage: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
   const { browser, drawing, seen, dress, values, promises } = stage, { frame } = seen
   // None of the pictures is larger than a screen, and that has to find room in one.
   const scale = Math.min(wanted, TALLEST / Math.max(frame.width, frame.height))
-  const found = await ableIn(stage, state, at)
+  const found = await ableIn(stage, state, at, false)
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
   const able = found.able.slice(0, MOST), hold = await holding(drawing), rest = restOf(stage)
   const lay = async (): Promise<void> => { await dress(frame); await drawing.settle() }

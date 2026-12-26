@@ -12,6 +12,7 @@
 //   node tools/design/cli.ts look page.html --state focus --at e12    what comes of an element, or of all, in a state
 //   node tools/design/cli.ts look page.html --stress long             or with longer names, longer lists or none, larger letters
 //   node tools/design/cli.ts look page.html --moments 0,200,400       or so many ms after it has opened
+//   node tools/design/cli.ts look page.html --cases '[{"state":"open","at":"e12"},{"stress":"empty"}]'     or several of these beside each other
 //   node tools/design/cli.ts look page.html --far                     what is seen of it first
 //
 // It ends with 1 when it could not do what was asked. A promise that a drawing
@@ -39,16 +40,17 @@ import { type From, lift } from './src/lift/lift.ts'
 import type { Loss } from './src/loss.ts'
 import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
-import type { Answers, State, Stress } from './src/protocol.ts'
+import type { Answers, Case, State, Stress } from './src/protocol.ts'
 import { remember } from './src/remember.ts'
 import { type Hand, type Job, type Made, openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
+import { tellCases } from './src/tell-cases.ts'
 import { tellMoments, tellStill } from './src/tell-moments.ts'
 import { tellNothing, tellStates } from './src/tell-states.ts'
 import { tellStress, tellUnchanged } from './src/tell-stress.ts'
 import type { Asset } from './src/compose.ts'
 import type { Part } from './src/expand.ts'
-import { readEdits, readMoments, readState, readStress } from './src/serve/questions.ts'
+import { readCases, readEdits, readMoments, readState, readStress } from './src/serve/questions.ts'
 import { Refused } from './src/serve/refused.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
@@ -58,7 +60,7 @@ const { positionals, values } = parseArgs({
   options: {
     foundation: { type: 'string' }, after: { type: 'string' }, parts: { type: 'string' }, assets: { type: 'string' }, frames: { type: 'string', default: '390,1440' },
     out: { type: 'string', default: 'drawn' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
-    lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' }, state: { type: 'string' }, stress: { type: 'string' }, moments: { type: 'string' }, at: { type: 'string' }, far: { type: 'boolean', default: false },
+    lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' }, state: { type: 'string' }, stress: { type: 'string' }, moments: { type: 'string' }, cases: { type: 'string' }, at: { type: 'string' }, far: { type: 'boolean', default: false },
     colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
   },
 })
@@ -196,11 +198,12 @@ async function compare(sheet: string, change: string): Promise<void> {
   say(parts.filter(([, all]) => all.length).map(([part, all]) => [part, ...all.map(line => `  ${line}`)].join('\n')).join('\n\n'))
 }
 
-/** Tells for each frame what comes of a state or of other content, or how the page opens, and keeps the picture of it. */
+/** Tells for each frame what comes of a state, of other content or of several cases, or how the page opens, and keeps the picture of it. */
 async function look(sheet: string): Promise<void> {
-  const { at, stress, moments } = values, scale = 1, draft = await draftAt(sheet)
-  const asked: { readonly moments: readonly number[] } | { readonly stress: Stress } | { readonly state: State } =
-    moments !== undefined ? { moments: typed(() => readMoments(moments.split(',').map(Number))) } : stress !== undefined ? { stress: typed(() => readStress(stress)) } : { state: typed(() => readState(values.state)) }
+  const { at, stress, moments, cases } = values, scale = 1, draft = await draftAt(sheet)
+  const asked: { readonly moments: readonly number[] } | { readonly cases: readonly Case[] } | { readonly stress: Stress } | { readonly state: State } =
+    moments !== undefined ? { moments: typed(() => readMoments(moments.split(',').map(Number))) } : cases !== undefined ? { cases: typed(() => readCases(JSON.parse(cases))) }
+    : stress !== undefined ? { stress: typed(() => readStress(stress)) } : { state: typed(() => readState(values.state)) }
   /** A picture and what is told of it, or why there is none. */
   const see = async (hand: Hand, job: Job, frame: Job['frames'][number], name: string): Promise<{ readonly picture: Buffer; readonly told: readonly string[] } | string> => {
     if ('state' in asked) {
@@ -211,6 +214,12 @@ async function look(sheet: string): Promise<void> {
       const came = await hand.after(job, frame, { ...asked, at, scale })
       return 'moves' in came ? { picture: came.picture.picture, told: tellMoments(name, at, came) } : tellStill(name, at, came)
     }
+    if ('cases' in asked) {
+      const came = await hand.cases(job, frame, { ...asked, at, scale })
+      if (!came) return `there is no ${at} in the drawing at ${name}`
+      const told = tellCases(name, at, came)
+      return came.picture ? { picture: came.picture.picture, told } : told.join('\n')
+    }
     const { stress } = asked, came = await hand.under(job, frame, { stress, at, scale })
     return 'done' in came ? { picture: came.picture.picture, told: tellStress(name, at, came) } : tellUnchanged(stress, name, at, came)
   }
@@ -220,7 +229,7 @@ async function look(sheet: string): Promise<void> {
     for (const frame of job.frames) {
       const name = nameOf(frame), seen = await see(hand, job, frame, name)
       if (typeof seen === 'string') { say(seen); process.exitCode = 1; continue }
-      const path = join(values.out, `${[basename(sheet, extname(sheet)), name.replace(' ', '-'), ...(at ? [at.replaceAll('/', '-')] : []), 'moments' in asked ? 'moments' : Object.values(asked)[0]].join('.')}.webp`)
+      const path = join(values.out, `${[basename(sheet, extname(sheet)), name.replace(' ', '-'), ...(at ? [at.replaceAll('/', '-')] : []), 'state' in asked ? asked.state : 'stress' in asked ? asked.stress : Object.keys(asked)[0]].join('.')}.webp`)
       await writeFile(path, seen.picture)
       say(`${seen.told.join('\n')}\n${path}\n`)
     }
@@ -243,7 +252,7 @@ async function lookFrom(sheet: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | lift page.html name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --far | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | lift page.html name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | look page.html --far | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {
@@ -252,8 +261,8 @@ else switch (verb) {
     break
   }
   case 'look': {
-    const { state, stress, moments, far, at } = values
-    if ([state, stress, moments, far].filter(Boolean).length > 1 || (far && at)) stop('look at a state, at other content, at moments or from afar, one at a time, and from afar at the whole page')
+    const { state, stress, moments, cases, far, at } = values
+    if ([state, stress, moments, cases, far].filter(Boolean).length > 1 || (far && at)) stop('look at a state, at other content, at moments, at cases or from afar, one at a time, and from afar at the whole page')
     await (far ? lookFrom(file) : look(file))
     break
   }

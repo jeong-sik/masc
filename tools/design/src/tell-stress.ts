@@ -17,7 +17,7 @@ const several = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' :
 /** A list with what is left out told, so that a short one is not read as all. */
 const some = (all: readonly string[]): string => [...all.slice(0, FEW_PLACES), ...(all.length > FEW_PLACES ? [`${all.length - FEW_PLACES} more`] : [])].join(', ')
 
-function changed(done: Done): string {
+export function changed(done: Done): string {
   switch (done.stress) {
     case 'long': {
       const { words, names, amounts, such } = done.now
@@ -36,20 +36,19 @@ function changed(done: Done): string {
   }
 }
 
-/** Whether somebody who finds nothing there hears that nothing is there. */
-function answers(done: Done): string[] {
-  if (done.stress !== 'empty') return []
-  const mute = done.lists.filter(l => !l.says)
-  return [
-    ...(mute.length ? [`no words say so when nothing is in ${some(mute.map(l => l.at))}, where that can happen; a rule with :empty or :has() can bring some`] : []),
-    ...done.lists.flatMap(({ at, says }) => (says ? [`with nothing in ${at}, ${says.at} says ${quoted(says.words, FEW_WORDS)}`] : [])).slice(0, FEW_PLACES),
-  ]
+/** Where somebody who finds nothing does not hear that nothing is there. */
+export function tellMute(done: Done): string[] {
+  const mute = done.stress === 'empty' ? done.lists.filter(l => !l.says) : []
+  return mute.length ? [`no words say so when nothing is in ${some(mute.map(l => l.at))}, where that can happen; a rule with :empty or :has() can bring some`] : []
 }
+/** And where they do, in which words. */
+const tellSaid = (done: Done): string[] =>
+  done.stress === 'empty' ? done.lists.flatMap(({ at, says }) => (says ? [`with nothing in ${at}, ${says.at} says ${quoted(says.words, FEW_WORDS)}`] : [])).slice(0, FEW_PLACES) : []
 
 export function tellStress(frame: string, at: string | undefined, { done, flaws, broken, shown, picture: { columns, scale } }: Stressed): string[] {
   const { stress } = done, whose = shown === undefined ? 'the whole page' : shown === at ? shown : `${shown}, which holds ${at}`
   const first = [
-    `${stress} at ${frame}${at === undefined ? '' : `, only in ${at}`}: ${changed(done)}`, ...answers(done),
+    `${stress} at ${frame}${at === undefined ? '' : `, only in ${at}`}: ${changed(done)}`, ...tellMute(done), ...tellSaid(done),
     ...sayBroken(broken).map(say => `${WITH[stress]}: ${say}`),
     ...(flaws.length || broken.size ? [] : [`nothing goes wrong ${WITH[stress]} that was well before`]),
   ]

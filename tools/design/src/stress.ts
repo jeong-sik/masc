@@ -94,9 +94,12 @@ const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(
   // A name that is wider than its line can only be broken where it has no space.
   (stress === 'long' && check === 'cut' && like !== KEPT_WHOLE)
 
+export const isThere = ({ drawing }: Stage, at: string): Promise<boolean> => drawing.run((selector: string) => !!document.querySelector(selector), `[${MARK}="${at}"]`)
+
 /** Puts the other content into the page, or into one element of it, and leaves it there. */
-export async function fill({ drawing, seen, dress, values, promises, lang }: Stage, stress: Stress, at: string | undefined): Promise<Filled | Unchanged> {
-  if (at !== undefined && !await drawing.run((selector: string) => !!document.querySelector(selector), `[${MARK}="${at}"]`)) return { missing: true }
+export async function fill(stage: Stage, stress: Stress, at: string | undefined): Promise<Filled | Unchanged> {
+  if (at !== undefined && !await isThere(stage, at)) return { missing: true }
+  const { drawing, seen, dress, values, promises, lang } = stage
   const changed = await change(drawing.run, stress, at ?? null, lang)
   if (!changed) return { missing: false }
   await dress(seen.frame)

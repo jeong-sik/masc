@@ -2,6 +2,7 @@
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { between } from './between.ts'
+import { type Cased, type Cases, inCases } from './cases.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
@@ -92,6 +93,8 @@ export interface Hand {
   under(job: Job, frame: Frame, asked: Other): Promise<Stressed | Unchanged>
   /** A sheet at instants after it has opened, until it stands still. */
   after(job: Job, frame: Frame, asked: Timed): Promise<Strip | Still>
+  /** A sheet at rest and in several states, or with other content, beside each other. None when there is no such element. */
+  cases(job: Job, frame: Frame, asked: Cased): Promise<Cases | undefined>
 }
 
 // A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
@@ -195,6 +198,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
     under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),
     after: (job, frame, asked) => once(job, frame, stage => atMoments(stage, asked)),
+    cases: (job, frame, asked) => inCases(work => once(job, frame, work), asked),
   }
 }
 

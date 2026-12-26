@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  Ask, Beside, Carry, Case, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
   ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
@@ -29,6 +29,7 @@ const distinct = <T extends { readonly name: string }>(all: Read<readonly T[]>):
   return twice ? wrong(at, `has "${twice.name}" twice`) : read
 }
 const maybe = <T>(read: Read<T>): Maybe<T> => ({ maybe: read })
+const has = (value: unknown, name: string): boolean => typeof value === 'object' && value !== null && name in value
 
 type Fields<T> = { readonly [K in keyof T]-?: object extends Pick<T, K> ? Maybe<Exclude<T[K], undefined>> : Read<T[K]> }
 /** Has these fields and no others: a field that nobody reads would be passed over in silence. */
@@ -63,10 +64,7 @@ const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old:
 const put = record<Extract<SheetEdit, { put: string }>>({ put: text, where, of: text })
 const move = record<Extract<SheetEdit, { move: string }>>({ move: text, where, of: text })
 const remove = record<Extract<SheetEdit, { remove: string }>>({ remove: text })
-const edit: Read<SheetEdit> = (value, at) => {
-  const has = (name: string) => typeof value === 'object' && value !== null && name in value
-  return has('put') ? put(value, at) : has('move') ? move(value, at) : has('remove') ? remove(value, at) : swap(value, at)
-}
+const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : swap)(value, at)
 const edits = list(edit)
 export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
 const pair: Read<readonly [string, string]> = (value, at) => {
@@ -82,6 +80,16 @@ export const readStress = (value: unknown): Stress => stress(value, 'stress')
 const MOST_MOMENTS = 12
 const moments = list(whole(0), 1, MOST_MOMENTS)
 export const readMoments = (value: unknown): readonly number[] => moments(value, 'moments')
+const inState = record<Extract<Case, { readonly state: State }>>({ state, at: maybe(text) })
+const withOther = record<Extract<Case, { readonly stress: Stress }>>({ stress, at: maybe(text) })
+const oneCase: Read<Case> = (value, at) => {
+  const other = has(value, 'stress')
+  return has(value, 'state') === other ? wrong(at, 'has to have a "state" or a "stress", and not both') : (other ? withOther : inState)(value, at)
+}
+/** The page at rest stands beside them, and of more pages than these a picture shows too little. */
+const MOST_CASES = 6
+const cases = list(oneCase, 1, MOST_CASES)
+export const readCases = (value: unknown): readonly Case[] => cases(value, 'cases')
 
 const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A }>> } = {
   hello: record<Hello>({ ask: one('hello'), protocol: whole(0), kept: path, drawn: path, fonts: path, browser: maybe(path) }),
@@ -96,7 +104,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   place: record<Place>({ ask: one('place'), facts: sha, x: whole(0), y: whole(0) }),
   look: record<Look>({
     ask: one('look'), draft, frame: text, at: maybe(text), scale: one(1, 2),
-    state: maybe(state), stress: maybe(stress), moments: maybe(moments),
+    state: maybe(state), stress: maybe(stress), moments: maybe(moments), cases: maybe(cases),
   }),
   beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1), frame: maybe(text) }), 1), far: maybe(yes) }),
   carry: record<Carry>({

@@ -21,10 +21,8 @@ const FEW_WORDS = 20, FEW_CHANGES = 4, FEW_FLAWS = 8
 const CLEAR = 3
 const BUBBLE = ', but for a bubble of the browser when the form is sent'
 
-/** What is to be said where nothing shows the state. Elements of which the same is said are told together. */
-function unshown(state: State, { noticed: { points }, changes: { findings }, moves, around, typed, hand, bubble }: Tried): string | undefined {
-  if (moves.length) return undefined
-  if (points) return !findings.length && around !== undefined ? `nothing changes ${WHEN[state]} but what ${around} around it does` : undefined
+/** What it means that nothing which is drawn shows the state. */
+export function silent(state: State, { typed, hand, bubble }: Able): string {
   switch (state) {
     case 'hover': return `nothing changes under the pointer${hand ? ', which becomes a hand' : ''}`
     case 'focus': return typed ? 'only the blinking line in it shows the focus' : 'nothing shows the focus, so whoever uses a keyboard does not see where they are (WCAG 2.4.7)'
@@ -34,6 +32,13 @@ function unshown(state: State, { noticed: { points }, changes: { findings }, mov
     case 'disabled': return 'it looks as if it could still be used'
     case 'wrong': return `nothing shows that its value is wrong (WCAG 3.3.1)${bubble ? BUBBLE : ''}`
   }
+}
+/** What is to be said where nothing shows the state. Elements of which the same is said are told together. */
+function unshown(state: State, one: Tried): string | undefined {
+  const { noticed: { points }, changes: { findings }, moves, around } = one
+  if (moves.length) return undefined
+  if (points) return !findings.length && around !== undefined ? `nothing changes ${WHEN[state]} but what ${around} around it does` : undefined
+  return silent(state, one)
 }
 
 /** Words came with it, written in the page or added by the styles. */

@@ -124,7 +124,7 @@ test('what becomes of elements in a state is told, and nothing of it stays', PAT
       const sheet = await draw(eyes, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).drawn)
       try {
         const { worn: { rules }, whole } = await sheet.see(FRAME), look = async () => ({ page: await sheet.run(asItIs), points: (await sheet.pixels()).data }), rest = await look()
-        const found = await sheet.run(readAble, state, null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, MARK, HELD), hold = await holding(sheet)
+        const found = await sheet.run(readAble, state, null, waitedOn(rules, state), rules.map(r => r.selector).join(' '), whole.height, false, MARK, HELD), hold = await holding(sheet)
         for (const i of found!.able.keys()) { await hold.put(state, [i]); await hold.back() }
         const after = await look()
         assert.deepEqual(after.page, rest.page)

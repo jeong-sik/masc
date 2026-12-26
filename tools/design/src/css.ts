@@ -41,6 +41,13 @@ export interface Resolved { readonly name: string; readonly settled: Settled }
 const listed = (foundation: Foundation, values: Values): Resolved[] =>
   foundation.definitions.flatMap(({ name }) => { const settled = values.get(name); return settled ? [{ name, settled }] : [] })
 
+/** Fields and scroll bars take the side that the paper is on, or both where the dark has values of its own. */
+export function schemeOf(values: Values): 'light dark' | 'light' | 'dark' {
+  if (values.values().some(({ dark }) => dark)) return 'light dark'
+  const paper = values.get('paper')?.light
+  return paper?.kind === 'colour' && paper.colour.l < 0.5 ? 'dark' : 'light'
+}
+
 /** `:root` for a light screen, and what changes for a dark one. */
 export function toCss(foundation: Foundation, values: Values): string {
   const screen = screenOf(values), all = listed(foundation, values)
@@ -48,10 +55,7 @@ export function toCss(foundation: Foundation, values: Values): string {
     rows.map(([name, value]) => `${indent}${cssName(name)}: ${cssValue(value, screen)};`).join('\n')
   const light = block(all.map(({ name, settled }) => [name, settled.light] as const), '  ')
   const dark = all.flatMap(({ name, settled }) => (settled.dark ? [[name, settled.dark] as const] : []))
-  // Fields and scroll bars take the side that the paper is on.
-  const paper = values.get('paper')?.light, night = paper?.kind === 'colour' && paper.colour.l < 0.5
-  const scheme = dark.length ? 'light dark' : night ? 'dark' : 'light'
-  return `:root {\n  color-scheme: ${scheme};\n${light}\n}\n` +
+  return `:root {\n  color-scheme: ${schemeOf(values)};\n${light}\n}\n` +
     (dark.length ? `@media (prefers-color-scheme: dark) {\n  :root {\n${block(dark, '    ')}\n  }\n}\n` : '')
 }
 

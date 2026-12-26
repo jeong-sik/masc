@@ -54,7 +54,8 @@ const SOLID = 'a solid colour, such as mix(paper, ink, 8%)'
 const asGround = (value: Value): Colour => { const colour = asColour(value); return colour.a < 1 ? refuse(`this ground lets through what is below it, so what reads on it cannot be told. Give ${SOLID}`) : colour }
 const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
 
-function compute(expression: Expression, look: (name: string) => Value): Value {
+/** What an expression comes to, with these values for its names. */
+export function compute(expression: Expression, look: (name: string) => Value): Value {
   switch (expression.kind) {
     case 'value': return expression.value
     case 'name': return look(expression.name)

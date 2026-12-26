@@ -6,7 +6,7 @@ import { type Habit, usualOf } from '../src/habits.ts'
 import { drawing, start } from './program.ts'
 
 const ROW = '<div class="row"><div>Rye</div><div>Fig</div><div>Oat</div></div>'
-const LIKE_MANY = `<style>body{background:#f6f1e7;color:#2b2420;font:16px Arial} small{display:block;font-size:13px} h1{font:700 64px Georgia,serif}
+const LIKE_MANY = `<style>body{background:#f6f1e7;color:#2b2420;font:16px Arial} small{display:block;font-size:13px} h1{font:700 64px Georgia,serif;margin:12px 0}
   .row{display:flex;gap:16px;border-top:1px dashed #998} .row div{flex:1;height:120px;border-radius:12px;background:#fff}
   a{display:inline-block;background:#b5532c;color:#fff;border-radius:99px;padding:8px 20px}</style>
   <small>Since 2011</small><h1>Slow bread</h1><p>Three days a week, sixty loaves.</p><a href="#">Order</a>${ROW}`
@@ -21,11 +21,13 @@ test('what a page has in common with many is read from its drawing', { ...drawin
   assert.deepEqual(await habits(OWN), [])
 })
 
-test('what is usual is counted, and what its author gave a reason for is not', () => {
-  const pages = [['cream', 'serif'], ['cream'], ['cream', 'serif', 'emoji'], ['dark'], ['dark']], usual = { pages: 'models', narrow: [['dark']], wide: pages }
-  const habits: Habit[] = [{ key: 'cream', say: 'a cream ground', by: 'paper' }, { key: 'serif', say: 'a serif' }, { key: 'emoji', say: 'emoji' }, { key: 'tilted', say: 'a tilt' }]
-  const counted = (width: number, ...chosen: string[]) => { const found = usualOf(habits, width, name => chosen.includes(name), usual); return found && { ...found, habits: found.habits.map(h => [h.key, h.times]) } }
-  assert.deepEqual(counted(1440), { habits: [['cream', 3], ['serif', 2]], together: 2, of: 5 })
-  assert.deepEqual(counted(1440, 'paper'), { habits: [['serif', 2]], together: 2, of: 5 })
+test('what is usual is counted beside the pages of people, and what its author gave a reason for is not', () => {
+  const wide = [['cream', 'serif', 'cards'], ['cream', 'cards'], ['cream', 'serif', 'emoji', 'cards'], ['dark', 'dashed'], ['dark'], ['dark'], ['dark'], ['dark'], ['dark'], ['dark']]
+  const usual = { models: { narrow: [['dark']], wide }, people: { of: 10, narrow: { cream: 0 }, wide: { cream: 0, serif: 1, emoji: 0, cards: 2, tilted: 0 } } }
+  const habits: Habit[] = [{ key: 'cream', say: 'a cream ground', by: 'paper' }, { key: 'serif', say: 'a serif' }, { key: 'emoji', say: 'emoji' }, { key: 'cards', say: 'cards' }, { key: 'dashed', say: 'dashes' }, { key: 'tilted', say: 'a tilt' }]
+  const counted = (width: number, ...chosen: string[]) => { const found = usualOf(habits, width, name => chosen.includes(name), usual); return found && [found.habits.map(h => [h.key, h.models, h.people]), found.together, found.of] }
+  // One page of ten has emoji, which is seldom. Cards are not twice as usual as with people, and nobody looked for dashes there.
+  assert.deepEqual(counted(1440), [[['cream', 3, 0], ['serif', 2, 1]], 2, { models: 10, people: 10 }])
+  assert.deepEqual(counted(1440, 'paper'), [[['serif', 2, 1]], 2, { models: 10, people: 10 }])
   assert.equal(counted(390), undefined)
 })

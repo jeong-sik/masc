@@ -15,7 +15,6 @@ import {
   formatChatSpeakerLabel,
   formatChatTime,
 } from './chat-message-labels'
-import { pendingSubmission } from './chat-pending-submissions'
 import { providerRetryLabel, runtimeAttemptLabel, streamNoticePrefix } from './chat-stream-notices'
 import { turnToolsKey } from './chat-tool-reading'
 import { DiscordReplyPanel } from './discord-reply-panel'
@@ -44,7 +43,8 @@ interface MessageProps {
   readonly turn: LiveTurn
   /** The card at the end of the conversation already shows the running turn's open work. */
   readonly isTurnCardShown: boolean
-  readonly onRecoverCut: (assistantId: string, operationId: string) => void
+  /** Asks the server again whether it has a message whose delivery is not known. */
+  readonly onCheckDelivery: () => void
 }
 
 function isAwaitingReply(msg: ChatTranscriptEntry): boolean {
@@ -78,11 +78,11 @@ function CacheHitButton({ metric, onOpen }: { readonly metric: TurnCacheHitMetri
   `
 }
 
-function MessageHead({ entry, keeperName, prefs, names, cards, cacheHit, panel, discord, surfaceLabel, onRecoverCut }:
-  Pick<MessageProps, 'entry' | 'keeperName' | 'prefs' | 'names' | 'cards' | 'cacheHit' | 'panel' | 'discord' | 'onRecoverCut'>
+function MessageHead({ entry, keeperName, prefs, names, cards, cacheHit, panel, discord, surfaceLabel, onCheckDelivery }:
+  Pick<MessageProps, 'entry' | 'keeperName' | 'prefs' | 'names' | 'cards' | 'cacheHit' | 'panel' | 'discord' | 'onCheckDelivery'>
   & { readonly surfaceLabel: string | null }) {
   const { msg, blocks } = entry
-  const { turnRef, operationId } = msg
+  const { turnRef } = msg
   const { canReadPrivate } = cards.reader
   const timeLabel = formatChatTime(msg.ts)
   const deliveryLabel = deliveryBadgeLabel(msg.deliveryState)
@@ -135,14 +135,8 @@ function MessageHead({ entry, keeperName, prefs, names, cards, cacheHit, panel, 
             Discord 답장
           </button>
         `}
-        ${canReadPrivate && msg.cutStream && operationId && html`
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick=${() => onRecoverCut(msg.id, operationId)}
-          >
-            ${pendingSubmission(operationId) ? '전송 상태 확인' : '저널 복구'}
-          </button>
+        ${canReadPrivate && msg.cutStream && html`
+          <button type="button" className="btn-ghost" onClick=${onCheckDelivery}>전송 상태 확인</button>
         `}
       </div>
     </div>
@@ -280,7 +274,7 @@ export function KeeperChatMessage(props: MessageProps) {
         panel=${props.panel}
         discord=${discord}
         surfaceLabel=${surfaceLabel}
-        onRecoverCut=${props.onRecoverCut}
+        onCheckDelivery=${props.onCheckDelivery}
       />
       <${MessageTrace} entry=${entry} prefs=${props.prefs} cards=${props.cards} />
       <${MessageBody} entry=${entry} turn=${props.turn} isTurnCardShown=${props.isTurnCardShown} />

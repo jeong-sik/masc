@@ -1,7 +1,17 @@
-/** Draws the replies of operations another window started, from the observer's copy of their events. */
+/**
+ * Draws the replies that this tab does not stream, from the observer's copy of their events: those of operations
+ * another window started, and the rest of one whose own stream was cut.
+ */
 
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { createAssistantStream, type AssistantStreamHost, type EntryUpdate } from './chat-assistant-stream'
+import type { ChatFramePosition } from '../../lib/keeper-chat-frame-position'
+import { scheduleSseRetry } from '../../lib/sse-reader'
+import {
+  createAssistantStream,
+  type AssistantStream,
+  type AssistantStreamHost,
+  type EntryUpdate,
+} from './chat-assistant-stream'
 import {
   followedOperation,
   recordFramePosition,
@@ -21,11 +31,28 @@ import type { ChatDeliveryState, ChatTranscriptEntry } from './types'
 
 type OperationEvent = Extract<KeeperObserverChatSignal, { readonly kind: 'chat_operation_event' }>
 
-interface ObserverFollower {
-  /** Draws an event of an operation that another window started. */
+/** How often the journal of a reply is read again after it could not be read. The waits add up to half a minute. */
+const MAX_REREADS = 5
+
+/** A reply that this tab streamed, and that goes on without its stream. */
+export interface CutReply {
+  readonly operationId: string
+  readonly executionId: string
+  /** The row that shows it. */
+  readonly assistantId: string
+  /** Draws in that row. */
+  readonly stream: AssistantStream
+  /** The last frame that was drawn. */
+  readonly readTo: ChatFramePosition | null
+}
+
+export interface ObserverFollower {
+  /** Draws an event of an operation that this tab does not stream. */
   readonly receive: (event: OperationEvent) => void
   /** Draws what the reply still being written has said by now. */
   readonly followRunning: (entries: readonly ChatTranscriptEntry[]) => void
+  /** Goes on with a reply in its row. */
+  readonly followCut: (cut: CutReply) => void
   /** Draws what the followed replies said while the observer was away. */
   readonly catchUp: () => void
 }
@@ -77,6 +104,25 @@ export function createObserverFollower(chat: {
     }
   }
 
+  /** Every event of the operation goes to `stream` from here on. */
+  const drawWith = (followed: FollowedOperation, stream: AssistantStream) => {
+    followed.stream = stream
+    followed.dispatcher = createChatStreamFrameDispatcher({
+      operationId: followed.operationId,
+      startEpoch: currentSessionEpoch(),
+      callbacks: {
+        ...stream.callbacks,
+        onBatchBound: (memberId, executionId) => {
+          if (memberId === followed.operationId) bindExecution(followed, executionId)
+        },
+        onAttemptStarted: (attempt) => {
+          followed.drawnFrom = null
+          stream.callbacks.onAttemptStarted?.(attempt)
+        },
+      },
+    })
+  }
+
   const startFollowing = (operationId: string): FollowedOperation => {
     const epoch = currentSessionEpoch()
     const followed = followedOperation(operationId)
@@ -104,11 +150,12 @@ export function createObserverFollower(chat: {
           operationId,
           replyOperationId: executionId !== operationId ? executionId : undefined,
           deliveryState: initialDelivery,
+          isFollowed: true,
         })]
       })
     }
 
-    const stream = createAssistantStream(streamHost, {
+    drawWith(followed, createAssistantStream(streamHost, {
       assistantId,
       userId: `user-${operationId}`,
       initialAcceptedByServer: true,
@@ -116,23 +163,8 @@ export function createObserverFollower(chat: {
       updateExistingAssistant: (update) => {
         if (isDrawing()) messages.updateEntry(assistantId, update)
       },
-      onBatchBound: (memberId, executionId) => {
-        if (memberId === operationId) bindExecution(followed, executionId)
-      },
       onWaiting: () => refresh('history'),
-    })
-    followed.dispatcher = createChatStreamFrameDispatcher({
-      operationId,
-      startEpoch: epoch,
-      callbacks: {
-        ...stream.callbacks,
-        onAttemptStarted: (attempt) => {
-          followed.drawnFrom = null
-          stream.callbacks.onAttemptStarted?.(attempt)
-        },
-      },
-    })
-    followed.stream = stream
+    }))
     return followed
   }
 
@@ -154,15 +186,6 @@ export function createObserverFollower(chat: {
     if (outcome?.terminal && !followed.shadowed) settle(followed)
   }
 
-  /** The request ended while its events did not come here. */
-  const end = (followed: FollowedOperation, { state, failureDetail }: RecoveredReply) => {
-    const callbacks = followed.entryCreated ? followed.stream?.callbacks : undefined
-    if (state === 'Succeeded') callbacks?.onFinished?.()
-    else if (state === 'Cancelled') callbacks?.onCancelled?.()
-    else callbacks?.onError?.(failureDetail ?? acceptedReplyState(state).detail ?? state)
-    settle(followed)
-  }
-
   /** Draws the words that the journal has of the reply. Answers the position that its last attempt began at. */
   const drawSoFar = (followed: FollowedOperation, { text, lastSeq, attempt }: RecoveredReply): number => {
     // The words were not read, or an event that is drawn could not be written to the journal.
@@ -178,15 +201,35 @@ export function createObserverFollower(chat: {
     return attempt?.seq ?? 0
   }
 
+  /** The request ended while its events did not come here. */
+  const end = (followed: FollowedOperation, read: RecoveredReply) => {
+    const { state, turnRef, failureDetail } = read
+    if (followed.entryCreated) {
+      if (state === 'Succeeded') {
+        // The row has a part of the answer, and the history can take a while to bring all of it.
+        drawSoFar(followed, read)
+        messages.updateEntry(followed.assistantId, (entry) => ({ ...entry, turnRef: turnRef ?? entry.turnRef }))
+        followed.stream?.callbacks.onFinished?.()
+      } else if (state === 'Cancelled') {
+        followed.stream?.callbacks.onCancelled?.()
+      } else {
+        followed.stream?.callbacks.onError?.(failureDetail ?? acceptedReplyState(state).detail ?? state)
+      }
+    }
+    settle(followed)
+  }
+
   /**
    * Reads what the reply said before its events came here. The events that come meanwhile wait and go on from there.
-   * When the journal cannot be read, the reply is drawn from where they begin.
+   * When the journal cannot be read, the reply is drawn from where they begin until a later read has the rest.
    */
-  const drawFromJournal = async (followed: FollowedOperation) => {
+  const drawFromJournal = async (followed: FollowedOperation, rereads = 0) => {
+    followed.cancelReread?.()
+    followed.cancelReread = null
     const held = [...followed.held ?? []]
     followed.held = held
     const read = await recoverCutReplyFromJournal(keeperName, followed.operationId, {
-      ownership: streamHost.ownership, wordsWhen: 'running',
+      ownership: streamHost.ownership, wordsWhen: 'running_or_succeeded',
     })
     // The chat shows something else now, or a later read took these events over.
     if (!isActive() || followed.held !== held) return
@@ -203,10 +246,16 @@ export function createObserverFollower(chat: {
       if (state === 'Queued') {
         // Its last turn stopped, for an approval as a rule, and what that turn said is stored whole.
         followed.stream?.showWords('')
-      } else if (!finished) {
+      } else {
+        // The start of its turn can have gone by unseen.
+        if (followed.entryCreated) followed.stream?.callbacks.onModelActivity?.()
         // The words of a turn that has finished are stored, and the next turn has said nothing yet.
-        attemptSeq = drawSoFar(followed, read.value)
+        if (!finished) attemptSeq = drawSoFar(followed, read.value)
       }
+    } else if (read.error.retryable && rereads < MAX_REREADS) {
+      followed.cancelReread = scheduleSseRetry(rereads, null, () => {
+        if (isActive() && !followed.terminal) void drawFromJournal(followed, rereads + 1)
+      })
     }
     for (const event of held) {
       if (followed.terminal) return
@@ -275,6 +324,23 @@ export function createObserverFollower(chat: {
         || pendingSubmission(operationId) || operations.followed(operationId)) return
       const followed = startFollowing(operationId)
       operations.follow(followed)
+      void drawFromJournal(followed)
+    },
+    followCut: ({ operationId, executionId, assistantId, stream, readTo }) => {
+      operations.release(operationId, executionId)
+      const followed: FollowedOperation = {
+        ...followedOperation(operationId),
+        executionId,
+        assistantId,
+        entryCreated: true,
+        // The stream drew every event up to this one. A copy of them can still be on its way.
+        drawnFrom: readTo?.seq ?? null,
+        drawnTo: readTo?.seq ?? -1,
+        evictedWatermark: readTo,
+      }
+      drawWith(followed, stream)
+      operations.follow(followed)
+      messages.updateEntry(assistantId, (entry) => ({ ...entry, isFollowed: true }))
       void drawFromJournal(followed)
     },
     catchUp: () => {

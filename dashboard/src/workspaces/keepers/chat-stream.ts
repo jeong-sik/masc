@@ -54,6 +54,8 @@ export async function streamKeeperChat(params: {
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
   readonly onRequestStarted?: () => void
+  /** The reply was read up to this frame. */
+  readonly onRead?: (position: ChatFramePosition) => void
   readonly callbacks: StreamKeeperChatCallbacks
 }): Promise<ChatStreamOutcome> {
   const { signal, callbacks, operationId } = params
@@ -133,7 +135,10 @@ export async function streamKeeperChat(params: {
         if (position !== null) {
           // A repeat begins with the first frame of the event that the last connection stopped in.
           if (position.seq === last?.seq && position.index <= last.index) return
-          if (readTo === null || compareChatFramePosition(position, readTo) > 0) readTo = position
+          if (readTo === null || compareChatFramePosition(position, readTo) > 0) {
+            readTo = position
+            params.onRead?.(position)
+          }
         }
         dispatcher.dispatch(frame)
       }, { signal: connection, until: () => dispatcher.isTerminal() || refusal !== null })

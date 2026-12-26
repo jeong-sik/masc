@@ -479,7 +479,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         return jsonResponse({ data: { personalKeepers: toGqlPersonalKeepers(keepersState) } })
       }
       if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
-        return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+        const { accounts, runtimes } = SAMPLE_PROVIDER_ACCOUNTS
+        return jsonResponse({ data: { providerAccounts: {
+          accounts: [...accounts, { providerAccountId: 'pa-codex', kind: 'LOGIN', integrationId: 'codex', blocked: null }],
+          runtimes: [...runtimes, { runtimeId: 'rt-codex', providerAccountId: 'pa-codex', model: 'gpt-5.4', effort: null, thinking: null, unread: null }],
+        } } })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
         const parsed = JSON.parse(body ?? '{}') as { keeper_id: string }
@@ -623,8 +627,10 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')).toBe(false)
     fireEvent.input(role, { target: { value: instructions } })
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
-    modalRtSelect.value = 'rt-claude-sonnet'
-    fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
+    fireEvent.change(modalRtSelect, { target: { value: 'rt-codex' } })
+    expect(modalRtSelect.value).toBe('rt-codex')
+    expect(view.getByText(/Codex에는 적용되지 않습니다/)).toBeTruthy()
+    fireEvent.change(modalRtSelect, { target: { value: 'rt-claude-sonnet' } })
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
     await waitFor(() => {
       expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat?scope=personal')

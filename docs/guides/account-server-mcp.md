@@ -83,14 +83,13 @@ one. To give a Keeper from before a definition, make it again with the same
 name. A call that gives other instructions or another mode than the Keeper has
 is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
 
-The instructions apply in dashboard chats, to patches and to turns the
-Keeper takes on its own. For `masc_my_keeper_turn` and the dashboard's
-**개인 Keeper** page the server reads your Keeper's definition on every
-turn. Claude Code gets those instructions separately from your message,
-even when you resume a conversation. The conversation records your message
-as you wrote it.
+For `masc_my_keeper_turn` and the dashboard's **개인 Keeper** page, Claude
+Code applies the Keeper's saved instructions. The server reads the definition
+on each Claude Code turn and passes its instructions separately from your
+message, including when you resume a conversation. Codex uses its own
+client instructions. The conversation records your message as you wrote it.
 
-If the server cannot read the definition it returns `503 server_unavailable`
+If the server cannot read the definition for a Claude Code turn, it returns `503 server_unavailable`
 before opening a conversation or saving your message. If creation stopped
 after recording the name, repeat `masc_my_keeper_create` with the same name
 and instructions to write the missing definition. Ask the operator to check

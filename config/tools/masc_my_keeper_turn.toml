@@ -4,8 +4,9 @@ title = "Ask My Keeper"
 description = """
 Send one of your Keepers a message and get its answer. The turn runs on \
 the Runtime you gave the Keeper, on your own subscription. Claude Code reads \
-the Keeper's saved instructions on every turn. If the server cannot read \
-them it refuses the turn before recording the message. The Keeper goes on \
+the Keeper's saved instructions on every turn. Codex uses its own client instructions. \
+If the server cannot read the saved instructions for Claude Code, \
+it refuses the turn before recording the message. The Keeper goes on \
 in its conversation: it has read the earlier turns, and \
 the server records the message and the answer. The answer is JSON: \
 keeper_id, runtime_id, model, text, conversation_id and continued, which \

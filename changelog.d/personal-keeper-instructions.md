@@ -1,8 +1,8 @@
 ### Fixed
 
-- Personal Keepers receive their saved instructions when you start or resume a
+- Personal Keepers using Claude Code receive their saved instructions when you start or resume a
   conversation in the dashboard or with `masc_my_keeper_turn`. You can enter the
-  instructions when creating a personal Keeper in the dashboard.
+  instructions when creating a personal Keeper in the dashboard. Codex uses its own client instructions.
 
 ### Upgrade notes
 

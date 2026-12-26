@@ -31,6 +31,7 @@ const scale = song(note(0, 400, 60), note(480, 400, 62), note(960, 400, 64), not
 
 class Heard implements Listener {
   readonly ticks: number[] = []
+  readonly passes: Array<readonly [speed: number, pass: number]> = []
   readonly loads: number[] = []
   readonly failures: Array<readonly [why: string, playing: boolean]> = []
   begins = 0
@@ -40,6 +41,9 @@ class Heard implements Listener {
   }
   place(tick: number) {
     this.ticks.push(tick)
+  }
+  practice({ speed, pass }: { speed: number; pass: number }) {
+    this.passes.push([speed, pass])
   }
   ended() {
     this.ends += 1
@@ -81,6 +85,45 @@ const begun = (heard: Heard, times = 1) => vi.waitFor(() => expect(heard.begins)
 const failed = (heard: Heard) => vi.waitFor(() => expect(heard.failures).toHaveLength(1), PATIENCE)
 
 describe('the player of a page', () => {
+  it('advances practice with no page reports and starts over when the listener seeks', async () => {
+    const { heard, player: one } = player()
+    const make = as(song(note(0, 10, 60)))
+    const wish = { ...plain, repeat: { startTick: 0, endTick: 80 }, speed: 50,
+      practice: { target: 100, step: 50, repetitions: 2 } }
+    one.play(make, wish, 0)
+    await begun(heard)
+    await speakers.pass(4000)
+    expect(heard.passes).toEqual([[50, 1]])
+    speakers.hold()
+    await speakers.pass(18_000)
+    const at = thread.ears[0]!.struck.map(hit => hit.at)
+    expect(at.map(frame => frame - at[0]!)).toEqual([0, 8000, 16_000, 20_000])
+    expect(heard.passes).toEqual([[50, 1]])
+    one.move(make, wish, 0)
+    await begun(heard, 2)
+    speakers.arrive()
+    await speakers.pass(12_000)
+    expect(heard.passes).toEqual([[50, 1], [50, 1], [50, 2]])
+    await speakers.pass(8000)
+    expect(heard.passes.at(-1)).toEqual([100, 1])
+    one.stop()
+    const count = keys().length
+    await speakers.pass(8000)
+    expect(keys()).toHaveLength(count)
+  })
+
+  it.each([
+    { target: 101, step: 5, repetitions: 1 },
+    { target: 90, step: 0, repetitions: 1 },
+    { target: 90, step: 5, repetitions: 0.5 },
+  ])('refuses an invalid practice request before playback begins', async practice => {
+    const { heard, player: one } = player()
+    one.play(as(scale), { ...plain, repeat: { startTick: 0, endTick: 480 }, practice }, 0)
+    await failed(heard)
+    expect(heard.failures[0]![1]).toBe(false)
+    expect(heard.begins).toBe(0)
+  })
+
   it('plays from a tick to the end, says where it is, and lets the device rest', async () => {
     const { heard, player: one } = player()
     one.play(as(scale), plain, 480)

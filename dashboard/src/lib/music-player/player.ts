@@ -2,6 +2,7 @@
 // player reads the song, brings the instruments, and tells the audio thread.
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
+import type { Progress, Where } from './core'
 import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
 import { readSmf } from './smf'
 import { instrumentsOf, songOf, TempoMap, type Instrument, type Song, type Wish } from './song'
@@ -17,6 +18,8 @@ export interface Listener {
   began(): void
   /** The tick that is heard. */
   place(tick: number): void
+  /** The practice pass that reached the speakers. */
+  practice?(progress: Progress): void
   /** The song came to its end. */
   ended(): void
   /** So many instruments are still on their way. What plays goes on until they are here. */
@@ -99,10 +102,8 @@ interface Line {
   readonly fonts: Set<string>
 }
 
-interface Report {
+interface Report extends Where {
   readonly at: number
-  readonly song: number
-  readonly frame: number | null
 }
 
 /** Where a song begins, and whether a bar may be counted before it. */
@@ -127,6 +128,7 @@ export class MusicPlayer {
   /** Places that are not heard yet, and the last one that is. */
   private reports: Report[] = []
   private heard: Report | null = null
+  private progress: Progress | undefined
   private coming = 0
   private tick = 0
   private picture = 0
@@ -308,6 +310,7 @@ export class MusicPlayer {
     this.sounding = false
     this.reports = []
     this.heard = null
+    this.progress = undefined
     cancelAnimationFrame(this.picture)
   }
 
@@ -328,11 +331,16 @@ export class MusicPlayer {
     })
   }
 
-  private show({ song, frame }: Report): void {
+  private show({ song, frame, practice }: Report): void {
     const map = this.maps.get(song)
     if (map === undefined || frame === null) return
     this.counting = false
     for (const id of this.maps.keys()) if (id < song) this.maps.delete(id)
+    // A whole pass can fit between two pictures at the very same tick.
+    if (practice && (!this.progress || this.progress.speed !== practice.speed || this.progress.pass !== practice.pass)) {
+      this.listener.practice?.(practice)
+    }
+    this.progress = practice
     const tick = map.tickAt(frame)
     if (tick === this.tick) return
     this.tick = tick

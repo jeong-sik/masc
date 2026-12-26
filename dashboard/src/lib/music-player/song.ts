@@ -2,6 +2,17 @@
 import { musicRules } from '../../../../tools/music-rules/music-rules.mjs'
 import type { Clock, Message, Meter, Smf, Tempo } from './smf'
 
+/** The timeline advances by at most one source frame per output frame. */
+export const FULL_SPEED = 100
+
+export interface Practice {
+  /** In percent. The sign of the change follows the target. */
+  readonly target: number
+  readonly step: number
+  /** Complete passes before each change of speed. */
+  readonly repetitions: number
+}
+
 /** Channel messages in the order of their frames. */
 export interface Line {
   readonly time: Int32Array
@@ -20,6 +31,7 @@ export interface Song {
   readonly repeat: { readonly from: number; readonly upto: number } | null
   /** In percent. */
   readonly speed: number
+  readonly practice?: Practice
 }
 
 export interface TickRange {
@@ -32,6 +44,7 @@ export interface Wish {
   readonly repeat: TickRange | null
   /** In percent of what the file says. */
   readonly speed: number
+  readonly practice?: Practice
   readonly metronome: boolean
   /** A bar of clicks before the song begins. */
   readonly countIn: boolean
@@ -183,6 +196,16 @@ const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), en
 
 /** `tick` is where the song begins, which matters to the bar that is counted before. */
 export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: number): Song {
+  const { practice, speed } = wish
+  const percent = (n: number) => Number.isInteger(n) && n > 0 && n <= FULL_SPEED
+  if (!percent(speed)) throw new Error('재생 빠르기는 1~100% 사이의 정수로 입력하세요.')
+  if (practice) {
+    if (!wish.repeat || wish.repeat.startTick >= wish.repeat.endTick) throw new Error('연습할 구간을 고르세요.')
+    if (!percent(practice.target) || !percent(practice.step) || practice.target === speed
+      || !Number.isSafeInteger(practice.repetitions) || practice.repetitions < 1) {
+      throw new Error('연습 시작과 목표 빠르기, 변화 폭, 반복 횟수를 확인하세요.')
+    }
+  }
   const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
   const port = smf.messages.reduce((most, message) => Math.max(most, message.port), 0) + 1
   const clicks = wish.metronome ? metronome(smf, map, port) : []
@@ -194,7 +217,8 @@ export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: nu
     countIn: wish.countIn ? countIn(smf, map, port, tick) : NOTHING,
     // A tick can be shorter than a frame.
     repeat: wish.repeat && from !== null ? { from, upto: Math.max(from + 1, map.frameAt(wish.repeat.endTick)) } : null,
-    speed: wish.speed,
+    speed,
+    ...(practice && { practice }),
   }
 }
 

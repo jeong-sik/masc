@@ -168,10 +168,23 @@ let wiki_index ~now
 
 let wiki_page ~now
     ~(page : string)
-    (result : (Wire_wiki.wiki_page_detail, Msg.http_error) result)
+    (result : (Wire_wiki.wiki_page_detail option, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok detail ->
+  | Ok None ->
+      let knowledge =
+        Knowledge_documents_store.set_wiki_page ~slug:page
+          (Observed.settle Observed.answer_absent
+             (Knowledge_documents_store.wiki_page_for ~slug:page m.knowledge))
+          m.knowledge
+      in
+      let knowledge =
+        if Option.equal String.equal knowledge.pending_wiki_edit_slug (Some page)
+        then Knowledge_documents_store.clear_pending_wiki_edit knowledge
+        else knowledge
+      in
+      ({ m with knowledge }, [])
+  | Ok (Some detail) ->
       let matches_pending =
         Option.equal String.equal m.knowledge.pending_wiki_edit_slug (Some page)
       in
@@ -290,51 +303,6 @@ let wiki_lint ~now
                { x with wiki_lint = settle_failed_read x.wiki_lint })))
         ~source:Health.Source_client_http ~ko:"Wiki 린트 조회"
         ~en:"Wiki lint fetch" err m
-
-let wiki_put ~now
-    ~(page : string)
-    (result : (Wire_wiki.wiki_put_result, Msg.http_error) result)
-    (m : Model.t) =
-  match result with
-  | Ok saved ->
-      (* The answer names the revision written but no rendered page, so the
-         stored page and index are marked stale and the current view reads
-         them again instead of patching them. *)
-      let knowledge =
-        let k = m.knowledge in
-        Knowledge_documents_store.set_wiki_page ~slug:page
-          (Observed.invalidate (Knowledge_documents_store.wiki_page_for ~slug:page k))
-          { k with wiki_index = Observed.invalidate k.wiki_index }
-      in
-      let done_ko, done_en =
-        match saved.action with
-        | Wire_wiki.Wiki_page_created -> ("Wiki 생성 완료", "Created Wiki")
-        | Wire_wiki.Wiki_page_updated -> ("Wiki 저장 완료", "Saved Wiki")
-      in
-      let level, warning_note =
-        match saved.warnings with
-        | [] -> (Model.Toast_success, "")
-        | warnings -> (Model.Toast_warning, " · " ^ String.concat "; " warnings)
-      in
-      let saved_page = Printf.sprintf "%s (rev %d)" page saved.revision in
-      let next =
-        { m with knowledge }
-        |> Model.with_toast ~now ~level
-             (Say.make
-                ~ko:(done_ko ^ ": " ^ saved_page ^ warning_note)
-                ~en:(done_en ^ ": " ^ saved_page ^ warning_note))
-      in
-      (next, View_fetches.fetches_for_current_view next)
-  | Error err ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:
-            (Say.make ~ko:("Wiki 저장: " ^ page) ~en:("Save Wiki: " ^ page))
-          err m
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
 
 let artifacts ~now
     ~(generation : int)

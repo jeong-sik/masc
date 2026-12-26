@@ -231,11 +231,14 @@ describe('WikiTab body links', () => {
     expect(returned.isDisposed).toBe(true)
   })
 
-  it('A page whose link kind the tab does not know is reported, not shown', async () => {
-    await openWikiWithPageA([link('B', 'PAGE_OR_FILE', 'page-b', 'page-b.md', true)])
+  it('shows a page that holds a link of a kind the tab does not know, and opens nothing by that link', async () => {
+    await openWikiWithPageA([link('B', 'KIND_FROM_A_NEWER_SERVER', 'page-b', 'page-b.md', true)])
 
-    expect(container.querySelector('.kn-md-panel')).toBeNull()
-    expect(container.querySelector('.md-detail [role="alert"]')?.textContent).toContain('PAGE_OR_FILE')
+    expect(byText('B')?.getAttribute('href')).toBe('page-b.md')
+    const listed = within(within(container).getByTestId('wiki-links-disclosure')).getByText('B')
+    fireEvent.click(listed)
+    await settle()
+    expect(container.textContent).not.toContain('Body of page B')
   })
 
   it('A page names its lint findings by kind in Korean, and a kind the tab does not know by its wire name', async () => {
@@ -247,7 +250,7 @@ describe('WikiTab body links', () => {
 
     const notice = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
     expect(notice).toContain('3건')
-    expect(notice).toContain('kind_from_a_newer_server')
+    expect(notice).toContain('KIND_FROM_A_NEWER_SERVER')
   })
 
   it('keeps unsupported-link diagnostics out of page warnings and summarizes their count', async () => {
@@ -451,7 +454,6 @@ describe('WikiTab body links', () => {
           data: {
             saveWikiPage: {
               __typename: 'SaveWikiPageConflict',
-              message: 'revision mismatch',
               currentPage: latest,
             },
           },
@@ -532,7 +534,7 @@ describe('WikiTab body links', () => {
 
     expect(container.querySelector<HTMLInputElement>('#wiki-title')?.value).toBe('Edited Title B')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')?.value).toBe('Edited Summary B')
-    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('observation')
+    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('OBSERVATION')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')?.value).toBe('ops, cas')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('switch tab note')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
@@ -615,8 +617,8 @@ describe('WikiTab body links', () => {
     answerSave(jsonResponse({
       data: {
         saveWikiPage: {
-          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2,
-          sha256: saved.sha256, warnings: [], missingMediaRefs: [], savedPage: saved,
+          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', revision: 2,
+          sha256: saved.sha256, warnings: [], savedPage: saved,
         },
       },
     }))
@@ -656,7 +658,7 @@ describe('WikiTab body links', () => {
       setInput(container.querySelector<HTMLInputElement>('#wiki-title')!, 'New Guide')
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')!, 'Draft summary')
       const sourceSelect = container.querySelector<HTMLSelectElement>('#wiki-source')!
-      sourceSelect.value = 'experiment'
+      sourceSelect.value = 'EXPERIMENT'
       sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')!, 'draft')
       setInput(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')!, 'initial draft')
@@ -679,7 +681,7 @@ describe('WikiTab body links', () => {
     expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('new-guide')
     expect(container.querySelector<HTMLInputElement>('#wiki-title')?.value).toBe('New Guide')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="페이지 요약"]')?.value).toBe('Draft summary')
-    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('experiment')
+    expect(container.querySelector<HTMLSelectElement>('#wiki-source')?.value).toBe('EXPERIMENT')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="태그"]')?.value).toBe('draft')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('initial draft')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
@@ -719,8 +721,8 @@ describe('WikiTab body links', () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-admin', email: 'admin@example.com', displayName: 'Admin', role: 'admin', csrfToken: 'csrf-ma-admin' })
 
     const writes: unknown[] = []
-    // The index, linked page and detail share this node in Relay. All
-    // three reads must see the same version, regardless of arrival order.
+    // The index and the detail share this node in Relay. Both reads
+    // must see the same version, regardless of arrival order.
     let page = {
       ...pageData('page-a', 'Initial body', []),
       ...indexPage('page-a', 'Page A', 'Attachment notes'),
@@ -739,9 +741,6 @@ describe('WikiTab body links', () => {
           },
         }))
       }
-      if (gql?.op === 'WikiTabLinkedPageQuery' && gql.variables.slug === 'page-a') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [{ id: page.id }] } }))
-      }
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: page } }))
       }
@@ -756,11 +755,9 @@ describe('WikiTab body links', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: page.slug,
               revision: page.revision,
               sha256: page.sha256,
               warnings: [],
-              missingMediaRefs: [],
               savedPage: page,
             },
           },
@@ -883,7 +880,7 @@ describe('WikiTab body links', () => {
     // Switch sort to title ASC (case-insensitive)
     const sortSelect = container.querySelector<HTMLSelectElement>('select[aria-label="페이지 정렬"]')!
     act(() => {
-      sortSelect.value = 'title'
+      sortSelect.value = 'TITLE'
       sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -891,7 +888,7 @@ describe('WikiTab body links', () => {
 
     // Switch sort to rank (backlink_count DESC)
     act(() => {
-      sortSelect.value = 'rank'
+      sortSelect.value = 'RANK'
       sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -910,7 +907,7 @@ describe('WikiTab body links', () => {
     // Filter by source narrows further
     const sourceSelect = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
     act(() => {
-      sourceSelect.value = 'research'
+      sourceSelect.value = 'RESEARCH'
       sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()

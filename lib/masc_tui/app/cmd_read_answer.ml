@@ -305,7 +305,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_board_thread { post_id; result })
   | Get_wiki_index -> reply (Reply_wiki_index (read Wire_wiki.decode_wiki_index))
   | Get_wiki_page { page } ->
-      reply (Reply_wiki_page { page; result = read Wire_wiki.decode_wiki_page_detail })
+      reply (Reply_wiki_page { page; result = read Wire_wiki.decode_wiki_page })
   | Get_wiki_log _ -> reply (Reply_wiki_log (read Wire_wiki.decode_wiki_log))
   | Get_wiki_search _ -> reply (Reply_wiki_search (read Wire_wiki.decode_wiki_search))
   | Get_wiki_lint -> reply (Reply_wiki_lint (read Wire_wiki.decode_wiki_lint))

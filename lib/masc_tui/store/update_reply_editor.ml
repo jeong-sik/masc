@@ -22,7 +22,7 @@ let close_form ~owned (m : Model.t) =
     in
     { m with nav; inline_modal = None }
 
-let fail ~now ~owned ~context err (m : Model.t) =
+let fail ~now ~owned ~context ?next_step err (m : Model.t) =
   let m =
     match m.inline_modal with
     | Some modal when owned ->
@@ -33,7 +33,10 @@ let fail ~now ~owned ~context err (m : Model.t) =
   let next, cmds =
     Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err m
   in
-  Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
+  let notice =
+    Msg.http_error_summary err :: Option.to_list next_step |> Say.concat ~sep:" · "
+  in
+  Model.with_toast ~now ~level:Model.Toast_error notice next, cmds
 
 (* The submission's form stays open with the text and [notice]. *)
 let not_written ~now ~owned ?(edit = Fun.id) notice (m : Model.t) =
@@ -121,6 +124,111 @@ let prompt ~now ~modal_submission_id ~write result (m : Model.t) =
             not_written ~now ~owned (prompt_refused write reason) m
       in
       (m, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ])
+
+let wiki_saved ~slug (saved : Wire_wiki.wiki_saved) =
+  let done_ko, done_en =
+    match saved.action with
+    | Wire_wiki.Wiki_page_created -> ("Wiki 생성 완료", "Created Wiki")
+    | Wire_wiki.Wiki_page_updated -> ("Wiki 저장 완료", "Saved Wiki")
+  in
+  let level, warning_note =
+    match saved.warnings with
+    | [] -> (Model.Toast_success, "")
+    | warnings -> (Model.Toast_warning, " · " ^ String.concat "; " warnings)
+  in
+  let page = Printf.sprintf "%s (rev %d)" slug saved.revision in
+  ( level
+  , Say.make
+      ~ko:(done_ko ^ ": " ^ page ^ warning_note)
+      ~en:(done_en ^ ": " ^ page ^ warning_note) )
+
+let wiki_moved (save : Wire_wiki.wiki_save) now_there =
+  match save.replaces, now_there with
+  | None, Some _ ->
+      Say.make
+        ~ko:("이미 있는 문서라 저장하지 않았습니다: " ^ save.slug)
+        ~en:("Not saved, the page already exists: " ^ save.slug)
+  | Some _, Some _ ->
+      Say.make
+        ~ko:("그사이 바뀌어 저장하지 않았습니다: " ^ save.slug)
+        ~en:("Not saved, the page changed meanwhile: " ^ save.slug)
+  | (Some _ | None), None ->
+      Say.make
+        ~ko:("이제 없는 문서라 저장하지 않았습니다: " ^ save.slug)
+        ~en:("Not saved, the page is no longer there: " ^ save.slug)
+
+let wiki ~now ~modal_submission_id ~(save : Wire_wiki.wiki_save) result (m : Model.t) =
+  let slug = save.slug in
+  let owned = owns_form ~modal_submission_id Nav.Wiki_edit_form m in
+  (* Text written in $EDITOR has no form to stay in: the executor keeps it. *)
+  let kept_as_draft =
+    match modal_submission_id with
+    | Some _ -> None
+    | None ->
+        Some
+          (Say.make ~ko:"Ctrl+E로 초안을 복구하세요"
+             ~en:"Press Ctrl+E to recover your draft")
+  in
+  let put_page settled =
+    let page = Knowledge_documents_store.wiki_page_for ~slug m.knowledge in
+    Knowledge_documents_store.set_wiki_page ~slug
+      (settled (Observed.invalidate page))
+      { m.knowledge with wiki_index = Observed.invalidate m.knowledge.wiki_index }
+  in
+  match result with
+  | Error err ->
+      let context = Say.make ~ko:("Wiki 저장: " ^ slug) ~en:("Save Wiki: " ^ slug) in
+      fail ~now ~owned ~context ?next_step:kept_as_draft err m
+  | Ok (Wire_wiki.Wiki_saved saved) ->
+      let knowledge =
+        put_page (fun page ->
+            match saved.page with
+            | Some written -> Observed.settle (Observed.answer ~observed_at:now written) page
+            | None -> page)
+      in
+      let knowledge =
+        if owned then Knowledge_documents_store.end_wiki_edit knowledge else knowledge
+      in
+      let level, notice = wiki_saved ~slug saved in
+      let next =
+        close_form ~owned { m with knowledge } |> Model.with_toast ~now ~level notice
+      in
+      (next, View_fetches.fetches_for_current_view next)
+  | Ok (Wire_wiki.Wiki_moved now_there) ->
+      let answer =
+        match now_there with
+        | Some page -> Observed.answer ~observed_at:now page
+        | None -> Observed.answer_absent
+      in
+      let knowledge = put_page (Observed.settle answer) in
+      let knowledge =
+        if owned then
+          Knowledge_documents_store.continue_wiki_edit save now_there knowledge
+        else knowledge
+      in
+      let next_step =
+        match kept_as_draft, now_there with
+        | Some recover, Some _ -> recover
+        | Some _, None ->
+            Say.make ~ko:"이 이름으로 문서를 다시 만들고 Ctrl+E로 초안을 복구하세요"
+              ~en:"Make a page with this name, then press Ctrl+E to recover your draft"
+        | None, Some _ ->
+            Say.make ~ko:"다시 저장하면 지금 글을 바꿉니다" ~en:"Save again to replace it"
+        | None, None ->
+            Say.make ~ko:"다시 저장하면 새로 만듭니다" ~en:"Save again to make it"
+      in
+      let notice = Say.concat ~sep:" · " [ wiki_moved save now_there; next_step ] in
+      let next = not_written ~now ~owned notice { m with knowledge } in
+      (next, View_fetches.fetches_for_current_view next)
+  | Ok (Wire_wiki.Wiki_refused reason) ->
+      let reason = Chat_secrets.scrub_secrets_in_text reason in
+      let refused =
+        Say.make
+          ~ko:(Printf.sprintf "저장하지 않았습니다 (%s): %s" slug reason)
+          ~en:(Printf.sprintf "Not saved (%s): %s" slug reason)
+      in
+      let notice = refused :: Option.to_list kept_as_draft |> Say.concat ~sep:" · " in
+      (not_written ~now ~owned notice m, [])
 
 let skill_feedback ~reference (outcome : Wire_skills.skill_editor_outcome) =
   let level, ko, en =

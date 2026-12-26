@@ -1,7 +1,3 @@
-type validation_kind =
-  | Invalid_param
-  | Validation_failed
-
 type request = {
   expected_sha256 : Agent_core_sha256.t option;
   expected_revision : int option;
@@ -19,37 +15,20 @@ type action =
 
 type saved = {
   action : action;
-  slug : string;
   revision : int;
   sha256 : Agent_core_sha256.t;
-  frontmatter : Wiki_page.frontmatter;
-  updated : Wiki_page.Line.t;
-  media_refs : Agent_core_sha256.t list;
-  missing_media_refs : Agent_core_sha256.t list;
   warnings : string list;
 }
 
-type conflict = {
-  message : string;
-  current_sha256 : Agent_core_sha256.t option;
-  current_revision : int option;
-}
+type conflict =
+  | Other_page
+  | No_page
 
 type outcome =
   | Saved of saved
   | Conflict_cas of conflict
-  | Validation_failed of {
-      kind : validation_kind;
-      field : string option;
-      message : string;
-    }
+  | Validation_failed of string
   | Unavailable of string
-
-let validation ?(kind : validation_kind = Validation_failed) field message =
-  Validation_failed { kind; field; message }
-
-let conflict ?current_sha256 ?current_revision message =
-  Conflict_cas { message; current_sha256; current_revision }
 
 let today_line now =
   let tm = Unix.localtime now in
@@ -61,11 +40,10 @@ let today_line now =
 let parse_line_field ~field value =
   Wiki_page.Line.of_string value
   |> Result.map_error (function
-       | Wiki_page.Line.Blank -> field, Printf.sprintf "%s must not be blank" field
-       | Wiki_page.Line.Spans_lines ->
-         field, Printf.sprintf "%s must be a single line" field
+       | Wiki_page.Line.Blank -> Printf.sprintf "%s must not be blank" field
+       | Wiki_page.Line.Spans_lines -> Printf.sprintf "%s must be a single line" field
        | Wiki_page.Line.Outer_whitespace ->
-         field, Printf.sprintf "%s must not start or end with whitespace" field)
+         Printf.sprintf "%s must not start or end with whitespace" field)
 
 let parse_tags = function
   | None -> Ok None
@@ -84,7 +62,7 @@ let parse_tags = function
                "must not have outer whitespace"
              | Wiki_page.Tag.Has_comma -> "must not contain a comma"
            in
-           Error ("tags", Printf.sprintf "invalid tag %S: %s" raw reason))
+           Error (Printf.sprintf "invalid tag %S: %s" raw reason))
     in
     loop [] items
 
@@ -111,12 +89,11 @@ let validate_request ~actor request =
     | Some value -> parse_line_field ~field:"note" value
   in
   if String.equal request.body ""
-  then Error ("body", "body is required and must not be empty")
+  then Error "body is required and must not be empty"
   else Ok (author_line, title_line, summary_line, tags, note_line)
 
 let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
     ~(rendered : Wiki_page.rendered)
-    ~frontmatter ~updated
     ~(author_line : Wiki_page.Line.t)
     ~(journal_note : Wiki_page.Line.t)
     ~body =
@@ -167,7 +144,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
          @ before_fields))
     ~outcome:Audit_log.Success ();
   Tool_wiki.announce_page_saved ~page:slug ~revision;
-  let media_refs, missing_media_refs =
+  let (_ : Agent_core_sha256.t list), missing_media_refs =
     Wiki_link.page_media_references body
     |> Workspace_media.check_references ~base_path
   in
@@ -179,27 +156,15 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
             ^ String.concat ", " (List.map Agent_core_sha256.to_hex missing))
   in
   let warnings = List.filter_map Fun.id [ log_warning; index_warning; media_warning ] in
-  Saved {
-    action;
-    slug;
-    revision;
-    sha256;
-    frontmatter;
-    updated;
-    media_refs;
-    missing_media_refs;
-    warnings;
-  }
+  Saved { action; revision; sha256; warnings }
 
 let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
   let base_path = config.Workspace.base_path in
   match Wiki_page_name.validate_page_name slug with
-  | Error err ->
-    validation ~kind:Invalid_param (Some "slug")
-      (Wiki_page_name.page_name_error_to_string slug err)
+  | Error err -> Validation_failed (Wiki_page_name.page_name_error_to_string slug err)
   | Ok valid_slug ->
     (match validate_request ~actor request with
-     | Error (field, message) -> validation (Some field) message
+     | Error message -> Validation_failed message
      | Ok (author_line, title_line, summary_line, tags, note_line) ->
        let root = Tool_wiki.wiki_root ~base_path in
        (match Fs_compat.mkdir_p root with
@@ -237,17 +202,11 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                             | Some expected -> expected = current_fm.revision)
                       in
                       if not cas_ok
-                      then
-                        conflict ~current_sha256:current_sha
-                          ~current_revision:current_fm.revision
-                          (if cas_provided
-                           then "wiki page changed since last read"
-                           else
-                             "expected_sha256 or expected_revision is required when updating an existing wiki page")
+                      then Conflict_cas Other_page
                       else (
                         match request.source with
                         | Some source when source <> current_fm.source ->
-                          validation (Some "source") "source cannot change on update"
+                          Validation_failed "source cannot change on update"
                         | Some _ | None ->
                           let next_rev = current_fm.revision + 1 in
                           let updated = today_line now in
@@ -260,24 +219,23 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                             }
                           in
                           (match Wiki_page.render_page next_fm ~updated ~body:request.body with
-                           | Error message -> validation (Some "body") message
+                           | Error message -> Validation_failed message
                            | Ok rendered ->
                              (match Fs_compat.save_file_atomic path (rendered :> string) with
                               | Error msg -> Unavailable ("atomic write failed: " ^ msg)
                               | Ok () ->
                                 finish_save ~config ~root ~now ~action:Updated ~slug:valid_slug
                                   ~revision:next_rev ~before_sha256:(Some current_sha) ~rendered
-                                  ~frontmatter:next_fm ~updated ~author_line
+                                  ~author_line
                                   ~journal_note:note_line ~body:request.body)))))
                else (
                  match request.expected_sha256, request.expected_revision with
-                 | Some _, _ | _, Some _ ->
-                   conflict "cannot supply expected_sha256 or expected_revision when creating a new page"
+                 | Some _, _ | _, Some _ -> Conflict_cas No_page
                  | None, None ->
                    (match title_line, summary_line, request.source with
-                    | None, _, _ -> validation (Some "title") "title is required when creating a new page"
-                    | _, None, _ -> validation (Some "summary") "summary is required when creating a new page"
-                    | _, _, None -> validation (Some "source") "source is required when creating a new page"
+                    | None, _, _ -> Validation_failed "title is required when creating a new page"
+                    | _, None, _ -> Validation_failed "summary is required when creating a new page"
+                    | _, _, None -> Validation_failed "source is required when creating a new page"
                     | Some title, Some summary, Some source ->
                       let updated = today_line now in
                       let frontmatter =
@@ -291,14 +249,14 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                         }
                       in
                       (match Wiki_page.render_page frontmatter ~updated ~body:request.body with
-                       | Error message -> validation (Some "body") message
+                       | Error message -> Validation_failed message
                        | Ok rendered ->
                          (match Fs_compat.save_file_atomic path (rendered :> string) with
                           | Error msg -> Unavailable ("atomic write failed: " ^ msg)
                           | Ok () ->
                             finish_save ~config ~root ~now ~action:Created ~slug:valid_slug
-                              ~revision:1 ~before_sha256:None ~rendered ~frontmatter
-                              ~updated ~author_line ~journal_note:summary ~body:request.body)))))
+                              ~revision:1 ~before_sha256:None ~rendered ~author_line
+                              ~journal_note:summary ~body:request.body)))))
            with
            | Ok outcome -> outcome
            | Error err ->

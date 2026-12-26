@@ -23,6 +23,12 @@ type keeper_toml_draft = {
   edited : string;
 }
 
+type wiki_editor_draft = {
+  endpoint : Http_client.endpoint;
+  over_sha256 : string;
+  text : string;
+}
+
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -57,6 +63,7 @@ type t = {
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
   keeper_toml_drafts : (string * keeper_toml_draft) list Atomic.t;
   wiki_editor_gen : int Atomic.t;
+  wiki_editor_drafts : (string * wiki_editor_draft) list Atomic.t;
   editor_active : bool Atomic.t;
   in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
   on_editor_ready : unit -> unit;
@@ -163,6 +170,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     runtime_editor_draft = Atomic.make None;
     keeper_toml_drafts = Atomic.make [];
     wiki_editor_gen;
+    wiki_editor_drafts = Atomic.make [];
     editor_active;
     in_flight_gets;
     on_editor_ready;
@@ -171,6 +179,20 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   }
 
 let current_endpoint t = Account_connection.endpoint t.account
+
+let change_wiki_drafts t change =
+  Atomic.set t.wiki_editor_drafts (change (Atomic.get t.wiki_editor_drafts))
+
+let wiki_draft t ~page = List.assoc_opt page (Atomic.get t.wiki_editor_drafts)
+let forget_wiki_draft t ~page = change_wiki_drafts t (List.remove_assoc page)
+let keep_wiki_draft t ~page draft =
+  change_wiki_drafts t (fun drafts -> (page, draft) :: List.remove_assoc page drafts)
+
+let forget_saved_wiki_draft t (save : Wire_wiki.wiki_save) =
+  match wiki_draft t ~page:save.slug with
+  | Some draft when String.equal draft.text save.body ->
+      forget_wiki_draft t ~page:save.slug
+  | Some _ | None -> ()
 
 let fork_safe t fn =
   if Atomic.get t.closed then ()

@@ -26,6 +26,12 @@ type keeper_toml_draft = {
 (** A Keeper file edited in [$EDITOR] and not saved yet. [found] is what the
     file held when the editor opened, [None] for no file. *)
 
+type wiki_editor_draft = {
+  endpoint : Http_client.endpoint;
+  over_sha256 : string;  (** The page the text was written over. *)
+  text : string;
+}
+
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -61,6 +67,8 @@ type t = {
   keeper_toml_drafts : (string * keeper_toml_draft) list Atomic.t;
       (** By the path of the file. *)
   wiki_editor_gen : int Atomic.t;
+  wiki_editor_drafts : (string * wiki_editor_draft) list Atomic.t;
+      (** What was written in [$EDITOR] and is not saved yet, by page. *)
   editor_active : bool Atomic.t;
   in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
   on_editor_ready : unit -> unit;
@@ -89,5 +97,12 @@ val create :
   t
 
 val current_endpoint : t -> Http_client.endpoint
+
+val wiki_draft : t -> page:string -> wiki_editor_draft option
+val keep_wiki_draft : t -> page:string -> wiki_editor_draft -> unit
+val forget_wiki_draft : t -> page:string -> unit
+
+val forget_saved_wiki_draft : t -> Wire_wiki.wiki_save -> unit
+(** The page was saved. Its draft goes when it is the text that was saved. *)
 
 val fork_safe : t -> (unit -> unit) -> unit

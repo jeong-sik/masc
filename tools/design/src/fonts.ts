@@ -2,8 +2,8 @@
 // are put inside it, cut down here to the letters of each sheet. They are taken
 // from a folder of whole files, which `fetch` fills. Nothing in this module
 // reaches the network: a font that is not in the folder is told as missing.
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Cut } from './compose.ts'
 import { cutFont } from './cut.ts'
@@ -58,9 +58,14 @@ export function openFonts(folder: string): FontFolder {
   const read = (): Promise<Index> => readFile(join(folder, 'fonts.json'), 'utf8')
     .then(t => JSON.parse(t) as Index, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
   const write = async (name: string, data: Buffer | string) => {
-    const stage = join(folder, `.${name}.${process.pid}`)
-    await writeFile(stage, data)
-    await rename(stage, join(folder, name))
+    const stage = join(folder, `.${name}.${randomUUID()}`)
+    try {
+      await writeFile(stage, data)
+      await rename(stage, join(folder, name))
+    } catch (problem) {
+      await rm(stage, { force: true }).catch(() => undefined)
+      throw problem
+    }
   }
   // Two files that come at once are entered one after the other.
   let entering: Promise<void> = Promise.resolve()

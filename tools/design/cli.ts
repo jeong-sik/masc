@@ -1,6 +1,7 @@
 // The studio without masc, from the command line.
 //
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
+//   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
 //   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css or a .json of tokens, and a page again with its names in it
 //   node tools/design/cli.ts values f.txt
@@ -42,6 +43,7 @@ import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import type { Answers, Case, State, Stress } from './src/protocol.ts'
 import { remember } from './src/remember.ts'
+import { pageFor } from './src/specimen.ts'
 import { type Hand, type Job, type Made, openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import { tellCases } from './src/tell-cases.ts'
@@ -111,8 +113,14 @@ async function decidedAt(path: string): Promise<NonNullable<Draft['foundation']>
   return { read, values: valued(read) }
 }
 
-const draftAt = async (sheet: string): Promise<Draft> =>
-  ({ html: await readFile(sheet, 'utf8'), parts: values.parts ? await partsIn(values.parts) : [], foundation: values.foundation ? await decidedAt(values.foundation) : undefined })
+/** What a foundation is kept in. */
+const FOUNDATION = '.txt'
+/** A page by its file. The file of a foundation is a draft without one. */
+async function draftAt(file: string): Promise<Draft> {
+  const isPage = extname(file) !== FOUNDATION, from = isPage ? values.foundation : file
+  if (!isPage && values.foundation) stop(`${file} is a foundation itself; leave out --foundation`)
+  return { html: isPage ? await readFile(file, 'utf8') : '', parts: values.parts ? await partsIn(values.parts) : [], foundation: from ? await decidedAt(from) : undefined }
+}
 
 const started = async () => startBrowser(await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser'))
 
@@ -123,8 +131,9 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Ha
   const browser = await started()
   try {
     const hand = openHand(browser, fonts), jobOf = async ({ html, parts, foundation }: Draft): Promise<Job> => {
-      await fetcher.bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
-      return { html, lang: values.lang, foundation, parts, assets, frames }
+      const page = pageFor({ html }, foundation, values.lang)
+      await fetcher.bring(wantedBy([page.html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
+      return { ...page, lang: values.lang, foundation, parts, assets, frames }
     }
     return await work(async draft => hand.make(await jobOf(draft)), hand, jobOf, browser)
   } finally { await browser.close() }
@@ -143,7 +152,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
-  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
 }
 
 const sayLost = (lost: readonly Loss[]) => { for (const { in: where, what, outcome, say: why } of lost) say(`${outcome} in ${where}: ${what}. ${why}`) }
@@ -190,7 +199,7 @@ async function versionOf(draft: Draft, change: string): Promise<Version> {
 async function compare(sheet: string, change: string): Promise<void> {
   const before = await draftAt(sheet), { draft: after, marks, edited } = await versionOf(before, change)
   const { changes, same } = await drawing(async make => {
-    const facts = async (draft: Draft) => { const { shown, parts } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), parts.built)) }
+    const facts = async (draft: Draft) => { const { shown, parts, specimen } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), parts.built, specimen)) }
     return differ(await facts(before), await facts(after), marks)
   })
   const { asked, followed, unasked } = told(edited, changes), lines = (all: typeof changes) => all.map(c => c.say)
@@ -252,7 +261,7 @@ async function lookFrom(sheet: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | lift page.html name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | look page.html --far | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | draw foundation.txt | carry page.html name@1.0.0 | lift page.html name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | look page.html --far | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {

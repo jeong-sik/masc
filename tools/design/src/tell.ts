@@ -19,6 +19,10 @@ const MOST_OF_A_KIND = 4, MOST_IN_A_LINE = 12, MOST_OF_AN_ADDRESS = 100
 const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slice(0, most), ...(lines.length > most ? [`and ${lines.length - most} more`] : [])]
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
+/** Stands before all else that is told of a draft without a page. */
+export const pageless = ({ specimen }: Made): string[] =>
+  (specimen ? ['there is no page yet, so this is a specimen of what is decided; promises about a page are measured once there is one'] : [])
+
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
 export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
@@ -70,10 +74,11 @@ export const emptyIn = ({ frame, room }: Pick<Seen, 'frame' | 'room'>): string[]
   (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
+export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
+  ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
-  ...shown.flatMap(({ seen }) => emptyIn(seen)),
+  ...(specimen ? [] : shown.flatMap(({ seen }) => emptyIn(seen))),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
@@ -109,6 +114,7 @@ export function tell(made: Made): string {
   const broken = own.filter(b => b.kind === 'broken'), kept = own.filter(b => b.kind === 'kept'), unmeasured = own.filter(b => b.kind === 'unmeasured')
   return [
     `drawn at ${made.shown.map(({ seen }) => drawnAt(seen)).join(', ')}`,
+    ...pageless(made),
     ...(broken.length ? group(`promises: ${broken.length} of ${own.length} broken`, broken.map(({ bound, by }) => `keep ${bound.text}: ${by[0]!.say}`)) : []),
     ...(kept.length ? [`promises kept: ${some(kept.map(({ bound }) => withItsMeasure(bound)), MOST_IN_A_LINE).join(' · ')}`] : []),
     ...group('nothing in the drawing to hold these against', unmeasured.map(({ bound }) => `keep ${bound.text}`)),

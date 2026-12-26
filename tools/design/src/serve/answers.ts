@@ -16,7 +16,7 @@ import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
 import { type Hand, openHand } from '../studio.ts'
-import { lackingIn, notesOn } from '../tell.ts'
+import { lackingIn, notesOn, pageless } from '../tell.ts'
 import { tellCases } from '../tell-cases.ts'
 import { tellMoments, tellStill } from '../tell-moments.ts'
 import { tellNothing, tellStates } from '../tell-states.ts'
@@ -77,10 +77,10 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built))].map(bytes.put))
+        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
-      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: notesOn(made), habits: made.habits.map(({ key, say }) => ({ key, say })), usual: made.usual ? sayUsual(made.usual) : null, whole: !made.unfetched.length }
+      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], habits: made.habits.map(({ key, say }) => ({ key, say })), usual: made.usual ? sayUsual(made.usual) : null, whole: !made.unfetched.length }
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
@@ -127,9 +127,9 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return { picture: await bytes.put(picture), width, height }
     }),
     async carry({ draft, page, pictures, name, version, story }) {
-      const { html, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+      const { html, specimen, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
     lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),

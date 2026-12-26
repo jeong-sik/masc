@@ -49,6 +49,12 @@ export interface Draft {
   readonly foundation?: Foundation
   /** The names of the foundation, each after the names that it needs. */
   readonly order: readonly string[]
+  /**
+   * The page. A blank one is no page yet: then all that would draw it or look
+   * at it has a specimen in its place, which shows what the foundation decides.
+   * It comes from the lines of the foundation alone. Its elements have marks
+   * for `look` and `place`, and cannot be read or edited.
+   */
   readonly sheet: Sha
   readonly parts: readonly Piece[]
   readonly pictures: readonly Picture[]
@@ -169,10 +175,11 @@ export interface Beside {
   readonly far?: boolean
 }
 
-/** The files of a release, in one tar. */
+/** The files of a release, in one tar. A foundation goes out without a page too, and with its specimen. */
 export interface Carry {
   readonly ask: 'carry'
   readonly draft: Draft
+  /** As `draw` answered it. */
   readonly page: Sha
   readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
   /** "slow-bread" and "1.0.0". */
@@ -252,11 +259,11 @@ export interface Drawn {
   /** The page alone, with its fonts and pictures inside. */
   readonly page: Sha
   readonly frames: readonly Shown[]
-  /** The promises of the foundation in the order of their lines, then those that every design makes. */
+  /** The promises of the foundation in the order of their lines, then those that every design makes. Those about a page have no readings as long as there is none. */
   readonly bounds: readonly Bound[]
   /** What the draft refers to and is not there, a line each: a name without a value, a part, a picture. */
   readonly lacking: readonly string[]
-  /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
+  /** What is worth knowing and breaks nothing: first that there is no page yet, where that is so, then fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
   /** What it looks like in a few words that can be counted among designs, such as a cream ground. */
   readonly habits: readonly { readonly key: string; /** Reads after "it has". */ readonly say: string }[]

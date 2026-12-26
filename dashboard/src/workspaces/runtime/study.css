@@ -167,7 +167,21 @@
   font-weight: 650;
 }
 .study-periods { margin-block: var(--sp-3); }
-.study-periods progress { width: 100%; accent-color: var(--ok); }
+.study-periods progress, .study-recall progress { width: 100%; accent-color: var(--ok); }
+.study-options {
+  display: grid;
+  gap: var(--sp-1);
+  padding: 0;
+  margin: 0;
+  list-style-position: inside;
+}
+.study-options li {
+  padding: var(--sp-2) var(--sp-3);
+  background-color: var(--bg-2);
+  background-image: var(--look-panel, none);
+  border-radius: var(--radius-md);
+  color: var(--fg-1);
+}
 .study-topic-row { border-bottom: 1px solid var(--line-1); padding-block: var(--sp-2); color: var(--fg-2); }
 .study-panel p + h3 { margin-top: var(--sp-4); }
 .study-topic, .study-verdict { font-weight: 650; color: var(--warn-fg); }

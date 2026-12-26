@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -70,34 +70,72 @@ function AnswerNote({ entry, onLeave }: { entry: Feedback; onLeave: () => void }
   `
 }
 
+// A later attempt or a new judgment should be studied again, even when
+// it keeps the same item id. A practice pass lives only in this view.
+function attemptKey(card: Feedback) {
+  return JSON.stringify([card.item, card.at, card.judgmentId, card.verdict])
+}
+
 function Recall({ entries, onLeave }: { entries: readonly Feedback[]; onLeave: () => void }) {
+  const [learned, setLearned] = useState<ReadonlySet<string>>(() => new Set<string>())
   const [item, setItem] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
-  const index = Math.max(0, entries.findIndex((card) => card.item === item))
-  const card = entries[index]
-  if (!card) return html`<p>지금 다시 볼 오답이 없습니다.</p>`
+  const heading = useRef<HTMLHeadingElement>(null)
+  const verdict = useRef<HTMLHeadingElement>(null)
+  const pending = entries.filter(entry => !learned.has(attemptKey(entry)))
+  const index = Math.max(0, pending.findIndex(entry => entry.item === item))
+  const card = pending[index]
+  const key = card ? attemptKey(card) : null
+  const revealed = shown !== null && shown === key
+  const done = entries.length - pending.length
+  useLayoutEffect(() => {
+    const target = revealed ? verdict : heading
+    target.current?.focus()
+  }, [key, revealed])
+
   const move = (offset: number) => {
-    const next = entries[index + offset]
-    if (next) { setShown(null); setItem(next.item) }
+    const next = pending[(index + offset + pending.length) % pending.length]
+    setShown(null)
+    setItem(next?.item ?? null)
   }
+  const remember = () => {
+    if (!key || !revealed) return
+    setLearned(new Set(learned).add(key))
+    move(1)
+  }
+  const restart = () => { setLearned(new Set<string>()); setItem(null); setShown(null) }
+
+  if (entries.length === 0) return html`<h3 ref=${heading} tabIndex=${-1}>지금 다시 볼 오답이 없습니다.</h3>`
   return html`
     <section className="study-recall">
       <div className="study-line">
-        <span className="study-topic">${card.topic}</span>
-        <span className="tnum">${index + 1} / ${entries.length}</span>
+        <span className="study-topic">${card?.topic ?? '복습 끝'}</span>
+        <span className="tnum" role="status">기억난 카드 ${done} / ${entries.length}</span>
       </div>
-      <h3 aria-live="polite">${card.prompt}</h3>
-      ${shown === card.item
-        ? html`<strong>최종 판정 · ${verdicts[card.verdict]}</strong><${AnswerNote} entry=${card} onLeave=${onLeave} />`
-        : html`<p>답을 먼저 떠올려 보세요. 여기서 확인해도 점수는 바뀌지 않습니다.</p>`}
-      <div className="study-line">
-        <button type="button" className="btn-ghost" disabled=${index === 0} onClick=${() => move(-1)}>이전</button>
-        <button type="button" className="btn-primary" aria-expanded=${shown === card.item}
-          onClick=${() => setShown(shown === card.item ? null : card.item)}>
-          ${shown === card.item ? '답 가리기' : '답과 근거 보기'}
-        </button>
-        <button type="button" className="btn-ghost" disabled=${index + 1 === entries.length} onClick=${() => move(1)}>다음</button>
-      </div>
+      <progress aria-label="이번 복습" value=${done} max=${entries.length} />
+      <h3 tabIndex=${-1} ref=${heading} aria-live="polite">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</h3>
+      ${card ? html`
+        ${card.choices.length > 0 && html`
+          <ol className="study-options">${card.choices.map((label, i) => html`<li key=${i}>${label}</li>`)}</ol>
+        `}
+        ${revealed ? html`
+          <h4 ref=${verdict} tabIndex=${-1}>최종 판정 · ${verdicts[card.verdict]}</h4>
+          <${AnswerNote} entry=${card} onLeave=${onLeave} />
+        ` : html`<p>답을 먼저 떠올려 보세요. 연습은 점수에 반영되지 않습니다.</p>`}
+        <div className="study-line">
+          ${revealed ? html`
+            <button type="button" className="btn-ghost" onClick=${() => move(1)}>한 번 더</button>
+            <button type="button" className="btn-primary" onClick=${remember}>기억났어요</button>
+          ` : html`
+            <button type="button" className="btn-ghost" disabled=${pending.length < 2} onClick=${() => move(-1)}>이전</button>
+            <button type="button" className="btn-primary" onClick=${() => setShown(key)}>답과 근거 보기</button>
+            <button type="button" className="btn-ghost" disabled=${pending.length < 2} onClick=${() => move(1)}>다음</button>
+          `}
+        </div>
+      ` : html`
+        <p>점수는 그대로입니다. 다음 퀴즈에서 다시 맞히면 복습 목록에서 빠집니다.</p>
+        <button type="button" className="btn-ghost" onClick=${restart}>다시 연습하기</button>
+      `}
     </section>
   `
 }
@@ -114,7 +152,7 @@ export function StudyTotals({ data }: { data: StudyResults }) {
   `
 }
 
-function Progress({ data }: { data: StudyResults }) {
+function Progress({ data, practice }: { data: StudyResults; practice: (topic: string) => void }) {
   const anchored = data.periods[0]
   return html`
     <section>
@@ -135,7 +173,10 @@ function Progress({ data }: { data: StudyResults }) {
         ${data.topics.map((topic) => html`
           <div key=${topic.name} className="study-line study-topic-row">
             <b>${topic.name}</b><span>${topic.attempts}번 풀고 ${topic.misses}번 놓침</span>
-            <strong>남은 문제 ${topic.open}</strong>
+            ${topic.open > 0
+              ? html`<button type="button" className="btn-ghost" aria-label=${`${topic.name} ${topic.open}개 복습`}
+                  onClick=${() => practice(topic.name)}>${topic.open}개 복습</button>`
+              : html`<span>남은 문제 없음</span>`}
           </div>
         `)}
       `}
@@ -143,17 +184,21 @@ function Progress({ data }: { data: StudyResults }) {
   `
 }
 
-type View = 'round' | 'recall' | 'history'
+type View = { readonly kind: 'round' | 'history' } | { readonly kind: 'recall'; readonly topic: string | null }
 
 export function StudyFeedback({ data, askId, onLeave }: {
   data: StudyResults; askId: string | null; onLeave: () => void
 }) {
-  const [view, setView] = useState<View>(askId === null ? 'history' : 'round')
-  const answers = view === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
+  const [view, setView] = useState<View>({ kind: askId === null ? 'history' : 'round' })
+  const practice = (topic: string | null) => setView({ kind: 'recall', topic })
+  const topic = view.kind === 'recall' ? view.topic : null
+  const deck = topic === null ? data.review : data.review.filter(entry => entry.topic === topic)
+  const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
-  const round = view === 'round' && first ? data.rounds.get(first.sessionId) : undefined
-  const choose = (id: View, label: string) => html`
-    <button type="button" aria-pressed=${view === id} onClick=${() => setView(id)}>${label}</button>`
+  const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
+  const choose = (id: View['kind'], label: string) => html`
+    <button type="button" aria-pressed=${view.kind === id && topic === null}
+      onClick=${() => id === 'recall' ? practice(null) : setView({ kind: id })}>${label}</button>`
   return html`
     ${round && html`<section className="study-round" aria-label="이번 회차" role="status">
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
@@ -165,14 +210,14 @@ export function StudyFeedback({ data, askId, onLeave }: {
       ${choose('recall', `오답 복습 ${data.review.length}`)}
       ${choose('history', '전체 기록')}
     </div>
-    ${view === 'recall' ? html`<${Recall} entries=${data.review} onLeave=${onLeave} />` : html`
-      ${view === 'history' && html`<${Progress} data=${data} />`}
-      ${answers.length === 0 && html`<p role="status">${view === 'round'
+    ${view.kind === 'recall' ? html`<${Recall} key=${JSON.stringify(topic)} entries=${deck} onLeave=${onLeave} />` : html`
+      ${view.kind === 'history' && html`<${Progress} data=${data} practice=${practice} />`}
+      ${answers.length === 0 && html`<p role="status">${view.kind === 'round'
         ? '답을 기록했습니다. 이 회차의 풀이가 도착하면 여기에 표시합니다.'
         : '아직 제출한 풀이가 없습니다.'}</p>`}
       ${answers.map((entry) => html`
-        <details className="study-review" key=${JSON.stringify([view, entry.askId, entry.id])}
-          open=${view === 'round'} data-verdict=${entry.verdict}>
+        <details className="study-review" key=${JSON.stringify([view.kind, entry.askId, entry.id])}
+          open=${view.kind === 'round'} data-verdict=${entry.verdict}>
           <summary>
             <span className="study-verdict">${verdicts[entry.verdict]}</span> ${entry.topic}
             <strong>${entry.prompt}</strong>

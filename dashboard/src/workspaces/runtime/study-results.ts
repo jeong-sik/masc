@@ -22,6 +22,8 @@ export interface Feedback {
   readonly item: string
   readonly topic: string
   readonly prompt: string
+  readonly choices: readonly string[]
+  readonly at: number
   readonly response: string
   readonly expected: readonly string[] | null
   readonly verdict: Verdict
@@ -40,7 +42,7 @@ interface RoundScore {
 }
 export interface StudyResults {
   readonly rounds: ReadonlyMap<string, RoundScore>
-  readonly answers: readonly (Feedback & { readonly askId: string; readonly sessionId: string; readonly id: string; readonly at: number })[]
+  readonly answers: readonly (Feedback & { readonly askId: string; readonly sessionId: string; readonly id: string })[]
   readonly review: readonly Feedback[]
   readonly topics: readonly { readonly name: string; readonly open: number; readonly misses: number; readonly attempts: number }[]
   readonly periods: readonly { readonly days: number | null; readonly date: string; readonly score: Fraction; readonly skipped: number }[]
@@ -98,7 +100,8 @@ function words(f: Fields, key: string): readonly string[] {
   return expectStringElements(array(f, key), key, 'study')
 }
 
-function feedback(f: Fields, kind: 'answer' | 'review'): Feedback {
+function feedback(row: Fields, kind: 'answer' | 'review'): Feedback {
+  const f = child(row, 'fields')
   const question = child(f, 'question')
   const choices = new Map(array(question, 'choices').map((value) => {
     const choice = record(value)
@@ -137,6 +140,7 @@ function feedback(f: Fields, kind: 'answer' | 'review'): Feedback {
   }
   return {
     item: text(f, 'item_id'), topic: text(f, 'topic'), prompt: text(question, 'prompt'),
+    choices: [...choices.values()], at: number(row, 'observed_at'),
     verdict, response, expected: teachKey ? expected : null,
     judgmentId: last === undefined ? null : text(record(last), 'request_id'),
     rationale: last === undefined ? null : text(record(last), 'rationale'),
@@ -163,11 +167,11 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
     switch (text(row, 'lane_id')) {
       case lane(address.questions_lane): {
         const f = child(row, 'fields')
-        answers.push({ ...feedback(f, 'answer'), askId: text(f, 'ask_id'), sessionId: text(f, 'session_id'), id: text(f, 'question_id'), at: number(row, 'observed_at') })
+        answers.push({ ...feedback(row, 'answer'), askId: text(f, 'ask_id'), sessionId: text(f, 'session_id'), id: text(f, 'question_id') })
         break
       }
       case lane(address.review_lane):
-        review.push(feedback(child(row, 'fields'), 'review'))
+        review.push(feedback(row, 'review'))
         break
       case lane(address.measures_lane): {
         if (measures !== null) throw new Error('한 설치에 누적 점수가 둘 이상입니다.')

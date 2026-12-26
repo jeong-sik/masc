@@ -38,6 +38,56 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
 })
 
+it('repeats missed cards, finishes one practice pass and leaves the graded record intact', () => {
+  const data = readStudyRows(rows, address)
+  const originalScores = data.measures && { ...data.measures }
+  const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
+  const press = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+  press(/오답 복습/)
+  const progress = view.getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
+  expect(progress.max).toBe(data.review.length)
+  expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Facts', 'Plans'])
+  expect(view.queryByRole('button', { name: '기억났어요' })).toBeNull()
+  expect(view.container.querySelector('blockquote')).toBeNull()
+  press('답과 근거 보기')
+  expect(document.activeElement).toBe(view.getByRole('heading', { level: 4 }))
+  expect(view.container.querySelector('blockquote')).toBeTruthy()
+  press('한 번 더')
+  expect(progress.value).toBe(0)
+  expect(document.activeElement).toBe(view.getByRole('heading', { level: 3 }))
+  for (let i = 0; i < data.review.length; i++) {
+    expect(view.container.querySelector('blockquote')).toBeNull()
+    press('답과 근거 보기')
+    press('기억났어요')
+    expect(progress.value).toBe(i + 1)
+  }
+  expect(view.queryByRole('button', { name: '답과 근거 보기' })).toBeNull()
+  press('다시 연습하기')
+  expect(progress.value).toBe(0)
+  expect(data.measures).toEqual(originalScores)
+  expect(data.review).toHaveLength(3)
+})
+
+it('restricts practice to the chosen topic and reopens an amended result with its solution hidden', () => {
+  const data = readStudyRows(rows, address)
+  const leave = vi.fn()
+  const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${leave} />`)
+  const press = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  press('asks 2개 복습')
+  const progress = view.getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
+  expect(progress.max).toBe(2)
+  press('답과 근거 보기')
+  expect(view.getByText(/facts only/)).toBeTruthy()
+  press('기억났어요')
+  expect(progress.value).toBe(1)
+  press('답과 근거 보기')
+  const updated = { ...data, review: data.review.map(card => ({ ...card, judgmentId: 'amended' })) }
+  view.rerender(html`<${StudyFeedback} data=${updated} askId=${null} onLeave=${leave} />`)
+  expect(progress.value).toBe(0)
+  expect(view.container.querySelector('blockquote')).toBeNull()
+  expect(view.getByRole('button', { name: '답과 근거 보기' })).toBeTruthy()
+})
+
 it('opens the cited claim or exact artifact revision and retains the original quote', () => {
   const snapshot = readStudyRows(rows, address)
   const original = snapshot.answers.find(a => a.askId === 's01-ask')

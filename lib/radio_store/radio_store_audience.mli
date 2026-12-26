@@ -63,6 +63,7 @@ type hour = {
   total : int;
 }
 
+val seconds_in_an_hour : int
 val hour_start : float -> int
 val average : hour -> float
 

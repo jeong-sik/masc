@@ -20,8 +20,13 @@
     choose the thread; the spelling of a path reads the runtime root
     ([Unix.realpath]) on the fiber. *)
 
-(** Whether a key account carries an official-client account home. HTTP
-    provider key accounts have no CLI client and therefore take [No_home]. *)
+(** Whether the files of a key account are made with an official-client
+    account home. HTTP provider key accounts have no CLI client and therefore
+    take [No_home].
+
+    The service of the account says which, at the time the files are made.
+    The operator can change that service later, so it does not tell what is
+    on disk: {!remove} and {!present} go to both places and take no kind. *)
 type home_kind =
   | Claude_home
   | No_home
@@ -62,7 +67,7 @@ val make_home_for
     once, inside the call of the account it has just recorded. After an
     error there, nothing under the id is a key the account was given, and
     whoever asked removes the account with what is under its id
-    ({!remove_for}). A replacement calls it for the next generation of an
+    ({!remove}). A replacement calls it for the next generation of an
     account that has its files ({!replace_for}): the home that is there is
     looked at and left as it is.
 
@@ -105,8 +110,8 @@ type remove_error =
 
 (** Removes the folder of the keys of [account_id] with everything in it, a
     key of any generation and a file a write did not put in place, and then
-    its home when [home] is {!Claude_home}. The key goes first: it is the
-    secret, and a removal that stops leaves the home rather than the key.
+    its home. The key goes first: it is the secret, and a removal that stops
+    leaves the home rather than the key.
 
     A folder that is not there is removed already, so a removal that stopped
     is asked again, and an account whose files were never made is removed
@@ -116,13 +121,11 @@ type remove_error =
     is looked at after its removal, and the folder it was in is synced
     ([fsync]). A folder that went and whose parent was not synced is
     reported as not removed; the removal asked again finds it gone and syncs
-    again. *)
-val remove_for
-  :  home:home_kind
-  -> runtime_root:string
-  -> account_id:Authz_types.Provider_account_id.t
-  -> (unit, remove_error) result
+    again.
 
+    Each of the two folders has the id of the account as its name, and no
+    other account has that id, of a key or of a login. For an account that
+    was made without a home, nothing is there. *)
 val remove
   :  runtime_root:string
   -> account_id:Authz_types.Provider_account_id.t
@@ -145,17 +148,10 @@ val remove_keys
   -> (unit, string) result
 
 (** Whether something has the name of the folder of the keys of [account_id]
-    or (when [home] is {!Claude_home}) of its home under [runtime_root], a link
-    included. A restore of a backup brings back the files of an account whose
-    removal went through, and the start of the server asks this of each such
-    account. [Error] when a name could not be looked at; the detail can name
-    a path of the server. *)
-val present_for
-  :  home:home_kind
-  -> runtime_root:string
-  -> account_id:Authz_types.Provider_account_id.t
-  -> (bool, string) result
-
+    or of its home under [runtime_root], a link included. A restore of a
+    backup brings back the files of an account whose removal went through,
+    and the start of the server asks this of each such account. [Error] when
+    a name could not be looked at; the detail can name a path of the server. *)
 val present
   :  runtime_root:string
   -> account_id:Authz_types.Provider_account_id.t
@@ -278,7 +274,7 @@ val replace
 
 (** [subscribe_written written] calls [written] after each write of a key
     ({!make_for}, {!replace_for}) and after each removal of the folder of the
-    keys ({!remove_for}, {!remove_keys}), whatever the call answers: a write
+    keys ({!remove}, {!remove_keys}), whatever the call answers: a write
     that failed may have left its file, and an exception or a cancellation
     of the call may have come after the change. It returns the removal of
     this subscription.

@@ -112,7 +112,7 @@ let test_refused_replacement_preserves_files =
 let test_http_key =
   with_root (fun _ root ->
     let home_kind = Files.No_home in
-    let present () = ok (Files.present_for ~home:home_kind ~runtime_root:root ~account_id:account) in
+    let present () = ok (Files.present ~runtime_root:root ~account_id:account) in
     check bool "no account initially" false (present ());
     ok (Files.make_for ~home:home_kind ~runtime_root:root ~account_id:account
           ~generation:first (key original));
@@ -123,7 +123,7 @@ let test_http_key =
     check bool "HTTP account has key files" true (present ());
     check bool "HTTP account has no client home" false (Sys.file_exists (home root account));
     check string "rotated HTTP key" rotated (read root account next);
-    ok (Files.remove_for ~home:home_kind ~runtime_root:root ~account_id:account);
+    rm root account;
     check bool "HTTP account removed" false (present ()))
 
 let test_private_home =

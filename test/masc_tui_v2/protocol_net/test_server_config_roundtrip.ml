@@ -590,8 +590,7 @@ let test_a_setting_says_what_it_holds () =
 
 (* The settings screen says when a save applies. The name of a preset or of an
    SSH server is the operator's own word, so [server] names no listener here,
-   and neither does the port of an SSH server. A save does not
-   publish the Skill snapshot. *)
+   and neither does the port of an SSH server. *)
 let test_a_save_names_when_its_table_applies () =
   List.iter
     (fun (key, expected) ->
@@ -608,7 +607,7 @@ let test_a_save_names_when_its_table_applies () =
     ; "egress.keepers.alpha.allow", Candle_cfg_api.Hot_reload
     ; "voice.tts.default_voice", Candle_cfg_api.Hot_reload
     ; "transport.https_port", Candle_cfg_api.Restart_required
-    ; "skills.available-list", Candle_cfg_api.Restart_required
+    ; "skills.available-list", Candle_cfg_api.Hot_reload
     ]
 ;;
 
@@ -888,9 +887,9 @@ enabled = true
           (Some "true") (Config_boot_overrides.get_opt env)))
 ;;
 
-(* The two tables a save says are in force at once: who reads Operator Keepers
-   is asked of the configuration the save published, and a deliberation loads
-   [fusion] as it starts. *)
+(* Three tables a save says are in force at once: who reads Operator Keepers
+   is asked of the configuration the save published, a deliberation loads
+   [fusion] as it starts, and a turn reads the Skill list the save published. *)
 let test_saved_readers_and_fusion_are_in_force () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -952,7 +951,24 @@ judge_system_prompt = "Judge."
     save_readers "admins";
     Alcotest.(check bool) "fusion before the save" true (fusion_enabled ());
     apply (Wc.Set_bool { table = "fusion"; key = "enabled"; value = false });
-    Alcotest.(check bool) "fusion after the save" false (fusion_enabled ()))
+    Alcotest.(check bool) "fusion after the save" false (fusion_enabled ());
+    let shown_skills () =
+      match Server_skill_snapshot_runtime.lookup ~base_path with
+      | Ok (Server_skill_snapshot_runtime.Ready { snapshot; config_path = _ }) ->
+        (match Skill_catalog_snapshot.config_state snapshot with
+         | Skill_catalog_snapshot.Configured { config; revision = _ } ->
+           Skill_source_config.available_list_to_string config.Skill_source_config.available_list
+         | Skill_catalog_snapshot.Config_rejected _ | Skill_catalog_snapshot.Config_unreadable _ ->
+           Alcotest.fail "the Skill settings were not read")
+      | Ok (Server_skill_snapshot_runtime.Not_registered | Server_skill_snapshot_runtime.Uninitialized) ->
+        Alcotest.fail "no Skill list was published"
+      | Error error -> Alcotest.fail (Server_skill_snapshot_runtime.error_to_string error)
+    in
+    List.iter
+      (fun value ->
+         apply (Wc.Set_scalar { table = "skills"; key = "available-list"; value });
+         Alcotest.(check string) ("Skill list after saving " ^ value) value (shown_skills ()))
+      [ "names"; "names-and-descriptions" ])
 ;;
 
 let test_connector_runtime_schema_validation_and_hot_sync () =

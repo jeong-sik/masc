@@ -1490,8 +1490,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                      after_text
                                  with
                                  | Ok receipt ->
-                                   committed_runtime_commit :=
-                                     Some (after_text, receipt.Runtime_config_projection.order);
+                                   committed_runtime_commit := Some (after_text, receipt);
                                    Workspace_dataset_event.announce
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
@@ -1663,16 +1662,38 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                     so owner-domain switch dispatch never nests inside the config file lock. *)
                  (match !committed_runtime_commit with
                   | None -> Ok response_json
-                  | Some (committed_text, commit_order) ->
-                    (match
-                       sync_runtime_connector_hot_reload
-                         ~base_path ~ops ~commit_order committed_text
-                     with
-                     | Ok () -> Ok response_json
-                     | Error detail ->
+                  | Some (committed_text, receipt) ->
+                    let connectors =
+                      sync_runtime_connector_hot_reload
+                        ~base_path
+                        ~ops
+                        ~commit_order:receipt.Runtime_config_projection.order
+                        committed_text
+                    in
+                    (* The file is replaced: a client that leaves now must not
+                       stop the Skill list from following it. *)
+                    let skills =
+                      Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+                        Server_skill_snapshot_runtime.apply_commit ~base_path receipt)
+                    in
+                    let failures =
+                      (match connectors with
+                       | Ok () -> []
+                       | Error detail -> [ "live connector sync failed: " ^ detail ])
+                      @
+                      match skills with
+                      | Ok (_ : Server_skill_snapshot_runtime.commit_application) -> []
+                      | Error error ->
+                        [ "the Skill list did not follow it: "
+                          ^ Server_skill_snapshot_runtime.error_to_string error
+                        ]
+                    in
+                    (match failures with
+                     | [] -> Ok response_json
+                     | _ :: _ ->
                        error_result
                          Env.Store_unavailable
-                         ("runtime.toml was saved, but live connector sync failed: " ^ detail)))
+                         ("runtime.toml was saved, but " ^ String.concat "; " failures)))
                | Ok (Error _ as err) -> err
                | Error detail ->
                  error_result

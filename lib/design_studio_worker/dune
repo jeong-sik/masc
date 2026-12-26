@@ -1,0 +1,26 @@
+(include_subdirs no)
+
+;; The Design Studio Lane Add-on worker. Keepers draw designs, and what they
+;; said is kept here: bytes by their SHA-256, the last number given out under
+;; each name, and rows that are only added. What becomes of the lines of a
+;; foundation is masc.design_lines_laws, which number a draft gets is
+;; masc.design_records_laws, and who comes into a design is
+;; masc.studio_arrangement_laws.
+
+(library
+ (name design_studio_worker)
+ (public_name masc.design_studio_worker)
+ ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  digestif
+  masc.addon_database
+  masc.addon_records
+  masc.argument_shape
+  masc.design_lines_laws
+  masc.design_records_laws
+  masc.sqlite_file
+  masc.string_util
+  masc.studio_arrangement_laws
+  unix
+  yojson))

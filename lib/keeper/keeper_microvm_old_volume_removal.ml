@@ -35,11 +35,12 @@ let recorded_keepers ~base_path =
     if Sys.file_exists directory then Error ("volume records: " ^ detail) else Ok []
   | names ->
     Ok
-      (List.filter_map
-         (fun name ->
-            Option.bind (Filename.chop_suffix_opt ~suffix:".json" name) (fun keeper_name ->
-              if Keeper_sandbox_microvm_work_volume.valid_volume_segment keeper_name then Some keeper_name else None))
-         (Array.to_list names))
+      (Array.to_list names
+       |> List.filter_map (fun name ->
+         let primary = Option.value (Filename.chop_suffix_opt ~suffix:".kept" name) ~default:name in
+         Filename.chop_suffix_opt ~suffix:".json" primary)
+       |> List.filter Keeper_sandbox_microvm_work_volume.valid_volume_segment
+       |> List.sort_uniq String.compare)
 ;;
 
 (* A path the operator said was gone may have a folder again. That is written, or
@@ -142,7 +143,7 @@ let left_volumes ~run ~timeout_sec ~base_path ~on_disk =
          match Record.load ~base_path ~keeper_name with
          | Error detail -> Either.Left (keeper_name, detail)
          | Ok record -> Either.Right (keeper_name, record))
-      (List.sort String.compare recorded)
+      recorded
   in
   let+ volumes =
     List.fold_right

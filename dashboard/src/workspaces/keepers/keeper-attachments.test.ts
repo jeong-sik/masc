@@ -451,7 +451,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const status = () => view.queryByTestId('attachment-chip')?.getAttribute('data-status')
     expect(status()).toBe('uploading')
     send()
-    fireEvent.keyDown(view.getByLabelText('Keeper 채팅 입력'), { key: 'Enter' })
+    fireEvent.keyDown(view.getByLabelText(KEEPER_CHAT_INPUT_LABEL), { key: 'Enter' })
     const progress = view.getByTestId('attachment-composer').querySelector('[aria-live="polite"]')
     expect(progress?.textContent?.trim()).toBeTruthy()
     expect(view.queryByRole('alert')).toBeNull()

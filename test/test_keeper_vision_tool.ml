@@ -302,8 +302,8 @@ let test_vision_env_knobs_are_bounded () =
   with_env "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_BASE_SEC" "2.0" (fun () ->
     with_env "MASC_KEEPER_VISION_CANDIDATE_BACKOFF_MAX_SEC" "1.0" (fun () ->
       assert_float_eq
-        "max backoff is at least base"
-        2.0
+        "a longer base does not lift the max backoff"
+        1.0
         (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ())))
 
 let test_missing_eio_context_is_runtime_failure () =

@@ -253,7 +253,8 @@ module KeeperVision : sig
   val candidate_backoff_max_sec_env : string
   val candidate_backoff_max_sec_toml_key : string
 
-  (** Max inter-candidate backoff, clamped to [base, 30] seconds. *)
+  (** Max inter-candidate backoff, clamped to [0, 30] seconds. The base
+      delay waits no longer than this either. *)
   val candidate_backoff_max_sec : unit -> float
 
   val max_dimension_env : string

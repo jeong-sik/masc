@@ -476,18 +476,17 @@ module KeeperVision = struct
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_base_sec_ceiling
   ;;
 
-  (** Upper bound for the per-candidate vision failover delay. Range: [base, 30]
-      seconds, so a typo cannot exceed the tool's cumulative deadline policy.
+  (** Upper bound for the per-candidate vision failover delay, the first one
+      included. Range: [0, 30] seconds, so a typo cannot exceed the tool's
+      cumulative deadline policy.
       The default is in the runtime.toml this build carries, under [[vision]].
 
       @category Timeouts @ops_class operator *)
   let candidate_backoff_max_sec () =
-    let base = candidate_backoff_base_sec () in
     get_float_nonneg
       ~default:(Shipped_runtime_toml.float candidate_backoff_max_sec_toml_key)
       candidate_backoff_max_sec_env
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_max_sec_ceiling
-    |> Float.max base
   ;;
 
   let max_dimension_env = "MASC_KEEPER_VISION_MAX_DIMENSION"

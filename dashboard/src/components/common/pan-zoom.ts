@@ -3,6 +3,8 @@
  * graph and the Pele diagram canvas.
  */
 
+import { reducedMotion } from '../../lib/user-prefs'
+
 export function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
@@ -44,11 +46,5 @@ export function computeCursorCenteredTransform(params: {
 }
 
 export function prefersReducedMotion(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement.getAttribute('data-reduce-motion') === 'on') {
-    return true
-  }
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  return false
+  return reducedMotion.peek()
 }

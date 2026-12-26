@@ -247,7 +247,10 @@ let installation_connections () =
 [world.outputs.counters]
 all_lanes = true
 [interface]
-presentation = '''{"readings":[{"lane_id":"stats","label":"Packets","path":["count"],"format":"number"}]}'''
+presentation = '''{"readings":[
+  {"lane_id":"stats","label":"Packets","path":["count"],"format":"number"},
+  {"lane_id":"stats","label":"Status","path":["url"],"format":"url"}
+]}'''
 |});
     let declare id run sources =
       let source_text = Printf.sprintf
@@ -265,7 +268,16 @@ presentation = '''{"readings":[{"lane_id":"stats","label":"Packets","path":["cou
       { run_id; keeper_name; installation_id="meter"; output_id="counters"; wake=false } in
     let patchbay : Masc.Patchbay_addon_impact.t =
       {inputs=[];outputs=[];references=[];complete=false} in
+    let row worker address : Masc.Lane_addon_types.row =
+      { id=worker; lane_id=worker ^ "/stats"; kind=Value; title="result"; observed_at=0.;
+        subject_id="sample"; clock=None; actor=None; fields=["url", `String address];
+        evidence=[]; related_ids=[] } in
+    let status = "https://example.org/status" in
+    let output : Masc.Lane_addon_types.output =
+      { rows=[row "other-worker" "https://elsewhere.example/"; row "selected" status;
+              row "selected" "https://example.org/?key=private"]; coverage=[] } in
     let data = Impact.installation ~declaration ~peers ~patchbay ~operator:true
+        ~observation:(Some ("selected", output))
         ~subscriptions:[subscription "hall" "reader";subscription "kiosk" "another"]
         ~schedules:["hourly"] ~complete:true in
     let names kind effect json =
@@ -279,6 +291,9 @@ presentation = '''{"readings":[{"lane_id":"stats","label":"Packets","path":["cou
     check bool "unreadable patch files prevent a complete answer" false
       Yojson.Safe.Util.(member "complete" data |> to_bool);
     let preview = Impact.preview declaration.package in
+    check (list string) "no live address before registration" [] (names "page" "provided" preview);
+    check (list string) "only a public URL on the selected worker's lane is a page"
+      [status] (names "page" "provided" data);
     check (list string) "saved consumers do not belong to a package" []
       (names "consumer" "dependent" preview);
     check (list string) "preview and installation expose the named output"

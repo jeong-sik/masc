@@ -5,7 +5,7 @@ module Sources = Lane_addon_sources
 module Hook = Lane_webhook_config
 
 type kind =
-  | Input | Output | Action | Tool | Screen | Endpoint | External
+  | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
 type effect = Provided | Dependent | Retained
@@ -13,7 +13,7 @@ type item = { kind : kind; name : string; detail : string option; effect : effec
 
 let kind_name = function
   | Input -> "input" | Output -> "output" | Action -> "action" | Tool -> "tool"
-  | Screen -> "screen" | Endpoint -> "endpoint" | External -> "external"
+  | Screen -> "screen" | Page -> "page" | Endpoint -> "endpoint" | External -> "external"
   | Patch_in -> "patch_in" | Patch_out -> "patch_out" | Patch -> "patch"
   | Consumer -> "consumer" | Storage -> "storage" | Capability -> "capability"
 
@@ -85,7 +85,11 @@ let package_items (p : Package.package) =
     item Tool name ~detail
   in
   let reading (r : Presentation.reading) =
-    item Screen r.label ~detail:(String.concat " / " (r.lane_id :: r.path))
+    let field = String.concat " / " (r.lane_id :: r.path) in
+    let detail = match r.format with
+      | Url -> "웹 페이지 · " ^ field
+      | Text | Boolean | Number | Json -> field in
+    item Screen r.label ~detail
   in
   let action (a : Presentation.row_action) =
     item Screen a.label ~detail:(a.lane_id ^ " · 행 명령")
@@ -172,7 +176,23 @@ let webhook ~operator ~installation_id (hook : Hook.t) =
       let origin = Uri.make ?scheme:(Uri.scheme uri) ?host:(Uri.host uri) ?port:(Uri.port uri) () in
       [port; item External (Uri.to_string origin) ~detail:(action_id ^ " · 경로와 매개변수 숨김")]
 
-let installation ~(declaration : Installation.declaration) ~peers
+let pages (package : Package.package) = function
+  | None -> []
+  | Some (instance_id, (output : Package.output)) ->
+      let page (spec : Presentation.reading) =
+        match spec.format with
+        | Text | Number | Boolean | Json -> []
+        | Url ->
+            let lane_id = instance_id ^ "/" ^ spec.lane_id in
+            List.filter_map (fun (row : Package.row) ->
+              if not (String.equal row.lane_id lane_id) then None else
+              match Presentation.value spec (`Assoc row.fields) with
+              | Ok (`String url) -> Some (item Page url ~detail:spec.label)
+              | Ok _ | Error _ -> None) output.rows
+      in
+      List.concat_map page package.presentation.readings
+
+let installation ~(declaration : Installation.declaration) ~peers ~observation
     ~(patchbay : Patchbay_addon_impact.t) ~subscriptions ~schedules ~operator ~complete =
   let d = declaration in
   let inputs, inputs_read = bindings d in
@@ -193,7 +213,7 @@ let installation ~(declaration : Installation.declaration) ~peers
      "desired_revision", `String d.revision]
   in
   json ~identity ~complete:(complete && inputs_read && peers_read && patchbay.complete)
-    ([menu] @ inputs @ package_items d.package
+    ([menu] @ pages d.package observation @ inputs @ package_items d.package
      @ List.concat_map (webhook ~operator ~installation_id:d.id) d.webhooks
      @ ports patchbay.inputs patchbay.outputs
      @ List.map patch patchbay.references @ consumers

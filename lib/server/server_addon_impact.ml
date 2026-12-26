@@ -50,6 +50,28 @@ let subscriptions ~config ~(context : Server_auth_context.caller_context)
       in
       List.filter visible rows, true
 
+(* A page is a worker observation. A previous incarnation, a worker still
+   running the old settings or a failed read cannot supply today's URL. *)
+let observation ~config ~access ~caller (d : Config.declaration) =
+  let page (r : Lane_addon_presentation.reading) = r.format = Url in
+  if not (d.enabled && List.exists page d.package.presentation.readings) then None
+  else
+    let current = Eio_context.run_on_owner_domain (fun () ->
+      let ready = (Lane_addon_exports.current_reading ~config ~access).ready in
+      List.filter_map (fun ((worker : Lane_addon_instance.entry), _) ->
+        match worker.configuration with
+        | Some owner when String.equal owner.id d.id && String.equal owner.revision d.revision
+                          && String.equal worker.run_id d.run_id && not worker.observation_failed ->
+            Some (worker.visibility, worker.instance_id, worker.output)
+        | Some _ | None -> None) ready)
+    in
+    match current with
+    | [visibility, id, output] when Result.is_ok
+        (Lane_addon_visibility.require_visibility_for_caller
+           ~access ~keeper_caller:caller ~scope:Keeper_access_scope.Private_read visibility) ->
+        Some (id, output)
+    | [] | [_] | _ :: _ :: _ -> None
+
 let read ~(config : Workspace.config) ~(context : Server_auth_context.caller_context) fields =
   let* installation_id = match fields with
     | ["installation_id", id] when String.trim id <> "" -> Ok id
@@ -80,5 +102,6 @@ let read ~(config : Workspace.config) ~(context : Server_auth_context.caller_con
     if operator then schedules ~config ~caller ~installation_id else [], false
   in
   let complete = snapshot.issues = [] && subscriptions_read && schedules_read in
-  Ok (Lane_addon_impact.installation ~declaration ~peers ~patchbay
+  let observation = observation ~config ~access ~caller declaration in
+  Ok (Lane_addon_impact.installation ~declaration ~peers ~patchbay ~observation
         ~subscriptions ~schedules ~operator ~complete)

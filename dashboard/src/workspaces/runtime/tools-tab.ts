@@ -489,6 +489,9 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
   return mapSkillsCatalogData(res.value.skills)
 }
 
+const refreshSkills = () =>
+  resourceCache.fetch<SkillsApiPayload>('runtime:skills', fetchSkillsCatalog, { reason: 'manual' })
+
 /**
  * What became of a save (`POST /api/v1/skills/editor/save`). After `saved_but_unpublished` the text was written
  * to SKILL.md, but the catalog that Keepers read does not hold it, and `reason` says why.
@@ -901,14 +904,19 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
     setSkillBusy(false)
     if (!res.ok) {
-      setBanner({
-        skill: savedKey,
-        text: res.error.kind === 'conflict_cas'
-          ? '스킬 리비전 충돌 (409) — 스킬 목록을 새로고침 후 다시 편집하세요.'
-          : res.error.kind === 'decode'
-            ? `저장 결과를 읽지 못했습니다. 스킬을 다시 열어 저장됐는지 확인하세요: ${res.error.message}`
-            : `스킬 저장 실패: ${res.error.message}`,
-      })
+      const { kind, message } = res.error
+      if (kind === 'conflict_cas') {
+        setBanner({ skill: savedKey, text: '스킬 리비전 충돌 (409) — 스킬 목록을 새로고침 후 다시 편집하세요.' })
+      } else if (kind === 'network' || kind === 'timeout' || kind === 'decode' || kind === 'server' || kind === 'aborted') {
+        // The file may have changed. Read the list without advancing the revision under the draft.
+        setBanner({
+          skill: savedKey,
+          text: `'${selectedSkill.identity.name}' 스킬의 저장 결과를 확인하지 못했습니다. 편집한 글을 먼저 복사해 두세요. 스킬 목록을 새로고침하고 다시 열어 확인하세요. ${message}`,
+        })
+        void refreshSkills()
+      } else {
+        setBanner({ skill: savedKey, text: `스킬 저장 실패: ${message}` })
+      }
       return
     }
     setBanner(null)
@@ -929,11 +937,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         ])
         break
     }
-    const refreshed = await resourceCache.fetch<SkillsApiPayload>(
-      'runtime:skills',
-      fetchSkillsCatalog,
-      { reason: 'manual' },
-    )
+    const refreshed = await refreshSkills()
     if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
     // The list then names another text of this Skill. A save on top of that one would replace it unread.
     if (save.status === 'saved_but_unpublished') return
@@ -1062,7 +1066,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       ${unpublishedSkills.map(({ key, name, reason }) => html`
         <div key=${key} role="alert" className="ap-error sev-warn">
-          ${`'${name}' 스킬을 파일에 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 원인을 해결하고 masc-tui에서 /skill refresh를 실행한 뒤 스킬을 다시 여세요. 그사이 파일이 바뀌었으면 바뀐 글이 열리니, 편집한 글을 먼저 복사해 두세요. 원인: ${reason}`}
+          ${`'${name}' 스킬을 파일에 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 다시 열면 다른 사람이 고친 글이 보일 수 있으니 편집한 글을 먼저 복사해 두세요. 원인을 해결하고 masc-tui에서 /skill refresh를 실행하세요. 스킬 목록을 새로고침한 뒤 스킬을 다시 여세요. 원인: ${reason}`}
         </div>
       `)}
       ${banner && html`
@@ -1223,13 +1227,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
             <div className="wka-h">
               <h3>스킬 목록 (${skillsList.length})</h3>
-              <${RefreshButton}
-                onRefresh=${() => resourceCache.fetch<SkillsApiPayload>(
-                  'runtime:skills',
-                  fetchSkillsCatalog,
-                  { reason: 'manual' },
-                )}
-              />
+              <${RefreshButton} onRefresh=${refreshSkills} />
             </div>
             ${skillsObs.kind === 'value' && html`
               <${SkillRejections} rows=${skillsObs.data.snapshot?.rejections ?? []} />

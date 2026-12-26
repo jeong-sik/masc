@@ -106,7 +106,7 @@ Operational meaning:
   disk under the config write lock. Full-source editor saves enter through
   `Runtime_config_commit.save_config_text_if_current`, comparing `expected_source_path` and
   `expected_source_revision` under the config write lock before validating and committing.
-  **Read again**, which the Models screen of a running server offers when the file has
+  **Reload**, which the Models screen of a running server offers when the file has
   changed, sends the revision of the file on disk and no changes, which commits that
   file as it is. A hand edit takes effect there or at the next restart.
 - `[[media_readers]]` follows that same publication path. Captured declaration
@@ -129,7 +129,7 @@ Operational meaning:
   closed instead of falling back to stale JSON.
 - Path selection is still tied to cached config-root resolution.
 - Changes to accounts, services, orders and jobs apply through a committed
-  write, at **Read again**, or at restart; a plain file edit does not reach the
+  write, at **Reload**, or at restart; a plain file edit does not reach the
   next turn.
 - A server that refuses the accounts or the orders of the file runs no Keepers.
   The first committed write starts them — from the Dashboard **Models** screen,

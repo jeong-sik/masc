@@ -42,7 +42,7 @@ binding_schema = '''{
       "description": "Always empty: questions come from the records the quiz reads through binding.records."},
     "language": {"type": "string", "minLength": 1,
       "description": "The language every question is written in, such as ko"},
-    "timezone": {"type": "string", "minLength": 1,
+    "timezone": {"type": "string", "format": "iana-time-zone", "minLength": 1,
       "description": "The operator's IANA time zone, such as Asia/Seoul. A later local day in it is what makes a re-ask count for R."},
     "records": {
       "type": "array",

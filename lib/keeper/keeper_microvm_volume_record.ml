@@ -860,16 +860,19 @@ let deleted ~volume =
   Option.map (fun record -> { record with leftovers = without volume record.leftovers })
 ;;
 
-let origin_gone ~volume =
+let mark_origin ~volume ~origin_gone =
   Option.map (fun record ->
     { record with
       leftovers =
         List.map
           (fun row ->
-             if String.equal row.left_volume volume then { row with origin_gone = true } else row)
+             if String.equal row.left_volume volume then { row with origin_gone } else row)
           record.leftovers
     })
 ;;
+
+let origin_gone ~volume = mark_origin ~volume ~origin_gone:true
+let origin_returned ~volume = mark_origin ~volume ~origin_gone:false
 
 let origin_seen ~base_path record =
   match of_this_folder ~base_path record with

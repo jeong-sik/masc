@@ -33,11 +33,17 @@ let modal (m : Model.t) =
   match m.inline_modal with Some draft -> draft | None -> Alcotest.fail "no declaration form"
 
 let focus field m =
-  let draft = modal m in
-  let matches (f : Model.modal_form_field) = String.equal f.key field in
-  match List.find_index matches draft.fields with
-  | None -> Alcotest.failf "missing input %s" field
-  | Some active_field -> { m with inline_modal = Some {draft with active_field} }
+  let rec next remaining current =
+    let draft = modal current in
+    match List.nth_opt draft.fields draft.active_field with
+    | Some input when String.equal input.key field -> current
+    | Some _ when remaining > 0 ->
+        let moved, commands = key current Keymap.Input.Tab in
+        Alcotest.(check bool) "Tab never submits a declaration" false (posted commands);
+        next (remaining - 1) moved
+    | Some _ | None -> Alcotest.failf "unreachable input %s" field
+  in
+  next (List.length (modal m).fields) m
 
 let change field value m =
   let focused = focus field m in

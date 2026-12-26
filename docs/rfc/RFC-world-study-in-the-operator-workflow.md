@@ -19,6 +19,9 @@ related: ["operator-quiz-lane", "the-operator-quiz-runs-on-patchbay-cables-and-o
 - 설치마다 읽을 자료, 출제 언어, 날짜를 나눌 시간대를 고른다.
   Wiki, Board, 공유 World Memory, 게시한 Artifact, Task, Goal, 저장소와 PR이 대상이다.
   원문은 지정한 모델에 갈 수 있다. 비공개 자료는 따로 고른다.
+  두 화면 모두 내장 패키지를 등록할 때 처음에는 자료를 선택하지 않는다.
+  TUI의 자료 선택은 내장 Quiz의 설치 정보에만 붙는다.
+  같은 이름의 외부 패키지와 직접 편집하는 기존 설치에는 적용하지 않는다.
 - 설치가 선언한 모델 작업 중 설정이 없는 것만 연결한다.
   설치 ID와 출력 이름으로 Models의 작업을 찾는다.
   운영자는 기존 모델 순서를 고르고 서비스와 모델 목록을 확인한다.

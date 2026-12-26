@@ -158,9 +158,9 @@ val validate_config_text :
     source validation, config materialization, dispatch-cap validation and
     exact-output registry preparation — without writing or mutating the
     active registry. Preview endpoints call this so [can_save] reflects the
-    same rejection {!save_config_text} enforces. Returns [Ok ()] when the text would be accepted for save;
-    [Error msg] with the reason otherwise. The reason names the file as
-    [called], its path when left out: an HTTP answer carries no path.
+    same rejection {!save_config_text} enforces. Returns [Ok ()] when the text
+    can be saved or [Error msg] with the reason. The reason names the file as
+    [called] or, if omitted, its path. An HTTP answer carries no path.
     [key_files] is {!Runtime_config_check.Are_here} when left out. *)
 
 val preview_config_text :

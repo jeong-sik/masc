@@ -1191,7 +1191,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
-  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
+    ? { kind: 'rack' } : { kind: 'module', installationId: selectedModule?.installationId ?? null })
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1465,7 +1466,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
     inspected?.instance_id, inspected?.applied_revision, selectedInstance?.incarnation, pages,
     configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
   ])
-  const logId = manual ? selectedInstance.instance_id : selectedModule?.installationId
+  const historyMatches = showPast && selectedInstance?.runtime_presence === 'retained'
+    && (selectedId !== null ? selectedId === selectedInstance.instance_id
+      : props.entityId === undefined || props.entityId === selectedInstance.instance_id
+        || (addressedDeclared && owner?.id === props.entityId && addressedInstanceId === selectedInstance.instance_id))
+  const manualLogs = manual || (historyMatches && selectedInstance.configuration === null)
+  const logId = manualLogs ? selectedInstance?.instance_id : historyMatches ? owner?.id : selectedModule?.installationId
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1955,8 +1961,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
-      ${canAdminAddons && selectionMatches && logId && html`
-        <${AddonInstallationLogs} key=${JSON.stringify([epoch, manual, logId])} installationId=${logId} manual=${manual} />
+      ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
+        <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
+          installationId=${logId} manual=${manualLogs} />
       `}
       ${detailVisible && target && html`
         <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
@@ -2013,7 +2020,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
+      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
           다른 모듈에 열린 Add-on 질문 ${scopedAsks.otherCount}건이 있습니다.
         </div>

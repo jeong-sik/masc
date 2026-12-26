@@ -68,16 +68,17 @@ describe('groupCatalogPackages', () => {
 describe('scopeAsksForModule', () => {
   const asks = [makeAsk('decl-a', 'ask-1'), makeAsk('decl-b', 'ask-2'), makeAsk('decl-a', 'ask-3')]
 
-  it('returns all asks when installationId is null (whole-rack or undeclared)', () => {
-    expect(scopeAsksForModule(asks, null)).toEqual({ visible: asks, otherCount: 0 })
+  it('exposes the whole rack only when no individual module is being inspected', () => {
+    expect(scopeAsksForModule(asks, { kind: 'rack' })).toEqual({ visible: asks, otherCount: 0 })
+    expect(scopeAsksForModule(asks, { kind: 'module', installationId: null })).toEqual({ visible: [], otherCount: 3 })
   })
 
   it('filters asks to the selected declaration_id and counts other modules asks', () => {
-    const scoped = scopeAsksForModule(asks, 'decl-a')
+    const scoped = scopeAsksForModule(asks, { kind: 'module', installationId: 'decl-a' })
     expect(scoped.visible.map((a) => a.ask_id)).toEqual(['ask-1', 'ask-3'])
     expect(scoped.otherCount).toBe(1)
 
-    const none = scopeAsksForModule(asks, 'decl-c')
+    const none = scopeAsksForModule(asks, { kind: 'module', installationId: 'decl-c' })
     expect(none.visible).toEqual([])
     expect(none.otherCount).toBe(3)
   })

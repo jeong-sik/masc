@@ -96,13 +96,13 @@ export interface ScopedAsks {
   readonly otherCount: number
 }
 
-/** Filter open Lane-Addon asks to the picked declaration when `installationId` is non-null. */
+/** A manual worker has no declaration and cannot own an installation question. */
 export function scopeAsksForModule(
   asks: readonly LaneAddonAskRow[],
-  installationId: string | null,
+  scope: { readonly kind: 'rack' } | { readonly kind: 'module'; readonly installationId: string | null },
 ): ScopedAsks {
-  if (installationId === null) return { visible: asks, otherCount: 0 }
-  const visible = asks.filter((ask) => ask.declaration_id === installationId)
+  if (scope.kind === 'rack') return { visible: asks, otherCount: 0 }
+  const visible = asks.filter((ask) => ask.declaration_id === scope.installationId)
   return { visible, otherCount: asks.length - visible.length }
 }
 

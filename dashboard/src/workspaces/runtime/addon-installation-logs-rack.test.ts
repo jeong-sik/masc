@@ -36,7 +36,7 @@ it('reads an explicitly selected manual worker by instance ID without looking up
     if (url.pathname === '/api/v1/lane-addons/impact') impacts.push(url.href)
     if (isLogsReadGqlUrl(url.href)) {
       reads.push(logsReadVariables(url.href))
-      return Response.json({ data: logsReadData([{ message: 'output of direct-two' }]) })
+      return Response.json({ data: logsReadData([{ message: 'output of direct-two', detailsJson: '{"installation_id":"direct-two"}' }]) })
     }
     return Response.json({})
   })
@@ -48,6 +48,36 @@ it('reads an explicitly selected manual worker by instance ID without looking up
   await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: 'direct-two' }]))
   await screen.findByText('output of direct-two')
   expect(impacts).toEqual([])
+})
+
+it.each([
+  { owner: null, logId: 'last-worker' },
+  { owner: { id: 'former-installation', revision: 'rev' }, logId: 'former-installation' },
+])('reads retained records by their original owner $logId', async ({ owner, logId }) => {
+  authSession.value = makeSignedInSession()
+  const reads: unknown[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
+      configuration: { directory: '/config', complete: true, issues: [], declarations: [] },
+      instances: [{
+        instance_id: 'last-worker', configuration: owner, runtime_presence: 'retained', addon_id: 'shared',
+        title: 'Previous', incarnation: 'first', run_id: 'run', revision: 'rev', phase: { kind: 'detached' },
+        stopping: false, rows_count: 0, observation_seq: 1, action_schema: null,
+      }],
+    }, { url: url.href }))
+    if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
+    if (isLogsReadGqlUrl(url.href)) {
+      reads.push(logsReadVariables(url.href))
+      return Response.json({ data: logsReadData([]) })
+    }
+    return Response.json({})
+  })
+  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="last-worker"
+    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
+  card.open = true
+  await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: logId }]))
 })
 
 it('retires an open log card when a missing link falls back to the previous installation', async () => {

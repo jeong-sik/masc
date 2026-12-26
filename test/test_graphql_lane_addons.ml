@@ -295,6 +295,31 @@ let test_include_retained_chooses_the_instances () =
   Alcotest.(check (list string))
     "a live read after a whole one stays live" [] (ids "liveAgain")
 
+let test_operator_record_readers () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun _ ->
+  let open Yojson.Safe.Util in
+  let fields = Yojson.Safe.from_string detached_binding |> to_assoc in
+  let grants = `Assoc ["sources", `List []; "records", `List []] in
+  let binding = `Assoc (("binding", grants) :: List.remove_assoc "binding" fields) in
+  let instance_id = binding |> member "instance_id" |> to_string in
+  (match Lane_addon_store.save_binding (Lane_addon_store.of_config config) ~instance_id binding with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let pat_binding = Authz_types.Pat_binding.Pat {
+      Authz_types.Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None } in
+  let client = Masc_test_deps.gate_caller ~role:Masc_domain.Admin ~pat_binding "test-operator" in
+  let ids caller =
+    let json = exec_ok ~config ~caller
+        "{ laneAddons { ... on LaneAddonsSnapshot { instances { instanceId } } } }" in
+    Alcotest.(check int) "list is readable" 0 (List.length (error_list json));
+    json |> member "data" |> member "laneAddons" |> member "instances" |> to_list
+    |> List.map (fun item -> item |> member "instanceId" |> to_string) in
+  Alcotest.(check (list string)) "an operator reads a retained record binding"
+    [instance_id] (ids (Masc_test_deps.operator_caller ()));
+  Alcotest.(check (list string)) "operator Keeper access does not include an operator's answers"
+    [] (ids client)
+
 let test_inspect_unavailable_is_request_scoped () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let module Schema = Gql_field_error.Schema in
@@ -946,6 +971,8 @@ let () =
             test_missing_webhook_scope
         ; Alcotest.test_case "includeRetained chooses the instances" `Quick
             test_include_retained_chooses_the_instances
+        ; Alcotest.test_case "a Keeper management PAT cannot read private records" `Quick
+            test_operator_record_readers
         ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"

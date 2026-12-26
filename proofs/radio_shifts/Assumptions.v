@@ -27,5 +27,5 @@ Print Assumptions who_took_the_shift_presents.
 Print Assumptions who_let_go_is_not_called_back.
 Print Assumptions nobody_has_two_microphones.
 Print Assumptions the_timetables_presenter_is_enough.
-Print Assumptions a_tick_does_not_change_who_presents.
+Print Assumptions tidying_one_shift_preserves_the_presenter.
 Print Assumptions a_presenter_enters_once.

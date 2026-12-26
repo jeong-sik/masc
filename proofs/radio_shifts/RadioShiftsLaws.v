@@ -1238,9 +1238,9 @@ Proof.
   unfold released_before. cbn [find]. rewrite Hd. reflexivity.
 Qed.
 
-(** Whoever asks between two ticks hears what the next one will say: a tick
-    changes the shift of the channel, and not who presents. *)
-Theorem a_tick_does_not_change_who_presents :
+(** Tidying this shift preserves its presenter for the same bookings. A
+    full tick can also complete other shifts and thus change the bookings. *)
+Theorem tidying_one_shift_preserves_the_presenter :
   forall (plan : timetable) may book before channel t k s,
     plan (sh_channel k) (sl_start t) = Some t -> sh_start k = sl_start t ->
     made_on_the_air k -> expected (sh_status k) = true ->

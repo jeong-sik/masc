@@ -84,6 +84,11 @@ type owner_command =
       }
   | Move_queued_operation_to_end of { operation_id : string }
   | Cancel_queued_operation of { operation_id : string }
+  | Retry_direct_preparation of
+      { operation_id : string
+      ; expected_revision : int64
+      ; execution_digest : string
+      }
   | Run_next_operation of
       { operation_id : string
       ; priority_predecessors : string list

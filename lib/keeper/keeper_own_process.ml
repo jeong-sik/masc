@@ -64,6 +64,12 @@ type _ command =
       -> unit command
   | Move_queued_operation_to_end : Keeper_chat_operation.Operation_id.t -> unit command
   | Cancel_queued_operation : Keeper_chat_operation.Operation_id.t -> unit command
+  | Retry_direct_preparation :
+      { operation_id : Keeper_chat_operation.Operation_id.t
+      ; expected_revision : int64
+      ; execution_digest : string
+      }
+      -> unit command
   | Run_next_operation :
       { operation_id : Keeper_chat_operation.Operation_id.t
       ; priority_predecessors : Keeper_chat_operation.Operation_id.t list

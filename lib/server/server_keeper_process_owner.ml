@@ -64,6 +64,10 @@ let command_to_wire : type a. a Own.command -> (Wire.owner_command, string) resu
     Ok (Move_queued_operation_to_end { operation_id = id operation_id })
   | Cancel_queued_operation operation_id ->
     Ok (Cancel_queued_operation { operation_id = id operation_id })
+  | Retry_direct_preparation { operation_id; expected_revision; execution_digest } ->
+    Ok
+      (Retry_direct_preparation
+         { operation_id = id operation_id; expected_revision; execution_digest })
   | Run_next_operation { operation_id; priority_predecessors; interrupt_token } ->
     Ok
       (Run_next_operation
@@ -216,6 +220,7 @@ let answer_of_wire
      | Edit_queued_operation _, Operation_changed -> Ok ()
      | Move_queued_operation_to_end _, Operation_changed -> Ok ()
      | Cancel_queued_operation _, Operation_changed -> Ok ()
+     | Retry_direct_preparation _, Operation_changed -> Ok ()
      | Run_next_operation _, Next_operation Run_next_paused -> Ok Slot.Run_next_paused
      | Run_next_operation _, Next_operation (Run_next_applied { signalled; interrupt_error }) ->
        Ok (Slot.Run_next_applied { signalled; interrupt_error })
@@ -238,6 +243,9 @@ let answer_of_wire
        , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Cancel_queued_operation _
+       , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       other ()
+     | ( Retry_direct_preparation _
        , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Run_next_operation _
@@ -340,6 +348,11 @@ let run_command ~base_path ~keeper_name (command : Wire.owner_command) : Wire.ow
     | Cancel_queued_operation { operation_id } ->
       let* operation_id = parsed (Operation_id.of_string operation_id) in
       Registry.cancel_queued_operation ~base_path ~keeper_name operation_id |> answered changed
+    | Retry_direct_preparation { operation_id; expected_revision; execution_digest } ->
+      let* operation_id = parsed (Operation_id.of_string operation_id) in
+      Registry.retry_direct_preparation ~base_path ~keeper_name ~operation_id ~expected_revision
+        ~execution_digest
+      |> answered changed
     | Run_next_operation { operation_id; priority_predecessors; interrupt_token } ->
       let* operation_id = parsed (Operation_id.of_string operation_id) in
       let* priority_predecessors = parsed (each Operation_id.of_string priority_predecessors) in

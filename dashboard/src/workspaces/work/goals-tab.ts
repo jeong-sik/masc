@@ -32,6 +32,9 @@ import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/G
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalConfirm } from './goal-confirm'
 import { GoalLatestMeasurement } from './goal-evidence'
+import {
+  GoalMeasurementEntry, measured, recordMeasurement, type MeasurementDraft, type MeasurementRequest,
+} from './goal-measurement-entry'
 import { GoalEditor } from './goal-editor'
 import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
 import { randomUuid } from '../../lib/uuid'
@@ -352,12 +355,13 @@ function phaseFilterLabel(filter: GoalPhaseFilter): string {
   return goalPhaseLabel(filter)
 }
 
-interface TransitionDraft {
+interface GoalDraft {
   readonly note: string
   readonly proof: ProofDraft | null
+  readonly measurement: MeasurementDraft | null
 }
 
-const emptyDraft: TransitionDraft = { note: '', proof: null }
+const emptyDraft: GoalDraft = { note: '', proof: null, measurement: null }
 
 function actionLabel(action: PhaseAction): string {
   switch (action) {
@@ -470,23 +474,22 @@ export function GoalsTab(props: GoalsTabProps) {
   const editingGoal = editor?.kind === 'edit' && goalsCurrent
     ? goals.find(goal => goal.id === editor.goal.id) : null
 
-  // A response can arrive while another Goal is open. The two forms
-  // acknowledge their own input independently, on the Goal that sent it.
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, TransitionDraft>>(() => new Map())
+  // Each form acknowledges its own input on the Goal that sent it.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, GoalDraft>>(() => new Map())
   const draftKey = (goalId: string) => JSON.stringify([epoch, goalId])
-  const changeDraft = (goalId: string, change: Partial<TransitionDraft>) => {
+  const changeDraft = (goalId: string, change: Partial<GoalDraft>) => {
     const key = draftKey(goalId)
     setDrafts(previous => {
       const draft = { ...(previous.get(key) ?? emptyDraft), ...change }
       const next = new Map(previous)
-      if (draft.proof || draft.note) next.set(key, draft)
+      if (draft.proof || draft.note || draft.measurement) next.set(key, draft)
       else next.delete(key)
       return next
     })
   }
-  const transition = useOneWrite<GoalAction>()
+  const goalWrite = useOneWrite<GoalAction | 'measure'>()
   const [otherAction, setOtherAction] = useState<string | null>(null)
-  const actionBusy = transition.running ?? otherAction
+  const actionBusy = goalWrite.running ?? otherAction
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
   const [confirmFailure, setConfirmFailure] = useState<{ readonly goalId: string; readonly reason: string } | null>(null)
 
@@ -579,9 +582,9 @@ export function GoalsTab(props: GoalsTabProps) {
     void loadData('manual')
   }
 
-  const handleTransition = (goal: GoalItem, input: ProofRequest | PhaseRequest) => {
+  const handleGoalWrite = (goal: GoalItem, input: ProofRequest | PhaseRequest | MeasurementRequest) => {
     if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
-    void transition.run(input.action, async wanted => {
+    void goalWrite.run(input.action, async wanted => {
       setActionFeedback(null)
       const wsRes = await readWorkspacePrecondition()
       if (!wanted() || !canWriteWorkspaceContent(authSession.peek())) return
@@ -595,14 +598,19 @@ export function GoalsTab(props: GoalsTabProps) {
         return reportFailure('목표 정보가 변경되었습니다. 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
       }
       if (!wsRes.ok) return reportFailure(wsRes.error.message)
-      const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
-        goal_id: goal.id,
-        ...input,
-        expected_workspace: wsRes.value,
-      })
+      const res = input.action === 'measure'
+        ? await recordMeasurement(goal.id, input, wsRes.value)
+        : await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
+            goal_id: goal.id, ...input, expected_workspace: wsRes.value,
+          })
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
         reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message, input.evidence_refs) : res.error.message)
+      } else if (input.action === 'measure') {
+        if (measured(res.value, goal.id, input)) {
+          if (wanted()) changeDraft(goal.id, { measurement: null })
+          pushShellToast(`${goal.title} · 측정값을 기록했습니다.`, 'success')
+        } else reportFailure('저장 결과를 확인하지 못했습니다. 다시 보내기 전에 최근 측정을 확인하세요.')
       } else if (input.action === 'request_complete') {
         const id = proofReceipt(res.value, goal.id, input)
         if (id) {
@@ -1005,6 +1013,12 @@ export function GoalsTab(props: GoalsTabProps) {
             ${selectedDetailRef && html`
               <${GoalLatestMeasurement} goal=${selectedDetailRef} onNavigate=${props.onNavigate} />
             `}
+            ${canWriteGoals && html`<${GoalMeasurementEntry}
+              key=${draftKey(selectedGoal.id)} revision=${selectedGoal.criterionRevision}
+              current=${goalsCurrent} busy=${actionBusy !== null}
+              draft=${draft.measurement}
+              setDraft=${(measurement: MeasurementDraft | null) => changeDraft(selectedGoal.id, { measurement })}
+              request=${(body: MeasurementRequest) => handleGoalWrite(selectedGoal, body)} />`}
           </section>
 
           <${WorkMaterials} key=${`${epoch}:${selectedGoal.id}`}
@@ -1017,7 +1031,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 draft=${draft.proof}
                 setDraft=${(proof: ProofDraft | null) => changeDraft(selectedGoal.id, { proof })}
                 busy=${actionBusy !== null} current=${goalsCurrent}
-                request=${(body: ProofRequest) => handleTransition(selectedGoal, body)} />
+                request=${(body: ProofRequest) => handleGoalWrite(selectedGoal, body)} />
             `}
             <input
               type="text"
@@ -1037,7 +1051,7 @@ export function GoalsTab(props: GoalsTabProps) {
                     type="button"
                     className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : 'btn-ghost'}
                     disabled=${!request || actionBusy !== null || !goalsCurrent}
-                    onClick=${() => { if (request) handleTransition(selectedGoal, request) }}
+                    onClick=${() => { if (request) handleGoalWrite(selectedGoal, request) }}
                   >
                     ${actionBusy === act ? '처리 중…' : actionLabel(act)}
                   </button>

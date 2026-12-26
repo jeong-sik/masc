@@ -936,7 +936,7 @@ function mapCheckRun(run: RelayCheckRun): PatchbayCheckRun {
     keeper: run.keeper,
     task: run.task,
     runner: run.runner,
-    artifacts: [...run.artifacts],
+    artifacts: run.artifacts == null ? null : [...run.artifacts],
     startedAt: run.startedAt,
     timeoutSec: run.timeoutSec,
   }
@@ -958,7 +958,7 @@ function mapCheckRun(run: RelayCheckRun): PatchbayCheckRun {
           ending: mapCheckRunEnding(status.ending),
           failedSteps: [...status.failedSteps],
           progress: status.progress == null ? null : mapCheckRunProgress(status.progress),
-          sentence: status.sentence,
+          sentence: status.sentence ?? null,
         },
       }
     default:

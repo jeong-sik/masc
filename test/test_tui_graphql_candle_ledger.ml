@@ -83,8 +83,9 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ()) path =
     Option.map Yojson.Safe.from_string (Uri.get_query_param uri "variables")
   in
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?variables_json
-      ~allow_mutations:false ~query ()
+    Masc_test_graphql.handle_query ~config ~caller
+      ~reads_keeper:(Fun.const false) ?variables_json ~allow_mutations:false
+      ~query ()
   in
   (match resp.status with
    | `OK -> ()

@@ -37,7 +37,7 @@ let key : Seat.role -> G.node = function
   | First_judge (label, _) -> Seat (Judge_seat (First label))
   | Final_judge _ -> Seat (Judge_seat Single)
 
-let check ~utilities ~cables =
+let check ~utilities ~cables ~placed =
   let seats = members utilities in
   let stages = Ids.of_seq (List.to_seq seats) in
   let declared = presets ~utilities in
@@ -81,6 +81,7 @@ let check ~utilities ~cables =
   in
   let check_all f = List.fold_left (fun result x -> Result.bind result (fun () -> f x)) (Ok ()) in
   let* () = unique [] seats in
+  let* () = check_all check_address placed in
   let* () = check_all check_cable cables in
   check_all check_boundaries declared
 

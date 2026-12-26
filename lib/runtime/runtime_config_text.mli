@@ -35,13 +35,9 @@ type route_reference =
   | Keeper_assignment of string  (** [\[runtime.assignments\].<keeper>] *)
   | Default_runtime  (** [\[runtime\].default] *)
   | Spare_lane  (** [\[runtime\].spare] *)
-  | Fusion_seat of
-      { preset : string
-      ; seat : Fusion_policy.seat_kind
-      }  (** a seat of [\[fusion.presets.<preset>\]] *)
 
 val route_reference_to_string : route_reference -> string
-(** The operator's name for the place, e.g. [\[fusion.presets.trio\].judge]. *)
+(** The operator's name for the place. *)
 
 val contains_newline : string -> bool
 
@@ -76,15 +72,5 @@ val remove_own_exec_ssh_endpoint_text :
     another Keeper's declaration names the endpoint is the caller's to know:
     the registry does not hold it. Pure. *)
 
-val lane_references :
-  Runtime_schema.config -> (string * Fusion_policy.seat_kind * string) list ->
-  lane_id:string -> route_reference list
-val fusion_seats : route_reference list -> string list
-(** The Fusion seats among them, each as [<preset>.<seat>], e.g.
-    [trio.judge]. *)
-val lane_edit_toml : string -> (Otoml.t, string) result
-val lane_fusion_seats :
-  Otoml.t -> lane_id:string -> ((string * Fusion_policy.seat_kind * string) list, string) result
-val rename_fusion_seats :
-  string -> Otoml.t -> route_reference list -> lane_id:string -> new_lane_id:string ->
-  (string, string) result
+val order_references : Runtime_schema.config -> order:string -> route_reference list
+(** The assignments, default and spare that name this order. *)

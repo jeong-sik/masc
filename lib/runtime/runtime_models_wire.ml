@@ -431,13 +431,12 @@ let reference_fields references : json_fields =
     List.filter_map
       (function
         | Text.Keeper_assignment keeper -> Some keeper
-        | Default_runtime | Spare_lane | Fusion_seat _ -> None)
+        | Default_runtime | Spare_lane -> None)
       references
   in
   [ "keepers", texts keepers
   ; "default", flag (List.mem Text.Default_runtime references)
   ; "spare", flag (List.mem Text.Spare_lane references)
-  ; "fusion_seats", texts (Text.fusion_seats references)
   ]
 ;;
 

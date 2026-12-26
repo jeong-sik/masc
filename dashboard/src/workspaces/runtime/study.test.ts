@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { addonAsks, decodeLaneAddonAsksResponse } from '../../api/addon-asks'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
+import { StudyHost } from '../../shell/study-host'
+import { inboxPendingCount, resetShellStateForTests } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { readStudyRows } from './study-results'
+import { openQuestion, progressOf, studyWindow } from './study-session'
+
+const address = {
+  instance_id: 'live-7', questions_lane: 'quiz/questions', topics_lane: 'quiz/topics', measures_lane: 'quiz/measures',
+  scorecard_lane: 'quiz/scorecard', sessions_lane: 'quiz/sessions', review_lane: 'quiz/review',
+}
+const base = { mode: 'single', free_text: { allowed: true } }
+const quiz = {
+  declaration_id: 'study-a', title: '설계 퀴즈', ask_id: 's01-ask', asked_at: 100, context: null, study: address,
+  questions: [
+    { ...base, question_id: 'q1', header: '기록', prompt: '무엇을 기록할까요?', mode: 'multi',
+      choices: [{ choice_id: 'a', label: '사실', description: null }, { choice_id: 'b', label: '계획', description: null }] },
+    { ...base, question_id: 'q2', header: '이유', prompt: '선택한 이유를 설명하세요.', choices: [] },
+    { ...base, question_id: 'q3', header: '복습', prompt: '어떤 자료를 볼까요?', choices: [] },
+  ],
+}
+const decoded = decodeLaneAddonAsksResponse({ asks: [quiz] }).asks[0]!
+
+// Same generated observation used to check the package and terminal.
+const observation: unknown = JSON.parse(readFileSync(resolve(__dirname,
+  '../../../../test/fixtures/operator_quiz/grading/observation.json'), 'utf8'))
+if (!isRecord(observation) || !Array.isArray(observation.rows)) throw new Error('grading fixture has no rows')
+const rows = observation.rows.map((row: unknown) => {
+  if (!isRecord(row) || typeof row.lane_id !== 'string') throw new Error('invalid grading fixture row')
+  return { ...row, lane_id: `${address.instance_id}/${row.lane_id}` }
+})
+const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: quiz.declaration_id }, stopping: false }
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value),
+  { status, headers: { 'content-type': 'application/json' } })
+
+describe('an operator in another workspace tab', () => {
+  const originalFetch = globalThis.fetch
+  let open: readonly unknown[]
+  let sent: unknown[]
+  let record: () => Response
+  let graded: boolean
+  let changed: boolean
+  let reads: number
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resetShellStateForTests()
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
+    open = [quiz]
+    sent = []
+    reads = 0
+    changed = false
+    graded = false
+    record = () => {
+      open = []
+      return json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 3, told: null })
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/api/v1/lane-addons/ask-answer') {
+        sent.push(JSON.parse(String(init?.body)))
+        return record()
+      }
+      if (path === '/api/v1/lane-addons/asks') return json({ asks: open })
+      if (path === '/api/v1/lane-addons?instance_id=live-7') {
+        reads++
+        return json({ instances: [changed ? { ...instance, configuration: { id: 'other' } } : instance], rows: graded ? rows : [] })
+      }
+      return json({}, 404)
+    }) as typeof fetch
+  })
+  afterEach(() => {
+    cleanup()
+    stopObserverStream()
+    resetObserverStateForTests()
+    bumpSessionEpoch()
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resourceCache.clearAll()
+    globalThis.fetch = originalFetch
+  })
+
+  it('announces a new round without taking focus, resumes a draft and follows a late grade', async () => {
+    open = []
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const events = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
+    const observer = startObserverStream({ autoReconnect: false, fetchImpl: async () => new Response(events, { headers: observerHeaders }) })
+    const notice = (fields: Record<string, string>) => {
+      const data = JSON.stringify({ type: 'workspace_dataset_changed', ...fields })
+      stream.enqueue(new TextEncoder().encode(`data: ${data}\n\n`))
+    }
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      const view = render(html`<input aria-label="진행 중인 작업" /><${StudyHost} />`)
+      await waitFor(() => expect(addonAsks.value.kind).toBe('value'))
+      const count = inboxPendingCount.value
+      const outside = view.getByLabelText('진행 중인 작업')
+      outside.focus()
+      open = [quiz]
+      notice({ dataset: 'dashboard_observation', topic: 'installation_asks' })
+      const start = await view.findByRole('button', { name: '바로 풀기' })
+      expect(document.activeElement).toBe(outside)
+      expect(inboxPendingCount.value).toBe(count + 1)
+      fireEvent.click(start)
+      const round = within(await view.findByRole('dialog'))
+      expect(reads).toBe(0)
+      expect(round.queryByRole('button', { name: '제출하고 풀이 보기' })).toBeNull()
+      fireEvent.click(round.getByRole('button', { name: '계획' }))
+      fireEvent.click(round.getByRole('button', { name: '사실' }))
+      fireEvent.click(round.getByRole('button', { name: /다음 문제/ }))
+      fireEvent.input(round.getByRole('textbox'), { target: { value: ' facts, I think ' } })
+      fireEvent.click(round.getByRole('button', { name: '나중에 계속' }))
+      expect(sent).toEqual([])
+      fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
+      const resumed = within(await view.findByRole('dialog'))
+      expect(resumed.getByRole<HTMLTextAreaElement>('textbox').value).toBe(' facts, I think ')
+      fireEvent.click(resumed.getByRole('button', { name: /다음 문제/ }))
+      fireEvent.click(resumed.getByRole('button', { name: '이 질문 건너뛰기' }))
+      fireEvent.click(resumed.getByRole('button', { name: '제출하고 풀이 보기' }))
+      await view.findByText(/이 회차의 풀이가 도착하면/)
+      expect(sent).toEqual([{ declaration_id: 'study-a', ask_id: 's01-ask', answers: [
+        { question_id: 'q1', response: { kind: 'chose', choice_ids: ['b', 'a'] } },
+        { question_id: 'q2', response: { kind: 'wrote', text: 'facts, I think' } },
+        { question_id: 'q3', response: { kind: 'skipped' } },
+      ] }])
+      expect(inboxPendingCount.value).toBe(count)
+      graded = true
+      notice({ dataset: 'lane_addons', instance_id: 'live-7' })
+      await view.findByText('2 / 5')
+      expect(view.getByText('Plans · Facts')).toBeTruthy()
+      expect(view.getByText(/the quote is gone/)).toBeTruthy()
+      fireEvent.click(view.getByRole('button', { name: /오답 복습/ }))
+      expect(view.container.querySelector('blockquote')).toBeNull()
+      fireEvent.click(view.getByRole('button', { name: '답과 근거 보기' }))
+      const quote = view.container.querySelector('blockquote')
+      expect(quote?.textContent).toBeTruthy()
+      expect(view.container.querySelector('figcaption a')?.getAttribute('href')).toMatch(/^#\//)
+      fireEvent.click(view.getByRole('button', { name: '전체 기록' }))
+      expect(view.getAllByRole('progressbar').map(p => p.getAttribute('max'))).toEqual(['5', '5', '5', '5'])
+      expect(sent).toHaveLength(1)
+    } finally {
+      stream.close()
+      await observer
+    }
+  })
+
+  it('defers only the named installation and drops private drafts at a session change', async () => {
+    open = [quiz, { ...quiz, declaration_id: 'study-b', title: '다른 설치' }]
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '나중에' }))
+    expect(view.getByText('다른 설치')).toBeTruthy()
+    act(() => openQuestion(decoded))
+    const round = within(await view.findByRole('dialog'))
+    fireEvent.click(round.getByRole('button', { name: '계획' }))
+    expect(progressOf(decoded).draft.size).toBe(1)
+    act(() => { authSession.value = makeSignedInSession({ role: 'worker' }); bumpSessionEpoch() })
+    expect(progressOf(decoded).draft.size).toBe(0)
+    expect(studyWindow.value).toBeNull()
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('keeps a refused draft, rejects a receipt for another installation, and refuses another installation’s grade', async () => {
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const round = within(await view.findByRole('dialog'))
+    for (let i = 0; i < quiz.questions.length; i++) {
+      fireEvent.click(round.getByRole('button', { name: '이 질문 건너뛰기' }))
+      if (i + 1 < quiz.questions.length) fireEvent.click(round.getByRole('button', { name: /다음 문제/ }))
+    }
+    const submit = () => round.getByRole<HTMLButtonElement>('button', { name: '제출하고 풀이 보기' })
+    const save = record
+    record = () => json({ message: 'unavailable' }, 503)
+    fireEvent.click(submit())
+    await round.findByRole('alert')
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    expect(progressOf(decoded).draft.size).toBe(3)
+    record = () => json({ recorded: true, declaration_id: 'other', ask_id: quiz.ask_id, answer_count: 3 })
+    fireEvent.click(submit())
+    await round.findByText(/이 질문에 기록됐는지/)
+    expect(reads).toBe(0)
+    record = save
+    changed = true
+    graded = true
+    await waitFor(() => expect(submit().disabled).toBe(false))
+    fireEvent.click(submit())
+    await view.findByText(/설치가 바뀌었습니다/)
+    expect(view.queryByText('2 / 5')).toBeNull()
+    expect(sent).toHaveLength(3)
+  })
+})
+
+it('reads the package score, recovery and open topics only from the named worker', () => {
+  const other = rows.map(row => ({ ...row, lane_id: row.lane_id.replace('live-7/', 'other/') }))
+  const results = readStudyRows([...other, ...rows], address)
+  expect(results.measures).toEqual({ score: { n: 2, d: 5 }, participation: { n: 5, d: 8 }, recovery: { n: 0, d: 0 } })
+  expect(results.answers.filter(entry => entry.askId === 's01-ask')).toHaveLength(3)
+  expect(results.topics[0]).toMatchObject({ name: 'asks', open: 2 })
+  expect(results.review).toHaveLength(3)
+  expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
+})

@@ -20,6 +20,7 @@ import {
   activeWorkspaceId,
   authSession,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   consumeBootstrapHealthPayload,
   currentSessionEpoch,
   isEpochCurrent,
@@ -1225,7 +1226,7 @@ export const hitlUncheckedSummary = computed<readonly HitlUncheckedSource[]>(() 
 export const inboxUncheckedSources = computed(() => {
   const sources = hitlUncheckedSummary.value.filter((source) => source.key !== 'verification')
   const read = addonAsks.value
-  if (read.kind === 'failed' && canAccessMemberWorkspace(authSession.value)) {
+  if (read.kind === 'failed' && canManageWorkspaceContent(authSession.value)) {
     return [...sources, { key: 'addon_asks', label: 'Add-on 질문', state: { kind: 'failed', message: read.error.message } } as const]
   }
   return sources
@@ -1256,7 +1257,7 @@ export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
     + pendingAsks.value.length
-    + (canAccessMemberWorkspace(authSession.value) && addonAsks.value.kind === 'value' ? addonAsks.value.data.asks.length : 0)
+    + (canManageWorkspaceContent(authSession.value) && addonAsks.value.kind === 'value' ? addonAsks.value.data.asks.length : 0)
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )

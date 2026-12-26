@@ -26,6 +26,7 @@ vi.mock('uplot', () => {
   return { default: MockUPlot }
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { closeStudy, studyWindow } from '../runtime/study-session'
 import { ROUTE, inboxItemPath } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
@@ -1865,6 +1866,7 @@ describe('workspaces/work', () => {
         reads.approvals += 1
         return jsonResponse({ data: keeperToolApprovalsData([{ approvalId: 'ap-raw', keeperName: 'k1' }]) })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         reads.asks += 1
         return jsonResponse({ data: gqlKeeperAsksListData() })
@@ -1915,6 +1917,7 @@ describe('workspaces/work', () => {
         approvalReads += 1
         return rejectApprovals ? jsonResponse({}, 401) : jsonResponse({ data: keeperToolApprovalsData() })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         askReads += 1
         return jsonResponse({ data: gqlKeeperAsksListData() })
@@ -2044,6 +2047,7 @@ describe('workspaces/work', () => {
         }
         return jsonResponse(receipt, status)
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         askReads += 1
         // The same snapshot again: a list read before the answer still holds the question.
@@ -2158,6 +2162,7 @@ describe('workspaces/work', () => {
           }),
         }))
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
       return Promise.resolve(jsonResponse({ goals: [] }))
@@ -2235,6 +2240,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isDashboardGateRead(url)) return jsonResponse({ data: gate(workspaceMode) })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
@@ -2286,6 +2292,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData({ approvalQueue: queue }) })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
@@ -2353,6 +2360,7 @@ describe('workspaces/work', () => {
           }),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
           data: gqlKeeperAsksListData([{
@@ -2392,6 +2400,36 @@ describe('workspaces/work', () => {
     expect(target()).toBe('gate-b')
   })
 
+  it('resumes the exact installation from a notification even when another uses the same ask id', async () => {
+    const askId = 'one/two'
+    const asks = ['a', 'b'].map((id) => ({
+      declaration_id: id, ask_id: askId, title: `공부 ${id}`, context: null, asked_at: 1,
+      study: { instance_id: `worker-${id}`, questions_lane: 'quiz/questions', measures_lane: 'quiz/measures',
+        review_lane: 'quiz/review', scorecard_lane: 'quiz/scorecard', topics_lane: 'quiz/topics', sessions_lane: 'quiz/sessions' },
+      questions: [{ question_id: 'one', header: 'Wiki', prompt: '무엇이 바뀌었나요?', mode: 'single',
+        free_text: { allowed: true }, choices: [] }],
+    }))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    const key = JSON.stringify(['b', askId])
+    navigate(inboxItemPath('addon_ask', key))
+    expect(currentRoute.value.entityId).toBe(key)
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${key} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    try {
+      fireEvent.click(within(container).getByRole('button', { name: '바로 풀기' }))
+      expect(studyWindow.peek()).toMatchObject({ kind: 'question', ask: { declaration_id: 'b', ask_id: askId } })
+    } finally {
+      closeStudy()
+    }
+  })
+
   it('opens the approval an Inbox link names, moves between linked rows, and says when it no longer waits', async () => {
     const items = [
       gqlDashboardGatePendingItem({ approvalId: 'gate-a', keeperName: 'reviewer', toolName: 'Approve release A', sequence: 1, waitingSec: 120 }),
@@ -2404,6 +2442,7 @@ describe('workspaces/work', () => {
           data: gqlDashboardGateData({ approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items } }),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
@@ -2450,6 +2489,7 @@ describe('workspaces/work', () => {
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
         return new Promise<Response>(() => {})
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
       return Promise.resolve(jsonResponse({ goals: [] }))
@@ -2481,6 +2521,7 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse(approvalBody)
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
       if (isDashboardGateRead(url)) return (await gateRead).clone()
@@ -2582,6 +2623,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({
@@ -2690,6 +2732,7 @@ describe('workspaces/work', () => {
           }),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
@@ -2736,6 +2779,7 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({ data: keeperToolApprovalsData([{ keeperName: 'mine', tool: 'held-tool', viewerCanAnswer }]) })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAsk({ keeperName: 'mine', viewerCanAnswer })]) })
       }
@@ -2782,6 +2826,7 @@ describe('workspaces/work', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
@@ -2825,6 +2870,7 @@ describe('workspaces/work', () => {
           }))),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
@@ -2867,6 +2913,7 @@ describe('workspaces/work', () => {
           ]),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         if (waitForNewEpoch) return new Promise<Response>(() => {})
         return jsonResponse({
@@ -3038,6 +3085,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       fetchedUrls.push(url)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({ data: gqlDashboardGateData() })
@@ -3453,6 +3501,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (isDashboardGateRead(url)) {
         const items = [
@@ -3518,6 +3567,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (isDashboardGateRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
@@ -3561,6 +3611,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({ data: gqlDashboardGateData() })
@@ -3634,6 +3685,7 @@ describe('workspaces/work', () => {
           }]),
         }))
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({
           data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
@@ -3681,6 +3733,7 @@ describe('workspaces/work', () => {
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
         return new Promise<Response>((resolve) => { resolveLastApprovals = resolve })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
@@ -3736,6 +3789,7 @@ describe('workspaces/work', () => {
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
@@ -3790,6 +3844,7 @@ describe('workspaces/work', () => {
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
@@ -3842,6 +3897,7 @@ describe('workspaces/work', () => {
         decided = true
         return jsonResponse({ settled: true })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
@@ -3908,6 +3964,7 @@ describe('workspaces/work', () => {
           }))),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) {
         return jsonResponse({
@@ -4023,6 +4080,7 @@ describe('workspaces/work', () => {
         answered.push(id)
         return jsonResponse({ ask_id: id, state: 'answered', recorded: true })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
           data: gqlKeeperAsksListData(['ask-a', 'ask-b'].filter((id) => !answered.includes(id)).map((id, index) => gqlKeeperAskFromRest({
@@ -4079,6 +4137,7 @@ describe('workspaces/work', () => {
           }))),
         })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
@@ -4164,6 +4223,7 @@ describe('workspaces/work', () => {
   it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
           data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
@@ -5945,6 +6005,7 @@ describe('workspaces/work', () => {
         postedApproval = true
         return jsonResponse({ settled: true })
       }
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
           data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
@@ -6383,6 +6444,7 @@ describe('workspaces/work', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isScheduledAutomationPageRead(url)) return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
       if (url.startsWith('/api/v1/dashboard/gate/retry') && method === 'POST') {

@@ -671,8 +671,12 @@ describe('files', () => {
     await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
     await list().findByRole('button', { name: 'shot.png 재시도' })
     expect(send().hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(list().getByPlaceholderText(/Markdown/), { key: 'Enter', ctrlKey: true })
+    fireEvent.submit(send().closest('form')!)
+    expect(list().getAllByRole('alert')).toHaveLength(1)
     expect(board.variablesOf(creation)).toEqual([])
     press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    expect(list().queryByRole('alert')).toBeNull()
     expect(screen.getByRole('button', { name: '게시글 목록', pressed: true })).toBeTruthy()
     expect(send().hasAttribute('disabled')).toBe(false)
     press(send())
@@ -722,7 +726,19 @@ describe('files', () => {
     attach()
     await chip('error')
     write(post().getByRole('textbox'), 'With a file')
-    expect((post().getByRole('button', { name: '댓글 등록' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(submitComment().hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(post().getByRole('textbox'), { key: 'Enter', metaKey: true })
+    fireEvent.submit(submitComment().closest('form')!)
+    expect(post().getAllByRole('alert')).toHaveLength(1)
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+    press(post().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    expect(post().queryByRole('alert')).toBeNull()
+    expect(draft()).toBe('With a file')
+    press(submitComment())
+    await waitFor(() => expect(draft()).toBe(''))
+    expect(board.variablesOf('BoardCommentWriteMutation')).toMatchObject([
+      { input: { content: 'With a file', attachmentIds: [] } },
+    ])
   })
 
   it('of a post and of its comments are drawn, and one that cannot be read is named', async () => {

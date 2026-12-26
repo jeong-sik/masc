@@ -834,7 +834,7 @@ nothing at a service that does not read them.
   refused, unless the catalog knows the model.
 - A model of an API service takes an `effort` only when the catalog, or
   `accepted-reasoning-efforts` in its table (§3), lists its levels. A step that
-  states a level for any other model, such as `glm-5.4` of the GLM Coding Plan
+  states a level for any other model, such as `glm-5.2` of the GLM Coding Plan
   (`glm-coding`), is refused at a save, and the Models screen offers none.
 - Codex and an ACP client say which levels they offer for a model when they run.
   MASC asks for the highest one that is not above `effort`. When all are above it,

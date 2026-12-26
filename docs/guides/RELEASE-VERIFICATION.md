@@ -66,8 +66,8 @@ Do not exclude a suite by filename alone.
 
 ## Selection and evidence
 
-Before freeze, the owner records the core scenarios and changed-surface scope,
-their actual verification targets and environment limits in the release PR.
+Before selecting a candidate, the owner records the core scenarios, changed
+surfaces, verification targets and environment limits in the release PR.
 Full compilation/type checks, installation on the supported platforms and the complete
 declared essential behavior profile run against the same candidate SHA. A
 reviewed versioned profile must record its exact suites and identity in the
@@ -83,4 +83,4 @@ coverage and test removals independently; do not reclassify a failing test after
 the fact merely to ship. Infrastructure failures and product failures remain
 distinct, and unmeasured provider/production behavior stays unverified.
 
-See [release freeze](RELEASE-FREEZE.md) and [release evidence](../RELEASE-EVIDENCE.md).
+See [release branches](RELEASE-BRANCHES.md) and [release evidence](../RELEASE-EVIDENCE.md).

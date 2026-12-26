@@ -14,11 +14,8 @@ out of a release. If an approved PR merges before the cut, choose a reviewed
 base that has the desired scope. If a milestone depends on a PR, delay the
 cut until that work lands.
 
-Only the operator can explicitly authorize `MASC_RELEASE_FREEZE` for an
-incident. Record its cause, scope and lift condition. It controls automated
-merge submissions by `approval-auto-merge` and `approval-merge-sweep`.
-It does not control Draft or Ready, source review, RC verification or
-publication. Release preparation does not use the switch or an exemption.
+The merge worker and sweep keep processing eligible PRs while a release
+branch is open. Release candidates stay on the manual verification path.
 
 ## Prepare the candidate on the release branch
 

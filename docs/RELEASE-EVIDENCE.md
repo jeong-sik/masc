@@ -58,7 +58,7 @@ scripts/release-evidence.sh _build/default/bin/main_eio.exe artifacts/release-ev
 
 ## One-commit candidate verification
 
-[릴리스 절차](guides/RELEASE-FREEZE.md)에 따라 검토한 main 커밋에서
+[릴리스 절차](guides/RELEASE-BRANCHES.md)에 따라 검토한 main 커밋에서
 `release/vX.Y.Z`를 만듭니다. 그 브랜치에서 버전과 변경 기록을 정하고 후보 SHA를 고정합니다.
 그 뒤에는 출시를 막는 결함만 후보에서 고칩니다. main은 평소처럼 병합합니다.
 릴리스 범위를 맞추려고 작업 PR을 Draft로 돌리거나 Ready 전환·리뷰·승인·병합을 미루지 않습니다.

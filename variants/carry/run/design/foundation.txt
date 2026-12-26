@@ -1,0 +1,23 @@
+foundation slow-bread "Bread that takes a night"
+screen = 390px..1440px
+colour
+  paper = oklch(0.97 0.01 80) | dark: oklch(0.2 0.01 60)
+  ink = oklch(0.25 0.03 60) | dark: oklch(0.93 0.01 80)
+  ink.soft = mix(ink, paper, 40%) because a number stands back behind the day
+  veil = alpha(ink, 20%)
+type
+  title.face = "Black Han Sans", sans-serif because it is cut like the stamp on a sack
+  text.face = "Gowun Batang", serif
+  title.weight = 400
+  text.weight = 400
+  text.lead = 1.6
+scale
+  text.size = 16px..18px
+  title.size = text.size * (2.4..3.6)
+space
+  gap = 20px..40px
+  gap.tight = gap * 0.6
+shape
+  card.corner = 12px
+  card.shadow = shadow(0, 2px, 8px, veil)
+keep contrast(ink, paper) >= 7 because it is read at five in the morning

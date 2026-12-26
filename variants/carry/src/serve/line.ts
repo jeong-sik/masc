@@ -1,0 +1,51 @@
+// One question a line, one answer a line. Answers come in any order.
+import { readLine } from './questions.ts'
+import { Refused } from './refused.ts'
+import type { Answers, Ask, Hello, No, Question } from '../protocol.ts'
+import { BrowserGone } from '../eyes/browser.ts'
+import { type Answerer } from './answers.ts'
+
+export interface Studio { readonly hello: Answers['hello']; readonly answers: Answerer }
+
+const no = (problem: unknown): No => {
+  if (problem instanceof Refused) return { why: problem.why, say: problem.say }
+  if (problem instanceof BrowserGone) return { why: 'browser_ended', say: [`the browser ended while it was at work (${problem.message}); ask again`] }
+  return { why: 'fault', say: (problem instanceof Error ? problem.stack ?? problem.message : String(problem)).split('\n') }
+}
+
+function answered(by: Answerer, question: Exclude<Question, Hello>): Promise<Answers[Ask]> {
+  switch (question.ask) {
+    case 'read': return by.read(question)
+    case 'changes': return by.changes(question)
+    case 'frames': return by.frames(question)
+    case 'element': return by.element(question)
+    case 'edit': return by.edit(question)
+    case 'fonts': return by.fonts(question)
+    case 'draw': return by.draw(question)
+    case 'differ': return by.differ(question)
+    case 'place': return by.place(question)
+    case 'look': return by.look(question)
+    case 'beside': return by.beside(question)
+    case 'carry': return by.carry(question)
+    case 'lift': return by.lift(question)
+  }
+}
+
+/** Answers lines by `say`, once `open` has made what a hello asks for. */
+export function openLine(open: (hello: Hello) => Promise<Studio>, say: (line: string) => void): (line: string) => Promise<void> {
+  let studio: Promise<Studio> | undefined
+  const ask = async (question: Question): Promise<Answers[Ask]> => {
+    if (question.ask === 'hello') {
+      if (studio) throw new Refused('bad_question', ['hello was said before'])
+      studio = open(question)
+      return (await studio.catch((problem: unknown) => { studio = undefined; throw problem })).hello
+    }
+    if (!studio) throw new Refused('bad_question', ['say hello first'])
+    return answered((await studio).answers, question)
+  }
+  return async line => {
+    const { id, question } = readLine(line)
+    try { say(JSON.stringify({ id, ok: await ask(question()) })) }
+    catch (problem) { say(JSON.stringify({ id, no: no(problem) })) }
+  }
+}

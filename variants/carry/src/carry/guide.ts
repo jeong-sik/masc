@@ -1,0 +1,95 @@
+// DESIGN.md: what the next one who builds with a design has to know, a person
+// or an agent. The other files say how things are, and this one why. Its
+// headings are those of https://github.com/google-labs-code/design.md.
+import { toHex } from '../colour.ts'
+import { cssName, describe } from '../css.ts'
+import type { Value } from '../expression.ts'
+import type { Facet } from '../foundation.ts'
+import type { Loss } from '../loss.ts'
+import { screenOf } from '../values.ts'
+import { type Component, elementOf } from './components/part.ts'
+import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
+
+export const GUIDE = 'DESIGN.md'
+
+/** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
+const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
+/** A longer fence than any inside. */
+function code(text: string): string {
+  const fence = '`'.repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map(m => m[0].length)) + 1), line = text.replace(/\s+/g, ' ')
+  return /^`|`$/.test(line) ? `${fence} ${line} ${fence}` : `${fence}${line}${fence}`
+}
+
+const HEADINGS: readonly (readonly [heading: string, facets: readonly Facet[]])[] = [
+  ['Colors', ['colour']], ['Typography', ['type', 'scale']], ['Layout', ['space']], ['Shapes', ['shape']], ['Motion & Micro-interaction', ['motion']],
+]
+const told = (value: Value) => (value.kind === 'colour' ? toHex(value.colour) : describe(value))
+/** Without what can be written one way or the other, such as .2 and 0.2. */
+const bare = (text: string) => text.replace(/["\s]|\b0(?=\.)/g, '')
+
+function decisions(decided: Decided): string[] {
+  const { read, values } = decided, { narrow, wide } = screenOf(values)
+  const line = (name: string, made: string, comes: string, dark: string | undefined, because: string | undefined) =>
+    `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}.${because ? ` ${prose(because)}` : ''}`
+  return [
+    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.`,
+    ...HEADINGS.flatMap(([heading, facets]) => {
+      const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
+      return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []
+    }),
+    ...(read.promises.length ? ['## Promises', 'The drawings were measured against these. A change that breaks one undoes a decision.', read.promises.map(p => `- ${code(p.text)}${p.because ? `. ${prose(p.because)}` : ''}`).join('\n')] : []),
+  ]
+}
+
+function component(part: Component, react: string): string {
+  const named = [...part.slots].filter(Boolean).map(s => code(`slot="${s}"`)).join(', ')
+  const about = part.tree.childNodes.flatMap(n => ('data' in n ? [prose(n.data.trim())] : [])).join(' ')
+  const content = [...(part.slots.has('') ? ['What stands inside it is its content.'] : []), ...(named ? [`An element inside it with ${named} goes to a place of its own.`] : [])].join(' ') || 'It takes no content.'
+  return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else, so ${code('sheet.html')} has its markup written out`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
+}
+
+/** What is told alike of several things is told once. */
+function losses(lost: readonly Loss[]): string {
+  const together = new Map<string, string[]>()
+  for (const { in: file, what, say } of lost) { const key = JSON.stringify([file, say]); together.set(key, [...together.get(key) ?? [], what]) }
+  return [...together].map(([key, what]) => { const [file, say] = JSON.parse(key) as [string, string]; return `- ${code(file)}, ${what.map(code).join(', ')}: ${prose(say)}` }).join('\n')
+}
+
+export interface Told {
+  readonly name: string
+  readonly version: string
+  readonly decided: Decided | undefined
+  readonly components: ReadonlyMap<string, Component>
+  /** What each part is called in React. */
+  readonly called: ReadonlyMap<string, string>
+  readonly files: ReadonlySet<string>
+  readonly lost: readonly Loss[]
+}
+
+export function guide({ name, version, decided, components, called, files, lost }: Told): string {
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about
+  const uses = [
+    ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
+    ['sheet.html', 'is the page as it was written, with the files beside it. Begin with it for a site without a framework. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.'],
+    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. It is worn by the whole page, or by an element with ${code(`data-wear="${decided?.read.name ?? ''}"`)} alone. ${code('foundation.txt')} says the same for Design Studio.`],
+    ['fonts.css', 'has the fonts of the page with their measures.'],
+    ['ground.css', 'takes away the look of the browser and sets the page in its paper, ink and text. Everything else wins over it. A site that has such a sheet already does not need it.'],
+    ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
+    ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
+    ['components/', `has the parts as custom elements for any page and as components of React 19, with one style sheet for both. The parts as they were written are in ${code('parts/')}.`],
+    ['pictures/', 'has the pictures.'],
+    ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
+    ['drawings/', 'shows how it has to look.'],
+    ['story.txt', 'tells where the design came from and who chose it.'],
+    ['release.json', 'names every file with its SHA-256.'],
+  ] as const
+  return `${[
+    `# ${name}`,
+    `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
+    ...(decided ? decisions(decided) : []),
+    ...(components.size ? ['## Components', `${code('sheet.html')} shows them in use.`, [...components.values()].map(c => component(c, called.get(c.name) ?? '')).join('\n')] : []),
+    '## Files',
+    uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
+    ...(lost.length ? ['### What did not come along', losses(lost)] : []),
+  ].join('\n\n')}\n`
+}

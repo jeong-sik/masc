@@ -474,6 +474,53 @@ let test_set_run_id () =
   check_form "an open value is refused" Edit.Value_left_open
     (head ^ "note = \"first \\\n[ second\"\n") (Edit.Set_run_id { run_id = "next" })
 
+let test_edited_order_keys_keep_distinct_events () =
+  let original = head ^ {|
+[[webhooks]]
+id = "shop"
+protocol = "hmac_sha256_v1"
+identity = { kind = "installation" }
+direction = "inbound"
+output_id = "order"
+secret_name = "inbound_key"
+event_key = ["/order ", "/order\n/tenant", "/status\r\n/label"]
+deliver_when = { "/status\r\n/label" = "paid\r\nold" }
+|} in
+  let fields = `Assoc [
+    "direction", `String "inbound"; "output_id", `String "order";
+    "protocol", `String "hmac_sha256_v1"; "secret_name", `String "inbound_key";
+    "identity", `Assoc ["kind", `String "installation"];
+    "event_key", `List [`String "/order "; `String "/order\n/tenant";
+                        `String "/status\r\n/label"; `String "/amount"];
+    "deliver_when", `Assoc ["/status\r\n/label", `String "paid\r\nnew";
+                            "/amount", `Assoc ["gte", `Int 50_000]]] in
+  let request = `Assoc [
+    "source_text", `String original;
+    "change", `Assoc ["kind", `String "replace_webhook"; "webhook_id", `String "shop"; "fields", fields]] in
+  let saved = match Edit.request_of_json request with
+    | Ok { source_text; change } -> edited "add an amount and edit the label" source_text change
+    | Error refusal -> fail (Edit.refusal_message refusal) in
+  let connection =
+    match Lane_webhook_config.parse (Yojson.Safe.Util.member "webhooks" (read saved)) with
+    | Ok [connection] -> connection
+    | Ok _ -> fail "expected one edited connection"
+    | Error message -> fail message in
+  let key = match connection.event_key with
+    | Some key -> key
+    | None -> fail "editing the condition removed the order identity" in
+  let order id label amount = `Assoc [
+    "order ", `Int id; "order", `String "shared"; "order\n", `Assoc ["tenant", `Int 7];
+    "status\r\n", `Assoc ["label", `String label]; "amount", `Int amount] in
+  let passes = Lane_webhook_condition.holds connection.deliver_when in
+  let paid id = order id "paid\r\nnew" 50_000 in
+  check bool "threshold and original line endings" true (passes (paid 42));
+  check bool "a different line ending does not match" false (passes (order 42 "paid\nnew" 50_000));
+  check bool "a lower amount does not match" false (passes (order 42 "paid\r\nnew" 49_999));
+  let event id = match Lane_webhook_event_key.name key (paid id) with
+    | Some name -> name
+    | None -> fail "the saved paths did not select every part of the order" in
+  check bool "the final space identifies two different orders" false (String.equal (event 42) (event 43))
+
 let test_webhooks_are_added_replaced_and_removed () =
   let webhook_entry id fields =
     `Assoc (List.sort compare (("id", `String id) :: fields))
@@ -671,6 +718,7 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "set_enabled edits root enabled" `Quick test_set_enabled;
   test_case "set_run_id edits root run_id" `Quick test_set_run_id;
   test_case "webhooks are added, replaced and removed" `Quick test_webhooks_are_added_replaced_and_removed;
+  test_case "edited delivery rules keep distinct order keys" `Quick test_edited_order_keys_keep_distinct_events;
   test_case "set_operator_authority edits root operator_authority" `Quick test_set_operator_authority;
   test_case "line endings" `Quick test_line_endings;
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;

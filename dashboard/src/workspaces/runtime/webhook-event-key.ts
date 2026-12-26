@@ -5,7 +5,7 @@
 
 import { err, ok, type Result } from '../../lib/result'
 import { expectRequiredArrayField, expectStringElements } from '../../lib/wire-decode'
-import type { WebhookCondition } from './addon-inputs'
+import { pointerText, readPointer, type WebhookCondition } from './webhook-condition'
 import type { WebhookProtocol } from './webhook-protocols'
 
 /** The other protocols say where a sender names its delivery, so the server refuses a key on them. */
@@ -35,42 +35,34 @@ export function decodeEventKey(rec: Record<string, unknown>, context: string): r
 
 /** The key as the card shows it, or null when the connection declares none. */
 export function eventKeyLabel(key: readonly string[]): string | null {
-  return key.length === 0 ? null : key.join(' · ')
+  return key.length === 0 ? null : key.map(pointerText).join(' · ')
 }
 
 /** The key as the form holds it: one JSON Pointer on each line. */
 export function eventKeyText(key: readonly string[]): string {
-  return key.join('\n')
+  return key.map(pointerText).join('\n')
 }
 
-/** A JSON Pointer as the server reads it: it starts with /, and a ~ in it is ~0 or ~1. */
-const JSON_POINTER = /^\/(?:[^~]|~[01])*$/
-
-function parseEventKey(text: string, condition: WebhookCondition): Result<readonly string[], string> {
-  const key = text.split('\n').map((line) => line.trim()).filter((line) => line !== '')
-  if (key.length === 0) return ok(key)
-  const malformed = key.find((pointer) => !JSON_POINTER.test(pointer))
-  if (malformed !== undefined) {
-    return err(`칸의 위치는 / 로 시작하고, 칸 이름에 있는 ~ 는 ~0 으로, / 는 ~1 로 적어야 합니다: ${malformed}`)
-  }
-  const repeated = key.find((pointer, at) => key.indexOf(pointer) !== at)
-  if (repeated !== undefined) return err(`같은 칸을 두 번 적었습니다: ${repeated}`)
-  const leftOut = Object.keys(condition).find((pointer) => !key.includes(pointer))
-  if (leftOut !== undefined) {
-    return err(`전달 조건이 보는 칸도 적어야 합니다. 빠지면 조건에 맞는 알림을 이미 받은 알림으로 볼 수 있습니다: ${leftOut}`)
-  }
-  return ok(key)
-}
-
-/**
- * The key an inbound draft declares, empty for none. `held` is the entry the form edits. A key the form did not
- * change goes back as the file holds it, also one that lines of text cannot write.
- */
+/** Read the complete key and the edited condition together. A quoted path
+ *  keeps embedded line breaks and trailing spaces when another row changes. */
 export function draftEventKey(
   draft: { readonly protocol: WebhookProtocol; readonly eventKey: string },
-  held: { readonly eventKey: readonly string[]; readonly deliverWhen: WebhookCondition } | undefined,
+  condition: WebhookCondition,
 ): Result<readonly string[], string> {
   if (!takesEventKey(draft.protocol)) return ok([])
-  if (held !== undefined && draft.eventKey === eventKeyText(held.eventKey)) return ok(held.eventKey)
-  return parseEventKey(draft.eventKey, held?.deliverWhen ?? {})
+  const key: string[] = []
+  for (const line of draft.eventKey.split('\n')) {
+    const field = line.trim()
+    if (field === '') continue
+    const pointer = readPointer(field)
+    if (pointer === null) return err(`경로를 /로 시작하세요. 이름 속 ~는 ~0, /는 ~1로 적으세요. 잘못된 입력은 ${field}입니다.`)
+    if (key.includes(pointer)) return err(`같은 칸을 두 번 적었습니다. ${field}`)
+    key.push(pointer)
+  }
+  if (key.length === 0) return ok(key)
+  const leftOut = Object.keys(condition).find((pointer) => !key.includes(pointer))
+  if (leftOut !== undefined) {
+    return err(`전달 조건의 ${pointerText(leftOut)} 경로도 같은 알림으로 볼 칸에 추가하세요. 빠지면 다른 알림이 하나로 합쳐질 수 있습니다.`)
+  }
+  return ok(key)
 }

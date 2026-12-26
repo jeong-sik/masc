@@ -222,7 +222,7 @@ async function scenario(origin, mobile) {
     await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
     await checkRoutes({ page, choose, size, directory, capture, errors })
-    await checkCustomPalettes(page, choose, mobile)
+    await checkCustomPalettes(page, choose, size, capture)
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {

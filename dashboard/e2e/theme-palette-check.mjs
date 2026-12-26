@@ -9,8 +9,15 @@ async function download(page, button) {
   return data
 }
 
-export async function checkCustomPalettes(page, choose, mobile) {
+export async function checkCustomPalettes(page, choose, size, capture) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
+  const trigger = page.locator('.dl-trigger')
+  await trigger.click()
+  const dialog = page.locator('[role=dialog].dl-gallery')
+  await dialog.locator('.dl-files summary').click()
+  const example = await download(page, dialog.getByRole('button', { name: '예제 받기' }))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
   await visit(ROUTE.accountProfile)
   const profile = page.getByTestId('account-appearance')
   const details = profile.locator('.dl-files')
@@ -19,7 +26,6 @@ export async function checkCustomPalettes(page, choose, mobile) {
     name: 'palette.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
   })
   await details.locator('summary').click()
-  const example = await download(page, button('예제 받기'))
   const palette = { ...example, id: 'tide', name: '새벽 물결', accent: '#93fdea' }
   const swatch = profile.locator('[data-theme-option="palette:tide"]')
   await upload(palette)
@@ -42,6 +48,8 @@ export async function checkCustomPalettes(page, choose, mobile) {
     assert.deepEqual(current, { id, base, accent, action, background, chrome: background })
   }
   await check()
+  await details.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, 'routes/' + size + '/palette')
   await upload({ ...palette, id: 'bad', action: palette.panel })
   await details.getByRole('alert').waitFor()
   assert.equal(await profile.locator('.dl-local-grid button').count(), 1)
@@ -72,5 +80,5 @@ export async function checkCustomPalettes(page, choose, mobile) {
   await choose('dark')
   await visit(ROUTE.lanes)
   await page.locator('.ln-spot-card').first().waitFor()
-  console.info(mobile ? 'phone' : 'desktop', 'palette download, install, contrast, reload and removal')
+  console.info(size, 'palette download, install, contrast, reload and removal')
 }

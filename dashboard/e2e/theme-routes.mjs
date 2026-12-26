@@ -8,6 +8,7 @@ import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { missingPortraits } from './theme-fixtures.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
+import { checkLegibility } from './theme-legibility.mjs'
 
 // Wait inside the workspace for its own data, a filter, or an action. The
 // navigation and the address both change before the previous view unmounts.
@@ -190,11 +191,19 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
     if (view.id === 'addon-browser') assert(sample.shadow, 'Missing Add-on card shadow')
     else if (path === ROUTE.lanesAddons) assert(sample.texture, 'Missing Add-on view texture')
     if (view.id === 'patchbay') assert(sample.chassis && sample.texture && sample.shadow, 'Missing patchbay surfaces')
+    sample.placeholderContrast = await checkLegibility(main, path)
     const embedded = await checkState?.()
     if (embedded) sample.embedded = embedded
     colours.add(JSON.stringify(embedded ?? sample.colours))
     result.themes[id] = sample
     if (id === captureTheme) {
+      // The hit test centres an interactive control, sometimes several
+      // panels down. Show the top of the view in the gallery.
+      await target.evaluate(element => {
+        for (let el = element.parentElement; el; el = el.parentElement) {
+          if (el.scrollTop > 0) el.scrollTop = 0
+        }
+      })
       await screenshot()
       result.capture = id
     }

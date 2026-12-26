@@ -903,7 +903,7 @@ let occurrence_equal
   && left.block_index = right.block_index
 ;;
 
-let record_occurrence_execution_id t ~stream_scope ~block_index ~tool_call_id ~execution_id =
+let locate_occurrence t ~stream_scope ~block_index ~tool_call_id =
   let open Result.Syntax in
   if List.mem (stream_scope, block_index) t.quarantined
   then Error "tool result names a quarantined streamed occurrence"
@@ -934,62 +934,18 @@ let record_occurrence_execution_id t ~stream_scope ~block_index ~tool_call_id ~e
              "tool result provider id conflicts at scope=%d block_index=%d"
              stream_scope block_index)
     in
-    let execution_is_available target_occurrence =
-      match
-        List.find_opt
-          (fun owner -> Ids.Execution_id.equal owner.execution_id execution_id)
-          t.executions
-      with
-      | None -> Ok ()
-      | Some owner
-        when occurrence_equal owner.occurrence target_occurrence ->
-        Ok ()
-      | Some _ ->
-        Error "canonical execution_id already belongs to another streamed occurrence"
-    in
-    let remember target_occurrence =
-      if
-        not
-          (List.exists
-             (fun owner ->
-                occurrence_equal owner.occurrence target_occurrence)
-             t.executions)
-      then
-        t.executions <-
-          { occurrence = target_occurrence; execution_id }
-          :: t.executions;
-      Ok target_occurrence
-    in
     match open_matches, finalized_matches with
     | [ index, block ], [] ->
-      let target_occurrence = occurrence ~provider_message_id:block.provider_message_id in
       let* () = provider_id_matches block.raw_call_id in
-      let* () = execution_is_available target_occurrence in
-      (match block.execution_id with
-       | Some recorded when not (Ids.Execution_id.equal recorded execution_id) ->
-         Error "streamed occurrence already has a different canonical execution_id"
-       | Some _ -> remember target_occurrence
-       | None ->
-         replace_block t index { block with execution_id = Some execution_id };
-         remember target_occurrence)
+      let store execution_id = replace_block t index { block with execution_id = Some execution_id } in
+      Ok (occurrence ~provider_message_id:block.provider_message_id, block.execution_id, store)
     | [], [ opened_at, finalized ] ->
-      let target_occurrence =
-        occurrence ~provider_message_id:finalized.provider_message_id
-      in
       let* () = provider_id_matches finalized.raw_call_id in
-      let* () = execution_is_available target_occurrence in
-      (match finalized.call.execution_id with
-       | Some recorded when not (Ids.Execution_id.equal recorded execution_id) ->
-         Error "streamed occurrence already has a different canonical execution_id"
-       | Some _ -> remember target_occurrence
-       | None ->
-         t.finalized <-
-           ( opened_at
-           , { finalized with
-               call = { finalized.call with execution_id = Some execution_id }
-             } )
-           :: List.remove_assoc opened_at t.finalized;
-         remember target_occurrence)
+      let store execution_id =
+        let call = { finalized.call with execution_id = Some execution_id } in
+        t.finalized <- (opened_at, { finalized with call }) :: List.remove_assoc opened_at t.finalized
+      in
+      Ok (occurrence ~provider_message_id:finalized.provider_message_id, finalized.call.execution_id, store)
     | [], [] ->
       Error
         (Printf.sprintf
@@ -1002,7 +958,26 @@ let record_occurrence_execution_id t ~stream_scope ~block_index ~tool_call_id ~e
            stream_scope block_index (List.length open_matches)
            (List.length finalized_matches))
 
-let record_execution_id t ~tool_call_id ~turn ~planned_index ~execution_id =
+let record_occurrence_execution_id t ~stream_scope ~block_index ~tool_call_id ~execution_id =
+  let open Result.Syntax in
+  let* occurrence, recorded, store = locate_occurrence t ~stream_scope ~block_index ~tool_call_id in
+  let* () =
+    match List.find_opt (fun owner -> Ids.Execution_id.equal owner.execution_id execution_id) t.executions with
+    | Some owner when not (occurrence_equal owner.occurrence occurrence) ->
+      Error "canonical execution_id already belongs to another streamed occurrence"
+    | Some _ | None -> Ok ()
+  in
+  match recorded with
+  | Some id when not (Ids.Execution_id.equal id execution_id) ->
+    Error "streamed occurrence already has a different canonical execution_id"
+  | Some _ | None ->
+    if Option.is_none recorded then store execution_id;
+    if not (List.exists (fun owner -> occurrence_equal owner.occurrence occurrence) t.executions)
+    then t.executions <- { occurrence; execution_id } :: t.executions;
+    Ok occurrence
+;;
+
+let planned_source t ~turn ~planned_index =
   let open Result.Syntax in
   let* binding =
     match List.assoc_opt turn t.turns, List.assoc_opt turn t.restored_turns with
@@ -1025,7 +1000,19 @@ let record_execution_id t ~tool_call_id ~turn ~planned_index ~execution_id =
            "Agent Core turn %d has no planned_index %d"
            turn planned_index)
   in
-  let stream_scope = binding.stream_scope in
+  Ok (binding.stream_scope, block_index)
+;;
+
+let planned_occurrence t ~tool_call_id ~turn ~planned_index =
+  let open Result.Syntax in
+  let* stream_scope, block_index = planned_source t ~turn ~planned_index in
+  let+ occurrence, _, _ = locate_occurrence t ~stream_scope ~block_index ~tool_call_id in
+  occurrence
+;;
+
+let record_execution_id t ~tool_call_id ~turn ~planned_index ~execution_id =
+  let open Result.Syntax in
+  let* stream_scope, block_index = planned_source t ~turn ~planned_index in
   record_occurrence_execution_id t ~stream_scope ~block_index ~tool_call_id ~execution_id
 ;;
 

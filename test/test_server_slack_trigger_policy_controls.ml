@@ -754,7 +754,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
       | _ -> ()
     in
     let gate =
-      Keeper_tool_approval_gate.create
+      Keeper_tool_approval_gate.create ~occurrence_for:(Fun.const None)
         ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name route)
         ~registry ~late_approvals:(Keeper_late_approval.create ()) ~publish
         ~redact_text:Fun.id ~clock:(Eio.Stdenv.clock env) ~base_path:base ~keeper_name
@@ -824,17 +824,18 @@ let test_a_persons_keeper_asks_about_a_held_call () =
   resume (pending `On_answer);
   resume (pending `On_settle);
   let failed = pending `On_answer in
+  let stopped reason = Keeper_chat_events.Stopped_after_approval (Live_answer, reason) in
   Slack_apps.set_startup_error (Some "verification failed");
   check string "a failed startup cannot release the call" "denied" (Eio.Promise.await_exn failed);
   check bool "a failed check closes the question" true
-    (!settlements = [ Keeper_chat_events.Cancelled ]);
+    (!settlements = [ stopped Recheck_denied ]);
   Slack_apps.set_startup_error None;
   verified ();
   let removed = pending `On_answer in
   Slack_apps.remove_keeper_app ~keeper_name;
   check string "removal stops the approved call" "denied" (Eio.Promise.await_exn removed);
   check bool "the disclosed question is closed once" true
-    (!settlements = [ Keeper_chat_events.Cancelled ]);
+    (!settlements = [ stopped Recheck_denied ]);
   start ();
   verified ();
   settlements := [];
@@ -847,7 +848,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
   check string "an app verification deadline is not a human denial" "timed out"
     (held_call ~from:owner_account ~timeout_sec:0.01 ~on_answer:start Keeper_tool_approval_registry.Approve);
   check bool "no second chance to answer an already settled request" true
-    (!settlements = [ Keeper_chat_events.Cancelled ]);
+    (!settlements = [ stopped Recheck_timed_out ]);
   verified ();
   let finished = ref false and started, signal = Eio.Promise.create () in
   let on_answer () = start (); Eio.Promise.resolve signal () in
@@ -859,7 +860,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
     (fun () -> Eio.Promise.await started; Eio.Fiber.yield ());
   check bool "the pending check propagates cancellation" false !finished;
   check bool "cancellation closes the question once" true
-    (!settlements = [ Keeper_chat_events.Cancelled ]);
+    (!settlements = [ stopped Recheck_cancelled ]);
   verified ();
   let changed = pending `On_answer in
   ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
@@ -870,7 +871,7 @@ let test_a_persons_keeper_asks_about_a_held_call () =
   check string "a different registration cannot inherit the answer" "denied"
     (Eio.Promise.await_exn changed);
   check bool "the revoked call closes exactly once" true
-    (!settlements = [ Keeper_chat_events.Cancelled ])
+    (!settlements = [ stopped Recheck_denied ])
 ;;
 
 let test_tool_approval_previous_registration () =

@@ -140,17 +140,27 @@ type native_tool =
 (** An official client's built-in tool observation. Missing provider identity
     stays absent. This is not a MASC tool execution receipt. *)
 
+type approval_source = Live_answer | Stored_answer
+
+type release_stop =
+  | Recheck_denied
+  | Recheck_timed_out
+  | Recheck_cancelled
+  | Recheck_failed
+
 type approval_settlement =
   | Answered_approve
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
   | Remembered_withheld
+  | Stopped_after_approval of approval_source * release_stop
   | Timed_out
   | Displaced
   | Cancelled
   | Failed
 
+val approved : approval_source -> approval_settlement
 val approval_settlement_to_string : approval_settlement -> string
 val approval_settlement_of_string : string -> approval_settlement option
 (** Strict inverse of {!approval_settlement_to_string}; the journal decode
@@ -261,7 +271,10 @@ type keeper_chat_event =
       (** Update an existing native row without closing a content channel or
           providing a MASC execution result. *)
   | Tool_approval_requested of
-      { tool_call_id : string
+      { occurrence : tool_stream_occurrence option
+        (** Same admission key as the future result. An unbound question
+            stays on its own card, even when a provider id is present. *)
+      ; tool_call_id : string
       ; approval_id : string
       ; tool_call_name : string
       ; args : string
@@ -279,9 +292,10 @@ type keeper_chat_event =
       ; approval_id : string
       ; outcome : approval_settlement
       }
-      (** How the wait ended: the operator's answer, or that nobody gave one.
-          Sent so a pane showing the prompt stops showing it, including on the
-          paths where no answer arrived. *)
+      (** State of one approval, keyed by [approval_id]. The first event closes
+          the prompt. An approval may be refined once to [Stopped_after_approval]
+          if the final check after publication prevents release. Neither an
+          answer nor its publication is evidence of tool execution. *)
   | Tool_result_ready of
       { occurrence : tool_stream_occurrence
       ; tool_call_id : string option

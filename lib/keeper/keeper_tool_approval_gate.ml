@@ -4,6 +4,15 @@ module Late = Keeper_late_approval
 module Mode = Keeper_tool_approval_mode
 module Outside = Keeper_outside_text
 module Writer = Outside_text_writer
+module Events = Keeper_chat_events
+
+(* Only an actual positive answer enters the two release checks. *)
+type answer =
+  | Allow of Events.approval_source
+  | Refuse of Events.approval_source
+  | Invalidated_wait
+  | Displaced_wait
+  | Wait_expired
 
 type t =
   { for_session :
@@ -42,7 +51,30 @@ let origin_of_channel ~keeper_name (channel : Keeper_continuation_channel.t) =
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     Non_slack
 
-let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
+(* No logging, scheduling or publication may intervene between a
+   successful final check and returning authority to the caller. *)
+let release_approved source ~recheck ~close ~stop =
+  let release () =
+    match recheck () with
+    | Agent_core.Hooks.Approved -> close (Events.approved source); recheck ()
+    | (Denied | Timed_out) as decision -> decision
+  in
+  match release () with
+  | Agent_core.Hooks.Approved -> Agent_core.Hooks.Approved
+  | Denied -> stop Events.Recheck_denied; Agent_core.Hooks.Denied
+  | Timed_out -> stop Events.Recheck_timed_out; Agent_core.Hooks.Timed_out
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    let reason = match exn with
+      | Eio.Cancel.Cancelled _ -> Events.Recheck_cancelled
+      | _ -> Events.Recheck_failed
+    in
+    (try stop reason with
+     | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+     | _ -> Log.Keeper.warn "could not publish the interrupted approval");
+    Printexc.raise_with_backtrace exn backtrace
+
+let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
     ~keeper_name ~timeout_sec =
   let slack_registration =
     match origin with Non_slack -> None | Slack { registration; _ } -> registration
@@ -184,7 +216,8 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
       in
       let requested =
         Keeper_chat_events.Tool_approval_requested
-           { tool_call_id
+           { occurrence = occurrence_for request.invocation
+           ; tool_call_id
            ; approval_id
            ; tool_call_name = request.tool_name
            ; args
@@ -203,9 +236,12 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
         asked_at := Some (Eio.Time.now clock);
         publish requested
       in
-      let settle outcome =
-        publish (Keeper_chat_events.Tool_approval_settled { tool_call_id; approval_id; outcome });
+      let record outcome =
         Option.iter (fun issued -> observe ~asked_at:issued ~at:(Eio.Time.now clock) outcome) !asked_at
+      in
+      let settle outcome =
+        publish (Events.Tool_approval_settled { tool_call_id; approval_id; outcome });
+        record outcome
       in
       let while_open f =
         try f () with exn ->
@@ -251,22 +287,16 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
         withheld ();
         decision
       | Ok () ->
-      let (decision, label), reviewer =
+      let answer, reviewer =
         match remembered with
         | Some (remembered, reviewer) when can_review reviewer ->
             (* [take] has already spent the decision. Publishing can fail, but
                that never restores it or acknowledges an uncertain consume.
                A journaled Deliver records intent, not tool-effect completion. *)
             while_open publish_request;
-            ( (match remembered with
-               | Registry.Approve -> Agent_core.Hooks.Approved
-               | Registry.Deny -> Agent_core.Hooks.Denied)
-            , (* Set apart from a live answer on the stream, so a reader can
-                 tell "the operator just answered" from "the operator already
-                 answered this call". *)
-              (match remembered with
-               | Registry.Approve -> Keeper_chat_events.Remembered_approve
-               | Registry.Deny -> Keeper_chat_events.Remembered_deny) ), reviewer
+            (match remembered with
+             | Registry.Approve -> Allow Stored_answer
+             | Registry.Deny -> Refuse Stored_answer), reviewer
         | Some _ | None -> (
             let outcome, reviewer =
               while_open (fun () ->
@@ -290,35 +320,39 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
                   ~args ~question ~because)
             in
             (match outcome with
-            | Registry.Answered Registry.Approve ->
-                (Agent_core.Hooks.Approved, Keeper_chat_events.Answered_approve)
-            | Registry.Answered Registry.Deny ->
-                (Agent_core.Hooks.Denied, Keeper_chat_events.Answered_deny)
-            | Registry.Invalidated ->
-                (Agent_core.Hooks.Denied, Keeper_chat_events.Cancelled)
-            | Registry.Timed_out ->
-                (Agent_core.Hooks.Timed_out, Keeper_chat_events.Timed_out)
+            | Registry.Answered Registry.Approve -> Allow Live_answer
+            | Registry.Answered Registry.Deny -> Refuse Live_answer
+            | Registry.Invalidated -> Invalidated_wait
+            | Registry.Timed_out -> Wait_expired
             (* Two waits claimed one call id, so neither answer can be trusted to be
                about this call. Denying is the conservative reading: the call the
                operator saw is not provably the call about to run. *)
-            | Registry.Displaced ->
-              (Agent_core.Hooks.Denied, Keeper_chat_events.Displaced)), reviewer)
+            | Registry.Displaced -> Displaced_wait), reviewer)
       in
-      (* The wait and publication can each yield. Only protect settlement,
-         never an app check. A verification timeout after the human answered
-         closes this question without offering a late second decision. *)
-      let recheck = function
-        | Agent_core.Hooks.Approved ->
-          (match current ~tool_name:request.tool_name with
-           | Error decision -> decision
-           | Ok () when not (can_review reviewer) -> Agent_core.Hooks.Denied
-           | Ok () -> Agent_core.Hooks.Approved)
-        | (Denied | Timed_out) as decision -> decision
-      in
-      let checked = while_open (fun () -> recheck decision) in
-      let label = if checked = decision then label else Keeper_chat_events.Cancelled in
-      Eio.Cancel.protect (fun () -> settle label);
-      recheck checked
+      let close outcome = Eio.Cancel.protect (fun () -> settle outcome) in
+      match answer with
+      | Refuse Live_answer -> close Events.Answered_deny; Agent_core.Hooks.Denied
+      | Refuse Stored_answer -> close Events.Remembered_deny; Agent_core.Hooks.Denied
+      | Invalidated_wait -> close Events.Cancelled; Agent_core.Hooks.Denied
+      | Displaced_wait -> close Events.Displaced; Agent_core.Hooks.Denied
+      | Wait_expired -> close Events.Timed_out; Agent_core.Hooks.Timed_out
+      | Allow source ->
+        (* Keep a stop on the same question even when the stream itself failed.
+           A stopped grant never becomes a timed-out question eligible for reuse. *)
+        let stop reason =
+          let outcome = Events.Stopped_after_approval (source, reason) in
+          Eio.Cancel.protect (fun () ->
+            record outcome;
+            publish (Events.Tool_approval_settled { tool_call_id; approval_id; outcome }))
+        in
+        let recheck () =
+          Eio.Fiber.check ();
+          match current ~tool_name:request.tool_name with
+          | Error decision -> decision
+          | Ok () when not (can_review reviewer) -> Agent_core.Hooks.Denied
+          | Ok () -> Eio.Fiber.check (); Agent_core.Hooks.Approved
+        in
+        release_approved source ~recheck ~close ~stop
     in
     let tool_approval (request : Agent_core.Hooks.tool_approval_request) =
       match current ~tool_name:request.tool_name with

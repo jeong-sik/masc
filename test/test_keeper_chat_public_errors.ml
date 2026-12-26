@@ -191,7 +191,7 @@ let test_approval_masks_a_value_that_holds_the_scheme () =
       ~base_path ~keeper_name:"public" in
   let command = "run with " ^ secret ^ "; make deploy" in
   let request = E.Tool_approval_requested
-      { tool_call_id = "call"; approval_id = "approval"; tool_call_name = "Execute"
+      { occurrence = None; tool_call_id = "call"; approval_id = "approval"; tool_call_name = "Execute"
       ; args = Yojson.Safe.to_string (`Assoc [ "command", `String command ])
       ; question = command; because = command } in
   match E.mask_approval_values redaction request

@@ -49,13 +49,13 @@ keep area(glaze) <= 4%                                             because cobal
 | Written | What it is |
 |---|---|
 | `16px` `0.02em` `120ms` `35%` `12deg` `1.6` | A number with its unit, or with none. There is no rem, vw or ch |
-| `16px..18px` | A px length that changes in a straight line from the narrowest screen to the widest. A range that stays unitless, such as `1.3..1.1`, uses its wide value at every width. `text.size * (1.3..1.1)` produces a length that can vary |
+| `16px..18px` | A length that changes linearly with screen width. A changing value must resolve to px. With `text.size` in px, `text.size * (1.3..1.1)` works. The engine rejects `1.3..1.1` on its own |
 | `text.size * (2.6..4)` | Sums with `+ - * /`. The brackets are needed because `..` binds last. In a product one side is a plain number; what is added has one unit |
 | `#2d54a0` `oklch(0.46 0.13 262)` `oklch(0.2 0 0 / 60%)` | A colour, optionally with an alpha channel |
 | `mix(ink, paper, 35%)` | Ink, moved 35% of the way to paper |
 | `alpha(ink, 8%)` | Ink that lets 92% through |
-| `over(ground, a, b)` | a or b, whichever reads better on the ground |
-| `clear(colour, ground, 4.5)` | The colour, moved lighter or darker only until it has that contrast on the ground |
+| `over(ground, a, b)` | The colour with better contrast on the ground, which must be opaque |
+| `clear(colour, ground, 4.5)` | Lighten or darken the colour just enough to reach the given contrast. The ground must be opaque |
 | `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts |
 | `curve(0.2, 0, 0, 1)` | An easing |
 | `shadow(0, 2px, 12px, alpha(ink, 12%))` | Across, down, blur, colour |
@@ -70,8 +70,8 @@ frame, and again after every edit. There is one promise about a thing.
 
 | Measure | What is measured |
 |---|---|
-| `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. Use an opaque ground for a reliable result |
-| `area(A)` | How much of the picture is painted in the colour, in %. Use an opaque colour for a reliable result |
+| `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. B must be opaque in both light and dark modes |
+| `area(A)` | The percentage of the picture painted in A. A must be opaque in both light and dark modes |
 | `hues` | Families of hue that are seen; greys do not count |
 | `faces` `weights` | Different families, and weights, in which words are set |
 | `lead` | The line height of running text, as a multiple of its size |

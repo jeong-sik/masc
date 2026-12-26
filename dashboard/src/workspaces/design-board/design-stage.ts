@@ -7,6 +7,7 @@ import type { Shot } from './design-answers'
 import { scaleFor } from './design-lie'
 import type { Shelf } from './design-pictures'
 import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
+import type { Left } from './design-pins'
 import type { Stand } from './design-stand'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
@@ -20,8 +21,8 @@ export interface Sheet {
   readonly number: number
   /** Its page in the frame on display. */
   readonly shot: Shot | undefined
-  /** The draft that it was made from, and the page of that one in the same frame. */
-  readonly before: { readonly draft: number; readonly shot: Shot } | undefined
+  /** What was said of the draft that it was made from, and the page of that one in the same frame. */
+  readonly before: { readonly words: readonly Left[]; readonly shot: Shot } | undefined
 }
 
 function Page({ shelf, shot, name, onTouch }: {
@@ -62,7 +63,7 @@ function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: numb
 function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinning, children }: {
   shelf: Shelf; sheet: Sheet; place: number; stand: Stand; pinning: Pinning; children: ReactNode
 }) {
-  const [back, setBack] = useState(false)
+  const [held, hold] = useState<string | null>(null)
   const { seats, pane, width, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width)
   const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
@@ -85,8 +86,8 @@ function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinni
               }}
             />
             ${before !== undefined && html`
-              ${back && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
-              <${EarlierWords} words=${pinning.words} before=${before.draft} shot=${shot} scale=${scale} onBack=${setBack} />`}
+              ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
+              <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
             <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
           </div>`}
       <div className="db-foot">${children}</div>

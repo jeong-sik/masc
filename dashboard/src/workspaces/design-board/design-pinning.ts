@@ -149,15 +149,15 @@ export const holding = (start: () => void, stop: () => void) => ({
 })
 
 /** What was said of the draft before, at the same places of this one. Held, a word shows that draft there. */
-export function EarlierWords({ words, before, shot, scale, onBack }: {
-  words: readonly Left[]; before: number; shot: Shot; scale: number; onBack: (back: boolean) => void
+export function EarlierWords({ words, shot, scale, onHold }: {
+  words: readonly Left[]; shot: Shot; scale: number; onHold: (key: string | null) => void
 }) {
-  return html`${wordsOn(words, before, shot.frame).map(word => html`
+  return html`${words.map(word => html`
     <button
       key=${word.key} type="button" className="db-pin db-was" data-turned=${turned(word, shot, scale)}
       aria-label=${`앞 시안에 남긴 말: ${word.say}. 누르고 있으면 앞 시안이 보입니다`} title="누르고 있으면 앞 시안이 보입니다"
       style=${{ left: word.x * scale, top: Math.min(word.y, shot.height - 1) * scale }}
-      ...${holding(() => onBack(true), () => onBack(false))}
+      ...${holding(() => onHold(word.key), () => onHold(null))}
     ><span>${word.say}</span></button>`)}`
 }
 

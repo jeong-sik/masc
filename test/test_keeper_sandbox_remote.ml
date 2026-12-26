@@ -108,6 +108,10 @@ let stub_main () =
            ; boot_id = None
            });
     exit 0);
+  (* Over ssh the machine's shell says it is ready before the shim reads. A
+     guest's exec starts the shim itself, and nothing says so. *)
+  if List.exists (String.starts_with ~prefix:"echo ready && exec ") args
+  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
@@ -352,7 +356,8 @@ let status_testable =
 let process_argvs state =
   match Keeper_sandbox_remote.carrier state with
   | Keeper_sandbox_remote.Local_process { request; probe } -> request, probe
-  | Keeper_sandbox_remote.Guest_agent _ -> fail "this guest is carried by a local process"
+  | Keeper_sandbox_remote.Ssh_client _ | Keeper_sandbox_remote.Guest_agent _ ->
+    fail "this guest is carried by a local process"
 ;;
 
 let test_transport_and_probe_argv () =
@@ -1625,8 +1630,8 @@ let test_interrupted_wire_publishes_unknown_receipt () =
   | [] | _ :: _ :: _
   | [Execution_observed _]
   | [Execution_unavailable
-       (Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing | Invalid_receipt _
-       | Shim_refused_without_receipt)] ->
+       (Request_not_sent | Request_withheld_at_deadline | Connection_not_ready
+       | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)] ->
     fail "an interrupted wire did not publish its uncertain effect"
 ;;
 

@@ -295,12 +295,12 @@ let shell_quote value =
    replaced here. *)
 let replace_remote_command ssh argv_command =
   match Keeper_sandbox_remote.carrier ssh with
-  | Keeper_sandbox_remote.Local_process { request; _ } ->
+  | Keeper_sandbox_remote.Ssh_client { request; _ } ->
     (match List.rev request with
      | _fixed :: rest -> Ok (List.rev (argv_command :: rest))
      | [] -> Ok [ "ssh"; argv_command ])
-  | Keeper_sandbox_remote.Guest_agent _ ->
-    Error "the bootstrap endpoint is a guest agent socket, not an OpenSSH endpoint"
+  | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+    Error "the bootstrap endpoint is a guest, not an OpenSSH endpoint"
 ;;
 
 let remote_target (endpoint : Exec_ssh_endpoint.t) =

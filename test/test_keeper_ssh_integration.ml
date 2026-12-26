@@ -127,11 +127,12 @@ let test_exit_signal_and_fast_exit_sigpipe_regression () =
 
 let direct_ssh_argv ssh command =
   match Keeper_sandbox_remote.carrier ssh with
-  | Keeper_sandbox_remote.Local_process { request; _ } ->
+  | Keeper_sandbox_remote.Ssh_client { request; _ } ->
     (match List.rev request with
      | _fixed :: rest -> List.rev (command :: rest)
      | [] -> fail "empty SSH argv")
-  | Keeper_sandbox_remote.Guest_agent _ -> fail "an SSH endpoint has a guest agent carrier"
+  | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+    fail "an SSH endpoint has a guest's carrier"
 ;;
 
 let direct_status ssh command =

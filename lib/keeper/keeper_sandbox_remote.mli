@@ -163,11 +163,17 @@ val lane_prefix : transport -> string
 type carrier =
   | Local_process of
       { request : string list
-        (** exact argv that delivers the framed request: the pinned OpenSSH
-            argv ending in the fixed remote command [masc-exec-shim], or the
-            guest's prebuilt exec prefix with the guest path of the shim
-            appended *)
+        (** exact argv that delivers the framed request: the guest's
+            prebuilt exec prefix with the guest path of the shim appended *)
       ; probe : string list  (** [request] with the shim asked for [--probe] *)
+      }
+  | Ssh_client of
+      { request : string list
+        (** the pinned OpenSSH argv ending in one fixed remote command, which
+            prints {!ready_line} and then becomes [masc-exec-shim]. The
+            framed request is written only after that line was read *)
+      ; probe : string list
+        (** the same argv ending in [masc-exec-shim --probe] *)
       }
   | Guest_agent of
       { host_socket : string  (** the host end of the VM's [--publish-socket] *)
@@ -178,6 +184,12 @@ type carrier =
           to its agent, and no local process carries it *)
 
 val carrier : t -> carrier
+
+val ready_line : string
+(** The line an {!Ssh_client} request prints on stdout before the shim reads. *)
+
+val request_not_ready : waited_sec:float -> Process_eio.unready -> string
+(** Why an {!Ssh_client} request was not sent. *)
 
 (** What a call may leave on the endpoint's disk. *)
 type access =
@@ -371,6 +383,9 @@ type receipt_unavailable =
       (** The caller's deadline left no time to start the request, so no byte
           of it was written. A later call may start; a [Request_not_sent]
           refusal of the request itself would refuse it again. *)
+  | Connection_not_ready
+      (** The SSH connection never said it was ready, so no byte of the
+          request was written. A later call opens its own connection. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -458,7 +473,13 @@ module Stdio_request : sig
       A match alone is neither live filesystem identity nor retry authority. *)
 
   type carrier =
-    | Process of { argv : string list; env : string array }
+    | Process of
+        { argv : string list
+        ; env : string array
+        ; ready_within_sec : float option
+          (** [Some] for OpenSSH: the frame waits this long for
+              {!ready_line}, and [budget_sec] counts from that line *)
+        }
     | Guest of
         { socket : string
         ; expected : Keeper_guest_socket.expected
@@ -512,8 +533,10 @@ type stdout_mode = Text_capture | Binary_bytes
     carry the endpoint's bytes unchanged. *)
 
 val dispatch_overhead_sec : t -> float
-(** What the local wall-clock budget adds to a request's payload time on this
-    endpoint: its connect timeout and the shim's bounded drain grace. *)
+(** What a deadline must leave beyond a request's payload time on this
+    endpoint: the time to connect and the shim's bounded drain grace. An
+    OpenSSH machine gets as long to say it is ready as its probe gets to
+    answer, five seconds more than its connect timeout. *)
 
 val runner :
   ?stdout_mode:stdout_mode ->
@@ -537,7 +560,8 @@ val runner :
     both request root and default cwd; Docker uses its already-resolved workdir.
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the
-    remote payload timeout.
+    remote payload timeout. An OpenSSH request starts it at the ready line,
+    and with a [deadline] leaves the connect timeout out of it.
 
     With [capture_dir], a delivered result carries [output_files] below it:
     both payload streams as far as the shim sent them, beside the bounded
@@ -546,6 +570,14 @@ val runner :
     budget stopped carries them too. A failed lane carries [None] and leaves no
     files; a cancelled call leaves its partial ones, as
     {!Process_output_capture.with_capture} does.
+
+    An OpenSSH request is written only after the machine printed
+    {!ready_line}. The wait for that line, connecting included, lasts up to a
+    minute, or as long as the probe's where that is longer. With a
+    [deadline] it also ends once only the payload time and the drain grace
+    are left, which is never sooner than the probe's wait would end. A
+    connection that did not get that far ends [Transport_failed] with
+    [Connection_not_ready], and the lane keeps the failure.
 
     [on_receipt] receives only this runner call's response evidence. The caller
     owns its collection; endpoint-wide [last_dispatch] is never consulted.

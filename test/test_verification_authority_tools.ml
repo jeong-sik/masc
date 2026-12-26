@@ -119,6 +119,8 @@ import sys, json, base64
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 frame = prefix + sys.stdin.buffer.read(length)
@@ -1440,6 +1442,8 @@ import sys, json, base64
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 request, _ = json.JSONDecoder().raw_decode(sys.stdin.buffer.read(length).decode())
@@ -1511,6 +1515,8 @@ import base64, json, sys
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 stream = sys.stdin.buffer
 length = int.from_bytes(stream.read(8), "big")
 request, _ = json.JSONDecoder().raw_decode(stream.read(length).decode())

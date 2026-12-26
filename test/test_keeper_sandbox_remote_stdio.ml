@@ -82,6 +82,34 @@ let with_fixture ?(mode = "real") f =
       try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
     Fs_compat.remove_tree dir) (fun () -> f {dir; root; endpoint})
 
+(* The same shim behind ssh. This script stands in for the client and the
+   machine: the machine's shell runs the command line ssh was given, and
+   [machine] can replace that for everything but the probe. *)
+let with_ssh_fixture ?(machine = "exec /bin/sh -c \"$line\"") f =
+  with_fixture @@ fun fixture ->
+  let bin = Filename.concat fixture.dir "bin" in
+  Unix.mkdir bin 0o700;
+  Unix.symlink !shim (Filename.concat bin "masc-exec-shim");
+  let ssh_bin = Filename.concat fixture.dir "ssh" in
+  save ssh_bin
+    (Printf.sprintf
+       "#!/bin/sh\nfor line; do :; done\nPATH=%s:/usr/bin:/bin %s=%s\nexport PATH %s\n\
+        case \"$line\" in *--probe) exec /bin/sh -c \"$line\" ;; esac\ncd %s\n%s\n"
+       (Filename.quote bin) Exec_ssh_protocol.shim_config_env_var
+       (Filename.quote (Filename.concat fixture.dir "shim.conf"))
+       Exec_ssh_protocol.shim_config_env_var (Filename.quote fixture.dir) machine);
+  Unix.chmod ssh_bin 0o700;
+  let endpoint : Exec_ssh_endpoint.t =
+    { name = "fixture"; host = "fixture.invalid"; user = "masc"; port = 22
+    ; identity_file = "key"; known_hosts_file = "hosts"
+    ; remote_root = Filename.concat fixture.dir "remote"; connect_timeout_sec = 1
+    ; max_concurrent_sessions = 1; env_allowlist = []; tenant = None
+    ; private_home = false; allowed_paths = [] } in
+  f { fixture with endpoint =
+        Remote.of_openssh ~base_path:(Filename.concat fixture.dir "host")
+          ~keeper_name:"stdio-fixture"
+          { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts" } }
+
 let with_runtime f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -90,8 +118,8 @@ let with_runtime f =
   Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 25.0 (fun () -> f (Eio.Stdenv.clock env)))
 
-let prepare ?(env = [||]) fixture argv =
-  match Request.prepare ~timeout_sec:15.0 fixture.endpoint ~argv ~env ~cwd:None with
+let prepare ?(env = [||]) ?(timeout_sec = 15.0) fixture argv =
+  match Request.prepare ~timeout_sec fixture.endpoint ~argv ~env ~cwd:None with
   | Ok prepared -> prepared | Error _ -> fail "valid fixture request was refused"
 
 let log fixture =
@@ -119,7 +147,8 @@ let assert_runtime_unavailable fixture prepared =
   (match result with
    | Error (Stdio.Runtime_unavailable _) -> ()
    | Error (Stdio.Process_unavailable _
-       | Stdio.Refused _ | Stdio.Dispatch_declined _ | Stdio.Guest_unavailable _ | Stdio.Host_timeout)
+       | Stdio.Refused _ | Stdio.Dispatch_declined _ | Stdio.Guest_unavailable _
+       | Stdio.Connection_not_ready _ | Stdio.Host_timeout)
    | Ok _ -> fail "unavailable runtime lost its typed refusal");
   check bool "one unsent receipt" true
     (!receipts = [Remote.Execution_unavailable Remote.Request_not_sent]);
@@ -180,7 +209,7 @@ let test_probe_refusals_precede_dispatch () =
           | Request.Mode_unavailable _ | Request.Invalid_request _
           | Request.Effect_box_unavailable _)
          | Stdio.Dispatch_declined _ | Stdio.Process_unavailable _ | Stdio.Runtime_unavailable _
-         | Stdio.Guest_unavailable _ | Stdio.Host_timeout)
+         | Stdio.Guest_unavailable _ | Stdio.Connection_not_ready _ | Stdio.Host_timeout)
      | Ok _ -> fail "peer capability/probe refusal was lost");
     check int "dispatch hook did not run" 0 !dispatches;
     check (list string) "only the probe ran" ["probe"] (log fixture);
@@ -203,6 +232,49 @@ let test_a_shim_without_the_effect_box_gets_no_session () =
    | Error _ | Ok _ -> fail "the missing Effect box was not the refusal");
   check int "dispatch hook did not run" 0 !dispatches;
   check (list string) "only probes ran" ["probe"; "probe"] (log fixture)
+
+(* The machine takes longer to be ready than the host gives the session, which
+   is the payload's time, the connect timeout and the drain grace: 8 s. *)
+let test_an_ssh_session_starts_after_the_ready_line () =
+  with_ssh_fixture ~machine:"sleep 9; exec /bin/sh -c \"$line\"" @@ fun fixture ->
+  with_runtime @@ fun _ ->
+  let prepared = prepare ~timeout_sec:3.0 fixture ["/bin/echo"; "payload"] in
+  match
+    invoke prepared
+      ~on_stdout_tail:(fun tail -> fail ("unexpected output after the payload: " ^ tail))
+      (fun ~input ~output:_ -> read_exact input (String.length "payload\n"))
+  with
+  | Error _ -> fail "the session over ssh did not run"
+  | Ok (text, completion) ->
+    check string "the first bytes are the payload's own" "payload\n" text;
+    let receipt, _ = observed completion in
+    check bool "the real shim ran it" true
+      (receipt = Exec_ssh_protocol.{mode=Effect;boundary=Sandbox_applied})
+
+(* The client exits before the machine is ready, or something else answers.
+   Whatever the client had taken by then is in [sent]. *)
+let test_an_ssh_session_that_never_got_ready_sends_nothing () =
+  List.iter (fun (machine, said) ->
+    with_ssh_fixture ~machine @@ fun fixture -> with_runtime @@ fun _ ->
+    let dispatches = ref 0 and receipts = ref [] in
+    (match
+       invoke (prepare fixture ["/bin/true"])
+         ~on_dispatch:(fun () -> incr dispatches; Ok ())
+         ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
+         (fun ~input:_ ~output:_ -> fail "a session opened on a machine that was not ready")
+     with
+     | Error (Stdio.Connection_not_ready detail) ->
+       check bool ("the failure says why: " ^ detail) true
+         (String_util.contains_substring detail said)
+     | Error _ | Ok _ -> fail "the machine's missing answer was not the failure");
+    check int "the caller was asked once" 1 !dispatches;
+    check bool "one receipt that nothing was sent" true
+      (!receipts = [Remote.Execution_unavailable Remote.Connection_not_ready]);
+    let sent = Filename.concat fixture.dir "sent" in
+    check string "the client had no byte of the request" ""
+      (if Sys.file_exists sent then load sent else ""))
+    [ "exit 255", "closed"
+    ; "echo Welcome to fixture; exec cat > sent", "Welcome to fixture" ]
 
 let test_dispatch_decline_sends_no_request () =
   with_fixture @@ fun fixture -> with_runtime @@ fun _ ->
@@ -395,7 +467,7 @@ let test_primary_exception_survives_receipt_failure () =
      | [Remote.Execution_unavailable (Remote.Transport_unavailable _)] -> ()
      | [Remote.Execution_observed _]
      | [Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
-          | Remote.Peer_receipt_missing | Remote.Invalid_receipt _
+          | Remote.Connection_not_ready | Remote.Peer_receipt_missing | Remote.Invalid_receipt _
           | Remote.Shim_refused_without_receipt)]
      | [] | _ :: _ :: _ -> fail "interrupted remote execution was claimed settled");
     let old_pid = int_of_string (load (Filename.concat fixture.dir "carrier.pid")) in
@@ -424,7 +496,7 @@ let test_mismatched_peer_receipts_are_not_authoritative () =
        | Remote.Execution_unavailable (Remote.Invalid_receipt _) -> ()
        | Remote.Execution_observed _
        | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
-           | Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
+           | Remote.Connection_not_ready | Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
            | Remote.Shim_refused_without_receipt) ->
          fail "mismatched version or mode granted execution evidence"))
     ["wrong-major";"wrong-mode"]
@@ -557,6 +629,10 @@ let () =
         test_case "probe and capability refusals precede dispatch" `Quick test_probe_refusals_precede_dispatch;
         test_case "a shim without the Effect box gets no session" `Quick
           test_a_shim_without_the_effect_box_gets_no_session;
+        test_case "an ssh session starts after the ready line" `Quick
+          test_an_ssh_session_starts_after_the_ready_line;
+        test_case "an ssh session that never got ready sends nothing" `Quick
+          test_an_ssh_session_that_never_got_ready_sends_nothing;
         test_case "typed dispatch decline sends no request" `Quick test_dispatch_decline_sends_no_request;
         test_case "dispatch hook cannot redirect carrier cwd" `Quick test_dispatch_hook_cannot_redirect_carrier_cwd;
         test_case "actual shim MCP preserves two full results" `Quick test_actual_shim_mcp_retains_full_results;

@@ -36,7 +36,8 @@ val post : dispatch -> hostname:string -> deadline_s:float -> Mcp_client.post
     overhead, when the endpoint lacks [gh] or [curl], when its login is
     missing, expired or not token-shaped, and when the runner refuses the
     request itself. It ends [Unsent] when the deadline leaves no time to
-    start, or when [gh] stops or runs out of time before curl starts.
+    start, when the SSH connection never got ready, or when [gh] stops or
+    runs out of time before curl starts.
     Everything after curl may have started -- a curl failure, a lost or
     oversized response, a response whose end did not arrive -- and an
     endpoint answer that cannot be read ends [Uncertain]. The response is

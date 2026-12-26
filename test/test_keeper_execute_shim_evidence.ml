@@ -44,6 +44,11 @@ let stub_main () =
       ; capabilities = [Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability]
       ; release = None; boot_id = None });
     exit 0);
+  if String.equal response_kind "connect-refused" then (
+    prerr_string "connection refused";
+    exit 255);
+  print_string "ready\n";
+  flush stdout;
   let header = read_exact Unix.stdin 8 in
   let length = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin length in
@@ -469,6 +474,32 @@ let test_transport_loss_is_unknown_without_replay () =
   check (list string) "stream reports the same observation" ["unknown"]
     (List.map (text "outcome") !recorded)
 
+(* The connection never opened. The Keeper reads that nothing was sent, not
+   that its command may have run, and goes on with its turn. *)
+let test_a_connection_that_never_opened_sent_nothing () =
+  with_workspace ~response_kind:"connect-refused" @@ fun _execute requests run _base_path ->
+  with_stream_end @@ fun recorded ->
+  let result = run ~always_allow:true ["echo"; "first"] in
+  check int "no request reached the endpoint" 0 (List.length (requests ()));
+  check bool "it is a pre-effect failure" true
+    (match result.disposition, result.failure_effect_disposition with
+     | Tool_result.Failed Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect -> true
+     | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
+  check bool "it does not end the turn" false
+    (Keeper_tool_failure_boundary.ends_turn Keeper_tool_descriptor.Tool_execute
+       result.failure_effect_disposition);
+  check bool "the Keeper reads what ssh said" true
+    (String_util.contains_substring result.raw_output "connection refused");
+  let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
+  check string "the result says it was not sent" "request_not_sent"
+    (field "status" payload |> text "outcome");
+  check string "and what stopped it" "connection_not_ready"
+    (match field "shim_execution_evidence" payload |> field "receipts" with
+     | `List [receipt] -> text "reason" receipt
+     | other -> fail ("expected exactly one receipt: " ^ Yojson.Safe.to_string other));
+  check (list string) "the stream reports the same observation" ["request_not_sent"]
+    (List.map (text "outcome") !recorded)
+
 (* No receipt, a receipt that does not decode, or one that says the shim lost
    sight of the child after it forked: none of them proves nothing ran. *)
 let test_shim_refusal_is_not_a_child_exit () =
@@ -670,6 +701,7 @@ let () =
       test_case "withdrawn command is not sent" `Quick test_a_withdrawn_command_is_not_sent;
       test_case "withdrawn call keeps the result of its box" `Quick test_a_withdrawn_call_keeps_the_result_of_its_box;
       test_case "unsent request is pre-effect" `Quick test_unsent_request_is_proven_pre_effect;
+      test_case "a connection that never opened sent nothing" `Quick test_a_connection_that_never_opened_sent_nothing;
       test_case "transport loss remains unknown without replay" `Quick test_transport_loss_is_unknown_without_replay;
       test_case "shim refusal never becomes a child exit" `Quick test_shim_refusal_is_not_a_child_exit;
       test_case "recorded shim refusal proves nothing ran" `Quick test_recorded_shim_refusal_proves_nothing_ran;

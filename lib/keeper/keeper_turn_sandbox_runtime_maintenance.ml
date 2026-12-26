@@ -116,7 +116,7 @@ let run_microvm_build_maintenance ~config ~(meta : keeper_meta) ~container_name
         | None,
           Some
             (Keeper_sandbox_remote.Execution_unavailable
-               (Request_not_sent | Request_withheld_at_deadline)) ->
+               (Request_not_sent | Request_withheld_at_deadline | Connection_not_ready)) ->
           Build_cleanup_skipped_not_sent
         | None, (Some (Keeper_sandbox_remote.Execution_observed _
             | Execution_unavailable (Transport_unavailable _ | Peer_receipt_missing

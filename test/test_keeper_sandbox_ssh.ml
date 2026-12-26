@@ -29,6 +29,22 @@ let save path content =
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc content)
 ;;
 
+(* A request that arrived although this machine never said it was ready. ssh
+   accepts the bytes long before it has connected. *)
+let save_early_request frame_path ~within =
+  match Unix.select [ Unix.stdin ] [] [] within with
+  | [], _, _ -> ()
+  | _ :: _, _, _ ->
+    if Unix.read Unix.stdin (Bytes.create 1) 0 1 > 0 then save frame_path "sent early"
+;;
+
+(* The file appears whole: a test may stop the stub as soon as it is there. *)
+let save_pid frame_path =
+  let path = frame_path ^ ".pid" in
+  save (path ^ ".part") (string_of_int (Unix.getpid ()));
+  Sys.rename (path ^ ".part") path
+;;
+
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
@@ -47,6 +63,24 @@ let stub_main () =
          });
     exit 0);
   save (frame_path ^ ".argv") (String.concat "\n" args);
+  (match mode with
+   | "connect-refused" ->
+     save_early_request frame_path ~within:0.2;
+     write_all Unix.stderr "connection refused";
+     exit 255
+   | "other-line" ->
+     write_all Unix.stdout "Welcome to build-box\n";
+     save_early_request frame_path ~within:600.0;
+     exit 0
+   | "silent" ->
+     save_pid frame_path;
+     save_early_request frame_path ~within:600.0;
+     exit 0
+   | "slow-login" -> Unix.sleepf 2.5
+   | _ -> ());
+  (* The machine's shell runs the command's own echo, then the shim reads. *)
+  if String.starts_with ~prefix:"echo ready && exec " (List.nth args (List.length args - 1))
+  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len =
     Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int
@@ -64,6 +98,9 @@ let stub_main () =
       }
   in
   match mode with
+  | "slow-login" ->
+    write_all Unix.stderr (trailer ~exit:0 ());
+    exit 0
   | "exit3" ->
     write_all Unix.stdout "remote-out";
     write_all Unix.stderr ("remote-err" ^ trailer ~exit:3 ());
@@ -86,11 +123,11 @@ let stub_main () =
   | "malformed" ->
     write_all Unix.stderr "remote-err\x1ebad\x1e";
     exit 0
-  | "ssh255" ->
-    write_all Unix.stderr "connection refused";
+  | "connection-lost" ->
+    write_all Unix.stderr "connection reset";
     exit 255
   | "block" ->
-    save (frame_path ^ ".pid") (string_of_int (Unix.getpid ()));
+    save_pid frame_path;
     ignore (Unix.select [] [] [] 600.0);
     exit 0
   | other -> failwith ("unknown ssh stub mode: " ^ other)
@@ -358,8 +395,9 @@ let test_argv_frame_stream_and_exit () =
   check string "stderr streamed without trailer" "remote-err" (Buffer.contents stderr_chunks);
   let expected_argv =
     match Keeper_sandbox_remote.carrier state with
-    | Keeper_sandbox_remote.Local_process { request; _ } -> List.tl request
-    | Keeper_sandbox_remote.Guest_agent _ -> fail "an SSH endpoint has a guest agent carrier"
+    | Keeper_sandbox_remote.Ssh_client { request; _ } -> List.tl request
+    | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
+      fail "an SSH endpoint has a guest's carrier"
   in
   (* These are authentication boundaries: a live master would bypass the
      current dedicated pin file, and a global hosts file is not its authority. *)
@@ -424,7 +462,70 @@ let test_transport_failures () =
       check status_testable (mode ^ " status") (Unix.WEXITED 1) status;
       check bool (mode ^ " named") true
         (contains "remote_ssh_transport_error:" stderr))
-    [ "malformed"; "ssh255" ]
+    [ "malformed"; "connect-refused"; "connection-lost" ]
+;;
+
+(* A request that never left must not read as one that may have run. Each call
+   has a deadline and asks for all the time left before it, as the GitHub
+   requests and a check run's cleanup do. *)
+let test_nothing_is_sent_before_the_machine_is_ready () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = temp_dir () in
+  let run mode =
+    let ssh_bin, frame_path = make_stub ~dir:base_path ~mode in
+    let state, _ = make_runner ~base_path ~ssh_bin in
+    (* Asked before the deadline starts, so a slow start does not use it up. *)
+    (match Keeper_sandbox_remote.For_testing.run_probe state with
+     | Ok _ -> ()
+     | Error error -> fail error);
+    let receipt = ref None in
+    let seconds = Keeper_sandbox_remote.dispatch_overhead_sec state +. 10.0 in
+    let deadline = Monotonic_deadline.after ~seconds in
+    let runner =
+      Keeper_sandbox_remote.runner ~on_receipt:(fun value -> receipt := Some value) ~deadline
+        ~timeout_sec:seconds state
+    in
+    let status, stdout, stderr = run_request runner () in
+    check bool (mode ^ ": back before the deadline") false (Monotonic_deadline.passed deadline);
+    !receipt, status, stdout, stderr, frame_path
+  in
+  let sent_nothing (mode, said) =
+    let receipt, _, stdout, stderr, frame_path = run mode in
+    check bool (mode ^ ": not sent") true
+      (receipt
+       = Some
+           (Keeper_sandbox_remote.Execution_unavailable
+              Keeper_sandbox_remote.Connection_not_ready));
+    check bool (mode ^ ": the stub got no byte of it") false (Sys.file_exists frame_path);
+    check string (mode ^ ": what the machine said is not output") "" stdout;
+    check bool (mode ^ ": the failure says why") true (contains said stderr)
+  in
+  List.iter sent_nothing
+    [ "connect-refused", "connection refused"; "other-line", "Welcome to build-box" ];
+  (* The two that take seconds, side by side: a machine that never says it is
+     ready, and one whose login outlasts ssh's own connect limit but not the
+     probe's. *)
+  Eio.Fiber.both
+    (fun () -> sent_nothing ("silent", "did not say it was ready"))
+    (fun () ->
+       let _, status, _, _, frame_path = run "slow-login" in
+       check status_testable "a slow login still gets its request run" (Unix.WEXITED 0) status;
+       check bool "the machine had it" true (Sys.file_exists frame_path));
+  let silent_pid =
+    read_file (Filename.concat base_path "frame-silent.pid") |> int_of_string
+  in
+  check bool "the silent client was stopped" true
+    (match Unix.kill silent_pid 0 with
+     | () -> false
+     | exception Unix.Unix_error (Unix.ESRCH, _, _) -> true);
+  let receipt, _, _, _, frame_path = run "connection-lost" in
+  check bool "a request that left stays unknown" true
+    (receipt
+     = Some
+         (Keeper_sandbox_remote.Execution_unavailable
+            (Keeper_sandbox_remote.Transport_unavailable
+               Keeper_sandbox_remote.Acceptance_not_asked)));
+  check bool "because the machine had it" true (Sys.file_exists frame_path)
 ;;
 
 let test_shim_error () =
@@ -454,7 +555,8 @@ let test_preflight_failure_provenance () =
           (contains detail error))
     [ "shim-error", "remote_ssh_preflight_unavailable:",
       "remote_ssh_path_jail_violation: outside root"
-    ; "ssh255", "remote_ssh_preflight_unavailable:", "connection refused"
+    ; "connect-refused", "remote_ssh_preflight_unavailable:", "connection refused"
+    ; "connection-lost", "remote_ssh_preflight_unavailable:", "connection reset"
     ; "malformed", "remote_ssh_preflight_unavailable:", "remote_ssh_transport_error:"
     ; "exit3", "remote_ssh_keeper_root_missing:", "exit=3"
     ]
@@ -482,35 +584,49 @@ let test_remote_paths_preserved_in_streams () =
 
 exception Cancel_blocked_ssh
 
+(* Cancelled while the machine has the request, and while ssh still waits for
+   the machine to be ready. *)
 let test_cancellation_kills_local_ssh () =
-  with_eio @@ fun ~clock ->
-  let base_path = temp_dir () in
-  let ssh_bin, frame_path = make_stub ~dir:base_path ~mode:"block" in
-  let _, runner = make_runner ~base_path ~ssh_bin in
-  let pid_path = frame_path ^ ".pid" in
-  let cancelled =
-    try
-      Eio.Switch.run (fun sw ->
-        Eio.Fiber.fork ~sw (fun () -> ignore (run_request runner ()));
-        Eio.Time.with_timeout_exn clock 3.0 (fun () ->
-          while not (Sys.file_exists pid_path) do
-            Eio.Time.sleep clock 0.01
-          done);
-        Eio.Switch.fail sw Cancel_blocked_ssh);
-      false
-    with Cancel_blocked_ssh -> true
+  let module Remote = Keeper_sandbox_remote in
+  let cancel_in mode ~left_at =
+    with_eio @@ fun ~clock ->
+    let base_path = temp_dir () in
+    let ssh_bin, frame_path = make_stub ~dir:base_path ~mode in
+    let state, _ = make_runner ~base_path ~ssh_bin in
+    let receipts = ref [] in
+    let runner =
+      Remote.runner ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
+        ~timeout_sec:2.0 state
+    in
+    let pid_path = frame_path ^ ".pid" in
+    let cancelled =
+      try
+        Eio.Switch.run (fun sw ->
+          Eio.Fiber.fork ~sw (fun () -> ignore (run_request runner ()));
+          Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+            while not (Sys.file_exists pid_path) do
+              Eio.Time.sleep clock 0.01
+            done);
+          Eio.Switch.fail sw Cancel_blocked_ssh);
+        false
+      with Cancel_blocked_ssh -> true
+    in
+    check bool (mode ^ ": runner cancelled") true cancelled;
+    check bool (mode ^ ": stub reached blocked state") true (Sys.file_exists pid_path);
+    let pid = read_file pid_path |> String.trim |> int_of_string in
+    Eio.Time.sleep clock 0.05;
+    let alive =
+      try
+        Unix.kill pid 0;
+        true
+      with Unix.Unix_error (Unix.ESRCH, _, _) -> false
+    in
+    check bool (mode ^ ": local ssh process reaped") false alive;
+    check bool (mode ^ ": the receipt says how far the request got") true
+      (!receipts = [ Remote.Execution_unavailable left_at ])
   in
-  check bool "runner cancelled" true cancelled;
-  check bool "stub reached blocked state" true (Sys.file_exists pid_path);
-  let pid = read_file pid_path |> String.trim |> int_of_string in
-  Eio.Time.sleep clock 0.05;
-  let alive =
-    try
-      Unix.kill pid 0;
-      true
-    with Unix.Unix_error (Unix.ESRCH, _, _) -> false
-  in
-  check bool "local ssh process reaped" false alive
+  cancel_in "block" ~left_at:(Remote.Transport_unavailable Remote.Acceptance_not_asked);
+  cancel_in "silent" ~left_at:Remote.Connection_not_ready
 ;;
 
 let test_shell_ir_target_resolves_endpoint () =
@@ -1302,6 +1418,8 @@ let () =
           ; test_case "pinned argv + framed streams" `Quick test_argv_frame_stream_and_exit
           ; test_case "signal + remote timeout" `Quick test_signal_and_remote_timeout
           ; test_case "transport failures" `Quick test_transport_failures
+          ; test_case "nothing is sent before the machine is ready" `Quick
+              test_nothing_is_sent_before_the_machine_is_ready
           ; test_case "nonallowlisted env fails before spawn" `Quick
               test_nonallowlisted_env_fails_before_spawn
           ; test_case "shim error" `Quick test_shim_error

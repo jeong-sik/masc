@@ -208,6 +208,50 @@ val run_argv_with_stdin_held_open_and_status_split :
     merely end-of-request. It requires an initialized Eio process runtime and
     fails closed with status 127 when called through the Unix fallback path. *)
 
+(** Why a child never said it was ready for its request. *)
+type unready =
+  | Ready_line_late  (** The time for it ran out first. *)
+  | Other_first_line of string
+      (** Its stdout began with this line instead. *)
+  | Ended_before_ready of Unix.process_status option
+      (** Its stdout ended first. [None] when its exit was not read. *)
+  | Failed_before_ready of string
+      (** Starting it, or reading what it wrote, failed as the text says. *)
+
+type after_ready =
+  | Request_withheld of
+      { cause : unready
+      ; stderr : string  (** What the child wrote there meanwhile. *)
+      }
+      (** No byte of the request was written. The child has been ended. *)
+  | Request_written of Unix.process_status * string * string
+      (** The status, stdout after the ready line, and stderr, as
+          {!run_argv_with_stdin_held_open_and_status_split} returns them. *)
+
+val run_argv_with_stdin_after_ready :
+  ?env:string array ->
+  ?on_stdout_chunk:(string -> unit) ->
+  ?on_stderr_chunk:(string -> unit) ->
+  ready_line:string ->
+  ready_within_sec:float ->
+  timeout_sec:float ->
+  on_request_write:(unit -> unit) ->
+  stdin_content:string ->
+  string list ->
+  after_ready
+(** {!run_argv_with_stdin_held_open_and_status_split} for a child that writes
+    [ready_line] and a newline to stdout before it reads its request. The
+    request is written only after that line, so a child that never got that
+    far, such as an ssh client that could not connect, was sent nothing.
+
+    [ready_within_sec] counts from the start of the child. A non-positive one
+    has already run out, and no child starts. [timeout_sec] counts from the
+    ready line and has the meaning it has for the other runners.
+    [on_request_write] is called once, just before the first byte is
+    written, so a caller whose call is cancelled knows whether the request
+    can have arrived. The ready line is not part of the returned stdout and
+    is not given to [on_stdout_chunk]. *)
+
 (** Run command with explicit argv, return (Unix.process_status, stdout).
     Uses spawn + await to get exit status without raising.
     @param timeout_sec Optional explicit wall-clock timeout. Absent means unbounded.

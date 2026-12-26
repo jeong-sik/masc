@@ -65,6 +65,7 @@ let box_stub_main () =
          ; boot_id = None
          });
     exit 0);
+  write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let request, stdin =

@@ -37,6 +37,8 @@ describe('readNotice', () => {
     ['the Keeper questions topic', topic('keeper_asks'), ['keeper_asks']],
     ['the connector topic', topic('gate_connector'), ['gate_connectors']],
     ['the Add-on questions topic', topic('installation_asks'), ['lane_addon_asks']],
+    ['changed installation visibility', dataset('lane_addon_declarations'), ['lane_addon_asks']],
+    ['an observation by a worker leaves questions alone', dataset('lane_addons'), []],
     ['the Keeper row topic', topic('keeper_row'), ['pulse_keepers']],
     ['the Shell topic', topic('shell'), ['shell']],
     ['the runtime document topic, which also moves the Models screen and names the models on the account list', topic('runtime_resolved'), ['runtime_resolved', 'model_settings', 'provider_accounts']],
@@ -67,7 +69,7 @@ describe('noticeNamesFor', () => {
   it.each<[string, readonly ServerRead[], readonly string[]]>([
     ['the Channel Gate list', ['gate_queue', 'gate_policy'], ['gate_policy', 'gate_queue']],
     ['the connectors', ['gate_connectors'], ['gate_connector']],
-    ['the Add-on questions', ['lane_addon_asks'], ['installation_asks']],
+    ['the Add-on questions', ['lane_addon_asks'], ['installation_asks', 'lane_addon_declarations']],
     ['the Pulse Keeper rows', ['pulse_keepers'], ['keeper_row']],
     ['the Shell', ['shell'], ['shell']],
     ['the runtime document', ['runtime_resolved'], ['runtime_resolved']],

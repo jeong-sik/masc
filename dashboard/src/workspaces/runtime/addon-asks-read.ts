@@ -19,7 +19,9 @@ export function readLaneAddonAsks(
   return resourceCache.fetch<LaneAddonAsksResponse>(
     LANE_ADDON_ASKS_KEY,
     (signal) => fetchLaneAddonAsks({ ...opts, signal }),
-    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
+    // Invalidate on the notices the reader follows. An unrelated worker
+    // observation must not leave a draft stale until the next question.
+    { ttlMs: 15_000, topics: noticeNamesFor(['lane_addon_asks']), reason },
   )
 }
 

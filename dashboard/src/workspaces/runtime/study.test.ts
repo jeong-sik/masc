@@ -5,7 +5,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { decodeLaneAddonAsksResponse } from '../../api/addon-asks'
 import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
+import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
@@ -110,6 +110,18 @@ describe('an operator in another workspace tab', () => {
       const start = await view.findByRole('button', { name: '바로 풀기' })
       expect(document.activeElement).toBe(outside)
       expect(inboxPendingCount.value).toBe(count + 1)
+      // A different installation posts a reading while this question waits.
+      // The proposed answer must still be available without reopening the rack.
+      const inboxReads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url) === '/api/v1/lane-addons/asks').length
+      const before = inboxReads()
+      await act(async () => {
+        await new Promise<void>(resolve => {
+          const stop = subscribeObserverFrames(() => { stop(); resolve() })
+          notice({ dataset: 'lane_addons', instance_id: 'other-worker' })
+        })
+      })
+      expect(inboxReads()).toBe(before)
+      expect(start.hasAttribute('disabled')).toBe(false)
       fireEvent.click(start)
       const round = within(await view.findByRole('dialog'))
       expect(reads).toBe(0)
@@ -120,6 +132,13 @@ describe('an operator in another workspace tab', () => {
       fireEvent.input(round.getByRole('textbox'), { target: { value: ' facts, I think ' } })
       fireEvent.click(round.getByRole('button', { name: '나중에 계속' }))
       expect(sent).toEqual([])
+      // Changes in who can see a question take effect even if nobody answered.
+      open = []
+      notice({ dataset: 'lane_addon_declarations' })
+      await waitFor(() => expect(inboxPendingCount.value).toBe(count))
+      expect(view.queryByRole('button', { name: '이어 풀기' })).toBeNull()
+      open = [quiz]
+      notice({ dataset: 'lane_addon_declarations' })
       fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
       const resumed = within(await view.findByRole('dialog'))
       expect(resumed.getByRole<HTMLTextAreaElement>('textbox').value).toBe(' facts, I think ')

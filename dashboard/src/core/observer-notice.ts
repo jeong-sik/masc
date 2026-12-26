@@ -149,7 +149,9 @@ export const DATASET_READS: ReadsByName = {
   play_seats: [],
   play_room: [],
   lane_addons: [],
-  lane_addon_declarations: [],
+  // Current installation visibility and the worker that holds a study
+  // result can change without a new question.
+  lane_addon_declarations: ['lane_addon_asks'],
   browser_observation: [],
   patchbay: ['patchbay', 'lane_addon_impact'],
 }

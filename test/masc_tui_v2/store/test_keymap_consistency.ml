@@ -552,7 +552,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         | Cmd.Http_post { req = Cmd.Post_oauth_identity_switch { enabled; _ }; _ } ->
             Some enabled
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   List.iter
     (fun (stand, switch, expected) ->

@@ -1173,14 +1173,30 @@ type rendered =
   ; parsed : (Yojson.Safe.t, string) result Lazy.t
   }
 
-let render entry json =
+let rendered_unparsed json =
   let line = Yojson.Safe.to_string json in
   Jsonl_row.require_single line;
-  let parsed = lazy (parse_line line) in
+  { line; rows = line ^ "\n"; parsed = lazy (parse_line line) }
+
+let parse_now rendered =
+  ignore (Lazy.force rendered.parsed : (Yojson.Safe.t, string) result)
+
+let render entry json =
+  let rendered = rendered_unparsed json in
   (match Atomic.get entry.kept with
    | [] -> ()
-   | _ :: _ -> ignore (Lazy.force parsed : (Yojson.Safe.t, string) result));
-  { line; rows = line ^ "\n"; parsed }
+   | _ :: _ -> parse_now rendered);
+  rendered
+
+(* Made before the append and possibly on another domain, so it is parsed
+   there whether or not the store keeps a fact: nothing is left to compute
+   where the row is appended. *)
+type row = rendered
+
+let row json =
+  let rendered = rendered_unparsed json in
+  parse_now rendered;
+  rendered
 
 (* Run [change], which changes the store's files under the store's mutex and
    keeps the cells right itself while it returns. When it raises, the files
@@ -1207,7 +1223,9 @@ let removing_files t removal =
     forget_kept entry;
     result)
 
-let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed t json =
+let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed t
+      (render_for : entry -> rendered)
+  =
   (* [Fs_compat.append_jsonl_rows] provides per-path cross-domain atomicity
      through its own mutex registry and cached descriptor. *)
   (* [append] reaches here from OS threads too: the audit log is written from
@@ -1218,7 +1236,7 @@ let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed 
      cross-context gate is what covers both: a fiber yields cooperatively and
      a raw thread takes the Stdlib mutex. *)
   changing_files t (fun entry ->
-    let rendered = render entry json in
+    let rendered = render_for entry in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
       let dated = match ts with
         | None -> Store.dated_path_now t.location
@@ -1234,24 +1252,32 @@ let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed 
       | `Kept_every_file -> ()
       | `Removed_files -> forget_kept entry))
 
-let append_inner t json = append_unlocked ~on_committed:ignore t json
+let rendering json entry = render entry json
+
+let append_inner t json = append_unlocked ~on_committed:ignore t (rendering json)
 
 let append t json =
   (Atomic.get append_guard) (fun () -> append_inner t json)
 
+let append_row t row =
+  (Atomic.get append_guard) (fun () ->
+    append_unlocked ~on_committed:ignore t (fun (_ : entry) -> row))
+
 let append_with_file_lock t json =
   (Atomic.get append_guard) (fun () ->
-    append_unlocked ~write_rows:Fs_compat.append_jsonl_rows_locked ~on_committed:ignore t json)
+    append_unlocked ~write_rows:Fs_compat.append_jsonl_rows_locked ~on_committed:ignore t
+      (rendering json))
 
 let append_at t ~ts json =
-  (Atomic.get append_guard) (fun () -> append_unlocked ~ts ~on_committed:ignore t json)
+  (Atomic.get append_guard) (fun () ->
+    append_unlocked ~ts ~on_committed:ignore t (rendering json))
 
 exception Append_guard_skipped
 
 let append_notifying_commit ?ts t json ~on_committed =
   let committed = ref false in
   (Atomic.get append_guard) (fun () ->
-    append_unlocked ?ts t json ~on_committed:(fun () ->
+    append_unlocked ?ts t (rendering json) ~on_committed:(fun () ->
       committed := true;
       on_committed ()));
   if not !committed then raise Append_guard_skipped
@@ -1823,9 +1849,11 @@ let close t =
   Fs_compat.invalidate_cached_writer dated.path
 ;;
 
-let append_rotating_unlocked ~on_committed t ~max_current_file_bytes json =
+let append_rotating_unlocked ~on_committed t ~max_current_file_bytes
+      (render_for : entry -> rendered)
+  =
   changing_files t (fun entry ->
-    let rendered = render entry json in
+    let rendered = render_for entry in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
     let dated = Store.dated_path_now t.location in
     let row_bytes = String.length rendered.rows in
@@ -1884,11 +1912,18 @@ let append_rotating_unlocked ~on_committed t ~max_current_file_bytes json =
        | `Removed_files -> forget_kept entry);
       outcome))
 
-let append_rotating ?(on_committed = ignore) t ~max_current_file_bytes json =
+let append_rotating_guarded ~on_committed t ~max_current_file_bytes render_for =
   let outcome = ref Skipped_by_append_guard in
   (Atomic.get append_guard) (fun () ->
-    outcome := append_rotating_unlocked ~on_committed t ~max_current_file_bytes json);
+    outcome := append_rotating_unlocked ~on_committed t ~max_current_file_bytes render_for);
   !outcome
+
+let append_rotating ?(on_committed = ignore) t ~max_current_file_bytes json =
+  append_rotating_guarded ~on_committed t ~max_current_file_bytes (rendering json)
+
+let append_rotating_row ?(on_committed = ignore) t ~max_current_file_bytes row =
+  append_rotating_guarded ~on_committed t ~max_current_file_bytes
+    (fun (_ : entry) -> row)
 
 let read_range t ~since ~until =
   let collected = ref [] in

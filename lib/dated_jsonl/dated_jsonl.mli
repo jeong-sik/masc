@@ -128,6 +128,21 @@ val append : t -> Yojson.Safe.t -> unit
     JSON strings are ordinary data. Writer failures carry the original
     evidence in [Fs_compat.Append_io_error]. *)
 
+type row
+(** One row made ready for an append: its text, and what the store's facts
+    are told of it. *)
+
+val row : Yojson.Safe.t -> row
+(** Writes out [json] and reads it back. It touches no store and takes no
+    lock, so a caller that builds a long row in a pool job makes the row in
+    that job too, and its append only writes. The appends that take the JSON
+    itself do this work where they are called: a caller may hold a lock there
+    that a pool job waits for, so they never ask the pool for it.
+    Raises [Invalid_argument] as {!append} does. *)
+
+val append_row : t -> row -> unit
+(** {!append} of a row made before. *)
+
 val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the
     owner. Readers can open that same day without scanning other days. *)
@@ -185,6 +200,11 @@ val append_rotating :
     including when the append rotated the file. It never runs for a skipped
     append. A failure after the callback leaves the row committed, as with
     {!append_notifying_commit}. *)
+
+val append_rotating_row :
+  ?on_committed:(unit -> unit) ->
+  t -> max_current_file_bytes:int -> row -> append_outcome
+(** {!append_rotating} of a row made before. *)
 
 val set_append_guard : ((unit -> unit) -> unit) -> unit
 (** [set_append_guard guard] installs a process-wide wrapper around

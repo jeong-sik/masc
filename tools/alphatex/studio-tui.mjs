@@ -9,7 +9,7 @@ import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
 import { rhythmTicks } from './studio-web/piano-roll.mjs'
-import { editOverlaps, stepOccupancy, tieTarget } from './studio-web/note-edits.mjs'
+import { editOverlaps, portAt, stepOccupancy, tieTarget } from './studio-web/note-edits.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
@@ -167,8 +167,9 @@ export async function viewStudio(project, options) {
     status = ''
   }
   function entrySpace(t) {
-    const port = t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
+    const port = portAt(t, tick)
     const space = stepOccupancy(current, t, { tick, pitch, duration: length, port, channel: t.channel })
+    if (space.kind === 'port') throw new Error('The attack and release of this step use different MIDI ports')
     if (space.kind === 'overlap') throw new Error('A later attack lies inside this step')
     return space
   }

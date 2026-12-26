@@ -18,6 +18,8 @@ export interface Readings {
 export interface Acts {
   readonly pin: { readonly design: string } & Word
   readonly unpin: { readonly design: string; readonly id: number }
+  /** Lets a Keeper read and change a design, or no longer. */
+  readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
 }
 
 /** What was read, or what to tell the person about why it was not. */

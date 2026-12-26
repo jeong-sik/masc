@@ -1,0 +1,104 @@
+/* Who may work on a design: name tags of white cloth, sewn to the mat. */
+
+.db-readers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-top: var(--sp-5);
+}
+
+.db-readers > .db-quiet {
+  margin-right: var(--sp-1);
+}
+
+.db-readers > :is([role], .db-untied) {
+  flex-basis: 100%;
+}
+
+.db-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  list-style: none;
+}
+
+.db-names > :is(li, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--sp-3);
+  color: #191c1b;
+  background: #ffffff;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The stitches. */
+.db-names > li {
+  outline: 1px dashed rgb(25 28 27 / 0.42);
+  outline-offset: -4px;
+}
+
+.db-names small {
+  margin-left: 6px;
+  color: #515855;
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+
+.db-names > li[data-way] {
+  opacity: 0.6;
+}
+
+.db-names > li > button {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin-right: calc(-1 * var(--sp-3));
+  color: #515855;
+  cursor: pointer;
+  place-items: center;
+  touch-action: manipulation;
+}
+
+.db-names > li > button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A tag that is not sewn on yet. */
+.db-untied > button {
+  cursor: pointer;
+  filter: drop-shadow(0 2px 3px var(--db-drop));
+  touch-action: manipulation;
+}
+
+/* The place of the next one. */
+.db-let-in {
+  min-height: 40px;
+  padding: 0 var(--sp-3);
+  border: 2px dashed currentColor;
+  color: var(--db-on-mat);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .db-names > li > button:hover {
+    color: #191c1b;
+    background: #e6e9e7;
+  }
+
+  .db-untied > button:hover {
+    transform: translateY(-2px);
+  }
+
+  .db-let-in:hover {
+    background: var(--db-mat-line);
+  }
+}

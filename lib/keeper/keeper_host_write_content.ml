@@ -171,7 +171,7 @@ let not_opened (place : Place.t) error =
   Write_failed
     { payload =
         Keeper_tool_filesystem_runtime_append.capability_append_open_error_payload
-          ~target:place.target
+          ~target:place.shown
           error
     ; class_ = Tool_result.Runtime_failure
     }

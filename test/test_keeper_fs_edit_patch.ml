@@ -885,6 +885,38 @@ let test_overwrite_and_append_line_evidence () =
     true
     (Option.is_none append.file_change_evidence)
 
+(* The Keeper knows the file by the path of its own tree. The path on this
+   machine says nothing to it. *)
+let test_append_that_cannot_open_names_the_keepers_path () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  setup @@ fun ~config ~meta ~playground ~publication_recovery ->
+  let path = Filename.concat playground "sealed.txt" in
+  Fs_compat.save_file path "one\n";
+  let append () =
+    handle_file_write
+      ~turn_sandbox_factory:None
+      ~config
+      ~meta
+      ~publication_recovery
+      ~args:
+        (`Assoc
+          [ "path", `String path
+          ; "mode", `String "append"
+          ; "content", `String "two\n"
+          ])
+      ()
+  in
+  let written = append () in
+  Alcotest.(check bool) "an open file is appended to" true (parse_ok written);
+  Unix.chmod path 0o000;
+  let refused = append () in
+  Unix.chmod path 0o600;
+  Alcotest.(check bool) "a sealed file is not" false (parse_ok refused);
+  Alcotest.(check (option string))
+    "both answers name the file alike"
+    (parse_string written "path")
+    (parse_string refused "path")
+
 let test_empty_overwrite_has_typed_absent_range () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
   let path = Filename.concat playground "empty.txt" in
@@ -1901,6 +1933,8 @@ let () =
             test_overwrite_unchanged_by_patch_addition;
           Alcotest.test_case "overwrite records ranges but append does not" `Quick
             test_overwrite_and_append_line_evidence;
+          Alcotest.test_case "an append that cannot open names the Keeper's path" `Quick
+            test_append_that_cannot_open_names_the_keepers_path;
           Alcotest.test_case "empty overwrite records an absent range" `Quick
             test_empty_overwrite_has_typed_absent_range;
           Alcotest.test_case

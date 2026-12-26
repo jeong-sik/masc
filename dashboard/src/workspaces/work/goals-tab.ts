@@ -736,10 +736,10 @@ export function GoalsTab(props: GoalsTabProps) {
             break
         }
       }
-      if (res.ok || input.action === 'request_complete') {
-        resourceCache.invalidateTopic('goals')
-        if (wanted()) void loadData('manual')
-      }
+      // A write can commit before its reply is lost. Retire the previous
+      // actions even on transport failure. Only a fresh read enables them.
+      resourceCache.invalidateTopic('goals')
+      if (wanted()) void loadData('manual')
     })
   }
 

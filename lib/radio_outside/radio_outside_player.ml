@@ -63,9 +63,11 @@ let observed t =
 let await_exit t p =
   ignore (Eio.Process.await p.child : Eio.Process.exit_status);
   match t.state with
-  | Playing active | Stopping (active, Replacement) when active == p -> t.state <- Exited p
-  | Stopping (active, Stop) when active == p -> t.state <- Idle
-  | Idle | Playing _ | Stopping _ | Exited _ -> ()
+  | Playing active | Stopping (active, Replacement) ->
+    if active == p then t.state <- Exited p
+  | Stopping (active, Stop) ->
+    if active == p then t.state <- Idle
+  | Idle | Exited _ -> ()
 
 (* The local Soloist protocol gives TERM three seconds and then allows two
    seconds for the exit notification. Only the station owns escalation. *)

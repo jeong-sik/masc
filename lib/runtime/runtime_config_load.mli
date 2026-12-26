@@ -149,7 +149,7 @@ val load_as_server : config_path:string -> (as_server, Runtime_config_error.load
     tells a person what the server does with the file. Nothing is published. *)
 
 val goes_past_text : as_server -> string option
+(** What a person reads of [goes_past]; [None] when there is nothing. *)
 
 val ignored_acp_file_credential_warnings : materialized_config -> string list
 (** Diagnostics for accepted ACP declarations whose clients use their own login. *)
-(** What a person reads of [goes_past]; [None] when there is nothing. *)

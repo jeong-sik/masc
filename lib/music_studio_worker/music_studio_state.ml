@@ -5,7 +5,7 @@ module Diagnostics = Music_studio_diagnostics
 module Laws = Studio_arrangement_laws
 module Pages = Music_studio_pages
 module Reply = Music_studio_reply
-module Shape = Music_studio_shape
+module Shape = Argument_shape
 module Tools = Music_studio_tools
 
 open Result.Syntax

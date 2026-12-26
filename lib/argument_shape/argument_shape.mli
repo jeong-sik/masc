@@ -17,6 +17,16 @@ val blank_at_an_end : string -> bool
 val at_most : int -> string t
 (** A {!text} of at most this many characters. *)
 
+val any_text : string t
+(** UTF-8, and perhaps empty. *)
+
+val one_of : (string * 'a) list -> 'a t
+(** One of these words, and what it stands for. *)
+
+val checked : ('a -> ('b, string) result) -> 'a t -> 'b t
+(** Reads further than a schema can say. The refusal continues a sentence that
+    begins with the name of the value. *)
+
 val whole : least:int -> most:int -> int t
 
 val largest : int

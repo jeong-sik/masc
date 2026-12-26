@@ -2,7 +2,7 @@
     Keeper, and what became of it. *)
 
 module Laws = Studio_arrangement_laws
-module Shape = Music_studio_shape
+module Shape = Argument_shape
 
 type source =
   | Part of string

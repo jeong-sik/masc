@@ -6,6 +6,8 @@ export interface Line {
   /** Page coordinates in CSS pixels. */
   readonly x: number; readonly y: number; readonly w: number; readonly h: number
   readonly block: number
+  /** The row of its block that it stands in, counted from 0. */
+  readonly row: number
   /** The place of its block. */
   readonly at: string
   readonly chars: number
@@ -155,35 +157,38 @@ export function readWords(tools: Inside): Words {
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)]
+    const { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
     runs.forEach((q, k) => {
-      const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
-      const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
+      const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to), h = q.bottom - q.top, y = q.top + scrollY
+      // A raised figure or a smaller word goes on with the last row, beside its end. The next line of a text does not, nor does the next of its columns.
+      const last = (before ? Math.abs(q.top - before.top) > 1 : broken) ? undefined : block.rows.at(-1), LEVEL = 0.4, AFTER = 0.5
+      const isBeside = !!last && (s.direction === 'rtl' ? q.right <= last.x + AFTER * size : q.left >= last.right - AFTER * size)
+      if (last && isBeside && Math.min(last.y + last.h, y + h) - Math.max(last.y, y) > Math.min(last.h, h) * LEVEL) {
+        last.x = Math.min(last.x, q.left); last.right = Math.max(last.right, q.right); last.chars += words.length; last.h = Math.max(last.h, h)
+      } else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
+      const { ink: letters, setting } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
       const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
       const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
       settings.push(setting); windows.push(open)
       lines.push({
-        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, at,
+        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, row: block.rows.length - 1, at,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
         filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
+        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
+        kept: s.wordBreak === 'keep-all',
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })
-      // A raised figure or a smaller word goes on with the row before it. The next line of a text does not, nor does the next of its columns.
-      const y = q.top + scrollY, goes = before && Math.abs(q.top - before.top) > 1 ? undefined : block.rows.at(-1)
-      const row = goes && Math.min(goes.y + goes.h, y + h) - Math.max(goes.y, y) > Math.min(goes.h, h) * 0.4 ? goes : undefined
-      if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
-      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
       block.chars += words.length
     })
     broken = false

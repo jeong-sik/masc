@@ -86,7 +86,8 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   const on = new Map<string, { say: string; part: number }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
   for (const { upper, lower, deep, part } of meetings) {
     const a = lines[upper]!, b = lines[lower]!
-    if ([a, b].some(l => l.behind || isGround(l) || isCovered(l))) continue
+    // Letters of one row that touch are set close, and no line height clears them.
+    if ([a, b].some(l => l.behind || isGround(l) || isCovered(l)) || (a.block === b.block && a.row === b.row)) continue
     if (a.block !== b.block) {
       const before = on.get(at(b))
       if (!before || part > before.part) on.set(at(b), { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part })

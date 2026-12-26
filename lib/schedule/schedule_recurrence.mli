@@ -1,9 +1,9 @@
 (** Recurrence contract.
 
-    [Daily.timezone] is a fixed-offset selector, not full civil-timezone
-    support. It accepts UTC aliases, Asia/Seoul/KST as +09:00 aliases, and
-    explicit fixed offsets such as [+09:00] or [UTC+09:00]. It never consults
-    host local time or DST rules.
+    [Daily] and [Cron] keep the local clock in a named IANA region, UTC,
+    KST or an explicit fixed offset such as [+09:00] or [UTC+09:00].
+    A missing time has no occurrence. A repeated time runs only on the
+    first occurrence. Neither depends on the host's local time zone.
 
     [Cron.expression] is a standard 5-field expression
     [minute hour day-of-month month day-of-week]. It supports wildcards,
@@ -43,11 +43,16 @@ val check_recurrence : recurrence -> (recurrence, recurrence_error) result
 (** Check the given values. The server supplies the text it will store, and
     the TUI supplies the text it is about to send. *)
 
-val timezone_offset_seconds : string -> int option
-(** The fixed offset east of UTC a daily recurrence's timezone names, or
-    [None] for a name this domain does not accept. Daily recurrences use
-    fixed offsets only. *)
+val check_stored_recurrence : recurrence -> (recurrence, recurrence_error) result
+(** Check the ledger format even if the server no longer has a region's
+    TZif file. A missing region must not make other rows unreadable. *)
 
-val first_due_after : now:float -> recurrence -> float option
-(** Compute the first due time for calendar recurrences that do not need an
-    explicit [due_at] anchor. Returns [None] for [One_shot] and [Interval]. *)
+type start_date
+
+val start_date : string -> start_date option
+(** Read a Gregorian [YYYY-MM-DD] local date. *)
+
+val first_due_after : ?from_date:start_date -> now:float -> recurrence -> float option
+(** First calendar occurrence strictly after [now] on or after the optional
+    local day. [None] for [One_shot], [Interval], an unavailable zone, or
+    a rule with no future occurrence. *)

@@ -182,6 +182,7 @@
 /* A tag of kraft board with an eyelet. The mat shows through the hole. */
 .db-swing {
   display: grid;
+  justify-items: start;
   max-width: 560px;
   padding: var(--sp-4) var(--sp-5) var(--sp-4) 76px;
   color: #21160c;
@@ -204,6 +205,13 @@
 .db-swing > .db-quiet {
   color: #4a3720;
   font-weight: 400;
+}
+
+.db-swing > .db-key {
+  margin-top: var(--sp-3);
+  color: #ffffff;
+  background: var(--db-metal);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Every design there is, below the questions ── */
@@ -229,6 +237,15 @@
   margin-top: var(--sp-3);
   font-size: var(--fs-16);
   overflow-wrap: anywhere;
+}
+
+@container db-room (width >= 720px) {
+  .db-swing > .db-key {
+    grid-area: 1 / 2 / span 3;
+    align-self: center;
+    justify-self: end;
+    margin-top: 0;
+  }
 }
 
 @container db-room (width >= 860px) {

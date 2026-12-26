@@ -982,6 +982,12 @@ let modal_field_multiline (field : Model.modal_form_field) =
 
 let modal_field_help ~key =
   match key with
+  | key when Study_registration.is_source key ->
+      Some (Say.make ~ko:"←→ 선택 · 켠 자료와 답안이 출제·채점 모델에 전달될 수 있습니다."
+              ~en:"←→ Choose. Selected material and answers can reach the quiz models.")
+  | key when String.equal key Study_registration.timezone ->
+      Some (Say.make ~ko:"학습 날짜를 구분할 IANA 지역 이름을 적으세요. 예시 Asia/Seoul"
+              ~en:"Enter an IANA zone such as Asia/Seoul for study dates.")
   | "memory_act" ->
       Some
         (Say.make

@@ -329,9 +329,11 @@ let test_change_during_lookup () =
 
 let () =
   Alcotest.run "study"
-    [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
+    [ "installation", [Alcotest.test_case "register only selected quiz sources" `Quick
+                          Test_study_installation.test_register];
+      "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
                    Alcotest.test_case "cycle waiting questions without dropping a draft" `Quick test_cycle_questions;
-                   Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
+                   Alcotest.test_case "shared questions and operator-only study" `Quick test_operator_questions];
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;
                  Alcotest.test_case "recover a quiz when the answer reply gets lost" `Quick test_uncertain_answer;
                  Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;

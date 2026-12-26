@@ -1,10 +1,11 @@
 type causal_context =
   { turn_id : int option
   ; origin : Keeper_approval_origin.t
-  ; snapshot : Yojson.Safe.t
+  ; snapshot : unit -> Yojson.Safe.t
   }
-(** Exact outer-turn evidence captured before the tool call. The Gate stores
-    and forwards [snapshot] without interpreting its fields. *)
+(** Exact outer-turn evidence captured before the tool call. [snapshot] writes it
+    out, for the judge of the call or for its approval row. Most calls need neither.
+    The Gate stores and forwards it without interpreting its fields. *)
 
 type request =
   { keeper_name : string

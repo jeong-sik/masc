@@ -21,6 +21,9 @@ val create :
 
 type decision = Run | Reject of string | Ask of review
 
+val tool_name : review -> string
+(** The tool of the call, by the name the model called. *)
+
 val check :
   ?before_review:(unit -> (unit, string) result) ->
   ?approval_requested:bool ->

@@ -684,7 +684,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
          ; base_path
          ; sandbox_profile = None
          ; causal_context =
-             Some { Gate.turn_id = Some 99; origin = Keeper_approval_origin.unavailable; snapshot = `Assoc [] }
+             Some { Gate.turn_id = Some 99; origin = Keeper_approval_origin.unavailable; snapshot = (fun () -> `Assoc []) }
          ; task_id
          ; continuation_channel = None
          }
@@ -868,7 +868,7 @@ let test_default_auto_judge_defers_without_blocking () =
          ; base_path
          ; sandbox_profile = None
          ; causal_context =
-             Some { Gate.turn_id = Some 9; origin = Keeper_approval_origin.unavailable; snapshot = `Assoc [] }
+             Some { Gate.turn_id = Some 9; origin = Keeper_approval_origin.unavailable; snapshot = (fun () -> `Assoc []) }
          ; task_id = Some "task-auto-judge"
          ; continuation_channel = None
          }

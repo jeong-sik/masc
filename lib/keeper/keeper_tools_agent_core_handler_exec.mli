@@ -2,6 +2,7 @@
 
 type execution_result =
   { tool_result : Tool_result.result
+  ; raw_output : string  (** The text of [tool_result], as the tool wrote it. *)
   ; failure_effect_disposition : Tool_result.failure_effect_disposition option
   ; deferred_kind : Keeper_tool_execution.deferred_kind option
   ; terminal_effect_receipt : Keeper_tool_execution.terminal_effect_receipt option

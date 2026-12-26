@@ -94,9 +94,11 @@ let make_keeper_tool_handler
           ~args:input
           ()
   in
-  let record_result ~input result =
+  let record_result ~input ~returned result =
     Option.iter
-      (fun record -> record ~operation:name ~input result)
+      (fun record ->
+         record
+           (Keeper_gate_causal_context.completed_call ~operation:name ~input ~returned result))
       record_gate_result;
     result
   in
@@ -188,7 +190,8 @@ let make_keeper_tool_handler
         validation_result;
       (* Input rejection is proven pre-effect. Keep it in dispatch telemetry,
          but do not poison the request-scoped terminal-effect state. *)
-      validation_result |> record_result ~input
+      validation_result
+      |> record_result ~input ~returned:(Tool_result.message validation_result)
     in
     (* The observers that record this call read the Keeper from here. *)
     Dispatch_caller.with_keeper meta.name
@@ -246,7 +249,7 @@ let make_keeper_tool_handler
                    ~deferred_kind:execution.deferred_kind)
               observe_execution_evidence;
             execution.tool_result
-            |> record_result ~input
+            |> record_result ~input ~returned:execution.raw_output
             |> observe_terminal_execution_result
                  ~failure_effect_disposition:
                    execution.failure_effect_disposition

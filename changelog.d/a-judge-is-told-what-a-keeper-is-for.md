@@ -2,10 +2,14 @@
 
 - If you changed the text of `judge.effect` in the prompt settings, your text stays as it is and
   does not say what `keeper_instructions` is. Put `{{keeper_instructions}}` in it, on a line that
-  was blank. For a question without the instructions, that line stays blank.
-- The instructions of a Keeper and of its group now also go to the models of the `hitl_auto_judge`
-  lane. They can belong to another provider than the Keeper's. Stored secrets and texts that look
-  like tokens are masked. A password written out in a sentence is not.
+  was blank. For a question without the instructions, that line stays blank. Your text of
+  `judge.effect` or `judge.tool_call` does not say either what the new `returned` of a finished
+  call and `request_context.tool_description` are. The shipped texts do.
+- More of a turn now goes to the models of the `hitl_auto_judge` lane: the instructions of the
+  Keeper and of its group, what the tools gave back in the turn, and what the called tool says of
+  itself. What the tools gave back also goes to the model of a patch's judge. These models can
+  belong to another provider than the Keeper's. Stored secrets, texts that look like tokens and
+  JSON fields that are named like a secret are masked. A password written out in a sentence is not.
 
 ### Fixed
 
@@ -15,3 +19,12 @@
   that was the Keeper's work. The text is read when the model is asked, so an edit counts from the
   next question on, and the record of the run keeps what the model read. If the Keeper's file or
   its group's cannot be read, the model is told neither text, and the server log says why.
+- That model, and the judge of a patch, read what the finished calls of the turn gave back. They
+  saw only which tools ran. So they could not check whether the shift is still the Keeper's or an
+  offer is still open, and could not see that a text the Keeper had just read asked for the call. A
+  question holds at most 64 KiB of it: the newest results, each with its first 12 KiB and its last
+  4 KiB, and how many bytes are left out. The model that decides on an approval reads the called
+  tool's description too, because the host files a tool of unknown effect as one that changes
+  something outside.
+- The calls of attached services, of the Skill reader and of the tool listing are in the list of
+  finished calls that these judges read. They were missing.

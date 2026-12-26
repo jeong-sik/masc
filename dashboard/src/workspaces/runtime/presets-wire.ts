@@ -89,7 +89,8 @@ const SnapshotSchema = Schema.Struct({
   instructions: Schema.Array(Schema.Struct({
     keeper_file: Schema.String,
     bytes: Schema.Int,
-    text: Schema.String,
+    // Null: the reader may not read this Keeper, or it is not registered here.
+    text: Schema.NullOr(Schema.String),
   })),
   assignments: Schema.Array(Schema.Struct({ keeper: Schema.String, runtime: Schema.String })),
   lanes: Schema.Array(Schema.Struct({

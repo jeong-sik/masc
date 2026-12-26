@@ -7,8 +7,7 @@
      them would be undone by the next start.
    - [keeper.instructions] of each of the operator's keepers, in
      [.masc/config/keepers/<name>.toml]. A person's Keeper is not the
-     operator's: everyone who reads the workspace state reads a preset, and
-     that text is its owner's.
+     operator's, and its text is its owner's.
    - [\[runtime.assignments\]] and [\[runtime.exact_output_lanes.*\]] of
      runtime.toml — keeper routing, and what the file says of the internal
      jobs.

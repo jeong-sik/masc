@@ -6685,7 +6685,7 @@ type PresetDetailUnavailable {
 type PresetInstruction {
   keeperFile: String!
   bytes: Int!
-  text: String!
+  text: String
 }
 
 type PresetJobBackToDefault {

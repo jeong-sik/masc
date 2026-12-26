@@ -92,8 +92,8 @@ val capture :
     cannot say whose Keepers these are. A
     keeper TOML that does not load, or declares no instructions, contributes
     no entry. Neither does one of a Keeper the log does not name the
-    operator's: everyone who reads the workspace state reads a preset, and a
-    person's instructions are private to them ({!Keeper_access.check}). *)
+    operator's: a person's instructions are private to them
+    ({!Keeper_access.check}). *)
 
 val instructed_keepers : string list -> string list
 (** The Keepers whose instructions a preset folder of these files holds, by the

@@ -110,9 +110,15 @@ let preset_instruction_typ =
           ~resolve:(fun _ ((_file, text) : string * string) ->
             String.length text)
       ; Schema.field "text"
-          ~typ:(Schema.non_null Schema.string)
+          ~doc:
+            "The instructions. Null when the caller may not read the Keeper, and \
+             for everybody when the Keeper is not registered here."
+          ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((_file, text) : string * string) -> text)
+          ~resolve:(fun info ((file, text) : string * string) ->
+            let live = Graphql_request_context.require_live info.ctx in
+            if live.Graphql_request_context.sources.reads_keeper file then Some text
+            else None)
       ]
 
 let preset_assignment_typ =

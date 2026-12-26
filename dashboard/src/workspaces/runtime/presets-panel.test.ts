@@ -264,6 +264,25 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(text()).toContain('기본 순서를 따릅니다')
   })
 
+  it('keeps the row of a Keeper the reader may not read, without its instructions', async () => {
+    const detail = gqlPresetDetail(show('default'))
+    const instructions = [
+      { keeperFile: 'code-reviewer', bytes: 12, text: 'review code.' },
+      { keeperFile: 'muse', bytes: 11, text: null },
+    ]
+    serve({
+      answer: () => jsonResponse({}),
+      showOf: () => jsonResponse({ data: { preset: { ...detail, preset: { ...detail.preset, instructions } } } }),
+    })
+    await open('default')
+    const wordsOf = (keeper: string) => Array.from(container.querySelectorAll('details'))
+      .find(row => row.querySelector('summary')?.textContent?.includes(keeper))
+      ?.querySelector('pre')
+    expect(wordsOf('code-reviewer')?.textContent).toBe('review code.')
+    // Undefined would mean that the row is missing.
+    expect(wordsOf('muse')).toBeNull()
+  })
+
   it('says why when the preset on the list is absent or cannot be read', async () => {
     serve({
       answer: () => jsonResponse({}),

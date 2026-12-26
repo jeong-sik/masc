@@ -57,7 +57,8 @@ from search import AutomaticFiles, TrackSearcher
 from shift_booking import handle_shifts
 from signal_delivery import signal_loop
 from song_choices import song_choices
-from song_notes import NotesShelf, notes_loop, reading_languages
+from song_cards import SongCards, notes_loop, reading_languages
+from song_notes import NotesShelf
 from song_search import asset_reply, search_songs
 from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
@@ -502,6 +503,16 @@ class RadioWorker:
 
             case "radio_search":
                 return await search_songs(self.air, self.search, self.hub, actor, args, revision, files, mark_effect)
+
+            case "radio_song_notes":
+                track_id = require_str(args["track_id"], "track_id", max_len=128)
+                if (cards := self.air.song_cards) is None:
+                    raise Refusal("song_notes_off", "This station keeps no song notes")
+                track = self.store.get_track(track_id)
+                card = cards.card(track_id, float(self.air.clock()), whole=True)
+                if track is None or card is None:
+                    raise Refusal("unknown_track", "No such song in the catalog. Find it with radio_search first.")
+                return {"track_id": track_id, "artist": track["artist"], "title": track["title"], **card}
 
             case "radio_speak":
                 text = require_str(args["text"], "text", max_len=600)
@@ -1063,8 +1074,8 @@ async def run_station(args, sock):
             air.shadow = ClockShadow(Decider(decide), args.state_dir)
         # A public receiver reports its page and code with each schedule poll.
         receiver = ReceiverWatch(HERE) if args.web_port else None
-        notes = (NotesShelf(args.data_dir / "song-notes.sqlite3")
-                 if args.web_port and args.data_dir else None)
+        notes = NotesShelf(args.data_dir / "song-notes.sqlite3") if args.data_dir else None
+        air.song_cards = SongCards(store.db, notes) if notes else None
         # Bind the installed media capabilities before reconciling any reviewed excerpts.
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
                              receiver=receiver)
@@ -1111,9 +1122,9 @@ async def run_station(args, sock):
                                             host_has_tools=worker.host_has_tools)),
             asyncio.create_task(listener_loop(air)),
         ]
-        if notes:
+        if air.song_cards:
             tasks.append(asyncio.create_task(notes_loop(
-                store.db, notes, languages=lambda: reading_languages(config.station.language), clock=air.clock)))
+                air.song_cards, languages=lambda: reading_languages(config.station.language), clock=air.clock)))
         if getattr(args, "dialogue_chime", False):
             tasks.append(asyncio.create_task(prepare_handover(air, voice.ffmpeg)))
         for task in tasks:

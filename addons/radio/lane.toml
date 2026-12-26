@@ -15,6 +15,7 @@ replacement_check = { read = "radio_status", scope = "channel", revision = "queu
 export = [
   "radio_status",
   "radio_search",
+  "radio_song_notes",
   "radio_speak",
   "radio_scripts",
   "radio_script_review",
@@ -39,6 +40,7 @@ export = [
 # READ_TOOLS in radio_tools.py. masc asks no one before a Keeper calls one of these.
 read_tools = [
   "radio_status",
+  "radio_song_notes",
   "radio_scripts",
   "radio_inbox",
   "radio_requests",

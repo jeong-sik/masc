@@ -1393,6 +1393,57 @@ let test_non_executable_stop_reasons_keep_live_and_durable_tools_aligned () =
     ]
 ;;
 
+let test_unfinished_calls_keep_sibling_source_ordinal () =
+  let keeper = A.create () in
+  let call index id =
+    start ~index ~tool_id:(Some id) ~tool_name:(Some "Read")
+  in
+  let prior =
+    [ message_start "prior"
+    ; call 0 "prior"
+    ; json_snapshot ~index:0 "{}"
+    ; stop ~index:0
+    ; message_stop_reason
+    ; Agent_core.Types.MessageStop
+    ]
+  in
+  List.iter (A.on_event keeper) prior;
+  seal_turn keeper [ 0 ];
+  let output =
+    Agent_core.Types.ResponsesOutputItems
+      [ Agent_core.Types.Incomplete_function_call 0
+      ; Agent_core.Types.Replay_item (Agent_core.Types.Response_replay.Function_call, [ 1 ])
+      ; Agent_core.Types.Incomplete_function_call 2
+      ]
+  in
+  List.iter (A.on_event keeper)
+    [ message_start "mixed"
+    ; call 0 "open"
+    ; json_delta ~index:0 {|{"path":|}
+    ; call 1 "kept"
+    ; json_snapshot ~index:1 {|{"path":"ok"}|}
+    ; stop ~index:1
+    ; call 2 "closed"
+    ; json_snapshot ~index:2 "{}"
+    ; stop ~index:2
+    ; output
+    ; output
+    ; message_stop_reason
+    ; Agent_core.Types.MessageStop
+    ];
+  seal_turn ~turn:1 keeper [ 0 ];
+  let execution_id = Ids.Execution_id.of_string "exec-kept" in
+  (match record_execution_id ~turn:1 keeper ~tool_call_id:"kept" ~execution_id with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  check (list tool_call) "prior scope survives and the sibling receives the result"
+    [ { call_id = "prior"; execution_id = None; call_name = "Read"; args = "{}" }
+    ; { call_id = "kept"; execution_id = Some execution_id; call_name = "Read"
+      ; args = {|{"path":"ok"}|} }
+    ]
+    (A.to_tool_calls keeper)
+;;
+
 let test_reconcilable_stop_reasons_keep_tool_blocks () =
   let module B = Masc.Keeper_chat_agent_core_stream_bridge in
   let module E = Masc.Keeper_chat_events in
@@ -2090,6 +2141,8 @@ let () =
             test_producer_and_keeper_reject_ambiguous_tool_inputs_together
         ; test_case "non-executable stops preserve text and prior tools across continuation" `Quick
             test_non_executable_stop_reasons_keep_live_and_durable_tools_aligned
+        ; test_case "unfinished Responses calls leave the sibling at source ordinal zero" `Quick
+            test_unfinished_calls_keep_sibling_source_ordinal
         ; test_case "reconcilable stops retain executable tool blocks" `Quick
             test_reconcilable_stop_reasons_keep_tool_blocks
         ; test_case "OpenAI wire stops align admission and seal" `Quick

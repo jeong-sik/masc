@@ -1083,22 +1083,21 @@ let stream_start_has_tool_name (evt : Agent_core.Types.sse_event) =
 let stream_start_is_tool evt =
   stream_start_is_tool_progress evt && stream_start_has_tool_name evt
 
-let finalize_open_blocks t =
-  t.blocks
-  |> List.map fst
-  |> List.iter (finalize_block t)
+let finalize_open_blocks ?(selected = fun _ -> true) t =
+  List.iter (fun (index, _) -> if selected index then finalize_block t index) t.blocks
 ;;
 
 (* An accepted result is what says that a call ran. An official client runs its
    tools while its stream is open, so the end of the stream does not say it. *)
 let has_run (_, (block : finalized_block)) = Option.is_some block.call.execution_id
 
-let end_current_scope t how =
+let end_current_scope ?(selected = fun _ -> true) t how =
   let stream_scope = t.current_stream_scope in
-  finalize_open_blocks t;
+  finalize_open_blocks ~selected t;
   t.finalized <-
     Tool_dispatch_laws.rows_after has_run
-      (fun (_, (block : finalized_block)) -> block.stream_scope = stream_scope)
+      (fun (_, (block : finalized_block)) ->
+         block.stream_scope = stream_scope && selected block.block_index)
       how t.finalized
 ;;
 
@@ -1156,6 +1155,12 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   match evt with
   | Agent_core.Types.MessageStart { id; model; usage } ->
     start_message_scope t ~id ~model ~usage
+  | Agent_core.Types.ResponsesOutputItems items ->
+    (* A completed response can withdraw one call and admit its siblings.
+       Keep the same inventory and source ordinals as response admission. *)
+    Option.iter
+      (fun selected -> end_current_scope ~selected t Tool_dispatch_laws.Cut_off)
+      (Keeper_stream_phase.unfinished_calls t.stream_phase items)
   | Agent_core.Types.MessageDelta { stop_reason; _ } ->
     (match Keeper_stream_phase.on_stop_reason t.stream_phase stop_reason with
      | Keeper_stream_phase.Stop_reason_unchanged -> ()
@@ -1365,7 +1370,7 @@ let on_event t (evt : Agent_core.Types.sse_event) =
        emits the reader-facing quarantine diagnostic. *)
     end_current_scope t Tool_dispatch_laws.Cut_off
   | Agent_core.Types.Connected
-  | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping -> ()
+  | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping -> ()
   end
 ;;
 

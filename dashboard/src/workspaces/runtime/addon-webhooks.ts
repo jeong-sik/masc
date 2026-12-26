@@ -34,6 +34,8 @@ import {
 } from './addon-inputs'
 
 import { decodeEventKey, draftEventKey } from './webhook-event-key'
+import { decodeCondition } from './webhook-condition'
+export { webhookConditionLabel } from './webhook-condition'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
@@ -1000,17 +1002,6 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
     return { kind: 'keeper', keeper: expectRequiredStringField(rec, 'keeper', context) }
   }
   throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}" 입니다.`)
-}
-
-function decodeCondition(raw: Record<string, unknown>, context: string): WebhookCondition {
-  return Object.fromEntries(Object.keys(raw).map((pointer) =>
-    [pointer, expectRequiredStringField(raw, pointer, `${context}.deliver_when`)]))
-}
-
-/** The condition as one line, or null when every delivery passes. */
-export function webhookConditionLabel(condition: WebhookCondition): string | null {
-  const clauses = Object.entries(condition).map(([pointer, expected]) => `${pointer} = "${expected}"`)
-  return clauses.length === 0 ? null : clauses.join(' · ')
 }
 
 function decodeBindingInventory(raw: unknown, context: string): WebhookBindingInventory {

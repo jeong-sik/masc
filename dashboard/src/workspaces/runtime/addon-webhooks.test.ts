@@ -24,6 +24,7 @@ import {
   signalTransportForBinding,
   signalTransportLabelForPort,
   validateWebhookDraft,
+  webhookConditionLabel,
   webhookEndpointPath,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
@@ -128,6 +129,36 @@ describe('전달 조건', () => {
       .toMatchObject({ fields: { output_id: 'renamed', deliver_when: condition } })
   })
 
+  function readCondition(value: unknown) {
+    const data = decodeKeeperWebhooksPayload({
+      keeper: 'maker', complete: true,
+      connections: [{ ...keeperConnection('maker', 'gh', 'github_v1'), deliver_when: value }],
+    })
+    const [read] = data.connections
+    if (!read) throw new Error('연결이 사라졌습니다.')
+    return read.deliverWhen
+  }
+
+  it('문자열과 정수 조건을 함께 읽고 다른 칸을 바꿔도 그대로 저장한다', () => {
+    const fields = { '/status': 'paid', '/amount': { gte: 50_000 }, '/retry': { lt: 3 } }
+    const deliverWhen = readCondition(fields)
+    const checked = validateWebhookDraft(draft, [{ ...held, deliverWhen }], 'gh')
+    if (!checked.ok) throw new Error(checked.error)
+    const body = changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec })
+    expect(body.fields).toMatchObject({ output_id: 'renamed', deliver_when: fields })
+    expect(webhookConditionLabel(deliverWhen)).toBe('/status = "paid" · /amount ≥ 50000 · /retry < 3')
+    expect(readCondition({ '/debit': { gt: -5 }, '/credit': { lte: Number.MAX_SAFE_INTEGER } })).toEqual({
+      '/debit': { operator: 'gt', threshold: -5 }, '/credit': { operator: 'lte', threshold: Number.MAX_SAFE_INTEGER },
+    })
+  })
+
+  it('다시 저장하면 뜻이 달라지는 숫자와 모르는 비교를 거절한다', () => {
+    for (const invalid of [1, {}, { gte: '50000' }, { gt: 1.1 }, { lt: Number.MAX_SAFE_INTEGER + 1 },
+      { lt: 1, gte: 0 }, { min: 5 }, { constructor: 1 }]) {
+      expect(() => readCondition({ '/amount': invalid })).toThrow()
+    }
+  })
+
   it('조건이 없는 연결과 발신으로 바꾼 연결에는 칸을 쓰지 않는다', () => {
     const plain = validateWebhookDraft(draft, [sampleBinding({ id: 'gh' })], 'gh')
     const outbound = validateWebhookDraft({ ...draft, direction: 'outbound', destination: 'https://receiver.example/x' }, [held], 'gh')
@@ -223,7 +254,7 @@ describe('addon-webhooks wire decoding and validation', () => {
           protocol: 'standard_v1',
           secret_name: 'incoming_key',
           timestamp_tolerance_seconds: 300,
-          deliver_when: {},
+          deliver_when: { '/amount': { gte: 50_000 } },
           event_key: [],
           credential_status: 'needs_reapproval',
           can_provision: true,
@@ -231,6 +262,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       }],
     })
     expect(decoded.complete).toBe(true)
+    expect(decoded.declarations[0]?.bindings[0]?.deliverWhen).toEqual({ '/amount': { operator: 'gte', threshold: 50_000 } })
     expect(decoded.declarations[0]?.bindings[0]?.identity).toEqual({ kind: 'keeper', keeper: 'maker' })
     expect(decoded.declarations[0]?.bindings[0]?.credentialStatus).toBe('needs_reapproval')
 

@@ -229,3 +229,5 @@ type offers = { of_timed : occurrence option; of_opening : int option;
 val world_of :
   int -> int -> int -> limit -> programme -> floor -> requests -> offers ->
   playing -> int option -> world
+
+val stage_audio : bool -> bool -> bool -> bool -> bool -> bool -> bool

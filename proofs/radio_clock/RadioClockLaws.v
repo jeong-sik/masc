@@ -1056,3 +1056,26 @@ Theorem a_world_keeps_the_booking :
   forall scale now hold cut p f r o active ends,
     w_occurrence (world_of scale now hold cut p f r o active ends) = of_timed o.
 Proof. reflexivity. Qed.
+
+(** Only the newest active cue is visible. An external video carries
+    audio when shown. A vault video carries its own audio. *)
+Definition stage_audio (audio apple spotify video shown local_video : bool) : bool :=
+  audio || apple || spotify || (video && shown) || local_video.
+
+Theorem a_still_picture_leaves_the_microphone_free :
+  forall shown, stage_audio false false false false shown false = false.
+Proof. reflexivity. Qed.
+
+Theorem a_hidden_video_alone_does_not_hold_the_microphone :
+  stage_audio false false false true false false = false.
+Proof. reflexivity. Qed.
+
+Theorem the_stage_holds_only_an_audible_source :
+  forall audio apple spotify video shown local_video,
+    stage_audio audio apple spotify video shown local_video = true <->
+    audio = true \/ apple = true \/ spotify = true \/
+    (video = true /\ shown = true) \/ local_video = true.
+Proof.
+  intros. unfold stage_audio.
+  repeat rewrite orb_true_iff. rewrite andb_true_iff. tauto.
+Qed.

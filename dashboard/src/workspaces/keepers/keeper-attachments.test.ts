@@ -13,7 +13,7 @@ import { KeeperChatTab } from './keeper-chat-tab'
 import { decodeHistoryRow } from './chat-history-api'
 import { streamKeeperChat } from './chat-stream'
 import { buildChatStreamRequestBody } from './chat-submit'
-import type { KeeperRosterItem } from './types'
+import type { KeeperRosterItem, KeeperWaitingInventoryData } from './types'
 
 const PNG_BYTES = Uint8Array.from(
   atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII='),
@@ -97,6 +97,21 @@ function makeKeeper(): KeeperRosterItem {
     chat_control_token: null,
     active_turn: null,
   }
+}
+
+// Render the real chat readers. A malformed waiting inventory creates an
+// independent alert, which an attachment test must not silently filter out.
+function emptyChatRead(pathname: string): Response {
+  if (pathname.endsWith('/waiting-inventory')) {
+    return Response.json({ total_row_count: 0, oldest_age_seconds: null, rows: [] } satisfies KeeperWaitingInventoryData)
+  }
+  if (pathname.endsWith('/chat/operations')) {
+    return Response.json({ schema: 'masc.keeper_chat_operations_page.v1', operations: [], next_cursor: null })
+  }
+  if (pathname.endsWith('/chat/history/page')) {
+    return Response.json({ messages: [], has_more: false, next_cursor: null })
+  }
+  return Response.json({ rows: [] })
 }
 
 beforeEach(() => {
@@ -312,12 +327,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
           next_cursor: null,
         }), { headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.pathname.includes('/chat/operations')) {
-        return new Response(JSON.stringify({ schema: 'masc.keeper_chat_operations_page.v1', operations: [], next_cursor: null }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      return new Response(JSON.stringify({ rows: [] }), { headers: { 'Content-Type': 'application/json' } })
+      return emptyChatRead(url.pathname)
     })
     vi.stubGlobal('fetch', mockFetch)
 
@@ -389,10 +399,12 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
 
   it('keeps what is written to each Keeper while its chat is away, until the session ends', async () => {
     const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
-      Response.json(new URL(String(input), window.location.origin).pathname === '/api/v1/attachments'
-        ? { ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size }
-        : { messages: [], operations: [], rows: [], has_more: false, next_cursor: null })))
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), window.location.origin)
+      return pathname === '/api/v1/attachments'
+        ? Response.json({ ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size })
+        : emptyChatRead(pathname)
+    }))
     const open = (name: string) =>
       render(html`<${KeeperChatTab} keeper=${{ ...makeKeeper(), name }} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const written = () => screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL).value
@@ -441,7 +453,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
         chatPostCount += 1
         return Response.json({ error: 'refused' }, { status: 403 })
       }
-      return Response.json({ messages: [], operations: [], rows: [], has_more: false, next_cursor: null })
+      return emptyChatRead(pathname)
     }))
     const view = render(html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     fireEvent.drop(view.getByTestId('attachment-composer'), {
@@ -484,17 +496,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
         chatPostCount += 1
         return new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url.pathname.includes('/chat/history/page')) {
-        return new Response(JSON.stringify({ messages: [], has_more: false, next_cursor: null }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      if (url.pathname.includes('/chat/operations')) {
-        return new Response(JSON.stringify({ schema: 'masc.keeper_chat_operations_page.v1', operations: [], next_cursor: null }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      return new Response(JSON.stringify({ rows: [] }), { headers: { 'Content-Type': 'application/json' } })
+      return emptyChatRead(url.pathname)
     })
     vi.stubGlobal('fetch', mockFetch)
 

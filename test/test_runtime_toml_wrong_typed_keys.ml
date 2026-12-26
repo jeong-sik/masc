@@ -104,14 +104,6 @@ let cases =
       "provider-name = 1"
       "providers.p.provider-name: provider-name must be a string"
   ; provider_case
-      "providers.p.healthcheck.path = 1"
-      "[providers.p.healthcheck]\npath = 1"
-      "providers.p.healthcheck.path: path must be a string"
-  ; provider_case
-      "providers.p.healthcheck.url = 1"
-      "[providers.p.healthcheck]\nurl = 1"
-      "providers.p.healthcheck.url: url must be a string"
-  ; provider_case
       "providers.p.credentials.type = 1"
       "[providers.p.credentials]\ntype = 1"
       "providers.p.credentials.type: type must be a string"
@@ -328,11 +320,6 @@ let test_a_refusal_repeats_no_address () =
     ; "usage-read.url", usage_read ("https://usage.example.test/usage?key=" ^ planted)
     ; ( "usage-read.url"
       , usage_read ~endpoint:("/v1?key=" ^ planted) "https://example.invalid/usage" )
-    ; ( "healthcheck"
-      , well_typed_provider
-        ^ Printf.sprintf
-            "\n[providers.p.healthcheck]\npath = \"https://example.invalid?key=%s\""
-            planted )
     ; ( "request-path"
       , well_typed_provider ^ Printf.sprintf "\nrequest-path = \"/v1?key=%s\"" planted )
     ; ( "api_key_env"

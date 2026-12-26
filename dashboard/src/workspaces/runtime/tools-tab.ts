@@ -58,6 +58,7 @@ import {
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { Schema } from '../../lib/wire-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -488,6 +489,17 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
   return mapSkillsCatalogData(res.value.skills)
 }
 
+/**
+ * What became of a save (`POST /api/v1/skills/editor/save`). SKILL.md holds the text in all three. After
+ * `saved_but_unpublished` the catalog that Keepers read does not hold it, and `reason` says why.
+ */
+const SkillSaveSchema = Schema.Union(
+  Schema.Struct({ status: Schema.Literal('unchanged') }),
+  Schema.Struct({ status: Schema.Literal('saved_and_published') }),
+  Schema.Struct({ status: Schema.Literal('saved_but_unpublished'), reason: Schema.String }),
+)
+const decodeSkillSave = Schema.decodeUnknownSync(SkillSaveSchema)
+
 const toolsTabDashboardToolsQuery = graphql`
   query ToolsTabDashboardToolsQuery {
     dashboardTools {
@@ -567,7 +579,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const sortedToolRowsRef = useRef<readonly DashboardToolRow[]>([])
   const lastToolRowsRef = useRef<readonly DashboardToolRow[] | null>(null)
   const pendingScrollToolNameRef = useRef<string | null>(null)
-  const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
+  const [banner, setBanner] = useState<{ kind: 'err' | 'warn'; text: string } | null>(null)
 
   // Skills editor state
   const skillsSplitRef = useRef<HTMLDivElement>(null)
@@ -829,6 +841,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       setSkillSource('')
       return
     }
+    // The banner is about the Skill on screen, and the server opens a SKILL.md only while the catalog holds the
+    // same text: what opened is live.
+    setBanner(null)
     setSkillSource(res.value.source_text ?? '')
     setSkillAccess(res.value.access ?? 'read_only')
   }
@@ -861,13 +876,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     const startEpoch = sessionEpoch.peek()
     const savedKey = skillKey(selectedSkill)
     setSkillBusy(true)
-    const res = await apiMutate<{ readonly status?: string }>(
+    const res = await apiMutate(
       'POST',
       '/api/v1/skills/editor/save',
       {
         reference: { identity: selectedSkill.identity, content_revision: selectedSkill.content_revision },
         source_text: skillSource,
       },
+      { decode: decodeSkillSave },
     )
     if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
     setSkillBusy(false)
@@ -876,18 +892,37 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         kind: 'err',
         text: res.error.kind === 'conflict_cas'
           ? '스킬 리비전 충돌 (409) — 스킬 목록을 새로고침 후 다시 편집하세요.'
-          : `스킬 저장 실패: ${res.error.message}`,
+          : res.error.kind === 'decode'
+            ? `저장 결과를 읽지 못했습니다. 스킬을 다시 열어 저장됐는지 확인하세요: ${res.error.message}`
+            : `스킬 저장 실패: ${res.error.message}`,
       })
       return
     }
-    setBanner(null)
-    pushShellToast(`SKILL.md 저장 완료 (${res.value.status ?? 'saved'}).`, 'success')
+    const save = res.value
+    switch (save.status) {
+      case 'unchanged':
+        setBanner(null)
+        pushShellToast('SKILL.md에 이미 같은 내용이 있습니다.', 'success')
+        break
+      case 'saved_and_published':
+        setBanner(null)
+        pushShellToast('SKILL.md를 저장했습니다.', 'success')
+        break
+      case 'saved_but_unpublished':
+        setBanner({
+          kind: 'warn',
+          text: `'${selectedSkill.identity.name}' 스킬을 파일에는 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 이유를 해결한 뒤 masc-tui에서 /skill refresh를 실행하고 스킬을 다시 여세요. 이유: ${save.reason}`,
+        })
+        break
+    }
     const refreshed = await resourceCache.fetch<SkillsApiPayload>(
       'runtime:skills',
       fetchSkillsCatalog,
       { reason: 'manual' },
     )
     if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
+    // The list then names another text of this Skill. A save on top of that one would replace it unread.
+    if (save.status === 'saved_but_unpublished') return
     if (refreshed.kind === 'value') {
       const updated = refreshed.data.snapshot?.skills?.find((item) => skillKey(item) === savedKey)
       if (updated) {
@@ -1012,7 +1047,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       </header>
 
       ${banner && html`
-        <div role="alert" className="ap-error">
+        <div role="alert" className=${banner.kind === 'warn' ? 'ap-error sev-warn' : 'ap-error'}>
           ${banner.text}
         </div>
       `}

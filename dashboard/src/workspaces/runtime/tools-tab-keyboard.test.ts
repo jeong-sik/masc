@@ -16,6 +16,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { ToolsTab } from './tools-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -376,6 +377,77 @@ describe('ToolsTab keyboard & filter UX', () => {
     const drawer = document.createElement('div')
     render(payload.render(), { container: drawer })
     expect(drawer.textContent).toContain(activeOrder[0]!)
+  })
+
+  it('says when a saved Skill is not live, and does not put the next save on top of a text nobody has seen', async () => {
+    resetShellStateForTests()
+    installFetchMock()
+    const others = globalThis.fetch
+    /** The revision each save was made on. */
+    const savedOn: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/skills/editor/save')) {
+        savedOn.push(JSON.parse(String(init?.body)).reference.content_revision)
+        return jsonResponse({
+          status: 'saved_but_unpublished',
+          preview: { diagnostics: [] },
+          reason: 'candidate revision was not present after publication',
+          audit_status: 'audit_call_returned',
+        })
+      }
+      // Another writer changed the file in between, and the catalog holds that text.
+      if (savedOn.length > 0 && parseGraphqlRequest(url, init)?.op === 'ToolsTabSkillsQuery') {
+        return jsonResponse({
+          data: {
+            skills: {
+              __typename: 'SkillCatalogReady',
+              snapshotRevision: 'rev-2',
+              surfaces: [{
+                __typename: 'SkillInstructionSurface',
+                reference: {
+                  identity: { sourceId: 'local', packageId: 'core', name: 'alpha-skill' },
+                  contentRevision: 'another-writer',
+                },
+                bodyBytes: 9,
+              }],
+              rejections: [],
+            },
+          },
+        })
+      }
+      return others(input, init)
+    }) as typeof fetch
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((b) => b.textContent?.trim() === '스킬')!)
+    const skillButtons = () => container.querySelectorAll<HTMLButtonElement>('button[data-skill-key]')
+    await waitFor(() => expect(skillButtons()).toHaveLength(3))
+    fireEvent.click(skillButtons()[0]!)
+    const saveButton = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((b) => b.textContent?.trim() === '저장')
+    const save = async () => {
+      await waitFor(() => expect(saveButton()?.disabled).toBe(false))
+      fireEvent.click(saveButton()!)
+      await waitFor(() => expect(saveButton()?.disabled).toBe(false))
+    }
+
+    await save()
+    const said = container.querySelector('[role="alert"]')?.textContent
+    expect(said).toContain('alpha-skill')
+    expect(said).toContain('candidate revision was not present after publication')
+    expect(shellToasts.value.filter((toast) => toast.tone === 'success')).toEqual([])
+
+    await waitFor(() => expect(skillButtons()).toHaveLength(1))
+    await save()
+    expect(savedOn).toEqual(['r1', 'r1'])
+
+    // A Skill that opens again is live.
+    fireEvent.click(skillButtons()[0]!)
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
   })
 
   it('navigates Skills list with j/k/Home/End/Arrow keys and ignores keystrokes inside textarea editor', async () => {

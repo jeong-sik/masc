@@ -16,6 +16,7 @@ let verification = "verification"
 let goal_verification_proof = "goal_verification.proof"
 let goal_verification_lookup = "goal_verification.lookup"
 let goal_criterion_review_system = "goal_criterion_review.system"
+let patch_assistant_system = "patch-assistant.system"
 let goal_criterion_review_criterion = "goal_criterion_review.criterion"
 
 (* Review sections rendered as their own templates and injected into the review

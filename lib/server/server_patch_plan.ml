@@ -1,0 +1,232 @@
+module FC = Patchbay_first_class
+module Signal = Patchbay_signal
+module Toml = Patchbay_toml
+module Changes = Patchbay_cable_changes
+module Offered = Patchbay_offered_jacks
+module Inputs = Patchbay_offered_in_jacks
+module Tool = Runtime_official_client_tool
+
+open Result.Syntax
+
+type proposal = {
+  draft : Toml.patch_doc;
+  changes : Changes.t;
+  explanation : string;
+}
+
+type answer = Proposed of proposal | Replied of string
+
+type catalog = {
+  index : Yojson.Safe.t;
+  at : FC.module_addr -> Inputs.jacks option;
+}
+
+(* The model only edits ordinary routes. A connector reply, tool judgement
+   or owner mention needs its own editor and an explicit choice of policy. *)
+let managed (c : Signal.cable) =
+  Option.is_some (FC.path_source_of_port c.from_jack.port)
+  || FC.equal_out_port c.from_jack.port FC.Out_owner_mention
+  || FC.is_connector_target c.to_jack.port
+  || FC.equal_in_port c.to_jack.port FC.In_tool_run
+
+let route_json (c : Signal.cable) =
+  `Assoc [
+    "id", `String c.id;
+    "from", `String (FC.out_jack_to_string c.from_jack);
+    "to", `String (FC.in_jack_to_string c.to_jack);
+    "wake", `String (FC.wake_mode_to_string c.wake);
+    "when", `String (Toml.filter_to_string c.filter);
+    "exclude_actor", `Bool c.exclude_actor;
+    "gate", (match c.gate with None -> `Null | Some gate -> `String (Toml.gate_to_string gate));
+    "managed", `Bool (managed c)
+  ]
+
+let prompt plan (draft : Toml.patch_doc) =
+  (* No Keeper instructions, chat, policy text, other patches or secret-bearing
+     TOML. These are the only facts from the edited patch the model needs. *)
+  Yojson.Safe.to_string (`Assoc [
+    "plan", `String plan;
+    "current_cables", `List (List.map route_json draft.cables)
+  ])
+
+let require_module catalog address =
+  match catalog.at address with
+  | Some ports -> Ok ports
+  | None -> Error ("Module unavailable: " ^ FC.module_addr_to_string address)
+
+let rec check_gate catalog (gate : Signal.gate_condition) =
+  let known address = Result.map ignore (require_module catalog address) in
+  match gate with
+  | Gate_const _ | Gate_approval_clear -> Ok ()
+  | Gate_group_has_idle slug -> known (FC.Mod_group slug)
+  | Gate_goal_phase_is {goal_id; phase=_} -> known (FC.Mod_goal (Specific_goal goal_id))
+  | Gate_not inner -> check_gate catalog inner
+  | Gate_all gates ->
+      List.fold_left (fun acc g -> Result.bind acc (fun () -> check_gate catalog g)) (Ok ()) gates
+
+let offered catalog (c : Signal.cable) =
+  let from = c.from_jack and target = c.to_jack in
+  let* source = require_module catalog from.owner in
+  let* receiver = require_module catalog target.target in
+  let is_source (o : Offered.out_jack_view) = FC.equal_out_port o.jack.port from.port && o.produced in
+  let is_target (i : Inputs.in_jack_view) = FC.equal_in_port i.in_jack.port target.port in
+  let quorum (Inputs.Group_quorum group) =
+    FC.equal_module_addr group target.target
+    && match target.port with
+       | FC.In_group_quorum count -> count > 0
+       | FC.In_keeper_inbox | In_group_dispatch_one | In_group_route_owner | In_group_broadcast
+       | In_fusion_deliberate | In_addon_refresh | In_addon_act _ | In_utility_trigger
+       | In_walk_run | In_connector_turn | In_connector_reply | In_tool_run -> false
+  in
+  if managed c then Error "Use the dedicated channel or tool editor for this connection."
+  else if not (List.exists is_source source.out_jacks) then
+    Error ("Unavailable or silent source: " ^ FC.out_jack_to_string from)
+  else if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
+    Error ("Input unavailable: " ^ FC.in_jack_to_string target)
+  else
+    let* () = match c.filter with
+      | Filter_goal_id id -> Result.map ignore (require_module catalog (FC.Mod_goal (Specific_goal id)))
+      | Filter_tool_name name -> Result.map ignore (require_module catalog (FC.Mod_tool name))
+      | Filter_any | Filter_has_ref _ | Filter_verdict _ | Filter_channels _
+      | Filter_writers _ | Filter_effects _ -> Ok ()
+    in
+    match c.gate with
+    | None -> Ok ()
+    | Some g when Signal.gate_never_opens g -> Error "The gate cannot open."
+    | Some g -> check_gate catalog g
+
+let fields (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc items -> Some (List.sort (fun (a, _) (b, _) -> String.compare a b) items)
+  | _ -> None
+
+let addition ~id json =
+  match fields json with
+  | Some [ "exclude_actor", `Bool exclude_actor; "from", `String source;
+           "gate", gate; "to", `String target; "wake", `String wake; "when", `String filter ] ->
+      let* from_jack = FC.parse_out_jack source in
+      let* to_jack = FC.parse_in_jack target in
+      let* wake = FC.wake_mode_of_string wake |> Option.to_result ~none:"Unknown wake mode." in
+      let* filter = Toml.parse_filter filter in
+      let* gate = match gate with
+        | `Null -> Ok None
+        | `String expr -> Result.map Option.some (Toml.parse_gate expr)
+        | _ -> Error "gate must be a gate expression or null."
+      in
+      Ok { Signal.id; from_jack; to_jack; wake; filter; exclude_actor; gate }
+  | _ -> Error "A connection requires from, to, wake, when, exclude_actor and gate."
+
+let revise (draft : Toml.patch_doc) ~add ~remove =
+  let rec without cables = function
+    | [] -> Ok cables
+    | `String id :: ids ->
+        (match List.find_opt (fun (c : Signal.cable) -> String.equal c.id id) cables with
+         | None -> Error ("Unknown or repeated cable id: " ^ id)
+         | Some c when managed c -> Error "Cannot remove a managed channel or tool connection."
+         | Some _ -> without (List.filter (fun (c : Signal.cable) -> not (String.equal id c.id)) cables) ids)
+    | _ -> Error "remove takes existing cable ids."
+  in
+  let* kept = without draft.cables remove in
+  (* Allocate against the original too. A newly proposed route must not
+     inherit the identity of one removed in this same change. *)
+  let taken = List.map (fun (c : Signal.cable) -> c.id) draft.cables in
+  let rec append taken added = function
+    | [] -> Ok {draft with cables = kept @ List.rev added}
+    | item :: rest ->
+        let id = Patchbay_drop_commit.alloc_cable_id taken ("cable-" ^ string_of_int (List.length taken + 1)) in
+        let* cable = addition ~id item in
+        let existing = kept @ added in
+        let redundant = Changes.between ~before:[cable] ~after:existing in
+        if List.is_empty redundant.removed then Error "This connection already exists."
+        else append (id :: taken) (cable :: added) rest
+  in
+  let* revised = append taken [] add in
+  let changes = Changes.between ~before:draft.cables ~after:revised.cables in
+  if List.length changes.added <> List.length add then
+    Error "Leave unchanged connections in place. Do not remove and recreate them."
+  else Ok revised
+
+let validate ~read ~check (base : Toml.patch_doc) (draft : Toml.patch_doc) explanation =
+  let* catalog = read () in
+  let changes = Changes.between ~before:base.cables ~after:draft.cables in
+  let rec verify = function
+    | [] -> Ok ()
+    | cable :: rest -> let* () = offered catalog cable in verify rest
+  in
+  if Changes.is_empty changes then Error "The proposed connections are unchanged."
+  else
+    let* () = verify changes.added in
+    let* checked = check draft in
+    Ok { draft = checked; changes; explanation }
+
+let object_schema required properties : Yojson.Safe.t =
+  `Assoc ["type", `String "object"; "additionalProperties", `Bool false;
+          "properties", `Assoc properties; "required", `List (List.map (fun key -> `String key) required)]
+
+let string_schema = `Assoc ["type", `String "string"]
+let array_schema items = `Assoc ["type", `String "array"; "items", items]
+
+let all_fields properties = object_schema (List.map fst properties) properties
+
+let cable_schema = all_fields [
+  "from", string_schema; "to", string_schema;
+  "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal"];
+  "wake", `Assoc ["type", `String "string"; "enum", `List (List.map
+    (fun mode -> `String (FC.wake_mode_to_string mode)) [FC.Wake_now; Wake_at_tick; Wake_carry; Wake_steer])];
+  "exclude_actor", `Assoc ["type", `String "boolean"];
+  "gate", `Assoc ["type", `List [`String "string"; `String "null"];
+                  "description", `String "A Patchbay gate e.g. group_has_idle:<group> or approval_clear. null for no gate."]
+]
+
+let tool name description input_schema respond : Tool.dynamic_tool =
+  { name; description; input_schema; loading = Tool.Upfront; result_bound = Tool.Unbounded;
+    execution_mode = (fun _ -> Agent_core.Tool_contract.Serial);
+    call_effect = Agent_core.Tool.(Always Read_only);
+    call = (fun ~call_id:_ input ->
+      let success, content =
+        match respond input with
+        | Ok result -> true, Yojson.Safe.to_string result
+        | Error reason -> false, reason
+      in
+      { success; content; content_blocks = None; abort_turn = None; on_response_sent = None }) }
+
+let ask ~read ~check ~turn ~plan (base : Toml.patch_doc) =
+  let catalog =
+    tool "patchbay_catalog"
+      "List available modules and shared ports. Supply module for its full jack addresses. Only produced outputs can be used."
+      (object_schema [] ["module", string_schema])
+      (fun input ->
+        let* offer = read () in
+        match fields input with
+        | Some [] -> Ok offer.index
+        | Some ["module", `String name] ->
+            let* address = FC.parse_module_addr name in
+            let* jacks = require_module offer address in
+            Ok (`Assoc (Server_person_patches.jacks_fields jacks))
+        | _ -> Error "Supply either an empty object or a module address.")
+  in
+  let accepted = ref None in
+  let propose =
+    tool "patchbay_propose"
+      "Propose the complete connection changes relative to the original draft. Remove by cable id. Validation only. Retry after a rejection."
+      (all_fields ["add", array_schema cable_schema; "remove", array_schema string_schema; "explanation", string_schema])
+      (fun input ->
+        (* A rejected revision must not silently offer an earlier proposal. *)
+        accepted := None;
+        match fields input with
+        | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
+          when not (String.equal (String.trim explanation) "") ->
+            let* draft = revise base ~add ~remove in
+            let* proposal = validate ~read ~check base draft explanation in
+            accepted := Some proposal;
+            Ok (`Assoc ["added", `List (List.map route_json proposal.changes.added);
+                        "removed", `List (List.map route_json proposal.changes.removed)])
+        | _ -> Error "Supply add, remove and a nonempty explanation.")
+  in
+  let* reply = turn ~prompt:(prompt plan base) ~tools:[catalog; propose] in
+  match !accepted with
+  | Some proposal ->
+      let* final = validate ~read ~check base proposal.draft proposal.explanation in
+      Ok (Proposed final)
+  | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
+  | None -> Error "No proposal or answer was returned."

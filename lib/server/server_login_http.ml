@@ -883,6 +883,29 @@ let keeper_turn t ~env ~base_path request reqd =
            (Server_preview_keeper_turn.run ~env ~person:(person_of t person) ~pat ~base_path ~body)))
 ;;
 
+(* Judge before reading a plan. The original credential is checked against
+   the current zone again inside the call, at each tool and on return. *)
+let with_planner t request reqd f =
+  with_authority reqd (fun request_authority ->
+    let gate = gate_request ~request_authority request in
+    let expected = expected_user request in
+    let current () = Server_patch_plan_runtime.caller t ~expected gate in
+    match current () with
+    | Error answer -> respond reqd answer
+    | Ok caller -> f ~current caller)
+;;
+
+let patch_plan_choices t ~base_path request reqd =
+  with_planner t request reqd (fun ~current:_ caller ->
+    respond reqd (Server_patch_plan_runtime.choices ~base_path caller))
+;;
+
+let patch_plan t ~env ~base_path request reqd =
+  with_planner t request reqd (fun ~current _ ->
+    with_body ~max_bytes:(Http.Request.max_body_bytes ()) reqd (fun body ->
+      respond reqd (Server_patch_plan_http.run ~env ~base_path ~current ~body)))
+;;
+
 (* ---- the unified MCP endpoint (D3) ---- *)
 
 let mcp_access = Server_route.Self_authenticated Route_access.Person_mcp
@@ -985,6 +1008,8 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   |> Server_route.post access Auth_preview_keeper.assign_path (assign_keeper t)
   |> Server_route.post access Auth_preview_keeper.readers_path (readers_keeper t)
   |> Server_route.post access Auth_preview_keeper.turn_path (keeper_turn t ~env ~base_path)
+  |> Server_route.get access Server_patch_plan_http.choices_path (patch_plan_choices t ~base_path)
+  |> Server_route.post access Server_patch_plan_http.path (patch_plan t ~env ~base_path)
   |> Server_route.post
        access
        Auth_preview_keeper.conversation_path

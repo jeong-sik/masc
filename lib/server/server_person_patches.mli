@@ -72,3 +72,19 @@ val delete :
     address the grammar refuses and 404 for a module the reading does not
     offer. *)
 val jacks : base_path:string -> Auth_gate.authenticated -> module_:string option -> Login_routes.answer
+
+(** Load the same per-request visibility used by GraphQL. Called inside the IO job. *)
+val offered :
+  config:Workspace_utils.config ->
+  Auth_gate.authenticated ->
+  Lane_addon_sources.access * Patchbay_offered_jacks.t
+
+(** Same catalogue projection for a person's MCP client and the two tools of
+    a planning turn. The caller supplies the reading taken for that person. *)
+val catalog_fields :
+  config:Workspace_utils.config ->
+  access:Lane_addon_sources.access ->
+  Patchbay_offered_jacks.t ->
+  (string * Yojson.Safe.t) list
+
+val jacks_fields : Patchbay_offered_in_jacks.jacks -> (string * Yojson.Safe.t) list

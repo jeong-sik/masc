@@ -308,16 +308,19 @@ let test_restored_slack_answers_must_close_their_question () =
     read () |> String.split_on_char '\n' |> List.filter (fun line -> line <> "")
     |> List.map (fun line -> Yojson.Safe.from_string line)
   in
-  let note, fields, spent =
+  let note, fields, consume, spent =
     match rows with
-    | note :: `Assoc fields :: (_ :: _ as spent) -> note, fields, spent
+    | note :: `Assoc fields :: (consume :: _ as spent) -> note, fields, consume, spent
     | _ -> fail "the store did not record a timed-out question, answer and consume"
   in
   let answer = `Assoc fields in
   let replace k value = `Assoc ((k, `String value) :: List.remove_assoc k fields) in
-  let exercise label rows =
+  let write rows =
     Out_channel.with_open_bin journal (fun out ->
-      List.iter (fun row -> output_string out (Yojson.Safe.to_string row ^ "\n")) rows);
+      List.iter (fun row -> output_string out (Yojson.Safe.to_string row ^ "\n")) rows)
+  in
+  let exercise label rows =
+    write rows;
     let bytes = read () in
     let recovered = make () in
     check bool (label ^ " is a damaged current-schema journal") true
@@ -336,8 +339,35 @@ let test_restored_slack_answers_must_close_their_question () =
     let noted = Yojson.Safe.Util.to_assoc note in
     `Assoc (("at", `Float (at +. offset)) :: List.remove_assoc "at" noted)
   in
-  exercise "answer predates its recorded question" [ change_time 1.; answer ];
-  exercise "new answer to an expired question" [ change_time (-. Late.ttl_sec -. 1.); answer ];
+  let check_interval label shifted =
+    let set field value row =
+      `Assoc ((field, `String value) :: List.remove_assoc field (Yojson.Safe.Util.to_assoc row))
+    in
+    let pair id =
+      List.map (set "approval_id" id) [note; answer]
+    in
+    (* One consume lost its delivery. A second answer still stands for the
+       same retry key. A different tool has its own pending approval. *)
+    write (pair "spent" @ [consume]
+           @ pair "superseded" @ List.map (set "tool" "Read") (pair "unrelated")
+           @ [shifted; answer]);
+    let before = read () in
+    let restored = make () in
+    check bool (label ^ " leaves the journal usable") true (Late.journal_error restored = None);
+    check bool "neither the old nor the untimely answer applies" true (take restored = None);
+    check remember_outcome "the question remains closed" Late.No_matching_ask
+      (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+         ~reviewer ~actor:"operator" Registry.Approve ());
+    check string "the original history is preserved" before (read ());
+    check bool "an independent question can still authorize one retry" true
+      (Late.take_reviewed restored ~base_path ~keeper_name:keeper ~tool_name:"Read" ~args ~scope
+         ~slack_registration:registration () = Some (Registry.Approve, Some reviewer));
+    let again = make () in
+    check bool "still superseded on a second restore" true (take again = None);
+    check int "the uncertain attempt is still visible" 1 (Late.journal_uncertain again)
+  in
+  check_interval "answer predating its question" (change_time 1.);
+  check_interval "new answer to an expired question" (change_time (-. Late.ttl_sec -. 1.));
   exercise "answer after consumption" ([ note; answer ] @ spent @ [ answer ]);
   exercise "Slack answer without a reviewer" [ note; `Assoc (List.remove_assoc "reviewer" fields) ];
   List.iter (fun (key, value) -> exercise key [ note; replace key value ])

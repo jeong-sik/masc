@@ -122,22 +122,26 @@ let without_answer identity =
   List.filter (fun entry -> not (same_identity identity entry.remembered_identity))
 ;;
 
-(* On append and on replay, only the question supplies the retry key.
-   Remove that question and replace just this key's previous decision. *)
+(* Closing a question also supersedes any older answer for the same
+   retry, even if the new answer's timestamp makes it unusable. *)
+let close_question ask ~expired ~remembered =
+  let another other =
+    not (same_ask other ~base_path:ask.expired_base_path ~keeper_name:ask.expired_keeper_name
+           ~tool_call_id:ask.expired_tool_call_id ~approval_id:ask.expired_approval_id)
+  in
+  List.filter another expired, without_answer (identity_of_ask ask) remembered
+;;
+
 let record_answer ask ~decision ~actor ~reviewer ~at ~expired ~remembered =
-  let identity = identity_of_ask ask in
+  let pending, others = close_question ask ~expired ~remembered in
   let entry =
-    { remembered_identity = identity
+    { remembered_identity = identity_of_ask ask
     ; remembered_decision = decision
     ; remembered_decision_actor = actor
     ; remembered_reviewer = reviewer
     ; remembered_answered_at = at }
   in
-  let another other =
-    not (same_ask other ~base_path:ask.expired_base_path ~keeper_name:ask.expired_keeper_name
-           ~tool_call_id:ask.expired_tool_call_id ~approval_id:ask.expired_approval_id)
-  in
-  List.filter another expired, entry :: without_answer identity remembered
+  pending, entry :: others
 ;;
 
 (* Both the Slack prompt and the journal use this limit after timeout.
@@ -460,16 +464,24 @@ let bind_to_journal ?now ~base_path t =
                     ~keeper_name:identity.row_keeper ~tool_call_id ~approval_id
                 in
                 (match List.find_opt matches !live_asks with
-                 | Some ask when same_identity (identity_of_ask ask) identity
-                                 && age_at ~now:at ask.expired_noted_at = In_window ->
+                 | Some ask when same_identity (identity_of_ask ask) identity ->
                    let pending, answers =
-                     record_answer ask ~decision ~actor ~reviewer ~at
-                       ~expired:!live_asks ~remembered:!remembered
+                     match age_at ~now:at ask.expired_noted_at with
+                     | In_window ->
+                         record_answer ask ~decision ~actor ~reviewer ~at
+                           ~expired:!live_asks ~remembered:!remembered
+                     | Before_record | Expired ->
+                         (* An older server could sample the answer's time
+                            before the wait timed out. It still closed that
+                            wait. Never reissue it or hide other attempts. *)
+                         Log.Keeper.warn
+                           "late_approval_journal: discarded answer outside question lifetime";
+                         close_question ask ~expired:!live_asks ~remembered:!remembered
                    in
                    live_asks := pending;
                    remembered := answers
                  | Some _ | None ->
-                   raise (Yojson.Json_error "late answer does not name an open exact question within its lifetime"))
+                   raise (Yojson.Json_error "late answer does not name an open exact question"))
             | Row_consume { identity; consume_id; at } ->
                 remembered := without_answer identity !remembered;
                 (* A delivery or operator acknowledgement closes the warning

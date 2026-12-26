@@ -578,15 +578,34 @@ file, logs a warning for each one at every start, and restores nothing from it.
 
 During v3 recovery each `remember_late` must answer the open
 `note_timed_out` for its workspace, Keeper, tool call ID and approval ID.
-The tool, scope and input fingerprint must also match. The answer must
-fall within the lifetime of that question, starting at timeout. A retry
-uses a separate interval of the same length starting at the answer.
-Both endpoints count. Slack answers require a recorded reviewer.
-If a current-schema answer cannot be tied
-to that question, recovery reports a corrupt journal and stops accepting
-late answers. Preserve the journal and check the tool's execution history.
-An acknowledgement closes a warning for one attempt and cannot authorize
-another run. A `consume` without a closing row remains an uncertain attempt.
+The tool, scope and input fingerprint must also match. Slack answers
+require a recorded reviewer. A `consume` without a closing row remains
+an uncertain attempt. Acknowledging it only closes its warning.
+
+The question's lifetime starts at timeout. A retry uses a separate interval
+of the same length starting at the answer. Both endpoints count. An older
+server might have recorded a click dated before timeout. If the answer
+falls outside the question's interval, recovery logs
+`discarded answer outside question lifetime`. The question stays closed
+and no older answer for that retry takes its place. Other questions and
+uncertain attempts survive.
+
+If a v3 answer has no matching open question, recovery reports
+`journal_corrupt` and suspends late answers. Inspect `keeper_hitl_gate`
+in `/health?full=1`. Incomplete counts cannot rule out uncertain attempts.
+
+1. If storage is unavailable, restore access to the original journal.
+   A CanAdmin operator can then send
+   `POST /api/v1/keepers/hitl/late-approval-restore` to reload the file.
+2. If the file is corrupt, preserve it. Check the execution history of
+   each tool with an unresolved attempt before repeating any work.
+   Moving the file aside removes **all** pending questions, remembered
+   answers and uncertain-attempt warnings in it from the next recovery.
+   It does not undo a tool call.
+3. If you accept that loss, move the entire file to a restricted backup
+   while the journal is still refusing writes. Send the same POST again.
+   A successful response contains `"ok":true`. A 503 means the journal
+   still cannot be used. Keep the backup for reconciliation.
 
 One kind of v2 row needs a look first: a `consume` with no `deliver` or
 `ack_uncertain` after it. The answer was used, and whether the call then ran is
@@ -601,8 +620,10 @@ jq -rs '(map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) 
   /path/to/workspace/.masc/gate/late-approval.log.jsonl
 ```
 
-Check in the tool's own records whether each listed call ran. Then delete the
-file. Answers it still held are asked for again.
+Check in the tool's own records whether each listed call ran. Keep a
+restricted backup. Only move the file aside during this upgrade if it
+contains **only v2** rows. Leave a mixed file in place so its v3 history
+remains available. Answers held only in v2 are asked for again.
 
 ### Artifact drafts
 

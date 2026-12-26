@@ -156,6 +156,9 @@ val ttl_sec : float
     timeout. The decision's starts at the answer. A call dated before
     either record cannot use or retire it. Restore checks the answer's
     timestamp against its question before remembering the decision.
+    An answer outside that interval closes its question and supersedes
+    any older decision for that retry key without granting a retry.
+    Other questions and unresolved attempts remain available.
     The original wait is configured by [approval.wait_sec]. *)
 
 val note_timed_out :

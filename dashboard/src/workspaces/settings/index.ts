@@ -159,12 +159,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
   const pageHeading = useRef<HTMLHeadingElement>(null)
-  const toHeading = useRef(false)
+  /** The page whose heading takes the focus once it is drawn. */
+  const toHeading = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!toHeading.current) return
-    toHeading.current = false
+    if (toHeading.current !== (pageId ?? HOME_ID)) return
+    toHeading.current = null
     pageHeading.current?.focus()
-  }, [pageId])
+  }, [pageId, search])
 
   // A control to focus once its page draws it. The page of an address is drawn a moment after the address moves.
   const pendingFocus = useRef<{ readonly page: SettingsPageId | null; readonly id: string } | null>(null)
@@ -181,10 +182,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const openAtHeading = useCallback((id: string) => {
     pendingFocus.current = null
     setSearch({ page: null, text: '' })
-    if (id === (pageId ?? HOME_ID)) pageHeading.current?.focus()
-    else toHeading.current = true
+    toHeading.current = id
     onNavigate(addressOfPage(id))
-  }, [onNavigate, pageId])
+  }, [onNavigate])
 
   // Kept outside this component, so another screen and back finds the edits.
   const staged = stagedEdits()

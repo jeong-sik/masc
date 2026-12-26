@@ -1345,6 +1345,13 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-file-panel"]')).not.toBeNull())
     expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('설정 파일')
     expect(container.querySelector('.set-nav-divider')?.getAttribute('role')).toBe('separator')
+
+    // Found by its name while it is open, it takes the focus from the result that goes away.
+    const file = SETTINGS_PAGES.find((page) => page.id === 'file')!
+    fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value: file.title.ko } })
+    fireEvent.click(container.querySelector('.set-home-page[data-page="file"] a')!)
+    expect(container.querySelector('.set-home-page')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('.set-page-head h2'))
   })
 
   it('reports clipboard copy failure without showing a check mark and confirms copy on success', async () => {

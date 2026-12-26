@@ -49,9 +49,9 @@ keep area(glaze) <= 4%                                             because cobal
 | Written | What it is |
 |---|---|
 | `16px` `0.02em` `120ms` `35%` `12deg` `1.6` | A number with its unit, or with none. There is no rem, vw or ch |
-| `16px..18px` | From the narrowest screen to the widest, in a straight line. Only a length in px can: `1.3..1.1` is refused, `text.size * (1.3..1.1)` is a length |
+| `16px..18px` | A px length that changes in a straight line from the narrowest screen to the widest. A range that stays unitless, such as `1.3..1.1`, uses its wide value at every width. `text.size * (1.3..1.1)` produces a length that can vary |
 | `text.size * (2.6..4)` | Sums with `+ - * /`. The brackets are needed because `..` binds last. In a product one side is a plain number; what is added has one unit |
-| `#2d54a0` `oklch(0.46 0.13 262)` `oklch(0.2 0 0 / 60%)` | A colour. A chroma that no screen can show gives way; lightness and hue stay |
+| `#2d54a0` `oklch(0.46 0.13 262)` `oklch(0.2 0 0 / 60%)` | A colour, optionally with an alpha channel |
 | `mix(ink, paper, 35%)` | Ink, moved 35% of the way to paper |
 | `alpha(ink, 8%)` | Ink that lets 92% through |
 | `over(ground, a, b)` | a or b, whichever reads better on the ground |
@@ -70,8 +70,8 @@ frame, and again after every edit. There is one promise about a thing.
 
 | Measure | What is measured |
 |---|---|
-| `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. B lets nothing through |
-| `area(A)` | How much of the picture is painted in the colour, in %. A lets nothing through |
+| `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. Use an opaque ground for a reliable result |
+| `area(A)` | How much of the picture is painted in the colour, in %. Use an opaque colour for a reliable result |
 | `hues` | Families of hue that are seen; greys do not count |
 | `faces` `weights` | Different families, and weights, in which words are set |
 | `lead` | The line height of running text, as a multiple of its size |
@@ -122,8 +122,11 @@ drop glaze.pale
 ```
 
 A name that is there gets its new value in its old place. A new name stands under its heading.
-`drop` takes a line out. `take: {"colour": "october-clay/2"}` brings every line under a heading from another draft or
-release, and what those lines need; your own promises stay and are measured again.
+`drop` takes a line out. `take: {"colour": "october-clay/2"}` brings every line under a heading from another draft, along with what those lines need. Your own promises stay and are measured again.
 
-A line that cannot be read, a name that nothing decides, or names that need each other in a circle:
-the draft is kept and not drawn, and the answer names the lines. Send only those again.
+If `design_draw` saves a draft without drawing it because of unreadable lines, unknown names,
+or a cycle, use `design_edit` on the saved draft and send the corrections.
+
+If `design_edit` rejects a call, it saves none of that call's changes. Fix the reported
+problem and resend the full edit, including any other foundation lines, `page`, and
+`take` changes you still want.

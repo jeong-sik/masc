@@ -423,7 +423,13 @@ let load ~base_path ~keeper_name =
   let open Result.Syntax in
   let* written = read_file (path ~base_path ~keeper_name) in
   match written with
-  | None -> Ok None
+  | None ->
+    let kept_path = kept_path ~base_path ~keeper_name in
+    let* kept = read_file kept_path in
+    (match kept with
+     | None -> Ok None
+     | Some _ ->
+       Error ("microvm_volume_record_unreadable: primary record is missing; retained ownership record: " ^ kept_path))
   | Some (record, false) -> Ok (Some record)
   | Some (written, true) ->
     let* kept = read_file (kept_path ~base_path ~keeper_name) in

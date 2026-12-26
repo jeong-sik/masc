@@ -27,6 +27,17 @@ export function useRackWrites(): RackWrites {
   return { saving, setSaving, inFlightRef, notice, setNotice }
 }
 
+/** Every operation on the document uses the revision this edit started on.
+ * The latest listing can withhold an operation but cannot advance that revision. */
+export function patchWriteBase(patch: PatchbayPatch, isNew: boolean) {
+  const source = patch.editBase
+  const base = source?.current
+  const revision = base?.id === patch.id ? base.revision : undefined
+  const creating = isNew && base == null
+  if (!creating && !revision) return null
+  return { source, base, revision, creating }
+}
+
 /** Saves a patch over the version its edit began from. An edit is never rebased on another tab's update. A
  *  successful write can advance just the draft that submitted it, even while the rack is unmounted. */
 export async function savePatchDocument(
@@ -34,13 +45,11 @@ export async function savePatchDocument(
   patch: PatchbayPatch,
   isNew: boolean,
 ): Promise<Result<SavePatchOutcome, ApiError>> {
-  const source = patch.editBase
-  const base = source?.current
-  const revision = base?.id === patch.id ? base.revision : undefined
-  const creating = isNew && base == null
-  if (!creating && !revision) {
+  const start = patchWriteBase(patch, isNew)
+  if (start === null) {
     return ok({ kind: 'validation_failure' as const, reason: '편집을 시작한 버전을 읽지 못했습니다. 초안을 복사하고 변경을 버린 뒤 다시 읽어 주세요.' })
   }
+  const { source, base, revision, creating } = start
   const startEpoch = currentSessionEpoch()
   const res = await transport.savePatch(patch.id, renderPatchToml(patch), creating, revision)
   if (source && source.current === base && isEpochCurrent(startEpoch)

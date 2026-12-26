@@ -49,7 +49,7 @@ export function PassageTurnDetail({ turn }: { readonly turn: PassageTurn }) {
       const href = connectorTimelinePath({ kind: 'turn', keeper: turn.keeper, turnRef: turn.ref, from: turn.start, until: turn.until })
       return html`
         <span>턴 ${turnOutcomeLabel(turn.outcome)} · ${formatDateTimeKo(turn.end)}</span>
-        <a href=${'#' + href}>이 턴의 기록</a>
+        <a className="pb-btn" href=${'#' + href}>이 턴의 기록</a>
       `
     }
   }

@@ -388,8 +388,8 @@ export function CablePassageLog(props: CablePassageLogProps) {
             <div className="pb-passage-selection">
               <strong>이 케이블에서 같은 사건을 받은 기록</strong>
               <button type="button" className="pb-btn" onClick=${() => selectEvent(null)}>전체 기록 보기</button>
-              <code>${event}</code>
-              <span>현재 불러온 기록에서 사건 ID가 같은 전달만 표시합니다. 턴 결과는 열람 가능한 기록에서 확인합니다.</span>
+              <span>불러온 기록에서 같은 사건만 모았습니다. 수신자별로 열람할 수 있는 최근 턴을 확인합니다.</span>
+              <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
           `}
           <ol className="pb-cable-passages-list">

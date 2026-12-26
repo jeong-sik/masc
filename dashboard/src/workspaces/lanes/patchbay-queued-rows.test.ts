@@ -252,6 +252,10 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     fireEvent.click(choices[0]!)
     expect(view.queryByText('other')).toBeNull()
     expect(view.getByText('k-2')).toBeTruthy()
+    const reference = view.getByText('id-a').closest('details')!
+    expect(reference.open).toBe(false)
+    fireEvent.click(reference.querySelector('summary')!)
+    expect(reference.open).toBe(true)
     const href = view.getByRole('link', { name: '이 턴의 기록' }).getAttribute('href')!
     const params = new URLSearchParams(href.split('?')[1])
     expect(params.get('turn')).toBe('k-1')
@@ -260,6 +264,7 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(params.get('until')).toBe('21')
     fireEvent.click(view.getByRole('button', { name: '전체 기록 보기' }))
     expect(view.getByText('other')).toBeTruthy()
+    expect(view.queryByText('id-a')).toBeNull()
     expect(view.queryByRole('link')).toBeNull()
   })
 

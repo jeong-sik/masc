@@ -2,37 +2,11 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 (* Asks for what the list now names, when the selection moved to it. *)
-let reads_for_selection ~pane_index ~prev_browser_cid ~prev_catalog_manifest ~prev_connector_id
+let reads_for_selection ~pane_index ~prev_catalog_manifest ~prev_connector_id
     (next_rt : Runtime_state.t) (m : Model.t) =
   if
     Nav.equal_runtime_tab next_rt.active_tab Nav.Runtime_addons_browser
-    && (not next_rt.addon_catalog_mode)
-    && pane_index = 1
-    && next_rt.browser_right_focus = `Clients
-  then
-    match Runtime_browser_store.selected_browser_client next_rt with
-    | Some cl
-      when not
-             (Option.equal String.equal prev_browser_cid (Some cl.client_id)) -> (
-        match Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id next_rt
-        with
-        | Observed.Value { freshness = Observed.Fresh; _ }
-        | Observed.Failed { retryable = false; _ } ->
-            []
-        | Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed { retryable = true; _ } ->
-            [
-              Cmd.Http_post
-                { epoch = m.epoch; req = Cmd.Post_browser_tabs { client_id = cl.client_id };
-                };
-            ])
-    | Some _ | None -> []
-  else if
-    Nav.equal_runtime_tab next_rt.active_tab Nav.Runtime_addons_browser
-    && next_rt.addon_catalog_mode && pane_index = 0
+    && next_rt.addon_view = Catalog && pane_index = 0
   then
     match Runtime_addons_store.selected_addon_catalog_entry next_rt
     with
@@ -84,11 +58,6 @@ let settle (m : Model.t) =
 
 let apply_move ~delta (m : Model.t) =
   let rt = Model.sync_runtime_companies_if_needed m in
-  let prev_browser_cid =
-    Option.map
-      (fun (c : Wire_browser_lane.browser_client_row) -> c.client_id)
-      (Runtime_browser_store.selected_browser_client rt)
-  in
   let prev_catalog_manifest =
     match Runtime_addons_store.selected_addon_catalog_entry rt with
     | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ })
@@ -105,7 +74,7 @@ let apply_move ~delta (m : Model.t) =
   in
   let next_rt = moved ~delta rt m in
   let tab_cmds =
-    reads_for_selection ~pane_index:(focused_pane m) ~prev_browser_cid
+    reads_for_selection ~pane_index:(focused_pane m)
       ~prev_catalog_manifest ~prev_connector_id next_rt m
   in
   ({ m with runtime = next_rt }, tab_cmds)

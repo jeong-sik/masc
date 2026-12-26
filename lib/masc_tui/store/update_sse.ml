@@ -574,6 +574,7 @@ let reread_lane_addons (m : Model.t) =
     {
       m.runtime with
       lane_addons = Observed.invalidate m.runtime.lane_addons;
+      addon_history = Observed.invalidate m.runtime.addon_history;
       lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
       browser_lane = Observed.invalidate m.runtime.browser_lane;
     }
@@ -581,11 +582,21 @@ let reread_lane_addons (m : Model.t) =
   let cmds =
     match ws with
     | Nav.Runtime ->
-        [
-          get_cmd e Cmd.Get_lane_addons;
-          get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false });
-          get_cmd e Cmd.Get_browser_lane;
-        ]
+        let browser =
+          match runtime.active_tab with
+          | Nav.Runtime_connectors -> true
+          | Nav.Runtime_addons_browser -> runtime.addon_view = Browser
+          | Nav.Runtime_models | Nav.Runtime_job_runs | Nav.Runtime_tools_usage
+          | Nav.Runtime_efficiency_spend -> false
+        in
+        let addons =
+          if Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_addons_browser
+             && runtime.addon_view <> History && runtime.addon_view <> Catalog
+          then [ get_cmd e Cmd.Get_lane_addons;
+                 get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+          else []
+        in
+        if browser then get_cmd e Cmd.Get_browser_lane :: addons else addons
     | Nav.Pulse ->
         [ get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
     | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []

@@ -7,9 +7,7 @@ let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_lane_addon_packages.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
-  | Some (Wire_lane_addon_packages.Catalog_issue _) | None
-    ->
-      true
+  | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> false
 
 let machine_screen (reply : Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result) (m : Model.t) =
   match reply with
@@ -70,44 +68,7 @@ let browser_lane ~now
       let runtime =
         Runtime_browser_store.apply_browser_lane ~observed_at:now bl m.runtime
       in
-      let next = { m with runtime } in
-      let tab_cmds =
-        if
-          Option.is_none (Model.active_inspector next)
-          && Nav.equal_workspace next.nav.workspace Nav.Runtime
-          && Nav.equal_runtime_tab next.runtime.active_tab
-               Nav.Runtime_addons_browser
-        then
-          match Runtime_browser_store.selected_browser_client next.runtime with
-          | Some cl ->
-              let already_settled =
-                match
-                  Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id
-                    next.runtime
-                with
-                | Observed.Value { freshness = Observed.Fresh; _ }
-                | Observed.Failed { retryable = false; _ } ->
-                    true
-                | Observed.Loading _
-                | Observed.Value { freshness = Observed.Stale; _ }
-                | Observed.Absent
-                | Observed.Unreported
-                | Observed.Failed { retryable = true; _ } ->
-                    false
-              in
-              if already_settled then []
-              else
-                [
-                  Cmd.Http_post
-                    {
-                      epoch = next.epoch;
-                      req = Cmd.Post_browser_tabs { client_id = cl.client_id };
-                    };
-                ]
-          | None -> []
-        else []
-      in
-      (next, tab_cmds)
+      ({ m with runtime }, [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -337,7 +298,8 @@ let addon_package_catalog ~now
       in
       let next = { m with runtime } in
       let preview_cmds =
-        match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
+        if runtime.addon_view <> Catalog then []
+        else match Runtime_addons_store.selected_addon_catalog_entry next.runtime with
         | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) ->
             [
               Cmd.Http_get
@@ -368,7 +330,8 @@ let addon_package_preview ~now ~manifest_path
     (result : (Wire_lane_addon_packages.addon_package_preview, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok prev ->
-      if not (addon_preview_matches_active m manifest_path) then (m, [])
+      if not (addon_preview_matches_active m manifest_path)
+         || not (String.equal manifest_path prev.manifest_path) then (m, [])
       else
         ( {
             m with

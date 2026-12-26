@@ -1498,6 +1498,10 @@ let step_unguarded ~now (m : Model.t) msg =
       |> reconcile_memory_diagram ~before:m ~after:next
       |> reconcile_connector_picker ~before:m ~after:next
   in
+  let next, raw_final_cmds =
+    if next == m && raw_final_cmds = [] then next, raw_final_cmds
+    else Addon_inspector_reads.follow ~now next raw_final_cmds
+  in
   let final_cmds =
     match raw_final_cmds with
     | [] -> []

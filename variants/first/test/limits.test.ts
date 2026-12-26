@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import type { Browser } from '../src/eyes/browser.ts'
+import type { Why } from '../src/protocol.ts'
 import { type Limits, secondsIn, within } from '../src/serve/limits.ts'
 import { Refused } from '../src/serve/refused.ts'
 
@@ -19,21 +20,22 @@ async function busy({ state }: Fake): Promise<never> {
   while (!state.ended) { for (const until = performance.now() + 50; performance.now() < until;); await pause(1) }
   throw new Error('the browser ended')
 }
-const heavy = (words: RegExp) => (problem: unknown) => problem instanceof Refused && problem.why === 'too_heavy' && words.test(problem.message)
+const refused = (why: Why, words: RegExp) => (problem: unknown) => problem instanceof Refused && problem.why === why && words.test(problem.message)
 
 test('a drawing that takes too much of anything ends with its browser and says of what', async () => {
   const [late, large, hard] = [browser(), browser(), browser()]
-  await assert.rejects(within(late, () => waiting(late), { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
-  await assert.rejects(within(large, () => waiting(large), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
-  await assert.rejects(within(hard, () => busy(hard), { ...NONE, work: 0.2 }), heavy(/processor's time/))
+  // The clock runs out for a good page, too, when the machine is busy. Whoever asked is not to take it for a heavy one.
+  await assert.rejects(within(late, () => waiting(late), { ...NONE, seconds: 0.2 }), refused('browser_ended', /not drawn within 0.2 s/))
+  await assert.rejects(within(large, () => waiting(large), { ...NONE, megabytes: 1 }), refused('too_heavy', /MB of memory/))
+  await assert.rejects(within(hard, () => busy(hard), { ...NONE, work: 0.2 }), refused('too_heavy', /processor's time/))
   // A browser that could not say once what runs for it is asked again.
   const shy = browser()
   let asked = 0
   const programs = () => (asked++ ? shy.programs() : Promise.reject(new Error('not now')))
-  await assert.rejects(within({ ...shy, programs }, () => waiting(shy), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
+  await assert.rejects(within({ ...shy, programs }, () => waiting(shy), { ...NONE, megabytes: 1 }), refused('too_heavy', /MB of memory/))
   // Work that asks nothing of the browser, such as cutting fonts, is told in another way.
   const cutting = (over: AbortSignal) => new Promise((_, end) => { over.addEventListener('abort', end) })
-  await assert.rejects(within(browser(), cutting, { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
+  await assert.rejects(within(browser(), cutting, { ...NONE, seconds: 0.2 }), refused('browser_ended', /not drawn within 0.2 s/))
 })
 
 test('a drawing within its limits keeps its browser, and a fault of its own stays that', async () => {

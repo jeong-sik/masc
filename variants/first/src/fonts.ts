@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Cut } from './compose.ts'
-import { cutFont } from './cut.ts'
+import { cutFont, toWoff2Aside } from './cut.ts'
 import type { Used } from './eyes/cuts.ts'
 import { families, type Family } from './faces.ts'
 import { glyphOf, openFont } from './sfnt.ts'
@@ -41,8 +41,16 @@ export interface FontStore {
   wear(used: Used, letters: ReadonlySet<string>, axes: readonly string[], over?: AbortSignal): Promise<Worn>
 }
 
+/** A font as it came, only packed for the web, and the text that has to go wherever it goes. */
+export interface Whole { readonly data: Buffer; readonly licence: Buffer }
+/** Where a design that leaves takes its fonts from. */
+export interface WholeFonts {
+  /** None when the font or its licence is not there. */
+  whole(family: string, style: Style): Promise<Whole | undefined>
+}
+
 /** The folder, for the one who fills it. */
-export interface FontFolder extends FontStore {
+export interface FontFolder extends FontStore, WholeFonts {
   /** The whole file of a style. None when it is not there, or is not what was put there. */
   find(family: Family, style: Style): Promise<Buffer | undefined>
   /** Puts a file there, with the licence that goes wherever it goes. */
@@ -147,6 +155,15 @@ export function openFonts(folder: string): FontFolder {
         if (hangul) lacking.push({ family: family.family, letters: hangul })
       }
       return { cuts, unfetched, lacking }
+    },
+    async whole(name, style) {
+      const at = (file: string) => readFile(join(folder, file)).catch(() => undefined), family = families.get(name.toLowerCase())
+      const font = family && await find(family, style), licence = family && await at(`${family.family}.licence.txt`)
+      if (!font || !licence) return undefined
+      // Packing takes seconds, so it is done once for each font.
+      const file = `${digest(font)}.woff2`, before = await at(file), data = before ?? await toWoff2Aside(font)
+      if (!before) await write(file, data)
+      return { data, licence }
     },
   }
 }

@@ -277,8 +277,9 @@ export type Why =
   /** Names have values that do not go together, such as the mix of a colour and a length. */
   | 'unsettled'
   | 'no_browser'
+  /** It went away, or was ended when a page had not been drawn for minutes. The same question may have an answer the next time. */
   | 'browser_ended'
-  /** The page needs more time or memory than a drawing may take. */
+  /** The page needs more work or memory than a drawing may take, and would need it again. */
   | 'too_heavy'
   /** No such element in the drawing. */
   | 'no_place'

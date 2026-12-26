@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { sheetFile } from '../src/carry/sheet.ts'
 import { compose } from '../src/compose.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
@@ -108,6 +109,9 @@ test('whoever opens a page that left sees it run nothing and ask for nothing', {
   t.after(() => eyes.close())
   const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`, sealed = compose({ html, lang: 'ko', css: '', parts: [], assets: new Map() }).leaving('')
   assert.deepEqual(await opened(eyes, sealed), { title: '느린빵', asked: [] })
+  // The page of a release that has its files beside it asks for those alone, and here it has none.
+  const { page: beside } = sheetFile({ sheet: html, lang: 'ko', parts: [], components: new Map(), styles: [], scripts: [], address: () => undefined })
+  assert.deepEqual(await opened(eyes, beside), { title: '느린빵', asked: [] })
   // The same page asks and runs without its rule, so this would show.
   const { title, asked } = await opened(eyes, html)
   assert.equal(title, 'ran')

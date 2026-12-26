@@ -14,12 +14,15 @@ export function cssColour(colour: Colour): string {
   return `oklch(${body}${a < 1 ? ` / ${plain(a)}` : ''})`
 }
 
-/** Grows in a straight line from the narrowest screen to the widest, and stops there. */
-function fluid({ unit, narrow, wide }: Span, screen: Span): string {
-  const slope = (wide - narrow) / (screen.wide - screen.narrow)
-  const start = narrow - slope * screen.narrow
-  const low = Math.min(narrow, wide), high = Math.max(narrow, wide)
-  return `clamp(${plain(low)}${unit}, ${plain(start)}${unit} ${slope < 0 ? '-' : '+'} ${plain(Math.abs(slope) * 100)}vw, ${plain(high)}${unit})`
+/**
+ * A length grows in a straight line from the narrowest screen to the widest, and
+ * stops there. It is written by what it gains between the two, so that it comes to
+ * both ends exactly: a browser cuts 55.9998px down to 55.98px, where 56px was decided.
+ */
+function fluid(span: Span, screen: Span): string {
+  const narrow = fine(span.narrow), wide = fine(span.wide), gains = wide - narrow
+  const grown = `${narrow}px ${gains < 0 ? '-' : '+'} (100vw - ${plain(screen.narrow)}px) * ${plain(Math.abs(gains))} / ${plain(screen.wide - screen.narrow)}`
+  return `clamp(${Math.min(narrow, wide)}px, ${span.narrow === screen.narrow && span.wide === screen.wide ? '100vw' : grown}, ${Math.max(narrow, wide)}px)`
 }
 
 const quoted = (family: string) => (/^[a-z-]+$/.test(family) ? family : `"${family}"`)
@@ -38,6 +41,13 @@ export interface Resolved { readonly name: string; readonly settled: Settled }
 const listed = (foundation: Foundation, values: Values): Resolved[] =>
   foundation.definitions.flatMap(({ name }) => { const settled = values.get(name); return settled ? [{ name, settled }] : [] })
 
+/** Fields and scroll bars take the side that the paper is on, or both where the dark has values of its own. */
+export function schemeOf(values: Values): 'light dark' | 'light' | 'dark' {
+  if (values.values().some(({ dark }) => dark)) return 'light dark'
+  const paper = values.get('paper')?.light
+  return paper?.kind === 'colour' && paper.colour.l < 0.5 ? 'dark' : 'light'
+}
+
 /** `:root` for a light screen, and what changes for a dark one. */
 export function toCss(foundation: Foundation, values: Values): string {
   const screen = screenOf(values), all = listed(foundation, values)
@@ -45,10 +55,7 @@ export function toCss(foundation: Foundation, values: Values): string {
     rows.map(([name, value]) => `${indent}${cssName(name)}: ${cssValue(value, screen)};`).join('\n')
   const light = block(all.map(({ name, settled }) => [name, settled.light] as const), '  ')
   const dark = all.flatMap(({ name, settled }) => (settled.dark ? [[name, settled.dark] as const] : []))
-  // Fields and scroll bars take the side that the paper is on.
-  const paper = values.get('paper')?.light, night = paper?.kind === 'colour' && paper.colour.l < 0.5
-  const scheme = dark.length ? 'light dark' : night ? 'dark' : 'light'
-  return `:root {\n  color-scheme: ${scheme};\n${light}\n}\n` +
+  return `:root {\n  color-scheme: ${schemeOf(values)};\n${light}\n}\n` +
     (dark.length ? `@media (prefers-color-scheme: dark) {\n  :root {\n${block(dark, '    ')}\n  }\n}\n` : '')
 }
 

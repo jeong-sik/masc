@@ -73,7 +73,7 @@ export interface Drawing {
 
 export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
-const QUALITY = 86
+export const QUALITY = 86
 
 // Entrances are drawn as they end, and what never ends as it starts.
 function settle(): void {

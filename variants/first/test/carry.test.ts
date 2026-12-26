@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { foundationCss } from '../src/carry/styles.ts'
+import { tailwind } from '../src/carry/tailwind.ts'
+import { tokens } from '../src/carry/tokens.ts'
+import { decided } from './decided.ts'
+
+/** Words that would end whatever they are written into, if they could. */
+const HOSTILE = '*/ } body { display: none } </style><script>alert(1)</script> /* "\\'
+
+test('no word of a foundation ends its comment or the page that its styles are written into', () => {
+  const { css } = foundationCss(decided(`foundation trap "${HOSTILE.replace('"', '')}"
+colour
+  ink = #000 because ${HOSTILE}
+type
+  title.face = "Hahmlet", serif because ${HOSTILE}`), [])
+  assert.doesNotMatch(css.replace(/\/\*[^]*?\*\//g, ''), /body|script|\*\//)
+  assert.doesNotMatch(css, /<\/(style|script)/)
+})
+
+test('every reference in tokens.json names a token of the file, and no word is read as one', () => {
+  const { light, dark } = tokens(decided(`foundation trap "${HOSTILE.replace('"', '')}"
+colour
+  ink = #000 | dark: #fff
+  accent.ink = ink because {colour.nobody} ${HOSTILE}
+type
+  title.face = "{colour.nobody}", serif
+  text.face = title.face
+shape
+  card.shadow = shadow(0, lift, 8px, ink)
+  lift = 2px`))
+  for (const text of [light, dark!]) {
+    const read = JSON.parse(text) as Record<string, Record<string, { $value: unknown }>>, found: string[] = []
+    const visit = (value: unknown) => {
+      if (typeof value === 'string' && /^\{.*\}$/.test(value)) found.push(value.slice(1, -1))
+      else if (typeof value === 'object' && value !== null) Object.values(value).forEach(visit)
+    }
+    for (const group of Object.values(read)) for (const token of Object.values(group)) visit(token.$value)
+    assert.deepEqual(found.sort(), ['colour.ink', 'colour.ink', 'shape.lift', 'type.title-face'])
+    for (const [group = '', name = ''] of found.map(f => f.split('.'))) assert.ok(read[group]?.[name], `${group}.${name}`)
+  }
+})
+
+test('no two decisions answer to one class of Tailwind', () => {
+  const { css } = tailwind(decided(`foundation many
+colour
+  note = #333
+  rule = #ccc
+type
+  note.face = "Hahmlet", serif
+  note.weight = 700
+  note.lead = 1.4
+scale
+  note.size = 12px
+shape
+  rule.width = 1px
+  note.shadow = shadow(0, 1px, 2px, note)`))
+  // Colours, sizes, widths and shadows share the first word of their classes.
+  const classes = [...css.matchAll(/^  --(?:color|text|border-width|shadow)-((?:(?!--)[\w-])+):/gm)].map(m => m[1]), fonts = [...css.matchAll(/^  --font-(?:weight-)?([\w-]+):/gm)].map(m => m[1])
+  assert.equal(classes.length, 5)
+  assert.equal(new Set(classes).size, classes.length, css)
+  assert.equal(new Set(fonts).size, 2, css)
+})

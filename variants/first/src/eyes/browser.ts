@@ -88,7 +88,8 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
   const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
     // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
     { env: { HOME: profile, TMPDIR: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], killSignal: 'SIGKILL', ...(ending ? { signal: ending } : {}) })
-  const write = child.stdio[3] as Writable, read = child.stdio[4] as Readable
+  // Where this program may open no more files there is no child and no pipe to it, and the error comes a moment later.
+  const pipes = child.stdio as ChildProcess['stdio'] | undefined, write = pipes?.[3] as Writable | undefined, read = pipes?.[4] as Readable | undefined
   const waiting = new Map<number, Waiting>(), listeners = new Map<string, Set<(m: Message) => void>>()
   let next = 0, alive = true
   let left: () => void
@@ -108,10 +109,10 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
   // A program that never ran has no exit. One that was told to end has both.
   child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
-  write.on('error', () => undefined)
+  write?.on('error', () => undefined)
 
   const parts: Buffer[] = []
-  read.on('data', (chunk: Buffer) => {
+  read?.on('data', (chunk: Buffer) => {
     let from = 0
     for (let at = chunk.indexOf(0); at >= 0; at = chunk.indexOf(0, from)) {
       parts.push(chunk.subarray(from, at))
@@ -132,7 +133,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     if (!alive) { reject(new BrowserGone(`${method}: the browser is not running`)); return }
     const id = ++next
     waiting.set(id, { method, sessionId, resolve, reject })
-    write.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
+    write?.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
   })
 
   const listen = (sessionId: string, method: string, heard: (m: Message) => void) => {

@@ -54,10 +54,11 @@ interface Standing {
   readonly slotted?: boolean
 }
 
-const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{[\w-]+\}$/
+export const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{[\w-]+\}$/
 /** What is in these is not text, so a brace in it is no hole. */
 const RAW = new Set(['style', 'script'])
-const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) && node.tagName === 'slot' ? attributeOf(node, 'name') ?? '' : undefined)
+/** The name of a slot, '' for one without a name. */
+export const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) && node.tagName === 'slot' ? attributeOf(node, 'name') ?? '' : undefined)
 const says = ({ node }: Standing) => isElement(node) || (isText(node) && node.value.trim() !== '')
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 

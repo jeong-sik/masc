@@ -33,7 +33,7 @@ const told = (value: number, low: number, high: number) => String((value < low ?
 export const hold = (promises: readonly Keep[], values: Values, seen: readonly Seen[]): Bound[] => promises.map(promise => {
   const { measure, low, high, unit, text } = promise, scale = measure === 'area' ? 100 : 1
   const readings = seen.flatMap(one => {
-    const value = read(promise, values, one), number = value && toNumber(value) * scale
+    const value = read(promise, values, one), number = value && toNumber([value[0] * scale, value[1]])
     return value && number !== undefined ? [{ number, reading: { value, say: `${told(number, low, high)}${unit} at ${nameOf(one.frame)}` } satisfies Reading }] : []
   })
   return {

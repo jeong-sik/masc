@@ -1,6 +1,7 @@
 // Questions as they arrive, read into types that cannot be wrong. What does
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
+import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
   Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
@@ -72,7 +73,6 @@ const pair: Read<readonly [string, string]> = (value, at) => {
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')
 }
 
-const VERSION = /^\d+\.\d+\.\d+$/, NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/
 const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A }>> } = {
   hello: record<Hello>({ ask: one('hello'), protocol: whole(0), kept: path, drawn: path, fonts: path, browser: maybe(path) }),
   read: record<ReadFoundation>({ ask: one('read'), text }),

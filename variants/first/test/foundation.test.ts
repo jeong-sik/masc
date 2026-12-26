@@ -55,10 +55,10 @@ test('the custom properties reach the narrow and wide values at the two ends of 
   const { foundation, values } = settled(clay)
   const css = toCss(foundation, values)
   const at = (width: number) => {
-    const [, low, start, slope, high] = /--text-size: clamp\((.+?)px, (.+?)px \+ (.+?)vw, (.+?)px\)/.exec(css)!.map(Number)
-    return Math.min(high!, Math.max(low!, start! + (slope! * width) / 100))
+    const [, low, start, from, gains, over, high] = /--text-size: clamp\((.+?)px, (.+?)px \+ \(100vw - (.+?)px\) \* (.+?) \/ (.+?), (.+?)px\)/.exec(css)!.map(Number)
+    return Math.min(high!, Math.max(low!, start! + ((width - from!) * gains!) / over!))
   }
-  assert.ok(Math.abs(at(390) - 16) < 0.01 && Math.abs(at(1440) - 18) < 0.01 && at(3000) === 18)
+  assert.deepEqual([320, 390, 915, 1440, 3000].map(at), [16, 16, 17, 18, 18])
   assert.match(css, /@media \(prefers-color-scheme: dark\)/)
 })
 

@@ -65,12 +65,13 @@ const globalStyles = document.adoptedStyleSheets.length
 let editable: string[] = []
 window.addEventListener('pagehide', () => { end?.abort() }, { once: true })
 const stage = document.getElementById('stage')!
-async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false) {
+async function show(id: LookId, count: number, routes: number, group = false, viewOnly = false, missing = false) {
   end?.abort()
   end = new AbortController()
   lit.value = null
   opening.length = moves.length = errors.length = frameTimes.length = 0
   facts.value = sample(count, routes)
+  if (missing) facts.value = { ...facts.peek(), flows: null }
   if (group) {
     const s = facts.peek()
     const name = s.keepers[0]!.name

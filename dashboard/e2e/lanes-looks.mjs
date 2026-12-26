@@ -283,9 +283,9 @@ async function changeReceiver(page) {
       return { x, y, width, height, overflow: node.scrollWidth - node.clientWidth }
     })
     record({ label, geometry })
+    await page.screenshot({ path: join(out, label + '.png') })
     assert.equal(geometry.overflow, 0)
     assert.ok(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= 1240 && geometry.y + geometry.height <= 682)
-    await page.screenshot({ path: join(out, label + '.png') })
   }
   await check('before-move')
   await start.press('Enter')
@@ -293,6 +293,7 @@ async function changeReceiver(page) {
   await from.waitFor()
   assert.equal(await from.inputValue(), '')
   assert.ok(await from.evaluate(node => document.activeElement === node))
+  await check('choose-original')
   await from.selectOption('group:press')
   await page.keyboard.press('Tab')
   const search = card.getByRole('textbox')
@@ -305,6 +306,7 @@ async function changeReceiver(page) {
   await search.press('Enter')
   const undo = frame.getByRole('button', { name: '되돌리기' })
   await undo.waitFor()
+  await check('confirm-move')
   const moved = await page.evaluate(() => window.tabProbe.writes)
   assert.deepEqual(moved, [['keeper:blue-reader.in.inbox', 'keeper:morning-editor.in.inbox']])
   await page.screenshot({ path: join(out, 'after-move.png') })
@@ -350,6 +352,20 @@ async function viewOnly(page, id) {
   assert.deepEqual(result.opening, [target.thing])
   assert.deepEqual(result.moves, [])
   record({ label: id + '-viewer', originalWritable, editable, extraStyles, opened: target.thing })
+  // Same host, and now no source for flows at all. The people still open.
+  await page.evaluate(id => window.probe.show(id, 4, 0, false, true, true), id)
+  const next = await page.evaluate(() => window.probe.measure())
+  assert.deepEqual(next.errors, [])
+  assert.equal(next.extraStyles, 0)
+  assert.equal(next.boxes.filter(e => e.thing.kind === 'flow').length, 0)
+  const item = next.boxes.find(i => i.thing.kind === 'keeper' && i.box &&
+    i.box.y >= 0 && i.box.y + i.box.height <= next.stage[1])
+  assert.ok(item)
+  await page.mouse.click(item.box.x + item.box.width / 2, item.box.y + item.box.height / 2)
+  const missing = await page.evaluate(() => window.probe.measure())
+  assert.deepEqual(missing.opening, [item.thing])
+  assert.deepEqual(missing.moves, [])
+  record({ label: id + '-no-source', opened: item.thing, overflow: missing.overflow })
 }
 
 async function run(engine, url, tab) {

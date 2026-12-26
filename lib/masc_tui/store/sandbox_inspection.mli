@@ -19,6 +19,9 @@ type observed_volumes =
   }
 
 type left_volumes =
+  | Report_pending
+  | Report_skipped
+  | Count_unavailable
   | Counted of observed_volumes
   | Partially_read of { records_not_read : int; observed : observed_volumes option }
       (** The total is unknown, even if no volume was found in the readable records. *)
@@ -84,9 +87,9 @@ type summary_layout = {
 
 val ssh_catalog_unavailable : Wire_infra.sandboxes_snapshot -> bool
 
-val left_volumes : Wire_infra.sandboxes_snapshot -> left_volumes option
-(** [None] when there are none and every record was read, or when the report
-    says nothing about them. *)
+val left_volumes : Wire_infra.sandboxes_snapshot -> left_volumes
+(** A zero count requires a complete reading. A missing report, a skipped
+    pass and a report without a usable count remain distinct. *)
 
 val compact_notices :
   Wire_infra.sandboxes_snapshot ->

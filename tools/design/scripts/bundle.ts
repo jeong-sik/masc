@@ -41,7 +41,9 @@ const harfbuzz = versionString()
 notices.push(`HarfBuzz ${harfbuzz}, in ${basename(cutter)}\nhttps://github.com/harfbuzz/harfbuzz/tree/${harfbuzz}\n\n${(await readFile(join(here, 'notices', `harfbuzz-${harfbuzz}.txt`), 'utf8')).trim()}\n`)
 
 // The folder is replaced as a whole, so that it never holds files of two builds.
-await mkdir(dirname(target), { recursive: true })
+await mkdir(target, { recursive: true })
+const there = await readdir(target)
+if (there.length && !there.includes('engine.mjs')) throw new Error(`${target} holds other things than an engine, and all of it would be deleted`)
 const stage = await mkdtemp(join(dirname(target), '.engine-'))
 try {
   for (const { path, contents } of outputFiles) await writeFile(join(stage, basename(path)), contents)

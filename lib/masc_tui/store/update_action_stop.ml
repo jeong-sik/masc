@@ -95,7 +95,7 @@ let in_runtime ~now (m : Model.t) =
     when m.runtime.addon_view = Installations
          && m.nav.pane_index = 0
          && not (Model.is_zoomed_active m) ->
-      as_admin ~now m (fun () -> open_selected_addon_removal m)
+      as_admin ~now m (fun () -> open_selected_addon_removal ~now m)
   | Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Tools_keeper_skills when Pane_focus.detail_pane_focused ~detail_index:1 m -> (

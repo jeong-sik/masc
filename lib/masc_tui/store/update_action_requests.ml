@@ -1254,7 +1254,7 @@ let delete_selected ~now (m : Model.t) =
                Nav.Runtime_addons_browser
           && m.runtime.addon_view = Installations
         then
-          open_selected_addon_removal m
+          open_selected_addon_removal ~now m
         else if Pane_focus.is_memory_explorer_surface m then
           let knowledge =
             Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff

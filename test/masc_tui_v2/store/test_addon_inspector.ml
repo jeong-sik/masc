@@ -338,6 +338,14 @@ let test_inactive_removal () =
   let file = {disabled with source_path = "/config/choice.toml"; source_revision = revision} in
   let identity = Wire_addon_impact.target file in
   let initial_read session = fst (load (initial session) [file; active]) in
+  List.iter (fun application_kind ->
+    let screen, _ = load (initial Rbac.admin_session) [{file with application_kind}] in
+    let warned, cmds = press screen "x" in
+    Alcotest.(check bool) "an unavailable removal leaves the file alone and warns the operator" true
+      (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten cmds))
+       && Option.is_none warned.inline_modal
+       && match warned.toast with Some {level = Model.Toast_warning; _} -> true | _ -> false))
+    [Wire_lane_addons.Cleaning; Failed; Unknown];
   List.iter (fun key ->
     let reader, _ = press (initial_read Rbac.worker_session) key in
     Alcotest.(check bool) "a reader cannot open file removal" true (Option.is_none reader.inline_modal))

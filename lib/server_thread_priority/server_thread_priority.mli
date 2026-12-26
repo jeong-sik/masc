@@ -1,4 +1,5 @@
-(** The scheduling priority of the server's threads.
+(** The scheduling priority of the threads of the server and of the DOS and MSX
+    workers.
 
     macOS starts every thread of a command-line process at priority 31, the
     same as a compiler's or a virtual machine's, and lowers it as the thread
@@ -33,5 +34,6 @@ val raise_all : unit -> outcome
     that is already running keeps its priority. *)
 
 val log_outcome : outcome -> unit
-(** Writes to the server's log what {!raise_all} answered. A server that keeps
-    its log in a file opens the file after {!raise_all} and calls this then. *)
+(** Writes to the log what {!raise_all} answered. A server that keeps its log
+    in a file opens the file after {!raise_all} and calls this then. A worker
+    writes it to stderr, and the server keeps each line of that in its log. *)

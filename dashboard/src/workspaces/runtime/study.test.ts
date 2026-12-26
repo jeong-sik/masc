@@ -242,6 +242,37 @@ describe('an operator in another workspace tab', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('sends only the typed alternative after switching from a choice, closing and editing again', async () => {
+    open = [{ ...quiz, questions: [quiz.questions[0]] }]
+    record = () => {
+      open = []
+      return json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 })
+    }
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const round = within(await view.findByRole('dialog'))
+    fireEvent.click(round.getByRole('button', { name: '사실' }))
+    fireEvent.click(round.getByRole('button', { name: '보기 대신 직접 입력' }))
+    const field = round.getByRole('textbox')
+    expect(document.activeElement).toBe(field)
+    fireEvent.input(field, { target: { value: '직접 쓴 초안' } })
+    expect(progressOf(decoded).draft.get('q1')?.choiceIds).toEqual([])
+    fireEvent.click(round.getByRole('button', { name: '나중에 계속' }))
+    fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
+    const resumed = within(await view.findByRole('dialog'))
+    const editor = resumed.getByRole<HTMLTextAreaElement>('textbox')
+    expect(editor.value).toBe('직접 쓴 초안')
+    fireEvent.input(editor, { target: { value: '' } })
+    expect(resumed.getByRole('textbox')).toBe(editor)
+    expect(resumed.queryByRole('button', { name: '제출하고 풀이 보기' })).toBeNull()
+    fireEvent.input(editor, { target: { value: '수정한 답' } })
+    fireEvent.click(resumed.getByRole('button', { name: '제출하고 풀이 보기' }))
+    await view.findByText(/이 회차의 풀이가 도착하면/)
+    expect(sent).toEqual([{ declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answers: [
+      { question_id: 'q1', response: { kind: 'wrote', text: '수정한 답' } },
+    ] }])
+  })
+
   it('keeps a written answer editable during a list refresh and never submits to another installation', async () => {
     const question = { ...quiz, questions: [quiz.questions[1]] }
     open = [question]

@@ -21,6 +21,9 @@ type destination_look = unit -> Yojson.Safe.t option
 
 let destination_key = "destination"
 let completed_calls_key = "completed_tool_calls"
+let omitted_calls_key = "completed_tool_calls_omitted"
+let ordinary_omitted_key = "ordinary_calls_omitted"
+let only_when_reading_results_key = "only_when_reading_results"
 let returned_key = "returned"
 let tool_description_key = "tool_description"
 

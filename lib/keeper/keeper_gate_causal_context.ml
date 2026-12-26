@@ -3,15 +3,18 @@ type returned =
   | Held of string
   | Left_out of int
 
+type source = Ordinary | Additional
+
 (* [bytes] is the length of [fields] as text, once a snapshot has asked for it.
    A finished call never changes, and every later question of the turn asks. *)
 type completed_call =
   { fields : (string * Yojson.Safe.t) list
   ; bytes : int option Atomic.t
   ; returned : returned
+  ; source : source
   }
 
-let completed_call ~operation ~input ~returned disposition =
+let finished source ~operation ~input ~returned disposition =
   { fields =
       [ "operation", `String operation
       ; "input", input
@@ -19,7 +22,12 @@ let completed_call ~operation ~input ~returned disposition =
       ]
   ; bytes = Atomic.make None
   ; returned = Held returned
+  ; source
   }
+;;
+
+let completed_call ~operation ~input ~returned disposition =
+  finished Ordinary ~operation ~input ~returned disposition
 ;;
 
 let answered_call ?whole_text ~operation ~input (answer : Agent_core.Types.tool_result) disposition =
@@ -29,7 +37,7 @@ let answered_call ?whole_text ~operation ~input (answer : Agent_core.Types.tool_
     | None, Ok output -> output.content
     | None, Error error -> error.message
   in
-  completed_call ~operation ~input ~returned disposition
+  finished Additional ~operation ~input ~returned disposition
 ;;
 
 type t =
@@ -141,23 +149,63 @@ let completed_calls_within_budget newest_first =
   List.rev shown, List.length rest
 ;;
 
-(* A call takes the calls that ended before it. They are written out only if that
-   call is judged or its question kept. *)
-let captured t ~calls ~more : Keeper_gate.causal_context =
-  let newest_first = Atomic.get t.completed_rev in
-  let snapshot () =
-    let completed_calls, omitted = completed_calls_within_budget newest_first in
-    `Assoc
-      ([ "initial", t.initial
-       ; Keeper_gate_types.completed_calls_key, `List (calls completed_calls)
-       ; "completed_tool_calls_omitted", `Int omitted
-       ]
-       @ more)
-  in
+let ordinary call = match call.source with Ordinary -> true | Additional -> false
+
+let captured t snapshot : Keeper_gate.causal_context =
   { turn_id = t.turn_id; origin = t.origin; snapshot }
 ;;
 
-let snapshot t = captured t ~calls:(List.map (fun call -> `Assoc call.fields)) ~more:[]
+let render t calls omitted more =
+  `Assoc
+    ([ "initial", t.initial
+     ; Keeper_gate_types.completed_calls_key, `List calls
+     ; Keeper_gate_types.omitted_calls_key, `Int omitted
+     ]
+     @ more)
+;;
+
+let ordinary_calls newest_first =
+  List.filter ordinary newest_first |> completed_calls_within_budget
+;;
+
+let ordinary_snapshot t newest_first =
+  captured t (fun () ->
+    let calls, omitted = ordinary_calls newest_first in
+    render t (List.map (fun call -> `Assoc call.fields) calls) omitted [])
+;;
+
+let snapshot t = ordinary_snapshot t (Atomic.get t.completed_rev)
+
+let only enabled fields =
+  `Assoc ((Keeper_gate_types.only_when_reading_results_key, `Bool enabled) :: fields)
+;;
+
+let row call extra =
+  let fields = call.fields @ extra in
+  match call.source with
+  | Ordinary -> `Assoc fields
+  | Additional -> only true fields
+;;
+
+(* A waiting question may lose permission. Both windows spend the same byte
+   budget independently. Ordinary calls that fit beside the additions form a
+   suffix of the ordinary window. Keep just its displaced prefix as well, once,
+   without returned text. The question omits these internal markers. *)
+let extended t newest_first ~calls ~more =
+  captured t (fun () ->
+    let shown, omitted = completed_calls_within_budget newest_first in
+    let basic, basic_omitted = ordinary_calls newest_first in
+    let shared = List.length (List.filter ordinary shown) in
+    let displaced =
+      List.take (List.length basic - shared) basic
+      |> List.map (fun call -> only false call.fields)
+    in
+    let more =
+      if omitted = basic_omitted then more
+      else (Keeper_gate_types.ordinary_omitted_key, `Int basic_omitted) :: more
+    in
+    render t (displaced @ calls shown) omitted more)
+;;
 
 let with_results ~base_path ~keeper_name = function
   | [] -> []
@@ -171,7 +219,7 @@ let with_results ~base_path ~keeper_name = function
              | Held text -> as_shown ~secrets text
              | Left_out bytes -> left_out bytes
            in
-           `Assoc (call.fields @ [ Keeper_gate_types.returned_key, `String returned ]))
+           row call [ Keeper_gate_types.returned_key, `String returned ])
         calls)
 ;;
 
@@ -180,8 +228,25 @@ let for_judge ~base_path ~keeper_name ?tool_description t =
     ( Keeper_gate_types.tool_description_key
     , `String (String_util.sanitize_utf8 text |> head_and_tail) )
   in
-  captured
+  extended
     t
+    (Atomic.get t.completed_rev)
     ~calls:(with_results ~base_path ~keeper_name)
     ~more:(Option.to_list (Option.map described tool_description))
+;;
+
+let for_media t =
+  let initial = Atomic.get t.completed_rev in
+  let original = ordinary_snapshot t initial in
+  fun () ->
+    if File_setting.(read judge_reads_instructions_and_results)
+    then (
+      let current = Atomic.get t.completed_rev in
+      let later = List.length current - List.length initial in
+      let calls =
+        List.mapi (fun i call -> if i < later then { call with source = Additional } else call)
+          current
+      in
+      extended t calls ~calls:(List.map (fun call -> row call [])) ~more:[])
+    else original
 ;;

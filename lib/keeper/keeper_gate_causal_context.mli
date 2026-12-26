@@ -2,8 +2,8 @@
 
     The cell is created once by the outer Keeper turn and threaded through the
     AGENT_CORE tool bundle. Each completed Tool appends its exact typed input and
-    what it gave back. [snapshot] and [for_judge] render the newest of those calls
-    that fit a declared evidence budget, as immutable JSON. No global,
+    what it gave back. A pending row can retain calls for either setting.
+    Each question presents just the newest calls that fit its budget. No global,
     string-keyed, or fiber-local carrier is used. *)
 
 type t
@@ -43,7 +43,8 @@ val answered_call :
   Agent_core.Types.tool_result ->
   ('completed, 'deferred, 'failed) Tool_result.disposition ->
   completed_call
-(** {!completed_call} of a tool that writes the model's answer itself. The
+(** A Skill, listing, or attached tool that writes the model's answer itself.
+    Only a judge given the additional evidence can read this call. The
     disposition is asked for besides, because a call that waits for an approval
     answers the model with [Ok]. [whole_text] is for an answer that is stored and
     holds only its beginning. *)
@@ -53,12 +54,11 @@ val record : t -> completed_call -> unit
     has room for it. *)
 
 val snapshot : t -> Keeper_gate.causal_context
-(** Renders ["completed_tool_calls"] newest-first within
+(** Selects ordinary calls newest-first within
     {!evidence_budget_bytes} and reports how many calls that left
-    out as ["completed_tool_calls_omitted"]. The cell keeps every recorded call;
-    only this rendering is bounded, so the judge is told its view is partial
-    rather than handed an unbounded prompt. See the implementation comment for
-    the #26081 measurement this restores.
+    out as ["completed_tool_calls_omitted"]. The calls are shown in turn order.
+    The cell keeps every recorded call. See the implementation comment for
+    the #26081 measurement behind this limit.
 
     What the calls gave back is not in it: {!Keeper_tools_agent_core_bundle} sends
     this rendering to a service outside the host. *)
@@ -69,7 +69,7 @@ val for_judge :
   ?tool_description:string ->
   t ->
   Keeper_gate.causal_context
-(** {!snapshot} for the judge of the next call. Each call has a ["returned"] besides:
+(** Evidence for a judge allowed to see the additional calls. Each shown call has a ["returned"]:
     the text it gave back, without the secret values of the Keeper and those that
     {!Secret_key_name.mask_read_text} finds by their name, and without its middle when it
     is long. The newest results share a room of {!evidence_budget_bytes} beside the
@@ -78,3 +78,7 @@ val for_judge :
 
     [tool_description] is what the tool of the next call says of itself, as the turn
     was offered it. *)
+
+val for_media : t -> unit -> Keeper_gate.causal_context
+(** Capture the ordinary calls at reader setup. The reader can include later calls
+    only with the operator's permission. The original never holds returned text. *)

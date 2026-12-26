@@ -1,0 +1,30 @@
+id = "design-studio"
+revision = "0.1.0"
+title = "Design Studio"
+runtime = "host_process"
+contributions = ["observe"]
+# A declaration can add `arguments = ["--folder", "<the folder that Keepers share>"]` for the pictures of a page,
+# and "--browser" with the Chromium to draw with.
+command = ["masc-addon-worker", "design-studio", "--state-dir", "{state_dir}"]
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+invocation = "host_context"
+export = ["design_draw", "design_edit", "design_read", "design_look"]
+read_tools = ["design_read", "design_look"]
+hooks = ["validate_input"]
+
+[world.outputs.drafts]
+lanes = ["design/drafts"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{"description":"Keeper 가 그린 디자인 시안입니다.","readings":[
+  {"lane_id":"design/drafts","path":["design"],"label":"디자인","format":"text"},
+  {"lane_id":"design/drafts","path":["draft"],"label":"시안","unit":"번","format":"number"}
+]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

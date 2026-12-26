@@ -533,7 +533,8 @@ let a_manifest_stands_for_its_carried_package () =
     ; "addons/dos-machine/lane.toml", None
     ; "addons/msx-machine/lane.host.toml", Some "msx-machine-host"
     ; "addons/msx-machine/lane.toml", None
-    ; "addons/dos-world/lane.toml", None ]
+    ; "addons/dos-world/lane.toml", None
+    ; "addons/design-studio/lane.toml", None ]
 
 let tool_hooks_are_selected_and_revisioned () = with_directory (fun _root packages directory ->
   let manifest = install_package packages in

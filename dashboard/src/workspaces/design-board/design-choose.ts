@@ -17,14 +17,14 @@ const same = (one: Which | null, other: Which) =>
   one?.kind === other.kind && (other.kind !== 'this' || (one.kind === 'this' && one.draft === other.draft))
 
 function Question({ board, round }: { board: Board; round: Round }) {
-  const { installationId, shelf, counter } = board
+  const { installationId, marksScope, shelf, counter } = board
   const front = board.store.front.value
   const frames = framesOf(round)
   const [frame, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name ?? '')
   const shots = round.order.flatMap(draft => shotOf(round, draft, frame) ?? [])
   const single = round.order.length === 1
 
-  const marks = marksOn(installationId, round)
+  const marks = marksOn(marksScope, round)
   const handIn = counter.of(round).value
   const said: Said | null = round.answer !== null ? saidIn(round.answer) : handIn.kind === 'recorded' ? handIn.marks : null
   const open = said === null && round.withdrawn === null
@@ -43,11 +43,11 @@ function Question({ board, round }: { board: Board; round: Round }) {
   // An answer is shown with the draft that it chose, whoever gave it.
   useEffect(() => { if (!open && chosen !== null) stand.bring(chosen) }, [open, chosen])
   // What is marked on a closed question can become nothing any more. It goes when the person does.
-  useEffect(() => (open ? undefined : () => forgetMarks(installationId, round)), [installationId, round.ask, open])
+  useEffect(() => (open ? undefined : () => forgetMarks(marksScope, round)), [marksScope, round.ask, open])
 
   const answer = (next: Which) => {
     const taken = same(marks.which, next)
-    mark(installationId, round, { which: taken ? null : next })
+    mark(marksScope, round, { which: taken ? null : next })
     if (!taken) setHand('open')
   }
   const unfold = () => setHand(hand !== 'folded' ? 'folded' : saysSomething(marks) ? 'open' : 'writes')
@@ -82,7 +82,8 @@ function Question({ board, round }: { board: Board; round: Round }) {
       ${open && hand !== 'folded' && html`
         <${DesignHand}
           round=${round} marks=${marks} handIn=${handIn} locked=${locked} writes=${hand === 'writes'}
-          onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(installationId, round, change)}
+          onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(marksScope, round, change)}
+          recipient=${counter.recipient(round)}
           onHandIn=${() => void counter.handIn(round)}
         />`}
       ${!open && html`

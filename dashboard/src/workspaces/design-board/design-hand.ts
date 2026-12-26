@@ -27,8 +27,9 @@ function sayOf(handIn: HandIn): string | null {
 }
 
 /** The facets in which the drafts differ are straps: a pressed one is pulled tight and buckled. */
-export function DesignHand({ round, marks, handIn, locked, writes, onMark, onHandIn }: {
+export function DesignHand({ round, marks, handIn, locked, writes, recipient, onMark, onHandIn }: {
   round: Round
+  recipient: string | null
   marks: Marks
   handIn: HandIn
   /** An answer is on its way, or none is taken any more. */
@@ -66,6 +67,7 @@ export function DesignHand({ round, marks, handIn, locked, writes, onMark, onHan
           type="button" className="db-key db-hand-in" disabled=${!saysSomething(marks)} aria-disabled=${locked} onClick=${onHandIn}
         >${handIn.kind === 'sending' ? '맡기는 중' : '맡기기'}</button>
       </div>
+      ${recipient !== null && html`<p className="db-note">${recipient}</p>`}
       <p className="db-note" role="status">${sayOf(handIn)}</p>
     </div>`
 }

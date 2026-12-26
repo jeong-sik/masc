@@ -36,6 +36,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-dashboard-look')
 })
 
 function exercisePreview(button: HTMLElement) {
@@ -298,12 +299,11 @@ describe('Pele 33-type diagram support & theme variables', () => {
         return svg?.style.getPropertyValue('--pele-fg')
       }
       expect(foreground()).toBe('#203e54')
-      delete root.dataset.dashboardLook
-      await waitFor(() => expect(foreground()).toBe('#111111'))
-      root.dataset.dashboardLook = 'ink'
-      await waitFor(() => expect(foreground()).toBe('#203e54'))
+      await act(async () => { delete root.dataset.dashboardLook })
+      expect(foreground()).toBe('#111111')
+      await act(async () => { root.dataset.dashboardLook = 'ink' })
+      expect(foreground()).toBe('#203e54')
     } finally {
-      delete root.dataset.dashboardLook
       style.remove()
     }
   })

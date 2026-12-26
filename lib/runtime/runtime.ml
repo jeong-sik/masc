@@ -195,12 +195,16 @@ let same_dispatch_binding left right =
 
 (* Whom a provider refuses for a while is the account, and what it refuses is
    the model. The effort, the context and the values sent along are part of the
-   id of a runtime, so a change of them makes a new runtime of the same two. *)
+   id of a runtime, so a change of them makes a new runtime of the same two.
+   One key can serve two organisations, which a header names, and the host of
+   an official client finds its login in the folder that [strip-env] leaves. *)
 let calls_the_same_model (old : t) (runtime : t) =
   match old.execution, runtime.execution with
   | Runtime_execution.Agent_core _, Runtime_execution.Agent_core _ ->
     Runtime_candidate_backpressure.same_candidate_binding
       old.candidate_backpressure runtime.candidate_backpressure
+    && Option.equal (List.equal (Pair.equal String.equal String.equal))
+         old.provider.headers runtime.provider.headers
   | ( Runtime_execution.Agent_core _
     | Runtime_execution.Codex_app_server _
     | Runtime_execution.Claude_code _
@@ -208,6 +212,7 @@ let calls_the_same_model (old : t) (runtime : t) =
     , _ ->
     String.equal old.model.api_name runtime.model.api_name
     && Runtime_execution.same_account_selection old.execution runtime.execution
+    && Runtime_quota_window.scope_equal old.quota_scope runtime.quota_scope
 ;;
 
 (* [same_id] are those of [previous] with the id of the runtime. *)

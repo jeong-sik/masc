@@ -646,12 +646,14 @@ let test_lane_addon_ask_node_is_the_listed_question () =
   List.iter (fun caller ->
     let hidden = exec_ok ~config ~caller
         "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { asks { id } } } }" in
-    Alcotest.(check (list string)) "a workspace reader can query the list" [] (messages hidden);
-    check_json "a workspace reader gets no operator questions" (`List [])
-      (hidden |> member "data" |> member "laneAddonAsks" |> member "asks");
+    let forbidden response =
+      Alcotest.(check (list (option string))) "entry needs operator authority"
+        [Some "FORBIDDEN"] (List.map extension_code (error_list response)) in
+    forbidden hidden;
     List.iter (fun id ->
-        check_json "the same question is also private by Node id" `Null
-          (read_ask_node ~config ~caller id |> node_of)) ids)
+        let response = read_ask_node ~config ~caller id in
+        forbidden response;
+        check_json "the same question is also private by Node id" `Null (node_of response)) ids)
     [worker; read_only];
   let id_of ~declaration_id ~ask_id =
     Graphql_node_ref.(

@@ -1468,6 +1468,10 @@ let test_node_answers_like_its_root () =
       Alcotest.(check (list string)) (name ^ ": node refuses as the root does")
         refused_root (forbidden_messages refused_node);
       node_is_null (name ^ ": a refused node is null") refused_node;
+      let allowed =
+        if node_type = Graphql_node_ref.Lane_addon_ask_node then
+          make_admin_caller ~narrowing:Auth.Unnarrowed ()
+        else allowed in
       let allowed_root = forbidden_messages (run allowed (root_query node_type)) in
       let allowed_node = node_answer allowed id in
       Alcotest.(check (list string)) (name ^ ": node lets in whom the root lets in")

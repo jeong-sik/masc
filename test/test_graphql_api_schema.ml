@@ -323,7 +323,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "memoryDiff"
     ; "taskInspection"
     ; "laneAddons"
-    ; "laneAddonAsks"
     ; "laneAddonPackageCatalog"
     ; "laneAddonPackagePreview"
     ; "laneAddonSlice"
@@ -345,6 +344,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "gateConnectorNames"
     ; "gateSlackAppChannels"
     ; "keeperCleanup"
+    ; "laneAddonAsks"
     ; "publishedArtifactChecks"
     ];
   Alcotest.(check bool)

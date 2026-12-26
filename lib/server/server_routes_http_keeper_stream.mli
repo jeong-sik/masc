@@ -53,6 +53,20 @@ val admit_to_unstarted_keeper :
     is refused and writes nothing. An operation the store already holds is
     admitted, so a client that sends its id again reads it back. *)
 
+val submit_refusal :
+  keeper_name:string ->
+  operation_id:string ->
+  [ `Input of string
+  | `Owner of Keeper_owner_registry.command_error
+  | `Caller of Runtime_account_access.refusal
+  | `Not_started ] ->
+  Server_keeper_chat_public_error.t
+(** The public failure a refused submit answers with, with the detail logged
+    under the same incident id. A caller the route could not admit answers
+    [keeper_no_runtime], [turn_not_allowed] or [access_unreadable]: the
+    route's gate lets only a person Keeper's owner through, so each names the
+    owner's own case, and none was accepted. *)
+
 val submit_refusal_frame :
   keeper_name:string ->
   operation_id:string ->
@@ -61,11 +75,7 @@ val submit_refusal_frame :
   | `Caller of Runtime_account_access.refusal
   | `Not_started ] ->
   string
-(** The [RUN_ERROR] frame a refused submit answers with: the public failure,
-    with the detail logged under the same incident id. A caller the route
-    could not admit answers [keeper_no_runtime], [turn_not_allowed] or
-    [access_unreadable]: the route's gate lets only a person Keeper's owner
-    through, so each names the owner's own case, and none was accepted. *)
+(** {!submit_refusal} as the [RUN_ERROR] frame of a run. *)
 
 (** {1 SSE handler} *)
 

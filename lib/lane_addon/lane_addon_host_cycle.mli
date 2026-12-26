@@ -27,11 +27,16 @@ val register_github_reader : Lane_addon_records.github -> unit
 val answer_installation_question :
   config:Workspace.config -> declaration_id:string -> ask_id:string ->
   submissions:(string * Keeper_ask.response) list -> responder:Keeper_ask.responder ->
-  (Keeper_ask.answer list, Lane_addon_asks.answer_failure) result
+  (Lane_addon_asks.ask * Keeper_ask.answer list, Lane_addon_asks.answer_failure) result
 (** Records the operator's answer to an installation's question (RFC
     operator-quiz §4.6) and, when it is recorded, starts a host request cycle
     of the installation's live instance. A worker that is down receives the
-    answer when it lists the question again. *)
+    answer when it lists the question again.
+
+    Returns the question with its answer. When the question was asked for a
+    Keeper ({!Lane_addon_asks.asked_for}), telling that Keeper is the caller's
+    next step and not a part of the record: this function does not do it, and
+    a second answer never gets here. *)
 
 val installation_questions :
   config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result

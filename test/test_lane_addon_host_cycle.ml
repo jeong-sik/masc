@@ -2366,6 +2366,45 @@ let test_a_package_without_world_asks_is_not_allowed_to_ask () =
     check string "not allowed" "not_allowed" (text "status" (result_of "q4" worker));
     check bool "and nothing is recorded" true (Lane_addon_host_cycle.installation_questions ~config = Ok []))
 
+let ask_for id keeper = match ask id with
+  | `Assoc members -> `Assoc (members @ [ "keeper", `String keeper ])
+  | _ -> fail "an ask is an object"
+
+(* The worker writes the name, so only a Keeper the host saw calling is told.
+   The worker lists the question when the call that made it returns. *)
+let test_a_question_is_for_a_keeper_that_called () =
+  let tool = Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [ "name", `String "show_cards"
+                                                           ; "inputSchema", `Assoc [ "type", `String "object" ] ]) |> unwrap in
+  let asks_a_person = ref ignore in
+  with_installation ~manifest:(asking_manifest ^ "[world.tools]\nexport=[\"show_cards\"]\n")
+    ~exported_tool:(tool, (fun _ -> !asks_a_person (); Ok (Mcp_protocol.Mcp_types.tool_result_of_text "asked")))
+    (fun clock config worker _ _root ->
+      let export () = (Lane_addon_exports.tool_export_snapshot ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[]).exports
+        |> List.find_opt (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = "show_cards") in
+      await clock (fun () -> Option.is_some (export ()));
+      let export = match export () with Some export -> export | None -> fail "the tool must be exported" in
+      asks_a_person := (fun () -> worker.listing := [ ask_for "q5" "alpha"; ask_for "q6" "beta" ]);
+      (match Lane_addon_tool_call.call_exported_tool_with_principal ~principal:(Some (Lane_addon_call_context.Keeper "alpha"))
+               ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export ~arguments:(`Assoc []) with
+       | Ok _ -> ()
+       | Error _ -> fail "the call must reach the worker");
+      let asked () = match Lane_addon_host_cycle.installation_questions ~config with
+        | Ok [ ("quiz", rows) ] ->
+          List.map (fun (id, ((ask : Lane_addon_asks.ask), _)) ->
+              id, Option.map (fun ({ keeper; called } : Lane_addon_asks.asked_for) -> Keeper_id.Keeper_name.to_string keeper, called)
+                    ask.asked_for) rows
+          |> List.sort compare
+        | Ok _ -> []
+        | Error detail -> fail detail in
+      await clock (fun () -> List.length (asked ()) = 2);
+      check (list (pair string (option (pair string bool)))) "alpha called, beta did not"
+        [ "q5", Some ("alpha", true); "q6", Some ("beta", false) ] (asked ());
+      worker.listing := [ ask_for "q5" "beta" ];
+      publish_lane_change ();
+      await clock (fun () -> delivered "q5" worker);
+      check string "the same id for another Keeper is another question" "request_id_reused"
+        (text "status" (result_of "q5" worker)))
+
 let web_search id =
   Lane_addon_host_request.to_json (Web_search {
     request_id=id; query="original evidence"; limit=Some 3})
@@ -2843,6 +2882,7 @@ let () =
         ; test_case "an oversized answer uses source-free continuations" `Quick
             test_an_oversized_operator_answer_uses_source_free_continuations
         ; test_case "only the package withdraws its question" `Quick test_only_the_package_withdraws_its_question
+        ; test_case "a question is for a Keeper that called" `Quick test_a_question_is_for_a_keeper_that_called
         ; test_case "a package without world.asks is not allowed to ask" `Quick
             test_a_package_without_world_asks_is_not_allowed_to_ask ] )
     ; ( "storage"

@@ -108,8 +108,9 @@ let check_failed_not_forbidden label json =
 let test_dashboard_logs_rbac_and_validation () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let query =
-    "{ dashboardLogs(limit: 5, level: \"INFO\") { entries { seq ts level source \
-     module keeperName message detailsJson } } }"
+    "{ dashboardLogs(limit: 5, level: \"INFO\") { source query { installation \
+     unreadableRows } entries { seq ts level source module keeperName turnId \
+     message detailsJson } } }"
   in
   (* Non-admin Worker is FORBIDDEN *)
   let denied = exec_ok ~config ~caller:(make_worker_caller ()) query in
@@ -118,6 +119,16 @@ let test_dashboard_logs_rbac_and_validation () =
   let ok_json = exec_ok ~config query in
   Alcotest.(check int) "admin dashboardLogs no errors" 0
     (List.length (error_list ok_json));
+  let open Yojson.Safe.Util in
+  let logs = ok_json |> member "data" |> member "dashboardLogs" in
+  Alcotest.(check string) "live source" "MASC_LOG_RING"
+    (logs |> member "source" |> to_string);
+  let scope = logs |> member "query" |> to_assoc in
+  List.iter
+    (fun field ->
+      Alcotest.(check bool) ("live query has a null " ^ field) true
+        (List.assoc_opt field scope = Some `Null))
+    [ "installation"; "unreadableRows" ];
   (* Invalid level rejected *)
   let bad_level =
     exec_ok ~config "{ dashboardLogs(level: \"TRACE\") { entries { seq } } }"
@@ -159,20 +170,32 @@ let test_dashboard_logs_installation_daily_files () =
          ; ("diagnostic_kind", `Null)
          ])
   in
-  let torn_row = "{\"installation_id\":\"browser-ego\",\"truncated\":" in
-  write_file today_path (valid_row ^ "\n" ^ torn_row ^ "\n");
-  let res =
-    exec_ok ~config
-      "{ dashboardLogs(limit: 10, level: \"INFO\", installation: \"browser-ego\") \
-       { entries { seq message detailsJson } } }"
-  in
-  Alcotest.(check int) "installation logs no errors" 0
-    (List.length (error_list res));
   let open Yojson.Safe.Util in
-  Alcotest.(check (list int)) "the whole row, not the torn one" [ 42 ]
-    (res |> member "data" |> member "dashboardLogs" |> member "entries"
-    |> to_list
-    |> List.map (fun entry -> entry |> member "seq" |> to_int))
+  let check_files ~missed contents =
+    write_file today_path contents;
+    let res =
+      exec_ok ~config
+        "{ dashboardLogs(limit: 10, level: \"INFO\", installation: \"browser-ego\") \
+         { source query { installation unreadableRows } entries { seq message detailsJson } } }"
+    in
+    Alcotest.(check int) "installation logs no errors" 0
+      (List.length (error_list res));
+    let logs = res |> member "data" |> member "dashboardLogs" in
+    Alcotest.(check string) "daily files" "SYSTEM_LOG_DAILY_FILES"
+      (logs |> member "source" |> to_string);
+    let scope = logs |> member "query" in
+    Alcotest.(check string) "requested installation" "browser-ego"
+      (scope |> member "installation" |> to_string);
+    Alcotest.(check int) "torn rows for this installation" missed
+      (scope |> member "unreadableRows" |> to_int);
+    Alcotest.(check (list int)) "only the whole row" [ 42 ]
+      (logs |> member "entries" |> to_list
+      |> List.map (fun entry -> entry |> member "seq" |> to_int))
+  in
+  let torn_row = "{\"installation_id\":\"browser-ego\",\"truncated\":" in
+  let other = "{\"installation_id\":\"another\",\"truncated\":" in
+  check_files ~missed:0 (valid_row ^ "\n" ^ other ^ "\n");
+  check_files ~missed:1 (valid_row ^ "\n" ^ other ^ "\n" ^ torn_row ^ "\n")
 
 let auth_session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) cookie =
   let req : Auth_gate.request =

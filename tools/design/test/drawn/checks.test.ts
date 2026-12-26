@@ -75,7 +75,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a bar over one word of a long line', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0">Bread baked in this street for many years
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a bar over one word of a line with figures that are all as wide', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0;font-family:system-ui;font-variant-numeric:tabular-nums">
-    11:17 21:11 1,111 loaves of bread<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
+    11:17 21:11 1,111 loaves of bread baked in this street<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a line that ends in an ellipsis beside a price', [],
     `<div style="display:flex;width:260px"><p style="flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${TEXT}</p><b>12,000</b></div>`],
   ['a text that ends in an ellipsis after two lines', [],

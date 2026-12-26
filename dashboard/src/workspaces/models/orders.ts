@@ -20,7 +20,7 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
   const without = shown.keepers.filter((keeper) => !walksAnOrder(keeper))
   if (without.length === 0) return null
   return html`
-    <article className="mdl-card" data-testid="models-no-model">
+    <article className="mdl-card" data-unassigned="true" data-testid="models-no-model">
       <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
       <p className="mdl-hint">${say('순서로 옮기면 답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
       <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />

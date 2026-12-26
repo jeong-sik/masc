@@ -5,6 +5,8 @@ module Removal = Masc.Keeper_microvm_old_volume_removal
 module Old = Masc.Keeper_microvm_old_volumes
 module Answer = Masc.Keeper_microvm_old_volume_answer
 module Record = Masc.Keeper_microvm_volume_record
+module Choice = Masc.Keeper_microvm_volume_choice
+module Claims = Masc.Keeper_sandbox_microvm_volume_claims
 module Scripts = Masc.Keeper_sandbox_microvm_volume_claim_scripts
 module Microvm = Masc.Keeper_sandbox_microvm
 
@@ -22,6 +24,7 @@ type machine =
   { mutable volumes : string list
   ; mutable claimed : string list
   ; mutable left : string list
+  ; mutable absences : (string * Yojson.Safe.t) list
   ; mutable containers : Yojson.Safe.t list
   ; mutable keeps : string list  (** Volumes whose deletion fails. *)
   ; mutable deleted : string list
@@ -50,35 +53,40 @@ let run machine ~timeout_sec:_ argv =
       | _ :: rest -> value_of flag rest
       | [] -> None
     in
-    let entry =
+    let entry prefix =
       List.find_map
         (fun value ->
-           let prefix = "MASC_VOLUME_LEFT_ENTRY=" in
            if String.starts_with ~prefix value
            then
-             Some
-               (String.sub value (String.length prefix)
-                  (String.length value - String.length prefix))
+             let start = String.length prefix in
+             let json = Yojson.Safe.from_string (String.sub value start (String.length value - start)) in
+             let path = Yojson.Safe.Util.(member "workspace" json |> to_string) in
+             Some (path, json)
            else None)
         argv
     in
-    (match entry with
-     | Some entry ->
-       (match Yojson.Safe.from_string entry with
-        | `Assoc fields ->
-          (match List.assoc_opt "workspace" fields with
-           | Some (`String workspace) -> machine.left <- workspace :: machine.left
-           | Some _ | None -> Alcotest.fail "the entry names no workspace")
-        | _ -> Alcotest.fail "the entry is not an object");
+    (match entry "MASC_VOLUME_LEFT_ENTRY=", entry "MASC_VOLUME_GONE_ENTRY=" with
+     | Some ((path, json) as mark), None ->
+       Alcotest.(check string) "marked as absent" "workspace_gone"
+         Yojson.Safe.Util.(member "reason" json |> to_string);
+       machine.absences <- mark :: List.remove_assoc path machine.absences;
        Unix.WEXITED 0, "left\n", ""
-     | None ->
+     | None, Some (path, expected) ->
+       if List.assoc_opt path machine.absences <> Some expected
+       then Unix.WEXITED 0, "changed\n", ""
+       else (
+         machine.absences <- List.remove_assoc path machine.absences;
+         Unix.WEXITED 0, "withdrawn\n", "")
+     | Some _, Some _ -> Alcotest.fail "a claim cannot be marked and withdrawn at once"
+     | None, None ->
        machine.read_on <- Option.to_list (value_of "--volume" argv) @ machine.read_on;
+       let left path =
+         `Assoc [ "workspace", `String path; "reason", `String "copy"; "at", `String created_at ]
+       in
        answer
          (`Assoc
              [ ("claims", if machine.claimed = [] then `Null else strings machine.claimed)
-             ; ( "left"
-               , `List
-                   (List.map (fun path -> `Assoc [ "workspace", `String path ]) machine.left) )
+             ; "left", `List (List.map left machine.left @ List.map snd machine.absences)
              ]))
   | _ -> Alcotest.failf "unexpected command: %s" (String.concat " " argv)
 ;;
@@ -98,6 +106,7 @@ let with_machine ~volumes check =
          { volumes = volumes ~base_path
          ; claimed = []
          ; left = []
+         ; absences = []
          ; containers = []
          ; keeps = []
          ; deleted = []
@@ -252,9 +261,10 @@ let test_a_departure_needs_the_record_that_was_judged () =
         ~keeper_here:(keeper_here machine) ~volume ~workspace:gone ~at:created_at
     in
     Alcotest.(check bool) "cannot write from a stale decision" true (Result.is_error (say changed));
-    Alcotest.check names "no marker written" [] machine.left;
+    Alcotest.check names "no marker written" [] (List.map fst machine.absences);
     ok (say (run machine));
-    Alcotest.check names "a new request can mark the missing path" [ gone ] machine.left)
+    Alcotest.check names "a new request can mark the missing path" [ gone ]
+      (List.map fst machine.absences))
 ;;
 
 let test_a_deletion_cannot_clear_a_later_record () =
@@ -442,11 +452,109 @@ let test_a_workspace_that_is_gone () =
        Alcotest.(check bool) "not one whose folder is there" true (Result.is_error (say other));
        Alcotest.(check bool) "nor one the volume does not name" true
          (Result.is_error (say "/never/named"));
-       Alcotest.check names "nothing was written" [ base_path ] machine.left;
+       Alcotest.check names "nothing was written" [] (List.map fst machine.absences);
        ok (say gone);
-       Alcotest.check names "written on the volume" [ gone; base_path ] machine.left;
+       Alcotest.check names "written on the volume" [ gone ] (List.map fst machine.absences);
+       Alcotest.check names "the earlier decision stands" [ base_path ] machine.left;
        Alcotest.check outcomes "the other one still holds it" [ work "alice", "held" ]
          (delete ~base_path machine [ work "alice" ]))
+;;
+
+let test_a_shared_volume_is_held_when_its_workspace_returns () =
+  let keeper_name = "alice" in
+  let volume = work keeper_name and build = build keeper_name in
+  let volumes = [ volume; build ] in
+  let check ~read_first =
+    with_machine ~volumes:(fun ~base_path:_ -> volumes) (fun ~base_path ~other:_ ~gone machine ->
+      machine.claimed <- [ gone ];
+      let confirm () =
+        ok (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path
+              ~image:"image" ~keeper_here:(keeper_here machine) ~volume ~workspace:gone ~at:created_at)
+      in
+      confirm ();
+      Alcotest.check names "confirmed absence frees the pair" volumes
+        (choosable (read ~base_path machine));
+      Unix.mkdir gone 0o700;
+      let legacy_claims ~base_path () =
+        let open Result.Syntax in
+        let* observed =
+          Claims.read_apple_volume_workspaces ~run:(run machine) ~timeout_sec:5.0
+            ~keeper_name ~volume_name:volume ~image:"image"
+        in
+        let+ departed, _ = Claims.departures ~base_path observed in
+        { Choice.paths = observed.claimed; departed }
+      in
+      let boot path =
+        Choice.decide ~base_path:path ~keeper_name ~created_at ~record:(Ok None)
+          ~listed:(Ok volumes) ~legacy_claims:(legacy_claims ~base_path:path)
+      in
+      Alcotest.(check bool) "the returning Keeper would use this volume" true
+        (boot gone = Choice.Use volume);
+      Alcotest.(check bool) "another workspace cannot silently share it" true
+        (boot base_path = Choice.Ask (Choice.Shared { volume; others = [ gone ] }));
+      Alcotest.check names "a boot check did not edit the marker" [ gone ]
+        (List.map fst machine.absences);
+      if read_first then (
+        Alcotest.check names "the folder holds both" [] (choosable (read ~base_path machine));
+        Alcotest.check names "the listing withdrew the mark" [] (List.map fst machine.absences));
+      let held label =
+        Alcotest.check outcomes label [ build, "held"; volume, "held" ]
+          (delete ~base_path machine volumes)
+      in
+      held "the delete also checks the returning workspace";
+      Alcotest.check names "the claim stays" [ gone ] machine.claimed;
+      Alcotest.check names "only the absence is withdrawn" [] (List.map fst machine.absences);
+      Unix.rmdir gone;
+      held "a second disconnection needs another confirmation";
+      Alcotest.check names "no delete command was issued" [] machine.deleted;
+      confirm ();
+      Alcotest.check outcomes "a new confirmation allows deletion"
+        [ build, "deleted"; volume, "deleted" ] (delete ~base_path machine volumes))
+  in
+  check ~read_first:true;
+  check ~read_first:false
+;;
+
+let test_an_unconfirmed_withdrawal_holds_the_shared_volume () =
+  let volume = work "alice" in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other:_ ~gone machine ->
+    machine.claimed <- [ gone ];
+    let keeper_here = keeper_here machine in
+    ok (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+          ~keeper_here ~volume ~workspace:gone ~at:created_at);
+    Unix.mkdir gone 0o700;
+    let fail_withdrawal ~timeout_sec argv =
+      if List.exists (String.starts_with ~prefix:"MASC_VOLUME_GONE_ENTRY=") argv
+      then Unix.WEXITED 1, "", "cannot write the marker"
+      else run machine ~timeout_sec argv
+    in
+    let listing =
+      ok (Removal.read ~run:fail_withdrawal ~timeout_sec:5.0 ~base_path ~image:"image" ~keeper_here)
+    in
+    Alcotest.check names "the operator knows which Keeper still has a mark" [ "alice" ]
+      (List.map fst listing.still_marked_gone);
+    Alcotest.check names "nothing is offered" [] (choosable listing);
+    (match Removal.delete ~run:fail_withdrawal ~timeout_sec:5.0 ~base_path ~image:"image"
+             ~keeper_here ~volumes:[ volume ] with
+     | [ _, Removal.Held [ Old.Unreadable _ ] ] -> ()
+     | _ -> Alcotest.fail "a failed withdrawal must hold the volume");
+    Alcotest.check names "no deletion was attempted" [] machine.deleted;
+    Alcotest.check names "a fresh read still sees the folder" [] (choosable (read ~base_path machine));
+    Alcotest.check names "the next listing cleared the mark" [] (List.map fst machine.absences))
+;;
+
+let test_an_incomplete_departure_cannot_free_a_shared_volume () =
+  let volume = work "alice" in
+  with_machine ~volumes:(fun ~base_path:_ -> [ volume ]) (fun ~base_path ~other ~gone:_ machine ->
+    machine.claimed <- [ other ];
+    List.iter
+      (fun fields ->
+         machine.absences <- [ other, `Assoc (("workspace", `String other) :: fields) ];
+         Alcotest.check names "no valid departure was read" [] (choosable (read ~base_path machine));
+         Alcotest.check outcomes "no authority to delete" [ volume, "held" ]
+           (delete ~base_path machine [ volume ]))
+      [ []; [ "reason", `String "workspace_gone" ]; [ "reason", `String "unknown" ] ];
+    Alcotest.check names "no removal command" [] machine.deleted)
 ;;
 
 (* The folder moved here from [gone], where its disk may only be missing. *)
@@ -737,6 +845,12 @@ let () =
         ; Alcotest.test_case "an unreadable record directory prevents a clean report and deletion" `Quick
             test_an_unreadable_inventory_is_not_empty
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
+        ; Alcotest.test_case "a returning workspace holds both shared volumes" `Quick
+            test_a_shared_volume_is_held_when_its_workspace_returns
+        ; Alcotest.test_case "an unconfirmed withdrawal holds the shared volume" `Quick
+            test_an_unconfirmed_withdrawal_holds_the_shared_volume
+        ; Alcotest.test_case "an incomplete departure cannot free a shared volume" `Quick
+            test_an_incomplete_departure_cannot_free_a_shared_volume
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
         ; Alcotest.test_case "a mark that cannot be taken back" `Quick
             test_a_mark_that_cannot_be_taken_back

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Flow view first frame</title>
+<body style="margin:0">
+<div id="stage" style="position:absolute;inset:0"></div>
+<script type="module">
+  import { signal } from '@preact/signals-react'
+  import { LOOKS } from '../src/flow-views/catalogue'
+  import { NOW, sample } from '../src/flow-views/kit/scenes.test-fixture'
+  import { openStage } from '../src/flow-views/open-stage'
+  import { FLOW_VIEW_IDS } from '../src/lib/flow-view-ids'
+
+  window.frameViews = FLOW_VIEW_IDS
+  window.mountView = async ({ id, opaque }) => {
+    const root = document.querySelector('#stage')
+    const scene = sample(4, 2)
+    const before = { fonts: document.fonts.size, sheets: document.adoptedStyleSheets.length }
+    const controller = new AbortController()
+    window.addEventListener('pagehide', () => controller.abort(), { once: true })
+    const snapshot = { opened: null }
+    const drawing = await openStage(root, await LOOKS[id].load(), {
+      signal: controller.signal, scene: signal(scene), clock: signal(NOW), still: signal(true), lit: signal(null),
+      faces: { loaded: signal(new Map()), want: () => {} }, candles: signal(new Map()),
+      hand: { point: () => {}, open: thing => { snapshot.opened = thing } },
+      onFail: error => { throw error },
+    })
+    const host = root.firstElementChild
+    const canvas = opaque ? host.shadowRoot.querySelector('canvas') : null
+    if (opaque && !canvas) throw new Error('Missing opaque canvas in ' + id)
+    const surface = canvas ?? host
+    // openStage resolves after mount and before requestAnimationFrame draws.
+    snapshot.visibleAtMount = surface.getClientRects().length > 0
+    window.frameProbe = () => {
+      const target = scene.keepers.map(({ name }) => ({ kind: 'keeper', id: name }))
+        .find(thing => {
+          const box = drawing.box(thing)
+          return box && box.x >= 0 && box.y >= 0 && box.x + box.width <= host.clientWidth && box.y + box.height <= host.clientHeight
+        })
+      return {
+        ...snapshot, target, box: target ? drawing.box(target) : null,
+        width: canvas?.width ?? host.clientWidth, height: canvas?.height ?? host.clientHeight,
+        visible: surface.getClientRects().length > 0, sheets: document.adoptedStyleSheets.length - before.sheets,
+      }
+    }
+    window.closeView = () => {
+      controller.abort()
+      return { mounted: root.childElementCount, fonts: document.fonts.size - before.fonts, sheets: document.adoptedStyleSheets.length - before.sheets }
+    }
+  }
+</script>
+</body>
+</html>

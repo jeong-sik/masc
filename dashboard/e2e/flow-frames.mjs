@@ -1,0 +1,71 @@
+/** Run from dashboard with node e2e/flow-frames.mjs. Needs Playwright Chromium, no server or login. */
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+import { build, preview } from 'vite'
+
+export async function checkFlowFrames(browser, base) {
+  const initial = { width: 1304, height: 730 }
+  const resized = { width: 1040, height: 620 }
+  const opaque = new Set(['glass', 'ink'])
+  // The first page supplies the same ordered catalogue used by the picker.
+  let views
+  for (let index = 0; !views || index < views.length; index++) {
+    const context = await browser.newContext({ viewport: initial, reducedMotion: 'reduce', deviceScaleFactor: 1 })
+    try {
+      const page = await context.newPage()
+      const failures = []
+      page.on('pageerror', error => failures.push(error.message))
+      const url = new URL('e2e/flow-frames.html', base)
+      await page.route('**/*', route => new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort())
+      await page.goto(url.href)
+      if (!views) {
+        views = await page.evaluate(() => window.frameViews)
+        for (const name of opaque) assert.ok(views.includes(name), 'missing ' + name)
+      }
+      const view = views[index]
+      // Include every registered drawing in the same read-only host. Each
+      // gets a fresh document with no workspace, cards or edit callbacks.
+      await page.evaluate(options => window.mountView(options), { id: view, opaque: opaque.has(view) })
+      for (const size of opaque.has(view) ? [initial, resized] : [initial]) {
+        await page.setViewportSize(size)
+        await page.waitForFunction(({ width, height }) => {
+          const state = window.frameProbe?.()
+          return state?.visible && state.width === width && state.height === height && state.box
+        }, size)
+        const state = await page.evaluate(() => window.frameProbe())
+        if (opaque.has(view)) assert.equal(state.visibleAtMount, false, view + ' exposed the empty opaque buffer')
+        assert.equal(state.sheets, 0, view + ' installed styles in the host document')
+        console.log({ view, ...state })
+      }
+      const { target, box } = await page.evaluate(() => window.frameProbe())
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      await page.waitForFunction(() => window.frameProbe().opened !== null)
+      assert.deepEqual(await page.evaluate(() => window.frameProbe().opened), target)
+      assert.deepEqual(await page.evaluate(() => window.closeView()), { mounted: 0, fonts: 0, sheets: 0 })
+      assert.deepEqual(failures, [])
+    } finally { await context.close() }
+  }
+}
+
+async function run() {
+  const dist = await mkdtemp(join(tmpdir(), 'flow-frames-'))
+  let server, browser
+  try {
+    await build({ configFile: false, build: {
+      outDir: dist, target: 'es2022', rollupOptions: { input: resolve('e2e/flow-frames.html') },
+    } })
+    server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } })
+    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+    await checkFlowFrames(browser, server.resolvedUrls.local[0])
+  } finally {
+    await browser?.close()
+    await server?.close()
+    await rm(dist, { recursive: true, force: true })
+  }
+}
+
+if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run()

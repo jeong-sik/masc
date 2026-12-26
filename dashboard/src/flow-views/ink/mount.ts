@@ -27,6 +27,7 @@ const PAPER_MS = 12
 
 export function mount(stage: LookStage): Drawing {
   const canvas = document.createElement('canvas'), layer = document.createElement('div')
+  canvas.hidden = true
   layer.className = 'layer'
   layer.tabIndex = -1
   stage.root.append(canvas, layer)
@@ -39,6 +40,8 @@ export function mount(stage: LookStage): Drawing {
 
   function newRoom(room: StageSize): void {
     const dpr = Math.min(2, room.dpr, Math.sqrt(MOST_PIXELS / (room.width * room.height)))
+    // Resizing clears the opaque buffer. The paper takes several frames to make.
+    canvas.hidden = true
     canvas.width = Math.round(room.width * dpr)
     canvas.height = Math.round(room.height * dpr)
     resized = size !== null
@@ -115,6 +118,7 @@ export function mount(stage: LookStage): Drawing {
       const part = board.compose(now), burns = live.burns(plan), moves = busy || waves.length > 0 || (pull !== null && !still)
       if (part !== null || moves || shownAt < 0 || now - shownAt >= FLICKER_MS) {
         waves = live.draw(plan, light ?? lightingOf(next, lit, pull), waves, part, still ? 0 : now, unix, tintOf(next, pull))
+        if (canvas.hidden) canvas.hidden = false
         shownAt = now
       }
       // With less motion nobody asks for the next frame but the painting that is not finished.

@@ -36,6 +36,8 @@ interface Ready { readonly plan: Plan; readonly held: Held; readonly scene: Flow
 
 export function mount(stage: LookStage): Drawing {
   const canvas = document.createElement('canvas'), layer = document.createElement('div')
+  // Let the stage background show behind the labels until the first frame is ready.
+  canvas.hidden = true
   layer.className = 'layer'
   layer.tabIndex = -1
   stage.root.append(canvas, layer)
@@ -190,6 +192,7 @@ export function mount(stage: LookStage): Drawing {
       if (!still && !moving && now - shownAt < CALM_MS) return true
       shownAt = now
       light.show({ time: still ? STILL_AT : seconds, mix: still ? 1 : Math.min(1, (now - changedAt) / FADE_MS), hand: { ...candle, glow } })
+      if (canvas.hidden) canvas.hidden = false
       return !still
     },
     box: (thing) => plan === null ? null : boxOf(plan, thing),

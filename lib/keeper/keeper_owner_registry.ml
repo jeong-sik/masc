@@ -97,41 +97,38 @@ let () =
     | _ -> None)
 ;;
 
-let load_all config =
-  match Keeper_meta_store.keeper_names_result config with
-  | Error detail -> Error (Inventory_load_failed { keeper_name = None; detail })
-  | Ok names ->
-    let reject keeper_name detail =
-      Log.Keeper.error
-        "keeper_owner: metadata owner unavailable keeper=%s error=%s"
-        keeper_name
-        detail
-    in
-    let rec loop metas unavailable = function
-      | [] -> Ok (List.rev metas, List.rev unavailable)
-      | keeper_name :: rest ->
-        (match Keeper_meta_store.read_meta config keeper_name with
-         | Error detail ->
-           reject keeper_name detail;
-           loop metas ((keeper_name, detail) :: unavailable) rest
-         | Ok None ->
-           (* Absent, including a file the store could not decode (it has
-              already said so at WARN). Nothing is fenced: [unavailable] has
-              no removal path, and boot materialisation must be able to
-              create the declared keeper through [create_meta]. *)
-           loop metas unavailable rest
-         | Ok (Some meta) when not (String.equal keeper_name meta.name) ->
-           let detail =
-             Printf.sprintf
-               "metadata identity mismatch: path owner=%s payload owner=%s"
-               keeper_name
-               meta.name
-           in
-           reject keeper_name detail;
-           loop metas ((keeper_name, detail) :: unavailable) rest
-         | Ok (Some meta) -> loop (meta :: metas) unavailable rest)
-    in
-    loop [] [] names
+let load config names =
+  let reject keeper_name detail =
+    Log.Keeper.error
+      "keeper_owner: metadata owner unavailable keeper=%s error=%s"
+      keeper_name
+      detail
+  in
+  let rec loop metas unavailable = function
+    | [] -> List.rev metas, List.rev unavailable
+    | keeper_name :: rest ->
+      (match Keeper_meta_store.read_meta config keeper_name with
+       | Error detail ->
+         reject keeper_name detail;
+         loop metas ((keeper_name, detail) :: unavailable) rest
+       | Ok None ->
+         (* Absent, including a file the store could not decode (it has
+            already said so at WARN). Nothing is fenced: [unavailable] has
+            no removal path, and boot materialisation must be able to
+            create the declared keeper through [create_meta]. *)
+         loop metas unavailable rest
+       | Ok (Some meta) when not (String.equal keeper_name meta.name) ->
+         let detail =
+           Printf.sprintf
+             "metadata identity mismatch: path owner=%s payload owner=%s"
+             keeper_name
+             meta.name
+         in
+         reject keeper_name detail;
+         loop metas ((keeper_name, detail) :: unavailable) rest
+       | Ok (Some meta) -> loop (meta :: metas) unavailable rest)
+  in
+  loop [] [] names
 ;;
 
 let store_for pool keeper_name : Keeper_meta_commit.store =
@@ -608,84 +605,92 @@ let ensure_empty_in_pool pool keeper_name =
   ensure_owner_in_pool pool ~keeper_name ~initial_meta:None
 ;;
 
-let install_from_store ~sw ~operation_runner config =
+let install_named ~sw ~operation_runner config names =
   let base_path = pool_key config.Workspace.base_path in
-  match load_all config with
-  | Error _ as error -> error
-  | Ok (metas, unavailable) ->
-    let installed =
+  let metas, unavailable = load config names in
+  let installed =
+    Stdlib.Mutex.protect pools_mu (fun () ->
+      if Hashtbl.mem pools base_path
+      then None
+      else (
+        let prior_writers =
+          if Hashtbl.mem installed_base_paths base_path
+          then Keeper_owner.Prior_writers_unproven
+          else (
+            Hashtbl.replace installed_base_paths base_path ();
+            Keeper_owner.Prior_writers_exited)
+        in
+        let pool =
+          { config
+          ; sw
+          ; owners = Hashtbl.create (max 16 (List.length metas))
+          ; unavailable = Hashtbl.of_seq (List.to_seq unavailable)
+          ; starting = Hashtbl.create 16
+          ; projection_hooks = Hashtbl.create (max 16 (List.length metas))
+          ; owners_mu = Eio.Mutex.create ()
+          ; owner_handles = Atomic.make []
+          ; stopping = Atomic.make false
+          ; operation_runner
+          ; restart_journal_reader = None
+          ; prior_writers
+          }
+        in
+        Hashtbl.add pools base_path pool;
+        Some pool))
+  in
+  match installed with
+  | None -> Error (Inventory_already_installed base_path)
+  | Some pool -> (
+    Eio.Switch.on_release sw (fun () ->
+      Atomic.set pool.stopping true;
       Stdlib.Mutex.protect pools_mu (fun () ->
-        if Hashtbl.mem pools base_path
-        then None
-        else (
-          let prior_writers =
-            if Hashtbl.mem installed_base_paths base_path
-            then Keeper_owner.Prior_writers_unproven
-            else (
-              Hashtbl.replace installed_base_paths base_path ();
-              Keeper_owner.Prior_writers_exited)
-          in
-          let pool =
-            { config
-            ; sw
-            ; owners = Hashtbl.create (max 16 (List.length metas))
-            ; unavailable = Hashtbl.of_seq (List.to_seq unavailable)
-            ; starting = Hashtbl.create 16
-            ; projection_hooks = Hashtbl.create (max 16 (List.length metas))
-            ; owners_mu = Eio.Mutex.create ()
-            ; owner_handles = Atomic.make []
-            ; stopping = Atomic.make false
-            ; operation_runner
-            ; restart_journal_reader = None
-            ; prior_writers
-            }
-          in
-          Hashtbl.add pools base_path pool;
-          Some pool))
+        match Hashtbl.find_opt pools base_path with
+        | Some current when current == pool -> Hashtbl.remove pools base_path
+        | Some _ | None -> ()));
+    let rec start_all count = function
+      | [] -> Ok count
+      | meta :: rest ->
+        (* One owner at a time: each one tells the startup watchdog that the
+           boot is moving, so a long history of Keepers is not mistaken for
+           a hang. *)
+        Startup_progress.beat ();
+        (match ensure_in_pool pool meta with
+         | Ok _ -> start_all (count + 1) rest
+         | Error (Owner_initialization_failed error) ->
+           let detail = Keeper_owner_error.error_to_string error in
+           Log.Keeper.error
+             "keeper_owner: owner unavailable keeper=%s error=%s"
+             meta.name
+             detail;
+           Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
+             Hashtbl.replace pool.unavailable meta.name detail);
+           safe_broadcast_changed ~keeper_name:meta.name;
+           start_all count rest
+         | Error Inventory_stopping ->
+           Error
+             (Inventory_load_failed
+                { keeper_name = Some meta.name
+                ; detail = "root switch stopped during owner installation"
+                })
+         | Error
+             (Inventory_not_installed _ | Owner_not_found _ | Owner_unavailable _) ->
+           Error
+             (Inventory_load_failed
+                { keeper_name = Some meta.name
+                ; detail = "owner inventory installation invariant failed"
+                }))
     in
-    match installed with
-    | None -> Error (Inventory_already_installed base_path)
-    | Some pool -> (
-      Eio.Switch.on_release sw (fun () ->
-        Atomic.set pool.stopping true;
-        Stdlib.Mutex.protect pools_mu (fun () ->
-          match Hashtbl.find_opt pools base_path with
-          | Some current when current == pool -> Hashtbl.remove pools base_path
-          | Some _ | None -> ()));
-      let rec start_all count = function
-        | [] -> Ok count
-        | meta :: rest ->
-          (* One owner at a time: each one tells the startup watchdog that the
-             boot is moving, so a long history of Keepers is not mistaken for
-             a hang. *)
-          Startup_progress.beat ();
-          (match ensure_in_pool pool meta with
-           | Ok _ -> start_all (count + 1) rest
-           | Error (Owner_initialization_failed error) ->
-             let detail = Keeper_owner_error.error_to_string error in
-             Log.Keeper.error
-               "keeper_owner: owner unavailable keeper=%s error=%s"
-               meta.name
-               detail;
-             Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
-               Hashtbl.replace pool.unavailable meta.name detail);
-             safe_broadcast_changed ~keeper_name:meta.name;
-             start_all count rest
-           | Error Inventory_stopping ->
-             Error
-               (Inventory_load_failed
-                  { keeper_name = Some meta.name
-                  ; detail = "root switch stopped during owner installation"
-                  })
-           | Error
-               (Inventory_not_installed _ | Owner_not_found _ | Owner_unavailable _) ->
-             Error
-               (Inventory_load_failed
-                  { keeper_name = Some meta.name
-                  ; detail = "owner inventory installation invariant failed"
-                  }))
-      in
-      start_all 0 metas)
+    start_all 0 metas)
+;;
+
+let install_from_store ~sw ~operation_runner config =
+  match Keeper_meta_store.keeper_names_result config with
+  | Error detail -> Error (Inventory_load_failed { keeper_name = None; detail })
+  | Ok names -> install_named ~sw ~operation_runner config names
+;;
+
+let install_one_from_store ~sw ~operation_runner ~keeper_name config =
+  install_named ~sw ~operation_runner config [ keeper_name ]
 ;;
 
 (* Why a caller looks the inventory up. [begin_stopping_all] raises the stop

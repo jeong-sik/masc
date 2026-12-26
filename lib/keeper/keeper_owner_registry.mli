@@ -48,6 +48,17 @@ val install_from_store
     [Keeper_owner.Prior_writers_exited]; any later one in this process, with
     [Prior_writers_unproven]. *)
 
+val install_one_from_store
+  :  sw:Eio.Switch.t
+  -> operation_runner:Keeper_operation_runner.operation_runner option
+  -> keeper_name:string
+  -> Workspace.config
+  -> (int, install_error) result
+(** {!install_from_store} for the process of one Keeper. No other Keeper's
+    files are read. The caller holds that Keeper's lease
+    ([Keeper_process_lease]), which admits a process only after the previous
+    holder exited. *)
+
 val get
   :  base_path:string
   -> keeper_name:string

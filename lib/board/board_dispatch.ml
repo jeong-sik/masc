@@ -68,6 +68,7 @@ type lookup_state =
 
 type backend_state =
   | Uninitialized
+  | Held_elsewhere
   | Active of board_backend * flusher_handle * lookup_state
 
 type board_comment_identity =
@@ -158,10 +159,13 @@ type board_sse_event =
     }
 
 let backend_state : backend_state Atomic.t = Atomic.make Uninitialized
+
+exception Board_held_elsewhere
+
 let flusher_started_for_test () =
   match Atomic.get backend_state with
   | Active (_, true, _) -> true
-  | Active (_, false, _) | Uninitialized -> false
+  | Active (_, false, _) | Uninitialized | Held_elsewhere -> false
 
 let start_flusher_actor ~sw store =
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -208,7 +212,7 @@ let ensure_flusher_actor store =
       let rec loop () =
         let current = Atomic.get backend_state in
         match current with
-        | Uninitialized -> ()
+        | Uninitialized | Held_elsewhere -> ()
         | Active (_, true, _) -> ()
         | Active (b, false, lookup) ->
             (* [Atomic.compare_and_set] compares physically, so the rollback
@@ -390,6 +394,7 @@ let init_jsonl ~base_path ~recipient_lookup () =
               Log.BoardLog.info "JSONL backend recipient lookup installed";
               Ok ())
             else install ()))
+    | Held_elsewhere -> raise Board_held_elsewhere
     | Uninitialized ->
       (* The store opens on the requested BasePath. A store somebody claimed
          earlier for another root is refused here, unopened. *)
@@ -415,8 +420,13 @@ let reset_for_test () =
   Atomic.set board_signal_hook None;
   Atomic.set board_sse_hook None
 
+let hold_elsewhere () =
+  if not (Atomic.compare_and_set backend_state Uninitialized Held_elsewhere)
+  then invalid_arg "Board_dispatch.hold_elsewhere: this process has opened the Board"
+
 let started_backend () =
   match Atomic.get backend_state with
+  | Held_elsewhere -> raise Board_held_elsewhere
   | Active (store, _, _) ->
       ensure_flusher_actor store;
       store
@@ -430,6 +440,7 @@ let started_backend () =
       | Active (active_store, _, _) ->
           ensure_flusher_actor active_store;
           active_store
+      | Held_elsewhere -> raise Board_held_elsewhere
       | Uninitialized ->
           ensure_flusher_actor store;
           store
@@ -462,7 +473,8 @@ let recipient_lookup () =
   let _ : board_backend = backend () in
   match Atomic.get backend_state with
   | Active (_, _, Lookup_installed lookup) -> lookup
-  | Active (_, _, Lookup_not_installed) | Uninitialized -> Recipient_lookup.unavailable
+  | Active (_, _, Lookup_not_installed) | Uninitialized | Held_elsewhere ->
+    Recipient_lookup.unavailable
 
 let sort_posts_in_memory ~sort_by (posts : Board.post list) =
   (* Ranking formulas live in [Board_sort] (single source of truth) so the
@@ -1355,7 +1367,7 @@ let search ~reader ~query ~limit =
 let flush () =
   match Atomic.get backend_state with
   | Active (store, _, _) -> Board.flush_dirty store
-  | Uninitialized -> ()
+  | Uninitialized | Held_elsewhere -> ()
 
 let karma_score_for_direction = Board.karma_score_for_direction
 
@@ -1424,7 +1436,7 @@ let get_agent_karma ~reader ~agent_name =
 let started () =
   match Atomic.get backend_state with
   | Active (_, _, _) -> Some (backend ())
-  | Uninitialized -> None
+  | Uninitialized | Held_elsewhere -> None
 
 (** {1 SubBoard operations} *)
 

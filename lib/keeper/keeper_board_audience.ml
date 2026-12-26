@@ -71,7 +71,7 @@ let route_for_keeper ~audience ~(meta : Keeper_meta_contract.keeper_meta) ~signa
      || Keeper_person_wake.owned_by_a_person ~keeper_name:meta.name
   then Board_signal.Available Ignore
   else
-    match Board_dispatch.read_post_for_evidence_unchecked ~post_id:signal.post_id with
+    match (Keeper_board_reads.current ()).post_for_evidence ~post_id:signal.post_id with
     | Error error ->
       Board_signal.Unavailable { operation = Board_signal.Get_post; post_id = signal.post_id; error }
     | Ok post ->
@@ -120,7 +120,7 @@ let classification_error_to_string = function
 
 let can_project_queued_stimulus ~meta (stimulus : Keeper_event_queue.stimulus) =
   let can_read ~attention =
-    match Board_dispatch.read_post_for_evidence_unchecked ~post_id:stimulus.post_id with
+    match (Keeper_board_reads.current ()).post_for_evidence ~post_id:stimulus.post_id with
     | Error _ -> false
     | Ok post ->
       Masc_board_handlers.Board_access.can_read ~reader:(reader_for_keeper meta) post

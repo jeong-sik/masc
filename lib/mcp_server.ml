@@ -1147,56 +1147,7 @@ end
 
 exception Board_initialization_failed of Board_dispatch.initialization_error
 
-(** Create state with Eio context. *)
-let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
-  (* The callback runs only when backend creation succeeds. Wait for the
-     resolved configuration before binding Board and its recipient lookup. *)
-  let backend_initialized = ref false in
-  let config =
-    Workspace.default_config_uncached
-      ~on_backend_ready:(fun _backend -> backend_initialized := true)
-      base_path
-  in
-  if !backend_initialized then begin
-    Log.Backend.info "Board: JSONL default backend";
-    Board_metric_hooks_adapter.install ();
-    Workspace_metric_hooks.install ();
-    Patchbay_runtime.install ();
-    Patchbay_runtime.register_active_config config;
-    Atomic.set
-      Workspace_hooks.get_verifier_exact_lane_slots_fn
-      Runtime_verifier_lane.verifier_exact_lane_slots;
-    Atomic.set Task.Handlers.push_event_to_sessions_fn Subscriptions.push_event_to_sessions;
-    match Board_dispatch.init_jsonl
-            ~base_path:(config.base_path)
-            ~recipient_lookup:(Keeper_board_recipient_lookup.make ~config) () with
-    | Ok () -> ()
-    | Error (Board_dispatch.Workspace_mismatch
-        { active_workspace_masc_dir; requested_workspace_masc_dir } as error) ->
-      Log.Backend.error "Board workspace mismatch: active=%s requested=%s"
-        active_workspace_masc_dir requested_workspace_masc_dir;
-      raise (Board_initialization_failed error)
-    | Error (Board_dispatch.Workspace_binding_refused rejection as error) ->
-      Log.Backend.error "Board workspace binding refused: %s"
-        (Board_workspace_binding.rejection_to_string rejection);
-      raise (Board_initialization_failed error)
-  end;
-  (* Settle each image's mounted shim configuration before this state can be
-     returned to a transport and admit an attached endpoint. Verification
-     reads this actual result; the asynchronous startup sweep cannot race it.
-     The layouts come from the shipped catalog in this binary. If it cannot be
-     read nothing is initialized, and every guest is refused as
-     uninitialized. *)
-  (match Keeper_sandbox_image_resolver.shipped_layouts () with
-   | Error error ->
-     Log.Keeper.error "microvm shim initialization skipped: the shipped image catalog: %s"
-       (Keeper_sandbox_image_catalog.load_error_to_string error)
-   | Ok images ->
-     (match Keeper_microvm_shim_readiness.initialize ~fs ~base_path:config.base_path ~images with
-      | Ok () -> ()
-      | Error error ->
-        Log.Keeper.warn "microvm shim initialization unavailable: %s"
-          (Keeper_microvm_shim_readiness.error_message error)));
+let runtime_state ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~config =
   let registry = Session.create () in
   Session.start_loop registry ~sw;
   Subscriptions.set_session_push_fn (fun event ->
@@ -1313,6 +1264,60 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
              ])
         "publication recovery registry initialization crashed; publication filesystem tools fail closed");
   state
+;;
+
+(** Create state with Eio context. *)
+let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
+  (* The callback runs only when backend creation succeeds. Wait for the
+     resolved configuration before binding Board and its recipient lookup. *)
+  let backend_initialized = ref false in
+  let config =
+    Workspace.default_config_uncached
+      ~on_backend_ready:(fun _backend -> backend_initialized := true)
+      base_path
+  in
+  if !backend_initialized then begin
+    Log.Backend.info "Board: JSONL default backend";
+    Board_metric_hooks_adapter.install ();
+    Workspace_metric_hooks.install ();
+    Patchbay_runtime.install ();
+    Patchbay_runtime.register_active_config config;
+    Atomic.set
+      Workspace_hooks.get_verifier_exact_lane_slots_fn
+      Runtime_verifier_lane.verifier_exact_lane_slots;
+    Atomic.set Task.Handlers.push_event_to_sessions_fn Subscriptions.push_event_to_sessions;
+    match Board_dispatch.init_jsonl
+            ~base_path:(config.base_path)
+            ~recipient_lookup:(Keeper_board_recipient_lookup.make ~config) () with
+    | Ok () -> ()
+    | Error (Board_dispatch.Workspace_mismatch
+        { active_workspace_masc_dir; requested_workspace_masc_dir } as error) ->
+      Log.Backend.error "Board workspace mismatch: active=%s requested=%s"
+        active_workspace_masc_dir requested_workspace_masc_dir;
+      raise (Board_initialization_failed error)
+    | Error (Board_dispatch.Workspace_binding_refused rejection as error) ->
+      Log.Backend.error "Board workspace binding refused: %s"
+        (Board_workspace_binding.rejection_to_string rejection);
+      raise (Board_initialization_failed error)
+  end;
+  (* Settle each image's mounted shim configuration before this state can be
+     returned to a transport and admit an attached endpoint. Verification
+     reads this actual result; the asynchronous startup sweep cannot race it.
+     The layouts come from the shipped catalog in this binary. If it cannot be
+     read nothing is initialized, and every guest is refused as
+     uninitialized. *)
+  (match Keeper_sandbox_image_resolver.shipped_layouts () with
+   | Error error ->
+     Log.Keeper.error "microvm shim initialization skipped: the shipped image catalog: %s"
+       (Keeper_sandbox_image_catalog.load_error_to_string error)
+   | Ok images ->
+     (match Keeper_microvm_shim_readiness.initialize ~fs ~base_path:config.base_path ~images with
+      | Ok () -> ()
+      | Error error ->
+        Log.Keeper.warn "microvm shim initialization unavailable: %s"
+          (Keeper_microvm_shim_readiness.error_message error)));
+  runtime_state ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~config
+;;
 
 (** Register SSE broadcast callback *)
 let set_sse_callback state callback =

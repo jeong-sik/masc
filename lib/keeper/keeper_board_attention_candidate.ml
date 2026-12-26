@@ -1264,7 +1264,7 @@ let candidate_parent_visibility_filter (candidate : candidate) =
     (match Eio_guard.execution_context () with
      | Eio_guard.Non_eio -> Error "Board parent requires an Eio fiber"
      | Eio_guard.Eio_fiber ->
-       match Board_dispatch.read_post_for_evidence_unchecked ~post_id:candidate.signal.post_id with
+       match (Keeper_board_reads.current ()).post_for_evidence ~post_id:candidate.signal.post_id with
        | Ok post ->
          (match post.visibility, candidate.signal.kind with
           | Board.Direct, _ -> Ok Skip_non_discoverable_comment

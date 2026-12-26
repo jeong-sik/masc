@@ -196,6 +196,13 @@ val check_store_workspace :
     against an existing store. Installs no lookup or flusher. Reserved causes
     propagate outside Board locks. *)
 
+exception Board_held_elsewhere
+
+val hold_elsewhere : unit -> unit
+(** Say that another process keeps this workspace's Board. Whatever asks for
+    the store after this raises {!Board_held_elsewhere} instead of opening it a
+    second time. Raises [Invalid_argument] when it is already open here. *)
+
 val init_jsonl :
   base_path:string ->
   recipient_lookup:Recipient_lookup.t ->

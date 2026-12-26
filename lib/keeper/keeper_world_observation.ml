@@ -426,9 +426,6 @@ type board_signal_match = Board_signal.match_result =
 
 module Message_scope = Keeper_world_observation_message_scope
 
-let self_ids = Message_scope.self_ids
-let is_self_author = Message_scope.is_self_author
-
 let collect_message_scope_and_fleet = Message_scope.collect_message_scope_and_fleet
 let read_backlog_snapshot = Inputs.read_backlog_snapshot
 
@@ -446,18 +443,7 @@ let list_board_posts_after_cursor = Board_signal.list_posts_after_cursor
     posts in a single hour). Raw observation only — bounded by
     [File_setting.own_board_posts_max]; no dedup gate. *)
 let collect_own_recent_board_posts ~(meta : keeper_meta) : Board.post list =
-  let max_posts = File_setting.(read own_board_posts_max) in
-  if max_posts <= 0
-  then []
-  else (
-    let self_ids = self_ids meta in
-    try
-      Board_dispatch.list_recent_posts_matching_author_unchecked
-        ~author_matches:(fun author ->
-          is_self_author ~self_ids (Board.Agent_id.to_string author))
-        ~limit:max_posts
-        ()
-    with
+    try (Keeper_board_reads.current ()).own_recent_posts meta with
     | exn -> (* Re-raises the same exception after cleanup. *)
       (* Same fail-loud contract as board event collection: counted, warned,
          re-raised — never an empty list on a storage failure. *)
@@ -469,7 +455,7 @@ let collect_own_recent_board_posts ~(meta : keeper_meta) : Board.post list =
         "own recent board posts collection failed keeper=%s: %s"
         meta.name
         (Printexc.to_string exn);
-      raise exn)
+      raise exn
 ;;
 
 let scheduled_automation_item_limit = 5
@@ -657,7 +643,7 @@ let pending_board_event_of_board_observation
       (observation : Board_signal.board_observation)
   : (pending_board_event option, Board_signal.board_unavailable) result
   =
-  match Board_dispatch.read_post_for_evidence_unchecked ~post_id:observation.post_id with
+  match (Keeper_board_reads.current ()).post_for_evidence ~post_id:observation.post_id with
   | Error error ->
     Error
       { Board_signal.operation = Board_signal.Get_post
@@ -1360,13 +1346,13 @@ type board_scan =
    boundary. *)
 let collect_board_events ~(base_path : string) ~(meta : keeper_meta) : board_scan =
   try
-    match Board_dispatch.require_persisted_sources_readable () with
+    match (Keeper_board_reads.current ()).sources_readable () with
     | Error error ->
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string ObservationQueryFailures)
         ~labels:[ ("operation", Runtime_observation_query_operation.(to_label Board_events)) ] ();
       Log.Keeper.warn "board event collection retained cursor: source unavailable: %s"
-        (Board.show_board_error error);
+        (Board.show_board_read_error error);
       { posts_after_cursor = 0; mentions = 0 }
     | Ok () ->
     let cursor_ts, cursor_post_id =
@@ -1376,7 +1362,7 @@ let collect_board_events ~(base_path : string) ~(meta : keeper_meta) : board_sca
       if cursor_ts > 0.0
       then Some (cursor_ts, cursor_post_id)
       else (
-        let ts, post_id = Board_dispatch.current_post_cursor () in
+        let ts, post_id = (Keeper_board_reads.current ()).newest_post () in
         Keeper_registry.set_board_cursor ~base_path meta.name ts post_id;
         (match post_id with
          | Some post_id ->
@@ -1559,7 +1545,7 @@ let collect_board_events ~(base_path : string) ~(meta : keeper_meta) : board_sca
     in
     let queue_post_events (p : Board.post) =
       let post_id = Board.Post_id.to_string p.id in
-      match Board_dispatch.read_comments_unchecked ~post_id with
+      match (Keeper_board_reads.current ()).comments ~post_id with
       | Error error -> Error (Source_unavailable { Board_signal.operation = Board_signal.Get_comments; post_id; error })
       | Ok comments ->
         let post_signal : Board_dispatch.board_signal =

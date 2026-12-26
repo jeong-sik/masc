@@ -292,7 +292,7 @@ let compare_cursor_token (ts_a, post_id_a) (ts_b, post_id_b) =
 let cursor_token_of_post = Board.updated_post_key_of_post
 
 let list_posts_after_cursor cursor =
-  Board_dispatch.list_posts_after_cursor_unchecked cursor
+  (Keeper_board_reads.current ()).posts_after cursor
 ;;
 
 let match_targets_of_ids ~(meta : keeper_meta) ~author target_ids =
@@ -354,7 +354,7 @@ let match_observation
 (* The comment stream is the ground truth, not a proxy such as reply_count or
    updated_at. *)
 let self_commented_on_post ~self_ids ~(post_id : string) : bool board_read =
-  match Board_dispatch.read_comments_unchecked ~post_id with
+  match (Keeper_board_reads.current ()).comments ~post_id with
   | Error error -> Unavailable { operation = Get_comments; post_id; error }
   | Ok comments ->
     Available
@@ -523,7 +523,7 @@ let board_routing_pending_stimulus ~sender_kind ~arrived_at
 ;;
 
 let self_authored_post ~self_ids ~(post_id : string) =
-  match Board_dispatch.read_post_unchecked ~post_id with
+  match (Keeper_board_reads.current ()).post ~post_id with
   | Error error -> Unavailable { operation = Get_post; post_id; error }
   | Ok post ->
     Available
@@ -588,7 +588,7 @@ let wake_reason
        | Some reason -> Available (Wake reason)
        | None -> Available Not_addressed)
     | Board_dispatch.Board_comment_added identity ->
-      (match Board_dispatch.read_post_unchecked ~post_id:signal.post_id with
+      (match (Keeper_board_reads.current ()).post ~post_id:signal.post_id with
        | Error error -> Unavailable { operation = Get_post; post_id = signal.post_id; error }
        | Ok post ->
          if Message_scope.is_self_author ~self_ids (Board.Agent_id.to_string post.author)
@@ -597,7 +597,7 @@ let wake_reason
          match identity.parent_id with
          | None -> Available (Unaddressed_comment post.visibility)
          | Some parent_id ->
-           match Board_dispatch.read_comments_unchecked ~post_id:signal.post_id with
+           match (Keeper_board_reads.current ()).comments ~post_id:signal.post_id with
            | Error error -> Unavailable { operation = Get_comments; post_id = signal.post_id; error }
            | Ok comments ->
              match List.find_opt

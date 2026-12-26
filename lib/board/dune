@@ -17,7 +17,6 @@
   board_source_io
   board_source_read
   board_source_workspace
-  board_content_json
   board_content_diagnostics
   board_posts_rows
   board_posts_inspection

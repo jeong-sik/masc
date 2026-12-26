@@ -9,7 +9,7 @@
  (public_name masc.radio_web)
  (libraries cohttp-eio cstruct eio http masc.addon_records masc.radio_catalog_laws masc.radio_recording
   masc.radio_schedule_laws masc.radio_search masc.radio_signals_laws masc.radio_station masc.radio_store
-  masc.radio_web_laws masc.result_list masc.string_util mtime unix uri yojson))
+  masc.radio_web_laws masc.result_list masc.string_util mtime unix uri uucp yojson))
 
 ; The sandbox holds only these files, so nothing else of the package reaches
 ; the binary.

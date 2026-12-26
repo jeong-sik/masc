@@ -159,6 +159,30 @@ let piece_end most low high =
     ((+) low
       ((fun a b -> if a <= b then 0 else a - b) most (Stdlib.Int.succ 0)))
 
+type count =
+| Unspecified
+| Malformed
+| Negative
+| Given of int
+
+type discovery =
+| No_search
+| Bad_limit
+| Search_for of int
+
+(** val discover : int -> int -> bool -> count -> discovery **)
+
+let discover usual most blank asked =
+  if blank
+  then No_search
+  else (match asked with
+        | Unspecified -> Search_for usual
+        | Malformed -> Bad_limit
+        | Negative -> Search_for (Stdlib.Int.succ 0)
+        | Given amount ->
+          Search_for (Stdlib.Int.max (Stdlib.Int.succ 0) (Stdlib.Int.min
+            amount most)))
+
 (** val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list **)
 
 let link_order video typed selected =

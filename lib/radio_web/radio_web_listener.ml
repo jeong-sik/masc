@@ -80,20 +80,40 @@ let searches_a_minute = 20
 let most_found = 12
 let usually_found = 8
 let longest_words = 160
+let longest_link_text = 1024
 
-let limit (asked : Server.asked) =
-  match asked.query "limit" with
-  | None -> Ok usually_found
+(* The decimal query field allows one sign and underscores between digits.
+   Larger magnitudes cannot affect the clipped result. Keep reading them
+   to reject any trailing junk, without overflowing an OCaml int. *)
+let count = function
+  | None -> Laws.Unspecified
+  | Some text when not (String.is_valid_utf_8 text) -> Laws.Malformed
   | Some text ->
-    let+ number = Option.to_result ~none:"limit must be a number" (int_of_string_opt text) in
-    max 1 (min number most_found)
+    let negative, digits = match Text.scalars (Json.stripped text) with
+      | sign :: rest when Uchar.equal sign (Uchar.of_char '-') -> true, rest
+      | sign :: rest when Uchar.equal sign (Uchar.of_char '+') -> false, rest
+      | all -> false, all in
+    let rec read amount after_digit = function
+      | [] when not after_digit -> Laws.Malformed
+      | [] -> if negative then Laws.Negative else Laws.Given amount
+      | c :: rest when after_digit && Uchar.equal c (Uchar.of_char '_') -> read amount false rest
+      | c :: rest ->
+        (match Uucp.Num.numeric_type c, Uucp.Num.numeric_value c with
+         | `De, `Nums [ `Num d ] ->
+           let digit = Int64.to_int d in
+           let next = if amount > (max_int - digit) / 10 then max_int else amount * 10 + digit in
+           read next true rest
+         | _ -> Laws.Malformed) in
+    read 0 false digits
 
-(* Too many words are cut, but a link is of use only as a whole. *)
+(* Strip before either limit. Only a link needs more than the words limit. *)
 let searched text =
   if not (String.is_valid_utf_8 text) then Error "q is not UTF-8 text"
-  else Ok (match Track.of_link text with
-    | Some _ -> text
-    | None -> Text.beginning ~most:longest_words text)
+  else
+    let text = Text.beginning ~most:longest_link_text (Json.stripped text) in
+    Ok (match Track.of_link text with
+      | Some _ -> text
+      | None -> Text.beginning ~most:longest_words text)
 
 let shown ({ offers; unanswered } : Public.offers) =
   match offers, unanswered with
@@ -104,13 +124,16 @@ let discover t (asked : Server.asked) =
   if not (allows t t.searches ~most:searches_a_minute asked) then Reply.problem 429 "Too many discovery requests"
   else
     Reply.either
-      (let* most = theirs (limit asked) in
-       let* text = theirs (searched (Option.value (asked.query "q") ~default:"")) in
-       let { records; services; config; _ } = t.station in
-       let country = (config ()).country in
-       Eio.Semaphore.acquire t.searching;
-       Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
-         Result.map shown (own t (Public.offers records services ~country ~most text))))
+      (let* text = theirs (searched (Option.value (asked.query "q") ~default:"")) in
+       match Laws.discover usually_found most_found (String.equal text "") (count (asked.query "limit")) with
+       | Laws.No_search -> Ok (shown { offers = []; unanswered = [] })
+       | Laws.Bad_limit -> Error (Reply.problem 400 "Invalid limit")
+       | Laws.Search_for most ->
+         let { records; services; config; _ } = t.station in
+         let country = (config ()).country in
+         Eio.Semaphore.acquire t.searching;
+         Fun.protect ~finally:(fun () -> Eio.Semaphore.release t.searching) (fun () ->
+           Result.map shown (own t (Public.offers records services ~country ~most text))))
 
 (* -- Asking for one. -- *)
 
@@ -167,7 +190,6 @@ type wanted = { song : string option; query : string }
 
 type address = Pasted of Track.place | Selected of Track.place
 
-let longest_link_text = 1024
 let longest_caption = 144
 
 (* Keep the identifying video id in the recorded request even when a page

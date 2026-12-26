@@ -582,6 +582,42 @@ Qed.
 
 (* -- What a listener asks for. -- *)
 
+(** A blank search asks for no offers, even with an ill-formed limit.
+    The reader of the decimal field reports its sign and magnitude. *)
+Inductive count :=
+| Unspecified
+| Malformed
+| Negative
+| Given (amount : nat).
+
+Inductive discovery :=
+| No_search
+| Bad_limit
+| Search_for (amount : nat).
+
+Definition discover (usual most : nat) (blank : bool) (asked : count) : discovery :=
+  if blank then No_search
+  else match asked with
+  | Unspecified => Search_for usual
+  | Malformed => Bad_limit
+  | Negative => Search_for 1
+  | Given amount => Search_for (Nat.max 1 (Nat.min amount most))
+  end.
+
+Theorem blank_words_require_no_search :
+  forall usual most asked, discover usual most true asked = No_search.
+Proof. reflexivity. Qed.
+
+Theorem offers_stay_in_bounds :
+  forall usual most blank asked count,
+    1 <= usual <= most ->
+    discover usual most blank asked = Search_for count ->
+    1 <= count <= most.
+Proof.
+  intros usual most [] [] count H E; cbn [discover] in E;
+    inversion E; subst; lia.
+Qed.
+
 (** The page can carry a video in addition to the typed request. A
     directly named recording on another service takes priority. For two
     videos the explicit selection wins. *)

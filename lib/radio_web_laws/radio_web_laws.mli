@@ -57,6 +57,19 @@ val part : int -> int option -> int option -> (int * int) option
 
 val piece_end : int -> int -> int -> int
 
+type count =
+| Unspecified
+| Malformed
+| Negative
+| Given of int
+
+type discovery =
+| No_search
+| Bad_limit
+| Search_for of int
+
+val discover : int -> int -> bool -> count -> discovery
+
 val link_order : bool -> 'a1 option -> 'a1 option -> 'a1 list
 
 type ('song, 'link, 'word) wish =

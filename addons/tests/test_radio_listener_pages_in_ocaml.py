@@ -280,6 +280,19 @@ class ListenerPagesInOcaml(unittest.IsolatedAsyncioTestCase):
             raw = pages.written("GET", "/discover?q=%ff%fe", [("Host", both.host), ("CF-Connecting-IP", "10.4.9.9")])
             self.assertEqual((await pages.ask(both.ocaml, raw)).status, 400)
 
+    async def test_discovery_strips_before_clipping_and_reads_decimal_limits(self) -> None:
+        async with self.stations() as both:
+            blank = await self.look(both, 42, q="  ", limit="wrong")
+            self.assertEqual((blank.status, json.loads(blank.body)), (200, {"items": []}))
+            for words in (" " * 1024 + LONG, " " * 160 + "night"):
+                answer = await self.look(both, 42, q=words)
+                self.assertEqual(answer.status, 200)
+                self.assertTrue(json.loads(answer.body)["items"])
+            for count in ("0x10", "0b10", "1_", "1__0", "_1", "+", "12a"):
+                self.assertEqual((await self.look(both, 42, q="night", limit=count)).status, 400, count)
+            for count in (" +1 ", "-0", "1_0", "１２", "9" * 100):
+                self.assertEqual((await self.look(both, 42, q="night", limit=count)).status, 200, count)
+
     async def test_a_listener_asks_for_a_song(self) -> None:
         video = f"https://youtu.be/{NEW_VIDEO}"
         asked: list[dict[str, object]] = [

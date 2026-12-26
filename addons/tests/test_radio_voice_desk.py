@@ -205,6 +205,8 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         data = result["structuredContent"]["result"]
         self.assertEqual(base64.b64decode(data["audio_base64"]), b"private" * 30000)
         self.assertEqual(cases[0][:-1], (args["route"], "radio.dj", "안녕하세요", SpeechTiming.BACKCHANNEL, True))
+        # Not in the temporary folder that a Keeper's commands share.
+        self.assertEqual(cases[0][-1].parent, self.store.audio_dir)
         self.assertFalse(cases[0][-1].exists())
         self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
         self.assertEqual(self.path.read_text(), SOURCE)

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { edit, elements, read } from '../src/nodes.ts'
 import type { SheetEdit } from '../src/protocol.ts'
 
@@ -124,4 +127,9 @@ test('a page that nests deeper than a function can call itself is read and chang
   const r = edit(deep, [], [{ in: 'e2', old: read(deep, 'e2')!, new: read(deep, 'e2')!.replace('빵', '느린빵') }])
   assert.ok(r.ok)
   assert.deepEqual(r.value.edited, [`e${DEEP}`])
+})
+
+test('a text that is awkward to read is read once, however long it is', async () => {
+  // Nothing else is answered meanwhile, and no limit of a drawing can end it.
+  await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./awkward.ts', import.meta.url))], { timeout: 120_000 })
 })

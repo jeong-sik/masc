@@ -34,7 +34,7 @@ const WAY_WORDS = {
     goes: { ko: '되돌리는 중입니다.', en: 'Taking it back.' },
     unheard: { ko: '되돌렸는지 아직 모릅니다.', en: 'It is not known yet whether this was taken back.' },
     done: { ko: '되돌렸습니다', en: 'Taken back' },
-    asks: { ko: '그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', en: 'The settings changed meanwhile. Take it back anyway?' },
+    asks: { ko: '그 사이에 설정이 바뀌었습니다. 그래도 되돌리시겠습니까?', en: 'The settings changed meanwhile. Take it back anyway?' },
     not: { ko: '되돌리지 못했습니다.', en: 'Could not take it back.' },
     waits: { ko: '설정 파일이 밖에서 바뀌어 아직 되돌리지 않았습니다.', en: 'Not taken back: the settings file was changed outside MASC.' },
     retry: { ko: '다시 되돌리세요.', en: 'Take it back again.' },
@@ -46,7 +46,7 @@ const WAY_WORDS = {
     goes: { ko: '다시 적용하는 중입니다.', en: 'Making it again.' },
     unheard: { ko: '다시 적용했는지 아직 모릅니다.', en: 'It is not known yet whether this was made again.' },
     done: { ko: '다시 적용했습니다', en: 'Made again' },
-    asks: { ko: '그 사이에 설정이 바뀌었습니다. 그래도 다시 적용할까요?', en: 'The settings changed meanwhile. Make it again anyway?' },
+    asks: { ko: '그 사이에 설정이 바뀌었습니다. 그래도 다시 적용하시겠습니까?', en: 'The settings changed meanwhile. Make it again anyway?' },
     not: { ko: '다시 적용하지 못했습니다.', en: 'Could not make it again.' },
     waits: { ko: '설정 파일이 밖에서 바뀌어 아직 다시 적용하지 않았습니다.', en: 'Not made again: the settings file was changed outside MASC.' },
     retry: { ko: '한 번 더 누르세요.', en: 'Press it once more.' },
@@ -87,7 +87,7 @@ function lateWords(out: Out): string {
     case 'go': {
       const { goes, unheard } = WAY_WORDS[out.way]
       return out.isUnheard
-        ? `${resolveCopy(unheard)} ${say('서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.', 'It is checked when the server is back, or when you press Read again.')}`
+        ? `${resolveCopy(unheard)} ${say('서버와 다시 이어지거나 [다시 불러오기]를 누르면 확인합니다.', 'It is checked when the server is back, or when you press Reload.')}`
         : resolveCopy(goes)
     }
     case 'read_file':
@@ -96,7 +96,7 @@ function lateWords(out: Out): string {
 }
 
 function ReadAgain() {
-  return html`<button type="button" className="btn-ghost btn-sm" onClick=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}</button>`
+  return html`<button type="button" className="btn-ghost btn-sm" onClick=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}</button>`
 }
 
 const KEYS = { back: { shown: 'U', aria: 'u' }, again: { shown: '⇧U', aria: 'Shift+U' } } as const satisfies Record<Way, unknown>

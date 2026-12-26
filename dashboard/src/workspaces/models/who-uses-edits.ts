@@ -50,7 +50,7 @@ export function useForEverybody(before: ModelSettings, name: string): Edit {
   return {
     target: { kind: 'default' },
     also: [{ kind: 'set_apart' }],
-    title: { ko: `모든 Keeper가 「${name}」 순서 쓰기`, en: `Use “${name}” for every Keeper` },
+    title: { ko: `모든 Keeper에 「${name}」 순서 적용`, en: `Apply “${name}” to all Keepers` },
     says: everybodyWords(before, name),
     deed: { ko: `모든 Keeper를 「${name}」 순서로 옮긴 것`, en: `moving every Keeper to “${name}”` },
     draw: (settings) => (orderNamed(settings, name) ? everybodyOn(settings, name) : null),
@@ -62,11 +62,11 @@ export function useAsDefault(before: ModelSettings, name: string): Edit {
   const users = usersWords(before.keepers.filter((keeper) => keeper.followsDefault).length, followingJobs(before).length)
   return {
     target: { kind: 'default' },
-    title: { ko: `따로 정하지 않은 Keeper가 「${name}」 순서 쓰기`, en: `Make “${name}” the default order` },
+    title: { ko: `「${name}」 순서를 기본 순서로 지정`, en: `Set “${name}” as the default order` },
     says: users === null
       ? { ko: `따로 정하지 않은 Keeper는 이제 「${name}」 순서를 씁니다.`, en: `“${name}” is now the default order.` }
       : { ko: `${users.ko} 이제 「${name}」 순서를 씁니다.`, en: `“${name}” is now the default order, for ${users.en}.` },
-    deed: { ko: `「${name}」 순서를 기본 순서로 정한 것`, en: `making “${name}” the default order` },
+    deed: { ko: `「${name}」 순서를 기본 순서로 지정한 것`, en: `making “${name}” the default order` },
     draw: (settings) => orderNamed(settings, name)
       ? {
           ...settings,
@@ -82,14 +82,14 @@ export function useAsSpare(name: string | null): Edit {
   return {
     target: { kind: 'spare' },
     title: name === null
-      ? { ko: '예비 순서 없애기', en: 'Have no spare order' }
-      : { ko: `다른 순서가 막혔을 때 「${name}」 순서 쓰기`, en: `Use “${name}” when another order fails` },
+      ? { ko: '예비 순서 해제', en: 'Clear the spare order' }
+      : { ko: `「${name}」 순서를 예비 순서로 지정`, en: `Set “${name}” as the spare order` },
     says: name === null
-      ? { ko: '예비 순서를 없앴습니다.', en: 'There is no spare order any more.' }
+      ? { ko: '예비 순서를 해제했습니다.', en: 'Cleared the spare order.' }
       : { ko: `한 순서의 모델이 모두 안 되면 「${name}」 순서로 넘어갑니다.`, en: `When every step of an order fails, “${name}” answers.` },
     deed: name === null
-      ? { ko: '예비 순서를 없앤 것', en: 'having no spare order' }
-      : { ko: `「${name}」 순서를 예비 순서로 정한 것`, en: `making “${name}” the spare order` },
+      ? { ko: '예비 순서를 해제한 것', en: 'clearing the spare order' }
+      : { ko: `「${name}」 순서를 예비 순서로 지정한 것`, en: `making “${name}” the spare order` },
     draw: (settings) => (name === null || orderNamed(settings, name) ? { ...settings, spareOrder: name } : null),
     changes: () => [{ change: 'set_spare', order: name }],
   }

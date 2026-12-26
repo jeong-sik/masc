@@ -12,7 +12,7 @@ import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type 
 import { useModels } from './models-view'
 import { standingIn, stepState, toneOf, type Outlook } from './standing-words'
 import { outlookAt, outlookOfTurn, walkOf, type Place, type WalkedStep } from './walk'
-import { accountName, clockWords, modelWords, say } from './words'
+import { accountName, backWords, clockWords, modelWords, say } from './words'
 
 interface PassedStep extends WalkedStep {
   /** The accounts that were passed over, or what keeps the step as a whole from being called. */
@@ -100,10 +100,7 @@ function Passed({ keeper, passed }: { readonly keeper: ModelKeeper; readonly pas
 /** Nobody answers, and what changes that: time, where a provider has said when, or else a person. */
 function stuckWords(resumesAt: number | null | undefined, hasReasons: boolean, now: number): string {
   const nobody = say('지금은 답할 수 있는 계정이 없습니다.', 'No account can answer right now.')
-  if (typeof resumesAt === 'number') {
-    const back = clockWords(resumesAt, now)
-    return `${nobody} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`
-  }
+  if (typeof resumesAt === 'number') return `${nobody} ${resolveCopy(backWords(resumesAt, now))}.`
   return hasReasons ? say('지금은 답하지 못합니다. 아래를 손봐야 다시 답합니다.', 'It cannot be answered right now. What is below needs you first.') : nobody
 }
 
@@ -153,7 +150,7 @@ function callWords(outlook: Outlook, model: string, on: { readonly ko: string; r
     case 'answers':
       return html`${say('다음 턴은 ', 'The next turn is answered by ')}${b}${say(` 모델이 답합니다. ${on.ko}`, `, ${on.en}`)}`
     case 'retried':
-      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 불러 봅니다. ${on.ko}`, ` again, ${on.en}`)}`
+      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 시도합니다. ${on.ko}`, ` again, ${on.en}`)}`
     case 'unknown':
       return html`${say('다음 턴은 ', 'The next turn calls ')}${b}${say(` 모델을 부릅니다. ${on.ko}`, `, ${on.en}`)}`
   }
@@ -172,7 +169,7 @@ function doubtWords(outlook: Outlook | null): string | null {
       )
     case 'unknown':
       return say(
-        '이 화면이 상태를 모르는 계정이 있어서 답이 올지 알 수 없습니다. 화면을 새로 고치세요.',
+        '상태를 알 수 없는 계정이 있어 응답 여부를 확인할 수 없습니다. 화면을 새로고침하세요.',
         'This page does not know the state of an account, so whether there will be an answer cannot be told. Reload the page.',
       )
   }

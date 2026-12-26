@@ -77,7 +77,7 @@ export function renameOrder(name: string, to: string): Edit {
     // Taken back, the new name is there no more. Somebody can have given another order the old one since.
     also: [{ kind: 'order_name', order: to }],
     title: { ko: `${quoted(name).ko}의 새 이름 「${to}」`, en: `Rename ${quoted(name).en} to “${to}”` },
-    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」 입니다.`, en: `Renamed the order to “${to}”.` },
+    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」입니다.`, en: `Renamed the order to “${to}”.` },
     deed: { ko: `${quoted(name).ko}의 이름을 바꾼 것`, en: `renaming ${quoted(name).en}` },
     gone: { ko: '그 사이에 이 순서가 없어졌거나, 새 이름을 다른 순서가 쓰고 있습니다.', en: 'The order is gone, or another one has the new name.' },
     draw: (settings) => orderNamed(settings, name) && !orderNamed(settings, to)
@@ -110,11 +110,11 @@ export function removeOrder(before: ModelSettings, name: string, to: string | nu
       ...(before.defaultOrder === name ? [{ kind: 'default' } as const] : []),
       ...(isSpare ? [{ kind: 'spare' } as const] : []),
     ],
-    title: { ko: `${quoted(name).ko} 지우기`, en: `Remove ${quoted(name).en}` },
+    title: { ko: `${quoted(name).ko} 삭제`, en: `Remove ${quoted(name).en}` },
     says: isSpare
-      ? { ko: `${quoted(name).ko}를 지웠습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
-      : { ko: `${quoted(name).ko}를 지웠습니다.`, en: `Removed ${quoted(name).en}.` },
-    deed: { ko: `${quoted(name).ko}를 지운 것`, en: `removing ${quoted(name).en}` },
+      ? { ko: `${quoted(name).ko}를 삭제했습니다. 이제 예비 순서가 없습니다.`, en: `Removed ${quoted(name).en}. There is no spare order now.` }
+      : { ko: `${quoted(name).ko}를 삭제했습니다.`, en: `Removed ${quoted(name).en}.` },
+    deed: { ko: `${quoted(name).ko}를 삭제한 것`, en: `removing ${quoted(name).en}` },
     draw: (settings) => {
       if (!orderNamed(settings, name)) return null
       const defaultOrder = settings.defaultOrder === name ? to : settings.defaultOrder

@@ -240,7 +240,7 @@ function Unread({ reason }: { readonly reason: string }) {
     <${Head} />
     <${Banner}
       text=${`${say('모델 설정을 읽지 못했습니다.', 'Could not read the model settings.')} ${reason}`.trim()}
-      action=${say('다시 읽기', 'Read again')} onAct=${() => readAgain(canManageWorkspaceContent(authSession.peek()))}
+      action=${say('다시 불러오기', 'Reload')} onAct=${() => readAgain(canManageWorkspaceContent(authSession.peek()))}
     />
   `
 }
@@ -259,7 +259,7 @@ function Opened({ linkedJob, linkedAccount, onNavigate }: ScreenProps) {
       return html`
         <${RelayEnvironmentProvider} environment=${opening.environment}>
           <${StoreReadBoundary}
-            read=${modelsRead} unnamed=${say('이 화면이 모르는 답입니다.', 'This screen does not know the answer.')}
+            read=${modelsRead} unnamed=${say('알 수 없는 응답입니다. 페이지를 새로고침하세요.', 'Unknown response. Reload the page.')}
             fallback=${(reason: string) => html`<${Unread} reason=${reason} />`}
           >
             <${Suspense} fallback=${html`<${Waiting} />`}>

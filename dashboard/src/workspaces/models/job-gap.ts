@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { orderNamed, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
-import { accountName, clockWords, jobWords, say } from './words'
+import { accountName, backWords, clockWords, jobWords, say } from './words'
 
 interface Gap {
   readonly says: string
@@ -17,13 +17,13 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   switch (lacks) {
     case 'OUTPUT_LIMIT':
       return {
-        says: say('지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its answers have a limit.'),
-        act: { fills: 'length', words: { ko: '답 길이 정하기', en: 'Set the length' } },
+        says: say('지금은 돌지 않습니다. 출력 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its output length has a limit.'),
+        act: { fills: 'length', words: { ko: '출력 길이 정하기', en: 'Set output length' } },
       }
     case 'MODEL':
       return {
         says: say('지금은 돌지 않습니다. 모델을 정하면 돕니다.', 'It does not run now. It will once it has a model.'),
-        act: { fills: 'steps', words: { ko: '모델 고르기', en: 'Choose a model' } },
+        act: { fills: 'steps', words: { ko: '모델 선택', en: 'Choose a model' } },
       }
     case 'ABLE_ACCOUNT':
       return {
@@ -39,7 +39,7 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
       const unnamed: '%future added value' = lacks
       void unnamed
       return {
-        says: say('이 화면이 모르는 까닭으로 돌지 않습니다. 화면을 새로 고치세요.', 'It does not run, for a reason this page does not know. Reload the page.'),
+        says: say('알 수 없는 원인으로 실행되지 않습니다. 화면을 새로고침하세요.', 'It does not run, for a reason this page does not know. Reload the page.'),
         act: null,
       }
     }
@@ -84,17 +84,19 @@ export function stuckWords(stored: ModelSettings, name: string, now: number): st
   if (lack) return lack.says
   const order = typeof stored.defaultOrder === 'string' ? orderNamed(stored, stored.defaultOrder) : undefined
   if (saved.followsDefault && !order?.answersNow) return null
-  const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
+  const resumesAt = typeof saved.resumesAt === 'number' ? saved.resumesAt : null
   // The order answers and the job does not: a job leaves out the accounts that cannot do it, for their model or for what they do not say.
   const calls = saved.followsDefault ? order?.answersNow : null
   const model = calls ? order?.steps[calls.step]?.model : undefined
   if (!calls || model === undefined) {
     const none = say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
-    return back ? `${none} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}` : none
+    return resumesAt === null ? none : `${none} ${resolveCopy(backWords(resumesAt, now))}.`
   }
   const account = accountName(stored, calls.account)
   const unable = say(`이 순서가 지금 부르는 계정(${account.ko}, ${model})은 이 일을 맡을 수 없습니다.`, `The ${account.en} (${model}) that this order calls now cannot do this job.`)
-  return back ? `${unable} ${say(`맡을 수 있는 계정은 ${back.ko}에 돌아옵니다.`, `One that can is back ${back.en}.`)}` : unable
+  if (resumesAt === null) return unable
+  const when = clockWords(resumesAt, now)
+  return `${unable} ${say(`맡을 수 있는 계정은 ${when.ko}에 다시 사용 가능합니다.`, `One that can is available again ${when.en}.`)}`
 }
 
 /** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */

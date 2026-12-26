@@ -290,8 +290,8 @@ let runtime_name (rt : Wire_account.provider_runtime) =
   | Some effort, _ ->
       let name = rt.model ^ " " ^ effort in
       Say.make ~ko:name ~en:name
-  | None, Some true -> Say.make ~ko:(rt.model ^ " 생각 켬") ~en:(rt.model ^ " thinking on")
-  | None, Some false -> Say.make ~ko:(rt.model ^ " 생각 끔") ~en:(rt.model ^ " thinking off")
+  | None, Some true -> Say.make ~ko:(rt.model ^ " 사고 켬") ~en:(rt.model ^ " thinking on")
+  | None, Some false -> Say.make ~ko:(rt.model ^ " 사고 끔") ~en:(rt.model ^ " thinking off")
   | None, None -> Say.make ~ko:rt.model ~en:rt.model
 
 let unread_reason = function

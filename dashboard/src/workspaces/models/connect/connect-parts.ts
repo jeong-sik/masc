@@ -109,7 +109,7 @@ export const showWhole = (element: HTMLElement | null): void => { element?.scrol
 const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
   connect: { ko: '연결하는 중입니다.', en: 'Connecting.' },
   place: { ko: '순서에 넣는 중입니다.', en: 'Putting it into the order.' },
-  replace_key: { ko: '키를 바꾸는 중입니다.', en: 'Replacing the key.' },
+  replace_key: { ko: '키를 교체하는 중입니다.', en: 'Replacing the key.' },
   take_back: { ko: '되돌리는 중입니다.', en: 'Taking it back.' },
 }
 
@@ -117,7 +117,7 @@ const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
 function Unheard() {
   return html`
     <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
-    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}<//></div>
+    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}<//></div>
   `
 }
 
@@ -132,7 +132,7 @@ const FAILED: Readonly<Record<Act, BilingualCopy>> = {
   connect: { ko: '연결하지 못했습니다.', en: 'Could not connect it.' },
   sign_in: { ko: '로그인하지 못했습니다.', en: 'Could not sign in.' },
   place: { ko: '순서에 넣지 못했습니다.', en: 'Could not put it into an order.' },
-  replace_key: { ko: '키를 바꾸지 못했습니다.', en: 'Could not replace the key.' },
+  replace_key: { ko: '키를 교체하지 못했습니다.', en: 'Could not replace the key.' },
   take_back: { ko: '되돌리지 못했습니다.', en: 'Could not take it back.' },
 }
 

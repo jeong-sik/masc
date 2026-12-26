@@ -59,6 +59,13 @@ it('names the one account that waits for a person, as another service can have o
   expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })
 
+it('tells an account without a key from one whose key was refused', () => {
+  const said = (cause: 'CREDENTIAL' | 'KEY_MISSING') => headlineOf({ services: [
+    makeService('glm', [makeAccount('glm', 0, { billing: 'API_KEY', standing: { state: 'BLOCKED_ACCOUNT', cause, until: null } })], { kind: 'API' }),
+  ] })
+  expect(said('KEY_MISSING')).not.toBe(said('CREDENTIAL'))
+})
+
 it('names the order whose first model is passed over, and none that no Keeper waits for', () => {
   const [away, ready] = [makeCall('a', { state: 'DEFERRED', cause: 'RATE', until: null }), makeCall('b', { state: 'VERIFIED', cause: null, until: null })]
   const passing = (name: string) => makeOrder(name, [
@@ -93,7 +100,7 @@ it('names a program that is not on the computer, and neither promises an answer 
     makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } }),
   ], { label: 'Claude Code' })
   const said = headlineOf({ services: [service] })
-  expect(said).toContain('Claude Code가 이 컴퓨터에 없습니다.')
+  expect(said).toContain('이 컴퓨터에 Claude Code 프로그램이 없습니다.')
   expect(said).toContain(CANNOT)
   expect(said).not.toContain('답할 수 있습니다')
   expect(said).not.toContain('로그인')

@@ -69,7 +69,7 @@ function Picked({ drafts, unfinished, from, at, onAt, onDrop }: {
             <span className="mdl-toggle-no tnum">${from + index + 1}</span>${resolveCopy(modelWords(draft))}
             ${unfinished.includes(index) && html`<span className="mdl-dot" data-tone="rest" aria-hidden="true" /><span className="sr-only">${say(' 덜 적음', ' not finished')}</span>`}
           </button>
-          <button type="button" className="mdl-value-drop" aria-label=${say(`${draft.model} 빼기`, `Take out ${draft.model}`)} onClick=${() => onDrop(index)}>
+          <button type="button" className="mdl-value-drop" aria-label=${say(`${draft.model} 제거`, `Take out ${draft.model}`)} onClick=${() => onDrop(index)}>
             <${ShellIcon} name="x" size=${11} />
           </button>
         </li>

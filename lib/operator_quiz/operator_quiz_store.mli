@@ -63,7 +63,8 @@ val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 
 val authorized_history :
   Operator_quiz_parts.Study.scopes -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
-(** Items safe to ask again under the given record grants. *)
+(** Graded items safe to ask again under the given record grants, excluding
+    those under appeal and those already awaiting an answer. *)
 
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
 (** The review items the other sessions posed, without those that an open
@@ -95,10 +96,9 @@ val request_author :
   Addon_records.Material.t list -> (Event.t Quiz_course_laws.once_read, [> error ]) result
 (** Keeps the body of the session's next author request and returns the
     [exact_requested] and [author_context_recorded] lines that name it.
-    While the request does not fit the frame, the material is cut to its
-    newer half, as after an input refusal (§7); one record that still does
-    not fit gives the [session_failed] line instead
-    ([author_request_exceeds_frame]). *)
+    When a request exceeds the frame, first remove mastered items, then
+    keep the newer half of the records as after a provider refusal. If no
+    smaller request fits, write [session_failed] with the reason. *)
 
 val request_grade :
   t -> Session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->

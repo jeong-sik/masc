@@ -7,22 +7,17 @@ module Names = Map.Make (String)
 
 open Result.Syntax
 
-(* Skip questions under appeal. A judgment may also have overturned a
-   choice key. Reusing that key would teach an answer we now know is wrong. *)
+(* A judgment may have overturned a choice key. Reusing that key in a
+   review would teach an answer the grader marked wrong. *)
 let eligible (session : Session.t) (posed : Event.Posed.t) =
-  let question_id = posed.question_id in
-  if Option.is_some (Session.outstanding_grade session question_id)
-     || Option.is_some (Session.unheard_dispute session question_id)
-  then Ok false
-  else
-    let response = Option.bind (Session.answer session) (fun answer -> Grading.response_to answer question_id) in
-    match response with
-    | Some response ->
-      let* initial = Grading.by_key posed response in
-      Ok (match initial with
-        | Grading.Correct | Grading.Void -> false
-        | Grading.Skipped | Grading.Incorrect | Grading.Awaiting_judgment -> true)
-    | None -> Error (`Log_error "the review item has no answer")
+  let response = Option.bind (Session.answer session) (fun answer -> Grading.response_to answer posed.question_id) in
+  match response with
+  | Some response ->
+    let* initial = Grading.by_key posed response in
+    Ok (match initial with
+      | Grading.Correct | Grading.Void -> false
+      | Grading.Skipped | Grading.Incorrect | Grading.Awaiting_judgment -> true)
+  | None -> Error (`Log_error "the review item has no answer")
 
 let targets store sessions ~session_id ~scopes ~questions =
   let* items = Store.authorized_history scopes sessions in

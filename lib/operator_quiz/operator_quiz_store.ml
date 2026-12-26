@@ -134,16 +134,20 @@ let others (session : Session.t) sessions =
 (* What the author is told of and what a question may ask again are this one
    list, so an item whose question is still open is in neither. *)
 let authorized_history scopes sessions =
-  let* items = Grading.items sessions in
+  let answered = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
+  let* items = Grading.items answered in
   (* An item's prompt can combine facts from the author's whole input.
      Keep all its evidence in the score history, but never teach from it
      again if one of the contributing sessions has lost permission. *)
   let module Blocked = Set.Make (String) in
   let blocked = List.fold_left (fun blocked (session : Session.t) ->
-      if Study.covers scopes session.study then blocked
-      else List.fold_left (fun acc (posed : Event.Posed.t) -> Blocked.add posed.item_id acc)
-          blocked session.posed) Blocked.empty sessions in
-  let items = List.filter (fun (item : Grading.item) -> not (Blocked.mem item.item_id blocked)) items in
+      let allowed = Study.covers scopes session.study in
+      List.fold_left (fun acc (posed : Event.Posed.t) ->
+          if allowed && Option.is_none (Session.unheard_dispute session posed.question_id) then acc
+          else Blocked.add posed.item_id acc) blocked session.posed) Blocked.empty answered in
+  let items = List.filter (fun (item : Grading.item) ->
+      Option.fold ~none:false ~some:Grading.is_graded (Grading.latest item)
+      && not (Blocked.mem item.item_id blocked)) items in
   let asks (other : Session.t) (item : Grading.item) =
     List.exists (fun (posed : Event.Posed.t) -> String.equal posed.item_id item.item_id) other.posed in
   Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks sessions items)
@@ -198,6 +202,8 @@ let author_body store session ~history ~scope records =
 
 let material store (session : Session.t) ~history =
   let* reads = reads store session in
+  let scope =
+    if List.for_all Grading.open_debt history then History_scope.All else History_scope.Open_debt_only in
   let rec go out checked = function
     | [] -> Ok out
     | read :: older ->
@@ -205,32 +211,33 @@ let material store (session : Session.t) ~history =
       let out = page @ out in
       let count = List.length out in
       if count > 0 && count >= 2 * checked then
-        let* body = author_body store session ~history ~scope:History_scope.All out in
+        (* Another page can still fit after omitting mastered items. *)
+        let* body = author_body store session ~history ~scope out in
         if store.fits body then go out count older else Ok out
       else go out checked older in
   go [] 0 (List.rev reads)
 
 let request_author store (session : Session.t) ~history ~scope records =
   let request_id = Bodies.author_request_id session in
-  let rec go records =
-    let* body = author_body store session ~history ~scope records in
-    if store.fits body then
-      let* key = keep store body store.requests in
-      Ok (Quiz_course_laws.The_request
-            (Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
-                                     digest = key },
-             [ Event.Author_context_recorded { session_id = session.session_id; request_id;
-                                               history_scope = scope } ]))
-    else
-      match Quiz_course_laws.smaller records with
-      | Some newer -> go newer
-      | None ->
-        (* With no record left to drop, the history alone is too large;
-           halving an empty material would never end. *)
-        Ok (Quiz_course_laws.The_reason
-              (Event.Session_failed { session_id = session.session_id;
-                                      reason = Failure.Author_request_exceeds_frame { request_id } })) in
-  go records
+  let failed reason = Ok (Quiz_course_laws.The_reason
+      (Event.Session_failed { session_id = session.session_id; reason })) in
+  let rec go scope records =
+    match Quiz_course_laws.when_all_is_read records (Quiz_course_laws.told Grading.open_debt scope history) with
+    | Nothing_to_ask -> failed Failure.No_material
+    | Ask_for_questions ->
+      let* body = author_body store session ~history ~scope records in
+      if store.fits body then
+        let* key = keep store body store.requests in
+        Ok (Quiz_course_laws.The_request
+              (Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
+                                       digest = key },
+               [ Event.Author_context_recorded { session_id = session.session_id; request_id;
+                                                 history_scope = scope } ]))
+      else
+        match Quiz_course_laws.after_a_refusal Grading.open_debt history scope records with
+        | Some (scope, newer) -> go scope newer
+        | None -> failed (Failure.Author_request_exceeds_frame { request_id }) in
+  go scope records
 
 let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let* body = Bodies.grade_body ~prompt:store.prompts.grade session posed response ~dispute in

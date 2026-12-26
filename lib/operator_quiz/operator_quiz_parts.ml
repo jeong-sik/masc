@@ -84,7 +84,9 @@ module Study = struct
     let* raw = Field.exact (Field.get fields "scopes") ids "study.scopes" in
     let* scopes = Masc_result_list.map (fun (key, raw) ->
         let* digest = Field.text raw "study.scope" in
-        Ok (key, digest)) raw in
+        match Digestif.SHA256.consistent_of_hex_opt digest with
+        | Some hash when String.equal digest (Digestif.SHA256.to_hex hash) -> Ok (key, digest)
+        | Some _ | None -> refuse "study.scope must be a canonical SHA-256 digest") raw in
     let* mode = match mode, Field.get fields field with
       | Read { format; _ }, `Null -> Ok (Read { format; initial_window_hours = None })
       | Read { format; _ }, hours ->

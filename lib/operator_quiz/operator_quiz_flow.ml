@@ -96,9 +96,7 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      let* once_read = match Course.when_all_is_read records history with
-        | Course.Nothing_to_ask -> Ok (Course.The_reason (failed session Failure.No_material))
-        | Course.Ask_for_questions -> Store.request_author store after ~history ~scope:History_scope.All records in
+      let* once_read = Store.request_author store after ~history ~scope:History_scope.All records in
       read_last once_read
 
 (* RFC §7: send only the open debt, then the newer half of the material. The

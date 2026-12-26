@@ -106,11 +106,12 @@ let surface_context_to_instructions (ctx : Yojson.Safe.t) : string option =
            (Yojson.Safe.to_string json))
 
 let resolve_turn_runtime_id (meta : keeper_meta) =
-  let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
-  if runtime_id = "" then
-    Error (Printf.sprintf "invalid runtime_id for keeper %s: empty" meta.name)
-  else
-    Ok runtime_id
+  Keeper_meta_contract.runtime_route ~keeper_name:meta.name
+  |> Result.map_error (fun missing ->
+    Printf.sprintf
+      "keeper %s: %s"
+      meta.name
+      (Keeper_meta_contract.missing_runtime_route_to_string missing))
 
 (* The Owner's acknowledged continuation wins even when a later projection
    fails. Decide once, before leaving the span, and carry that same outcome

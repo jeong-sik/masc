@@ -38,7 +38,7 @@ let initial config intake_token =
     ~session_id:(Keeper_id.Trace_id.to_string (Birth.trace_id creation)) in
   let checkpoint,outcome = Keeper_context_core.save_agent_core_checkpoint_classified
     ~base_path:config.Workspace.base_path
-    ~runtime_id:"test-runtime" ~keeper_name:"imp" ~agent_name:"imp" ~session
+    ~keeper_name:"imp" ~agent_name:"imp" ~session
     ~ctx:(Keeper_context_core.create ~eio:true ~system_prompt:"Original initial prompt")
     |> ok (Keeper_context_core.checkpoint_write_error_to_string ~persistence_error_to_string:Fun.id) in
   let seed = Birth.retain_initial reserved ~checkpoint ~outcome |> born in
@@ -234,7 +234,7 @@ let test_checkpoint_starts_midway () =
     Keeper_context_core.append ctx (Agent_core.Types.make_message ~role:System [ Text "prior result" ])
   in
   ignore (Keeper_context_core.save_agent_core_checkpoint_classified
-    ~base_path:config.Workspace.base_path ~runtime_id:"test-runtime"
+    ~base_path:config.Workspace.base_path
     ~keeper_name:"imp" ~agent_name:"imp" ~session ~ctx
     |> ok (Keeper_context_core.checkpoint_write_error_to_string ~persistence_error_to_string:Fun.id));
   let discord = [ Outside_text_laws.Discord_account "D" ] in

@@ -127,16 +127,21 @@ let record_chat_turn_failure
       ~deferred_runtime_lane
       err
   =
-  match
-    rest_of_turn_failure
-      ?failure_release_at
-      ~keeper_name:meta.name
-      ~now:(Time_compat.now ())
-      ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-      ~route:(failure_route err)
-      ~err
-      deferred_runtime_lane
-  with
+  let rest =
+    match Keeper_meta_contract.runtime_route ~keeper_name:meta.name with
+    | Ok assignment_id ->
+      rest_of_turn_failure
+        ?failure_release_at
+        ~keeper_name:meta.name
+        ~now:(Time_compat.now ())
+        ~assignment_id
+        ~route:(failure_route err)
+        ~err
+        deferred_runtime_lane
+    (* Without a route there is no path whose rest the next turn waits for. *)
+    | Error (_ : Keeper_meta_contract.missing_runtime_route) -> Not_a_rest
+  in
+  match rest with
   | Quota_rest _ | Seat_contention_rest _ -> ()
   | Not_a_rest ->
     let error_text = Agent_core.Error.to_string err in

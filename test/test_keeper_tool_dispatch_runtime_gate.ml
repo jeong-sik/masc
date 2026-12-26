@@ -537,8 +537,9 @@ tools-support = false
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =
-           check string "fixture primary differs from the runtime that actually yielded" "main"
-             (Masc.Keeper_meta_contract.runtime_id_of_meta meta);
+           check (option string) "fixture primary differs from the runtime that actually yielded"
+             (Some "main")
+             (Masc.Keeper_meta_contract.runtime_route_of_keeper_name meta.name);
            check (option string) "production direct-turn selection resumes actual fallback runtime"
              (Some "official.gate-fixture")
              (Masc.Keeper_turn_resume.runtime_id (Gate_decision admission)) in

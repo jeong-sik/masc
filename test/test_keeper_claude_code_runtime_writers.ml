@@ -241,7 +241,6 @@ let test_a_first_cycle_starts_a_clean_writer_record () =
       match
         Keeper_context_core.save_agent_core_checkpoint_classified
           ~base_path
-          ~runtime_id:"claude.claude-fixture"
           ~keeper_name
           ~session:(session ~base_path ~keeper_name)
           ~agent_name:keeper_name

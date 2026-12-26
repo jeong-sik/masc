@@ -22,7 +22,7 @@ type source_disposition =
 
 type turn_failure =
   { error : Agent_core.Error.t
-  ; runtime_id : string
+  ; runtime_id : string option
   ; route : Keeper_runtime_failure_route.route
   ; source_disposition : source_disposition
   ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
@@ -50,7 +50,6 @@ let commit_turn_with_attempt_spend
 ;;
 
 let turn_failure_of_error
-      ~runtime_id
       ~fallback_boundary
       ~exact_failure_execution
       ~deferred_runtime_lane
@@ -58,10 +57,15 @@ let turn_failure_of_error
   =
   match exact_failure_execution with
   | Some (runtime_id, route, source_disposition) ->
-    { error; runtime_id; route; source_disposition; deferred_runtime_lane }
+    { error
+    ; runtime_id = Some runtime_id
+    ; route
+    ; source_disposition
+    ; deferred_runtime_lane
+    }
   | None ->
     { error
-    ; runtime_id
+    ; runtime_id = None
     ; route =
         Keeper_runtime_failure_route.route_of_error
           ~boundary:fallback_boundary
@@ -210,7 +214,7 @@ let run_keeper_cycle
     in
     Error
       { error
-      ; runtime_id = Keeper_meta_contract.runtime_id_of_meta meta
+      ; runtime_id = None
       ; route =
           Keeper_runtime_failure_route.route_of_error
             ~boundary:Keeper_runtime_failure_route.Masc_execution
@@ -220,14 +224,24 @@ let run_keeper_cycle
       }
   | Ok { entry; publication_recovery } ->
   match
-    Keeper_unified_turn_pre_dispatch.turn_profile_and_meta
-      ~base_path:config.base_path
-      ~entry_meta:entry.meta
+    let open Result.Syntax in
+    let* entry_profile_defaults, meta =
+      Keeper_unified_turn_pre_dispatch.turn_profile_and_meta
+        ~base_path:config.base_path
+        ~entry_meta:entry.meta
+    in
+    (* The turn asks for its route here only, before it takes a number. A
+       turn without one has no request to make, and everything below goes by
+       this answer. *)
+    let+ assignment_id =
+      Keeper_unified_turn_pre_dispatch.turn_route ~keeper_name:meta.name
+    in
+    entry_profile_defaults, meta, assignment_id
   with
   | Error error ->
     Error
       { error
-      ; runtime_id = Keeper_meta_contract.runtime_id_of_meta meta
+      ; runtime_id = None
       ; route =
           Keeper_runtime_failure_route.route_of_error
             ~boundary:Keeper_runtime_failure_route.Masc_execution
@@ -235,7 +249,7 @@ let run_keeper_cycle
       ; source_disposition = Follow_failure_route
       ; deferred_runtime_lane = None
       }
-  | Ok (entry_profile_defaults, meta) ->
+  | Ok (entry_profile_defaults, meta, assignment_id) ->
   let lane =
     match execution_path with
     | Keeper_unified_metrics_decision.Direct_turn -> Keeper_execution_outcome.Direct
@@ -270,7 +284,7 @@ let run_keeper_cycle
     in
     Error
       { error
-      ; runtime_id = Keeper_meta_contract.runtime_id_of_meta meta
+      ; runtime_id = None
       ; route =
           Keeper_runtime_failure_route.route_of_error
             ~boundary:Keeper_runtime_failure_route.Masc_execution
@@ -368,18 +382,12 @@ let run_keeper_cycle
       let effective_runtime_id =
         match deferred_runtime_lane with
         | Some hint -> Keeper_walk_order.resumed_head hint
-        | None -> Keeper_meta_contract.runtime_id_of_meta meta
+        | None -> assignment_id
       in
       let source =
         match Runtime.runtime_id_for_keeper meta.name with
-        | Some id when String.trim id <> "" -> "assigned"
-        | Some _ | None ->
-          (match Runtime_account_access.engine_keeper_admission meta.name with
-           | Runtime_account_access.Registered_operator_keeper -> "default"
-           | Runtime_account_access.Active_person_keeper _
-           | Runtime_account_access.Owner_disabled _
-           | Runtime_account_access.Unregistered_keeper
-           | Runtime_account_access.Authz_uncertain -> "unassigned")
+        | Some _ -> "assigned"
+        | None -> "default"
       in
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string RuntimeSelected)
@@ -1024,7 +1032,7 @@ let run_keeper_cycle
                         ?failure_release_at
                         ~keeper_name:meta.name
                         ~now:(Time_compat.now ())
-                        ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+                        ~assignment_id
                         ~route:failure_route
                         ~err
                         turn_state.deferred_runtime_lane
@@ -1412,6 +1420,7 @@ let run_keeper_cycle
     Keeper_unified_turn_phase_gate.decide_and_record
       ~config
       ~meta
+      ~runtime_id:assignment_id
       ~keeper_turn_id
       ~append_phase_gate_decision:append_phase_gate_decision_for_gate
       ~turn_state
@@ -1419,7 +1428,6 @@ let run_keeper_cycle
   in
   let failure_of_error ?deferred_runtime_lane error =
     turn_failure_of_error
-      ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta meta)
       ~fallback_boundary:Keeper_runtime_failure_route.Masc_execution
       ~exact_failure_execution:!exact_failure_execution
       ~deferred_runtime_lane

@@ -483,10 +483,12 @@ let after_failure_walking ?keeper_name ~spill ~now ~assignment_id
   | None ->
     (* No path rests and no suffix opens the next turn: the turn's input is
        still pending and the plain cadence would run it again. A failure that
-       only the clock heals is the one worth running again at once. *)
-    if Keeper_runtime_failure_route.route_is_stall failure.route
-    then Some (Turn_stalled { runtime_id = failure.runtime_id })
-    else None
+       only the clock heals is the one worth running again at once. Only a
+       runtime that ran can stall. *)
+    (match failure.runtime_id with
+     | Some runtime_id when Keeper_runtime_failure_route.route_is_stall failure.route ->
+       Some (Turn_stalled { runtime_id })
+     | Some _ | None -> None)
   | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
     Some (Continue_on_deferred_lane { next_runtime_id = runtime_id })
   | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on; basis }) ->
@@ -510,11 +512,11 @@ let after_failure_of_cycle_outcome ~now
   =
   match cycle_outcome with
   | Some (Cycle.Failed { failure; meta }) ->
-    after_failure
-      ~keeper_name:meta.name
-      ~now
-      ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-      failure
+    (match Keeper_meta_contract.runtime_route ~keeper_name:meta.name with
+     | Ok assignment_id ->
+       after_failure ~keeper_name:meta.name ~now ~assignment_id failure
+     (* Without a route there is no next dispatch. *)
+     | Error (_ : Keeper_meta_contract.missing_runtime_route) -> None)
   | Some
       (Cycle.Rested
          { rest = { Keeper_walk_rest.release_at; waiting_on; basis }
@@ -1338,6 +1340,18 @@ let reconcile_gate_continuations ~(ctx : _ context) ~(meta : keeper_meta) =
     Log.Keeper.warn ~keeper_name:meta.name "Gate continuation reconciliation: %s" detail
 ;;
 
+(* The suffix kept for the route the Keeper has now. A Keeper without a route
+   has none to walk on. *)
+let suffix_of_current_route
+      ~(deferred_runtime_lane :
+          assignment_id:string -> Keeper_walk_order.deferred_runtime_lane option)
+      ~keeper_name
+  =
+  match Keeper_meta_contract.runtime_route ~keeper_name with
+  | Ok assignment_id -> deferred_runtime_lane ~assignment_id
+  | Error (_ : Keeper_meta_contract.missing_runtime_route) -> None
+;;
+
 let run_keepalive_unified_turn
       ~(periodic_due : unit -> bool)
       ~(ctx : _ context)
@@ -1357,7 +1371,7 @@ let run_keepalive_unified_turn
        [meta]'s runtime assignment as they stand now. *)
     let wake_now (meta : keeper_meta) =
       let deferred_runtime_lane =
-        deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+        suffix_of_current_route ~deferred_runtime_lane ~keeper_name:meta.name
       in
       deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
     in
@@ -2055,15 +2069,19 @@ let run_heartbeat_loop
     let interrupt_when =
       match turn_outcome.after_failure with
       | Some (Wait_for_path_release { basis; release_at = _; waiting_on = _ }) ->
-        let assignment_id = Keeper_meta_contract.runtime_id_of_meta turn_outcome.meta in
-        let deferred_runtime_lane =
-          Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
-        in
-        let invalidated =
-          provider_wait_interrupt ~keeper_name:m.name ~dispatch_snapshot
-            ~assignment_id ~deferred_runtime_lane ~basis
-        in
-        (fun () -> invalidated ~now:(Time_compat.now ()))
+        (match Keeper_meta_contract.runtime_route ~keeper_name:m.name with
+         (* The Keeper has no route any more, so no path is left to wait
+            for. *)
+         | Error (_ : Keeper_meta_contract.missing_runtime_route) -> (fun () -> true)
+         | Ok assignment_id ->
+           let deferred_runtime_lane =
+             Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
+           in
+           let invalidated =
+             provider_wait_interrupt ~keeper_name:m.name ~dispatch_snapshot
+               ~assignment_id ~deferred_runtime_lane ~basis
+           in
+           (fun () -> invalidated ~now:(Time_compat.now ())))
       | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
         (fun () ->
           (* The verification can settle during intake, another turn or
@@ -2223,9 +2241,8 @@ let run_heartbeat_loop
                 cycle_wake
                   ~periodic_due:(periodic_due ())
                   ~deferred_runtime_lane:
-                    (deferred_runtime_lane
-                       ~assignment_id:
-                         (Keeper_meta_contract.runtime_id_of_meta meta_current))
+                    (suffix_of_current_route ~deferred_runtime_lane
+                       ~keeper_name:meta_current.name)
             ; rollover = No_rollover
             })
           else (

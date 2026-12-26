@@ -33,7 +33,7 @@ let failed_outcome ?deferred_runtime_lane route =
     { meta
     ; failure =
         { Turn.error
-        ; runtime_id = "lane-a"
+        ; runtime_id = Some "lane-a"
         ; route
         ; source_disposition = Turn.Follow_failure_route
         ; deferred_runtime_lane
@@ -76,7 +76,7 @@ let decide ?deferred_runtime_lane route =
     ~now
     ~assignment_id:"lane-a"
     { Turn.error
-    ; runtime_id = "lane-a"
+    ; runtime_id = Some "lane-a"
     ; route
     ; source_disposition = Turn.Follow_failure_route
     ; deferred_runtime_lane
@@ -497,7 +497,7 @@ let test_unmodeled_empty_completion_keeps_replay_pending () =
     Cycle.Failed
       { meta = test_meta ()
       ; failure =
-          { Turn.error; runtime_id = "lane-a"; route
+          { Turn.error; runtime_id = Some "lane-a"; route
           ; source_disposition = Turn.Follow_failure_route
           ; deferred_runtime_lane = None
           }

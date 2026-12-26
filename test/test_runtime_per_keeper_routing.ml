@@ -1,7 +1,7 @@
 (* Per-keeper LLM runtime routing via runtime.toml [[runtime.assignments]].
 
    runtime.toml is the sole SSOT for keeper→runtime
-   assignment, keyed by keeper name.  [Keeper_meta_contract.runtime_id_of_meta]
+   assignment, keyed by keeper name.  [Keeper_meta_contract.runtime_route]
    resolves a keeper's assignment via [Runtime.runtime_id_for_keeper] so it
    reaches the turn driver; an unassigned keeper falls through to
    [[runtime].default]; and the driver's [Runtime.get_runtime_by_id] returns

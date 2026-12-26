@@ -38,7 +38,6 @@ let persistent_agents_json ~keeper_names ~keeper_rows =
                  ; "runtime_canonical", field_or_null "runtime_canonical"
                  ; ( "selected_runtime_canonical"
                    , field_or_null "selected_runtime_canonical" )
-                 ; "primary_model", field_or_null "primary_model"
                  ; "next_model_hint", field_or_null "next_model_hint"
                  ; "updated_at", field_or_null "updated_at"
                  ; "created_at", field_or_null "created_at"

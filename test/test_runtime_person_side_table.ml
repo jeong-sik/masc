@@ -514,14 +514,15 @@ let test_person_side_table () =
               "Keeper_meta_contract.runtime_route_of_keeper_name returns None for unassigned"
               None
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "kp-unassigned");
+            Alcotest.(check bool)
+              "Keeper_meta_contract.runtime_route says that none is assigned"
+              true
+              (Masc.Keeper_meta_contract.runtime_route ~keeper_name:"kp-unassigned"
+               = Error Masc.Keeper_meta_contract.Runtime_unassigned);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name resolves assigned person keeper"
               (Some runtime_id_str)
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "kp-alice");
-            Alcotest.(check string)
-              "Keeper_direct_runtime_continuation.For_testing.current_assignment returns empty for unassigned"
-              ""
-              (Masc.Keeper_direct_runtime_continuation.For_testing.current_assignment "kp-unassigned");
             (* RFC §6.5: person usage never updates operator usage table or sink observer. *)
             let observer_calls = ref 0 in
             Runtime_provider_usage_window.set_record_observer (fun ~scope:_ ~observed_at:_ _ ->

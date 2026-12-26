@@ -154,11 +154,10 @@ let transition_owner_shutdown_exn
   | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
 ;;
 
-(* The autonomous keeper_cycle_decision path resolves a runtime id
-   (Keeper_meta_contract.runtime_id_of_meta -> Runtime.get_default_runtime_id),
-   which fails with no silent fallback unless a default runtime
-   is initialized. Reactive turns return before that point, so only the
-   autonomous R2b test needs this. Tolerant of an already-initialized runtime
+(* A turn asks for its Keeper's route (Keeper_meta_contract.runtime_route)
+   and ends without one unless a default runtime is initialized. Reactive
+   turns return before that point, so only the autonomous R2b test needs this.
+   Tolerant of an already-initialized runtime
    (Alcotest runs the whole binary in one process). *)
 let ensure_default_runtime () =
   let runtime_toml =

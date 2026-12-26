@@ -128,14 +128,13 @@ let test_docker_mounts () =
     Setup.docker_workspace_state_mounts;
   let config = Workspace.default_config base_path in
   let meta = keeper_meta Profile.Docker "keeper-alice" in
-  let container_root = Keeper_sandbox.container_root meta.name in
   let stores = Setup.docker_workspace_state_mount_specs ~base_path in
   Alcotest.(check int)
     "every store is mounted"
     (List.length Setup.docker_workspace_state_mounts)
     (List.length stores);
   let configuration =
-    match Setup.config_mount ~base_path ~container_root with
+    match Setup.config_mount ~base_path with
     | Some (source, (_ : string)) -> source
     | None -> Alcotest.fail "the configuration is not mounted"
   in
@@ -170,7 +169,7 @@ let test_apple_guest_mounts () =
       ~guest_size
       ~identity_host_dir
       ~environment:[]
-      ~config_mount:(Setup.config_mount ~base_path ~container_root:runtime.Record.container_root)
+      ~config_mount:(Setup.config_mount ~base_path)
       ~stable_labels:[]
   with
   | Error failure -> Alcotest.fail (Start.microvm_start_failure_message failure)

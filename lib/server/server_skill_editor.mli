@@ -195,8 +195,8 @@ val preview : base_path:string -> Skill_reference.t -> source_text:string -> (pr
 type expected_kind = Instruction_kind | Composition_kind
 
 (** Parse a new package without writing files or publishing a snapshot. This
-    validates content against the current authoring descriptors; it does not
-    reserve the package name or establish source write availability.
+    validates the source without reserving the package name or establishing
+    source write availability.
     A guided author supplies the selected kind; [None] is for source-first
     publication, where the document itself expresses the author's intent. *)
 val preview_new :

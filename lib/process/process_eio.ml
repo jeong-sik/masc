@@ -1273,7 +1273,7 @@ let run_pipeline_observed ?timeout_sec ?(report_silent_timeout = true)
     ~(first : pipeline_stage) rest : (completion * string * string, string) result =
   let timeout_stderr =
     if report_silent_timeout then timeout_stderr
-    else fun ~label:_ ~timeout_sec:_ ~stdout:_ ~stderr -> stderr
+    else fun ~timeout_sec:_ ~stdout:_ ~stderr -> stderr
   in
   let stages = first :: rest in
   let timeout_sec = validate_timeout_sec timeout_sec in

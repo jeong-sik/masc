@@ -95,13 +95,13 @@ let test_load_preview_and_publish () =
         check bool "wire keeps exact reference" true (Skill_reference.equal reference wire_ref)
       | Error _ -> fail "wire reference did not decode"));
   let edited = skill_text "Edited description." "# Edited" in
-  (match Editor.preview ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path reference ~source_text:edited with
+  (match Editor.preview ~base_path reference ~source_text:edited with
    | Error error -> fail (Editor.error_to_string error)
    | Ok preview ->
      check bool "instruction profile" true (is_instruction preview.profile);
      check bool "candidate revision changes" false
        (Skill_reference.equal reference preview.profile.reference));
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:edited ~refresh with
+  (match Editor.save ~base_path ~reference ~source_text:edited ~refresh with
    | Error error -> fail (Editor.error_to_string error)
    | Ok (Editor.Saved_and_published { preview; _ } as outcome) ->
      check bool "new exact reference" false
@@ -148,11 +148,11 @@ let test_invalid_candidate_is_never_written () =
   in
   List.iter
     (fun (label, invalid) ->
-       (match Editor.preview ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path reference ~source_text:invalid with
+       (match Editor.preview ~base_path reference ~source_text:invalid with
         | Error (Editor.Validation_failed _) -> ()
         | Error error -> fail (label ^ ": wrong preview error: " ^ Editor.error_to_string error)
         | Ok _ -> fail (label ^ ": invalid Skill passed preview"));
-       (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:invalid ~refresh with
+       (match Editor.save ~base_path ~reference ~source_text:invalid ~refresh with
         | Error (Editor.Validation_failed _) -> ()
         | Error error -> fail (label ^ ": wrong save error: " ^ Editor.error_to_string error)
         | Ok _ -> fail (label ^ ": invalid Skill was written"));
@@ -178,7 +178,7 @@ let test_invalid_new_skill_is_never_created () =
     "---\nname: different-name\ndescription: The package and name disagree.\n---\nBody\n"
   in
   (match
-     Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+     Editor.create ~expected_kind:None
        ~base_path
        ~source_id
        ~package_id:"not-created"
@@ -196,7 +196,7 @@ let test_invalid_new_skill_is_never_created () =
   ;
   let whitespace_package = "alpha " in
   (match
-     Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+     Editor.create ~expected_kind:None
        ~base_path
        ~source_id
        ~package_id:whitespace_package
@@ -219,7 +219,6 @@ let test_new_preview_writes_nothing_and_create_revalidates () =
   with_workspace @@ fun base_path ->
   let _, _, _, refresh = setup base_path ~access:"read-write" in
   let source_id = Skill_source_config.source_id_of_string "workspace" |> Result.get_ok in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
   let valid = named_skill_text "authored" "Inspect the lane twice." "# Instructions" in
   let preview = match Editor.preview_new ~expected_kind:None ~source_id ~package_id:"authored" valid with
     | Ok value -> value | Error error -> fail (Editor.error_to_string error) in
@@ -228,7 +227,7 @@ let test_new_preview_writes_nothing_and_create_revalidates () =
     (Skill_reference.content_revision_to_string preview.profile.reference.content_revision);
   check bool "preview does not create a package" false
     (Sys.file_exists (Filename.concat base_path "skills/authored"));
-  (match Editor.create ~expected_kind:None ~descriptors ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
+  (match Editor.create ~expected_kind:None ~base_path ~source_id ~package_id:"authored" ~source_text:valid ~refresh with
    | Ok (Editor.Created_and_published { preview = published; _ } as outcome) ->
      check bool "create revalidates and publishes the exact previewed revision" true
        (Skill_reference.equal published.profile.reference preview.profile.reference);
@@ -263,7 +262,7 @@ let test_external_edit_causes_revision_conflict () =
   let external_text = skill_text "External edit." "# External" in
   write_file skill_path external_text;
   let candidate = skill_text "TUI edit." "# TUI" in
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:candidate ~refresh with
+  (match Editor.save ~base_path ~reference ~source_text:candidate ~refresh with
    | Error (Editor.Revision_conflict _) -> ()
    | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
    | Ok _ -> fail "stale editor overwrote an external edit");
@@ -285,7 +284,7 @@ let test_read_only_source_rejects_save () =
      check string "wire keeps read-only source access" "read_only"
        Yojson.Safe.Util.(Editor.loaded_to_yojson loaded |> member "access" |> to_string));
   let candidate = skill_text "Edited." "# Edited" in
-  match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:candidate ~refresh with
+  match Editor.save ~base_path ~reference ~source_text:candidate ~refresh with
   | Error Editor.Source_read_only -> ()
   | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
   | Ok _ -> fail "read-only source accepted a write"
@@ -299,7 +298,7 @@ let test_oversized_candidate_is_never_written () =
   let oversized =
     skill_text "Oversized." (String.make (1_048_576 + 1) 'x')
   in
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:oversized ~refresh with
+  (match Editor.save ~base_path ~reference ~source_text:oversized ~refresh with
    | Error (Editor.Source_too_large _) -> ()
    | Error error -> fail ("wrong error: " ^ Editor.error_to_string error)
    | Ok _ -> fail "oversized Skill was written");
@@ -317,7 +316,7 @@ let test_saved_but_unpublished_is_explicit () =
   let skill_path, _, reference, _ = setup base_path ~access:"read-write" in
   let edited = skill_text "Edited description." "# Edited" in
   let refresh () = Error "injected publication failure" in
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:edited ~refresh with
+  (match Editor.save ~base_path ~reference ~source_text:edited ~refresh with
    | Ok (Editor.Saved_but_unpublished { reason; _ } as outcome) ->
      check string "failure is preserved" "injected publication failure" reason;
      let wire = Editor.save_outcome_to_yojson outcome in
@@ -386,15 +385,14 @@ let test_missing_writable_source_is_discoverable_without_initializing_it () =
     (Sys.file_exists (Filename.concat base_path "read-only"));
   let source_id = match Skill_source_config.source_id_of_string "first" with
     | Ok source_id -> source_id | Error detail -> fail detail in
-  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
-  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind) ~descriptors
+  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind)
     ~base_path ~source_id ~package_id:"first-skill" ~source_text:"invalid" ~refresh with
    | Error (Editor.Validation_failed _) -> ()
    | Error error -> fail (Editor.error_to_string error)
    | Ok _ -> fail "invalid source initialized a package");
   check bool "validation precedes source initialization" false (Sys.file_exists future);
   let source_text = named_skill_text "first-skill" "The first procedure." "# Check evidence" in
-  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind) ~descriptors
+  (match Editor.create ~expected_kind:(Some Editor.Instruction_kind)
     ~base_path ~source_id ~package_id:"first-skill" ~source_text ~refresh with
    | Ok (Editor.Created_and_published { preview; _ }) ->
      (match Editor.load ~base_path preview.profile.reference with
@@ -425,7 +423,7 @@ let test_create_publishes_without_host_path_input () =
    | Ok _ -> fail "expected one writable source"
    | Error error -> fail (Editor.error_to_string error));
   (match
-     Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+     Editor.create ~expected_kind:None
        ~base_path
        ~source_id
        ~package_id:"generated"
@@ -440,7 +438,7 @@ let test_create_publishes_without_host_path_input () =
   let persisted = Filename.concat base_path "skills/generated/SKILL.md" in
   check bool "created package" true (Sys.file_exists persisted);
   (match
-     Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+     Editor.create ~expected_kind:None
        ~base_path
        ~source_id
        ~package_id:"generated"
@@ -502,7 +500,7 @@ let test_create_behind_an_earlier_source_names_the_winner () =
     | Error detail -> fail detail
   in
   let create package_id =
-    Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+    Editor.create ~expected_kind:None
       ~base_path
       ~source_id
       ~package_id
@@ -626,7 +624,7 @@ let test_delete_removes_empty_package_and_id_is_reusable () =
   in
   let recreated = skill_text "Recreated." "# Recreated" in
   (match
-     Editor.create ~expected_kind:None ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ())
+     Editor.create ~expected_kind:None
        ~base_path
        ~source_id
        ~package_id:"sample"
@@ -692,7 +690,7 @@ let test_delete_stale_published_revision_does_not_mutate () =
   with_workspace @@ fun base_path ->
   let skill_path, _, reference, refresh = setup base_path ~access:"read-write" in
   let replacement = skill_text "Published replacement." "# Replacement" in
-  (match Editor.save ~descriptors:(Masc.Keeper_tool_descriptor.all_descriptors ()) ~base_path ~reference ~source_text:replacement ~refresh with
+  (match Editor.save ~base_path ~reference ~source_text:replacement ~refresh with
    | Ok (Editor.Saved_and_published _) -> ()
    | Error error -> fail (Editor.error_to_string error)
    | Ok (Unchanged _ | Saved_but_unpublished _) ->

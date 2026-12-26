@@ -86,6 +86,8 @@ import { releaseAllViewStreams, getActiveViewStreamKey } from '../../core/view-s
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { toolResultMarkdownPreview } from './chat-blocks'
+import { resolveCopy } from '../../lib/copy'
+import { KEEPER_ACTION } from './keeper-action-words'
 import { KeeperHeader } from './keeper-header'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperPortraitCandleTab } from './keeper-portrait-candle-tab'
@@ -4999,23 +5001,45 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('현재 턴 중단')
     expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r3.unmount()
+  })
 
-    const offered = (overrides: Partial<KeeperRosterItem>) => {
-      const r = render(
-        html`<${KeeperHeader} keeper=${makeRosterKeeper(overrides)} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
-      )
-      const names = ['켜기', '이어서 하기', '잠시 멈추기'].filter((name) => r.queryByRole('button', { name }) !== null)
-      r.unmount()
-      return names
+  it.each([
+    { phase: 'crashed', paused: false, action: 'start' },
+    { phase: 'stopped', paused: false, action: 'start' },
+    { phase: 'paused', paused: true, action: 'resume' },
+    { phase: 'draining', paused: false, action: 'pause' },
+    { phase: 'restarting', paused: false, action: 'pause' },
+    { phase: 'draining', paused: true, action: null },
+    { phase: 'restarting', paused: true, action: null },
+  ] as const)('dispatches only the allowed lane action for $phase with paused=$paused', async ({ phase, paused, action }) => {
+    // Health and status do not distinguish a stopped Keeper from one still draining.
+    const keeper = makeRosterKeeper({ phase, paused, keepalive_running: false, status: 'offline', health: 'offline' })
+    const writes: { path: string; body: unknown }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (init?.method === 'POST') {
+        writes.push({ path: String(input), body: JSON.parse(String(init.body)) })
+      }
+      return Response.json({})
+    })
+    const refreshed = vi.fn()
+    const view = render(
+      html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refreshed} onDeleted=${vi.fn()} />`,
+    )
+    const actions = ['start', 'resume', 'pause'] as const
+    const offered = actions.filter(kind => view.queryByRole('button', { name: resolveCopy(KEEPER_ACTION[kind]) }) !== null)
+    expect(offered).toEqual(action === null ? [] : [action])
+    if (action === null) {
+      expect(writes).toEqual([])
+      expect(refreshed).not.toHaveBeenCalled()
+      return
     }
-    // The status and health of every phase but running read "offline".
-    const notRunning = { keepalive_running: false, status: 'offline', health: 'offline', paused: false }
-    expect(offered({ ...notRunning, phase: 'crashed' })).toEqual(['켜기'])
-    expect(offered({ ...notRunning, phase: 'stopped' })).toEqual(['켜기'])
-    // The server starts or resumes no Keeper that is still draining or restarting.
-    for (const phase of ['draining', 'restarting']) {
-      expect(offered({ ...notRunning, phase })).toEqual(['잠시 멈추기'])
-      expect(offered({ ...notRunning, phase, paused: true })).toEqual([])
+    fireEvent.click(view.getByRole('button', { name: resolveCopy(KEEPER_ACTION[action]) }))
+    await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1))
+    const path = `/api/v1/keepers/${encodeURIComponent(keeper.name)}`
+    if (action === 'start') expect(writes).toEqual([{ path: `${path}/boot`, body: {} }])
+    else {
+      const body = action === 'resume' ? { action, operator_operation_id: expect.any(String) } : { action }
+      expect(writes).toEqual([{ path: `${path}/directive`, body }])
     }
   })
 

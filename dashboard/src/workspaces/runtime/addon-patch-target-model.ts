@@ -125,7 +125,7 @@ export function targetProblem(draft: PatchbayPatch, cable: PatchbayCable, snapsh
 export type SaveNotice = { kind: 'refused' | 'reload' | 'read_back'; message: string }
 
 type SaveResult =
-  | { kind: 'saved'; snapshot: PatchbaySnapshot }
+  | { kind: 'saved'; snapshot: PatchbaySnapshot; patch: PatchbayPatch }
   | SaveNotice
   | { kind: 'cancelled' }
 
@@ -225,7 +225,7 @@ export async function saveTargets(
         const saved = after.value.patches.find(p => p.id === draft.id)
         if (saved?.revision !== receipt.revision || saved.toml !== reviewed.toml || !sameDocument(saved, draft)
           || !stillOffered(source, initial, after.value, base, draft, 'after')) return recheck
-        return { kind: 'saved', snapshot: after.value }
+        return { kind: 'saved', snapshot: after.value, patch: saved }
       }
     }
   } catch {

@@ -7,7 +7,7 @@ import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/p
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
 import { keeperGroupLabel, type KeeperGroupName } from '../../lib/keeper-group'
-import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../lanes/patchbay-address'
+import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import type { dragProps } from '../models/dragging'
 import { groupIdFrom } from './keeper-group-moves'
 import { rosterGroupKey } from './keeper-roster-groups'

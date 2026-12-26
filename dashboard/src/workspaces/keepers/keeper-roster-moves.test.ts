@@ -16,7 +16,7 @@ import { KeeperRoster } from './keeper-roster'
 import { closedRosterGroups } from './keeper-roster-groups'
 import type { KeeperRosterItem } from './types'
 
-type SetGroup = NonNullable<GroupMoveTransport['setKeeperGroup']>
+type SetGroup = GroupMoveTransport['setKeeperGroup']
 
 const keeper = (name: string, group: string | null, owner: string | null): KeeperRosterItem => ({
   name, ownership: owner === null ? { kind: 'operator' } : { kind: 'person', ownerAccountId: owner }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
@@ -45,7 +45,7 @@ function open(setKeeperGroup?: SetGroup, personal: readonly string[] = []) {
       onSelectKeeper=${(name: string) => { onSelect(name); setSelected(name) }}
       onCreatedKeeper=${vi.fn()}
       onGroupsChanged=${async () => { setRoster(read()) }}
-      moveTransport=${{ setKeeperGroup: save, saveGroup: vi.fn() }}
+      moveTransport=${{ setKeeperGroup: save, createKeeperGroup: vi.fn() }}
     />`
   }
   const view = render(html`<${Screen} />`)

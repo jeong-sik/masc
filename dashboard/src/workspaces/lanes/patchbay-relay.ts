@@ -7,13 +7,7 @@
  * Zero unsafe `as T` casts; unknown enum `%future added value` fails closed.
  */
 
-import {
-  commitMutation,
-  graphql,
-  readInlineData,
-  type GraphQLTaggedNode,
-  type MutationParameters,
-} from 'relay-runtime'
+import { graphql, readInlineData } from 'relay-runtime'
 import type { PatchbayCablePassagesQuery } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { PatchbayRelayCancelCheckRunMutation } from '../../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
@@ -41,16 +35,12 @@ import type {
 import type { PatchbayRelayReseatQuery } from '../../__generated__/PatchbayRelayReseatQuery.graphql'
 import type { PatchbayRelaySaveKeeperGroupMutation } from '../../__generated__/PatchbayRelaySaveKeeperGroupMutation.graphql'
 import type { PatchbayRelaySavePatchMutation } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
-import type { PatchbayRelaySetKeeperGroupMutation } from '../../__generated__/PatchbayRelaySetKeeperGroupMutation.graphql'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import {
-  fetchRelayQuery,
-  RelayTransportError,
-} from '../../core/relay-environment'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { splitInJack, splitOutJack, type JackParts } from './patchbay-address'
-import { getPatchbayEnvironment } from './patchbay-environment'
+import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../../api/patchbay-environment'
+import { setKeeperGroup } from '../../api/patchbay-relay'
 import { decodeCablePassages, patchbayCablePassagesQuery, type ReadCablePassages } from './patchbay-cable-passages'
 import {
   decodeDockOutcome,
@@ -143,12 +133,6 @@ export type DeleteGroupOutcome =
   | { readonly kind: 'validation_failure'; readonly reason: string }
   | { readonly kind: 'authority_denied'; readonly reason: string }
 
-export type SetKeeperGroupOutcome =
-  | { readonly kind: 'updated'; readonly keeperName: string; readonly groupId: string | null }
-  | { readonly kind: 'group_not_found'; readonly reason: string }
-  | { readonly kind: 'keeper_not_found'; readonly reason: string }
-  | { readonly kind: 'validation_failure'; readonly reason: string }
-
 export interface GenerateLaneCoverInput {
   readonly title: string
   readonly archetype: LaneArchetype | null
@@ -187,7 +171,7 @@ export interface PatchbayTransport {
   readonly deletePatch: (id: string, expectedRevision: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
-  readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
+  readonly setKeeperGroup?: typeof setKeeperGroup
   /** Asks a group check run to stop, as the operator. A transport without it shows runs without a stop button. */
   readonly cancelCheckRun?: (runId: string) => Promise<Result<CancelCheckRunOutcome, ApiError>>
   readonly generateLaneCover?: (input: GenerateLaneCoverInput) => Promise<Result<GenerateLaneCoverOutcome, ApiError>>
@@ -682,27 +666,6 @@ const patchbayCancelCheckRunMutation = graphql`
   }
 `
 
-const patchbaySetKeeperGroupMutation = graphql`
-  mutation PatchbayRelaySetKeeperGroupMutation($groupId: String, $keeperName: String!) {
-    setKeeperGroup(groupId: $groupId, keeperName: $keeperName) {
-      __typename
-      ... on SetKeeperGroupSuccess {
-        keeperName
-        groupId
-      }
-      ... on KeeperGroupNotFound {
-        id
-      }
-      ... on KeeperProfileNotFound {
-        keeperName
-      }
-      ... on KeeperGroupValidationFailure {
-        reason
-      }
-    }
-  }
-`
-
 const patchbayGenerateLaneCoverMutation = graphql`
   mutation PatchbayRelayGenerateLaneCoverMutation(
     $archetype: PatchbayLaneArchetype
@@ -728,17 +691,6 @@ const patchbayGenerateLaneCoverMutation = graphql`
 // tagged fragment literals identically to the imported fragment artifacts.
 void patchbayRelayGroupFragment
 void patchbayRelayPatchFragment
-
-function failClosedDecode(message: string, cause?: unknown): ApiError {
-  return {
-    kind: 'decode',
-    status: 200,
-    code: 'decode_failed',
-    message,
-    retryable: false,
-    ...(cause !== undefined ? { cause } : {}),
-  }
-}
 
 function mapMemberStatus(raw: string): PatchbayMemberStatus {
   if (raw === 'IDLE' || raw === 'BUSY' || raw === 'STOPPED') return raw
@@ -1248,63 +1200,6 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
   }
 }
 
-function commitRelayMutation<TMutation extends MutationParameters>(
-  mutation: GraphQLTaggedNode,
-  variables: TMutation['variables'],
-): Promise<Result<TMutation['response'], ApiError>> {
-  const startEpoch = currentSessionEpoch()
-  const environment = getPatchbayEnvironment()
-  return new Promise<Result<TMutation['response'], ApiError>>((resolvePromise) => {
-    commitMutation<TMutation>(environment, {
-      mutation,
-      variables,
-      onCompleted(response, errors) {
-        if (!isEpochCurrent(startEpoch)) {
-          resolvePromise(
-            err({
-              kind: 'epoch_stale',
-              status: null,
-              code: 'epoch_stale',
-              message: 'Session changed during mutation',
-              retryable: false,
-            }),
-          )
-          return
-        }
-        if (errors && errors.length > 0) {
-          resolvePromise(
-            err({
-              kind: 'server',
-              status: 200,
-              code: 'graphql_error',
-              message: errors[0]?.message ?? 'GraphQL mutation error',
-              retryable: false,
-            }),
-          )
-          return
-        }
-        resolvePromise(ok(response))
-      },
-      onError(error) {
-        if (error instanceof RelayTransportError) {
-          resolvePromise(err(error.apiError))
-          return
-        }
-        resolvePromise(
-          err({
-            kind: 'decode',
-            status: null,
-            code: 'relay_error',
-            message: error.message,
-            retryable: false,
-            cause: error,
-          }),
-        )
-      },
-    })
-  })
-}
-
 export const defaultPatchbayTransport: PatchbayTransport = {
   async loadSnapshot(signal) {
     const res = await fetchRelayQuery<PatchbayRelayQuery>(
@@ -1321,7 +1216,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async savePatch(id, toml, createOnly, expectedRevision) {
-    const res = await commitRelayMutation<PatchbayRelaySavePatchMutation>(
+    const res = await commitPatchbayMutation<PatchbayRelaySavePatchMutation>(
       patchbaySavePatchMutation,
       { id, toml, createOnly, expectedRevision },
     )
@@ -1360,7 +1255,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async deletePatch(id, expectedRevision) {
-    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(
+    const res = await commitPatchbayMutation<PatchbayRelayDeletePatchMutation>(
       patchbayDeletePatchMutation, { id, expectedRevision },
     )
     if (!res.ok) return res
@@ -1382,7 +1277,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async saveGroup(input) {
-    const res = await commitRelayMutation<PatchbayRelaySaveKeeperGroupMutation>(patchbaySaveKeeperGroupMutation, {
+    const res = await commitPatchbayMutation<PatchbayRelaySaveKeeperGroupMutation>(patchbaySaveKeeperGroupMutation, {
       id: input.id,
       createOnly: input.createOnly,
       name: input.name,
@@ -1423,7 +1318,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async deleteGroup(id) {
-    const res = await commitRelayMutation<PatchbayRelayDeleteKeeperGroupMutation>(patchbayDeleteKeeperGroupMutation, { id })
+    const res = await commitPatchbayMutation<PatchbayRelayDeleteKeeperGroupMutation>(patchbayDeleteKeeperGroupMutation, { id })
     if (!res.ok) return res
     const payload = res.value.deleteKeeperGroup
     switch (payload.__typename) {
@@ -1440,33 +1335,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async setKeeperGroup(keeperName, groupId) {
-    const res = await commitRelayMutation<PatchbayRelaySetKeeperGroupMutation>(
-      patchbaySetKeeperGroupMutation,
-      { groupId, keeperName },
-    )
-    if (!res.ok) return res
-    const payload = res.value.setKeeperGroup
-    switch (payload.__typename) {
-      case 'SetKeeperGroupSuccess':
-        return ok({
-          kind: 'updated',
-          keeperName: payload.keeperName,
-          groupId: payload.groupId ?? null,
-        })
-      case 'KeeperGroupNotFound':
-        return ok({ kind: 'group_not_found', reason: `그룹을 찾을 수 없습니다: ${payload.id}` })
-      case 'KeeperProfileNotFound':
-        return ok({ kind: 'keeper_not_found', reason: `Keeper를 찾을 수 없습니다: ${payload.keeperName}` })
-      case 'KeeperGroupValidationFailure':
-        return ok({ kind: 'validation_failure', reason: payload.reason })
-      default:
-        return err(failClosedDecode(`Unknown SetKeeperGroupResult: ${payload.__typename}`))
-    }
-  },
+  setKeeperGroup,
 
   async cancelCheckRun(runId) {
-    const res = await commitRelayMutation<PatchbayRelayCancelCheckRunMutation>(patchbayCancelCheckRunMutation, { runId })
+    const res = await commitPatchbayMutation<PatchbayRelayCancelCheckRunMutation>(patchbayCancelCheckRunMutation, { runId })
     if (!res.ok) return res
     const answer = res.value.cancelCheckRun
     switch (answer) {
@@ -1482,7 +1354,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async generateLaneCover(input) {
-    const res = await commitRelayMutation<PatchbayRelayGenerateLaneCoverMutation>(
+    const res = await commitPatchbayMutation<PatchbayRelayGenerateLaneCoverMutation>(
       patchbayGenerateLaneCoverMutation,
       {
         archetype: toGraphqlLaneArchetype(input.archetype),

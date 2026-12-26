@@ -240,6 +240,7 @@ describe('workspaces/infra', () => {
                 unlisted_keepers: [],
                 summary: { kept: 5, reclaim_candidates: 2, reclaimed: 0, reclaim_failed: 0 },
               },
+              left_volumes: { count: 3, size_bytes: 42 * 1024 ** 3, size_unknown: 0, records_not_read: 0 },
             },
             host_storage: { masc_root: '/srv/.masc', mode: 'observation_only', status: 'ok', health_status: 'healthy' },
             unobserved_reasons: [{ scope: 'ssh_active_sessions', reason: 'multiplexer telemetry disabled' }],
@@ -293,6 +294,8 @@ describe('workspaces/infra', () => {
     expect(volumes).toContain('2')
     expect(volumes).toContain('5')
     expect(volumes).toContain('3시간 전')
+    // Each count names the tool that deletes it: the volume GC does not touch the volumes Keepers left.
+    expect(volumes).toMatch(/masc_sandbox_volume_gc.*옛 볼륨 3개 · 42\.0 GiB.*masc_sandbox_old_volumes/s)
     expect(container.querySelector('[data-testid="sandbox-cleanup-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
     const cleanup = container.querySelector('[data-testid="sandbox-cleanup-body"]')!.textContent
     expect(cleanup).toContain('slow-keeper')

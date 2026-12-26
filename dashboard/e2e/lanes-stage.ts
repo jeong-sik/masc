@@ -159,10 +159,21 @@ async function refreshAsk(partial: boolean) {
   }
   await settle()
 }
+async function rename(title: string, delivered?: number | null) {
+  const scene = facts.peek(), current = scene.flows?.[0]
+  if (!current) throw new Error('expected at least one flow')
+  const target = { kind: 'flow', id: current.id } as const
+  facts.value = { ...scene, flows: scene.flows?.map(flow => flow.id !== current.id ? flow : {
+    ...flow, name: title, delivered: delivered === undefined ? flow.delivered : delivered,
+  }) ?? null }
+  lit.value = target
+  await settle()
+  return { target, box: drawing?.box(target) ?? null, errors }
+}
 async function advanceClock() {
   const before = frameTimes.length
   wall.value++
   await settle()
   return frameTimes.length - before
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, advanceClock, slots: DAY_SLOTS } })
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), entries: Object.entries(LOOKS).map(([id,item]) => ({id, name:item.name})), show, measure, settle, reveal, refreshAsk, rename, advanceClock, slots: DAY_SLOTS } })

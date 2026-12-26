@@ -25,8 +25,10 @@
     {b The call.} One turn of the client of the Runtime:
     - Claude Code: {!Runtime_claude_code.run_turn} in the posture of
       {!Runtime_claude_command.default_config}: no built-in tool but the lookup
-      of deferred tools, no MCP server of MASC, and the client's own system
-      prompt.
+      of deferred tools and no MCP server of MASC. The authorized Keeper's
+      instructions follow the client's own system prompt on each request,
+      including a resume. An unreadable definition stops the turn before a
+      conversation or message is recorded.
     - Codex: {!Runtime_codex_app_server.run_turn} on an [Ephemeral] thread,
       in the posture of {!Runtime_codex_config.default_config}:
       read-only permissions with no shell, no tool of MASC, and the client's

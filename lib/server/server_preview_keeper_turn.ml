@@ -328,6 +328,7 @@ let call_claude
       ~env
       ~keeper_id
       ~engine_name
+      ~instructions
       ~runtime
       ~(execution : Runtime_execution.claude_code)
       ~account
@@ -367,6 +368,7 @@ let call_claude
     { (Runtime_claude_command.default_config ~cwd) with
       cli_path = execution.cli_path
     ; model = execution.model
+    ; system_prompt = Some (Runtime_claude_command.Append_for_turn instructions)
     ; admission_timeout_s = Float.min admission_window_s execution.timeout_s
     ; autocompact_window = Some autocompact_window
     }
@@ -544,10 +546,21 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
              match prepared.Login.runtime.Runtime_instance.execution with
              | Runtime_execution.Claude_code execution ->
                let* account = authorize execution.account_home in
+               (* The owner's log record names the definition. Read it before
+                  opening a conversation or recording the user's message. *)
+               let* instructions =
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   Person_keeper_declaration.instructions ~base_path ~engine_name)
+                 |> Result.map_error (fun failure ->
+                   logged ~keeper_id (Person_keeper_declaration.error_message failure);
+                   E.Server_unavailable
+                     "The Keeper's instructions could not be read. Check its definition before trying again.")
+               in
                call_claude
                  ~env
                  ~keeper_id
                  ~engine_name
+                 ~instructions
                  ~runtime:prepared.Login.runtime
                  ~execution
                  ~account

@@ -116,6 +116,13 @@ type error =
     [<engine_name>.toml] in {!Config_dir_resolver.keepers_dir_for_base_path}. *)
 val path_for : base_path:string -> engine_name:string -> (string, error) result
 
+(** Read the same declaration that creation checks, including the name its
+    owner gave the Keeper. The caller must authorize the turn first and use
+    the engine name from that owner's record. Missing or unreadable files
+    never supply default instructions. *)
+val instructions :
+  base_path:string -> engine_name:Authz_types.Engine_name.t -> (string, error) result
+
 (** Give [engine_name] this declaration, unless it has one.
 
     A file that is there is never replaced. It is read with the engine's loader

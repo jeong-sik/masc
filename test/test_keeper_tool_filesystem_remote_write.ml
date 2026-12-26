@@ -44,13 +44,7 @@ let read_file path =
     (fun () -> really_input_string ic (in_channel_length ic))
 ;;
 
-let read_script =
-  match Keeper_tool_filesystem_remote_write.read_source_argv ~remote_path:"x" with
-  | _ :: _ :: script :: _ -> script
-  | _ -> failwith "read_source_argv has no script"
-;;
-
-let declared_read_script =
+let source_read_script =
   match Keeper_sandbox_read_backend.confined_read_argv
           ~confined:{ path = "/app/example"; root = "/app" } Whole_file with
   | _ :: _ :: script :: _ -> script
@@ -96,8 +90,7 @@ let stub_main () =
   | Ok (request, _stdin) ->
     let is_source_read =
       match request.argv with
-      | _ :: _ :: script :: _ ->
-        String.equal script read_script || String.equal script declared_read_script
+      | _ :: _ :: script :: _ -> String.equal script source_read_script
       | _ -> false
     in
     if is_source_read
@@ -115,7 +108,11 @@ let stub_main () =
         exit 0)
       else (
         write_all Unix.stderr
-          (trailer ~exit:Keeper_tool_filesystem_remote_write.patch_source_missing_exit ());
+          (trailer
+             ~exit:
+               (Keeper_sandbox_read_backend.confined_open_exit
+                  Keeper_sandbox_read_backend.Path_missing)
+             ());
         exit 0))
     else (
       save (frame_path ^ ".write") frame;
@@ -141,6 +138,10 @@ let stub_main () =
       | "unavailable" ->
         write_all Unix.stderr
           (trailer ~exit:Keeper_tool_filesystem_remote_write.declared_root_unresolved_exit ());
+        exit 0
+      | "append unfinished" ->
+        write_all Unix.stderr
+          (trailer ~exit:Keeper_tool_filesystem_remote_write.append_in_place_failed_exit ());
         exit 0
       | "killed" ->
         write_all Unix.stderr (trailer ~signal:9 ());
@@ -265,7 +266,8 @@ let member key (result : Keeper_tool_execution.t) =
   Yojson.Safe.Util.member key (Yojson.Safe.from_string result.raw_output)
 ;;
 
-let remote_target = "/masc-work/keeper-a/src/a.ml"
+let remote_root = "/masc-work/keeper-a"
+let remote_target = remote_root ^ "/src/a.ml"
 
 let test_overwrite_sends_content_on_stdin () =
   with_eio @@ fun () ->
@@ -284,7 +286,8 @@ let test_overwrite_sends_content_on_stdin () =
     (Option.is_some result.file_change_evidence);
   let request, stdin = write_frame f in
   check (list string) "atomic replace payload at the translated path"
-    (Keeper_tool_filesystem_remote_write.write_argv ~mode:Replace_whole ~remote_path:remote_target)
+    (Keeper_tool_filesystem_remote_write.write_argv ~mode:Replace_whole ~root:remote_root
+       ~remote_path:remote_target)
     request.argv;
   check string "content travels on stdin" "hello\n" stdin;
   check string "runs from the keeper root" "/masc-work/keeper-a" request.cwd
@@ -323,7 +326,8 @@ let test_append_uses_the_append_payload () =
     (Option.is_none result.file_change_evidence);
   let request, stdin = write_frame f in
   check (list string) "append payload"
-    (Keeper_tool_filesystem_remote_write.write_argv ~mode:Append_tail ~remote_path:remote_target)
+    (Keeper_tool_filesystem_remote_write.write_argv ~mode:Append_tail ~root:remote_root
+       ~remote_path:remote_target)
     request.argv;
   check string "content" "tail\n" stdin
 ;;
@@ -341,11 +345,20 @@ let test_patch_reads_then_replaces () =
   check bool "completed" true (completed result);
   check bool "mode" true (member "mode" result = `String "patch");
   check bool "edit evidence" true (Option.is_some result.file_change_evidence);
+  let read_request, _ =
+    match Exec_ssh_protocol.decode_request (read_file (f.frame_path ^ ".read")) with
+    | Ok decoded -> decoded
+    | Error error -> fail error
+  in
+  check (list string) "the source is read inside the Keeper's folder"
+    (Keeper_sandbox_read_backend.confined_read_argv
+       ~confined:{ path = remote_target; root = remote_root } Whole_file)
+    read_request.argv;
   let request, stdin = write_frame f in
   check (list string) "patched content replaces the source that was read"
     (Keeper_tool_filesystem_remote_write.write_argv
        ~mode:(Replace_source { source_bytes = String.length source })
-       ~remote_path:remote_target)
+       ~root:remote_root ~remote_path:remote_target)
     request.argv;
   check string "patched body" "let x = 2\nlet y = 1\n" stdin
 ;;
@@ -476,6 +489,38 @@ let test_endpoint_failure_is_a_runtime_failure () =
   check bool "runtime failure" true (failed_as Tool_result.Runtime_failure result);
   check bool "carries the endpoint's stderr" true
     (Astring.String.is_infix ~affix:"No space left" result.raw_output)
+;;
+
+(* The endpoint may find that a name in the Keeper's folder is not a place in it,
+   or that it is a folder: the call is wrong, not the endpoint. A payload that
+   ends before its rename wrote no file, and the failure says so. Text that was
+   on its way into the file itself, and a killed command, prove nothing. *)
+let test_a_failed_write_in_the_keepers_folder_says_what_is_known () =
+  with_eio @@ fun () ->
+  List.iter
+    (fun (stub, mode, class_, effect_disposition) ->
+       let result =
+         handle (fixture ~mode:stub)
+           [ "path", `String "app/config.py"; "mode", `String mode; "content", `String "x" ]
+       in
+       check bool (stub ^ " has its own class") true (failed_as class_ result);
+       check bool (stub ^ " says what is known of the file") true
+         (result.failure_effect_disposition = effect_disposition);
+       check bool (stub ^ " says that nothing was written only when that is known")
+         (effect_disposition = Tool_result.Proven_pre_effect)
+         (List.exists
+            (fun affix -> Astring.String.is_infix ~affix result.raw_output)
+            [ "No file was written"; "Nothing was written" ]);
+       check bool "no write is recorded" true (Option.is_none result.file_change_evidence))
+    [ "escape", "overwrite", Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
+    ; "replaced", "overwrite", Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
+    ; "unavailable", "append", Tool_result.Runtime_failure, Tool_result.Proven_pre_effect
+    ; "fail", "append", Tool_result.Runtime_failure, Tool_result.Proven_pre_effect
+    ; ( "append unfinished", "append", Tool_result.Runtime_failure
+      , Tool_result.Effect_outcome_unknown )
+    ; "killed", "append", Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+    ; "rename killed", "overwrite", Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+    ]
 ;;
 
 let test_jail_and_mode_are_enforced_before_any_payload () =
@@ -1075,7 +1120,7 @@ let test_patch_payload_replaces_only_a_source_as_long_as_the_read () =
   skip_on_macos_without_the_payload_forms ();
   let source = "one two three" in
   let check_payload name argv_of =
-    let dir = temp_dir () in
+    let dir = Unix.realpath (temp_dir ()) in
     let file = Filename.concat dir "a.txt" in
     save file source;
     let payload source_bytes =
@@ -1091,11 +1136,70 @@ let test_patch_payload_replaces_only_a_source_as_long_as_the_read () =
       (payload (String.length source) = Unix.WEXITED 0);
     check string (name ^ ": with the patched bytes") "patched" (read_file file)
   in
-  check_payload "Keeper tree" (fun ~dir:_ ~file mode ->
-    Keeper_tool_filesystem_remote_write.write_argv ~mode ~remote_path:file);
+  check_payload "Keeper tree" (fun ~dir ~file mode ->
+    Keeper_tool_filesystem_remote_write.write_argv ~mode ~root:dir ~remote_path:file);
   check_payload "declared root" (fun ~dir ~file mode ->
     Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode ~endpoint_path:file
       ~roots:[ dir ])
+;;
+
+(* No Gate is asked for a write in the Keeper's folder, so its payload stays in
+   that folder. A folder as the target is refused, and a link there means what
+   it means to the host handler. *)
+let test_a_write_in_the_keepers_folder_stays_in_it () =
+  skip_on_macos_without_the_payload_forms ();
+  let base = Unix.realpath (temp_dir ()) in
+  let root = Filename.concat base "keeper-a" in
+  let shared = Filename.concat base "shared" in
+  let in_root name = Filename.concat root name in
+  List.iter (fun dir -> Unix.mkdir dir 0o700) [ root; shared; in_root "docs" ];
+  let shared_file = Filename.concat shared "config.py" in
+  save shared_file "original";
+  Unix.symlink shared (in_root "app");
+  Unix.symlink shared_file (in_root "out.txt");
+  save (in_root "notes.md") "notes";
+  Unix.symlink "notes.md" (in_root "link.md");
+  let payload mode name =
+    run_payload ~stdin:"+text"
+      (Keeper_tool_filesystem_remote_write.write_argv ~mode ~root ~remote_path:(in_root name))
+  in
+  let refused = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit in
+  let written = Unix.WEXITED 0 in
+  let patch_of source =
+    Keeper_tool_filesystem_remote_write.Replace_source { source_bytes = String.length source }
+  in
+  let is_link name = (Unix.lstat (in_root name)).Unix.st_kind = Unix.S_LNK in
+  List.iter
+    (fun (name, mode) ->
+      check bool (name ^ " on a folder") true (payload mode "docs" = refused);
+      check (array string) (name ^ " leaves nothing in the folder") [||]
+        (Sys.readdir (in_root "docs"));
+      check bool (name ^ " through a linked folder") true (payload mode "app/config.py" = refused);
+      check bool (name ^ " in a new folder behind the link") true
+        (payload mode "app/new/deep.txt" = refused))
+    Keeper_tool_filesystem_remote_write.
+      [ "Overwrite", Replace_whole; "Patch", patch_of "original"; "Append", Append_tail ];
+  check bool "Patch of a link that leads out" true
+    (payload (patch_of "original") "out.txt" = refused);
+  check bool "Append to a link that leads out" true (payload Append_tail "out.txt" = refused);
+  check (array string) "nothing is made outside" [| "config.py" |] (Sys.readdir shared);
+  check string "the file outside keeps its bytes" "original" (read_file shared_file);
+  Unix.link shared_file (in_root "hard.py");
+  check bool "Append to a hard link" true (payload Append_tail "hard.py" = written);
+  check string "adds to the name in the folder" "original+text" (read_file (in_root "hard.py"));
+  check string "and not to the file outside" "original" (read_file shared_file);
+  check bool "Append to a link in the folder" true (payload Append_tail "link.md" = written);
+  check string "adds to the file it leads to" "notes+text" (read_file (in_root "notes.md"));
+  check bool "Patch of that link" true (payload (patch_of "notes+text") "link.md" = written);
+  check string "replaces the file it leads to" "+text" (read_file (in_root "notes.md"));
+  check bool "and keeps the link" true (is_link "link.md");
+  save (in_root "notes.md") "notes";
+  check bool "Overwrite of that link" true (payload Replace_whole "link.md" = written);
+  check bool "puts a file in its place" false (is_link "link.md");
+  check string "with the bytes" "+text" (read_file (in_root "link.md"));
+  check string "and leaves the file it led to" "notes" (read_file (in_root "notes.md"));
+  check bool "a new file in a new folder" true (payload Replace_whole "src/new/a.ml" = written);
+  check string "is written" "+text" (read_file (in_root "src/new/a.ml"))
 ;;
 
 let executable_on_path name =
@@ -1271,24 +1375,22 @@ let test_declared_payload_does_not_write_through_a_later_link () =
 
 (* A step that fails after the new file was made takes that file away again, so
    a write that is tried once more does not leave one more behind each time. *)
-let test_declared_payload_that_fails_leaves_nothing_behind () =
+let test_payload_that_fails_leaves_nothing_behind () =
   skip_on_macos_without_the_payload_forms ();
-  let app = temp_dir () in
+  let app = Unix.realpath (temp_dir ()) in
   let target = Filename.concat app "out.txt" in
   let check_payload what ~env ~exit ~bytes =
     List.iter
-      (fun mode ->
+      (fun argv ->
          save target "original";
-         check bool what true
-           (run_payload ~env ~stdin:"x"
-              (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
-                 ~endpoint_path:target ~roots:[ app ])
-            = Unix.WEXITED exit);
+         check bool what true (run_payload ~env ~stdin:"x" argv = Unix.WEXITED exit);
          check bool "the file holds what it should" true (List.mem (read_file target) bytes);
          check (array string) "and stands alone in its folder" [| "out.txt" |] (Sys.readdir app))
-      [ Keeper_tool_filesystem_remote_write.Replace_whole
-      ; Keeper_tool_filesystem_remote_write.Append_tail
-      ]
+      Keeper_tool_filesystem_remote_write.
+        [ declared_root_write_argv ~mode:Replace_whole ~endpoint_path:target ~roots:[ app ]
+        ; declared_root_write_argv ~mode:Append_tail ~endpoint_path:target ~roots:[ app ]
+        ; write_argv ~mode:Replace_whole ~root:app ~remote_path:target
+        ]
   in
   List.iter
     (fun command ->
@@ -1306,18 +1408,22 @@ let test_declared_payload_that_fails_leaves_nothing_behind () =
 
 (* An open of a named pipe waits for a writer, so a payload that opened one
    would hold the call until its time is up. It refuses the pipe first. *)
-let test_declared_payload_refuses_a_named_pipe () =
+let test_payload_refuses_a_named_pipe () =
   skip_on_macos_without_the_payload_forms ();
-  let app = temp_dir () in
+  let app = Unix.realpath (temp_dir ()) in
   let pipe = Filename.concat app "pipe" in
   Unix.mkfifo pipe 0o600;
   List.iter
     (fun mode ->
-       check bool "the pipe is refused" true
-         (run_payload ~timeout_sec:20.0 ~stdin:"x"
-            (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
-               ~endpoint_path:pipe ~roots:[ app ])
-          = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit))
+       List.iter
+         (fun argv ->
+            check bool "the pipe is refused" true
+              (run_payload ~timeout_sec:20.0 ~stdin:"x" argv
+               = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit))
+         Keeper_tool_filesystem_remote_write.
+           [ declared_root_write_argv ~mode ~endpoint_path:pipe ~roots:[ app ]
+           ; write_argv ~mode ~root:app ~remote_path:pipe
+           ])
     [ Keeper_tool_filesystem_remote_write.Replace_whole
     ; Keeper_tool_filesystem_remote_write.Replace_source { source_bytes = 1 }
     ; Keeper_tool_filesystem_remote_write.Append_tail
@@ -1356,6 +1462,53 @@ let test_declared_payload_does_not_follow_a_linked_root_below_tmp () =
     Keeper_tool_filesystem_remote_write.declared_root_escape_exit;
   check bool "nothing lands where the link leads" false
     (Sys.file_exists (Filename.concat elsewhere "out.txt"))
+;;
+
+(* A process that has a file of the Keeper's folder open goes on writing to it
+   after an append, as on the host. When the text stops on its way, a part of it
+   may be in the file, and the payload's exit tells that from a write that never
+   began. *)
+let test_an_append_in_the_keepers_folder_stays_in_place () =
+  skip_on_macos_without_the_payload_forms ();
+  let root = Unix.realpath (temp_dir ()) in
+  let file = Filename.concat root "log.txt" in
+  save file "one";
+  let before = Unix.stat file in
+  let append ?env text =
+    run_payload ?env ~stdin:text
+      (Keeper_tool_filesystem_remote_write.write_argv ~mode:Append_tail ~root ~remote_path:file)
+  in
+  check bool "the append succeeds" true (append "+two" = Unix.WEXITED 0);
+  check string "the text is at the end" "one+two" (read_file file);
+  check int "of the same file" before.Unix.st_ino (Unix.stat file).Unix.st_ino;
+  List.iter
+    (fun (what, swap) ->
+       check bool (what ^ " has its own exit") true
+         (append ~env:(env_with_shim ~command:"cat" ~swap) "+three"
+          = Unix.WEXITED Keeper_tool_filesystem_remote_write.append_in_place_failed_exit))
+    [ "an append that fails", "exit 1"; "one that is killed", "kill -KILL $$" ];
+  check (array string) "no other file is left" [| "log.txt" |] (Sys.readdir root)
+;;
+
+(* Two writes at once into one new folder: the other write may make it between
+   this payload's look at the tree and its own [mkdir]. *)
+let test_a_folder_that_another_write_makes_first_is_written_in () =
+  skip_on_macos_without_the_payload_forms ();
+  let root = Unix.realpath (temp_dir ()) in
+  let file = Filename.concat root "new/a.txt" in
+  let env =
+    env_with_shim ~command:"mkdir"
+      ~swap:
+        (Printf.sprintf "%s -p %s"
+           (Filename.quote (executable_on_path "mkdir"))
+           (Filename.quote (Filename.dirname file)))
+  in
+  check bool "the write goes on" true
+    (run_payload ~env ~stdin:"text"
+       (Keeper_tool_filesystem_remote_write.write_argv
+          ~mode:Keeper_tool_filesystem_remote_write.Replace_whole ~root ~remote_path:file)
+     = Unix.WEXITED 0);
+  check string "with the bytes" "text" (read_file file)
 ;;
 
 (* An approval is spent only on the Gate input it was given. Replay rebuilds
@@ -1752,16 +1905,23 @@ let () =
               test_a_failed_payload_proves_that_nothing_was_written
           ; test_case "the patch payload replaces only a source as long as the read" `Quick
               test_patch_payload_replaces_only_a_source_as_long_as_the_read
+          ; test_case "a write in the Keeper's folder stays in it" `Quick
+              test_a_write_in_the_keepers_folder_stays_in_it
+          ; test_case "a failed write in the Keeper's folder says what is known" `Quick
+              test_a_failed_write_in_the_keepers_folder_says_what_is_known
           ; test_case "the declared payload does not follow a link out of the root" `Quick
               test_declared_payload_does_not_follow_a_link_out_of_the_root
           ; test_case "the declared payload does not write through a later link" `Quick
               test_declared_payload_does_not_write_through_a_later_link
-          ; test_case "a declared payload that fails leaves nothing behind" `Quick
-              test_declared_payload_that_fails_leaves_nothing_behind
-          ; test_case "a declared payload refuses a named pipe" `Quick
-              test_declared_payload_refuses_a_named_pipe
+          ; test_case "a payload that fails leaves nothing behind" `Quick
+              test_payload_that_fails_leaves_nothing_behind
+          ; test_case "a payload refuses a named pipe" `Quick test_payload_refuses_a_named_pipe
           ; test_case "the declared payload does not follow a linked root below /tmp" `Quick
               test_declared_payload_does_not_follow_a_linked_root_below_tmp
+          ; test_case "an append in the Keeper's folder stays in place" `Quick
+              test_an_append_in_the_keepers_folder_stays_in_place
+          ; test_case "a folder that another write makes first is written in" `Quick
+              test_a_folder_that_another_write_makes_first_is_written_in
           ; test_case "patch without a source is a workflow rejection" `Quick
               test_patch_without_a_source_is_a_workflow_rejection
           ; test_case "endpoint failure is a runtime failure" `Quick

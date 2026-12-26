@@ -58,14 +58,17 @@ val add : access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller
     revision conflict. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
-(** Subscriptions with [wake = true] whose newest observation is unread and
-    selects other rows than the acknowledged one, as
-    {!Lane_addon_types.changed_outputs} compares them. An observation that
-    repeats the acknowledged rows stays unread and is no candidate. Nothing
-    acknowledged from the current worker counts as no rows, and an observation
-    that cannot be read back counts as changed. Each subscription is evaluated
-    under its Keeper's own read authority. Unauthorized, stopped, or unreadable
-    producers are skipped individually without masking healthy ones. *)
+(** Subscriptions with [wake = true] that have an unread observation selecting
+    other rows than the acknowledged one, as {!Lane_addon_types.changed_outputs}
+    compares them, also when the newest one selects the acknowledged rows
+    again. An observation that repeats the acknowledged rows stays unread and
+    makes no candidate. Nothing acknowledged from the current worker counts as
+    no rows, and an observation that cannot be read back counts as changed.
+    What was compared is kept in memory, so a call reads the observations that
+    came since the last call, and the acknowledged one to compare them with.
+    Each subscription is evaluated under its Keeper's own read authority.
+    Unauthorized, stopped, or unreadable producers are skipped individually
+    without masking healthy ones. *)
 val active_wake_subscription_keys : config:Workspace.config -> (string list, string) result
 (** Deterministic 4-tuple {!key} values for currently configured subscriptions
     with [wake = true] whose subscribing Keeper resolves to a readable turn

@@ -228,7 +228,12 @@ let test_a_new_candidate_keeps_what_its_model_was_told () =
     "the wait that no later answer cleared" (Some (30., Some 100.)) rate;
   Alcotest.(check (option (float 0.))) "the last answer" (Some 21.)
     (Option.map (fun (answer : B.answered) -> answer.at) answered);
-  Alcotest.(check bool) "and no failed attempt" true (Option.is_none pressure.B.failed_attempt)
+  Alcotest.(check bool) "and no failed attempt" true (Option.is_none pressure.B.failed_attempt);
+  (* A save carries twice, and a call that the old candidate began can be answered in between. *)
+  B.note_candidate_success_at ~candidate:high ~started_at:35. ~answered_at:36.;
+  B.carry_rest ~from:[ low; high ] medium;
+  Alcotest.(check bool) "nor a wait that was answered since" true
+    (Option.is_none (B.candidate_backpressure ~now:40. ~candidate:medium))
 ;;
 
 let test_late_answer_preserves_newer_retry_after () =

@@ -103,7 +103,7 @@ let a_drawing_that_hangs_ends_the_engine ~sw clock played engine =
 
 let a_drawing_is_of_the_browser_that_made_it ~sw _ played engine =
   let drawing = draw ~sw engine "390" in
-  played.browser <- Some "Chromium/2";
+  played.browser <- Version "Chromium/2";
   refuses played (last played).id "browser_ended";
   check "it is asked again" "open" (drawing ());
   answers played (last played).id picture;
@@ -117,16 +117,31 @@ let a_drawing_is_of_the_browser_that_made_it ~sw _ played engine =
   check "a page that is too heavy is not asked for again" "it says too_heavy" (heavy ())
 
 let a_browser_can_come_later ~sw _ played engine =
-  played.browser <- None;
+  played.browser <- Not_installed;
   let text = ask ~sw engine "e1" in
   check "nothing to draw with" "there is no Chromium" (draw ~sw engine "390" ());
   answers played (last played).id (markup "빵");
   check "texts need none, and are not thrown back" "빵" (text ());
   Alcotest.(check int) "of the first one" 1 played.runs;
-  played.browser <- Some "Chromium/1";
+  played.browser <- Version "Chromium/1";
   let drawing = draw ~sw engine "390" in
   answers played (last played).id picture;
   check "somebody installed one" "Chromium/1" (drawing ())
+
+let a_slow_browser_does_not_need_installing ~sw _ played engine =
+  played.browser <- Startup_timed_out;
+  let text = ask ~sw engine "e1" in
+  let draw () =
+    let answer = Design_studio_played.later ~sw (fun () -> Engine.drawn_by engine (look "390")) in
+    let no = { Protocol.why = Browser_ended; say = [ "try again when the machine is less busy" ] } in
+    Alcotest.(check bool) "a timed out greeting keeps its reason" true
+      (answer () = Some (Error (Engine.Refused no))) in
+  draw ();
+  answers played (last played).id (markup "빵");
+  check "the text still has its answer" "빵" (text ());
+  Alcotest.(check int) "the first run served both questions" 1 played.runs;
+  draw ();
+  Alcotest.(check int) "the idle run was retried" 2 played.runs
 
 let another_build_is_told ~sw _ played engine =
   let odd = ask ~sw engine "e1" in
@@ -175,6 +190,7 @@ let () =
     "drawings", [
       test "one that hangs ends the engine" a_drawing_that_hangs_ends_the_engine;
       test "each is of the browser that made it" a_drawing_is_of_the_browser_that_made_it;
+      test "a slow browser does not need installing" a_slow_browser_does_not_need_installing;
       test "a browser can come later" a_browser_can_come_later ];
     "the program", [
       test ~start:missing_at_first "one that does not start is tried again" one_that_does_not_start_is_tried_again;

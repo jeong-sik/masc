@@ -52,7 +52,7 @@ val refusal : Yojson.Safe.t -> (no, string) result
 
 type hello = {
   engine : string;  (** The hash of its code and data. *)
-  browser : (string, string) result;  (** Its version, or why there is none. *)
+  browser : (string, no) result;  (** Its version or the refusal that stopped it from starting. *)
 }
 
 val hello : kept:string -> drawn:string -> fonts:string -> browser:string option -> hello question

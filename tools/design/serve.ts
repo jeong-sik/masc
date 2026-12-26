@@ -11,12 +11,12 @@ import { openFetcher } from './src/fetch.ts'
 import { openFonts } from './src/fonts.ts'
 import { type Hello, PROTOCOL } from './src/protocol.ts'
 import { openAnswers } from './src/serve/answers.ts'
-import { openEyes } from './src/serve/browser.ts'
+import { greet, openEyes } from './src/serve/browser.ts'
 import { openBytes } from './src/serve/bytes.ts'
 import { engineId } from './src/serve/engine.ts'
 import { linesOf } from './src/serve/input.ts'
 import { openLine, type Studio } from './src/serve/line.ts'
-import { Refused, refuse } from './src/serve/refused.ts'
+import { refuse } from './src/serve/refused.ts'
 
 const ending = new AbortController()
 
@@ -25,9 +25,7 @@ async function open({ protocol, kept, drawn, fonts: folder, browser }: Hello): P
   await clearProfiles()
   const engine = await engineId(fileURLToPath(new URL('.', import.meta.url))), eyes = openEyes(browser, ending.signal, () => ending.abort()), fonts = openFonts(folder)
   const answers = openAnswers({ bytes: openBytes(kept, drawn), eyes, fonts, fetcher: openFetcher(fonts) })
-  // Without a browser every question that needs none has an answer all the same.
-  const seen = await eyes.look().then(version => ({ browser: version }), (problem: unknown) => { if (problem instanceof Refused) return { none: problem.say.join('\n') }; throw problem })
-  return { hello: { engine, ...seen }, answers }
+  return { hello: await greet(engine, eyes), answers }
 }
 
 const answer = openLine(open, line => { process.stdout.write(`${line}\n`) })

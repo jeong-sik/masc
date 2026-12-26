@@ -6,7 +6,7 @@ module Words = Design_studio_words
 type kind = Greeting | Reading | Fetching | Drawing
 type 'a question = { kind : kind; asks : (string * Yojson.Safe.t) list; answered : 'a Shape.t }
 
-let version = 1
+let version = 2
 
 let question kind ask fields answered = { kind; asks = ("ask", `String ask) :: fields; answered }
 let kind question = question.kind
@@ -33,13 +33,15 @@ type why =
 
 type no = { why : why; say : string list }
 
-let refusal = Shape.(read (closed (
+let no = Shape.(closed (
     let+ why = need "why" (one_of [
         "bad_question", Bad_question; "unreadable", Unreadable; "not_applied", Not_applied; "unsettled", Unsettled;
         "no_browser", No_browser; "browser_ended", Browser_ended; "too_heavy", Too_heavy; "no_place", No_place;
         "bytes_differ", Bytes_differ; "fault", Fault ])
     and+ say = need "say" (many any_text) in
-    { why; say })) "a refusal")
+    { why; say }))
+
+let refusal = Shape.read no "a refusal"
 
 let answer line =
   match Yojson.Safe.from_string line with
@@ -58,7 +60,7 @@ let size = Shape.count
 
 (* -- Texts. -- *)
 
-type hello = { engine : string; browser : (string, string) result }
+type hello = { engine : string; browser : (string, no) result }
 
 let hello ~kept ~drawn ~fonts ~browser =
   question Greeting "hello"
@@ -69,7 +71,7 @@ let hello ~kept ~drawn ~fonts ~browser =
             | (engine, Some version), None -> Ok { engine; browser = Ok version }
             | (engine, None), Some why -> Ok { engine; browser = Error why }
             | (_, Some _), Some _ | (_, None), None -> Error "a browser is there, or there is a reason why not")
-          (let+ engine = need "engine" text and+ browser = may "browser" text and+ none = may "none" text in
+          (let+ engine = need "engine" text and+ browser = may "browser" text and+ none = may "none" no in
            (engine, browser), none)))
 
 let foundation written = question Reading "read" [ "text", string written ] Foundation.shape

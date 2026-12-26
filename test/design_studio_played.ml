@@ -44,9 +44,11 @@ type reply =
   | Refuses of string
   | Waits  (* Until the test answers. *)
 
+type browser = Version of string | Not_installed | Startup_timed_out
+
 type t = {
   mutable runs : int;
-  mutable browser : string option;
+  mutable browser : browser;
   mutable reply : asked -> reply;
   mutable heard : asked list;  (* The last one first. Without the hellos. *)
   mutable says : (string, string) result Eio.Stream.t;  (* Of the run that is there. *)
@@ -54,7 +56,7 @@ type t = {
 }
 
 let create reply =
-  { runs = 0; browser = Some "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0; stopped = [] }
+  { runs = 0; browser = Version "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0; stopped = [] }
 
 let get key = function
   | `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null
@@ -73,11 +75,14 @@ let last played = match played.heard with
   | asked :: _ -> asked
   | [] -> Alcotest.fail "nothing was asked"
 
-let hello played = `Assoc [
+let hello played =
+  let none why say = "none", `Assoc [ "why", string why; "say", `List [ string say ] ] in
+  `Assoc [
     "engine", string "engine-1";
     (match played.browser with
-     | Some version -> "browser", string version
-     | None -> "none", string "there is no Chromium") ]
+     | Version version -> "browser", string version
+     | Not_installed -> none "no_browser" "there is no Chromium"
+     | Startup_timed_out -> none "browser_ended" "try again when the machine is less busy") ]
 
 let start played () =
   played.runs <- played.runs + 1;

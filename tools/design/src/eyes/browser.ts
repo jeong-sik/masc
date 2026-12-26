@@ -145,7 +145,17 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     return () => { set.delete(heard); if (!set.size) listeners.delete(key) }
   }
 
-  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => { await cleared; throw problem })
+  const close = async () => {
+    // The profile is disposable. A busy browser can take minutes to exit on its own.
+    if (alive) child.kill('SIGKILL')
+    await gone
+    await cleared
+  }
+  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => {
+    // A browser can refuse a command and keep running. Nobody else has its handle yet.
+    await close()
+    throw problem
+  })
   return {
     product: String(product),
     gone,
@@ -192,12 +202,6 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
       const { processInfo } = await send('SystemInfo.getProcessInfo', {}) as { processInfo: { id: number }[] }
       return processInfo.map(p => p.id)
     },
-    async close() {
-      // Its profile is thrown away, so it has nothing to save. Asked to end by
-      // itself on a machine with 500 programs waiting, it had not after 27 minutes.
-      child.kill('SIGKILL')
-      await gone
-      await cleared
-    },
+    close,
   }
 }

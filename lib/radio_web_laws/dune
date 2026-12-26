@@ -1,0 +1,9 @@
+;; Pure Rocq-extracted decision laws for the door of a radio station's pages
+;; (proofs/radio_web).
+
+(include_subdirs no)
+
+(library
+ (name masc_radio_web_laws)
+ (public_name masc.radio_web_laws)
+ (wrapped false))

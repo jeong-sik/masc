@@ -2097,10 +2097,14 @@ let test_schedule_create_roundtrip () =
   let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
   let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
   let dispatched_at = timestamp "2026-12-25T00:00:00Z" in
+  let request repeat first_due_in_sec =
+    Wire_schedules.make_schedule_create ~keeper_name:"alpha"
+      ~message:"Check the queue" ~first_due_in_sec ~repeat
+  in
   let check_wake label repeat first_due_in_sec expected =
     let body =
-      Wire_schedules.make_schedule_create ~keeper_name:"alpha"
-        ~message:"Check the queue" ~first_due_in_sec ~repeat
+      request repeat first_due_in_sec
+      |> Result.map_error (Say.resolve Say.Lang_en)
       |> ok |> Wire_schedules.encode_schedule_create
     in
     let args =
@@ -2121,6 +2125,16 @@ let test_schedule_create_roundtrip () =
     | Error _ -> Alcotest.fail (label ^ ": server refused the due time")
   in
   let open Wire_schedules in
+  let refuse_clock ~hour ~minute ~second expected =
+    let repeat = Daily { hour; minute; second; timezone = "KST" } in
+    match Schedule_domain.check_recurrence repeat, request repeat None with
+    | Error reason, Error _ ->
+        Alcotest.(check bool) "identifies the clock component" true (reason = expected)
+    | Ok _, _ | Error _, Ok _ -> Alcotest.fail "invalid clock accepted"
+  in
+  refuse_clock ~hour:24 ~minute:0 ~second:0 Schedule_domain.Hour_out_of_range;
+  refuse_clock ~hour:9 ~minute:60 ~second:0 Schedule_domain.Minute_out_of_range;
+  refuse_clock ~hour:9 ~minute:0 ~second:60 Schedule_domain.Second_out_of_range;
   check_wake "once" One_shot (Some 600) "2026-12-25T00:10:00Z";
   check_wake "every 30m" (Interval { interval_sec = 1800 }) (Some 600)
     "2026-12-25T00:10:00Z";

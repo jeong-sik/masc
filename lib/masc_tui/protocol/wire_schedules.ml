@@ -780,17 +780,48 @@ type schedule_create_request = {
   repeat : schedule_repeat;
 }
 
+let recurrence_error_say =
+  let say = Masc_tui_core.Say.make in
+  function
+  | Schedule_recurrence.Nonpositive_interval ->
+      say ~ko:"반복 간격은 1초 이상으로 적으세요."
+        ~en:"Set a repeat interval of at least one second."
+  | Schedule_recurrence.Hour_out_of_range ->
+      say ~ko:"시는 00부터 23까지 입력하세요." ~en:"Use an hour from 00 to 23."
+  | Schedule_recurrence.Minute_out_of_range ->
+      say ~ko:"분은 00부터 59까지 입력하세요." ~en:"Use minutes from 00 to 59."
+  | Schedule_recurrence.Second_out_of_range ->
+      say ~ko:"초는 00부터 59까지 입력하세요." ~en:"Use seconds from 00 to 59."
+  | Schedule_recurrence.Unsupported_timezone ->
+      say ~ko:"시간대는 UTC, KST, Asia/Seoul, +09:00처럼 적으세요."
+        ~en:"Use a fixed time zone like UTC, KST, Asia/Seoul or +09:00."
+  | Schedule_recurrence.Invalid_cron _ ->
+      say ~ko:"숫자와 간격을 확인하세요. 예) cron */15 9-17 * * 1-5 KST"
+        ~en:"Check values and steps. Try cron */15 9-17 * * 1-5 KST."
+  | Schedule_recurrence.Impossible_date ->
+      say ~ko:"해당하는 날짜가 없습니다. 월과 일을 확인하세요."
+        ~en:"No date matches. Check the month and day."
+
 let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
-  let* repeat = Schedule_recurrence.validate_recurrence repeat in
+  let* repeat =
+    Schedule_recurrence.check_recurrence repeat |> Result.map_error recurrence_error_say
+  in
   let* () =
     match first_due_in_sec with
     | Some delay ->
-        if delay > 0 then Ok () else Error "The first delay must be positive"
+        if delay > 0 then Ok ()
+        else
+          Error
+            (Masc_tui_core.Say.make ~ko:"첫 실행까지의 시간은 1초 이상이어야 합니다."
+               ~en:"The first delay must be at least one second.")
     | None -> (
         match repeat with
         | Daily _ | Cron _ -> Ok ()
         | One_shot | Interval _ ->
-            Error "Enter a first delay such as 10m for once or every")
+            Error
+              (Masc_tui_core.Say.make
+                 ~ko:"once와 every는 첫 실행까지의 시간을 10m처럼 적으세요."
+                 ~en:"Enter a first delay such as 10m for once or every."))
   in
   Ok { keeper_name; message; first_due_in_sec; repeat }
 

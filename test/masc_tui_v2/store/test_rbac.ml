@@ -470,7 +470,7 @@ let test_streams_and_d4_elevations () =
         ~first_due_in_sec:(Some 60) ~repeat:Wire_schedules.One_shot
     with
     | Ok request -> Cmd.Post_schedule_create request
-    | Error detail -> Alcotest.fail detail
+    | Error detail -> Alcotest.fail (Say.resolve Say.Lang_en detail)
   in
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed
     (Rbac_policy.decide_post Rbac.worker_session schedule);

@@ -178,7 +178,7 @@ val make_schedule_create :
   message:string ->
   first_due_in_sec:int option ->
   repeat:schedule_repeat ->
-  (schedule_create_request, string) result
+  (schedule_create_request, Masc_tui_core.Say.t) result
 (** Check the recurrence with the server's rules. An explicit delay starts
     at dispatch. Without one, the server chooses the next daily or cron slot. *)
 

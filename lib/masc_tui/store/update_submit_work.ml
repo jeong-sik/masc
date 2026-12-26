@@ -225,7 +225,8 @@ let parse_schedule_delay raw =
   let len = String.length text in
   let refused =
     Error
-      (Printf.sprintf "\"%s\" is not a delay such as 90s, 10m, 2h or 1d" raw)
+      (Say.make ~ko:"시간은 90s, 10m, 2h, 1d처럼 양수와 단위로 적으세요."
+         ~en:"Enter a positive delay such as 90s, 10m, 2h or 1d.")
   in
   if len < 2 then refused
   else
@@ -242,7 +243,11 @@ let parse_schedule_delay raw =
 (* Read the clock spelling here. The shared recurrence parser owns ranges,
    calendar dates and time zones. Seconds default to zero as in the tool. *)
 let parse_daily_clock ~timezone clock =
-  let invalid = Error "Use a daily time such as 09:00 or 09:00:30" in
+  let invalid =
+    Error
+      (Say.make ~ko:"매일 실행할 시각을 09:00 또는 09:00:30처럼 적으세요."
+         ~en:"Use a daily time such as 09:00 or 09:00:30.")
+  in
   let pair text =
     if String.length text = 2 && decimal_digits text then int_of_string_opt text
     else None
@@ -278,17 +283,22 @@ let parse_schedule_repeat raw =
       let expression = String.concat " " [ minute; hour; day; month; weekday ] in
       Ok (Wire_schedules.Cron { expression; timezone })
   | _ ->
-      Error "Use once, every 1h, daily 09:00 KST or cron 0 9 * * 1-5 UTC"
+      Error
+        (Say.make ~ko:"반복 예시  once · every 1h · daily 09:00 KST · cron 0 9 * * 1-5 UTC"
+           ~en:"Use once, every 1h, daily 09:00 KST or cron 0 9 * * 1-5 UTC.")
 
-let create_schedule form =
+let schedule_request form =
   let* repeat = parse_schedule_repeat (Form.text form "recurrence") in
   let* first_due_in_sec =
     match Form.optional_text form "first_run_in" with
     | None -> Ok None
     | Some delay -> Result.map Option.some (parse_schedule_delay delay)
   in
+  Wire_schedules.make_schedule_create ~keeper_name:(Form.text form "keeper")
+    ~message:(Form.text form "prompt") ~first_due_in_sec ~repeat
+
+let create_schedule (form : Form.t) =
   let* request =
-    Wire_schedules.make_schedule_create ~keeper_name:(Form.text form "keeper")
-      ~message:(Form.text form "prompt") ~first_due_in_sec ~repeat
+    schedule_request form |> Result.map_error (Say.resolve form.m.lang)
   in
   Form.post form (Cmd.Post_schedule_create request)

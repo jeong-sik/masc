@@ -438,7 +438,7 @@ val target_keeper : t -> string option
     active keeper, else the selected roster keeper. *)
 
 val target_keeper_key : t -> string
-(** {!target_keeper}, or {!Drafts.default_keeper_key} when no Keeper is chosen:
+(** {!target_keeper}, or {!Drafts.target_keeper_key} when no Keeper is chosen:
     what is typed then is kept under that key. *)
 
 val wardrobe_target : keeper:string -> t -> Wire_wardrobe.target option

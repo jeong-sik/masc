@@ -2,7 +2,7 @@
 
 - Before you update, follow `docs/guides/upgrade-0.91-to-0.92.ko.md`. It has the checks and the commands for these notes.
 - A Keeper with a Docker sandbox no longer starts on Claude Code while the user's config folder (`$XDG_CONFIG_HOME/masc`, or `~/.config/masc`) lies inside the workspace. The same holds for Kimi Code, Grok Build and Mistral Vibe while `keeper.tools.native` is `read` or `full`. The refusal says so. Move the folder and set `XDG_CONFIG_HOME` to a folder outside the workspace.
-- Answer the approvals that wait before you update. After it, these Keepers start one new conversation, whatever their sandbox: every Keeper on Muse Code or Claude Code, and a Keeper on Kimi Code, Grok Build, Mistral Vibe or Antigravity while `keeper.tools.native` is `read` or `full`. A request that waited for an approval in the old conversation does not go on.
+- Before you update, answer the approvals that wait. After the update, every Keeper that answers through an official client (Claude Code, Codex, Kimi Code, Mistral Vibe, Grok Build, Antigravity or Muse Code) starts one new conversation, whatever its sandbox. The conversations that 0.91.0 stored are tied to the descriptions of its tools, and those changed. A request that waited for an approval does not go on in the old conversation. Your answer goes to the Keeper's next turn, in the new one.
 - A repository registered with a folder in `.masc/playground` is not synced any more, and the repositories page shows why. Remove it there and register it again by its Git address.
 - Run `masc-exec-ssh-bootstrap` again for each SSH endpoint, with the shim of this release. The fixes in the shim do not apply there before. The guests of microVMs get their shim with the installation.
 - If you have SSH or microVM Keepers and the address of a registered repository holds a password or a token, replace that token. Other programs in those sandboxes could read it.
@@ -40,6 +40,8 @@
 - The built-in tools of an official client no longer see the work folder of a Docker Keeper, nor the `AGENTS.md` or `CLAUDE.md` in it. MASC's own tools do, as before.
 - `masc_keeper_status` gives the checkouts of a Docker Keeper up to 40 seconds, as those of the other sandboxes. It was 5.
 - For a Codex Keeper with `keeper.tools.native = "full"`, aliases and functions of the `.zshrc` in its HOME no longer reach its commands, and the skills in the `.agents/skills` there are not listed. What the `.zshenv` there sets still reaches them.
+- On an SSH endpoint and in a microVM, an Edit in the Keeper's folder of a name that is a symbolic link changes the file the link leads to. An edited copy took the place of the link before. Write and Edit refuse when the path of that folder itself holds a link, as Read did already.
+- In a microVM on Apple container, the `_build` of a checkout is a link that MASC makes to a volume outside the Keeper's folder. Write and Edit refuse a path below it now, as Read did already. Commands write there as before.
 - A Keeper or an add-on cannot send a file named `.git` or `HEAD` to an exchange or shared folder, nor any file into a folder in which git keeps a repository. Reading is as it was.
 - Changes inside a submodule that are not committed yet do not count in the Code view and on the repositories page, and a sync does not fetch submodules. A submodule that stands on another commit still shows as changed.
 - `/api/v1/git/diff` answers 400 for a folder with changed files in it, for a `base_ref` that names two revisions, and for an object that is not a commit.

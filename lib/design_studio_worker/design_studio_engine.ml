@@ -193,21 +193,19 @@ let rec ready engine = match engine.now with
     Promise.resolve tell found;
     found
 
-let no_browser why = Error (Refused { why = No_browser; say = [ why ] })
-
 (* An engine without a browser is started again for a drawing: somebody may have
    installed one. Questions that it has open need none, so it stays for them. *)
 let with_browser engine =
   let* found = ready engine in
   match found.hello.browser with
   | Ok (_ : string) -> Ok found
-  | Error why when Hashtbl.length found.run.waiting > 0 -> no_browser why
-  | Error (_ : string) ->
+  | Error no when Hashtbl.length found.run.waiting > 0 -> Error (Refused no)
+  | Error (_ : Protocol.no) ->
     end_run found.run "it has no browser";
     let* found = ready engine in
     (match found.hello.browser with
      | Ok (_ : string) -> Ok found
-     | Error why -> no_browser why)
+     | Error no -> Error (Refused no))
 
 (* -- Questions. -- *)
 
@@ -271,7 +269,7 @@ let ask engine ~until question =
 
 let made_by ({ engine; browser } : Protocol.hello) = match browser with
   | Ok browser -> Ok { engine; browser }
-  | Error why -> no_browser why
+  | Error no -> Error (Refused no)
 
 let drawn_by engine question =
   let* { by; json } = Promise.await (asked engine question) in

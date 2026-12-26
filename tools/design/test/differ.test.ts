@@ -134,6 +134,8 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     { foundation: SPACES.replace('day = 60px', 'day = 90px') },
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
     { edits: [{ in: 'day-row', old: 'margin-left:8px', new: 'margin-left:30px' }] },
+    // Other words in the price that stayed are no reason for the other one to leave.
+    { edits: [{ old: 'margin:0}', new: 'margin:0} p:last-child span{position:relative;left:20px}' }, { in: 'e4', old: '4,000', new: '4,100' }] },
   ]
   for (const change of pushed) {
     const { followed, unasked } = await after(change)

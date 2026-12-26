@@ -3958,6 +3958,30 @@ type KeeperPersonalMemoryReadError {
 
 union KeeperPersonalMemoryResult = KeeperPersonalMemoryAbsent | KeeperPersonalMemoryPresent | KeeperPersonalMemoryReadError
 
+type KeeperPortraitBody {
+  wax: KeeperPortraitWax!
+  halfWidth: Float!
+  halfHeight: Float!
+  corner: Float!
+  drips: [KeeperPortraitDrip!]!
+  flame: KeeperPortraitFlame!
+  flameSize: Float!
+  flameLean: Float!
+  twinFlame: Boolean!
+  horns: KeeperPortraitHorns!
+  hornColour: KeeperPortraitHornColour!
+  hornLength: Float!
+  eyes: KeeperPortraitEyes!
+  mouth: KeeperPortraitMouth!
+  blush: Boolean!
+}
+
+type KeeperPortraitDrip {
+  x: Float!
+  length: Float!
+  width: Float!
+}
+
 type KeeperPortraitEquipment {
   face: String!
   neck: String!
@@ -3967,14 +3991,74 @@ type KeeperPortraitEquipment {
   back: String!
 }
 
+enum KeeperPortraitEyes {
+  BEAN
+  DOT
+  HAPPY
+  SLEEPY
+  SPARKLE
+  WINK
+}
+
+enum KeeperPortraitFlame {
+  EMBER
+  AZURE
+  JADE
+  VIOLET
+  PINK
+  GOLD
+}
+
+enum KeeperPortraitHornColour {
+  CRIMSON
+  SOOT
+  BRASS
+  BONE
+  BLOSSOM
+}
+
+enum KeeperPortraitHorns {
+  NUB
+  LONG
+  ONE
+  RAM
+}
+
+enum KeeperPortraitMouth {
+  W
+  SMILE
+  O
+  FLAT
+  FANG
+}
+
 union KeeperPortraitReading = KeeperPortraitReady | KeeperPortraitUnavailable
 
 type KeeperPortraitReady {
   equipment: KeeperPortraitEquipment!
+  style: KeeperPortraitStyle!
+  body: KeeperPortraitBody!
+}
+
+enum KeeperPortraitStyle {
+  CLASSIC
+  GOTHIC
+  GORE
 }
 
 type KeeperPortraitUnavailable {
   reason: String!
+}
+
+enum KeeperPortraitWax {
+  IVORY
+  PEACH
+  MINT
+  LAVENDER
+  SKY
+  BUTTER
+  ROSE
+  CHARCOAL
 }
 
 enum KeeperPreparationRequirement {

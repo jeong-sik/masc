@@ -437,12 +437,13 @@ let test_zoomed_task_leaves () =
 
 (* --- The list of a tab --- *)
 
-(* The rows the list of the open tab shows, by the number in their names. *)
+(* The rows the list in the focused pane shows, by the number in their names. *)
 let listed ~name ~count (m : Model.t) =
   let list =
-    Work_panes.in_focus_order ~bp:(Surface_frame.ui_bp m)
-      (Surface_frame.ui_body_rect m) m
-    |> List.hd
+    List.nth
+      (Work_panes.in_focus_order ~bp:(Surface_frame.ui_bp m)
+         (Surface_frame.ui_body_rect m) m)
+      m.nav.pane_index
   in
   let lines =
     List.filteri (fun y _ -> y >= list.y && y < Rect.bottom list) (lines_drawn m)
@@ -454,14 +455,14 @@ let listed ~name ~count (m : Model.t) =
 
 (* Down to the last row that is drawn, and from the end back up to the first,
    the list stays where it is. *)
-let check_list tab ~prefix work =
+let check_list ?(sizes = sizes) ?(pane = 0) tab ~prefix work =
   let count = 60 in
   let name = Printf.sprintf "%s-%02d" prefix in
   let times n key m = List.fold_left (fun m _ -> press key m) m (List.init n Fun.id) in
   List.iter
     (fun (cols, rows) ->
       let label what = Printf.sprintf "%s at %dx%d: %s" prefix cols rows what in
-      let m = model tab (work ~name ~count) ~cols ~rows in
+      let m = focus pane (model tab (work ~name ~count) ~cols ~rows) in
       let rows_of = listed ~name ~count in
       let first = rows_of m in
       let shown = List.length first in
@@ -488,6 +489,120 @@ let test_goals_list () =
       Work_store.apply_planning ~observed_at:at
         { goals = List.init count row; tasks = [] }
         Work_store.empty)
+
+(* Beside the Goals, under the Tasks of the selected one if there is one. *)
+let test_verifications_list () =
+  let beside_the_goals =
+    List.filter
+      (fun (cols, rows) ->
+        Pane_layout.work_pipeline_has_linked_card
+          (model Nav.Work_pipeline Work_store.empty ~cols ~rows))
+      sizes
+  in
+  Alcotest.(check bool) "some sizes have room for it" true (beside_the_goals <> []);
+  List.iter
+    (fun (goals, tasks) ->
+      check_list ~sizes:beside_the_goals ~pane:1 Nav.Work_pipeline ~prefix:"request"
+        (fun ~name ~count ->
+          let row i =
+            {
+              (verification Wire_verification.Review_running) with
+              request_id = name i;
+              task_id = name i;
+              task_title = "t";
+            }
+          in
+          Work_store.empty
+          |> Work_store.apply_planning ~observed_at:at { goals; tasks }
+          |> Work_store.apply_verifications ~coverage ~observed_at:at
+               (List.init count row)))
+    (let executing = goal Wire_goals.Executing in
+     let linked = task Wire_tasks.Todo in
+     let unlinked = { linked with goal_link = Wire_tasks.Unlinked } in
+     [
+       ([], []);
+       ([ executing ], []);
+       ([ executing ], [ linked ]);
+       ([ executing ], List.init 20 (fun _ -> linked));
+       ([ executing ], List.init 20 (fun _ -> unlinked));
+     ])
+
+(* A draft under the screen leaves the card beside the Goals a few rows for its
+   notices, its Tasks and the verifications. *)
+let test_keys_act_on_what_is_drawn () =
+  let name = Printf.sprintf "request-%02d" and count = 3 in
+  let request i =
+    {
+      (verification Wire_verification.Review_running) with
+      request_id = name i;
+      task_id = name i;
+      task_title = "t";
+    }
+  in
+  let linked = task Wire_tasks.Todo in
+  let unlinked = { linked with goal_link = Wire_tasks.Unlinked } in
+  let drawn ~rows ~goals ~multiline tasks =
+    let work =
+      Work_store.empty
+      |> Work_store.apply_planning ~observed_at:at
+           { goals = List.init goals (fun _ -> goal Wire_goals.Executing); tasks }
+      |> Work_store.apply_verifications
+           ~coverage:{ coverage with awaiting_unresolved_total = Some 1 }
+           ~observed_at:at (List.init count request)
+    in
+    let m = focus 1 (model Nav.Work_pipeline work ~cols:140 ~rows) in
+    let m =
+      if multiline then
+        { m with
+          drafts =
+            m.drafts
+            |> Drafts.set_active_keeper "alpha-1"
+            |> Drafts.insert_text "line1\nline2\nline3"
+        }
+      else m
+    in
+    if not (Pane_layout.work_pipeline_has_linked_card m) then None
+    else begin
+      let label what =
+        Printf.sprintf "%d rows, %d Goals, %d Tasks, multiline=%b: %s"
+          rows goals (List.length tasks) multiline what
+      in
+      let drawn = listed ~name ~count m <> [] in
+      Alcotest.(check bool) (label "the keys act on one when it is drawn") drawn
+        (Pane_layout.work_pipeline_verifs_visible m);
+      if not drawn then
+        Alcotest.(check int) (label "and ask for nothing when none is") 0
+          (Msg.Key_event
+             { key = Keymap.Input.Char "a"; mods = Keymap.Input.no_mods }
+          |> Update.step ~now:at m |> snd |> List.length);
+      Some drawn
+    end
+  in
+  let cases =
+    List.concat_map
+      (fun rows ->
+        List.concat_map
+          (fun goals ->
+            List.concat_map
+              (fun multiline ->
+                List.filter_map (drawn ~rows ~goals ~multiline)
+                  [ []; [ unlinked ]; [ linked; unlinked ]; [ linked; linked; linked ] ])
+              [ false; true ])
+          (List.init 13 Fun.id))
+      (List.init 11 (fun i -> 24 + i))
+  in
+  Alcotest.(check (list bool)) "both happen" [ false; true ]
+    (List.sort_uniq Bool.compare cases);
+  let work =
+    Work_store.apply_verifications ~observed_at:at (List.init count request)
+      (Work_store.apply_planning ~observed_at:at
+         { goals = [ goal Wire_goals.Executing ]; tasks = [] }
+         Work_store.empty)
+  in
+  let m = focus 1 (model Nav.Work_pipeline work ~cols:160 ~rows:45) in
+  Alcotest.(check (list int)) "the window loses the focus and the list stays"
+    (List.init count Fun.id)
+    (listed ~name ~count { m with terminal_focused = false })
 
 let test_tasks_list () =
   check_list Nav.Work_tasks ~prefix:"task" (fun ~name ~count ->
@@ -607,10 +722,17 @@ let () =
       ( "a list slides at its last row"
       , [
           Alcotest.test_case "Goals" `Quick test_goals_list;
+          Alcotest.test_case "Verifications beside the Goals" `Quick
+            test_verifications_list;
           Alcotest.test_case "Tasks" `Quick test_tasks_list;
           Alcotest.test_case "Schedules" `Quick test_schedules_list;
           Alcotest.test_case "Harness verdicts" `Quick test_harness_list;
           Alcotest.test_case "Candle balances" `Quick test_balances_list;
+        ] );
+      ( "the keys act on what is drawn"
+      , [
+          Alcotest.test_case "Verifications beside the Goals" `Quick
+            test_keys_act_on_what_is_drawn;
         ] );
       ( "one thing on the whole screen"
       , [

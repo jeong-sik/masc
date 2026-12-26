@@ -5,8 +5,10 @@ let shown ~pane_index (m : Model.t) =
   let body = Surface_frame.ui_body_rect m in
   let in_card card = Surface_frame.table_rows ~bp (Surface_frame.ui_card_inner card) in
   match m.work.active_tab with
-  | Nav.Work_pipeline when pane_index = 0 ->
-      in_card (Work_panes.goals ~bp body m).list Work_table_columns.goals
+  | Nav.Work_pipeline ->
+      let ({ list; linked; _ } : Work_panes.goals) = Work_panes.goals ~bp body m in
+      if pane_index = 0 then in_card list Work_table_columns.goals
+      else Goal_links_layout.request_rows ~bp linked m
   | Nav.Work_tasks ->
       let by_time_in_state = Work_store.tasks_ordered_by_time_in_state m.work in
       in_card (Work_panes.tasks ~bp body m).list
@@ -26,4 +28,4 @@ let shown ~pane_index (m : Model.t) =
               ledger
           in
           Surface_frame.table_rows ~bp table Work_table_columns.candle_balances)
-  | Nav.Work_pipeline | Nav.Work_inbox -> Surface_frame.estimated_viewport_rows m
+  | Nav.Work_inbox -> Surface_frame.estimated_viewport_rows m

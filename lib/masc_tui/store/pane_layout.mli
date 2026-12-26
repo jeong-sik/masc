@@ -38,8 +38,8 @@ val work_pipeline_has_linked_card : Model.t -> bool
     matching [left_rect.h = inner_body_height - 1 >= 14]). *)
 
 val work_pipeline_verifs_visible : Model.t -> bool
-(** [true] iff [2 Work > Pipeline] pane 1 has both the Linked Card rendered and
-    sufficient vertical space to display at least one verification row. *)
+(** Whether the card beside the Goals, with the focus, draws a verification: the
+    keys act on none that is not drawn. *)
 
 val detail_visible : Model.t -> bool
 (** Single responsive SSOT for whether the active screen currently renders a

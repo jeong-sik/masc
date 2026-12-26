@@ -87,7 +87,10 @@ let keys_reach_body m =
 
 let body_has_focus m = m.Model.terminal_focused && keys_reach_body m
 
-let pane_focused m idx = body_has_focus m && Int.equal m.Model.nav.Model.pane_index idx
+let pane_takes_keys m idx =
+  keys_reach_body m && Int.equal m.Model.nav.Model.pane_index idx
+
+let pane_focused m idx = m.Model.terminal_focused && pane_takes_keys m idx
 
 let personal_memory_in_front m =
   match Personal_memory_store.view m.Model.personal_memory with

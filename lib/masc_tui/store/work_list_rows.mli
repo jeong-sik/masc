@@ -2,4 +2,4 @@
     selection slides its list by this many. *)
 
 val shown : pane_index:int -> Model.t -> int
-(** An estimate for the inbox and for the verifications beside the Goals. *)
+(** An estimate for the inbox. *)

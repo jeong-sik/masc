@@ -314,19 +314,28 @@ describe('ScheduleActionDialog', () => {
     expect(sent()).toMatchObject({ due_at_iso: iso(31, 8, 30, 15) })
   })
 
-  it('starts a repeat on a chosen day, and by the clock of the zone it is moved to', () => {
+  it('previews each day on the chosen clock and sends the start date for the server to resolve', () => {
     const { view, form, button, sent } = editor(editing({
-      repeat: { kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, nextDueAt: null, dueAt: null,
+      repeat: { kind: 'daily', hour: 9, minute: 0, second: 17, zone: 'UTC' }, nextDueAt: null, dueAt: null,
     }))
+    const instants = () => Array.from(form.querySelectorAll('time'), (time) => time.dateTime)
+    const zone = view.getByRole('combobox', { name: '시간대' })
     fireEvent.click(button('시작 날짜'))
-    fireEvent.change(view.getByLabelText('시작 날짜', { selector: 'input' }), { target: { value: '2027-01-04' } })
+    fireEvent.change(view.getByLabelText('시작 날짜', { selector: 'input' }), { target: { value: '2027-03-13' } })
     fireEvent.submit(form)
-    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', due_at_iso: '2027-01-04T09:00:00.000Z' })
-    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: '-05:00' } })
+    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', recurrence_start_date: '2027-03-13' })
+    expect(sent()).not.toHaveProperty('due_at_iso')
+    expect(instants()[0]).toBe('2027-03-13T09:00:17.000Z')
+    fireEvent.change(zone, { target: { value: '-05:00' } })
+    expect(instants().slice(0, 2)).toEqual(['2027-03-13T14:00:17.000Z', '2027-03-14T14:00:17.000Z'])
+    fireEvent.change(zone, { target: { value: 'America/New_York' } })
+    expect(instants().slice(0, 2)).toEqual(['2027-03-13T14:00:17.000Z', '2027-03-14T13:00:17.000Z'])
     fireEvent.submit(form)
-    expect(sent()).toMatchObject({ recurrence_timezone: '-05:00', due_at_iso: '2027-01-04T14:00:00.000Z' })
+    expect(sent()).toMatchObject({ recurrence_timezone: 'America/New_York', recurrence_start_date: '2027-03-13', recurrence_second: 17 })
+    expect(sent()).not.toHaveProperty('due_at_iso')
     fireEvent.click(button('시작 날짜'))
     fireEvent.submit(form)
+    expect(sent()).not.toHaveProperty('recurrence_start_date')
     expect(sent()).not.toHaveProperty('due_at_iso')
   })
 

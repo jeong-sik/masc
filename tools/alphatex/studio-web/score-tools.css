@@ -4,13 +4,7 @@
   inset-block-start: 0;
   z-index: 3;
 }
-.music-studio .ms-document.is-scoring .ms-edit-zone {
-  flex: 1 0 24rem;
-}
 .ms-document.is-scoring .ms-arrangement { order: 3; border-top: 1px solid var(--line-2) }
-.ms-document.is-scoring .ms-editor { min-height: 16rem }
-.ms-document.is-scoring .ms-inspector { flex: none }
-.ms-document.is-scoring .ms-editor-bar { flex: none }
 .ms-collaboration {
   min-width: 0;
   flex: none;
@@ -91,9 +85,7 @@
   .ms-document .ms-score-tools .ms-score-help > div { left: auto; right: 8px }
   .ms-score-tools form { flex-wrap: wrap }
   .music-studio .ms-document > .ms-transport { position: static }
-  .music-studio .ms-document.is-scoring .ms-edit-zone { flex-basis: auto }
-  .music-studio .ms-document.is-scoring .ms-score-surface { min-height: 18rem }
-  .ms-document.is-scoring .ms-editor { min-height: 23rem }
+  .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: 18rem }
 }
 @container (max-width: 480px) {
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }

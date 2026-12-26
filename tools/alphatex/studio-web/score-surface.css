@@ -5,7 +5,8 @@
   --focus-ink:#154fbc;
   --focus-paper:#e7efff;
   --cursor:#894a04;
-  flex:1 1 17rem;
+  flex:1 0 17rem;
+  contain:size;
   min-height:10rem;
   min-width:0;
   overflow:auto;

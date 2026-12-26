@@ -29,6 +29,11 @@ import type { TaskHistorySectionQuery } from '../../__generated__/TaskHistorySec
 /** Events asked for per "더 불러오기". The first page size is the `count` default below. */
 const NEXT_PAGE_SIZE = 20
 
+export const TASK_HISTORY_ACTION = {
+  reread: '처음부터 다시 불러오기',
+  more: '이전 이력 더 불러오기',
+} as const
+
 const taskHistorySectionListFragment = graphql`
   fragment TaskHistorySectionList_task on Task
   @argumentDefinitions(count: { type: "Int", defaultValue: 20 }, cursor: { type: "String" }) {
@@ -175,7 +180,7 @@ function TaskHistoryList(props: AnswerProps & { readonly task: TaskHistorySectio
     ${edges.length === 0 && html`<span className="dtable-absent">기록된 이력이 없습니다.</span>`}
     ${nextCursor != null && html`
       <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => onReadNext({ id: task.id, cursor: nextCursor })}>
-        ${read.kind === 'reading_next' ? '불러오는 중…' : '이전 이력 더 불러오기'}
+        ${read.kind === 'reading_next' ? '불러오는 중…' : TASK_HISTORY_ACTION.more}
       </button>
     `}
     ${read.kind === 'next_failed' && html`<div className="wk-notice wk-notice--err" role="alert">${read.message}</div>`}
@@ -277,7 +282,7 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
       </summary>
       <div className="ap-disclosure-body">
         <div className="wk-section-head">
-          <button type="button" className="btn-ghost" onClick=${readFirstPage}>처음부터 다시 불러오기</button>
+          <button type="button" className="btn-ghost" onClick=${readFirstPage}>${TASK_HISTORY_ACTION.reread}</button>
         </div>
         ${read.kind === 'first_failed' && html`<div className="wk-notice wk-notice--err" role="alert">${read.message}</div>`}
         ${read.kind === 'reading_first' && html`

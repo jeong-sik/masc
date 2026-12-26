@@ -103,11 +103,16 @@ jobs:
   # A job of its own, because its token can cancel and start workflow runs.
   # `changes` runs scripts out of the pull request's merge commit, and those must
   # not get that token. This job runs nothing from the pull request.
+  #
+  # It runs on macOS because the older runs it stops hold the Linux runners it
+  # would wait for. Among 2126 jobs started 2026-12-26 07:07-09:31 UTC it
+  # waited 20 minutes (median) for a Linux runner; macOS jobs waited under two.
+  # The work is a few API calls with gh and jq, which both images have.
   stop-older-heads:
     if: >-
       github.event.action == 'synchronize'
       && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
     timeout-minutes: 5
     permissions:
       actions: write

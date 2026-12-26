@@ -1057,6 +1057,7 @@ type DashboardGatePendingApproval {
   keeperName: String!
   keeper: Keeper
   toolName: String!
+  heldTool: String
   inputHash: String!
   sequence: Int!
   requestedAt: Float!

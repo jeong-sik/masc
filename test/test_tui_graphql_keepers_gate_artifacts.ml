@@ -317,6 +317,47 @@ let test_dashboard_gate_roundtrip () =
   in
   ignore (expect_err "player denied dashboardGate" (Wire_gate.decode_gate_snapshot denied_json))
 
+(* A review is stored under an operation of its own. The terminal lists the
+   tools whose calls the reviews hold, before and after the answer. *)
+let test_dashboard_gate_names_held_tools () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+       Alcotest.fail (Keeper_approval_queue_result.install_error_to_string err));
+  let hold tool =
+    match
+      Keeper_approval_queue.submit_pending ~keeper_name:"gate-tui-keeper"
+        ~tool_name:Keeper_gate_types.(scoped_review_operation Judge_first)
+        ~input:(`Assoc [ (Keeper_gate_types.held_tool_key, `String tool) ])
+        ~call_summary:None ~base_path ~origin:Keeper_approval_origin.unavailable ()
+    with
+    | Ok (submission : Keeper_approval_queue_result.pending_submission) ->
+        submission.approval_id
+    | Error err ->
+        Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string err)
+  in
+  let answered = hold "WebFetch" in
+  (match
+     Keeper_approval_queue.resolve_with_policy ~base_path ~id:answered
+       ~decision:Rules_types.Decision.Approve ~source:Rules_types.Auto_judge
+       ~created_by:"auto_judge:run" ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Keeper_approval_queue.resolve_error_to_string err));
+  let waiting = hold "WebSearch" in
+  let snap =
+    ok_or_fail "decode_gate_snapshot"
+      (Wire_gate.decode_gate_snapshot (exec_get_path ~config Wire_gate.gate_path))
+  in
+  let rows = Alcotest.(list (pair string string)) in
+  Alcotest.check rows "the call that waits" [ (waiting, "WebSearch") ]
+    (List.map (fun (row : Wire_gate.gate_pending) -> (row.id, row.tool_name)) snap.pending);
+  Alcotest.check rows "the call that was answered" [ (answered, "WebFetch") ]
+    (List.map
+       (fun (row : Wire_gate.gate_resolved_row) -> (row.id, row.tool))
+       snap.recent_resolved)
+
 let publish_fixture ~base_path ?id ?expected_revision ~format ~title ~summary content =
   let update =
     match (id, expected_revision) with
@@ -431,6 +472,8 @@ let () =
             test_keeper_turns_roundtrip
         ; Alcotest.test_case "dashboardGate GET /graphql roundtrip" `Quick
             test_dashboard_gate_roundtrip
+        ; Alcotest.test_case "dashboardGate names the tools that reviews hold" `Quick
+            test_dashboard_gate_names_held_tools
         ; Alcotest.test_case "publishedArtifacts + publishedArtifact GET /graphql roundtrip" `Quick
             test_published_artifacts_roundtrip
         ] )

@@ -58,6 +58,10 @@ let held_tool ~operation ~input =
     Json_util.get_string_nonempty input held_tool_key)
 ;;
 
+let called_tool ~operation ~input =
+  Option.value (held_tool ~operation ~input) ~default:operation
+;;
+
 let connector_reaction_gate_operation = "connector_reaction"
 
 let connector_thread_gate_operation = "connector_thread"

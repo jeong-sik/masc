@@ -945,11 +945,14 @@ let hitl_rows keeper_name pending =
   |> List.filter (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
     String.equal entry.keeper_name keeper_name)
   |> List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+    let called =
+      Keeper_gate_types.called_tool ~operation:entry.tool_name ~input:entry.input
+    in
     { keeper_name = Some keeper_name
     ; source = Hitl_pending
     ; bearing = Holds_state
-    ; waiting_on = entry.tool_name
-    ; what = Printf.sprintf "운영자 승인 대기 · %s" entry.tool_name
+    ; waiting_on = called
+    ; what = Printf.sprintf "운영자 승인 대기 · %s" called
     ; wake_producer = Hitl_resolution_hook
     ; since = Some entry.requested_at
     ; due_at = None

@@ -689,13 +689,31 @@ it('asks about the selected measures and transfers the answer to a separate, uns
   expect(action.mock.calls.every(([kind]) => kind === 'list_arrangements')).toBe(true)
   expect(command.mock.calls.some(([req]) => req.op === 'save')).toBe(false)
 
+  const quote = chat.querySelector<HTMLElement>('[data-coach=quote]')!
+  const follow = chat.querySelector<HTMLButtonElement>('[data-follow]')!
+  follow.click()
+  expect(quote.hidden).toBe(false)
+  chat.querySelector<HTMLButtonElement>('[data-coach=detach]')!.click()
+  expect(quote.hidden).toBe(true)
+  expect(question).toHaveBeenCalledTimes(1)
+  follow.click()
+  input.value = '반주만 얼마나 비울까요?'
+  input.dispatchEvent(new Event('input'))
+  submit()
+  await vi.waitFor(() => expect(question).toHaveBeenLastCalledWith(expect.objectContaining({
+    keeper: 'music-sensei', text: '반주만 얼마나 비울까요?',
+    previous: { question: '이 두 마디를 어떻게 마무리할까요?', answer },
+  }), expect.anything()))
+  await vi.waitFor(() => expect(chat.querySelectorAll('[data-follow]')).toHaveLength(2))
+  expect(quote.hidden).toBe(true)
+
   field('level').value = '70'
   field('level').dispatchEvent(new Event('change'))
   input.value = '저장 전'
   input.dispatchEvent(new Event('input'))
   expect(send.disabled).toBe(true)
   submit()
-  expect(question).toHaveBeenCalledTimes(1)
+  expect(question).toHaveBeenCalledTimes(2)
 })
 
 it('sends the selected bars and reopens the approved take while protecting pending local edits', async () => {

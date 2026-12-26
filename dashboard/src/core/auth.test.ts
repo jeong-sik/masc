@@ -37,6 +37,18 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+/** Headers and bytes arrive, but this stream stays open even after the request is cancelled. */
+function unfinishedJson(payload: unknown) {
+  let finish!: () => void
+  const response = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)))
+      finish = () => controller.close()
+    },
+  }))
+  return { response, finish }
+}
+
 describe('core/auth', () => {
   beforeEach(() => {
     resetAuthStateForTests()
@@ -691,6 +703,65 @@ describe('core/auth', () => {
     expect(afterDrift).toBeNull()
     expect(authSession.value.kind).toBe('account_changed')
     expect(currentSessionEpoch()).toBe(epochBeforeDrift + 1)
+  })
+
+  it.each(['/auth/session', '/api/v1/auth/whoami'])('can refresh CSRF again after the %s body stalled', async (path) => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const stalled = unfinishedJson(null)
+    const answer: typeof fetch = async (input) => {
+      if (String(input) === '/auth/session') return jsonResponse({ user_id: session.accountId, csrf_token: 'fresh' })
+      if (String(input) === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+      }
+      throw new Error(`Unexpected request to ${input}`)
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const completed = vi.fn()
+      void refreshSessionCsrf((input) =>
+        String(input) === path ? Promise.resolve(stalled.response) : answer(input),
+      ).then(completed)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stalled.response.bodyUsed).toBe(true)
+      await vi.runOnlyPendingTimersAsync()
+      expect(completed).toHaveBeenCalledWith(null)
+      expect(authSession.peek()).toEqual(session)
+      expect(await refreshSessionCsrf(answer)).toBe('fresh')
+      expect(getActiveCsrfToken()).toBe('fresh')
+    } finally {
+      stalled.finish()
+      vi.useRealTimers()
+    }
+  })
+
+  it('can check the next refusal after the previous whoami body stalled', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const epoch = currentSessionEpoch()
+    const stalled = unfinishedJson({ principal: { kind: 'human', id: 'another-person' }, role: 'worker' })
+    const first = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => stalled.response)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      recheckSession(first)
+      await vi.advanceTimersByTimeAsync(0)
+      const signal = first.mock.calls[0]?.[1]?.signal
+      expect(stalled.response.bodyUsed).toBe(true)
+      expect(signal?.aborted).toBe(false)
+
+      await vi.runOnlyPendingTimersAsync()
+      expect(signal?.aborted).toBe(true)
+      expect(authSession.peek()).toEqual(session)
+      expect(currentSessionEpoch()).toBe(epoch)
+
+      recheckSession(async () => new Response(null, { status: 401 }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(authSession.peek().kind).toBe('signed_out')
+      expect(currentSessionEpoch()).toBe(epoch + 1)
+    } finally {
+      stalled.finish()
+      vi.useRealTimers()
+    }
   })
 
   it('reconciles whoami drift and throttles recheckSession on 403 demotions', async () => {

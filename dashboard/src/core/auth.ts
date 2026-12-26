@@ -320,28 +320,26 @@ async function withBootstrapTimeout<T>(
     return run()
   }
   const controller = new AbortController()
-  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   const onCancel = () => controller.abort()
   if (cancelSignal) {
     if (cancelSignal.aborted) controller.abort()
     else cancelSignal.addEventListener('abort', onCancel, { once: true })
   }
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, timeoutMs)
-    : null
   try {
-    return await run(controller.signal)
-  } catch (error) {
-    if (timedOut) {
-      const secs = Math.max(1, Math.round(timeoutMs / 1000))
-      throw new Error(`서버 응답 시간 초과 (${secs}초) — 서버가 일시적으로 바쁘거나 read_pool이 포화 상태일 수 있습니다.`)
-    }
-    throw error
+    const pending = run(controller.signal)
+    if (timeoutMs <= 0) return await pending
+    // A body reader may outlive the abort. Its late answer must never reach the session.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const secs = Math.max(1, Math.round(timeoutMs / 1000))
+        reject(new Error(`서버 응답 시간 초과 (${secs}초) — 서버가 일시적으로 바쁘거나 read_pool이 포화 상태일 수 있습니다.`))
+        controller.abort()
+      }, timeoutMs)
+    })
+    return await Promise.race([pending, deadline])
   } finally {
-    if (timer !== null) clearTimeout(timer)
+    if (timer !== undefined) clearTimeout(timer)
     if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel)
   }
 }
@@ -360,6 +358,27 @@ function fetchWithBootstrapTimeout(
   )
 }
 
+type SessionProbe = Pick<Response, 'ok' | 'status' | 'headers'> & { readonly payload: unknown }
+
+/** A refusal needs only its status. A successful probe needs its body within the same deadline. */
+function readSessionProbe(
+  fetchImpl: typeof fetch,
+  path: '/auth/session' | '/api/v1/auth/whoami',
+  timeoutMs: number,
+  cancelSignal?: AbortSignal,
+): Promise<SessionProbe> {
+  return withBootstrapTimeout(async (signal) => {
+    const response = await fetchImpl(path, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+    const payload: unknown = response.ok ? await response.json().catch(() => null) : null
+    return { ok: response.ok, status: response.status, headers: response.headers, payload }
+  }, timeoutMs, cancelSignal)
+}
+
 async function readBrowserSession(
   fetchImpl: typeof fetch,
   authMethods: AuthMethods,
@@ -367,9 +386,9 @@ async function readBrowserSession(
   timeoutMs: number = DEFAULT_BOOTSTRAP_TIMEOUT_MS,
   isCurrent: () => boolean = () => true,
   prefetched?: {
-    readonly sessionPromise: Promise<Response>
-    readonly whoamiPromise?: Promise<Response>
-    readonly startWhoami?: () => Promise<Response>
+    readonly sessionPromise: Promise<SessionProbe>
+    readonly whoamiPromise?: Promise<SessionProbe>
+    readonly startWhoami?: () => Promise<SessionProbe>
     readonly cancelWhoami?: () => void
   },
 ): Promise<AuthSession> {
@@ -382,19 +401,8 @@ async function readBrowserSession(
   // so an expired or switched session never sends an extra /whoami probe.
   // A bootstrap that did not prefetch /whoami sends it through `startWhoami`
   // after /auth/session, so it keeps the answer it commits.
-  const sessionPromise =
-    prefetched?.sessionPromise
-    ?? fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/auth/session',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-    )
-  let whoamiPromise: Promise<Response> | null = prefetched?.whoamiPromise ?? null
+  const sessionPromise = prefetched?.sessionPromise ?? readSessionProbe(fetchImpl, '/auth/session', timeoutMs)
+  let whoamiPromise = prefetched?.whoamiPromise ?? null
   // Prevent unhandled rejections if session fails before whoami is awaited.
   if (whoamiPromise) void whoamiPromise.catch(() => undefined)
   const cancelUnusedWhoami = () => {
@@ -413,8 +421,7 @@ async function readBrowserSession(
     if (!res.ok) {
       return { kind: 'unavailable', reason: `GET /auth/session failed (${res.status})` }
     }
-    const sessionBody = (await res.json().catch(() => null)) as AuthSessionWirePayload | null
-    if (!isCurrent()) return authSession.peek()
+    const sessionBody = res.payload as AuthSessionWirePayload | null
     const userId = asNonEmptyString(sessionBody?.user_id)
     const csrfToken = asNonEmptyString(sessionBody?.csrf_token)
     const rawShared = sessionBody?.reads_shared_source
@@ -442,16 +449,7 @@ async function readBrowserSession(
       whoamiPromise = prefetched.startWhoami()
     }
     if (whoamiPromise === null) {
-      whoamiPromise = fetchWithBootstrapTimeout(
-        fetchImpl,
-        '/api/v1/auth/whoami',
-        {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        },
-        timeoutMs,
-      )
+      whoamiPromise = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', timeoutMs)
     }
     whoamiConsumed = true
     const whoRes = await whoamiPromise
@@ -465,8 +463,7 @@ async function readBrowserSession(
       activeCsrfToken = null
       return { kind: 'unavailable', reason: `GET /api/v1/auth/whoami failed (${whoRes.status})` }
     }
-    const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
-    if (!isCurrent()) return authSession.peek()
+    const whoBody = whoRes.payload as AuthWhoamiWirePayload | null
     if (whoBody === null) {
       activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
@@ -644,31 +641,11 @@ async function bootstrapAuthSessionInternal(
       timeoutMs,
     )
     const healthPromise = requestHealth('same-origin')
-    const sessionPromise = fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/auth/session',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-      sessionCancel?.signal,
-    )
-    const requestWhoami = () => fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/api/v1/auth/whoami',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-      whoamiCancel?.signal,
-    )
+    const sessionPromise = readSessionProbe(fetchImpl, '/auth/session', timeoutMs, sessionCancel?.signal)
+    const requestWhoami = () => readSessionProbe(fetchImpl, '/api/v1/auth/whoami', timeoutMs, whoamiCancel?.signal)
     // The /whoami answer this bootstrap commits, prefetched or sent after
     // /auth/session, so the observer position beside it can be read.
-    let whoamiPromise: Promise<Response> | undefined = prefetchWhoami ? requestWhoami() : undefined
+    let whoamiPromise = prefetchWhoami ? requestWhoami() : undefined
     void sessionPromise.catch(() => undefined)
     if (whoamiPromise) void whoamiPromise.catch(() => undefined)
 
@@ -904,22 +881,13 @@ export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void
   if (recheckInFlight !== null || now - lastRecheckAt < RECHECK_COOLDOWN_MS) return
   lastRecheckAt = now
   const startEpoch = currentSessionEpoch()
-  recheckInFlight = fetchWithBootstrapTimeout(
-    fetchImpl,
-    '/api/v1/auth/whoami',
-    {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    },
-    DEFAULT_BOOTSTRAP_TIMEOUT_MS,
-  ).then(async (whoRes) => {
+  recheckInFlight = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', DEFAULT_BOOTSTRAP_TIMEOUT_MS).then((whoRes) => {
     if (whoRes.status === 401) {
       reconcileSessionWhoami(startEpoch, null)
       return
     }
     if (!whoRes.ok) return
-    const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
+    const whoBody = whoRes.payload as AuthWhoamiWirePayload | null
     if (whoBody?.principal?.kind !== 'human') return
     const principalId = asNonEmptyString(whoBody.principal.id)
     if (principalId === null) return

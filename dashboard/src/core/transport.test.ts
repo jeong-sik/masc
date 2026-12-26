@@ -209,6 +209,42 @@ describe('core/transport', () => {
     expect(posts).toBe(sends)
   })
 
+  it.each([
+    [401, 'unauthorized', { kind: 'signed_out' }],
+    [403, 'forbidden', { kind: 'signed_in', role: 'worker' }],
+  ] as const)('rechecks the session when the one CSRF retry returns %i', async (status, kind, expected) => {
+    let sessions = 0
+    const sent: Array<string | null> = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      switch (String(input)) {
+        case '/health':
+          return jsonResponse({ account_mode: 'Multi_account' })
+        case '/auth/session':
+          return jsonResponse({ user_id: 'acct-1', csrf_token: `csrf-${++sessions}` })
+        case '/api/v1/auth/whoami': {
+          if (sent.length === 2 && status === 401) return new Response(null, { status: 401 })
+          const role = sent.length === 2 ? 'worker' : 'admin'
+          return jsonResponse({ principal: { kind: 'human', id: 'acct-1' }, role })
+        }
+        case '/api/v1/operator/action':
+          sent.push(new Headers(init?.headers).get('x-masc-csrf-token'))
+          return sent.length === 1
+            ? jsonResponse({ error: { code: 'csrf_invalid', message: 'CSRF expired' } }, 403)
+            : jsonResponse({ error: 'Access denied' }, status)
+        default:
+          throw new Error(`Unexpected request to ${input}`)
+      }
+    }
+    await bootstrapAuthSession({ fetchImpl })
+    const before = currentSessionEpoch()
+    const result = await apiMutate('POST', '/api/v1/operator/action', {}, { fetchImpl })
+    expect(result).toMatchObject({ ok: false, error: { kind, status } })
+    await vi.waitFor(() => expect(authSession.peek()).toMatchObject(expected))
+    expect(currentSessionEpoch()).toBe(before + 1)
+    expect(sessions).toBe(2)
+    expect(sent).toEqual(['csrf-1', 'csrf-2'])
+  })
+
   it('shows the sentence of a refusal that also has a title', async () => {
     const fetchMock: typeof fetch = async () =>
       jsonResponse({ error: 'Too Many Requests', message: 'Per-agent rate limit exceeded' }, 429)

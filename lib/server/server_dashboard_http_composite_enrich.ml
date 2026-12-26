@@ -24,9 +24,7 @@ let render ~(config : Workspace.config) ~observation
     in
     let attention = composite_runtime_attention ~config ~entry ~snapshot ~execution:observation in
     let execution = execution_json observation in
-    let recommended_actions =
-      composite_recommended_actions_json ~keeper_name ~snapshot:json ~execution ~attention
-    in
+    let recommended_actions = composite_recommended_actions_json ~keeper_name ~attention in
     let runtime_attention = composite_runtime_attention_json attention ~snapshot:json in
     let secret_projection =
       Keeper_secret_projection.dashboard_status_json

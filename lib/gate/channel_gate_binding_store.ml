@@ -79,8 +79,13 @@ type audit_append_error =
     }
   | Audit_io_failed of string
 
+type refusal =
+  | Invalid_binding of string
+  | Binding_missing
+  | Binding_owner_changed
+
 type mutation_error =
-  | Mutation_rejected of string
+  | Mutation_refused of refusal
   | Mutation_superseded
   | Mutation_read_failed of binding_store_error
   | Mutation_write_failed of string
@@ -138,7 +143,9 @@ let audit_append_error_to_string = function
   | Audit_io_failed detail -> detail
 
 let mutation_error_to_string = function
-  | Mutation_rejected detail -> detail
+  | Mutation_refused (Invalid_binding detail) -> detail
+  | Mutation_refused Binding_missing -> "binding not found"
+  | Mutation_refused Binding_owner_changed -> "binding changed"
   | Mutation_superseded -> "the binding changed"
   | Mutation_read_failed error ->
     Printf.sprintf "binding store read failed: %s"
@@ -367,7 +374,7 @@ let mutate_document ?still store ~decode ~empty ~encode ~decide =
       Error Mutation_superseded
     | Ok original ->
       (match decide original with
-       | Error detail -> Error (Mutation_rejected detail)
+       | Error refusal -> Error (Mutation_refused refusal)
        | Ok (updated, audit_row, committed_value) ->
          reached_write := true;
          (match save_document_result store (encode updated) with
@@ -415,9 +422,9 @@ let bind ?still store ~channel_id ~keeper_name ~actor_name =
   let channel_id = String.trim channel_id in
   let keeper_name = String.trim keeper_name in
   if String.equal channel_id "" then
-    Error (Mutation_rejected "channel_id is required")
+    Error (Mutation_refused (Invalid_binding "channel_id is required"))
   else if String.equal keeper_name "" then
-    Error (Mutation_rejected "keeper_name is required")
+    Error (Mutation_refused (Invalid_binding "keeper_name is required"))
   else
     let still =
       Option.map
@@ -451,16 +458,16 @@ let bind ?still store ~channel_id ~keeper_name ~actor_name =
 let unbind store ?expected_keeper_name ~channel_id ~actor_name () =
   let channel_id = String.trim channel_id in
   if String.equal channel_id "" then
-    Error (Mutation_rejected "channel_id is required")
+    Error (Mutation_refused (Invalid_binding "channel_id is required"))
   else
     mutate_bindings store ~decide:(fun original_bindings ->
       match find_binding_by_channel_id original_bindings ~channel_id with
-      | None -> Error "binding not found"
+      | None -> Error Binding_missing
       | Some removed
         when (match expected_keeper_name with
               | Some expected -> not (String.equal expected removed.keeper_name)
               | None -> false) ->
-        Error "binding changed"
+        Error Binding_owner_changed
       | Some removed ->
         let updated_bindings =
           List.filter

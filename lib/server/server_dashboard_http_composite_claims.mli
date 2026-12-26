@@ -1,4 +1,3 @@
-val json_string : string -> Yojson.Safe.t -> string option
 val composite_execution_receipt_json :
   config:Workspace.config ->
   keeper_name:string -> [> `Assoc of (string * Yojson.Safe.t) list ]

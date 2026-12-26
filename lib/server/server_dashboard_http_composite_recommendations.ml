@@ -1,33 +1,22 @@
 open Server_dashboard_http_composite_claims
 
-
-let fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution =
-  `Assoc
-    [ "source", `String "fleet_fsm"
-    ; "kind", `String kind
-    ; "keeper", `String keeper_name
-    ; "reason", `String reason
-    ; "phase", Json_encode.string_opt (json_string "phase" snapshot)
-    ; "turn_phase", Json_encode.string_opt (json_string "turn_phase" snapshot)
-    ; "execution", execution
-    ]
-;;
-
-let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attention =
-  let execution =
-    match attention.cra_blocker_source with
-    | Some (Registry_failure | Turn_decision | Turn_evidence _ | Runtime_fault _) -> `Null
-    | Some Execution_receipt | None -> if attention.cra_execution_current then execution else `Null
-  in
+let composite_recommended_actions_json ~keeper_name ~attention =
   let reason = Option.value ~default:"runtime_attention" attention.cra_reason in
-  let make action severity kind action_reason : Operator_digest_types.recommended_action =
-    let suggested_payload = fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution in
-    { action; target_id = Some keeper_name; severity; reason = action_reason; suggested_payload }
+  (* Neither action takes a payload field, and an operator action refuses one
+     it does not take. What was observed stands beside this list in the same
+     answer. *)
+  let make action severity action_reason : Operator_digest_types.recommended_action =
+    { action
+    ; target_id = Some keeper_name
+    ; severity
+    ; reason = action_reason
+    ; suggested_payload = `Assoc []
+    }
   in
   (* Sending a message invokes another turn. None of these observations
      authorizes a diagnostic turn, including a broken configuration. *)
-  let probe = make Operator_action_catalog.Keeper_probe Operator_digest_types.Sev_warn "probe" in
-  let recover = make Operator_action_catalog.Keeper_recover Operator_digest_types.Sev_bad "recover" in
+  let probe = make Operator_action_catalog.Keeper_probe Operator_digest_types.Sev_warn in
+  let recover = make Operator_action_catalog.Keeper_recover Operator_digest_types.Sev_bad in
   let actions =
     match attention.cra_response with
     | No_response -> []

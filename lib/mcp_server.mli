@@ -131,11 +131,6 @@ val parse_masc_resource_uri : string -> string * Uri.t
     extraction.  Falls through with [(uri_str, uri)] when
     the scheme is not [masc] (caller decides). *)
 
-val int_query_param :
-  Uri.t -> string -> default:int -> int
-(** Reads an integer query parameter from [uri] with
-    [default] fallback when missing or unparseable. *)
-
 (** {1 Server state} *)
 
 type publication_recovery_runtime

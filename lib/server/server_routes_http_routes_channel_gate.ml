@@ -39,10 +39,12 @@ let handle_gate_connector_status _state request reqd =
           respond_public_read_json_value ~status:`Not_found request reqd
             (Channel_gate.error_json ("unknown connector: " ^ name))
       | Some connector ->
-          let audit_limit =
-            int_query_param request "audit_limit" ~default:10
-            |> fun value -> max 1 (min 50 value)
-          in
+          match int_query_param request "audit_limit" ~default:10 with
+          | Error detail ->
+              respond_public_read_json_value ~status:`Bad_request request reqd
+                (Channel_gate.error_json detail)
+          | Ok audit_limit ->
+          let audit_limit = clamp ~min_v:1 ~max_v:50 audit_limit in
           respond_public_read_json_value ~status:`OK request reqd
             (Channel_gate_connector.reading_status_json
                (Channel_gate_connector.read_connector ~audit_limit connector)))
@@ -197,7 +199,8 @@ let keeper_list_max_limit = 200
     narrows: it is clamped to [1, keeper_list_max_limit] and defaults to the
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
-    [limit]. A [name] that is not one Keeper name answers 400.
+    [limit]. A [name] that is not one Keeper name answers 400, and so does a
+    [limit] that is not an integer.
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle state request reqd =
@@ -254,10 +257,12 @@ let handle_gate_keepers ~read_candle state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json detail)
   | Ok named ->
-  let limit =
-    int_query_param request "limit" ~default:keeper_list_max_limit
-    |> fun value -> max 1 (min keeper_list_max_limit value)
-  in
+  match int_query_param request "limit" ~default:keeper_list_max_limit with
+  | Error detail ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json detail)
+  | Ok limit ->
+  let limit = clamp ~min_v:1 ~max_v:keeper_list_max_limit limit in
   let detailed = bool_query_param request "detailed" ~default:true in
   let offset =
     Keeper_roster_page.parse_offset ~detailed ~named:(Option.is_some named)
@@ -369,7 +374,9 @@ let handle_gate_keeper_sandbox_logs state request reqd =
       ~keeper:keeper_name
       (fun () ->
     let config = Mcp_server.workspace_config state in
-    let tail = int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail in
+    match int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail with
+    | Error detail -> respond ~status:`Bad_request (Channel_gate.error_json detail)
+    | Ok tail ->
     let timeout_sec =
       Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()
     in
@@ -398,6 +405,15 @@ let handle_gate_keeper_shims state request reqd =
     Http_server_eio.Response.json_value ~status:`Service_unavailable ~request
       (Channel_gate.error_json (Keeper_shim_fleet.error_detail error))
       reqd
+
+let http_status_of_binding_error (error : Channel_gate_binding_store.mutation_error) :
+    Httpun.Status.t =
+  match error with
+  | Mutation_refused (Invalid_binding _) -> `Bad_request
+  | Mutation_refused Binding_missing -> `Not_found
+  | Mutation_refused Binding_owner_changed | Mutation_superseded -> `Conflict
+  | Mutation_read_failed _ | Mutation_write_failed _ | Mutation_audit_failed _ ->
+      `Internal_server_error
 
 (** Bind one target: the shared channel row, or Discord's channel or server
     row with its stance. *)
@@ -491,9 +507,12 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                         ~sw ~clock
                         ~base_dir:(Mcp_server.workspace_config state).base_path;
                     respond_json_value_with_cors ~status:`OK request reqd payload
-                | Error err ->
-                    respond_json_value_with_cors ~status:`Internal_server_error
-                      request reqd (Channel_gate.error_json err)))))
+                | Error error ->
+                    respond_json_value_with_cors
+                      ~status:(http_status_of_binding_error error)
+                      request reqd
+                      (Channel_gate.error_json
+                         (Channel_gate_binding_store.mutation_error_to_string error))))))
 
 (** Shared unbind handler: parse body, dispatch to connector. *)
 let handle_unbind_for_connector request reqd ~connector_name
@@ -519,12 +538,10 @@ let handle_unbind_for_connector request reqd ~connector_name
          let status, response_json =
            match unbind_with_connector connector unbind_request ~actor_name with
            | Ok payload -> (`OK, payload)
-           | Error "binding not found" ->
-             (`Not_found, Channel_gate.error_json "binding not found")
-           | Error "binding changed" ->
-             (`Conflict, Channel_gate.error_json "binding changed")
-           | Error err ->
-             (`Internal_server_error, Channel_gate.error_json err)
+           | Error error ->
+             ( http_status_of_binding_error error
+             , Channel_gate.error_json
+                 (Channel_gate_binding_store.mutation_error_to_string error) )
          in
          respond_json_value_with_cors ~status request reqd response_json))
 

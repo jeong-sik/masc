@@ -218,7 +218,13 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                 let parsed = Yojson.Safe.from_string raw in
                 match parsed with
                 | `Assoc fields ->
-                    Ok (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
+                    (* The check every other caller of the tool passes. The
+                       clear reads [preserve_system_prompt] as absent when it
+                       is misspelled or not a boolean, and what it then takes
+                       away does not come back. *)
+                    Tool_input_validation.check_registered
+                      ~name:tool_name
+                      (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
                 | _ ->
                     Error "request body must be a JSON object"
               with

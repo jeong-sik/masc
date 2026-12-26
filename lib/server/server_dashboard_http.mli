@@ -32,7 +32,6 @@ val approval_resolve_http_error_to_string :
 (** {1 Board / memory / Gate HTTP entries} *)
 
 val scoped_gate_http_json :
-  Httpun.Request.t ->
   base_path:string ->
   keepers:string list ->
   decides:(string -> bool) ->

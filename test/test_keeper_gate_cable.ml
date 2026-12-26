@@ -668,7 +668,7 @@ let test_the_tools_say_where_their_calls_go () =
     let channel = "100000000000000001" in
     let (_ : Yojson.Safe.t) =
       Channel_gate_discord_state.bind ~channel_id:channel ~keeper_name ~actor_name:"operator"
-      |> get Fun.id
+      |> get Channel_gate_binding_store.mutation_error_to_string
     in
     Masc.Keeper_connector_names.remember ~base_dir:base_path ~connector:"discord"
       ~scope:Masc.Keeper_connector_names.Channel ~id:channel ~name:"dev-review" ();

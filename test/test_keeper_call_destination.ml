@@ -186,7 +186,9 @@ let test_discord_says_the_names_that_the_host_saw () =
     let channel = "100000000000000001" and thread = "100000000000000002" in
     let server = "100000000000000009" in
     let (_ : Yojson.Safe.t) =
-      Discord.bind ~channel_id:channel ~keeper_name ~actor_name:"operator" |> require
+      Discord.bind ~channel_id:channel ~keeper_name ~actor_name:"operator"
+      |> Result.map_error Channel_gate_binding_store.mutation_error_to_string
+      |> require
     in
     let is label = check_place config meta label in
     let starts_a_thread label expected =

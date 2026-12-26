@@ -232,7 +232,7 @@ let test_bind_persists_binding_and_audit () =
       Discord_state.bind ~channel_id:"1234567890" ~keeper_name:"luna"
         ~actor_name:"dashboard"
     with
-    | Error err -> fail err
+    | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
     | Ok json ->
         let bindings = json |> U.member "configured_bindings" |> U.to_list in
         check int "one configured binding" 1 (List.length bindings);
@@ -258,7 +258,7 @@ let test_unbind_removes_existing_binding () =
     match
       Discord_state.unbind ~channel_id:"1234567890" ~actor_name:"dashboard"
     with
-    | Error err -> fail err
+    | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
     | Ok json ->
         check int "bindings cleared" 0
           (json |> U.member "configured_bindings" |> U.to_list |> List.length);
@@ -277,8 +277,10 @@ let test_conditional_unbind_preserves_reassigned_binding () =
        Discord_state.unbind_if_keeper ~channel_id:"1234567890"
          ~expected_keeper_name:"old-owner" ~actor_name:"dashboard"
      with
-     | Error "binding changed" -> ()
-     | Error detail -> fail ("unexpected conditional-unbind error: " ^ detail)
+     | Error (Mutation_refused Binding_owner_changed) -> ()
+     | Error error ->
+       fail ("unexpected conditional-unbind error: "
+             ^ Channel_gate_binding_store.mutation_error_to_string error)
      | Ok _ -> fail "conditional unbind removed a reassigned binding");
     match Discord_state.keeper_for_channel_result ~channel_id:"1234567890" with
     | Ok (Some keeper_name) ->
@@ -317,7 +319,7 @@ let test_bind_audit_carries_constant_empty_guild_id () =
       Discord_state.bind ~channel_id:"5001" ~keeper_name:"luna"
         ~actor_name:"dashboard"
     with
-    | Error err -> fail err
+    | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
     | Ok json ->
         let audit = json |> U.member "recent_audit" |> U.to_list in
         check string "audit guild_id stays empty" ""
@@ -481,7 +483,7 @@ let test_invalid_bind_and_removal () =
       match Discord_state.unbind_target ~target ~expected_keeper_name:"luna"
               ~actor_name:"operator" () with
       | Ok _ -> ()
-      | Error detail -> fail detail
+      | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
     in
     remove (Server "G1");
     check (list (pair string string)) "another row keeps its restriction"
@@ -535,7 +537,7 @@ let test_status_lists_every_row_with_its_stance () =
   with_discord_paths dir (fun () ->
     let ok = function
       | Ok (_ : Yojson.Safe.t) -> ()
-      | Error error -> fail error
+      | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
     in
     ok
       (Discord_state.bind ~channel_id:"5001" ~keeper_name:"luna"
@@ -564,14 +566,13 @@ let test_status_lists_every_row_with_its_stance () =
     check (list string) "the shared list names only channels" [ "5001" ]
       (status |> U.member "configured_bindings" |> U.to_list
        |> List.map (fun row -> U.member "channel_id" row |> U.to_string));
-    ok
-      (match
-         Discord_state.unbind_target ~expected_keeper_name:"luna"
-           ~target:(Discord_binding.Server "6001") ~actor_name:"operator" ()
-       with
-       | Ok _ -> Error "a server row owned by another Keeper must stay"
-       | Error "binding changed" -> Ok (`Null : Yojson.Safe.t)
-       | Error other -> Error other);
+    (match
+       Discord_state.unbind_target ~expected_keeper_name:"luna"
+         ~target:(Discord_binding.Server "6001") ~actor_name:"operator" ()
+     with
+     | Error (Mutation_refused Binding_owner_changed) -> ()
+     | Ok _ -> fail "a server row owned by another Keeper must stay"
+     | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error));
     ok
       (Discord_state.unbind_target ~expected_keeper_name:"alpha"
          ~target:(Discord_binding.Server "6001") ~actor_name:"operator" ());

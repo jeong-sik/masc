@@ -195,9 +195,9 @@ type workspace_search_error =
 
 (** [tree_node_limit_of_query value] applies the children route's
     [limit] query parameter defaulting and [1, max_tree_node_limit] clamp.
-    Invalid or missing values fall back to the route default. Exposed for
-    unit testing. *)
-val tree_node_limit_of_query : string option -> int
+    A missing value is the route default, and one that is not an integer an
+    [Error] that names [limit]. Exposed for unit testing. *)
+val tree_node_limit_of_query : string option -> (int, string) result
 
 (** The largest [limit] the children route honours; a larger request is
     clamped to it. The TUI asks for exactly this many and treats a full

@@ -18,22 +18,10 @@ let of_args = function
     let integer coordinate key =
       match List.assoc_opt key fields with
       | None -> Ok None
-      | Some value ->
-        let parsed = match value with
-          | `Int value -> Some value
-          | `Intlit raw -> int_of_string_opt raw
-          (* [min_int] is an exact power of two; its float negation is the
-             exclusive upper index bound on both 32-bit and 64-bit OCaml. *)
-          | `Float value
-            when Float.is_finite value && Float.is_integer value
-              && value >= float_of_int min_int
-              && value < -. (float_of_int min_int) -> Some (int_of_float value)
-          | `Float _ | `String _ | `Null | `Bool _ | `List _ | `Assoc _ -> None
-        in
-        match parsed with
-        | None -> Error (Invalid_integer { coordinate; value })
-        | Some value when value < 1 -> Error (Below_one { coordinate; value })
-        | Some value -> Ok (Some value)
+      | Some (`Int value) when value < 1 -> Error (Below_one { coordinate; value })
+      | Some (`Int value) -> Ok (Some value)
+      | Some ((`Intlit _ | `Float _ | `String _ | `Null | `Bool _ | `List _ | `Assoc _) as value)
+        -> Error (Invalid_integer { coordinate; value })
     in
     let* offset = integer Offset "offset" in
     let* max_lines = integer Limit "limit" in

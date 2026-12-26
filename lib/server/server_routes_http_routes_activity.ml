@@ -22,6 +22,13 @@ let validate_goal_workspace ~config = function
       validate_write_workspace ~config args
   | _ -> Error "expected_workspace precondition is required"
 
+(* A tool's handler reads the arguments its schema declares: a field it does
+   not know is not looked at, and one of another type reads as absent. So a
+   body is checked here against that schema, as an MCP call and a Keeper's
+   call are, and refused with the name of the field. *)
+let validate_tool_args ~tool_name args =
+  Tool_input_validation.check_registered ~name:tool_name args
+
 let activity_result_json ~ok ~message =
   `Assoc [ ("ok", `Bool ok); ("message", `String message) ]
 ;;
@@ -47,9 +54,6 @@ type schedule_write_tool =
   | Schedule_update
   | Schedule_lane_act_create
   | Schedule_lane_act_update
-
-type schedule_write_schema_error =
-  | Schedule_schema_not_registered of schedule_write_tool
 
 let schedule_write_tool_name = function
   | Schedule_create -> "masc_schedule_create"
@@ -90,18 +94,6 @@ let schedule_write_success_status = function
   | Schedule_update | Schedule_lane_act_update -> `OK
 ;;
 
-let schedule_write_schema_error_message = function
-  | Schedule_schema_not_registered tool ->
-    "schedule_schema_not_registered:" ^ schedule_write_tool_name tool
-;;
-
-let schedule_write_schema tool =
-  let tool_name = schedule_write_tool_name tool in
-  match Tool_schemas_schedule.find_definition tool_name with
-  | Some definition -> Ok definition.Tool_schemas_schedule.schema.input_schema
-  | None -> Error (Schedule_schema_not_registered tool)
-;;
-
 (* Who a schedule route is acting for. [with_tool_actor_auth] admits a
    request and names it; only an admitted Admin is the operator. *)
 let schedule_caller ~agent_name : Tool_schedule.caller =
@@ -139,36 +131,12 @@ let handle_schedule_write_request
         Error (Bad_request_detail ("Invalid JSON: " ^ message))
     in
     let tool_name = schedule_write_tool_name schedule_tool in
-    let* schema =
-      schedule_write_schema schedule_tool
-      |> Result.map_error (fun error ->
-        Bad_request_detail (schedule_write_schema_error_message error))
-    in
     let* args =
-      Tool_input_validation.validate_args
-        ~schema
-        ~name:tool_name
-        ~args:raw_args
-        ()
-      |> Result.map_error (fun error ->
-        Bad_request_detail (Tool_result.message error))
+      validate_tool_args ~tool_name raw_args
+      |> Result.map_error (fun message -> Bad_request_detail message)
     in
     let config = (Mcp_server.workspace_scope state).Mcp_server.config in
     let start_time = Tool_timing.start () in
-    let* () =
-      match schedule_tool with
-      | Schedule_update ->
-        if Tool_schedule.has_duplicate_field "keeper_name" raw_args
-        then Error (Bad_request_detail "duplicate argument \"keeper_name\"")
-        else if Tool_schedule.has_duplicate_field "allow_unregistered_keeper" raw_args
-        then Error (Bad_request_detail "duplicate argument \"allow_unregistered_keeper\"")
-        else Ok ()
-      | Schedule_lane_act_create | Schedule_lane_act_update ->
-        if Tool_schedule.has_duplicate_field "installation_id" raw_args
-        then Error (Bad_request_detail "duplicate argument \"installation_id\"")
-        else Ok ()
-      | Schedule_create -> Ok ()
-    in
     let keeper_refusal =
       match schedule_tool with
       | Schedule_create ->
@@ -303,6 +271,7 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
     validate_write_workspace ~config:(Mcp_server.workspace_config state) args
   in
   let* args = json_upsert_string_field actor_field (String.trim agent_name) args in
+  let* args = validate_tool_args ~tool_name args in
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
   |> tool_result_answer ~success_status
 
@@ -311,10 +280,13 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
    caller a phase row names, as for an MCP call. *)
 let goal_transition_write ~state ~agent_name args =
   let config = (Mcp_server.workspace_scope state).Mcp_server.config in
-  Result.bind (validate_goal_workspace ~config args) (fun args ->
+  let tool_name = "masc_goal_transition" in
+  let checked =
+    Result.bind (validate_goal_workspace ~config args) (validate_tool_args ~tool_name)
+  in
+  Result.bind checked (fun args ->
     let ctx = { Workspace_types.config; agent_name } in
     let start_time = Tool_timing.start () in
-    let tool_name = "masc_goal_transition" in
     let caller =
       match Server_auth_context.current () with
       | Some { Server_auth_context.caller; _ } ->
@@ -372,7 +344,13 @@ let encode_activity_events (window : Activity_graph.newest) ~limit =
 ;;
 
 let respond_activity_events ~state req reqd =
-  let limit = int_query_param req "limit" ~default:200 |> Server_utils.clamp ~min_v:1 ~max_v:1000 in
+  match int_query_param req "limit" ~default:200 with
+  | Error detail ->
+    Http.Response.json_value ~status:`Bad_request ~request:req
+      (`Assoc [ "error", `String detail ])
+      reqd
+  | Ok limit ->
+  let limit = Server_utils.clamp ~min_v:1 ~max_v:1000 limit in
   let config = Mcp_server.workspace_config state in
   let window =
     match Public_activity_window.kept config with
@@ -397,9 +375,8 @@ let respond_activity_events ~state req reqd =
     Http.Response.json_lazy ~compress:false ~request:req ~etag:answer.etag
       ~extra_headers:enc_headers (fun () -> body) reqd
 
-let board_karma_ledger_json ~reader req =
-  let agent = query_param req "agent" in
-  let limit = int_query_param req "limit" ~default:500 |> clamp ~min_v:1 ~max_v:5000 in
+let board_karma_ledger_json ~reader ~agent ~limit =
+  let limit = clamp ~min_v:1 ~max_v:5000 limit in
   let events = Board_dispatch.get_karma_ledger ~reader ?agent ~limit () in
   let totals =
     Board_dispatch.get_all_karma ~reader ()
@@ -425,8 +402,13 @@ let add_routes router =
        )
 
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun _state req reqd ->
+         match int_query_param req "limit" ~default:500 with
+         | Error detail ->
+           Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+         | Ok limit ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
-         Http.Response.json_value (board_karma_ledger_json ~reader req) reqd))
+         Http.Response.json_value
+           (board_karma_ledger_json ~reader ~agent:(query_param req "agent") ~limit) reqd))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
@@ -489,6 +471,9 @@ let add_routes router =
              let* args = json_reject_duplicate_meta args in
              let author = String.trim agent_name in
              let* args = json_upsert_string_field "author" author args in
+             (* Before the source is added, which puts an object in place of a
+                [meta] that is not one. *)
+             let* args = validate_tool_args ~tool_name args in
              let* args = json_ensure_meta_source "dashboard_board_post" args in
              let result = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
                  tool_name args in
@@ -604,6 +589,11 @@ let add_routes router =
                with Yojson.Json_error msg ->
                  Error (Bad_request_detail ("Invalid JSON: " ^ msg))
              in
+             let tool_name = "masc_schedule_cancel" in
+             let* args =
+               validate_tool_args ~tool_name args
+               |> Result.map_error (fun message -> Bad_request_detail message)
+             in
              let config = (Mcp_server.workspace_scope state).Mcp_server.config in
              let context : Tool_schedule.context =
                { config
@@ -620,7 +610,7 @@ let add_routes router =
              let start_time = Tool_timing.start () in
              let result =
                Tool_schedule.handle_cancel
-                 ~keeper_caller ~tool_name:"masc_schedule_cancel" ~start_time context args
+                 ~keeper_caller ~tool_name ~start_time context args
              in
              let ok = Tool_result.is_success result in
              let msg = Tool_result.message result in

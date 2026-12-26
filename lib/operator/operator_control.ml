@@ -59,17 +59,13 @@ let keeper_recovery_outcome after_diagnostic =
    reported [tool_name] from [delegated_tool_name]. The tools a handler
    dispatches are its own business and are named where they are called. *)
 
-let execute_broadcast (ctx : 'a context) ~sender_origin (request : action_request) =
-  let* message =
-    require_payload_field request.payload "message"
-      "payload.message is required"
-  in
+let execute_broadcast (ctx : 'a context) ~sender_origin ~from_agent ~message =
   let* result =
     match
       (* The operator addressing the workspace is speech. *)
       Workspace.broadcast
         ~audience:Workspace_broadcast.Fleet_conversation
-        ~sender_origin ctx.config ~from_agent:request.actor ~content:message
+        ~sender_origin ctx.config ~from_agent ~content:message
     with
     | Ok result -> Ok result
     | Error error -> Error (Workspace.broadcast_error_to_string error)
@@ -85,21 +81,13 @@ let execute_broadcast (ctx : 'a context) ~sender_origin (request : action_reques
   in
   Ok (Workspace_broadcast.broadcast_delivery_to_yojson result, result_status)
 
-let execute_task_inject (ctx : 'a context) (request : action_request) =
-  let* title =
-    require_payload_field request.payload "title"
-      "payload.title is required"
-  in
-  let priority = get_int request.payload "priority" 2 in
-  let description =
-    get_string request.payload "description" "Injected by operator action"
-  in
+let execute_task_inject (ctx : 'a context) ~title ~priority ~description =
   Workspace.add_task_with_result ctx.config ~title ~priority ~description
   |> Result.map (fun (created : Workspace.add_task_success) -> `String created.summary)
   |> Result.map_error Workspace.add_task_error_to_string
 
-let execute_keeper_probe (ctx : 'a context) (request : action_request) =
-  let* name = require_target_id request in
+let execute_keeper_probe (ctx : 'a context) keeper =
+  let name = Keeper_id.Keeper_name.to_string keeper in
   let status_args =
     `Assoc
       [
@@ -116,10 +104,9 @@ let execute_keeper_probe (ctx : 'a context) (request : action_request) =
   let* diagnostic = keeper_diagnostic_for_name ctx ~name in
   Ok (`Assoc [ ("status", status_json); ("diagnostic", diagnostic) ])
 
-let execute_keeper_recover (ctx : 'a context) (request : action_request) =
-  let* name = require_target_id request in
+let execute_keeper_recover (ctx : 'a context) keeper =
   let* (resolved_name, _meta) =
-    resolve_keeper_meta_for_name ctx ~name
+    resolve_keeper_meta_for_name ctx ~name:(Keeper_id.Keeper_name.to_string keeper)
   in
   let* before_diagnostic = keeper_diagnostic_for_name ctx ~name:resolved_name in
   let recoverable =
@@ -157,15 +144,10 @@ let execute_keeper_recover (ctx : 'a context) (request : action_request) =
           ("up", up_result);
         ])
 
-let execute_keeper_message (ctx : 'a context) (request : action_request) =
-  let* name = require_target_id request in
-  let* message =
-    require_payload_field request.payload "message"
-      "payload.message is required"
-  in
+let execute_keeper_message (ctx : 'a context) ~keeper ~message =
   let args =
     `Assoc
-      [ "target", `String name
+      [ "target", `String (Keeper_id.Keeper_name.to_string keeper)
       ; "capability", `String "invoke_turn"
       ; "prompt", `String message
       ]
@@ -177,31 +159,32 @@ let execute_action (ctx : 'a context) ~sender_origin (request : action_request) 
   let completed result = Ok (result, ActionOk) in
   let* result, result_status =
     match request.action with
-    | Operator_action_catalog.Broadcast -> execute_broadcast ctx ~sender_origin request
-    | Operator_action_catalog.Task_inject ->
-      Result.bind (execute_task_inject ctx request) completed
-    | Operator_action_catalog.Keeper_message ->
-      Result.bind (execute_keeper_message ctx request) completed
-    | Operator_action_catalog.Keeper_probe ->
-      Result.bind (execute_keeper_probe ctx request) completed
-    | Operator_action_catalog.Keeper_recover ->
-      Result.bind (execute_keeper_recover ctx request) completed
+    | Broadcast { message } ->
+      execute_broadcast ctx ~sender_origin ~from_agent:request.actor ~message
+    | Task_inject { title; priority; description } ->
+      Result.bind (execute_task_inject ctx ~title ~priority ~description) completed
+    | Keeper_message { keeper; message } ->
+      Result.bind (execute_keeper_message ctx ~keeper ~message) completed
+    | Keeper_probe keeper -> Result.bind (execute_keeper_probe ctx keeper) completed
+    | Keeper_recover keeper -> Result.bind (execute_keeper_recover ctx keeper) completed
   in
   Ok
     ( `Assoc
-        [ ("tool_name", `String (delegated_tool_name request.action))
+        [ ("tool_name", `String (delegated_tool_name (catalog_action request.action)))
         ; ("result", result)
         ]
     , result_status )
 
-(* Every action is staged for confirmation and runs from [confirm_json]. *)
+(* Every action is staged for confirmation and runs from [confirm_json]. What
+   is staged, and shown in the preview, is the action as it was read. *)
 let action_json ?actor (ctx : _ context) args :
     (Yojson.Safe.t, string) result =
   let actor, actor_source = resolved_actor ?actor ctx in
   let* request = action_request_of_args ~actor args in
-  let action_type = request.action in
-  let target_type = Operator_action_catalog.target_type request.action in
-  let delegated_tool = delegated_tool_name request.action in
+  let action_type = catalog_action request.action in
+  let target_type = Operator_action_catalog.target_type action_type in
+  let target_id = action_target_id request.action in
+  let delegated_tool = delegated_tool_name action_type in
   let trace_id = trace_id "ops" in
   let expires_at = Masc_domain.iso8601_of_unix_seconds (Unix.gettimeofday () +. remote_confirm_ttl_seconds) in
   let* token = generate_confirm_token ~clock:ctx.clock ctx.config in
@@ -215,8 +198,8 @@ let action_json ?actor (ctx : _ context) args :
       action_type = Operator_action_catalog.to_string action_type;
       target_type =
         Operator_action_constants.target_type_to_string target_type;
-      target_id = request.target_id;
-      payload = request.payload;
+      target_id;
+      payload = action_payload request.action;
       delegated_tool;
       created_at = Masc_domain.now_iso ();
       expires_at = Some expires_at;
@@ -231,7 +214,7 @@ let action_json ?actor (ctx : _ context) args :
       remote_client_type = remote_client_type_of_context ctx;
       action_type;
       target_type;
-      target_id = request.target_id;
+      target_id;
       delegated_tool;
       confirmation_state = Preview;
       result_status = ActionOk;
@@ -402,27 +385,18 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
             let started_at = Unix.gettimeofday () in
             let* request = action_request_of_pending_confirm entry |> req in
             let* () =
-              let scope_opt =
+              let named_keeper =
                 match request.action with
-                | Operator_action_catalog.Broadcast
-                | Operator_action_catalog.Task_inject -> None
-                | Operator_action_catalog.Keeper_message ->
-                  Some Keeper_access_scope.Private_mutate
-                | Operator_action_catalog.Keeper_probe ->
-                  Some Keeper_access_scope.Private_read
-                | Operator_action_catalog.Keeper_recover ->
-                  Some Keeper_access_scope.Operator_admin
+                | Broadcast _ | Task_inject _ -> None
+                | Keeper_message { keeper; message = _ } ->
+                  Some (keeper, Keeper_access_scope.Private_mutate)
+                | Keeper_probe keeper -> Some (keeper, Keeper_access_scope.Private_read)
+                | Keeper_recover keeper ->
+                  Some (keeper, Keeper_access_scope.Operator_admin)
               in
-              match scope_opt with
+              match named_keeper with
               | None -> Ok ()
-              | Some scope ->
-                let* target_id = require_target_id request |> req in
-                let* keeper_name =
-                  Keeper_id.Keeper_name.of_string target_id
-                  |> Result.map_error (fun detail ->
-                    Request_rejected
-                      (Printf.sprintf "invalid keeper name %S: %s" target_id detail))
-                in
+              | Some (keeper_name, scope) ->
                 Keeper_access.judge_named_keeper
                   ~caller:keeper_caller
                   ~scope

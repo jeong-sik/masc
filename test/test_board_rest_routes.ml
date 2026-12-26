@@ -28,6 +28,9 @@ let runner_tick_sec = 1.0
 let () = Mirage_crypto_rng_unix.use_default ()
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
 
+(* The routes check a body against the schema the tool is registered with. *)
+let () = Masc_test_deps.init_unified_tool_registry ()
+
 let runtime_toml =
   {|
 [runtime]
@@ -375,15 +378,13 @@ let test_schedule_cancel_actor_is_the_authenticated_caller () =
       ]
     |> Yojson.Safe.to_string
   in
-  let status, response =
+  let status, _ =
     dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/tools/masc_schedule_cancel"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ] ~body:forged ()
   in
   let open Yojson.Safe.Util in
   check int "a body naming another actor is refused" 400 status;
-  check string "the refusal is typed" "actor_mismatch"
-    (response |> member "data" |> member "error_kind" |> to_string);
   let body =
     `Assoc
       [ "schedule_id", `String schedule.schedule_id
@@ -889,6 +890,99 @@ let test_board_write_routes_reject_foreign_workspace () =
   | Ok (Some Masc.Board.Up) -> ()
   | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store comment vote"
   | Error error -> fail (Masc.Board.show_board_error error)
+;;
+
+(* A field the tool does not declare, or one of another type, would be read as
+   absent, and each of these writes does more when it is: every member reads the
+   post, the Goal drops without its precondition, the newer schedule goes. *)
+let test_tool_routes_refuse_a_field_the_tool_does_not_declare () =
+  with_authenticated_activity_router
+    ~prefix:"tool-route-schema-"
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_post ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  let post tool fields =
+    dispatch_json ~router ~headers:admin_post ~path:("/api/v1/tools/" ^ tool)
+      ~extra_headers:[] ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
+    |> fst
+  in
+  let title = "who may read this" in
+  let write field =
+    post "masc_board_post" [ "title", `String title; "body", `String "a post"; field ]
+  in
+  check int "a misspelled visibility is refused" 400 (write ("visiblity", `String "direct"));
+  check int "a time to live that is no number is refused" 400
+    (write ("ttl_hours", `String "soon"));
+  check bool "neither post is stored" true (Option.is_none (board_post_by_title title));
+  check int "a visibility the tool knows is stored" 201 (write ("visibility", `String "public"));
+  let post_id =
+    match board_post_by_title title with
+    | Some post -> Masc.Board.Post_id.to_string post.id
+    | None -> fail "the post is missing"
+  in
+  check int "a misspelled parent is refused" 400
+    (post "masc_board_comment"
+       [ "post_id", `String post_id; "content", `String "a reply"; "parent", `String "comment-1" ]);
+  (match
+     Masc.Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id
+   with
+   | Ok comments -> check int "no comment is stored" 0 (List.length comments)
+   | Error error -> fail (Masc.Board.show_board_error error));
+  let goal =
+    match
+      Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config
+        ~title:"Dropped only on the asked precondition"
+        ~measure:(Goal_measure_fixture.done_when "recorded")
+        ~procedure:"transition"
+        ()
+    with
+    | Ok (goal, `created, _) -> goal
+    | Ok (_, `updated _, _) -> fail "goal fixture unexpectedly updated an existing row"
+    | Error error -> fail (Goal_store.write_error_to_string error)
+  in
+  let drop extra =
+    post "masc_goal_transition"
+      ([ "goal_id", `String goal.id
+       ; "action", `String "drop"
+       ; "note", `String "no longer wanted"
+       ; ( "expected_workspace"
+         , `Assoc
+             [ "base_path", `String (Unix.realpath config.Masc.Workspace.base_path)
+             ; "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))
+             ] )
+       ]
+       @ extra)
+  in
+  check int "a misspelled Goal precondition is refused" 400
+    (drop [ "expected_verfication", `Assoc [ "phase", `String "verifying" ] ]);
+  check int "so the Goal can still be dropped" 200 (drop []);
+  let operator : Schedule_domain.actor =
+    { id = admin_actor; kind = Schedule_domain.Human_operator; display_name = None }
+  in
+  let schedule =
+    match
+      Schedule_service.create config ~runner_tick_sec ~now:100.0 ~schedule_id:"sched-replaced"
+        ~requested_at:100.0 ~requested_by:operator ~scheduled_by:operator ~due_at:200.0
+        ~payload:
+          (`Assoc
+             [ "kind", `String "consumer.note"
+             ; "body", `Assoc [ "text", `String "the newer definition" ]
+             ])
+        ~source:Schedule_domain.Operator_request ()
+    with
+    | Ok schedule -> schedule
+    | Error error -> fail (Schedule_service.service_error_to_string error)
+  in
+  check int "a misspelled schedule precondition is refused" 400
+    (post "masc_schedule_cancel"
+       [ "schedule_id", `String schedule.schedule_id
+       ; "reason", `String "the older definition"
+       ; "expected_instance_id", `String "an-older-instance"
+       ]);
+  check bool "and the schedule is not cancelled" true
+    (List.for_all
+       (fun (stored : Schedule_domain.schedule_request) ->
+          stored.status <> Schedule_domain.Cancelled)
+       (Schedule_store.read_state config).schedules)
 ;;
 
 let test_board_post_route_preserves_publication_evidence () =
@@ -1439,6 +1533,8 @@ let () =
             test_board_write_routes_use_authenticated_actor
         ; test_case "Board writes bind the receiving workspace" `Quick
             test_board_write_routes_reject_foreign_workspace
+        ; test_case "a tool route refuses a field its tool does not declare" `Quick
+            test_tool_routes_refuse_a_field_the_tool_does_not_declare
         ; test_case "Board post HTTP keeps publication proof and structured receipt" `Quick
             test_board_post_route_preserves_publication_evidence
         ; test_case "Dashboard deletion preserves pending and refused outcomes" `Quick

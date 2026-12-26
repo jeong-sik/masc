@@ -238,41 +238,29 @@ let session_id_header request =
   | _ :: _ :: _ -> Invalid_session_id "duplicate Mcp-Session-Id header"
 ;;
 
-let protocol_version_header (session : Runtime_official_client_mcp.session) ~is_initialize request =
-  let values =
-    Cohttp.Header.get_multi
-      (Cohttp.Request.headers request)
-      "mcp-protocol-version"
+let protocol_version_header (session : Runtime_official_client_mcp.session) request =
+  let agreed =
+    (Runtime_official_client_mcp.snapshot_session session).negotiated_protocol_version
   in
-  if is_initialize
-  then (
-    match values with
-    | [] -> Ok ()
-    | [ value ] ->
-      Mcp_transport_protocol.validate_protocol_version value
-      |> Result.map (fun _ -> ())
-    | _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header")
-  else (
-    let session = Runtime_official_client_mcp.snapshot_session session in
-    match session.phase, session.negotiated_protocol_version, values with
-    | Awaiting_initialize, None, [] -> Ok ()
-    | Awaiting_initialize, None, [ value ] ->
-      Mcp_transport_protocol.validate_protocol_version value
-      |> Result.map (fun _ -> ())
-    | (Awaiting_initialized | Ready), Some expected, [ value ]
-      when String.equal expected value -> Ok ()
-    | (Awaiting_initialized | Ready), Some _, [] ->
-      Error "missing MCP-Protocol-Version header"
-    | (Awaiting_initialized | Ready), Some expected, [ value ] ->
-      Error
-        (Printf.sprintf
-           "MCP-Protocol-Version mismatch: expected %S, got %S"
-           expected
-           value)
-    | _, _, _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header"
-    | Awaiting_initialize, Some _, _
-    | (Awaiting_initialized | Ready), None, _ ->
-      Error "MCP session has no negotiated protocol version")
+  match
+    agreed, Cohttp.Header.get_multi (Cohttp.Request.headers request) "mcp-protocol-version"
+  with
+  | (None | Some _), _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header"
+  | None, [] -> Ok ()
+  (* Before [initialize] is answered no revision is agreed, so the header only
+     has to name one this server speaks. *)
+  | None, [ value ] ->
+    if Mcp_transport_protocol.is_supported_protocol_version value
+    then Ok ()
+    else Error (Printf.sprintf "unsupported MCP-Protocol-Version %S" value)
+  | Some _, [] -> Error "missing MCP-Protocol-Version header"
+  | Some agreed, [ value ] when String.equal agreed value -> Ok ()
+  | Some agreed, [ value ] ->
+    Error
+      (Printf.sprintf
+         "MCP-Protocol-Version mismatch: expected %S, got %S"
+         agreed
+         value)
 ;;
 
 type dispatch_error =
@@ -440,7 +428,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
       match target_session with
       | Error err -> Error err
       | Ok target_session ->
-        (match protocol_version_header target_session ~is_initialize request with
+        (match protocol_version_header target_session request with
          | Error detail -> Error (Protocol_header_error detail)
          | Ok () ->
            let inventory_failure = ref None in
@@ -712,23 +700,11 @@ let handle_post t ~tool_specs ~tool_execution_mode ~call_tool request body =
        | Ok body -> handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body)
 ;;
 
-let delete_protocol_version_ok (session : Runtime_official_client_mcp.session) request =
-  match Cohttp.Header.get_multi (Cohttp.Request.headers request) "mcp-protocol-version" with
-  | [] -> Ok ()
-  | [ value ] ->
-    let snap = Runtime_official_client_mcp.snapshot_session session in
-    (match snap.negotiated_protocol_version with
-     | Some expected when String.equal expected value -> Ok ()
-     | Some expected ->
-       Error
-         (Printf.sprintf
-            "MCP-Protocol-Version mismatch: expected %S, got %S"
-            expected
-            value)
-     | None ->
-       Mcp_transport_protocol.validate_protocol_version value
-       |> Result.map (fun _ -> ()))
-  | _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header"
+(* A client may end its session without naming the version. *)
+let delete_protocol_version_ok session request =
+  if Cohttp.Header.mem (Cohttp.Request.headers request) "mcp-protocol-version"
+  then protocol_version_header session request
+  else Ok ()
 ;;
 
 let handle_delete t request =

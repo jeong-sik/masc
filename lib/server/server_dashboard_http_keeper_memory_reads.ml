@@ -158,10 +158,13 @@ let handle_facts_get state req reqd name =
 
 let handle_journal_get state req reqd name =
   with_valid_name reqd name @@ fun () ->
-  let config = Mcp_server.workspace_config state in
-  let limit =
+  match
     Server_utils.int_query_param req "limit" ~default:Keeper_memory_journal.default_limit
-  in
+  with
+  | Error detail ->
+    Http.Response.json_value ~status:`Bad_request (`Assoc [ "error", `String detail ]) reqd
+  | Ok limit ->
+  let config = Mcp_server.workspace_config state in
   let with_activity = Server_utils.query_param req "activity" = Some "1" in
   respond_read ~name:__FUNCTION__ req reqd (fun () ->
     match Keeper_memory_journal.read ~config ~keeper:name ~limit ~with_activity with

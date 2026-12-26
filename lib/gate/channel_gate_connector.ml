@@ -212,17 +212,17 @@ module type ROWS = sig
     channel_id:string ->
     keeper_name:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
   val unbind :
     channel_id:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 
   val unbind_if_keeper :
     channel_id:string ->
     expected_keeper_name:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
   val bound_channels :
     keeper_name:string ->
     (string list, Channel_gate_binding_store.binding_store_error) result

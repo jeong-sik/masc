@@ -1103,7 +1103,19 @@ let wiki_resources ~base_path : Mcp_server.mcp_resource list =
 
 let max_messages_resource_limit = 500
 let max_events_resource_limit = 500
-let clamp_resource_limit ~max_limit raw = min max_limit (max 0 raw)
+
+let int_query uri key =
+  Server_utils.int_param ~name:key (Uri.get_query_param uri key)
+  |> Result.map_error (fun detail -> Mcp_error_code.Invalid_params, detail)
+;;
+
+let since_seq_query uri = int_query uri "since_seq" |> Result.map (Option.map (max 0))
+
+let limit_query uri ~default ~least ~most =
+  int_query uri "limit"
+  |> Result.map (fun limit ->
+    Server_utils.clamp ~min_v:least ~max_v:most (Option.value limit ~default))
+;;
 
 let posted_only uri =
   Option.bind (Uri.get_query_param uri "posted_only") String_util.bool_of_word
@@ -1420,6 +1432,7 @@ let handle_read_resource_eio ~sender state id params =
           Result.map (Option.map (fun (mime, text) -> `Text (mime, text)))
         in
         let resource_outcome =
+          let open Result.Syntax in
           match parse_resource_target resource_id with
           | Tool_help_index ->
               Ok
@@ -1472,22 +1485,18 @@ let handle_read_resource_eio ~sender state id params =
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string (`List statuses))))
           | Messages_markdown ->
               let posted_only = posted_only uri in
-              let since_seq =
-                Option.bind (Uri.get_query_param uri "since_seq") int_of_string_opt
-                |> Option.map (max 0)
-              in
-              let limit =
-                clamp_resource_limit ~max_limit:max_messages_resource_limit
-                  (Mcp_server.int_query_param uri "limit" ~default:10)
+              let* since_seq = since_seq_query uri in
+              let* limit =
+                limit_query uri ~default:10 ~least:0 ~most:max_messages_resource_limit
               in
               run_blocking_resource_result (fun () ->
                 let text = Workspace.get_messages ~posted_only config ~since_seq ~limit in
                 Ok (Some (`Text ("text/markdown", text))))
           | Messages_json ->
-              let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
-              let limit =
-                clamp_resource_limit ~max_limit:max_messages_resource_limit
-                  (Mcp_server.int_query_param uri "limit" ~default:10)
+              let* since_seq = since_seq_query uri in
+              let since_seq = Option.value since_seq ~default:0 in
+              let* limit =
+                limit_query uri ~default:10 ~least:0 ~most:max_messages_resource_limit
               in
               (* JSON is a newest-first snapshot even with a lower bound.
                  Only committed posts count towards the filtered window. *)
@@ -1501,17 +1510,15 @@ let handle_read_resource_eio ~sender state id params =
               in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
           | Events_markdown ->
-              let limit =
-                clamp_resource_limit ~max_limit:max_events_resource_limit
-                  (Mcp_server.int_query_param uri "limit" ~default:50)
+              let* limit =
+                limit_query uri ~default:50 ~least:0 ~most:max_events_resource_limit
               in
               (match read_events_markdown ~limit with
                | Ok text -> Ok (Some (`Text ("text/markdown", text)))
                | Error _ as err -> err)
           | Events_json ->
-              let limit =
-                clamp_resource_limit ~max_limit:max_events_resource_limit
-                  (Mcp_server.int_query_param uri "limit" ~default:50)
+              let* limit =
+                limit_query uri ~default:50 ~least:0 ~most:max_events_resource_limit
               in
               (match read_events_json ~limit with
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
@@ -1548,10 +1555,11 @@ let handle_read_resource_eio ~sender state id params =
               (match authorize_world_memory_log_reader sender with
                | Error err -> Error err
                | Ok () ->
-                 let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
-                 let limit =
-                   min max_world_memory_log_limit
-                     (max 1 (Mcp_server.int_query_param uri "limit" ~default:default_world_memory_log_limit))
+                 let* since_seq = since_seq_query uri in
+                 let since_seq = Option.value since_seq ~default:0 in
+                 let* limit =
+                   limit_query uri ~default:default_world_memory_log_limit ~least:1
+                     ~most:max_world_memory_log_limit
                  in
                  let base_path = config.base_path in
                  read_world_resource ~base_path

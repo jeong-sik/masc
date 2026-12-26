@@ -423,10 +423,6 @@ module Comment_page : sig
         ; given : string
           (** The JSON kind that arrived, as {!Json_util.kind_name} names it. *)
         }
-    | Integer_out_of_range of
-        { argument : argument
-        ; literal : string
-        }
     | Not_a_string of
         { argument : argument
         ; given : string

@@ -52,6 +52,14 @@ val schema_constraint_failure :
 (** Walk host [properties] and [items]. Declaration errors precede value
     errors, including in optional fields and arrays with no elements. *)
 
+val with_native_integers :
+  path:string -> Yojson.Safe.t -> Yojson.Safe.t ->
+  (Yojson.Safe.t, constraint_failure) result
+(** The value with every whole number written as [`Int] where the schema's
+    [properties] and [items] declare an integer. [number] fields, undeclared
+    fields and the order of members stay as they are. A whole number that an
+    OCaml [int] cannot hold is out of range. *)
+
 val bounds_comparable : schema:Yojson.Safe.t -> Yojson.Safe.t -> bool
 (** Whether a foreign value and bounds fit the host comparison domain. *)
 

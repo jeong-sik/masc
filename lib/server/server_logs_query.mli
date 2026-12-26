@@ -24,10 +24,10 @@ val default_limit : int
 val max_limit : int
 
 val of_request : Httpun.Request.t -> (t, Yojson.Safe.t) result
-(** [Error] carries the JSON body of a 400 for a level that is not one of
-    debug, info, warn, warning, error, or for a [category] or [exclude_category]
-    name that is neither a log category nor [uncategorized]. A cursor below
-    zero is no cursor. *)
+(** [Error] carries the JSON body of a 400 for a [limit] or cursor that is not
+    an integer, for a level that is not one of debug, info, warn, warning,
+    error, or for a [category] or [exclude_category] name that is neither a log
+    category nor [uncategorized]. A cursor below zero is no cursor. *)
 
 val read : t -> Log.Ring.entry list
 (** The ring entries the query selects, newest first. *)

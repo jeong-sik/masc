@@ -332,7 +332,6 @@ let status_json () =
 
 let bind ~channel_id ~keeper_name ~actor_name =
   Store.bind binding_store ~channel_id ~keeper_name ~actor_name
-  |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let bind_if ~still ~channel_id ~keeper_name ~actor_name =
@@ -340,7 +339,6 @@ let bind_if ~still ~channel_id ~keeper_name ~actor_name =
 
 let unbind_internal ?expected_keeper_name ~channel_id ~actor_name () =
   Store.unbind binding_store ?expected_keeper_name ~channel_id ~actor_name ()
-  |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let unbind ~channel_id ~actor_name =

@@ -283,23 +283,22 @@ let test_audit_guild_id_policy () =
 let test_append_and_read_recent_audit () =
   with_temp_dir @@ fun dir ->
   let store = store_for_dir dir ~guild_id_field:Store.Include_empty in
-  let append action =
-    match
-      Store.mutate_bindings store ~decide:(fun bindings ->
-        Ok (bindings, sample_event ~action (), ()))
-    with
+  let committed = function
     | Ok () -> ()
     | Error error -> fail (Store.mutation_error_to_string error)
   in
-  append "bind";
-  append "rebind";
-  append "unbind";
+  let bind keeper_name =
+    committed (Store.bind store ~channel_id:"channel-1" ~keeper_name ~actor_name:"dashboard")
+  in
+  bind "luna";
+  bind "arya";
+  committed (Store.unbind store ~channel_id:"channel-1" ~actor_name:"dashboard" ());
   let recent = Store.read_recent_audit store ~limit:2 in
   check int "limit applied" 2 (List.length recent);
   check string "newest first" "unbind"
     (List.hd recent |> U.member "action" |> U.to_string);
-  check string "second newest" "rebind"
-    (List.nth recent 1 |> U.member "action" |> U.to_string)
+  check string "second newest" "arya"
+    (List.nth recent 1 |> U.member "keeper_name" |> U.to_string)
 
 let test_recent_audit_raw_rows_and_limits () =
   with_temp_dir @@ fun dir ->

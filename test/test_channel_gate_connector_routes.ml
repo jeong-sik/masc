@@ -96,7 +96,7 @@ let test_telegram_status_reads_the_native_poll () =
         (match Channel_gate_telegram_state.bind ~channel_id:"12345" ~keeper_name:"luna"
                  ~actor_name:"dashboard" with
          | Ok _ -> ()
-         | Error detail -> fail detail);
+         | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error));
         Channel_gate_telegram_state.record_poll_ok ~bot_user_id:4242L ~next_offset:(Some 17L);
         let json = Channel_gate_telegram_state.status_json () in
         check string "status source" "in_process_gateway"
@@ -332,6 +332,44 @@ let test_slack_bind_refused_slack_keeps_no_rows () =
             ];
           check bool "no Slack binding file is written" false
             (Sys.file_exists (bindings_file Common.Connector_slack dir))))))
+
+(* A person who acts on a list that has moved on is told so, and is not told
+   that the server failed. *)
+let test_telegram_refusals_say_whose_fault_it_is () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_connector_workspace Common.Connector_telegram dir (fun () ->
+      Channel_gate_connector.register_rows (module Channel_gate_telegram_state);
+      write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+      let clock = Eio.Stdenv.clock env in
+      Eio.Switch.run (fun sw ->
+        let headers =
+          Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+        in
+        let post action body =
+          fst
+            (parse_http_response
+               (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
+                  ("/api/v1/gate/connector/" ^ action ^ "?name=telegram")))
+        in
+        check int "a chat is bound" 200
+          (post "bind" {|{"channel_id":"123","keeper_name":"sol"}|});
+        List.iter
+          (fun (label, status, action, body) -> check int label status (post action body))
+          [ ( "the chat belongs to another Keeper by now"
+            , 409, "unbind", {|{"channel_id":"123","keeper_name":"luna"}|} )
+          ; ( "the row that the list still showed is gone"
+            , 404, "unbind", {|{"channel_id":"999","keeper_name":"luna"}|} )
+          ; "the chat was never bound", 404, "unbind", {|{"channel_id":"999"}|}
+          ; ( "a user name is not a chat ID"
+            , 400, "bind", {|{"channel_id":"@mychat","keeper_name":"sol"}|} )
+          ];
+        let status = Channel_gate_telegram_state.status_json () in
+        check int "the bound chat stays" 1
+          (status |> U.member "configured_bindings" |> U.to_list |> List.length);
+        check (list string) "a refusal leaves no audit row" [ "bind" ]
+          (status |> U.member "recent_audit" |> U.to_list
+           |> List.map (fun row -> U.member "action" row |> U.to_string)))))
 
 let test_slack_apps_routes_require_admin_session () =
   with_temp_base_path (fun env _dir state fx ->
@@ -1158,6 +1196,8 @@ let () =
             test_connector_bind_unbind_requires_admin_session;
           test_case "Slack bind and unbind are refused: Slack keeps no rows" `Quick
             test_slack_bind_refused_slack_keeps_no_rows;
+          test_case "Telegram bind and unbind refusals say whose fault it is" `Quick
+            test_telegram_refusals_say_whose_fault_it_is;
           test_case "GET, POST and DELETE /api/v1/gate/connector/slack/apps require admin session" `Quick
             test_slack_apps_routes_require_admin_session;
           test_case "Slack apps CRUD validates, checks conflicts, writes 0o600, never echoes tokens" `Quick

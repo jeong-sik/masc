@@ -12,10 +12,6 @@ let keeper_current_task_field = Operator_control_snapshot_identity_fields.keeper
    [Operator_control_action] in the existing include chain. *)
 include Operator_control_snapshot_action_log
 
-let get_payload args =
-  Json_util.get_object args "payload" |> Option.value ~default:(`Assoc [])
-;;
-
 (* remote_confirm_ttl_seconds + context helpers
    extracted to [Operator_control_snapshot_runtime_status] (godfile decomp). *)
 let remote_confirm_ttl_seconds = Operator_control_snapshot_runtime_status.remote_confirm_ttl_seconds

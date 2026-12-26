@@ -1023,7 +1023,7 @@ let dashboard_bridge_live_engine_regressions () =
          /api/v1/operator/confirm WITHOUT X-Masc-Agent or Bearer must NOT fail with
          "operator request actor is required". *)
       List.iter
-        (fun path ->
+        (fun (path, body) ->
           let reply =
             send
               admin
@@ -1031,13 +1031,15 @@ let dashboard_bridge_live_engine_regressions () =
               ~meth:"POST"
               ~path
               ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-              ~body:{|{}|}
+              ~body
           in
           Alcotest.(check bool)
             (path ^ " does not reject cookie-Admin for missing single-user actor header: " ^ reply.body)
             false
             (contains ~sub:"operator request actor is required" reply.body))
-        [ "/api/v1/operator/action"; "/api/v1/operator/confirm" ];
+        [ "/api/v1/operator/action", {|{"action_type":"broadcast","payload":{"message":"hello"}}|}
+        ; "/api/v1/operator/confirm", {|{"confirm_token":"nobody-was-given-this"}|}
+        ];
       (* GET /api/v1/operator/digest binds the Auth_gate Admin principal, not a
          spoofed X-Masc-Agent or ?actor=, and never consults single-user Server_auth. *)
       let digest =

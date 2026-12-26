@@ -385,6 +385,65 @@ let schema_constraint_failure schema args =
   | None -> first_value_failure ~path:"" schema args
 ;;
 
+(* What an OCaml [int] holds, as the bounds of a schema node. *)
+let native_range = [ "minimum", `Int Int.min_int; "maximum", `Int Int.max_int ]
+
+let declares_integer fields =
+  match List.assoc_opt "type" fields with
+  | Some (`String name) -> String.equal name "integer"
+  | Some (`List names) ->
+    List.mem (`String "integer") names && not (List.mem (`String "number") names)
+  | Some _ | None -> false
+;;
+
+let native_integer ~path (value : Yojson.Safe.t) : (Yojson.Safe.t, constraint_failure) result =
+  match node_failure Host_argument ~path native_range value with
+  | Some failure -> Error failure
+  | None ->
+    (match value with
+     | `Float whole when Float.is_integer whole -> Ok (`Int (int_of_float whole))
+     | `Intlit literal -> Ok (`Int (int_of_string literal))
+     | `Float _ | `Int _ | `Null | `Bool _ | `String _ | `Assoc _ | `List _ -> Ok value)
+;;
+
+(* JSON writes one whole number as 5, 5.0 or 5e0, and agent core takes each of
+   them for an integer field. The handlers behind the check read [`Int], and
+   most take any other form for a field that was left out. The number gets its
+   one form here, where the declared type is known, so no handler has to know
+   the others. *)
+let rec with_native_integers ~path schema (value : Yojson.Safe.t) :
+    (Yojson.Safe.t, constraint_failure) result =
+  let open Result.Syntax in
+  match schema with
+  | `Assoc fields ->
+    (match value, List.assoc_opt "properties" fields, List.assoc_opt "items" fields with
+     | `Assoc supplied, Some (`Assoc schemas), _ ->
+       let+ supplied =
+         Masc_result_list.map
+           (fun (key, value) ->
+              match List.assoc_opt key schemas with
+              | None -> Ok (key, value)
+              | Some child ->
+                let+ value =
+                  with_native_integers ~path:(child_property_path path key) child value
+                in
+                key, value)
+           supplied
+       in
+       `Assoc supplied
+     | `List values, _, Some child ->
+       let+ values =
+         Masc_result_list.mapi
+           (fun index value ->
+              with_native_integers ~path:(Printf.sprintf "%s[%d]" path index) child value)
+           values
+       in
+       `List values
+     | _ when declares_integer fields -> native_integer ~path value
+     | _ -> Ok value)
+  | _ -> Ok value
+;;
+
 (** Every constraint declaration [first_value_failure] can reach, as
     ["<field path>:<keyword>"]. Compared in tests against a raw scan of the
     whole schema so a declaration placed where the walker does not descend

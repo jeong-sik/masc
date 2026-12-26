@@ -2986,13 +2986,35 @@ let test_post_get_refuses_page_arguments_that_are_not_integers () =
     ; ( "fractional limit"
       , [ "comment_limit", `Float 2.9 ]
       , "comment_limit must be an integer (got float)" )
-    ; ( "literal past the int range"
-      , [ "comment_offset", `Intlit "99999999999999999999999" ]
-      , "comment_offset must be an integer this server can hold" )
-    ; ( "float past the int range"
-      , [ "comment_offset", `Float 1e30 ]
-      , "comment_offset must be an integer this server can hold" )
     ]
+
+(* Enter through the registered MCP dispatcher. The handler receives the
+   integer arguments prepared by the host validation hook. *)
+let test_post_get_pages_whole_numbers_over_mcp () =
+  with_eio @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let post_id = create_post_with_comments ~count:5 in
+  let state = Mcp_server_eio.For_testing.create_state ~base_path:_test_base_path () in
+  let result =
+    Mcp_server_eio.execute_tool_eio ~sw ~clock:(Eio.Stdenv.clock env)
+      ~workspace_scope:(Mcp_server.workspace_scope state)
+      ~bearer:Masc_test_deps.operator_principal state ~name:"masc_board_post_get"
+      ~arguments:(post_get_args post_id
+                    [ "comment_offset", `Float 1.0; "comment_limit", `Float 2.0 ])
+  in
+  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+  let page =
+    page_view_of ~body:(Tool_result.message result) ~metadata:(Tool_result.metadata result)
+  in
+  check_page ~label:"whole-number MCP arguments" page
+    ~offset:1 ~returned:2 ~total:5 ~next_offset:(Some 3);
+  List.iteri
+    (fun index id ->
+      Alcotest.(check bool) (Printf.sprintf "comment at offset %d" index)
+        (index = 1 || index = 2) (contains page.body id))
+    (thread_comment_ids post_id)
 
 (* What the model reads is the thread. A page whose data was a JSON object
    reached the model as that object on one line, thread text and all, which is
@@ -3044,25 +3066,6 @@ let test_post_get_reaches_the_model_as_text () =
          3
          position.Board.Comment_page.Position.total
      | None -> Alcotest.fail "the bridged result carries no page position")
-
-(* A JSON number with no fractional part is an integer, and the tool-call
-   validator lets it through, so the handler must read it the same way. *)
-let test_post_get_accepts_an_integer_valued_float () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let post_id = create_post_with_comments ~count:4 in
-  check_page
-    ~label:"integer-valued float page"
-    (read_page
-       ~result_boundary:Tool_output.Sent_to_client
-       ~label:"integer-valued float page"
-       post_id
-       [ "comment_offset", `Float 2.0; "comment_limit", `Float 2.0 ])
-    ~offset:2
-    ~returned:2
-    ~total:4
-    ~next_offset:None
 
 (* On the official-client lane a thread whose comments do not fit one inline
    result arrives as pages that each do, chained by next_offset, and every
@@ -4512,9 +4515,9 @@ let () =
             `Quick
             test_post_get_refuses_page_arguments_that_are_not_integers;
           Alcotest.test_case
-            "get accepts an integer-valued float"
+            "get pages the requested comments for whole-number floats over MCP"
             `Quick
-            test_post_get_accepts_an_integer_valued_float;
+            test_post_get_pages_whole_numbers_over_mcp;
           Alcotest.test_case
             "get reaches the model as text"
             `Quick

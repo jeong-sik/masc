@@ -421,6 +421,30 @@ let test_an_accepted_start_is_bounded_by_the_turn_boundary () =
     (start ~source:this_turn ~this_turn_start:(Some 6) 12)
 ;;
 
+(* A process start closed the turn a dead process left open, so the writer read
+   past the message the resumed turn answers. *)
+let test_a_read_end_past_this_turn_leaves_its_input_in_the_request () =
+  let choice =
+    Keeper_carried_range.choose_range_start ~past_max_context:None ~held_window:None
+      ~continuity:(Some (absorbed_at ~point:4)) ~front:None ~accepted:None
+      ~history_digest_at:(fun _ -> None)
+      ~turn_boundary:(Front.Turn_boundary { end_atom = 2 }) ~this_turn_start:(Some 2) in
+  check int "the range opens at the turn's own input" 2
+    (Keeper_carried_range.range_first_atom ~atom_count:6 choice.start);
+  let openings =
+    Runtime_model_input_tail_window.openings
+      Agent_core.Types.[ user_msg "before"; assistant_msg "done"; user_msg "do X"; assistant_msg "started" ] in
+  let read_end ~end_atom ~message =
+    match
+      Keeper_turn_continuity.continuity_holding_turn ~openings ~message
+        (Keeper_turn_continuity.Covered { end_atom; working_state = None })
+    with
+    | Covered point -> point.end_atom
+    | No_read_end -> fail "the read end is lost" in
+  check int "the read end moves back to the turn's input" 2 (read_end ~end_atom:4 ~message:2);
+  check int "an earlier read end stays" 1 (read_end ~end_atom:1 ~message:2)
+;;
+
 (* Rule 8 over injected rungs: [first] stands for rules 1 and 6, and the
    front rule 1 held is at the turn boundary 8. This turn began at 14. *)
 let entry_rung ?(authorized = true) ?(refused = Some 8) ?(this_turn = Some 14)
@@ -1494,6 +1518,8 @@ let () =
       , [ test_case "a resumed turn names no start" `Quick test_a_resumed_turn_names_no_start
         ; test_case "an accepted start is bounded by the turn boundary" `Quick
             test_an_accepted_start_is_bounded_by_the_turn_boundary
+        ; test_case "a read end past this turn leaves its input in the request" `Quick
+            test_a_read_end_past_this_turn_leaves_its_input_in_the_request
         ; test_case "a refused ladder resends from where this turn began" `Quick
             test_a_refused_ladder_resends_from_where_this_turn_began
         ; test_case "an accepted ladder asks nothing more" `Quick

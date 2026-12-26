@@ -41,7 +41,8 @@ let create ~keeper_name ~base_path ~walk_owner ~input_source ~first_message ?tur
           ~openings
       in
       Option.iter (Keeper_turn_continuity.log_continuity_note ~keeper_name) note;
-      continuity)
+      Option.fold turn_first_message ~none:continuity ~some:(fun message ->
+        Keeper_turn_continuity.continuity_holding_turn ~openings ~message continuity))
   in
   let read_request_input () =
     match input_source with

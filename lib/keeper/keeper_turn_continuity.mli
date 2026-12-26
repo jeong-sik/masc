@@ -95,6 +95,17 @@ val not_after_turn :
     there would leave what the turn was asked and what it did out of its next
     request, so the boundary is at the latest where the turn begins. *)
 
+val holding_turn : turn_start:int option -> covered -> covered
+(** The read end moved back to where the turn in hand began, when it lies past
+    it: the turn's own input is always in its request. The working state stays
+    and then also tells of atoms the request carries. *)
+
+val continuity_holding_turn :
+  openings:Runtime_model_input_tail_window.openings -> message:int -> continuity -> continuity
+(** {!holding_turn} for a turn whose first message is number [message], as in
+    {!not_after_turn}: the writer may have read what a dead process wrote of
+    the turn. *)
+
 val working_state_text : string -> string
 (** The text a request carries in place of the atoms before a read end: the
     writer's working state under a label saying it is a summary to use as

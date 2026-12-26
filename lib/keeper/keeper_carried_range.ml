@@ -496,6 +496,7 @@ let choose_range_start ~past_max_context ~held_window ~continuity ~front ~accept
     let chosen ?outlived_seed start = { start; outlived_seed; moved_at_max_context = None } in
     match librarian_point_of continuity with
     | Some point ->
+      let point = Keeper_turn_continuity.holding_turn ~turn_start:this_turn_start point in
       chosen
         (from_librarian_point ~window_held_at ~accepted ~history_digest_at ~turn_boundary
            ~this_turn_start point)

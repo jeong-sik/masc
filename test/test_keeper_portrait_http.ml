@@ -1453,12 +1453,14 @@ beanie = %d
      | _ -> fail "currency failure hid the healthy Keeper");
     check string "portrait read does not truncate damaged ledger" corrupt (ledger_bytes ()))
 
-(* A pool of one worker, as the server installs one. *)
+(* A pool of one worker behind both references, as the server installs one.
+   An answer computed as a [Pool_work] goes by [Executor_pool_ref]. *)
 let with_worker env f =
   Eio.Switch.run @@ fun sw ->
-  Domain_pool_ref.set
-    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
-  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+    Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) f)
 
 let pool_jobs_named suffix =
   let open Yojson.Safe.Util in

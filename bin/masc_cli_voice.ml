@@ -112,32 +112,28 @@ let voice_render_cmd =
   Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
     Term.(const voice_render_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ agent $ status_fd)
 
-type recording_went =
-  | Not_sent
-  | May_have_been_sent
-
 type transcribe_failure =
   { code : string
   ; reason : string
-  ; recording_went : recording_went
+  ; recording : Voice_transcription_exit.t
   }
 
 let transcribe_failure (error : Masc_cli_runtime_config_remote.transcribe_error) =
   match error with
   | Transcribe_unreachable why ->
     let code, reason = unreachable_failure why in
-    { code; reason; recording_went = Not_sent }
-  | Transcribe_not_sent reason -> { code = "not_sent"; reason; recording_went = Not_sent }
+    { code; reason; recording = Not_sent }
+  | Transcribe_not_sent reason -> { code = "not_sent"; reason; recording = Not_sent }
   | Transcribe_refused { status; sentence } ->
-    { code = Printf.sprintf "refused_%d" status; reason = sentence; recording_went = Not_sent }
+    { code = Printf.sprintf "refused_%d" status; reason = sentence; recording = Not_sent }
   | Transcribe_unanswered reason ->
-    { code = "request_failed"; reason; recording_went = May_have_been_sent }
+    { code = "request_failed"; reason; recording = May_have_been_sent }
   | Transcribe_failed failure ->
     { code = Masc.Voice_transcription_failure.code failure
     ; reason =
         "The workspace could not transcribe the recording: "
         ^ Masc.Voice_transcription_failure.message failure
-    ; recording_went =
+    ; recording =
         (match failure with
          | Empty_audio | Invalid_hints _ | Not_set_up _ -> Not_sent
          | Services_failed _ -> May_have_been_sent)
@@ -145,18 +141,18 @@ let transcribe_failure (error : Masc_cli_runtime_config_remote.transcribe_error)
   | Transcribe_http_status status ->
     { code = Printf.sprintf "http_%d" status
     ; reason = Printf.sprintf "The workspace could not transcribe the recording (HTTP %d)" status
-    ; recording_went = May_have_been_sent
+    ; recording = May_have_been_sent
     }
   | Transcribe_unreadable ->
     { code = "invalid_answer"
     ; reason = "The workspace did not return a transcript"
-    ; recording_went = May_have_been_sent
+    ; recording = May_have_been_sent
     }
 
 (* What the command is about to send. An [Error] is found before anything is. *)
 let recording_to_send ~path ~languages ~names =
   let open Result.Syntax in
-  let refused code reason = { code; reason; recording_went = Not_sent } in
+  let refused code reason = { code; reason; recording = Not_sent } in
   let* hints =
     Voice_transcription_hints.make ~languages ~names
     |> Result.map_error (refused "invalid_hints")
@@ -190,14 +186,14 @@ let voice_transcribe_exit base_path port path languages names status_fd =
     |> Result.map_error transcribe_failure
   in
   match result with
-  | Error { code; reason; recording_went } ->
+  | Error { code; reason; recording } ->
     prerr_endline reason;
-    (match recording_went with
+    (match recording with
      | Not_sent -> ()
      | May_have_been_sent ->
        prerr_endline "The recording may already have been sent to a transcription service.");
     Option.iter (fun channel -> output_string channel code) status;
-    1
+    Voice_transcription_exit.status recording
   | Ok answer ->
     print_endline (Yojson.Safe.to_string answer);
     0
@@ -230,14 +226,15 @@ let voice_transcribe_cmd =
               wrote it, and, when --language or --name was given, hints: sent, or not_taken when \
               that endpoint takes no hints and was asked without them."
          ; `P
-             "On failure the exit status is 1 and --status-fd gets one of these codes."
+             "On failure --status-fd gets one of these codes."
          ; `P
-             "invalid_hints, unreadable_recording, unsupported_recording, server_not_running, \
-              server_unavailable, session_unavailable, not_sent, empty_audio, not_set_up and \
-              refused_ with an HTTP status: the recording was not sent to a transcription service."
+             "With exit status 3: invalid_hints, unreadable_recording, unsupported_recording, \
+              server_not_running, server_unavailable, session_unavailable, not_sent, empty_audio, \
+              not_set_up and refused_ with an HTTP status. The recording was not sent to a \
+              transcription service."
          ; `P
-             "services_failed, request_failed, invalid_answer and http_ with a status: it may have \
-              been. The message on stderr says so too."
+             "With exit status 1: services_failed, request_failed, invalid_answer and http_ with a \
+              status. It may have been sent. The message on stderr says so too."
          ; `P
              "The server takes a request of up to transport.max_body_bytes, 20 MiB unless it is \
               changed."

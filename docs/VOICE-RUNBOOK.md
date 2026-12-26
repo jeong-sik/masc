@@ -677,9 +677,9 @@ description. An upload took 9 to 16 seconds.
 
 A name in a transcript is not evidence of how the name is written.
 
-When the transcription fails the exit status is 1, and stderr says so when the
-recording may already have been sent to a transcription service: running the
-command again can send it twice. `--status-fd` gets a code that tells the same;
+When the transcription fails the exit status is 3 if the recording was not sent
+to a transcription service, and 1 if it may have been: running the command again
+can send it twice, and stderr says so. `--status-fd` gets a code for the reason;
 `masc voice-transcribe --help` lists them. Interrupting the command does not
 call back a recording the server has received. A mistake in the arguments ends
 with 124, or 2 for an unusable `--status-fd`, and writes no code.

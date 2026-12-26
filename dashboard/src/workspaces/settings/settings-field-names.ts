@@ -86,13 +86,6 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'skills.sources': ['스킬을 찾는 곳', '적은 차례대로 찾습니다.'],
   'patch_walks.max_concurrent': ['동시에 도는 패치 실행 수', '넘으면 앞선 실행이 끝날 때까지 기다립니다.'],
   'patch_walks.answer_retention_days': ['패치 실행의 답을 두는 기간', '아직 건네지 않은 답은 더 오래 둡니다.'],
-  'fusion.enabled': ['패널 심의 사용', '끄면 패널 심의가 모델을 부르지 않고 거절합니다.'],
-  'fusion.presets.*.panel': ['패널이 쓰는 모델 순서', '각자 답을 내는 자리입니다. 한 줄에 순서 이름 하나를 적습니다.'],
-  'fusion.presets.*.judge': ['심판이 쓰는 모델 순서', '패널의 답을 하나로 모으는 자리입니다.'],
-  'fusion.presets.*.judges': ['1차 심판', '심판보다 먼저 관점을 나눠 답을 모읍니다.'],
-  'fusion.presets.*.panel_system_prompt': ['패널에게 주는 지시문'],
-  'fusion.presets.*.judge_system_prompt': ['심판에게 주는 지시문'],
-  'fusion.presets.*.web_tools': ['웹 도구 쓰게 하기', '켜면 패널과 심판이 웹을 찾고 읽습니다.'],
   'heartbeat.snapshot_sec': ['Keeper가 살아 있다고 적는 간격'],
   'heartbeat.work_as_heartbeat': ['일한 것도 살아 있다는 신호로 보기', '턴을 마친 Keeper는 다음 확인을 건너뜁니다.'],
   'heartbeat.sleep_chunk_sec': ['쉬는 Keeper가 새 일을 알아채는 시간'],
@@ -254,17 +247,10 @@ export const SIZES_IN_TEXT: ReadonlySet<string> = new Set([
   'sandbox.memory', 'sandbox.tmpfs_size',
 ])
 
-/** Tables whose next part the workspace names itself, such as one Fusion preset. */
-const NAMED_TABLES = ['fusion.presets', 'exec.ssh.endpoints'] as const
-
-function nameOf(field: ConfigFieldSpec): FieldName | undefined {
-  const parent = NAMED_TABLES.find((table) => field.table.startsWith(`${table}.`))
-  return SETTINGS_FIELD_NAMES[parent === undefined ? field.full_key : `${parent}.*.${field.key}`]
-}
-
 /** The field with its Korean name and description, or as the server named it when it has none here. */
 export function namedInKorean(field: ConfigFieldSpec): ConfigFieldSpec {
-  const named = nameOf(field)
+  const key = field.entity?.entity.kind === 'ssh_pool' ? `exec.ssh.endpoints.*.${field.key}` : field.full_key
+  const named = SETTINGS_FIELD_NAMES[key]
   if (named === undefined) return field
   const [label, description = '', problem = field.problem] = named
   return { ...field, label, description, problem: field.problem === undefined ? undefined : problem }

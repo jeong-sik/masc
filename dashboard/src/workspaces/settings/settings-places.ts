@@ -82,7 +82,7 @@ interface Bucket {
 }
 
 /** Puts every field these pages edit under one page and one section. A table the workspace named itself, such as
- *  one Fusion preset, gets a section of its own, so two presets never list the same names side by side. A table no
+ *  one SSH endpoint, gets a section of its own, so two endpoints never list the same names side by side. A table no
  *  section names goes last on the page of its server category, under the server's title. */
 export function placeSettings(categories: readonly ConfigCategorySpec[], lang: UiLang): readonly SettingsPage[] {
   const buckets = new Map<string, Bucket>()

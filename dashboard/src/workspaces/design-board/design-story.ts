@@ -14,6 +14,7 @@ import { Leaf, useNear, useTable } from './design-leaf'
 import { sayingOf } from './design-marks'
 import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
+import { DesignReaders } from './design-readers'
 import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
@@ -167,7 +168,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
         </a>
         <h1>${name}</h1>
       </header>
-      ${design !== undefined && html`<p>${design.brief}</p>`}
+      ${design !== undefined && html`<p>${design.brief}</p><${DesignReaders} board=${board} design=${design} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}

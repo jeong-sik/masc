@@ -16,7 +16,7 @@ import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
 import { openCounter, type Counter } from './design-hand-in'
-import { openLine } from './design-line'
+import { openLine, type Line } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
@@ -29,6 +29,8 @@ export interface Board {
   readonly installationId: string
   /** Names what this browser keeps for one person until it is handed in: one account, in one workspace, on this board. */
   readonly marksScope: string
+  /** The way to the worker. */
+  readonly line: Line
   readonly store: DesignStore
   readonly shelf: Shelf
   readonly counter: Counter
@@ -64,7 +66,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     : [epoch, installationId])
   const pins = openPins(marksScope, line, store)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, address: null, store, shelf, pins,
+    epoch, installationId, marksScope, address: null, line, store, shelf, pins,
     counter: openCounter(installationId, marksScope, store.refresh,
       () => board.address !== null && epoch === currentSessionEpoch()),
     refresh() { store.refresh(); shelf.retry() },

@@ -123,7 +123,9 @@ export interface DesignPage {
   readonly brief: string
   readonly lang: string
   readonly frames: readonly string[]
+  /** The Keeper that made it. */
   readonly owner: string
+  /** The Keepers that a person let in. */
   readonly readers: readonly string[]
   readonly drafts: readonly Draft[]
   readonly rounds: readonly Round[]
@@ -240,6 +242,7 @@ export interface Results {
   readonly picture: Piece
   readonly pin: Pin
   readonly unpin: null
+  readonly reader: Pick<DesignPage, 'readers'>
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
@@ -248,4 +251,5 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   picture: Schema.decodeUnknownSync(PieceShape),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
+  reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
 }

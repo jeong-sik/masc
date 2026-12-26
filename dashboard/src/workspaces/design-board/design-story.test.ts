@@ -8,6 +8,7 @@ import { designDraftLink, designQuestionLink, designStoryLink } from '../../rout
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
+import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
@@ -36,7 +37,9 @@ beforeEach(() => {
   const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? reply(studio.addons()) : await studio.fetch(url, init) ?? reply({})
+    if (isLaneAddonsRelayUrl(url)) return reply(studio.addons())
+    if (isKeepersRosterGqlUrl(url, init)) return reply(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'bakery' }, { name: 'flour' }] }))
+    return await studio.fetch(url, init) ?? reply({})
   }) as typeof fetch
   authSession.value = makeSignedInSession()
 })
@@ -152,4 +155,16 @@ it('saves a release under its name when all of its bytes are here', async () => 
 
   await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
   expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
+})
+
+it('lets another Keeper in, and out again', async () => {
+  await openStory()
+  fireEvent.click(screen.getByRole('button', { name: 'Keeper 들이기' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'flour' }))
+  await waitFor(() => expect(bread.readers).toEqual(['flour']))
+
+  const out = await screen.findByRole('button', { name: 'flour 빼기' })
+  await waitFor(() => expect(out.closest('li')?.dataset.way).toBeUndefined())
+  fireEvent.click(out)
+  await waitFor(() => expect(bread.readers).toEqual([]))
 })

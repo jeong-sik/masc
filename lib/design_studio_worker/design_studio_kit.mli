@@ -9,6 +9,7 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Names = Design_studio_names
+module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -23,6 +24,7 @@ type t = private {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
+  places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
   chance : int -> int;  (** A number from 0 and below this one, by lot. *)

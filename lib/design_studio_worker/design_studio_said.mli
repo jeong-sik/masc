@@ -1,6 +1,7 @@
 (** What people were asked about a design and what they said, in words for a
     Keeper. *)
 
+module Pins = Design_studio_pins
 module Rounds = Design_studio_rounds
 
 val as_they_lie : Rounds.t -> string
@@ -15,3 +16,6 @@ val choices : Rounds.t list -> string
 
 val reached_nobody : string -> string
 (** Of a round, for this reason. *)
+
+val pins : Pins.t list -> string
+(** One a line, with what lies there and the words that a person left. *)

@@ -32,7 +32,7 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Page | Foundation_text | Parts | Report | Outline
+type what = Brief | Answers | Pins | Page | Foundation_text | Parts | Report | Outline
 type read = { subject : Address.t option; what : what option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : string option; scale : int }
 
@@ -149,6 +149,7 @@ let edit = closed (
 let what_text = function
   | Brief -> "brief"
   | Answers -> "answers"
+  | Pins -> "pins"
   | Page -> "page"
   | Foundation_text -> "foundation"
   | Parts -> "parts"
@@ -156,12 +157,12 @@ let what_text = function
   | Outline -> "outline"
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins ])
 
 let read = closed (
     let+ subject = may "of" (told "A design, a draft such as slow-bread/4, or an element such as slow-bread/4#e12" address)
-    and+ what = may "what" (told "One text of a draft, or the brief of a design, or the answers of people: whole, \
-                                  however long" what)
+    and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, or the pins, \
+                                  which are words that they left at places of its pictures. Whole, however long" what)
     and+ from = may "from" (told "Where to go on, as the last answer says" count) in
     Read { subject; what; from = Option.value from ~default:0 })
 

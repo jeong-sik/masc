@@ -1,0 +1,214 @@
+{
+  "board": {
+    "waiting": [
+      {
+        "design": "slow-bread",
+        "round": 6,
+        "ask": "slow-bread:6:1798243600",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [2, 1],
+        "differ": ["colour", "type", "scale", "space", "shape", "motion"],
+        "shown": {
+          "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
+          "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
+        },
+        "who": "bakery",
+        "at": 1798243600.25,
+        "answer": null,
+        "withdrawn": null
+      }
+    ],
+    "cards": {
+      "slow-bread": {
+        "design": "slow-bread",
+        "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
+        "owner": "bakery",
+        "drafts": 5,
+        "last": {
+          "n": 5,
+          "from": 4,
+          "took": {},
+          "wears": "ferry-ticket/3",
+          "note": "",
+          "who": "bakery",
+          "at": 1798243500.25,
+          "state": "never_drawn",
+          "shots": [],
+          "faults": 0,
+          "report": [],
+          "promises": [],
+          "why": "Keeper가 이 시안을 다시 보면 그립니다."
+        },
+        "releases": [],
+        "at": 1798243500.25
+      }
+    },
+    "designs": [
+      {
+        "design": "slow-bread",
+        "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
+        "owner": "bakery",
+        "drafts": 5,
+        "last": {
+          "n": 5,
+          "from": 4,
+          "took": {},
+          "wears": "ferry-ticket/3",
+          "note": "",
+          "who": "bakery",
+          "at": 1798243500.25,
+          "state": "never_drawn",
+          "shots": [],
+          "faults": 0,
+          "report": [],
+          "promises": [],
+          "why": "Keeper가 이 시안을 다시 보면 그립니다."
+        },
+        "releases": [],
+        "at": 1798243500.25
+      }
+    ],
+    "next_offset": 20
+  },
+  "design": {
+    "design": "slow-bread",
+    "brief": "나흘 쉬고 사흘 여는 동네 빵집의 첫 화면",
+    "lang": "ko",
+    "frames": ["390"],
+    "owner": "bakery",
+    "readers": ["sign-painter"],
+    "drafts": [
+      { "n": 5, "from": 4, "took": {}, "wears": "ferry-ticket/3", "note": "", "who": "bakery", "at": 1798243500.25, "state": "never_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "Keeper가 이 시안을 다시 보면 그립니다." },
+      { "n": 4, "from": 3, "took": { "colour": "ferry-ticket/3", "type": "ferry-ticket/3" }, "wears": null, "note": "", "who": "bakery", "at": 1798243400.25, "state": "drawing", "shots": [], "faults": 0, "report": [], "promises": [] },
+      { "n": 3, "from": 2, "took": {}, "wears": null, "note": "", "who": "bakery", "at": 1798243300.25, "state": "not_drawn", "shots": [], "faults": 0, "report": [], "promises": [], "why": "페이지가 너무 무겁습니다." },
+      {
+        "n": 2,
+        "from": 1,
+        "took": {},
+        "wears": null,
+        "note": "",
+        "who": "bakery",
+        "at": 1798243200.25,
+        "state": "drawn",
+        "shots": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }],
+        "faults": 1,
+        "report": ["drawn at 390 (390x910px)", "promises: 1 of 4 broken", "  keep sizes <= 4: 5 at 390"],
+        "promises": [
+          { "text": "contrast(ink, paper) >= 7", "verdict": "kept", "say": "14.17 at 390" },
+          { "text": "sizes <= 4", "verdict": "broken", "say": "5 at 390" },
+          { "text": "contrast(price, paper) >= 4.5", "verdict": "not_measured", "say": "" },
+          { "text": "faces <= 2", "verdict": "not_comparable", "say": "2 at 390" }
+        ]
+      },
+      {
+        "n": 1,
+        "from": null,
+        "took": {},
+        "wears": null,
+        "note": "여는 날을 맨 위에 두었습니다",
+        "who": "bakery",
+        "at": 1798243100.25,
+        "state": "drawn",
+        "shots": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
+        "faults": 0,
+        "report": ["drawn at 390 (390x865px)"],
+        "promises": []
+      }
+    ],
+    "rounds": [
+      {
+        "design": "slow-bread",
+        "round": 6,
+        "ask": "slow-bread:6:1798243600",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [2, 1],
+        "differ": ["colour", "type", "scale", "space", "shape", "motion"],
+        "shown": {
+          "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
+          "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
+        },
+        "who": "bakery",
+        "at": 1798243600.25,
+        "answer": null,
+        "withdrawn": null
+      },
+      {
+        "design": "slow-bread",
+        "round": 5,
+        "ask": "slow-bread:5:1798243590",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [1],
+        "differ": [],
+        "shown": { "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }] },
+        "who": "bakery",
+        "at": 1798243590.25,
+        "answer": null,
+        "withdrawn": "새 물음으로 바꿨습니다."
+      },
+      {
+        "design": "slow-bread",
+        "round": 4,
+        "ask": "slow-bread:4:1798243580",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [1],
+        "differ": [],
+        "shown": { "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }] },
+        "who": "bakery",
+        "at": 1798243580.25,
+        "answer": { "answer": "words", "because": [], "words": "간판을 보고 오세요", "who": "operator", "at": 1798243585.5 },
+        "withdrawn": null
+      },
+      {
+        "design": "slow-bread",
+        "round": 3,
+        "ask": "slow-bread:3:1798243570",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [1],
+        "differ": [],
+        "shown": { "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }] },
+        "who": "bakery",
+        "at": 1798243570.25,
+        "answer": { "answer": "none", "because": [], "words": "", "who": "operator", "at": 1798243575.5 },
+        "withdrawn": null
+      },
+      {
+        "design": "slow-bread",
+        "round": 2,
+        "ask": "slow-bread:2:1798243560",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [1, 2],
+        "differ": ["space"],
+        "shown": {
+          "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }],
+          "2": [{ "frame": "390", "width": 390, "height": 910, "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "glance": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b" }]
+        },
+        "who": "bakery",
+        "at": 1798243560.25,
+        "answer": { "answer": "alike", "because": ["space"], "words": "", "who": "operator", "at": 1798243565.5 },
+        "withdrawn": null
+      },
+      {
+        "design": "slow-bread",
+        "round": 1,
+        "ask": "slow-bread:1:1798243550",
+        "question": "어느 쪽이 가게 앞 같으세요?",
+        "order": [1],
+        "differ": [],
+        "shown": { "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }] },
+        "who": "bakery",
+        "at": 1798243550.25,
+        "answer": { "answer": "this", "because": [], "words": "제목은 작게요", "who": "operator", "at": 1798243555.5, "draft": 1 },
+        "withdrawn": null
+      }
+    ],
+    "pins": [
+      { "id": 2, "draft": 1, "frame": "390", "x": 2, "y": 860, "say": "여기는 비워 두세요", "at": 1798243570.5 },
+      { "id": 1, "draft": 2, "frame": "390", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" }
+    ],
+    "releases": [],
+    "next_offset": 20
+  },
+  "picture": { "sha": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "type": "image/webp", "bytes": 1000000, "from": 0, "base64": "UklGRg==", "next": 786432 },
+  "pin": { "id": 1, "draft": 2, "frame": "390", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },
+  "reader": { "readers": ["sign-painter"] }
+}

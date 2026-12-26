@@ -219,6 +219,10 @@ let differ ~before ~after ~marks =
         let+ changed = need "changes" (many changed) and+ same = need "same" (many any_text) in
         { changed; same }))
 
+let place ~facts ~x ~y =
+  question Reading "place" [ "facts", string facts; "x", `Int x; "y", `Int y ]
+    Shape.(closed (let+ mark = may "mark" text and+ say = need "say" any_text in mark, say))
+
 type picture = { bytes : string; across : int; down : int; says : string list }
 
 let picture says = Shape.(closed (

@@ -1,5 +1,6 @@
 module Address = Design_studio_address
 module Foundation = Design_studio_foundation
+module Pins = Design_studio_pins
 module Question = Design_studio_question
 module Rounds = Design_studio_rounds
 
@@ -56,3 +57,13 @@ let choice (asked : Rounds.t) =
   Option.fold (Rounds.taken asked) ~none:[] ~some:told
 
 let choices asked = String.concat "\n" (List.concat_map choice asked)
+
+(* An element is named as other calls take it. *)
+let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _ } : Pins.t) =
+  let on = match there with
+    | Some { mark = Some mark; words } -> [ Address.element design draft mark; Address.one_line words ]
+    | Some { mark = None; words } -> [ Address.draft design draft; words ]
+    | None -> [ Address.draft design draft ] in
+  Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)
+
+let pins all = String.concat "\n" (List.map pin all)

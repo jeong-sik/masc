@@ -5,6 +5,7 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
+module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
@@ -148,14 +149,24 @@ let front (kit : Kit.t) ~from =
 
 (* -- One design. -- *)
 
+let pin ({ id; place = { draft; frame; x; y }; say; at; there; design = _ } : Pins.t) : Yojson.Safe.t =
+  let on = match there with
+    | Some { mark = Some mark; words } -> [ "mark", `String mark; "on", `String words ]
+    | Some { mark = None; words = _ } | None -> [] in
+  `Assoc ([ "id", `Int id; "draft", `Int draft; "frame", `String frame; "x", `Int x; "y", `Int y; "say", `String say;
+            "at", `Float at ] @ on)
+
 let design (kit : Kit.t) (design : Designs.t) ~from =
-  let+ drafts, rounds, readers = Store.read kit.store (fun db ->
+  let+ drafts, rounds, pins, readers = Store.read kit.store (fun db ->
       let* drafts = Drafts.of_design db design.name in
       let* rounds = Rounds.of_design db design.name in
+      let* pins = Pins.of_design db design.name in
       let+ readers = Designs.readers db design.name in
-      drafts, rounds, readers) in
+      drafts, rounds, pins, readers) in
   let drafts, more_drafts = page drafts ~from and rounds, more_rounds = page rounds ~from in
+  let pins, more_pins = page pins ~from in
   `Assoc ([ "design", `String design.name; "brief", `String design.brief; "lang", `String design.lang;
             "frames", texts design.frames; "owner", `String design.owner; "readers", texts readers;
             "drafts", `List (List.map (draft kit design) drafts); "rounds", `List (List.map round rounds);
-            "pins", `List []; "releases", `List [] ] @ next ~from (more_drafts || more_rounds))
+            "pins", `List (List.map pin pins); "releases", `List [] ]
+          @ next ~from (more_drafts || more_rounds || more_pins))

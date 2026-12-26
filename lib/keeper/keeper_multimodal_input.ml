@@ -86,6 +86,29 @@ let optional_nonneg_int ~field key fields =
   | Some _ -> Error (field ^ "." ^ key ^ " must be an integer")
 ;;
 
+let normalize_media_type value = String.trim value |> String.lowercase_ascii
+
+(* The text before and after the first occurrence of [needle], found at
+   [index] in [value]. *)
+let split_at ~index ~needle value =
+  let after_index = index + String.length needle in
+  String.sub value 0 index, String.sub value after_index (String.length value - after_index)
+
+let split_once ~needle value =
+  Option.map (fun index -> split_at ~index ~needle value) (String_util.find_substring value needle)
+
+let data_url_scheme_prefix = "data:"
+
+let media_type_of_data_url_header header =
+  let prefix_len = String.length data_url_scheme_prefix in
+  let value =
+    String.sub header prefix_len (String.length header - prefix_len)
+    |> normalize_media_type
+  in
+  match split_once ~needle:";" value with
+  | Some (media_type, _) -> String.trim media_type
+  | None -> value
+
 let parse_attachment ~index json =
   let field = Printf.sprintf "attachments[%d]" index in
   let* fields =
@@ -123,7 +146,7 @@ let parse_attachment ~index json =
   in
   let* att_type_raw = optional_string_or_null ~field "type" fields in
   let* kind_raw = optional_string_or_null ~field "kind" fields in
-  let* att_type =
+  let* named_kind =
     let raw =
       match String.trim att_type_raw, String.trim kind_raw with
       | "", v -> v
@@ -147,6 +170,29 @@ let parse_attachment ~index json =
   let* bytes_opt = optional_nonneg_int ~field "bytes" fields in
   let* width = optional_nonneg_int ~field "width" fields in
   let* height = optional_nonneg_int ~field "height" fields in
+  (* The media type says what the file is, so a type the store names decides
+     the kind, not the sender's word: a PDF sent as an image reaches the model
+     as a document. A video type names a container, which may hold a sound
+     recording alone; there, as for a type the store does not name, the
+     sender's word stands. *)
+  let att_type =
+    let media_type =
+      let data = String.trim data_raw in
+      match String.trim mime_type with
+      | "" when String_util.starts_with_ci ~prefix:data_url_scheme_prefix data ->
+        let header_length =
+          Option.value (String.index_opt data ',') ~default:(String.length data)
+        in
+        media_type_of_data_url_header (String.sub data 0 header_length)
+      | declared -> declared
+    in
+    match
+      Option.map Attachment_store.media_kind_of_mime (Attachment_store.mime_of_string media_type)
+    with
+    | Some ((Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document) as kind)
+      -> kind
+    | Some Attachment_store.Video | None -> named_kind
+  in
   let size =
     match size_opt, bytes_opt with
     | Some n, _ -> n
@@ -524,22 +570,13 @@ let user_block_of_attachment (att : Keeper_chat_store.attachment) =
     ; size = if att.size > 0 then Some att.size else None
     }
   in
-  let mime = String.lowercase_ascii (String.trim att.mime_type) in
   match att.att_type with
+  | Attachment_store.Image -> User_image (Attached media)
+  | Attachment_store.Audio -> User_audio media
+  | Attachment_store.Document -> User_document media
   (* A document block refuses a stored video; the attachment block turns it
      into a text reference with its poster frame. *)
   | Attachment_store.Video -> User_attachment media
-  | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
-    if att.att_type = Attachment_store.Image
-       || String.starts_with ~prefix:"image/" mime
-    then User_image (Attached media)
-    else if
-      att.att_type = Attachment_store.Audio
-      || String.starts_with ~prefix:"audio/" mime
-    then User_audio media
-    else if att.att_type = Attachment_store.Document || mime <> ""
-    then User_document media
-    else User_attachment media
 
 let normalize_user_blocks ~attachments blocks =
   let referenced = referenced_attachment_ids blocks in
@@ -559,8 +596,6 @@ let find_attachment ~attachments attachment_id =
        String.equal att.id attachment_id)
     attachments
 
-let normalize_media_type value = String.trim value |> String.lowercase_ascii
-
 let declared_media_type (media : user_media_block) (att : Keeper_chat_store.attachment) =
   match String.trim media.mime_type with
   | "" ->
@@ -569,33 +604,12 @@ let declared_media_type (media : user_media_block) (att : Keeper_chat_store.atta
       | mime_type -> Some (normalize_media_type mime_type))
   | mime_type -> Some (normalize_media_type mime_type)
 
-(* The text before and after the first occurrence of [needle], found at
-   [index] in [value]. *)
-let split_at ~index ~needle value =
-  let after_index = index + String.length needle in
-  String.sub value 0 index, String.sub value after_index (String.length value - after_index)
-
-let split_once ~needle value =
-  Option.map (fun index -> split_at ~index ~needle value) (String_util.find_substring value needle)
-
 (* ASCII lowercasing keeps every byte offset, so the index found in the
    lowercased copy cuts the original [value]. *)
 let split_once_ci ~needle value =
   Option.map
     (fun index -> split_at ~index ~needle value)
     (String_util.find_substring (String.lowercase_ascii value) (String.lowercase_ascii needle))
-
-let data_url_scheme_prefix = "data:"
-
-let media_type_of_data_url_header header =
-  let prefix_len = String.length data_url_scheme_prefix in
-  let value =
-    String.sub header prefix_len (String.length header - prefix_len)
-    |> normalize_media_type
-  in
-  match split_once ~needle:";" value with
-  | Some (media_type, _) -> String.trim media_type
-  | None -> value
 
 let normalize_media_payload ~kind ~attachment_id ~declared_media_type data =
   let data = String.trim data in
@@ -880,10 +894,13 @@ let document_blocks ~att ~attachment_id ~media_type data =
             ~source:(Llm_provider.Types.Base64 data)
         ]
   | Unsupported_document ->
+      (* Another [type] helps a file sent inline. Beside the id of a stored
+         file it changes nothing, because the store decides that kind. *)
       Error (Invalid_input
         (Printf.sprintf
-           "document user block %S has media type %S, which no attachment \
-            type names"
+           "document user block %S has media type %S, which no Keeper reads as \
+            a document; a picture or a recording sent inline needs type \
+            \"image\" or \"audio\""
            attachment_id media_type))
 
 let document_block_to_agent_core ?base_path ~attachments media =

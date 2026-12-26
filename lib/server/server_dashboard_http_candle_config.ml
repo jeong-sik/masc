@@ -500,35 +500,37 @@ let parse_patch_op idx = function
   | _ -> Error (Printf.sprintf "changes[%d]" idx, "each change must be a JSON object")
 ;;
 
+(* The Keeper a request names under [key]. A name that is refused is answered
+   with the rule it breaks. *)
+let named_keeper ~field key fields =
+  match List.assoc_opt key fields with
+  | Some (`String raw) ->
+    let name = String.trim raw in
+    if Keeper_config.validate_name name
+    then Ok name
+    else Error (field, Keeper_config.invalid_name_error name)
+  | Some _ -> Error (field, field ^ " must be a string")
+  | None -> Error (field, field ^ " is required")
+;;
+
 let parse_target_json fields =
   match List.assoc_opt "target" fields with
   | Some (`String raw) ->
     (match parse_target ~target:(Some raw) ~keeper:None with
      | Ok Target_keeper_create ->
-       (match List.assoc_opt "keeper_name" fields with
-        | Some (`String name) when Keeper_config.validate_name (String.trim name) ->
-          Ok (Target_keeper_create, Some (String.trim name))
-        | Some (`String name) ->
-          Error ("keeper_name", Keeper_config.invalid_name_error (String.trim name))
-        | _ ->
-          Error
-            ( "keeper_name"
-            , "valid keeper_name is required when target is keeper_create" ))
+       named_keeper ~field:"keeper_name" "keeper_name" fields
+       |> Result.map (fun name -> Target_keeper_create, Some name)
      | Ok ((Target_runtime | Target_keeper _ | Target_group _) as t) -> Ok (t, None)
      | Error err -> Error err)
   | Some (`Assoc tfields) ->
     (match List.assoc_opt "kind" tfields with
      | Some (`String "runtime_toml") | Some (`String "runtime") -> Ok (Target_runtime, None)
      | Some (`String "keeper_toml") | Some (`String "keeper") ->
-       (match List.assoc_opt "keeper" tfields with
-        | Some (`String k) when Keeper_config.validate_name (String.trim k) ->
-          Ok (Target_keeper (String.trim k), None)
-        | _ -> Error ("target.keeper", "valid keeper name is required"))
+       named_keeper ~field:"target.keeper" "keeper" tfields
+       |> Result.map (fun name -> Target_keeper name, None)
      | Some (`String "keeper_create") ->
-       (match List.assoc_opt "keeper" tfields with
-        | Some (`String k) when Keeper_config.validate_name (String.trim k) ->
-          Ok (Target_keeper_create, Some (String.trim k))
-        | _ -> Error ("target.keeper", "valid keeper name is required"))
+       named_keeper ~field:"target.keeper" "keeper" tfields
+       |> Result.map (fun name -> Target_keeper_create, Some name)
      | _ -> Error ("target.kind", "unknown target kind"))
   | _ -> Error ("target", "target is required")
 ;;

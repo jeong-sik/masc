@@ -279,6 +279,41 @@ let test_a_persons_definition_is_not_opened () =
       (In_channel.with_open_bin path In_channel.input_all))
 ;;
 
+(* However the target spells the Keeper, a refused name is answered with the
+   rule it breaks. *)
+let test_a_refused_name_is_told_why () =
+  with_fixture (fun ~config fx ->
+    let refusal target =
+      match
+        Patch.config_patch_json
+          ~config
+          ~actor:"dashboard-test"
+          ~caller:(Some (admin_caller fx))
+          ~body_str:
+            (Yojson.Safe.to_string
+               (`Assoc (target @ [ "dry_run", `Bool true; "changes", `List bootable ])))
+          ()
+      with
+      | Ok _ -> Alcotest.fail "a name with a capital letter was accepted"
+      | Error (_, body) ->
+        Yojson.Safe.Util.(body |> member "error" |> member "message" |> to_string)
+    in
+    let object_target kind =
+      [ "target", `Assoc [ "kind", `String kind; "keeper", `String "Foo" ] ]
+    in
+    List.iter
+      (fun (spelling, target) ->
+        Alcotest.(check string)
+          spelling
+          (Keeper_config.invalid_name_error "Foo")
+          (refusal target))
+      [ "a new Keeper", [ "target", `String "keeper_create"; "keeper_name", `String "Foo" ]
+      ; "a new Keeper as an object", object_target "keeper_create"
+      ; "an existing Keeper", [ "target", `String "keeper:Foo" ]
+      ; "an existing Keeper as an object", object_target "keeper_toml"
+      ])
+;;
+
 let test_a_refused_create_records_no_owner () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-existing" in
@@ -642,6 +677,10 @@ let () =
             "a person's definition is not opened"
             `Quick
             test_a_persons_definition_is_not_opened
+        ; Alcotest.test_case
+            "a refused name is told why"
+            `Quick
+            test_a_refused_name_is_told_why
         ; Alcotest.test_case
             "a refused create records no owner"
             `Quick

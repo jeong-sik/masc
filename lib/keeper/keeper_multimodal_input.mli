@@ -37,7 +37,10 @@ val attachments_to_yojson : Keeper_chat_store.attachment list -> Yojson.Safe.t
 
 val parse_attachments :
   Yojson.Safe.t -> (Keeper_chat_store.attachment list, string) result
-(** Parse optional [attachments] from a request object. Accepts both upload-first
+(** Parse optional [attachments] from a request object. Where
+    {!Attachment_store.mime_of_string} names the media type, it decides the
+    kind before the sender's [type]; a video type leaves the sender's word, as
+    its container may hold sound alone. Accepts both upload-first
     canonical [att_<64hex>] references (where [data] may be omitted) and legacy
     inline base64 attachments. *)
 

@@ -1069,6 +1069,60 @@ let dashboard_bridge_live_engine_regressions () =
           .status)))
 ;;
 
+(* An Admin who types a capital letter gave a name, so the answer says which
+   rule it breaks. A percent-encoded letter is that letter: the handler reads
+   the Keeper the door judged. *)
+let a_keeper_path_names_its_keeper_or_says_why_not () =
+  with_installation (fun t ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      with_unified_router ~t ~sw ~state (fun router ->
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
+      let csrf = csrf_of t admin in
+      let post path =
+        send
+          admin
+          router
+          ~meth:"POST"
+          ~path
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+          ~body:{|{}|}
+      in
+      let refused = post "/api/v1/keepers/Foo/up" in
+      Alcotest.(check (pair int (option string)))
+        "the Admin is told which rule the name breaks"
+        (400, Some (Masc.Keeper_config.invalid_name_error "Foo"))
+        ( refused.status
+        , match member "error" refused with
+          | Some (`String reason) -> Some reason
+          | Some _ | None -> None );
+      (match
+         Authz_keeper.register_operator
+           t.routes.R.zone
+           ~author:Authz_records.Author.Local_operator
+           (get_ok (Engine_name.of_string "alice"))
+       with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+      let config_answer name =
+        let answer = post ("/api/v1/keepers/" ^ name ^ "/config") in
+        answer.status, answer.body
+      in
+      let alice = config_answer "alice" in
+      Alcotest.(check int)
+        "the Admin reaches the handler, which finds no saved Keeper"
+        404
+        (fst alice);
+      Alcotest.(check (pair int string))
+        "an encoded letter names the same Keeper"
+        alice
+        (config_answer "al%69ce"))))
+;;
+
 (* Unified L3 RBAC matrix covering D1, D2, D3, D4, and #55931 Keeper subpath privacy:
    - D1: GET /auth/session answers 200; /api/v1/shared/* is 404.
    - D2: Admin issues/lists/revokes Player credentials (mplay_...) via /api/v1/play/invites;
@@ -1543,6 +1597,10 @@ let suites =
             "dashboard bridge live engine regressions"
             `Quick
             dashboard_bridge_live_engine_regressions
+      ; Alcotest.test_case
+            "a Keeper path names its Keeper or says why not"
+            `Quick
+            a_keeper_path_names_its_keeper_or_says_why_not
       ; Alcotest.test_case
             "unified RBAC D1/D2/D3/D4 and #55931 Keeper subpath privacy matrix"
             `Quick

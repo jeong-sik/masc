@@ -50,14 +50,13 @@ let github_login_stream_send response event json =
 ;;
 
 (* Run [run] for the Keeper the request path names, once its meta has been
-   read with [read_meta]. [extract_keeper_name_for_suffix] answers "" both for
-   a path with no name and for a name [Keeper_config.validate_name] refuses, so
-   a name that gets past the empty check needs no second validation. *)
+   read with [read_meta]. *)
 let with_existing_keeper ~read_meta ~suffix state req reqd run =
-  let name = extract_keeper_name_for_suffix (Http.Request.path req) suffix in
-  let config = Mcp_server.workspace_config state in
-  if name = "" then respond_error reqd "keeper name is required"
-  else
+  match extract_keeper_name_for_suffix (Http.Request.path req) suffix with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
+    let config = Mcp_server.workspace_config state in
     match read_meta config name with
     | Error message -> respond_error ~status:`Internal_server_error reqd message
     | Ok None ->
@@ -154,11 +153,13 @@ let handle_keeper_github_login_post ~sw ~clock state req reqd =
 ;;
 
 let handle_keeper_github_token_post state req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_suffix req_path keeper_suffix_github_token in
-  let config = Mcp_server.workspace_config state in
-  if name = "" then respond_error reqd "keeper name is required"
-  else
+  match
+    extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_github_token
+  with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
+    let config = Mcp_server.workspace_config state in
     let parsed =
       try
         let json = Yojson.Safe.from_string body_str in
@@ -554,11 +555,12 @@ let decode_direct_input_response args =
   Ok (operation_id,observed,response)
 
 let handle_keeper_checkpoints_post state req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_suffix req_path keeper_suffix_checkpoints in
-  if String.length name = 0 then
-    respond_error ~ok:false reqd "keeper name is required"
-  else
+  match
+    extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_checkpoints
+  with
+  | Error reason -> respond_error ~ok:false reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let config = (Mcp_server.workspace_config state) in
     try
       let args = Yojson.Safe.from_string body_str in
@@ -1013,11 +1015,10 @@ let respond_config_refusal ~request reqd ~name ~refusal ~receipt =
     reqd
 
 let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_post req_path keeper_suffix_config in
-  if String.length name = 0 then
-    respond_config_refused_before_write reqd "keeper name is required"
-  else
+  match extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_config with
+  | Error reason -> respond_config_refused_before_write reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let workspace_scope = Mcp_server.workspace_scope state in
     let config = workspace_scope.config in
     match Keeper_meta_store.read_meta config name with
@@ -1176,11 +1177,10 @@ let secret_scope_field json =
 ;;
 
 let handle_keeper_secrets_post state req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_post req_path keeper_suffix_secrets in
-  if String.length name = 0
-  then respond_error reqd "keeper name is required"
-  else
+  match extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_secrets with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let config = Mcp_server.workspace_config state in
     match Keeper_meta_store.read_meta config name with
     | Error msg -> respond_error ~status:`Not_found reqd msg
@@ -1459,11 +1459,10 @@ let respond_directive_request_error ~request reqd = function
       reqd
 
 let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_post req_path keeper_suffix_directive in
-  if String.length name = 0 then
-    respond_error reqd "keeper name is required"
-  else
+  match extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_directive with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let config = Mcp_server.workspace_config state in
     (* Admission and every effect below use this same workspace snapshot. *)
     match parse_workspace_directive ~config parse_keeper_directive_json body_str with
@@ -1607,10 +1606,12 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
    with the caller's own byte count so an operator can see what was rejected
    instead of guessing which half arrived. *)
 let handle_keeper_operator_note_post state agent_name req reqd body_str =
-  let req_path = Http.Request.path req in
-  let name = extract_keeper_name_for_post req_path keeper_suffix_operator_note in
-  if String.length name = 0 then respond_error reqd "keeper name is required"
-  else
+  match
+    extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_operator_note
+  with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let parsed =
       match Yojson.Safe.from_string body_str with
       | `Assoc fields ->

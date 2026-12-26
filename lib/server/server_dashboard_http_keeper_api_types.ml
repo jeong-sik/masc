@@ -87,27 +87,26 @@ let keeper_path_ends_with req_path suffix =
   && String.starts_with ~prefix:keeper_api_prefix req_path
   && String.ends_with ~suffix req_path
 
-let is_valid_keeper_name = Keeper_config.validate_name
-
 (* The shape is checked here, not left to the caller: a path where the
    prefix and the suffix overlap, such as [/api/v1/keepers/github-identity],
-   has no name segment, and [String.sub] on it would raise. *)
+   has no name segment, and [String.sub] on it would raise.
+   The segment is decoded, as the door of the POST routes decodes it before it
+   judges the caller, so both speak of the same Keeper. The door of a GET
+   route judges the text as it was sent: no Keeper has a name with an escape
+   in it, so such a request ends there. *)
 let extract_keeper_name_for_suffix req_path suffix =
   if not (keeper_path_ends_with req_path suffix)
-  then ""
+  then Error "keeper name is required"
   else (
     let plen = String.length keeper_api_prefix in
     let slen = String.length suffix in
-    let raw =
-      String.trim
-        (String.sub req_path plen (String.length req_path - plen - slen))
+    let name =
+      String.sub req_path plen (String.length req_path - plen - slen)
+      |> Uri.pct_decode
+      |> String.trim
     in
-    if is_valid_keeper_name raw then raw else "")
-
-(* The POST dispatcher's spelling. One grammar, so one body: a second
-   definition is a rule that can drift on one side, and a test of the pair can
-   only ever agree with itself. *)
-let extract_keeper_name_for_post = extract_keeper_name_for_suffix
+    Keeper_id.Keeper_name.of_string name
+    |> Result.map_error (fun (_ : string) -> Keeper_config.invalid_name_error name))
 
 let trace_identity_matches ?turn_id keeper_name trace_id
     (identity : Keeper_runtime_manifest.row_identity) =

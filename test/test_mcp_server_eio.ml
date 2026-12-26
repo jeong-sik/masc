@@ -3706,6 +3706,34 @@ let test_handle_request_prompts_list_cursor () =
   Alcotest.(check int) "cursor trims first prompt" 0 (List.length prompts);
   cleanup_dir base_path
 
+(* A script that reads the cursor from a file hands it back with the line end.
+   Every list opens the same page for it, as tools/list does. *)
+let test_handle_request_prompts_list_reads_a_cursor_with_a_line_end () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let page cursor =
+    let request =
+      Yojson.Safe.to_string
+        (`Assoc
+          [
+            ("jsonrpc", `String "2.0");
+            ("id", `Int 211);
+            ("method", `String "prompts/list");
+            ("params", `Assoc [ ("cursor", `String cursor) ]);
+          ])
+    in
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request)
+    |> Yojson.Safe.Util.member "result"
+    |> Yojson.Safe.to_string
+  in
+  let cursor = Base64.encode_string "prompts:0" in
+  Alcotest.(check string) "the same page" (page cursor) (page (cursor ^ "\n"));
+  cleanup_dir base_path
+
 let test_handle_request_prompts_get_tool_help () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5370,6 +5398,8 @@ let eio_tests = [
     test_handle_request_tools_list_rejects_tier_field;
   "handle prompts/list non-empty", `Quick, test_handle_request_prompts_list_non_empty;
   "handle prompts/list cursor", `Quick, test_handle_request_prompts_list_cursor;
+  "handle prompts/list cursor with a line end", `Quick,
+    test_handle_request_prompts_list_reads_a_cursor_with_a_line_end;
   "handle prompts/list rejects invalid cursor", `Quick,
     test_handle_request_prompts_list_rejects_invalid_cursor;
   "handle prompts/get tool_help", `Quick, test_handle_request_prompts_get_tool_help;

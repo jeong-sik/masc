@@ -74,21 +74,14 @@ type keeper_post_route_kind =
 val classify_keeper_post_route : string -> keeper_post_route_kind
 (** Map a request path to its [keeper_post_route_kind]. *)
 
-val extract_keeper_name_for_suffix : string -> string -> string
-(** [extract_keeper_name_for_suffix path suffix] returns the keeper name
-    from a path of shape [/api/v1/keepers/<name>/<suffix>]. A path of any
-    other shape, including one with no name segment between the prefix and
-    [suffix], or an invalid name gives [""]. It does not raise. *)
-
-val extract_keeper_name_for_post : string -> string -> string
-(** [extract_keeper_name_for_post path suffix]: the POST dispatcher's
-    spelling of {!extract_keeper_name_for_suffix}, and the same function --
-    the path grammar does not depend on the method. *)
-
-(** {1 Keeper name validation} *)
-
-val is_valid_keeper_name : String.t -> bool
-(** [true] when [name] passes {!Keeper_config.validate_name}. *)
+val extract_keeper_name_for_suffix :
+  string -> string -> (Keeper_id.Keeper_name.t, string) result
+(** [extract_keeper_name_for_suffix path suffix] is the Keeper that a path of
+    shape [/api/v1/keepers/<name>/<suffix>] names, with the percent escapes of
+    [<name>] decoded. [Error] is the sentence to answer the caller with: why
+    the name is refused ({!Keeper_config.invalid_name_error}), or, for a path
+    of any other shape, including one with no name segment between the prefix
+    and [suffix], that it names none. It does not raise. *)
 
 val trace_identity_matches :
   ?turn_id:int -> string -> string -> Keeper_runtime_manifest.row_identity -> bool

@@ -484,9 +484,8 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     const postSubmitBtn = view.getByRole('button', { name: '게시' }) as HTMLButtonElement
     expect(postSubmitBtn.disabled).toBe(true)
     fireEvent.submit(postSubmitBtn.closest('form')!)
-    await waitFor(() => {
-      expect(view.container.textContent).toContain('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 게시하세요.')
-    })
+    fireEvent.keyDown(bodyTextarea, { key: 'Enter', ctrlKey: true })
+    expect(view.getByRole('alert')).toBe(view.getByTestId('attachment-error-blocker'))
     expect(postSubmitCalls).toBe(0)
     expect(createComposer.querySelector('[data-testid="attachment-chip"]')?.getAttribute('data-status')).toBe('error')
 
@@ -498,6 +497,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     })
     expect(view.getByRole('button', { name: '게시글 목록', pressed: true })).toBeTruthy()
     expect(bodyTextarea.value).toBe('본문 있음')
+    expect(view.queryByRole('alert')).toBeNull()
     expect(postSubmitBtn.disabled).toBe(false)
 
     // 2. Failed upload blocks Board Comment submit & preserves failed chip
@@ -515,11 +515,13 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     const replySubmitBtn = view.getByRole('button', { name: '댓글 등록' }) as HTMLButtonElement
     expect(replySubmitBtn.disabled).toBe(true)
     fireEvent.submit(replySubmitBtn.closest('form')!)
-    await waitFor(() => {
-      expect(view.container.textContent).toContain('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 등록하세요.')
-    })
+    fireEvent.keyDown(replyTextarea, { key: 'Enter', metaKey: true })
+    expect(view.getByRole('alert')).toBe(view.getByTestId('attachment-error-blocker'))
     expect(commentSubmitCalls).toBe(0)
     expect(replyComposer.querySelector('[data-testid="attachment-chip"]')?.getAttribute('data-status')).toBe('error')
+    fireEvent.click(view.getByRole('button', { name: 'bad-reply.png 첨부 제거' }))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(replySubmitBtn.disabled).toBe(false)
 
     // 3. Closing New Post form via header toggle while upload is in-flight cleans up uploading state
     backToList()

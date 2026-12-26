@@ -20,6 +20,9 @@ hooks = ["validate_input"]
 [world.outputs.drafts]
 lanes = ["design/drafts"]
 
+[world.skills]
+directory = "skills"
+
 [resources]
 max_reply_bytes = 4194304
 

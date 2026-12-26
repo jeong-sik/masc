@@ -196,7 +196,7 @@ val handle
     keeper-readable [content_text] rendering (fetched bodies ride only
     there — the [results] hits keep title/url/snippet), plus optional
     [contentMaxChars] and [contentTimeout] controls. It reads the rows
-    through {!handle_with_sources}.
+    through {!prepare}.
 
     On success [data] is the typed search result envelope. When the
     serving provider is [brave_llm_context] the envelope carries
@@ -214,13 +214,13 @@ val handle
       still searches then; a provider with a key fails in the chain with an
       [account:] error. *)
 
-val handle_with_sources :
-  ?on_rows:(normalized_hit list -> Yojson.Safe.t -> Yojson.Safe.t * string list) ->
+val prepare :
+  ?on_rows:(normalized_hit list -> Yojson.Safe.t -> Yojson.Safe.t Tool_misc_web_fetch.prepared) ->
   host:(Runtime_account_access.host_account, Runtime_account_access.refusal) result ->
   tool_name:string ->
   start_time:Tool_timing.started ->
   Yojson.Safe.t ->
-  Tool_result.result * string list
+  Tool_result.result Tool_misc_web_fetch.prepared
 (** The same result as {!handle} with the serving endpoint and cited URLs
     for nonempty answers. [on_rows] may enrich ordinary hits and return the
     final URLs of pages it included. Cached hits and grounded excerpts retain

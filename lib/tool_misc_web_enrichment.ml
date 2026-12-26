@@ -168,12 +168,13 @@ let content_of_hit ?base_path ~content_max_chars ~content_timeout
       ~start_time:(Tool_timing.start ())
       fetch_args
   with
-  | Ok page -> Page_fetched page
+  | Ok page -> Tool_misc_web_fetch.map_prepared (fun page -> Page_fetched page) page
   | Error failed ->
       let fetch_error = Tool_result.message failed in
-      (match hit.engine_text with
-       | Some text -> Engine_text_kept { text; fetch_error }
-       | None -> Unavailable { fetch_error })
+      Tool_misc_web_fetch.ready
+        (match hit.engine_text with
+         | Some text -> Engine_text_kept { text; fetch_error }
+         | None -> Unavailable { fetch_error })
 
 (* What a result shows of WebFetch's answer, under the names it has there. *)
 let fetched_page_fields answer =
@@ -246,20 +247,23 @@ let enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~conte
   | `Assoc fields ->
       (match List.assoc_opt "result" fields with
        | Some (`Assoc result_fields) ->
-           let contents =
+           let prepared =
              List.map
                (fun hit ->
                   hit, content_of_hit ?base_path ~content_max_chars ~content_timeout hit)
                hits
            in
-           let content_ok_count, content_engine_text_count, content_error_count =
-             content_counts contents
+           let source_urls =
+             List.concat_map (fun (_, page) -> page.Tool_misc_web_fetch.source_urls) prepared
            in
            (* Fetched bodies ride only in [content_text]. Mirroring
               them into [results.[].page_content] doubled every byte
               through [Tool_result.message]'s whole-payload
               serialization with no reader on the structured copy. *)
            let answer contents ~max_chars:content_max_chars =
+             let content_ok_count, content_engine_text_count, content_error_count =
+               content_counts contents
+             in
              let result_fields =
                append_assoc_fields result_fields
                  [ "content_enriched", `Bool true
@@ -286,17 +290,20 @@ let enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~conte
              in
              `Assoc (assoc_replace "result" (`Assoc result_fields) fields)
            in
-           let sources = List.filter_map (function
-             | _, Page_fetched page -> Some (Tool_misc_web_fetch.source_url page)
-             | _, (Engine_text_kept _ | Unavailable _) -> None) contents in
-           Tool_misc_web_fetch.widest_answer ~fits_ceiling ~max_chars:content_max_chars
-             ~store:with_full_texts_stored ~answer contents, sources
-       | _ -> data, [])
-  | _ -> data, []
+           let publish () =
+             let contents =
+               List.map (fun (hit, page) -> hit, page.Tool_misc_web_fetch.publish ()) prepared
+             in
+             Tool_misc_web_fetch.widest_answer ~fits_ceiling ~max_chars:content_max_chars
+               ~store:with_full_texts_stored ~answer contents
+           in
+           { Tool_misc_web_fetch.source_urls; publish }
+       | _ -> Tool_misc_web_fetch.ready data)
+  | _ -> Tool_misc_web_fetch.ready data
 
-let handle_with_sources ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
+let prepare ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
   if not (get_bool args "includeContent" false) then
-    Tool_misc_web_search.handle_with_sources ~host ~tool_name ~start_time args
+    Tool_misc_web_search.prepare ~host ~tool_name ~start_time args
   else
     let content_max_chars =
       get_int args "contentMaxChars" web_search_content_default_max_chars
@@ -309,7 +316,7 @@ let handle_with_sources ?base_path ~fits_ceiling ~host ~tool_name ~start_time ar
     let on_rows =
       enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~content_timeout
     in
-    Tool_misc_web_search.handle_with_sources ~on_rows ~host ~tool_name ~start_time args
+    Tool_misc_web_search.prepare ~on_rows ~host ~tool_name ~start_time args
 
 let handle ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
-  fst (handle_with_sources ?base_path ~fits_ceiling ~host ~tool_name ~start_time args)
+  (prepare ?base_path ~fits_ceiling ~host ~tool_name ~start_time args).publish ()

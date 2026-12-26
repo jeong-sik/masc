@@ -112,13 +112,21 @@ val handle :
     - [Runtime_failure]: missing status, too many redirects, or no network
       context to resolve the host. *)
 
-val handle_with_sources :
+type 'a prepared = { source_urls : string list; publish : unit -> 'a }
+(** A fetched response before publication. Inspect all sources first, then
+    call [publish] once on the calling fiber. Dropping a preparation writes
+    no full text, index entry or response cache entry. *)
+
+val ready : ?source_urls:string list -> 'a -> 'a prepared
+val map_prepared : ('a -> 'b) -> 'a prepared -> 'b prepared
+
+val prepare :
   ?base_path:string ->
   fits_ceiling:(string -> bool) ->
   tool_name:string ->
   start_time:Tool_timing.started ->
   Yojson.Safe.t ->
-  Tool_result.result * string list
+  Tool_result.result prepared
 (** As {!handle}, with the effective URL of the page returned, including
     a cached one. Failed calls have no page. *)
 
@@ -127,15 +135,12 @@ type fetched
     page texts makes one answer of several, so it has them all before it sees
     how much of each fits. *)
 
-val source_url : fetched -> string
-(** The final address of the page after redirects. *)
-
 val fetch :
   ?base_path:string ->
   tool_name:string ->
   start_time:Tool_timing.started ->
   Yojson.Safe.t ->
-  (fetched, Tool_result.result) result
+  (fetched prepared, Tool_result.result) result
 (** The page that the arguments of {!handle} name, from the cache or from the
     site. [Error] is the failed result of {!handle}. *)
 

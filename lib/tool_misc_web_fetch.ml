@@ -787,7 +787,16 @@ type fetched =
   ; offload : string -> (string * (unit, string) result, string) result
   }
 
-let source_url page = page.source_url
+(* Fetching determines the source. Publication can write a blob, expose
+   its address in the index, and put the answer in the workspace cache.
+   A Keeper must first record all sources, including those of other pages
+   in the same search, before any of those writes. *)
+type 'a prepared = { source_urls : string list; publish : unit -> 'a }
+
+let ready ?(source_urls = []) value = { source_urls; publish = Fun.const value }
+
+let map_prepared f answer =
+  { source_urls = answer.source_urls; publish = (fun () -> f (answer.publish ())) }
 
 let with_full_text_stored fetched =
   match fetched.shown with
@@ -1176,7 +1185,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                   offload_full_text ?base_path ~source_url:response.final_url
                     ~title:page.title ~fetched_at_unix
                 in
-                let shown =
+                let show () =
                   if total_chars <= max_chars
                   then Whole { text = page.text; stored = None }
                   else
@@ -1184,7 +1193,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                     on_pool (fun () ->
                       Window (cut (stored_text ~offloaded page.text) ~max_chars))
                 in
-                Ok (response, status, content_kind, page, shown, offload))
+                Ok (response, status, content_kind, page, show, offload))
       | Some status -> Error (Http_status status)
       | None -> Error No_http_status)
 
@@ -1205,7 +1214,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
 let max_chars_of args =
   max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars))
 
-let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result) result =
+let fetch ?base_path ~tool_name ~start_time args : (fetched prepared, Tool_result.result) result =
   let url = String.trim (get_string args "url" "") in
   let timeout = max 1 (min 60 (get_int args "timeout" default_timeout_sec)) in
   let max_chars = max_chars_of args in
@@ -1242,7 +1251,7 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
           [ cache_scope; url; Int.to_string timeout; extract_mode_label; Int.to_string max_chars ]
       in
       match cache_lookup key now with
-      | Some cached -> Ok cached
+      | Some cached -> Ok (ready ~source_urls:[cached.source_url] cached)
       | None ->
         (match fetch_impl ~base_path ~url ~timeout_sec:timeout ~extract_mode ~max_chars
                  ~fetched_at_unix:(Tool_timing.started_at start_time) with
@@ -1251,7 +1260,7 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                         , http_status
                         , content_kind
                         , page
-                        , shown
+                        , show
                         , offload ) ->
                         let before_text =
                           [
@@ -1280,12 +1289,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in
-                        let fetched =
-                          { shown; requested_url = url; source_url = response.final_url
-                          ; before_text; after_text; offload }
+                        let source_url = response.final_url in
+                        let publish () =
+                          let fetched =
+                            { shown = show (); requested_url = url; source_url
+                            ; before_text; after_text; offload }
+                          in
+                          cache_store key fetched now;
+                          fetched
                         in
-                        cache_store key fetched now;
-                        Ok fetched
+                        Ok { source_urls = [source_url]; publish }
          | Error failure ->
            let metadata =
              match failure with
@@ -1304,15 +1317,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                 ?metadata
                 (fetch_failure_to_string failure)))
 
-let handle_with_sources ?base_path ~fits_ceiling ~tool_name ~start_time args =
+let prepare ?base_path ~fits_ceiling ~tool_name ~start_time args =
   match fetch ?base_path ~tool_name ~start_time args with
-  | Error failed -> failed, []
-  | Ok fetched ->
-    let data =
-      widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
-        ~store:with_full_text_stored ~answer:answer_of fetched
-    in
-    Tool_result.make_ok ~tool_name ~start_time ~data (), [source_url fetched]
+  | Error failed -> ready failed
+  | Ok page ->
+    map_prepared (fun fetched ->
+      let data =
+        widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
+          ~store:with_full_text_stored ~answer:answer_of fetched
+      in
+      Tool_result.make_ok ~tool_name ~start_time ~data ()) page
 
 let handle ?base_path ~fits_ceiling ~tool_name ~start_time args =
-  fst (handle_with_sources ?base_path ~fits_ceiling ~tool_name ~start_time args)
+  (prepare ?base_path ~fits_ceiling ~tool_name ~start_time args).publish ()

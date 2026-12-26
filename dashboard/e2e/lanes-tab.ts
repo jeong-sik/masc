@@ -21,6 +21,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request'
 import {
   isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
 } from '../src/test-support/keepers-graphql'
+import { loadKeeperRosterSource } from '../src/workspaces/keepers/keeper-roster-read'
 import { WorkflowsTab } from '../src/workspaces/lanes/workflows-tab'
 import { makePatches } from './lanes-patches'
 
@@ -32,16 +33,22 @@ const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => (
   name, group: transfer && name === 'morning-editor' ? 'press' : null,
   ...(full ? {keepalive_running: true, paused: name === 'blue-reader'} : {}),
 }))
+let activeKeeper: string | null = 'morning-editor'
+let unavailable: string | null = null
+let turnRequests = 0
 const fetchAsset = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input)
   if (isKeepersRosterGqlUrl(url, init)) return json(makeKeepersRosterGqlEnvelope({ keepers }))
-  if (full && isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({
-    keepers: keepers.map(({name}, i) => ({
-      keeper_name: name, status: 'ok',
-      active_turn: i ? null : { lane:'CHAT_OPERATION', turn_ref:'turn-1', started_at_unix:now - 120 },
-    })),
-  }))
+  if (full && isKeepersTurnsGqlUrl(url, init)) {
+    turnRequests++
+    return json(makeKeepersTurnsGqlEnvelope({
+      keepers: keepers.map(({name}) => ({
+        keeper_name: name, status: name === unavailable ? 'unavailable' : 'ok',
+        active_turn: name === activeKeeper ? { lane:'CHAT_OPERATION', turn_ref:'turn-1', started_at_unix:now - 120 } : null,
+      })),
+    }))
+  }
   if (full && graphqlOperation(input,init) === 'TaskSourcesExecutionQuery') return json({
     data: { tasks: { __typename:'TasksSnapshot', currentTasks:[], backlog: {
       todo:0, claimed:0, inProgress:0, awaitingVerification:0, done:0, cancelled:0,
@@ -75,6 +82,13 @@ function Page() {
 const root = createRoot(document.getElementById('root')!)
 root.render(html`<${Page} />`)
 Object.assign(window, { tabProbe: {
+  refreshTurns: async (active: string | null, missing: string | null) => {
+    const before = turnRequests
+    activeKeeper = active
+    unavailable = missing
+    await loadKeeperRosterSource('turns', 'manual')
+    return turnRequests - before
+  },
   writeAccess: (on: boolean) => {
     authSession.value = makeSignedInSession(on ? { role: 'admin' } : { role: 'admin', contentAccess: 'shared_read_only' })
   },

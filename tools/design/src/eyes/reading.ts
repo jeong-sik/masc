@@ -1,6 +1,7 @@
 // What can keep somebody from reading the words of a drawing.
 import { distance, fromHex, type Rgb, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
+import type { Broken } from './breaks.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
@@ -126,13 +127,16 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     note(check, inParts(have, MILLIONTHS), say, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)
   }
 
-  const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)
-  for (const [why, here] of Map.groupBy(own, l => note.meantAt('cut', l.by))) {
-    const cut = here.filter(l => l.cut), first = cut.find(l => !l.kept) ?? cut[0]
-    if (!first) { note('cut', [0, 1], '', undefined); continue }
-    const those = cut.length > 1 ? `${cut.length} lines end` : 'a line ends', way = first.kept ? 'the word is wider than its line, so set it smaller or break it by hand' : 'set word-break: keep-all'
-    note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : first.by)
+  // A word that is wider than its line is told where it stands. Those that would fit have one cause, and are told together.
+  const cut = lines.flatMap(l => (l.cut ? [{ l, ...l.cut }] : [])), over = ({ wide, has }: Broken) => (has === null ? 0 : wide - has)
+  if (cut.length < lines.length) note('cut', [0, 1], '', undefined)
+  for (const here of Map.groupBy(cut, ({ l, has }) => JSON.stringify([has === null ? null : at(l), note.meantAt('cut', l.by)])).values()) {
+    const worst = most(here, over), { l, word, wide, has } = worst, those = here.length > 1 ? `${here.length} lines end inside a word, one of them` : 'a line ends'
+    if (has === null) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; set word-break: keep-all`, l.by, 'keep-all')
+    else note('cut', [over(worst), 1], `"${word}" at ${at(l)} is broken over lines: it is ${wide}px wide and has ${has}px there`, l.by, at(l))
   }
+
+  const words = lines.filter(l => !l.drawn && l.chars > 1)
   for (const same of Map.groupBy([...words, ...fields.filter(t => t.chars > 1)], l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', l.by)])).values()) {
     const l = same[0]!, check = HANGUL.test(l.text) ? 'tiny.hangul' : 'tiny', all = same.reduce((n, s) => n + s.chars, 0)
     note(check, inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${all} characters in all`, l.by, `${l.size}px`)
@@ -156,7 +160,9 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     note('loose', inParts(worst.loose!, HUNDREDTHS), `justified lines leave holes of ${worst.loose}em between words at ${worst.at}${others}`, worst.at)
   }
   for (const b of blocks.filter(b => b.wrapped && b.size >= LARGE && !b.vertical)) {
-    const wide = b.rows.map(r => r.right - r.x), last = wide.pop() ?? 0, l = lines.findLast(one => blocks[one.block] === b)
+    const wide = b.rows.map(r => r.right - r.x), last = wide.pop() ?? 0, own = lines.filter(one => blocks[one.block] === b), l = own.at(-1)
+    // The end of a word that is broken there is told as that.
+    if (own.some(one => one.cut && one.row === wide.length - 1)) continue
     note('lone', inParts(last / Math.max(...wide), THOUSANDTHS), `the last line of a heading is only "${l?.text}" at ${b.at}`, b.at)
   }
 }

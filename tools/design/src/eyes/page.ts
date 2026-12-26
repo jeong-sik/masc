@@ -2,6 +2,7 @@
 // own runs there, and no timer does: it only reads.
 import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
+import { breaks } from './breaks.ts'
 import { inside } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
@@ -55,4 +56,4 @@ export function readPage(mark: string): Facts {
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }
 }
-readPage.uses = [inside, setting, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]

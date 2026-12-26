@@ -1,4 +1,5 @@
 // The words of a page, line by line as they were set. Runs inside the page.
+import { type Broken, breaks } from './breaks.ts'
 import type { Inside, Rect } from './inside.ts'
 import { setting, type Setting, type Tint } from './setting.ts'
 
@@ -56,10 +57,8 @@ export interface Line extends Writing {
   readonly upper: boolean
   /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
   readonly filled: boolean
-  /** The line ends inside a Hangul word. */
-  readonly cut: boolean
-  /** Its words are kept whole as long as they fit. */
-  readonly kept: boolean
+  /** The word that goes on in the next line. */
+  readonly cut: Broken | null
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
   readonly lost: number
   /** The box that it stands in, where it sticks out of one, and how far in px. */
@@ -97,7 +96,7 @@ export interface Words {
 
 export function readWords(tools: Inside): Words {
   const { tenth, paint, hex, style, shown, hidden, isDrawn, isIdle, isKept, under, onPage, areaOf, both, extent, screen, viewIn, isBehind, placeOf } = tools
-  const { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { sizeOf, layOf, inkOf, through, isFilled } = setting(tools), brokenAt = breaks(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
   const ROOM = 0.1        // In em: where only the box of the letters is known, they can end so much before it does.
@@ -136,7 +135,7 @@ export function readWords(tools: Inside): Words {
   const families = new Map<string, { plain?: Element; hangul?: Element }>()
   for (; node && lines.length < MOST_LINES; node = walker.nextNode()) {
     if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
-    const text = node.data, e = node.parentElement
+    const own = node, text = own.data, e = own.parentElement
     if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || isKept(e) || !shown(e) || hidden(e)) continue
     const s = style(e)
     if (FAR.test(s.textIndent)) continue
@@ -189,10 +188,9 @@ export function readWords(tools: Inside): Words {
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / parseFloat(s.fontSize)) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         view: areaOf(view), filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
-        // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 &&
-          HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
-        kept: s.wordBreak === 'keep-all',
+        // A line that ends goes on below and back at the side where it began. What follows a large first letter does not.
+        cut: after?.from === q.to && !down && !(e instanceof SVGElement) && after.top > q.top && (s.direction === 'rtl' ? after.right > q.left + 1 : after.left < q.right - 1)
+          ? brokenAt(own, q.to, host) : null,
         lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,

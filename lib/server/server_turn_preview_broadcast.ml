@@ -4,10 +4,12 @@ let post_interval_s = 0.25
 
 let observation ~base_path ~keeper_name =
   let open Option.Syntax in
-  let* owner =
-    Result.to_option (Keeper_owner_registry.get ~base_path ~keeper_name)
+  let turn_in_flight () =
+    match Keeper_owner_registry.observe ~base_path ~keeper_name with
+    | Ok { turn_in_flight; _ } -> turn_in_flight
+    | Error _ -> None
   in
-  let* turn = Keeper_owner.turn_in_flight owner in
+  let* turn = turn_in_flight () in
   let* preview =
     Keeper_turn_preview.current_for_turn
       ~base_path ~keeper_name ~interrupt_token:turn.interrupt_token
@@ -16,7 +18,7 @@ let observation ~base_path ~keeper_name =
     Sse_wire.keeper_turn_observation_key
       ~interrupt_token:(Keeper_interrupt_token.to_string turn.interrupt_token)
   in
-  let* current = Keeper_owner.turn_in_flight owner in
+  let* current = turn_in_flight () in
   if not (Keeper_interrupt_token.equal current.interrupt_token turn.interrupt_token)
   then None
   else

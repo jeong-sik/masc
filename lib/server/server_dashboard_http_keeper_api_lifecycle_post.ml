@@ -140,12 +140,8 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
     let workspace_scope = Mcp_server.workspace_scope state in
     let config = workspace_scope.config in
     let persist_keeper_pause () =
-      match Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name:name with
-      | Ok owner
-        when Option.exists
-               (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused)
-               (Keeper_owner.projection owner).meta ->
-        true
+      match Keeper_owner_registry.observe ~base_path:config.base_path ~keeper_name:name with
+      | Ok { meta = Some { paused = true; _ }; _ } -> true
       | Ok _ ->
         (match
            Keeper_owner_registry.apply_meta

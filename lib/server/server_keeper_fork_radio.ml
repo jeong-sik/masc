@@ -183,8 +183,8 @@ let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t)
 (* An idle Keeper, or one that cannot fork, answers the invitation in its
    own queue. Without an Owner there is no turn to branch from. *)
 let busy ~base_path ~keeper =
-  match Keeper_owner_registry.get ~base_path ~keeper_name:keeper with
-  | Ok owner -> Keeper_owner.busy owner
+  match Keeper_owner_registry.observe ~base_path ~keeper_name:keeper with
+  | Ok owner -> Keeper_owner_registry.observed_busy owner
   | Error _ -> false
 ;;
 

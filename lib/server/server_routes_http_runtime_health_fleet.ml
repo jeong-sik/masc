@@ -99,7 +99,7 @@ let keeper_owner_health_json () =
     let lane_to_string = Keeper_turn_slot.turn_lane_to_string in
     let row keeper_name =
       match
-        Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name
+        Keeper_owner_registry.observe ~base_path:config.base_path ~keeper_name
       with
       | Error error ->
         ( `Assoc
@@ -110,9 +110,14 @@ let keeper_owner_health_json () =
             ]
         , 0, 0, 0, 0, 0, 0, 1 )
       | Ok owner ->
-        let turn = Keeper_owner.turn_in_flight owner in
-        let shutdown = Keeper_owner.shutdown_operation_id owner in
-        let operations = Keeper_owner.operation_projection owner in
+        let { Keeper_owner_registry.turn_in_flight = turn
+            ; shutdown_operation_id = shutdown
+            ; operations
+            ; _
+            }
+          =
+          owner
+        in
         let running_count =
           Option.fold ~none:0 ~some:(fun _ -> 1) operations.running_operation_id
         in

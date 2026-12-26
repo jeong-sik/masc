@@ -728,9 +728,12 @@ type event_queue_action = Drain_event_queue | Operator_start_keeper
 let event_queue_action ~config ~keeper_name owner =
   let base_path = config.Workspace.base_path in
   match owner with
-  | Ok owner when not (Keeper_registry.is_registered ~base_path keeper_name)
-                  && Option.is_none (Keeper_owner.shutdown_operation_id owner)
-                  && not (Keeper_owner.meta_write_unsettled owner) ->
+  | Ok
+      { Keeper_owner_registry.shutdown_operation_id = None
+      ; meta_write_unsettled = false
+      ; _
+      }
+    when not (Keeper_registry.is_registered ~base_path keeper_name) ->
     (match Keeper_meta_store.read_effective_meta_presence config keeper_name with
      | Ok (Meta_present meta) ->
        (match meta.activation_mode with
@@ -869,8 +872,7 @@ let owner_shutdown_rows ~config keeper_name = function
             [ "error", `String (Keeper_owner_registry.lookup_error_to_string error) ]
       }
     ]
-  | Ok owner ->
-  let in_flight = Keeper_owner.turn_in_flight owner in
+  | Ok { Keeper_owner_registry.turn_in_flight = in_flight; shutdown_operation_id; _ } ->
   let in_flight_detail =
     match in_flight with
     | None -> `Null
@@ -882,7 +884,7 @@ let owner_shutdown_rows ~config keeper_name = function
         ]
   in
   let shutdown_rows =
-    match Keeper_owner.shutdown_operation_id owner with
+    match shutdown_operation_id with
     | None -> []
     | Some operation_id ->
       let operation_reading =
@@ -1434,10 +1436,9 @@ let earliest field rows =
 
 let keeper_json ~base_path keeper_name ~busy ~queue_residence rows =
   let paused =
-    match Keeper_owner_registry.get ~base_path ~keeper_name with
+    match Keeper_owner_registry.observe ~base_path ~keeper_name with
     | Error _ -> None
-    | Ok owner -> Option.map (fun meta -> meta.Keeper_meta_contract.paused)
-        (Keeper_owner.projection owner).meta
+    | Ok { meta; _ } -> Option.map (fun meta -> meta.Keeper_meta_contract.paused) meta
   in
   let state = keeper_state ~busy rows in
   let since = earliest (fun row -> row.since) rows in
@@ -1597,7 +1598,7 @@ let keeper_rows ~now ~config ~pending_approvals ~pending_confirms keeper_names =
     Keeper_event_queue_persistence.load_selections_for_keepers ~base_path keeper_names
   in
   List.map2 (fun (keeper_name, attention_error) snapshot ->
-    let owner = Keeper_owner_registry.get ~base_path ~keeper_name in
+    let owner = Keeper_owner_registry.observe ~base_path ~keeper_name in
     let queue_rows, queue_residence =
       event_queue_observation ~now ~config ~keeper_name ~owner snapshot
     in

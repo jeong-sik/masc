@@ -850,7 +850,7 @@ let census_waiting_errors = function
    owner cannot be read. It reads memory only. *)
 let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
   let waiting = census_waiting census keeper_name in
-  match Keeper_owner_registry.get ~base_path ~keeper_name with
+  match Keeper_owner_registry.observe ~base_path ~keeper_name with
   | Error error ->
       Turn_unavailable
         { tue_keeper_name = keeper_name
@@ -859,7 +859,7 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
         }
   | Ok owner ->
       let turn_opt =
-        match Keeper_owner.turn_in_flight owner with
+        match owner.turn_in_flight with
         | None -> None
         | Some (turn : Keeper_turn_slot.turn_in_flight) ->
             let preview_observed_through, preview =
@@ -886,7 +886,7 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
       in
       Turn_ready
         { tre_keeper_name = keeper_name
-        ; tre_chat_control_token = Keeper_owner.chat_control_token owner
+        ; tre_chat_control_token = owner.chat_control_token
         ; tre_turn = turn_opt
         ; tre_waiting = waiting
         }

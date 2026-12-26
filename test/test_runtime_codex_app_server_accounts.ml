@@ -535,7 +535,8 @@ let read_profile_overrides =
 let fixture_full_profile_overrides =
   [ "-c"; {|permissions.masc-keeper-full.extends=":workspace"|}
   ; "-c"
-  ; {|permissions.masc-keeper-full.filesystem={"/fixture/refused"="deny",":workspace_roots"="write","/fixture/reopened"="write"}|}
+  ; {|permissions.masc-keeper-full.filesystem={"/fixture/refused"="deny",":workspace_roots"="write","/fixture/home"="write"}|}
+  ; "-c"; {|shell_environment_policy.set.HOME="/fixture/home"|}
   ]
 ;;
 
@@ -754,8 +755,9 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   let secret_txt = Filename.concat refused_parent "secret.txt" in
   let secret_dir = Filename.concat refused_parent "secret_dir" in
   let linked_target = Filename.concat secret_dir "linked.txt" in
-  let reopened_container = Filename.concat refused_parent "reopened_container" in
-  let reopened_child = Filename.concat reopened_container "kept" in
+  let home_container = Filename.concat refused_parent "home_container" in
+  let inner_home = Filename.concat home_container "home" in
+  let outer_home = Filename.concat root "home" in
   let pkg = Filename.concat refused_parent "pkg" in
   let pkg_bin = Filename.concat pkg "bin/fixture_codex" in
   let outside_file = Filename.concat root "outside/secret.txt" in
@@ -773,7 +775,7 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
     ; acct_secret
     ; Filename.concat acct_pkg "codex-package.json"
     ];
-  Fs_compat.mkdir_p reopened_child;
+  Fs_compat.mkdir_p inner_home;
   write_capturing_fixture ~argv_path pkg_bin;
   write_capturing_fixture ~argv_path direct_bin;
   write_capturing_fixture ~argv_path acct_bin;
@@ -794,11 +796,11 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
       let inner = String.sub line prefix_len (String.length line - prefix_len - 1) in
       String.split_on_char ',' inner
   in
-  let run_at ~account_home ~cli_path refused reopened =
+  let run_at ~account_home ~cli_path refused home =
     if Sys.file_exists argv_path then Sys.remove argv_path;
     let result =
       run_fixture ~account_home ~native:Runtime_native_tools.Native_full
-        ~full_shell_boundary:(Some { Runtime_codex_config.refused; reopened })
+        ~full_shell_boundary:(Some { Runtime_codex_config.refused; home })
         cli_path
     in
     let argv =
@@ -808,8 +810,8 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
     in
     result, argv
   in
-  let run_ok ~account_home ~cli_path refused reopened =
-    match run_at ~account_home ~cli_path refused reopened with
+  let run_ok ~account_home ~cli_path refused home =
+    match run_at ~account_home ~cli_path refused home with
     | result, Some argv ->
       check_admitted result;
       profile_entries argv
@@ -818,7 +820,7 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
       fail "expected client argv to be captured"
   in
   let run_refused ~label ~account_home ~cli_path refused =
-    match run_at ~account_home ~cli_path refused [] with
+    match run_at ~account_home ~cli_path refused outer_home with
     | Error (Runtime_codex_error.Invalid_config _), argv ->
       check bool (label ^ " stops before spawning") true (Option.is_none argv)
     | Ok _, _ -> fail (label ^ " must fail with Invalid_config")
@@ -826,20 +828,21 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   in
   with_account_home @@ fun account_home ->
   let carved_expected =
-    List.sort_uniq String.compare [ reopened_container; secret_txt; secret_dir; linked_target ]
+    List.sort_uniq String.compare [ home_container; secret_txt; secret_dir; linked_target ]
   in
+  let reopened home = [ {|":workspace_roots"="write"|}; write home ] in
   check (list string) "a refused parent carves out the executable folder along its spine"
-    (List.map deny carved_expected @ [ {|":workspace_roots"="write"|} ])
-    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] []);
-  check (list string) "a sibling strictly containing a reopened descendant stays denied"
-    (List.map deny carved_expected @ [ {|":workspace_roots"="write"|}; write reopened_child ])
-    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] [ reopened_child ]);
-  check (list string) "a reopened folder nearer the client keeps it writable"
-    [ deny refused_parent; {|":workspace_roots"="write"|}; write pkg ]
-    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] [ pkg ]);
+    (List.map deny carved_expected @ reopened outer_home)
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] outer_home);
+  check (list string) "a sibling that holds the HOME stays denied around it"
+    (List.map deny carved_expected @ reopened inner_home)
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] inner_home);
+  check (list string) "a HOME nearer the client keeps it writable"
+    (deny refused_parent :: reopened pkg)
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] pkg);
   check (list string) "a refused folder that does not hold the client adds nothing"
-    [ {|"/fixture/refused"="deny"|}; {|":workspace_roots"="write"|} ]
-    (run_ok ~account_home ~cli_path:pkg_bin [ "/fixture/refused" ] []);
+    ({|"/fixture/refused"="deny"|} :: reopened outer_home)
+    (run_ok ~account_home ~cli_path:pkg_bin [ "/fixture/refused" ] outer_home);
   run_refused ~label:"an executable directly inside a refused folder"
     ~account_home ~cli_path:direct_bin [ direct_folder ];
   run_refused ~label:"a nested refused folder equal to the executable folder"
@@ -860,8 +863,8 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
             ])
   in
   check (list string) "a carved Codex home also denies runtime state entries"
-    (List.map deny expected_account_denied @ [ {|":workspace_roots"="write"|} ])
-    (run_ok ~account_home:refused_account_home ~cli_path:acct_bin [ refused_account_home ] [])
+    (List.map deny expected_account_denied @ reopened outer_home)
+    (run_ok ~account_home:refused_account_home ~cli_path:acct_bin [ refused_account_home ] outer_home)
 ;;
 
 (* A client on the account home turns off each MCP server the account's

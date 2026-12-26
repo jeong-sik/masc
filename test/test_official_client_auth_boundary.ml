@@ -157,12 +157,12 @@ let test_codex_default_posture () =
   @@ fun canary ->
   let scratch = Filename.concat canary.base "scratch" in
   Unix.mkdir scratch 0o700;
-  (* The Keeper layer's cwd for a Codex Keeper with no sandbox profile
+  (* The Keeper layer's cwd for a Codex Keeper
      (keeper_codex_runtime.ml, Keeper_native_cwd.resolve). *)
   let keeper_cwd =
     match
       Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
-        ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Codex_app_server
+        ~keeper_name Keeper_native_cwd.Codex_app_server
     with
     | Ok dir -> dir
     | Error detail -> fail detail
@@ -253,13 +253,13 @@ let claude_argv ~cwd native =
   | Error error -> fail (Runtime_claude_error.error_to_string error)
 ;;
 
-(* The Keeper layer's cwd for a Claude Code Keeper with no sandbox profile
+(* The Keeper layer's cwd for a Claude Code Keeper
    (keeper_claude_code_runtime.ml, Keeper_native_cwd.resolve): its own
    folder outside the base path, as for Codex and ACP. *)
 let claude_code_keeper_cwd canary =
   match
     Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
-      ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Claude_code
+      ~keeper_name Keeper_native_cwd.Claude_code
   with
   | Ok dir -> dir
   | Error detail -> fail detail
@@ -327,14 +327,11 @@ let acp_env driver posture =
 let test_acp_cwd_by_posture () =
   with_canary
   @@ fun canary ->
-  let temp_dir = Filename.temp_dir "acp-cwd-temp-" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree temp_dir) @@ fun () ->
   let cwd ~driver posture =
     match
       Keeper_acp_runtime.For_testing.native_cwd_of_posture
-        ~config_dir:(Some canary.config_dir) ~temp_dir ~base_path:canary.base ~keeper_name
-        ~sandbox_profile:None ~driver
-        ~posture_source:Runtime_native_tools.Declared_on_disk posture
+        ~config_dir:(Some canary.config_dir) ~base_path:canary.base ~keeper_name
+        ~driver ~posture_source:Runtime_native_tools.Declared_on_disk posture
     with
     | Ok cwd -> cwd
     | Error error -> fail (Agent_core.Error.to_string error)
@@ -346,9 +343,7 @@ let test_acp_cwd_by_posture () =
   (match cwd ~driver:Runtime_acp_driver.Muse_code Runtime_native_tools.Native_none with
    | Keeper_acp_pool.Isolated_per_spawn -> fail "Muse's none folder would go with its host"
    | Keeper_acp_pool.Keeper_folder dir ->
-     check string "Muse's none folder is in the temporary folder" temp_dir
-       (Filename.dirname dir);
-     check bool "it does not hold the auth folder" false (within ~root:dir canary.auth_dir));
+     check_outside_the_base_path ~label:"Muse's none folder" canary dir);
   (match
      Eio_main.run (fun _ ->
        Eio.Switch.run (fun sw ->
@@ -415,7 +410,7 @@ let test_acp_permission_answer_for_a_canary_read () =
   let keeper_dir =
     match
       Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
-        ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Acp
+        ~keeper_name Keeper_native_cwd.Acp
     with
     | Ok dir -> dir
     | Error detail -> fail detail

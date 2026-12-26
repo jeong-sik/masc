@@ -32,7 +32,6 @@ val check_candidate
 
 type t = private
   { posture : Runtime_native_tools.posture
-  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
@@ -43,13 +42,12 @@ val resolve
   -> client
   -> (t, Agent_core.Error.t) result
 (** Resolve the Keeper declaration, approval mode, client capability and
-    account boundary before a session claim. The working directory and
-    declared MCP servers come from that same read. Where a patch has a person
-    or a judge decide this Keeper's calls, or the patches cannot be read, the
-    launch omits external servers the client could call directly. A
-    program-defined posture
-    opens no profile and never degrades. Failure to load a required profile
-    is a configuration error. *)
+    account boundary before a session claim. The declared MCP servers come
+    from that same read. Where a patch has a person or a judge decide this
+    Keeper's calls, or the patches cannot be read, the launch omits external
+    servers the client could call directly. A program-defined posture opens no
+    profile and never degrades. Failure to load a required profile is a
+    configuration error. *)
 
 val surface
   :  ?allow_fallback:bool

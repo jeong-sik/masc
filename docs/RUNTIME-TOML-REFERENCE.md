@@ -147,25 +147,42 @@ stdio for official subscription CLIs, selected by `driver`: `antigravity`
 (`command = "muse"`, `args = ["acp"]`), and `grok_build` (`command = "grok"`,
 `args = ["--no-auto-update", "agent", "stdio"]`). Each Keeper owns
 an isolated child process and loopback HTTP MCP bridge. At native posture
-`none` the host runs in an empty temporary folder; for `muse_code` that
-folder's path stays the same from start to start (below). At `read` and `full`
-it runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
-host tree when its sandbox mounts one, otherwise
+`none` the host runs in an empty folder: a temporary one made for that host, or
+for `muse_code` the Keeper's own, whose path stays the same from start to start
+(below). A folder made for one host lies in `masc-<user id>` of the system's
+temporary folder, below an empty git repository of the process that made it:
+`muse` and `kimi` read files in the folders above their own, up to the nearest
+repository. At `read` and `full`
+it runs in a folder of the Keeper's own outside the base path, whatever the
+Keeper's sandbox:
 `<config-dir>/official-clients/<SHA-256 of the canonical base path>/acp-workspaces/<SHA-256
 of the Keeper name>`, a `0700` folder every ACP driver of that Keeper shares.
+The tree the sandbox writes is not there: a client can run git in its folder by
+itself, on this host. MASC's own tools reach that tree.
 `<config-dir>` is `$XDG_CONFIG_HOME/masc`, or `$HOME/.config/masc` when
 `XDG_CONFIG_HOME` is not an absolute path, so the base path, with its
-`.masc/auth`, is neither that folder nor a folder above it. A Codex Keeper with no host tree runs in the same
-place under `codex-workspaces`. Every Codex Keeper, with a host tree or
-without, starts its app-server with `HOME` set to the folder beside it,
-`codex-homes/<SHA-256 of the Keeper name>`, which MASC leaves empty. Codex
+`.masc/auth`, is neither that folder nor a folder above it. A Codex Keeper
+runs in the same place under `codex-workspaces`, and a Claude Code Keeper under
+`claude-workspaces`. A Codex Keeper starts its app-server with `HOME` set to
+the folder beside it, `codex-client-homes/<SHA-256 of the Keeper name>`, which
+MASC leaves empty. Codex
 reads `$HOME/.agents/skills` as a user skill root, so the skills the operator
 installed there are not listed to the Keeper. `CODEX_HOME`, where the login
 is, stays the account home; a login kept in the OS keyring
 (`cli_auth_credentials_store = "keyring"` or `"auto"`) was not tried with this
-`HOME`. The commands the Keeper runs through Codex see the same `HOME`, so
-settings they find through `HOME` (git, `gh`, `rustup`, `opam`) are not the
-operator's. An Antigravity Keeper's hosts all start with the same
+`HOME`. The commands the Keeper runs through Codex at `full` have another
+`HOME`, `codex-homes/<SHA-256 of the Keeper name>`, which they may write.
+Settings they find through `HOME` (git, `gh`, `rustup`, `opam`) are the
+Keeper's own, not the operator's. The app-server never reads that folder:
+Codex starts the user's shell and git by itself too, outside the sandbox that
+holds the commands, and files in `HOME` name programs for both. So skills the
+Keeper puts in its `.agents/skills` are not listed, and of its zsh start-up
+files only `.zshenv` acts on its commands. The commands may write in the
+server's temporary folder and in `/tmp`, but not enter `masc-<user id>` in
+them, which holds what MASC makes for the programs it starts. A `masc` program
+started with another `TMPDIR` than the server keeps its files where these
+commands may reach them, so start it with the server's `TMPDIR` or with none.
+An Antigravity Keeper's hosts all start with the same
 `--gemini-dir`, `antigravity-dirs/<SHA-256 of the Keeper name>` beside it: agy
 1.6.3 finds a conversation only in the folder it was started with. When a host
 ends, MASC leaves only the conversations there and removes the settings, the
@@ -203,11 +220,14 @@ Muse and Grok refuse any `credentials` declaration. See §2 before updating.
   in the user's MASC config directory, kept across starts, and any other host
   an empty folder removed with it. At native posture `none` a Keeper's host
   runs in the empty folder
-  `masc-muse-workspace-<base path SHA-256>-<Keeper name SHA-256>` of the
-  system's temporary folder, at every start: muse 1.5.1 refuses to resume a
-  session whose first working folder is gone. The folder is made again when
-  the system has cleaned it away. A server started with another `TMPDIR` uses
-  another folder. In the empty `HOME` of any other host muse's bundled
+  `official-clients/<base path SHA-256>/muse-workspaces/<Keeper name SHA-256>`
+  of that config directory at every start: muse 1.5.1 refuses to resume a
+  session whose first working folder is gone. `muse-workspaces` is an empty git
+  repository. muse reads `AGENTS.md` and `.mcp.json` in its folder and in the
+  nearest repository above it, and starts the programs `.mcp.json` names, so a
+  repository of yours that holds the config directory is not read. A
+  `.gitignore` beside `muse-workspaces` keeps the folder out of that
+  repository. In the empty `HOME` of any other host muse's bundled
   skills are a link into `official-clients/muse-unpacked`, which those hosts
   share and which stays (about 52 MB with muse 1.5). It can be deleted while
   none of them runs; the next one fills it again. The place of muse's built-in
@@ -427,7 +447,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   permission request to MASC. The `GROK_CLAUDE_*_ENABLED` and
   `GROK_CURSOR_*_ENABLED` switches left the plugins, the hook and the write
   in place. MASC therefore starts the host with `HOME` set to an empty
-  temporary folder (`masc-process-<pid>-grok-home-*`, removed with the
+  temporary folder (`masc-<user id>/<pid>-*/grok-home-*`, removed with the
   host). The sign-in held, no hook ran, only the host's own commands
   loaded, and every write and MCP call sent a permission request.
 - The operator's Grok home holds Grok's own configuration: `config.toml`

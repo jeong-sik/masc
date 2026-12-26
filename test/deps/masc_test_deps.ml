@@ -286,11 +286,10 @@ let with_private_home ~root f =
 
 (* Runs [f] with the user's MASC config directory in a new temporary folder,
    named by [XDG_CONFIG_HOME], and removes the folder after. [f] receives the
-   config directory. A Codex or Claude Code Keeper with no sandbox host tree,
-   and an ACP Keeper at native read or full, makes its working folder there
-   ([Keeper_native_cwd.resolve]); under the operator's HOME the Fs_compat
-   guard would stop the write. The folder lies outside every temporary base
-   path. *)
+   config directory. A Codex or Claude Code Keeper, and an ACP Keeper at native
+   read or full, makes its working folder there ([Keeper_native_cwd.resolve]);
+   under the operator's HOME the Fs_compat guard would stop the write. The
+   folder lies outside every temporary base path. *)
 let with_user_config_dir f =
   let folder = Filename.temp_dir "masc-test-xdg-config-" "" |> Unix.realpath in
   Fun.protect

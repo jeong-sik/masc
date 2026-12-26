@@ -3,7 +3,7 @@ rfc: "a-keeper-built-in-tool-reads-only-its-own-folder"
 title: "Keeper 의 내장 도구는 자기 작업 폴더만 읽는다"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-20
+updated: 2026-12-25
 author: claude
 related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "a-walk-runs-on-a-runtime-that-asks-first"]
 ---
@@ -26,13 +26,14 @@ related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "a-wal
 이 문서에서 두 폴더를 이렇게 부른다.
 
 - **설정 파일 폴더**: `<base-path>/.masc/config`. Keeper TOML 과 `runtime.toml` 이 있다.
-- **MASC 사용자 폴더**: `Env_config_core.masc_config_dir_opt` 가 주는 폴더(보통 `~/.config/masc`). Keeper 작업 폴더와 Codex Keeper 의 HOME 이 그 아래 있다.
+- **MASC 사용자 폴더**: `Env_config_core.masc_config_dir_opt` 가 주는 폴더(보통 `~/.config/masc`). Keeper 작업 폴더와 Codex Keeper 의 두 HOME 이 그 아래 있다. 하나는 Codex 자신의 것이고, 하나는 Codex 가 돌리는 명령의 것이다. 이 문서에서 Keeper HOME 은 명령의 것이다.
+- **MASC 임시 폴더**: 서버의 임시 폴더와 `/tmp` 에 있는 `masc-<사용자 id>`(`Runtime_process_folder.private_dirs`). MASC 가 띄우는 프로그램에게 만들어 주는 작업 폴더와 HOME 이 그 아래 있다. `/tmp` 의 것은 `TMPDIR` 없이 시작한 MASC 프로그램이 쓴다.
 
 ## 0. 요약
 
-- **Keeper 폴더**는 `Keeper_native_cwd.resolve` 가 주는 폴더다. 호스트 트리를 꽂는 Keeper 는 그 트리다. 운영자가 선언한 폴더(Vibe 의 skills 폴더)도 여기에 든다.
+- **Keeper 폴더**는 `Keeper_native_cwd.resolve` 가 주는 폴더다. 샌드박스가 무엇이든 base path 밖에 있는 Keeper 자기 폴더다. 샌드박스가 쓰는 작업 트리는 Keeper 폴더가 아니다(§2.2). 운영자가 선언한 폴더(Vibe 의 skills 폴더)도 여기에 든다.
 - `read` 자세에서 내장 도구는 Keeper 폴더와, 런타임이 돌기 위해 읽어야 하는 폴더만 읽는다.
-- `full` 자세에서 셸은 시스템을 읽는다. `<base-path>/.masc` 와 MASC 사용자 폴더는 거절한다. 그 아래 있는 Keeper 폴더와 Keeper HOME 만 다시 연다.
+- `full` 자세에서 셸은 시스템을 읽는다. `<base-path>/.masc`, MASC 사용자 폴더, MASC 임시 폴더는 거절한다. 사용자 폴더 아래 있는 Keeper 폴더와 Keeper HOME 만 다시 연다.
 - 런타임마다 내장 도구 경계를 타입으로 선언한다. 경계가 정하는 자세보다 높은 자세는 그 경계의 자세로 내린다.
 - 막는 장치는 런타임마다 다르다.
   - Claude Code: Keeper 폴더를 작업 폴더로 두고, 클라이언트 권한 설정으로 막는다.
@@ -183,6 +184,7 @@ val highest_posture : built_in_boundary -> posture option
 ### 2.2 Keeper 폴더
 
 - `Keeper_native_cwd.resolve` 가 주는 폴더 하나가 기준이다. Claude Code 도 이 함수를 쓴다.
+- 샌드박스가 쓰는 작업 트리는 이 폴더가 되지 않는다. 공식 클라이언트는 작업 폴더에서 git 을 스스로 부르고, 그 git 은 샌드박스 밖 호스트에서 돈다. MASC 는 그 명령의 옵션을 정하지 못한다. 작업 트리는 MASC 도구로 읽고 고친다.
 - 운영자가 선언한 폴더만 더한다. 지금은 Vibe 의 skills 폴더다.
   - 선언한 폴더가 `<base-path>/.masc` 나 MASC 사용자 폴더 아래 있거나 그 폴더를 품으면, 호스트를 띄우기 전에 설정 오류로 거절한다. 품는 폴더도 그 아래를 묻지 않고 읽게 하기 때문이다.
 - 런타임이 돌기 위해 읽어야 하는 폴더는 런타임 층이 정한다. Codex 는 `:minimal` 이다.
@@ -192,11 +194,11 @@ val highest_posture : built_in_boundary -> posture option
 | 런타임 | `read` | `full` |
 |---|---|---|
 | Claude Code | Keeper 폴더 | Keeper 폴더. 셸은 돌지 않는다 |
-| Codex | Keeper 폴더 + `:minimal` | 시스템 전체. `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)은 거절. 그 아래 Keeper 폴더와 Keeper HOME 은 다시 연다 |
+| Codex | Keeper 폴더 + `:minimal` | 시스템 전체. `<base-path>/.masc`, MASC 사용자 폴더, MASC 임시 폴더, 계정 홈(CODEX_HOME)은 거절. 그 아래 Keeper 폴더와 Keeper HOME 은 다시 연다 |
 | Grok·Vibe | Keeper 폴더 | 받지 못한다(`read` 로 내린다) |
 | Muse·Antigravity·Kimi | 받지 못한다(`none`) | 받지 못한다(`none`) |
 
-Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 파일은 앞의 두 폴더 안에 둔다. 그 밖에 생긴 파일은 `full` 셸이 읽는다.
+Codex `full` 의 거절 목록은 이 네 가지뿐이다. 서버가 쓰는 비밀 파일은 앞의 세 가지 안에 둔다. 그 밖에 생긴 파일은 `full` 셸이 읽는다. 시스템 임시 폴더에 생긴 파일은 고치기도 한다. 서버와 다른 `TMPDIR` 로 시작한 MASC 프로그램의 임시 폴더도 거절 목록 밖이다. 그런 프로그램은 서버와 같은 `TMPDIR` 로 시작하거나 `TMPDIR` 없이 시작한다.
 
 ## 3. 런타임별 장치
 
@@ -213,7 +215,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
 - Upgrade notes 에 적는 것:
   - 바꾼 뒤 첫 턴은 Claude Code Keeper 마다 새 클라이언트 대화다.
   - 바꿀 때 승인 Gate 에서 기다리던 Claude Code 턴은 이어 하지 못하고 끝난다(`Gate_continuation_unresumable`).
-  - Claude Code Keeper 의 내장 도구는 base path 의 파일을 더 이상 읽지 못한다. base path 는 MASC 도구(Docker 샌드박스의 Execute)로 읽는다. 호스트 트리를 꽂는 샌드박스 프로필이면 내장 도구와 샌드박스가 그 트리 한 폴더를 같이 쓴다.
+  - Claude Code Keeper 의 내장 도구는 base path 의 파일을 더 이상 읽지 못한다. base path 와 샌드박스의 작업 트리는 MASC 도구(Docker 샌드박스의 Execute)로 읽는다.
   - MASC 사용자 폴더가 base path 안에 있으면 Claude Code Keeper 턴이 시작되지 않는다. Codex 와 ACP 는 지금도 그렇다.
 
 ### 3.2 Codex (`Os_profile`)
@@ -223,13 +225,15 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - `default_permissions = "masc-keeper-read"` 도 준다.
 - `full` 프로필 `masc-keeper-full`:
   - `extends = ":workspace"`
-  - `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)을 `"deny"` 로 둔다. 계정 홈을 막아도 클라이언트는 돈다(A6). 셸은 로그인 파일을 읽지 못한다(A6b).
+  - `<base-path>/.masc`, MASC 사용자 폴더, MASC 임시 폴더, 계정 홈(CODEX_HOME)을 `"deny"` 로 둔다. 계정 홈을 막아도 클라이언트는 돈다(A6). 셸은 로그인 파일을 읽지 못한다(A6b).
+  - `:workspace` 는 시스템 임시 폴더를 쓰기로 연다. 다른 클라이언트는 작업 폴더의 지시와 설정을 읽고, 거기 적힌 프로그램을 띄우기도 한다. 그래서 MASC 가 만든 폴더는 그 안에서 따로 막는다. 막으면 셸은 그 폴더를 읽거나 쓰거나 이름을 바꾸지 못하고, 없을 때 만들지도 못한다(codex-cli 0.180.0, macOS, 2026-12-26). 폴더는 Codex 를 띄우기 전에 만든다. 없는 폴더를 Linux 의 `bwrap` 가 어떻게 가리는지는 재지 않았다.
   - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
-  - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
+  - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다. 명령에는 `shell_environment_policy.set.HOME` 으로 이 폴더를 준다.
+  - Codex 자신의 HOME 은 다른 폴더이고 거절된 채로 둔다. Codex 는 세션을 열 때 사용자의 셸을, 저장소 안에서는 git 을 샌드박스 밖에서 스스로 돌린다. 둘은 HOME 의 파일이 가리키는 프로그램을 띄운다(codex-cli 0.180.0, macOS, 2026-12-26). 그래서 명령이 쓰는 폴더를 Codex 의 HOME 으로 주지 않는다.
   - Codex 설치 폴더를 감싸는 가장 가까운 항목이 거절 폴더 `R` 이면(Linux·macOS 동일 적용):
     - 설치 폴더가 `R` 과 같으면(실행 파일이 `R` 바로 안에 있으면) `R` 을 다시 열지 않고 클라이언트를 띄우기 전에 `Invalid_config` 로 거절한다. `R` 을 열면 `auth.json`·`config.toml` 같은 형제 파일이 드러난다.
     - 설치 폴더가 `R` 안에 엄밀히 들어 있으면 `R` 에서 설치 폴더로 내려가는 디렉터리 척추를 따라 `R` 을 형제 `"deny"` 항목들로 바꾼다(§1.2). `extends = ":workspace"` 아래에서 `bwrap.rs` 는 `"deny"` 부모 안 `"read"` 를 무시하므로, 설치 폴더는 별도 `"read"` 나 `"write"` 항목 없이 `:workspace` 의 기본 읽기 전용 상태로 남긴다.
-    - 척추의 각 디렉터리 `D` 에서 `Sys.readdir D` 로 형제를 읽고, 설치 폴더로 이어지는 자식과 `reopened` 와 정확히 같은 항목만 건너뛴다. `reopened` 자손을 엄밀히 품는 형제는 `bwrap.rs` 가 `"deny"` 아래 `"write"` 자손을 여므로 `"deny"` 로 둔다.
+    - 척추의 각 디렉터리 `D` 에서 `Sys.readdir D` 로 형제를 읽고, 설치 폴더로 이어지는 자식과 Keeper HOME 과 정확히 같은 항목만 건너뛴다. Keeper HOME 을 엄밀히 품는 형제는 `bwrap.rs` 가 `"deny"` 아래 `"write"` 자손을 여므로 `"deny"` 로 둔다.
     - `Unix.S_LNK` 항목은 `Unix.lstat` 뒤 `Unix.realpath` 가 `R` 안이고 설치 폴더 밖이며 설치 폴더를 품지 않을 때만 푼 경로로 넣는다(`ENOENT`/`ENOTDIR` 끊긴 링크는 무시해 `bwrap` 실패나 `R` 밖 가림을 피한다). 척추 디렉터리나 항목을 읽지 못하면 `Invalid_config` 로 실패한다.
     - `R` 이 Codex 홈(`account.home`, `isolated_home`)이면 시작 뒤 생기는 상태 파일·폴더도 막도록 `auth.json`, `config.toml`, `sessions`, `archived_sessions`, `history.jsonl`, `log`, `memories`, `sqlite`, `shell_snapshots` 도 `"deny"` 목록에 함께 넣는다.
     - 설치 폴더는 실제 경로로 정한다. 독립 설치(`releases/<버전>/bin/codex`)는 `codex-package.json` 이 있는 버전 폴더다. 그 폴더에 셸 도구(`codex-path/rg`)도 있다.
@@ -279,10 +283,9 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
 ## 5. 받아들인 한계
 
 - Claude Code 문서는 `Glob`·`Grep` 에 읽기 규칙을 「최선을 다해」 적용한다고 쓴다. 측정(B4·B5, C4·C5, G2·G3, G6·G7)은 거절과 링크 무시를 보였다. 버전이 바뀌면 층 1 의 측정을 다시 한다.
-- Codex `full` 셸은 세 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
-- Codex code mode 의 `exec` 가 파일을 여는지, `full` 셸이 거절 폴더 안 파일에 하드 링크를 만들 수 있는지는 재지 않았다.
+- Codex `full` 셸은 네 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
+- Codex code mode 의 `exec` 가 파일을 여는지는 재지 않았다. `full` 셸은 거절 폴더 안 파일에도, 읽기만 되는 파일에도 하드 링크를 만들지 못한다(codex-cli 0.180.0, macOS, 2026-12-26). Linux 에서는 재지 않았다.
 - 계정 홈 밖 설정 층(시스템 `config.toml`)의 MCP 서버는 끄지 않는다.
-- 호스트 트리를 꽂는 Keeper 에는 검사와 읽기 사이의 틈이 있다. Docker 안의 Execute 가 그 트리에 링크를 심을 수 있다. MASC 의 ACP 답이나 Claude Code 의 검사 뒤에 파일이 링크로 바뀌면 호스트가 밖을 읽는다. Codex 의 OS 프로필은 읽는 순간에 막아서 이 틈이 없다.
 - Keeper 는 자기 폴더를 읽는다. 클라이언트가 그 폴더에 남긴 자기 파일도 읽는다. Claude Code 는 그 대화에서 저장한 큰 도구 결과도 읽는다(H1).
 - MASC 가 주는 도구(Execute, 파일 읽기 도구)는 내장 도구가 아니다. 그 경계는 Docker 샌드박스가 정한다.
 - Windows 는 다루지 않는다.

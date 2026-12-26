@@ -7,7 +7,8 @@
     is the same rule; [test/fixtures/secret-display.json] holds both to it. *)
 
 val is_secret : string -> bool
-(** Any case, trimmed. A count of LLM tokens ([input_tokens], [max_tokens]) and a
+(** Trims and recognizes word boundaries in camel case, acronyms and dotted
+    names. A count of LLM tokens ([input_tokens], [max_tokens]) and a
     name that points at a secret ([api_key_env], [token_file], [secret_path]) are
     no secrets. *)
 

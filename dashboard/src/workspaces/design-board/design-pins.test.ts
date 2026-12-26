@@ -120,6 +120,38 @@ it('keeps a saved word for a later retry while it cannot check for a withdrawal'
   expect(calls).toEqual(['design', 'design', 'pin'])
 })
 
+it('withdraws a matching copy saved by another tab after the server pin was shown', async () => {
+  const calls: unknown[] = []
+  const line = openLine(async action => {
+    if (action.kind === 'design') return page([kept])
+    calls.push(action)
+    return ok({ status: 'confirmed', result: null })
+  })
+  const store = openStore(line)
+  const here = openPins('studio', line, store)
+  await store.readDesign(bakery)
+  const [shown] = here.of(bakery)
+  if (shown?.way.kind !== 'kept') throw new Error('Expected a server pin')
+  await offlineTab(remark)
+  expect(await here.takeBack(bakery, shown)).toBeNull()
+  expect(calls).toEqual([{ kind: 'unpin', design: bakery, id: kept.id }])
+  expect(here.of(bakery)).toEqual([])
+  expect(tab(async () => null).of(bakery)).toEqual([])
+})
+
+it('keeps a withdrawal retryable when the browser refuses to remove the saved word', async () => {
+  const here = await offlineTab(remark)
+  const [pending] = here.of(bakery)
+  if (!pending) throw new Error('Missing pending pin')
+  vi.stubGlobal('localStorage', { removeItem: () => { throw new Error('storage denied') } })
+  expect(await here.takeBack(bakery, pending)).not.toBeNull()
+  expect(here.of(bakery)).toMatchObject([{ ...remark, way: { kind: 'refused' } }])
+  vi.unstubAllGlobals()
+  expect(tab(async () => null).of(bakery)).toMatchObject([remark])
+  expect(await here.takeBack(bakery, pending)).toBeNull()
+  expect(tab(async () => null).of(bakery)).toEqual([])
+})
+
 it('keeps the other tab’s unsent word when saving and removing a word', async () => {
   const openTab = () => {
     const line = openLine(async () => null)

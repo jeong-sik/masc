@@ -78,15 +78,23 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     words.value = to(words.peek())
   }
 
-  function drop(design: string, key: string): void {
+  function drop(design: string, key: string): string | null {
     const local = goingOf(design).peek().find(({ word }) => keyOf(word) === key)
-    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
-    if (local && !local.inStorage) return
-    try {
-      window.localStorage.removeItem(wordKey(design, key))
-    } catch {
-      // The browser does not allow access to the store.
+    // A different tab can have saved a copy since this one opened the design.
+    if (local === undefined || local.inStorage) {
+      try {
+        window.localStorage.removeItem(wordKey(design, key))
+      } catch {
+        // A server pin with no pending copy here can still be removed in a storage-free browser.
+        if (local !== undefined) {
+          const say = '브라우저에 저장한 말을 지우지 못했습니다. 다른 탭에서 다시 보낼 수 있습니다.'
+          turn(design, local.word, { kind: 'refused', say })
+          return say
+        }
+      }
     }
+    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
+    return null
   }
   const turn = (design: string, word: Word, way: Going['way']) =>
     change(design, had => had.map(one => (one.word === word ? { ...one, way } : one)))
@@ -159,14 +167,15 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
       void sendOne(design, word)
     },
     async takeBack(design, { key, way }) {
+      // A pending copy must not outlive an unpin, even when the server already has the pin.
+      const trouble = drop(design, key)
+      if (trouble !== null) return trouble
       if (way.kind === 'kept') {
         const { id } = way.pin
         const became = await line.act('unpin', { design, id })
         if (became.kind !== 'done') return became.say
         store.amend(design, had => ({ ...had, pins: had.pins.filter(pin => pin.id !== id) }))
       }
-      // Also when the studio had it: a word whose answer was lost would be sent again.
-      drop(design, key)
       return null
     },
     send,

@@ -9,6 +9,7 @@ import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
 import { Leaf, useNear } from './design-leaf'
+import { troubleIn } from './design-store'
 
 /** The frame in which the question opens: its pictures are here by then. */
 const firstFrame = (round: Round) => frameLike(framesOf(round), window.innerWidth)
@@ -48,7 +49,7 @@ function Kept({ board: { installationId, shelf }, card: { design, brief, drafts,
 export function DesignWaiting({ board }: { board: Board }) {
   const { installationId, store, shelf, counter } = board
   const front = store.front.value
-  const trouble = front.kind === 'failed' ? front.say : front.kind === 'known' ? front.trouble : undefined
+  const trouble = troubleIn(front)
   const known = front.kind === 'known' ? front.value : undefined
   const waiting = known?.waiting.filter(counter.waits) ?? []
   const designs = known?.designs ?? []
@@ -81,6 +82,7 @@ export function DesignWaiting({ board }: { board: Board }) {
         <div className="db-designs">
           ${designs.map(card => html`<${Kept} key=${card.design} board=${board} card=${card} />`)}
         </div>`}
+      ${front.kind === 'known' && !front.whole && trouble === undefined && html`<p role="status">더 있는지 확인하고 있습니다.</p>`}
     </div>`
 }
 
@@ -94,12 +96,15 @@ export function DesignAsked({ board, ask }: { board: Board; ask: string }) {
   useEffect(() => store.watchFront(), [store])
   useEffect(() => { if (place !== undefined) navigate(place, { replace: true }) }, [place])
 
-  const say = front.kind === 'failed' ? front.say
-    : front.kind === 'known' && front.whole && round === undefined ? '이미 닫힌 물음입니다.' : null
+  const trouble = troubleIn(front)
+  const say = round !== undefined ? null : trouble ?? (front.kind === 'known' && front.whole ? '이미 닫힌 물음입니다.' : null)
   return html`
     <div className="db-alone">
       ${say === null
         ? html`<p role="status">물음을 읽고 있습니다.</p>`
-        : html`<p role="alert">${say}</p><a className="db-key" href=${`#${designBoardPath(installationId)}`}>볼 것</a>`}
+        : html`
+          <p role="alert">${say}</p>
+          ${trouble !== undefined && html`<button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
+          <a className="db-key" href=${`#${designBoardPath(installationId)}`}>볼 것</a>`}
     </div>`
 }

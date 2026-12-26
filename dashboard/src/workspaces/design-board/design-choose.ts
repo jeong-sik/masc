@@ -12,7 +12,7 @@ import { forgetMarks, mark, marksOn, sayingOf, saysSomething, type Which } from 
 import { DesignWord, usePinning } from './design-pinning'
 import { DesignStage, type Sheet } from './design-stage'
 import { useStand } from './design-stand'
-import { roundOf } from './design-store'
+import { roundOf, troubleIn } from './design-store'
 
 const same = (one: Which | null, other: Which) =>
   one?.kind === other.kind && (other.kind !== 'this' || (one.kind === 'this' && one.draft === other.draft))
@@ -126,7 +126,7 @@ export function DesignChoose({ board, design, round: number }: { board: Board; d
   const round = roundOf(store, design, number)
   if (round !== undefined) return html`<${Question} key=${round.ask} board=${board} round=${round} />`
   const history = store.design(design).value
-  const trouble = history.kind === 'failed' ? history.say : history.kind === 'known' ? history.trouble : undefined
+  const trouble = troubleIn(history)
   const say = trouble ?? (history.kind === 'known' && history.whole ? '그런 물음이 없습니다.' : null)
   return html`
     <div className="db-alone">

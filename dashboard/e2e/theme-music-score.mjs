@@ -43,32 +43,47 @@ async function mount(base) {
   return { host, paper, selected, surface, face }
 }
 
-function sample({ paper, selected }) {
+async function sample({ paper, selected }) {
+  // Reduced motion still transitions colours briefly. Wait for the score,
+  // then compare rendered RGBA values without animating a reference element.
+  await Promise.all(paper.getAnimations({ subtree: true })
+    .filter(animation => animation instanceof CSSTransition)
+    .map(animation => animation.finished))
   const style = selector => getComputedStyle(paper.querySelector(selector))
   const bar = style('.is-selected .ms-sheet-range')
   const head = style('[data-part=staff].is-picked .ms-sheet-hit')
   const tab = style('[data-part=tab].is-picked .ms-sheet-number')
   const cursor = style('.ms-sheet-cell')
-  const probe = document.createElement('span')
-  document.body.append(probe)
-  const color = name => {
-    probe.style.color = 'var(--' + name + ')'
-    return getComputedStyle(probe).color
+  const palette = getComputedStyle(document.documentElement)
+  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  const rgba = value => {
+    if (!CSS.supports('color', value)) throw new Error('Invalid colour ' + value)
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillStyle = value
+    ctx.fillRect(0, 0, 1, 1)
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data)
   }
-  const actual = {
-    page: getComputedStyle(paper).backgroundColor, ink: getComputedStyle(paper).color,
-    staff: style('.ms-sheet-rules line').stroke, note: head.fill, ring: head.stroke,
-    halo: tab.stroke, fret: tab.fill, range: bar.fill, cursor: cursor.stroke, playhead: style('.ms-sheet-markers line').stroke,
+  const roles = {
+    page: [getComputedStyle(paper).backgroundColor, '--bg-1'],
+    ink: [getComputedStyle(paper).color, '--fg-1'],
+    staff: [style('.ms-sheet-rules line').stroke, '--fg-3'],
+    note: [head.fill, '--selection-bg'],
+    ring: [head.stroke, '--focus'],
+    halo: [tab.stroke, '--selection-bg'],
+    fret: [tab.fill, '--fg-1'],
+    range: [bar.fill, '--selection-bg-inactive'],
+    cursor: [cursor.stroke, '--warn-fg'],
+    playhead: [style('.ms-sheet-markers line').stroke, '--focus'],
   }
-  const expected = {
-    page: color('bg-1'), ink: color('fg-1'), staff: color('fg-3'), note: color('selection-bg'), ring: color('focus'),
-    halo: color('selection-bg'), fret: color('fg-1'), range: color('selection-bg-inactive'), cursor: color('warn-fg'), playhead: color('focus'),
+  const actual = {}, expected = {}
+  for (const [name, [value, token]] of Object.entries(roles)) {
+    actual[name] = rgba(value)
+    expected[name] = rgba(palette.getPropertyValue(token))
   }
-  probe.remove()
   return { actual, expected, preset: document.documentElement.dataset.themePreset,
     system: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
     selected: selected.isConnected && selected.classList.contains('is-picked'),
-    stroke: bar.stroke, widths: [bar, head, cursor].map(item => item.strokeWidth) }
+    stroke: bar.stroke === 'none' ? null : rgba(bar.stroke), widths: [bar, head, cursor].map(item => item.strokeWidth) }
 }
 
 export async function checkMusicScore(page, choose, directory, size) {
@@ -86,27 +101,28 @@ export async function checkMusicScore(page, choose, directory, size) {
       await capture(id)
       assert.equal(result.preset, id === 'system' ? result.system : id)
       assert(result.selected, 'Preserve the picked note on ' + id)
-      assert.notEqual(result.actual.page, result.actual.ink)
+      assert.notDeepEqual(result.actual.page, result.actual.ink)
       assert.deepEqual(result.actual, result.expected, 'Match the Dashboard palette on ' + id)
-      assert.equal(result.stroke, 'none')
+      assert.equal(result.stroke, null)
     }
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     const high = await score.evaluate(sample)
     await capture('high-contrast')
     assert.deepEqual(high.actual, high.expected)
-    assert.equal(high.stroke, high.expected.ink)
+    assert.deepEqual(high.stroke, high.expected.ink)
     await page.emulateMedia({ forcedColors: 'active', contrast: 'more' })
     const forced = await score.evaluate(sample)
     await capture('forced-colors')
     assert(forced.selected)
-    assert.notEqual(forced.stroke, forced.actual.range)
+    assert(forced.stroke)
+    assert.notDeepEqual(forced.stroke, forced.actual.range)
     assert.deepEqual(forced.widths, ['2px', '2px', '2px'])
     await page.emulateMedia({ forcedColors: 'none', contrast: 'no-preference' })
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
     const restored = await score.evaluate(sample)
     assert(restored.selected)
-    assert.equal(restored.stroke, 'none')
+    assert.equal(restored.stroke, null)
     assert.deepEqual(restored.actual, restored.expected)
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
   } finally {

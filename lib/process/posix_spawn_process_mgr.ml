@@ -1,5 +1,18 @@
 open Eio.Std
 
+(* [posix_spawn executable argv env (cwd, own_group) descriptors] is the pid
+   of a child whose descriptor [n] is the one paired with it. [own_group]
+   makes the child the leader of a process group of its own. Raises
+   [Unix.Unix_error]. *)
+external posix_spawn
+  :  string
+  -> string array
+  -> string array
+  -> (string option * bool)
+  -> (int * Unix.file_descr) list
+  -> int
+  = "masc_posix_spawn"
+
 external exited_without_reaping : int -> bool = "masc_process_exited_without_reaping"
 
 type group_phase = Running | Terminating of Monotonic_deadline.t | Killed | Reaping
@@ -349,7 +362,7 @@ module Impl = struct
         let descriptors = List.combine child_fds unix_fds in
         Eio.Private.Trace.with_span "spawn" (fun () ->
           Systhread_host.run ~label:"posix-spawn" (fun () ->
-            let pid = Posix_spawn_detached.posix_spawn executable argv env (cwd, own_group) descriptors in
+            let pid = posix_spawn executable argv env (cwd, own_group) descriptors in
             pid, Posix_spawn_detached.process_start pid))
       in
       let t = { pid; started; exit_status; reaper_failure; lock = Stdlib.Mutex.create (); group } in

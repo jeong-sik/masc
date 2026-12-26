@@ -657,19 +657,6 @@ val run_argv_pipeline_with_status_split :
     paths. File redirections require Eio. Unix callbacks receive the final
     bounded previews at completion. *)
 
-type detached_handle = Process_eio_detached.detached_handle = {
-  pid : int;
-      (** Child process PID (also the process-group leader). *)
-  pgid : int;
-      (** Process group ID; always equal to [pid] for tree-kill. *)
-  stdout_fd : Unix.file_descr;
-      (** Read end of child's stdout pipe. Caller owns and must close. *)
-  stderr_fd : Unix.file_descr;
-      (** Read end of child's stderr pipe. Caller owns and must close. *)
-  started_at : float;
-      (** [Unix.gettimeofday ()] at spawn time. *)
-}
-
 type detached_devnull_handle = Process_eio_detached.detached_devnull_handle = {
   devnull_pid : int;
       (** Child process PID (also the process-group leader). *)
@@ -679,17 +666,17 @@ type detached_devnull_handle = Process_eio_detached.detached_devnull_handle = {
       (** [Unix.gettimeofday ()] at spawn time. *)
 }
 
-val spawn_detached :
+val spawn_detached_devnull :
   argv:string list ->
   env:string array ->
   cwd:string ->
-  (detached_handle, string) result
-(** Fork a child in its own process group and return immediately with
-    a handle containing PID, PGID, and the caller-owned read ends of
-    stdout/stderr. The child runs until it exits or is signaled — it
-    does NOT die with the current Eio switch.
+  (detached_devnull_handle, string) result
+(** Fork a child in its own process group with stdin, stdout and stderr on
+    [/dev/null], and return a handle containing PID and PGID once the child is
+    set up. The child runs until it exits or is signaled — it does NOT die
+    with the current Eio switch.
 
-    Tree-kill: [Unix.kill (-handle.pgid) signal] reaches every
+    Tree-kill: [Unix.kill (-handle.devnull_pgid) signal] reaches every
     descendant (grandchildren included). Use {!tree_kill} for the
     SIGTERM → grace → SIGKILL sequence.
 
@@ -698,16 +685,6 @@ val spawn_detached :
 
     The argv-only API is intentional: no shell interpolation,
     matching the rest of this module. *)
-
-val spawn_detached_devnull :
-  argv:string list ->
-  env:string array ->
-  cwd:string ->
-  (detached_devnull_handle, string) result
-(** Like {!spawn_detached}, but redirects stdin/stdout/stderr to [/dev/null]
-    and returns no pipe FDs. Use this for fire-and-forget process starts where
-    retaining stdout/stderr pipes would either leak descriptors or backpressure
-    the child. *)
 
 val tree_kill :
   pgid:int ->

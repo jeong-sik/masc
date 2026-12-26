@@ -17,6 +17,9 @@ val previous_output : base_path:string -> keeper_name:string -> string
 val calls : base_path:string -> keeper_name:string -> string
 (** The directory of {!Server_keeper_process_calls}. *)
 
+val loans : base_path:string -> keeper_name:string -> string
+(** The directory of {!Server_keeper_lending_record}. *)
+
 val prepare : base_path:string -> keeper_name:string -> unit
 (** Make the directories. *)
 

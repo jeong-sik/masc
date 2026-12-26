@@ -135,7 +135,7 @@ let with_call_slot ~request ~has_remaining_candidates ~(runtime : Runtime_instan
 ;;
 
 let with_account_seat ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
-  match Exact_lane_slots.account_scheduler runtime with
+  match Exact_lane_slots.limiting_scheduler runtime with
   | None -> f ()
   | Some scheduler ->
     let module Seats = Llm_provider.Slot_scheduler in

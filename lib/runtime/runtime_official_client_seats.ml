@@ -58,3 +58,10 @@ let scheduler ~provider_id =
     (fun seats -> seats.scheduler)
     (String_map.find_opt provider_id (Atomic.get published_seats))
 ;;
+
+let limiting ~provider_id =
+  match scheduler ~provider_id, Atomic.get lenders with
+  | (Some _ as published), (Some _ | None) -> published
+  | None, Some lender_of -> Some (Slot_scheduler.borrowed (lender_of provider_id))
+  | None, None -> None
+;;

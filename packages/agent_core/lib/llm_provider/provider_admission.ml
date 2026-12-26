@@ -60,20 +60,35 @@ let reject_conflict (config : Provider_config.t) =
          conflict))
 ;;
 
-(* Set once, in a process whose permits another process counts. *)
-let lenders : (State.key -> State.allowance -> Slot_scheduler.lender) option Atomic.t =
-  Atomic.make None
+(* Set once, in a process whose permits another process counts. The schedulers
+   are the pools it asked for. *)
+type borrowing =
+  { lender_of : State.key -> Slot_scheduler.lender
+  ; schedulers : (State.key * Slot_scheduler.t) list Atomic.t
+  }
+
+let borrowing : borrowing option Atomic.t = Atomic.make None
 
 let borrow_from lender_of =
   Slot_scheduler.hold_elsewhere ();
-  Atomic.set lenders (Some lender_of)
+  Atomic.set borrowing (Some { lender_of; schedulers = Atomic.make [] })
 ;;
 
-let new_scheduler key (allowance : State.allowance) =
-  match Atomic.get lenders with
-  | Some lender_of -> Slot_scheduler.borrowed (lender_of key allowance)
+(* One scheduler per pool, so that requests of one pool share a queue here and
+   one seat is known to be of the same pool as another. *)
+let rec borrowed ({ lender_of; schedulers } as borrowing) key =
+  let known = Atomic.get schedulers in
+  match List.find_opt (fun (other, _) -> State.key_equal key other) known with
+  | Some (_, scheduler) -> scheduler
   | None ->
-    Slot_scheduler.create ~max_slots:allowance.max ~priority_run_limit:allowance.priority_run_limit
+    let scheduler = Slot_scheduler.borrowed (lender_of key) in
+    if Atomic.compare_and_set schedulers known ((key, scheduler) :: known)
+    then scheduler
+    else borrowed borrowing key
+;;
+
+let new_scheduler (allowance : State.allowance) =
+  Slot_scheduler.create ~max_slots:allowance.max ~priority_run_limit:allowance.priority_run_limit
 ;;
 
 (* max >= 1 and a declared run limit >= 1 are enforced by
@@ -169,22 +184,22 @@ let allowances_of_configs labelled =
 (* The registry entry and its scheduler change under one hold of the
    registry mutex, so two loads publishing at once leave every scheduler on
    the allowance the registry records. *)
-let publish (published : published_allowances) =
+let publish_here (published : published_allowances) =
   let prepared = List.map (fun (key, allowance) ->
-    key, allowance, new_scheduler key allowance) published in
+    key, allowance, new_scheduler allowance) published in
   Stdlib.Mutex.protect state_mutex (fun () ->
     state := List.fold_left (fun current (key, (allowance : State.allowance), candidate) ->
       let next, change = State.publish key ~declared:allowance ~candidate current in
       (match change with
        | State.Published_new _ | State.Published_unchanged _ -> ()
        | State.Published_changed scheduler ->
-         (* The process that counts the permits publishes its own allowance. *)
-         if Option.is_none (Atomic.get lenders)
-         then
-           Slot_scheduler.reconfigure scheduler ~max_slots:allowance.max
-             ~priority_run_limit:allowance.priority_run_limit);
-      next) !state prepared)
+         Slot_scheduler.reconfigure scheduler ~max_slots:allowance.max
+           ~priority_run_limit:allowance.priority_run_limit);
+      next) (State.withdraw_others ~published:(List.map fst published) !state) prepared)
 ;;
+
+(* The process that counts the permits publishes its own allowances. *)
+let publish published = if Option.is_none (Atomic.get borrowing) then publish_here published
 
 type wait_outcome = Slot_scheduler.wait_end =
   | Wait_granted
@@ -259,7 +274,7 @@ type pool =
 let resolve_in key ~declared current =
   match State.resolve_existing key ~declared current with
   | Some existing -> existing
-  | None -> State.install key ~declared ~candidate:(new_scheduler key declared) current
+  | None -> State.install key ~declared ~candidate:(new_scheduler declared) current
 ;;
 
 let pool_for (config : Provider_config.t) ~max =
@@ -290,22 +305,24 @@ let pool_for (config : Provider_config.t) ~max =
   choose ()
 ;;
 
-let lend key ~declared =
-  let rec resolve () =
-    let original = Stdlib.Mutex.protect state_mutex (fun () -> !state) in
-    let next, resolution = resolve_in key ~declared original in
-    if next == original || Stdlib.Mutex.protect state_mutex (fun () ->
-      if !state != original then false else (state := next; true))
-    then (
-      ( resolution.scheduler
-      , Option.map
-          (fun (conflict : State.conflict) ->
-             conflict_to_string ~kind:conflict.kind ~base_url:conflict.base_url conflict)
-          resolution.conflict ))
-    else resolve ()
-  in
-  resolve ()
+(* What a request on [config] counts against, or [None] when it runs without a
+   permit. A borrowing process cannot tell: the counting process may have taken
+   an allowance since this one read its configuration. *)
+let pool_of (config : Provider_config.t) =
+  match Atomic.get borrowing with
+  | Some borrowing ->
+    Some
+      { primary = borrowed borrowing (key_of_config config)
+      ; endpoint =
+          Option.map
+            (fun (_ : Provider_config.Admission_account.t) ->
+               borrowed borrowing (endpoint_key config))
+            config.admission_account
+      }
+  | None -> Option.map (fun max -> pool_for config ~max) config.max_concurrent_requests
 ;;
+
+let lend key = State.limiting key (Stdlib.Mutex.protect state_mutex (fun () -> !state))
 
 (* Queue on the account first: that is where every key sharing it meets, so
    its queue decides [Priority > Standard > Background] among them. A request
@@ -340,14 +357,14 @@ let run_with_pool pool ~acquire ~on_granted f =
 ;;
 
 let with_admission ~(config : Provider_config.t) f =
-  match config.max_concurrent_requests with
+  match pool_of config with
   | None -> f ()
-  | Some max ->
+  | Some pool ->
     let on_queue, finish_granted, _finish_expired = make_wait_tracker config in
     let acquire scheduler work =
       Slot_scheduler.with_permit ?on_queue ~admission_class:config.admission_class scheduler work
     in
-    run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted f
+    run_with_pool pool ~acquire ~on_granted:finish_granted f
 ;;
 
 type permit_wait = Slot_scheduler.permit_wait =
@@ -356,9 +373,9 @@ type permit_wait = Slot_scheduler.permit_wait =
   | Wait_settled_at of float
 
 let with_admission_until ?wait ~clock ~deadline_at ~(config : Provider_config.t) f =
-  match config.max_concurrent_requests with
+  match pool_of config with
   | None -> Ok (f ())
-  | Some max ->
+  | Some pool ->
     let on_queue, finish_granted, finish_expired = make_wait_tracker ~clock config in
     let acquire scheduler work =
       match
@@ -369,7 +386,7 @@ let with_admission_until ?wait ~clock ~deadline_at ~(config : Provider_config.t)
       | Error `Permit_wait_expired -> Error `Permit_wait_expired
     in
     let result =
-      run_with_pool (pool_for config ~max) ~acquire ~on_granted:finish_granted (fun () ->
+      run_with_pool pool ~acquire ~on_granted:finish_granted (fun () ->
         Ok (f ()))
     in
     (match result with
@@ -414,10 +431,6 @@ let release_seat = function
   | Unadmitted -> ()
   | Held { pool; returned } ->
     if Atomic.compare_and_set returned false true then release_pool pool
-;;
-
-let pool_of (config : Provider_config.t) =
-  Option.map (fun max -> pool_for config ~max) config.max_concurrent_requests
 ;;
 
 type seat_source =

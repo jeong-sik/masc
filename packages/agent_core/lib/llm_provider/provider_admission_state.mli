@@ -83,4 +83,13 @@ val publish :
 (** Make [declared] the identity's allowance and mark it published,
     installing [candidate] when the identity has no scheduler yet. *)
 
+val withdraw_others : published:key list -> 'scheduler t -> 'scheduler t
+(** After a publication: the identities published before and not in it have no
+    allowance any more. Their schedulers stay for the requests that hold a
+    permit or were built from an older config. *)
+
 val find_scheduler : key -> 'scheduler t -> 'scheduler option
+
+val limiting : key -> 'scheduler t -> 'scheduler option
+(** The scheduler a request that declares nothing itself counts against:
+    [None] when the identity has no allowance now. *)

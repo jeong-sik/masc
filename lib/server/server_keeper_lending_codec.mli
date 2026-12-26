@@ -20,5 +20,8 @@ val turn_of_wire
 
 val grant_to_wire : Runtime_account_access.grant -> Lending.grant
 val grant_of_wire : Lending.grant -> (Runtime_account_access.grant, string) result
+
+val standing_to_wire : Runtime_shared_standing.standing -> Lending.standing
+val standing_of_wire : Lending.standing -> (Runtime_shared_standing.standing, string) result
 val note_to_wire : Runtime_shared_standing.noted -> Lending.note
 val note_of_wire : Lending.note -> (Runtime_shared_standing.noted, string) result

@@ -274,6 +274,151 @@ let candidate_of_wire : Lending.candidate_note -> Candidate.noted = function
   | Attempt_answered { started_at; at } -> Answered { started_at; at }
 ;;
 
+(* {1 Standings} *)
+
+let quota_held_to_wire (held : Quota.held) : Lending.quota_held =
+  let observed = Option.map observed_to_wire in
+  { entry =
+      Option.map
+        (function
+          | Quota.Until { resets_at; cause } ->
+            Lending.Until { resets_at; cause = cause_to_wire cause }
+          | Quota.Observed entry -> Lending.Observed (observed_to_wire entry))
+        held.entry
+  ; paid = observed held.paid
+  ; refused_call = observed held.refused_call
+  ; spent_read = observed held.spent_read
+  ; answered_at = held.answered_at
+  ; settled_at = held.settled_at
+  ; room_at = held.room_at
+  }
+;;
+
+let quota_held_of_wire (held : Lending.quota_held) : Quota.held =
+  let observed = Option.map observed_of_wire in
+  { entry =
+      Option.map
+        (function
+          | Lending.Until { resets_at; cause } ->
+            Quota.Until { resets_at; cause = cause_of_wire cause }
+          | Lending.Observed entry -> Quota.Observed (observed_of_wire entry))
+        held.entry
+  ; paid = observed held.paid
+  ; refused_call = observed held.refused_call
+  ; spent_read = observed held.spent_read
+  ; answered_at = held.answered_at
+  ; settled_at = held.settled_at
+  ; room_at = held.room_at
+  }
+;;
+
+let for_person_to_wire : Refusal.for_person -> Lending.for_person = function
+  | Rejected_credential -> Rejected_credential
+  | Refused_smallest_request -> Refused_smallest_request
+;;
+
+let for_person_of_wire : Lending.for_person -> Refusal.for_person = function
+  | Rejected_credential -> Rejected_credential
+  | Refused_smallest_request -> Refused_smallest_request
+;;
+
+let credential_held_to_wire (held : Refusal.held) : Lending.credential_held =
+  { last = Option.map refused_to_wire held.last
+  ; for_person = Option.map (fun (cause, at) -> for_person_to_wire cause, at) held.for_person
+  ; answered_at = held.answered_at
+  ; settled_at = held.settled_at
+  }
+;;
+
+let credential_held_of_wire (held : Lending.credential_held) : Refusal.held =
+  { last = Option.map refused_of_wire held.last
+  ; for_person = Option.map (fun (cause, at) -> for_person_of_wire cause, at) held.for_person
+  ; answered_at = held.answered_at
+  ; settled_at = held.settled_at
+  }
+;;
+
+let candidate_held_to_wire (held : Candidate.observation) : Lending.candidate_held =
+  { rate_limit =
+      Option.map
+        (fun (Candidate.Unknown_scope_rate_limit { noted_at; retry_after }) : Lending.rate_limited ->
+           { noted_at; retry_after })
+        held.backpressure.rate_limit
+  ; failed_attempt =
+      Option.map
+        (fun (Candidate.Failed_attempt { noted_at; failure; recorded_by }) : Lending.attempt_failed ->
+           { noted_at
+           ; failure = failure_to_wire failure
+           ; recorded_by = Candidate.recorder_keeper_name recorded_by
+           })
+        held.backpressure.failed_attempt
+  ; waits =
+      List.map
+        (fun ({ noted_at; seconds } : Candidate.provider_wait) : Lending.provider_wait ->
+           { noted_at; seconds })
+        held.waits
+  ; cleared_before = held.cleared_before
+  ; answered =
+      Option.map
+        (fun ({ started_at; at } : Candidate.answered) : Lending.answered -> { started_at; at })
+        held.answered
+  }
+;;
+
+let candidate_held_of_wire (held : Lending.candidate_held) : Candidate.observation =
+  { backpressure =
+      { rate_limit =
+          Option.map
+            (fun ({ noted_at; retry_after } : Lending.rate_limited) ->
+               Candidate.Unknown_scope_rate_limit { noted_at; retry_after })
+            held.rate_limit
+      ; failed_attempt =
+          Option.map
+            (fun ({ noted_at; failure; recorded_by } : Lending.attempt_failed) ->
+               Candidate.Failed_attempt
+                 { noted_at
+                 ; failure = failure_of_wire failure
+                 ; recorded_by = Candidate.keeper_recorder ~keeper_name:recorded_by
+                 })
+            held.failed_attempt
+      }
+  ; waits =
+      List.map
+        (fun ({ noted_at; seconds } : Lending.provider_wait) : Candidate.provider_wait ->
+           { noted_at; seconds })
+        held.waits
+  ; cleared_before = held.cleared_before
+  ; answered =
+      Option.map
+        (fun ({ started_at; at } : Lending.answered) : Candidate.answered -> { started_at; at })
+        held.answered
+  }
+;;
+
+let standing_to_wire : Runtime_shared_standing.standing -> Lending.standing = function
+  | Of_account { scope; quota; credential } ->
+    Of_account
+      { scope = quota_scope_to_wire scope
+      ; quota = quota_held_to_wire quota
+      ; credential = credential_held_to_wire credential
+      }
+  | Of_runtime { runtime_id; candidate } ->
+    Of_runtime { runtime_id; candidate = candidate_held_to_wire candidate }
+;;
+
+let standing_of_wire : Lending.standing -> (Runtime_shared_standing.standing, string) result
+  = function
+  | Of_account { scope; quota; credential } ->
+    let+ scope = quota_scope_of_wire scope in
+    Runtime_shared_standing.Of_account
+      { scope
+      ; quota = quota_held_of_wire quota
+      ; credential = credential_held_of_wire credential
+      }
+  | Of_runtime { runtime_id; candidate } ->
+    Ok (Of_runtime { runtime_id; candidate = candidate_held_of_wire candidate })
+;;
+
 let note_to_wire : Runtime_shared_standing.noted -> Lending.note = function
   | Quota (scope, noted) ->
     Quota { scope = quota_scope_to_wire scope; note = quota_to_wire noted }

@@ -15,7 +15,8 @@
     others borrow from it ({!borrow_from}).
 
     No declaration ([max_concurrent_requests = None]) means no admission:
-    dispatch behavior is unchanged. AGENT_CORE never selects a limit from provider
+    dispatch behavior is unchanged. A process that borrows does not read the
+    declaration, and the counting process decides. AGENT_CORE never selects a limit from provider
     kind, URL, model, or process environment — the consumer declares it
     (declaration-over-probing, the same contract as [connect_timeout_s]).
 
@@ -91,8 +92,10 @@ val allowances_of_configs
 val publish : published_allowances -> unit
 (** Make each allowance its identity's allowance: a new identity gets a
     scheduler, and an existing one is reconfigured when its allowance
-    changed. Identities left out are kept as they are. It does not need an
-    Eio fiber. *)
+    changed. An identity published before and left out now has no allowance:
+    a request that declares none runs without a permit, and one of an older
+    config still runs under the allowance it had. It does not need an Eio
+    fiber. *)
 
 (** {2 Queued requests}
 
@@ -250,20 +253,15 @@ val snapshot_for : config:Provider_config.t -> Slot_scheduler.snapshot option
 
 (** {2 Permits counted by another process} *)
 
-val borrow_from
-  :  (Provider_admission_state.key -> Provider_admission_state.allowance -> Slot_scheduler.lender)
-  -> unit
-(** From now on every permit of this process is borrowed, and none can be
-    counted here ({!Slot_scheduler.hold_elsewhere}). The lender gets the
-    allowance the request declares; the allowance the counting process
-    published governs. Which scheduler a request queues on, and in which
-    class, is decided as in a process that counts its own.
+val borrow_from : (Provider_admission_state.key -> Slot_scheduler.lender) -> unit
+(** From now on every request of this process asks for a permit and borrows it,
+    whether or not its config declares [max_concurrent_requests]: the process
+    that counts decides if there is a limit and which. None can be counted here
+    ({!Slot_scheduler.hold_elsewhere}), and {!publish} changes nothing. Which
+    scheduler a request queues on, and in which class, is decided as in a
+    process that counts its own.
     @raise Invalid_argument if a permit was counted here before. *)
 
-val lend
-  :  Provider_admission_state.key
-  -> declared:Provider_admission_state.allowance
-  -> Slot_scheduler.t * string option
-(** The scheduler of a pool a borrowing process names, in the process that
-    counts, and the conflict {!with_admission} raises before it takes a
-    permit. *)
+val lend : Provider_admission_state.key -> Slot_scheduler.t option
+(** For the process that counts: the scheduler of a pool that a borrowing
+    process names, or [None] when nothing limits the pool now. *)

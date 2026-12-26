@@ -12,7 +12,12 @@ let previous_output ~base_path ~keeper_name =
 ;;
 
 let calls ~base_path ~keeper_name = directory ~base_path ~keeper_name / "calls"
-let prepare ~base_path ~keeper_name = Fs_compat.mkdir_p (calls ~base_path ~keeper_name)
+let loans ~base_path ~keeper_name = directory ~base_path ~keeper_name / "loans"
+
+let prepare ~base_path ~keeper_name =
+  Fs_compat.mkdir_p (calls ~base_path ~keeper_name);
+  Fs_compat.mkdir_p (loans ~base_path ~keeper_name)
+;;
 
 let keepers ~base_path =
   match Sys.readdir (root ~base_path) with

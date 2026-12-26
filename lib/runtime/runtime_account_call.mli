@@ -25,7 +25,8 @@ type 'a acquire_result =
   | Account_busy of Authz_types.Provider_account_id.t
   | Not_authorized of Keeper_account_refusal.t
       (** The process that counts the calls judged the turn and refused it the
-          account. Only a borrowed call ends so: in the process that counts,
+          account, before the call or while it ran: what ran of it was
+          cancelled. Only a borrowed call ends so: in the process that counts,
           the turn is judged inside the call ({!Runtime_account_access.authorize}). *)
 
 (** Non-blocking acquisition of the account's call slot. Runs [f] and returns
@@ -96,6 +97,9 @@ type loan =
   { lender : Llm_provider.Slot_scheduler.lender
   ; granted : unit -> Runtime_account_access.grant option
         (** What came with the call that was lent. *)
+  ; recalled : exn Eio.Promise.t
+        (** Resolved when the call that runs has to end: {!Not_lent} when its
+            turn lost the account. The call raises it. *)
   }
 
 val borrow_from

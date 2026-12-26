@@ -92,15 +92,9 @@ type lender =
 
 val borrowed : lender -> t
 
-val hold_back_grants : unit -> unit -> unit
-(** For the process that counts, before its first scheduler: another process
-    may hold slots this one has not counted yet. Until the returned function
-    runs, every scheduler grants nothing: {!try_acquire} is [false] and
-    requests line up. It then grants to the waiters in their order.
-    @raise Invalid_argument if a scheduler was created before. *)
-
 val count_held : t -> unit
-(** Count a slot that another process already holds, even above the allowance.
+(** For the process that counts: count a slot that another process already
+    holds, even above the allowance.
     {!release} gives it back. *)
 
 (** How a wait for a slot ended. *)

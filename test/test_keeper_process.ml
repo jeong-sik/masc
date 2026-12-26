@@ -230,10 +230,8 @@ type server =
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   }
 
-let lend server = Lending.(start ~sw:server (reserve ~living:[]))
-
 let start { config; clock; net } ~executable ~server keeper_name =
-  let lending = lend server in
+  let lending = Lending.start ~sw:server ~base_path:config.Workspace.base_path in
   Host.start ~sw:server ~clock ~net ~executable ~config ~lending ~keeper_name
 ;;
 
@@ -391,7 +389,8 @@ let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
    let host = start ~server cut in
    let pid = up here cut host in
    Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
-   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend server)
+   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config
+     ~lending:(Lending.start ~sw:server ~base_path:config.Workspace.base_path)
      ~keep:[ cut ];
    Alcotest.(check bool) "a Keeper that is no more has no process" false (held here gone);
    Alcotest.(check (option int)) "the other one's goes on" (Some pid) (Host.pid host));
@@ -434,7 +433,7 @@ let play ~base_path ~keeper_name =
       { keeper_name
       ; pid = Unix.getpid ()
       ; projection
-      ; lending = { held = []; wanted = []; notes = [] }
+      ; lending = { held = []; wanted = []; standings = [] }
       } in
   let post ~author title : Wire.server_call =
     Board_tool

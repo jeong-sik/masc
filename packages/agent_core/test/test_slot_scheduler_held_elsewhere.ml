@@ -16,20 +16,18 @@ let ask scheduler ~sw ~granted (label, admission_class) =
       granted := label :: !granted))
 ;;
 
-let test_grants_held_back () =
-  let grant = Slot_scheduler.hold_back_grants () in
+let test_count_held () =
   Eio_mock.Backend.run @@ fun () ->
   let scheduler = Slot_scheduler.create ~max_slots:1 ~priority_run_limit:None in
   let granted = ref [] in
   (Eio.Switch.run @@ fun sw ->
-   check bool "no slot is free" false (Slot_scheduler.try_acquire scheduler);
-   List.iter (ask scheduler ~sw ~granted)
-     Admission_class.[ "background", Background; "one", Priority; "two", Priority ];
    (* Two processes held a slot under an allowance that was larger. *)
    Slot_scheduler.count_held scheduler;
    Slot_scheduler.count_held scheduler;
+   check bool "no slot is free" false (Slot_scheduler.try_acquire scheduler);
+   List.iter (ask scheduler ~sw ~granted)
+     Admission_class.[ "background", Background; "one", Priority; "two", Priority ];
    check (pair int int) "all wait" (2, 3) (counts scheduler);
-   grant ();
    Slot_scheduler.release scheduler;
    Eio.Fiber.yield ();
    check (list string) "the allowance is still full" [] !granted;
@@ -40,15 +38,9 @@ let test_grants_held_back () =
 ;;
 
 let test_too_late () =
-  let refused what call =
-    match call () with
-    | () -> failf "%s was allowed beside a scheduler of this process" what
-    | exception Invalid_argument _ -> ()
-  in
-  refused "holding the slots elsewhere" Slot_scheduler.hold_elsewhere;
-  refused "holding back the grants" (fun () ->
-    let (_ : unit -> unit) = Slot_scheduler.hold_back_grants () in
-    ())
+  match Slot_scheduler.hold_elsewhere () with
+  | () -> fail "holding the slots elsewhere was allowed beside a scheduler of this process"
+  | exception Invalid_argument _ -> ()
 ;;
 
 (* The other end by hand: what was asked, and what came back. *)
@@ -144,7 +136,7 @@ let test_borrowed () =
 let () =
   run "slot scheduler held elsewhere"
     [ ( "slots"
-      , [ test_case "nothing is granted until every holder is known" `Quick test_grants_held_back
+      , [ test_case "slots that others hold are counted" `Quick test_count_held
         ; test_case "it is said before the first scheduler" `Quick test_too_late
         ; test_case "a borrowed slot" `Quick test_borrowed
         ] )

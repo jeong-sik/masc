@@ -121,9 +121,20 @@ type noted =
       ; at : float
       }
 
-val apply : scope:Runtime_quota_window.scope -> noted -> unit
-val observe_notes : (Runtime_quota_window.scope -> noted -> unit) -> unit
-val notes_of : scope:Runtime_quota_window.scope -> noted list
+val apply : scope:Runtime_quota_window.scope -> noted -> bool
+val observe_notes : (Runtime_quota_window.scope -> noted -> changed:bool -> unit) -> unit
+
+type held =
+  { last : (refusal * float) option  (** {!refused}. *)
+  ; for_person : (for_person * float) option  (** {!held_for_person}, and since when. *)
+  ; answered_at : float option
+  ; settled_at : float option  (** When the refusal was noted that a probe answered. *)
+  }
+
+val nothing_held : held
+val held_of : scope:Runtime_quota_window.scope -> held
+val adopt : scope:Runtime_quota_window.scope -> held -> unit
+val join : scope:Runtime_quota_window.scope -> held -> bool
 
 module For_testing : sig
   type snapshot

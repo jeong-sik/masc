@@ -33,7 +33,7 @@ let save path text =
   Fs_compat.save_file path text
 ;;
 
-let configure ~base_path ~endpoint ~at_once ~keepers =
+let configure_runtime ~base_path ~endpoint ~at_once =
   let off lane = Printf.sprintf "[runtime.exact_output_lanes.%s]\nenabled = false\n" lane in
   save (runtime_toml base_path)
     (Printf.sprintf
@@ -44,8 +44,7 @@ steps = [{ service = %S, model = %S }]
 [providers.%s]
 protocol = "openai-compatible-http"
 endpoint = "%s/v1"
-max-concurrent = %d
-exact-body-timeout-s = 1200.0
+%sexact-body-timeout-s = 1200.0
 [providers.%s.credentials]
 type = "inline"
 value = "loopback"
@@ -54,11 +53,17 @@ max-context = 32768
 tools-support = true
 streaming = true
 %s|}
-       provider_id model_id provider_id endpoint at_once provider_id provider_id model_id
+       provider_id model_id provider_id endpoint
+       (Option.fold at_once ~none:"" ~some:(Printf.sprintf "max-concurrent = %d\n"))
+       provider_id provider_id model_id
        (String.concat ""
           (List.map off
              [ "librarian_exact"; "verifier_exact"; "candle_appraiser"
-             ; "workspace_memory_curator" ])));
+             ; "workspace_memory_curator" ])))
+;;
+
+let configure ~base_path ~endpoint ~at_once ~keepers =
+  configure_runtime ~base_path ~endpoint ~at_once;
   (* No turn here runs a command, so the image is only named. *)
   save (config_dir base_path ^ "/sandbox-image-builds.toml")
     "[images.base.docker]\nreference = \"masc-test-image:none\"\n";
@@ -206,9 +211,8 @@ let serve ~base_path =
   Masc_test_deps.init_eio_clock ~sw env;
   Masc_test_deps.ensure_rng_initialized ();
   let clock = env#clock and net = env#net in
-  let reserved = Lending.(reserve ~living:(living ~base_path)) in
   Runtime.init_default ~config_path:(runtime_toml base_path) |> get Fun.id;
-  let lending = Lending.start ~sw reserved in
+  let lending = Lending.start ~sw ~base_path in
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:None : string);
   Config_dir_resolver.reset ();
@@ -248,6 +252,9 @@ let serve ~base_path =
     | [ "chat"; keeper; id; text ] ->
       let (_ : Host.operation) = chat ~host:(Hashtbl.find hosts keeper) ~keeper ~id text in
       "sent"
+    | [ "read the configuration" ] ->
+      Runtime.init_default ~config_path:(runtime_toml base_path) |> get Fun.id;
+      "read"
     | [ "slots" ] ->
       (match Runtime_admission.of_runtime (the_runtime ()) with
        | Some { slots = Some { active; queue_length; _ }; _ } ->
@@ -347,6 +354,7 @@ let finish provider by answer =
 type here =
   { clock : float Eio.Time.clock_ty Eio.Resource.t
   ; provider : provider
+  ; endpoint : string
   ; base_path : string
   }
 
@@ -417,7 +425,7 @@ let await_slots here server ~running ~waiting =
 
 let running provider = List.map (fun request -> request.by) provider.running
 
-let with_workspace ~at_once ~keepers run =
+let with_workspace ?at_once ~keepers run =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;
@@ -427,14 +435,14 @@ let with_workspace ~at_once ~keepers run =
   let clock = (env#clock :> float Eio.Time.clock_ty Eio.Resource.t) in
   (* A process that a failed case left behind ends without its workspace. *)
   Fun.protect
-    (fun () -> run { clock; provider; base_path })
+    (fun () -> run { clock; provider; endpoint; base_path })
     ~finally:(fun () -> Fs_compat.remove_tree base_path)
 ;;
 
 let numbered count = List.init count (fun index -> Printf.sprintf "keeper-no%d" (index + 1))
 
-let chat_with server ?(text = "Say something.") keeper =
-  ignore (tell server [ "chat"; keeper; "chat-" ^ keeper; text ] : string)
+let chat_with server ?(text = "Say something.") ?(id = "chat") keeper =
+  ignore (tell server [ "chat"; keeper; id ^ "-" ^ keeper; text ] : string)
 ;;
 
 let sorted = List.sort String.compare
@@ -536,7 +544,7 @@ let test_server_swap ~masc () =
   await_slots here first ~running:1 ~waiting:3;
   kill first;
   let second = start_server here in
-  (* One that waits says so before the server knows of the one that holds. *)
+  (* The server knows of the one that holds before that one says a word. *)
   let holder = List.hd (running provider) in
   let waiting = List.filter (fun keeper -> not (String.equal keeper holder)) keepers in
   host second ~executable:masc waiting;
@@ -558,6 +566,77 @@ let test_server_swap ~masc () =
   Alcotest.(check int) "the most requests at once" 1 provider.most;
   ignore (tell third [ "stop" ] : string);
   kill third
+;;
+
+(* The process that holds one of two slots is stopped when the next server
+   comes. It is stopped after the server before is gone: Linux ends the stopped
+   processes of a group that its parent leaves behind. *)
+let test_stopped_holder ~masc () =
+  let keepers = numbered 3 in
+  with_workspace ~at_once:2 ~keepers @@ fun ({ provider; _ } as here) ->
+  let first = start_server here in
+  host first ~executable:masc keepers;
+  let holder = List.hd keepers and others = List.tl keepers in
+  let pid = int_of_string (tell first [ "pid"; holder ]) in
+  chat_with first holder;
+  await_slots here first ~running:1 ~waiting:0;
+  kill first;
+  Unix.kill pid Sys.sigstop;
+  let go_on () =
+    match Unix.kill pid Sys.sigcont with
+    | () | (exception Unix.Unix_error (Unix.ESRCH, _, _)) -> ()
+  in
+  Fun.protect ~finally:go_on (fun () ->
+    let second = start_server here in
+    ignore (tell second [ "host"; masc; holder ] : string);
+    host second ~executable:masc others;
+    List.iter (chat_with second) others;
+    await_slots here second ~running:2 ~waiting:1;
+    let beside = List.hd provider.came in
+    finish provider beside (reply "Something.");
+    await_until here "the last Keeper" (fun () -> List.length provider.came = 3);
+    Alcotest.(check bool) "the stopped one still has its own slot" true
+      (List.mem holder (running provider));
+    finish provider (List.hd provider.came) (reply "Something.");
+    go_on ();
+    ignore (tell second [ "pid"; holder ] : string);
+    finish provider holder (reply "Something.");
+    await_slots here second ~running:0 ~waiting:0;
+    Alcotest.(check (list string)) "each Keeper was answered once" keepers (sorted provider.came);
+    Alcotest.(check int) "the most requests at once" 2 provider.most;
+    ignore (tell second [ "stop" ] : string);
+    kill second)
+;;
+
+(* The processes read the configuration when they start, and none is started
+   again here. *)
+let test_limit_set_while_running ~masc () =
+  let keepers = numbered 2 in
+  with_workspace ~keepers @@ fun ({ provider; endpoint; base_path; _ } as here) ->
+  let server = start_server here in
+  host server ~executable:masc keepers;
+  let all_at_once id =
+    List.iter (chat_with server ~id) keepers;
+    await_until here "both to run" (fun () -> List.length provider.running = 2);
+    List.iter (fun keeper -> finish provider keeper (reply "Something.")) keepers
+  in
+  let set at_once =
+    configure_runtime ~base_path ~endpoint ~at_once;
+    ignore (tell server [ "read the configuration" ] : string)
+  in
+  all_at_once "unlimited";
+  set (Some 1);
+  provider.most <- 0;
+  List.iter (chat_with server ~id:"limited") keepers;
+  await_slots here server ~running:1 ~waiting:1;
+  finish provider (List.hd provider.came) (reply "Something.");
+  await_slots here server ~running:1 ~waiting:0;
+  finish provider (List.hd provider.came) (reply "Something.");
+  Alcotest.(check int) "the most requests at once" 1 provider.most;
+  set None;
+  all_at_once "unlimited-again";
+  ignore (tell server [ "stop" ] : string);
+  kill server
 ;;
 
 (* A process that was there and one that comes later both know what another
@@ -607,6 +686,10 @@ let () =
              ; Alcotest.test_case "the order between processes" `Quick test_order_between_processes
              ; Alcotest.test_case "a killed holder" `Quick (test_killed_holder ~masc)
              ; Alcotest.test_case "a server swap" `Quick (test_server_swap ~masc)
+             ; Alcotest.test_case "a stopped holder at a server swap" `Quick
+                 (test_stopped_holder ~masc)
+             ; Alcotest.test_case "a limit set while the Keepers run" `Quick
+                 (test_limit_set_while_running ~masc)
              ; Alcotest.test_case "a spent account" `Quick (test_spent_account ~masc)
              ] )
          ])

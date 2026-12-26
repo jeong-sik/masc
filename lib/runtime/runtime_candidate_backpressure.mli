@@ -148,9 +148,21 @@ val standing_evidence :
     dashboard tracks the provider expiry even when a later local floor
     controls the displayed release. Process memory only. *)
 
-type observation
+(** A wait the provider asked for with a Retry-After. *)
+type provider_wait =
+  { noted_at : float
+  ; seconds : float
+  }
+
 (** Immutable observation of one candidate. Reuse it to derive both the
     standing evidence and the effective release without rereading the cell. *)
+type observation =
+  { backpressure : candidate_backpressure
+  ; waits : provider_wait list
+        (** The later deadline first, and noted earlier than those behind it. *)
+  ; cleared_before : float option  (** When the last attempt that answered had started. *)
+  ; answered : answered option
+  }
 
 val observe_at : now:float -> candidate:candidate -> observation
 (** What the cell holds at [now], without the waits that have passed by then.
@@ -177,9 +189,13 @@ type noted =
   | Attempt_failed of { noted_at : float; failure : attempt_failure; recorded_by : recorder }
   | Answered of answered
 
-val apply : candidate:candidate -> noted -> unit
-val observe_notes : (candidate -> noted -> unit) -> unit
-val notes_of : candidate -> noted list
+val apply : candidate:candidate -> noted -> bool
+val observe_notes : (candidate -> noted -> changed:bool -> unit) -> unit
+
+val nothing_observed : observation
+val held_of : candidate -> observation
+val adopt : candidate:candidate -> observation -> unit
+val join : candidate:candidate -> observation -> bool
 
 val install_rest_observer : (unit -> unit) -> unit
 (** Install a process-local callback notified whenever candidate backpressure,

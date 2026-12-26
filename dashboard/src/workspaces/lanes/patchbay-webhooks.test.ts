@@ -2286,7 +2286,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const submit = () => act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
     await submit()
     expect(writes).toEqual([])
-    expect(view.getByLabelText<HTMLTextAreaElement>('기준 정수').value).toBe('100.5')
+    expect(view.getByLabelText('기준 정수')).toHaveProperty('value', '100.5')
     fireEvent.input(view.getByLabelText('기준 정수'), { target: { value: '101' } })
     await submit()
     expect(writes).toMatchObject([{ change: { kind: 'add_webhook', fields: {

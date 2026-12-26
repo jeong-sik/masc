@@ -241,9 +241,17 @@ let of_tzif bytes =
    key from climbing out of the zone folder. *)
 let key_char = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' | '+' | '/' -> true | _ -> false
 
+let valid_key key =
+  String.for_all key_char key
+  && not (List.exists (String.equal "") (String.split_on_char '/' key))
+
+let is_region_key key =
+  match String.split_on_char '/' key with
+  | [] | [ _ ] | ("posix" | "right") :: _ -> false
+  | _ :: _ :: _ -> valid_key key
+
 let load ?(search_path = search_path) key =
-  if not (String.for_all key_char key)
-     || List.exists (String.equal "") (String.split_on_char '/' key)
+  if not (valid_key key)
   then Error (Printf.sprintf "%S is not a time zone key" key)
   else
     (* A missing file sends the search to the next folder. A file that is
@@ -275,6 +283,16 @@ let offset_seconds zone instant =
 
 let local_day zone instant = floor_div (instant + offset_seconds zone instant) seconds_per_day
 
+(* Both lookups must include the pre-transition type and the footer, even
+   when those offsets never occur in the explicit transitions. *)
+let possible_offsets zone =
+  let offsets = zone.initial :: Array.to_list zone.offsets in
+  match zone.footer with
+  | None -> offsets
+  | Some { standard_offset; daylight = None } -> standard_offset :: offsets
+  | Some { standard_offset; daylight = Some { daylight_offset; _ } } ->
+    standard_offset :: daylight_offset :: offsets
+
 let hourly zone ~minute =
   if minute < 0 || minute >= 60 then invalid_arg "Iana_zone.hourly";
   (* Within each UTC hour only offsets in this actual zone file can
@@ -285,13 +303,7 @@ let hourly zone ~minute =
   let within seconds = seconds - (floor_div seconds hour * hour) in
   let wanted = minute * 60 in
   let residue offset = within (wanted - offset) in
-  let later = match zone.footer with
-    | None -> []
-    | Some footer ->
-      footer.standard_offset ::
-      (match footer.daylight with None -> [] | Some rule -> [ rule.daylight_offset ]) in
-  let forward =
-    List.sort_uniq Int.compare (List.map residue (zone.initial :: later @ Array.to_list zone.offsets)) in
+  let forward = List.sort_uniq Int.compare (List.map residue (possible_offsets zone)) in
   let backward = List.rev forward in
   let occurs at = within (at + offset_seconds zone at) = wanted in
   fun instant ->
@@ -305,3 +317,22 @@ let hourly zone ~minute =
       | None -> seek (from + step) offsets step keep in
     seek base backward (-hour) (fun at -> at <= instant),
     seek base forward hour (fun at -> at > instant)
+
+(* The biggest offset gives the earliest instant. Check each candidate
+   against the offset that actually applies at that instant. *)
+let first_instant zone =
+  let offsets = List.sort_uniq (fun a b -> Int.compare b a) (possible_offsets zone) in
+  fun ~local ->
+    List.find_map (fun offset ->
+      let instant = local - offset in
+      if offset_seconds zone instant = offset then Some instant else None) offsets
+
+let repeating_from_day zone =
+  match Array.length zone.transitions with
+  | 0 -> None
+  | n ->
+    (* Start past the last transition even on the most advanced local clock.
+       Divide before adding so a clamped transition at max_int stays valid. *)
+    let last_day = floor_div zone.transitions.(n - 1) seconds_per_day in
+    let whole_days = (largest_offset + seconds_per_day - 1) / seconds_per_day in
+    Some (last_day + 1 + whole_days)

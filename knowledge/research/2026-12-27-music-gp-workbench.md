@@ -17,6 +17,19 @@
 | 트랙 | [자동화](https://www.guitar-pro.com/docs/gp8/audio/automations/volume-pan-tempo), [오디오 동기화](https://www.guitar-pro.com/docs/gp8/audio/backing-track) | 재생 위치와 트랙별 음량, 좌우 위치를 시간에 따라 바꾼다. |
 | 파일 교환 | [가져오기](https://www.guitar-pro.com/docs/gp8/import-export/import), [내보내기](https://www.guitar-pro.com/docs/gp8/import-export/export) | 파일 생성 뒤 다시 열어 곡의 구조와 기호를 대조한다. |
 
+## 악보 교환
+
+[MusicXML 4.0](https://www.w3.org/2021/06/musicxml40/tutorial/structure-of-musicxml-files/)은
+파트와 마디를 두 가지 순서로 적는다. [음가](https://www.w3.org/2021/06/musicxml40/tutorial/midi-compatible-part/)는
+4분음표를 몇 조각으로 나눴는지에 따라 읽는다.
+[TAB](https://www.w3.org/2021/06/musicxml40/tutorial/tablature/)에서는 개방현을
+낮은 줄부터, 음표의 줄 번호를 높은 줄부터 센다.
+[주법](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/technical/)은
+음표에 따로 적을 수 있다.
+현재 고정한 alphaTab 1.8.4의 ScoreLoader는 일반 XML과 압축 MusicXML,
+AlphaTex를 읽는다. 압축 MusicXML과 GP7·8은 모두 ZIP이다.
+파일 앞부분만 읽으면 두 형식을 구별할 수 없다.
+
 ## 현재 경로
 
 기준 커밋은 `4aef2b46c524e71ceb387f9d62dc684a6a828301`이다.

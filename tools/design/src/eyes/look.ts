@@ -94,10 +94,10 @@ const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
 
 // Far down a page a browser leaves such boxes empty until somebody scrolls there, and a picture is taken without scrolling.
-// This sheet does not come with the page that is given out.
+// Of a picture that moves the first frame is drawn. This sheet does not come with the page that is given out.
 function drawAll(): void {
   const all = new CSSStyleSheet()
-  all.replaceSync('*:not([hidden]) { content-visibility: visible !important }')
+  all.replaceSync('*:not([hidden]) { content-visibility: visible !important } :root { image-animation: stopped !important }')
   document.adoptedStyleSheets.push(all)
 }
 

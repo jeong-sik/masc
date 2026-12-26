@@ -99,13 +99,6 @@ type stimulus_payload =
      looking — measured over 2026-08-17..24, nobody did: 4 delegations
      started, 0 status reads, 10 cancels. *)
   | Delegate_completed of delegate_completion
-  (* An async composition the Keeper submitted has finished. The tool returns
-     a request id and does not wait, so before this payload the result reached
-     the submitter only if it remembered to read that id back -- measured over
-     2026-08-18..26, 22 submissions produced 12 reads, and a result sat unread
-     for a median of 21.9s against a median 2.7ms of work. One waited 47
-     minutes. *)
-  | Composition_completed of composition_completion
   | Fork_completed of fork_completion
   (* A group check this Keeper started has ended. Like [Patchbay_event] the
      row carries the one sentence the Keeper reads; the run's record keeps the
@@ -206,18 +199,6 @@ and delegate_terminal =
      variant that says "no text" is the whole fact it acts on. *)
   | Delegate_failed of string
 
-
-and composition_completion = {
-  cc_request_id : string;
-  (* The id the async composition tool handed back, so the submitter matches
-     the result to its own request and can read it with
-     [keeper_composition_status]. *)
-  cc_tool : string;
-  (* Which composition finished. A Keeper can have several in flight and the
-     request id alone does not say which is which. *)
-  cc_terminal : composition_terminal;
-}
-
 and fork_completion =
   { fk_id : string
   ; fk_receipt : string
@@ -240,15 +221,6 @@ and tool_result_ready =
   { tr_receipt_id : string
   ; tr_channel : Keeper_continuation_channel.t
   }
-
-and composition_terminal =
-  | Composition_succeeded
-  (* No body. The result is already durable in the async request record and
-     [keeper_composition_status] already reads it; copying it here would put
-     the same bytes in two durable stores that can then disagree. This is the
-     same choice [Connector_attention] makes about ambient message content. *)
-  | Composition_failed of string
-  | Composition_cancelled of string
 
 and ask_answered = {
   ask_id : string;
@@ -321,9 +293,6 @@ let workspace_message_post_id (message : workspace_message) =
 let delegate_completion_post_id (dc : delegate_completion) =
   "keeper-delegate:" ^ dc.dc_operation_id
 
-let composition_completion_post_id (cc : composition_completion) =
-  "keeper-composition:" ^ cc.cc_request_id
-
 let fork_completion_post_id completion =
   "keeper-fork:" ^ completion.fk_id ^ ":" ^ completion.fk_receipt
 
@@ -383,7 +352,6 @@ let scheduled_wake_of_payload = function
   | Task_cancelled _
   | Workspace_message _
   | Delegate_completed _
-  | Composition_completed _
   | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
 ;;
 
@@ -395,8 +363,8 @@ let fork_completion (stimulus : stimulus) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
+  | Workspace_message _ | Delegate_completed _ | Schedule_due _ | Tool_result_ready _
+  | Check_run_finished _ | Patchbay_event _ -> None
 ;;
 
 let hitl_resolution (stimulus : stimulus) =
@@ -405,8 +373,8 @@ let hitl_resolution (stimulus : stimulus) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Connector_attention _ | Fork_completed _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
+  | Workspace_message _ | Delegate_completed _ | Schedule_due _ | Tool_result_ready _
+  | Check_run_finished _ | Patchbay_event _ -> None
 ;;
 
 let validate_fork_completion stimulus =
@@ -429,8 +397,8 @@ let validate_delivery_identity (stimulus : stimulus) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Schedule_due _ | Check_run_finished _ | Patchbay_event _ -> Ok ()
+  | Workspace_message _ | Delegate_completed _ | Schedule_due _ | Check_run_finished _
+  | Patchbay_event _ -> Ok ()
 ;;
 
 let patchbay_event_of_payload = function
@@ -447,7 +415,6 @@ let patchbay_event_of_payload = function
   | Task_cancelled _
   | Workspace_message _
   | Delegate_completed _
-  | Composition_completed _
   | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ -> None
 ;;
 
@@ -466,7 +433,6 @@ let payload_kind_label = function
   | Task_cancelled _ -> "task_cancelled"
   | Workspace_message _ -> "workspace_message"
   | Delegate_completed _ -> "keeper_delegate_completed"
-  | Composition_completed _ -> "keeper_composition_completed"
   | Tool_result_ready _ -> "tool_result_ready"
   | Fork_completed _ -> "fork_completed"
   | Check_run_finished _ -> "check_run_finished"
@@ -487,7 +453,7 @@ let connector_attention_channel = function
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
+  | Delegate_completed _ | Tool_result_ready _ | Check_run_finished _
   | Fork_completed _ | Task_outcome _
   | Patchbay_event _ ->
     None
@@ -523,9 +489,6 @@ let continuation_channel_of_payload = function
   (* The answer arriving is itself the reply; there is nowhere further to
      route it. *)
   | Delegate_completed _
-  (* The submitter is the one being woken; there is nowhere further to
-     route it. *)
-  | Composition_completed _
   (* The producer is the one being woken; there is nowhere further to route
      it. *)
   | Task_outcome _

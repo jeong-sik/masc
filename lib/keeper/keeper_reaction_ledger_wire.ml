@@ -14,7 +14,6 @@ type stimulus_kind =
   | Task_cancelled
   | Workspace_message
   | Delegate_completed  (* One Keeper's answer to a turn another asked it to run *)
-  | Composition_completed  (* An async composition this Keeper submitted has settled *)
   | Fork_completed
   | Check_run_finished
   | Tool_result_ready
@@ -48,7 +47,6 @@ let stimulus_kind_to_string = function
   | Task_cancelled -> "task_cancelled"
   | Workspace_message -> "workspace_message"
   | Delegate_completed -> "keeper_delegate_completed"
-  | Composition_completed -> "keeper_composition_completed"
   | Fork_completed -> "fork_completed"
   | Check_run_finished -> "check_run_finished"
   | Tool_result_ready -> "tool_result_ready"
@@ -542,7 +540,7 @@ let decode_current_row ~keeper_name row =
         | Task_cancelled
         | Workspace_message
         | Delegate_completed
-        | Composition_completed | Fork_completed | Check_run_finished
+        | Fork_completed | Check_run_finished
         | Tool_result_ready | Patchbay_event ),
         _ -> Ok ()
     in

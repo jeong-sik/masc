@@ -43,7 +43,6 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
       | Keeper_event_queue.Low )
     , ( Keeper_event_queue.Tool_result_ready _
       | Keeper_event_queue.Delegate_completed _
-      | Keeper_event_queue.Composition_completed _
       | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Bootstrap ) ) -> FollowUp
@@ -129,7 +128,6 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Task_cancelled _
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ -> None
@@ -202,8 +200,7 @@ let next_round ~run_started_at ~shown selections =
   { listed; later = List.length later }
 ;;
 
-(* The other completion rows name what finished and how it ended
-   (keeper_delegate_completed, keeper_composition_completed).
+(* A keeper_delegate_completed row names what finished and how it ended.
    A retained result's row holds only the SHA-256 of its receipt, so the line
    asks [receipt] for the receipt's own coordinates. *)
 let max_receipt_field_bytes = 96

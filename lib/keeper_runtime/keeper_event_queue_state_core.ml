@@ -62,7 +62,6 @@ type projected_source_kind =
   | Source_task_cancelled
   | Source_workspace_message
   | Source_delegate_completed
-  | Source_composition_completed
   | Source_fork_completed
   | Source_check_run_finished
   | Source_tool_result_ready
@@ -321,7 +320,6 @@ let projected_source_kind = function
   | Keeper_event_queue.Task_cancelled _ -> Source_task_cancelled
   | Keeper_event_queue.Workspace_message _ -> Source_workspace_message
   | Keeper_event_queue.Delegate_completed _ -> Source_delegate_completed
-  | Keeper_event_queue.Composition_completed _ -> Source_composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Source_tool_result_ready
   | Keeper_event_queue.Fork_completed _ -> Source_fork_completed
   | Keeper_event_queue.Check_run_finished _ -> Source_check_run_finished
@@ -627,7 +625,7 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-    | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> false
+    | Check_run_finished _ | Fork_completed _ -> false
   in
   let matches (entry : pending_selection) =
     String.equal entry.source.post_id transfer.source.post_id
@@ -1046,9 +1044,7 @@ let source_terminal_receipt_of_stimulus source =
   | Keeper_event_queue.Delegate_completed _
   (* Same reason: an answer belongs to the Keeper that asked the question. *)
   | Keeper_event_queue.Ask_answered _
-  (* Same reason: an async composition's result belongs to the Keeper that
-     submitted it. *)
-  | Keeper_event_queue.Composition_completed _
+  (* Same reason: a result belongs to the Keeper whose work produced it. *)
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   (* A patchbay event carries a sentence and, for the end of a deliberation
@@ -1359,8 +1355,8 @@ let schedule_can_leave = function
   | Source_board_signal | Source_board_attention | Source_bootstrap
   | Source_connector_attention | Source_hitl_resolved | Source_ask_answered
   | Source_completion_authority_rejected | Source_task_outcome | Source_task_cancelled
-  | Source_workspace_message | Source_delegate_completed | Source_composition_completed
-  | Source_fork_completed | Source_check_run_finished | Source_tool_result_ready -> false
+  | Source_workspace_message | Source_delegate_completed | Source_fork_completed
+  | Source_check_run_finished | Source_tool_result_ready -> false
 ;;
 
 let is_schedule_cancel_cancellation

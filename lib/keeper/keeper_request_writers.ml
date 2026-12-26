@@ -39,10 +39,9 @@ let section_writers : Layers.source -> Outside_text_writer.identity list = funct
 
 let block_writers : Prompt_block_id.t -> Outside_text_writer.identity list = function
   (* The installed instructions, the clock, recall's verdict line, the
-     composition Skills' names, the meter and the ids of the Goals awaiting
-     proof. *)
+     meter and the ids of the Goals awaiting proof. *)
   | Prompt_block_id.Keeper_instructions | Temporal_summary | Recalled_memory_status
-  | Skill_compositions | Meter | Goals_awaiting_proof | Direct_input_source ->
+  | Meter | Goals_awaiting_proof | Direct_input_source ->
     []
   (* The articles this block names are ones the System carries, named by
      {!system_writers} from the articles themselves: the block's frame
@@ -91,8 +90,7 @@ let of_assembly assembly =
       | Prompt_block_id.Keeper_instructions | Active_goals | Direct_input_source
       | Completion_authority | Goals_awaiting_proof | Constitution_amendments
       | Temporal_summary | Memory_os_recall | Librarian_working_context
-      | Recalled_memory | Recalled_memory_status | Operator_note | Skill_compositions
-      | Arrived_stimuli | Meter ->
+      | Recalled_memory | Recalled_memory_status | Operator_note | Arrived_stimuli | Meter ->
         block_writers block)
   |> fun writers ->
   let held acc writer = L.mem_identity Authz_types.User_id.equal String.equal acc writer in

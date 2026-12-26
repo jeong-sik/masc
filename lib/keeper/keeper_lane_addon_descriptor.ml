@@ -32,7 +32,6 @@ let make (export : Lane_addon_tool_export.t) : Keeper_tool_descriptor.t =
   ; schema_check = check_input_schema ~tool_name:tool.name tool.input_schema
   ; model_output_projection = Tool_output.default_model_projection
   ; execution = Ordinary Serial
-  ; tool_kind = Atomic_tool
   ; policy = { readonly_of_input = (fun _ -> None); readonly_hint = None;
       cwd_scope = None; leaves_masc = true }
   ; executor = In_process

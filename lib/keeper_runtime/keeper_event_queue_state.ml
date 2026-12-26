@@ -107,7 +107,6 @@ let schedule_occurrence_of_witness (witness : projected_disposition_witness) =
   | Source_task_cancelled
   | Source_workspace_message
   | Source_delegate_completed
-  | Source_composition_completed
   | Source_tool_result_ready
   | Source_fork_completed
   | Source_check_run_finished

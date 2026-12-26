@@ -67,15 +67,11 @@ type tool_record_outcome =
   | Deferred
   | Unsettled
   | Lifecycle_event
-  | Composition_summary
   | Malformed_outcome
 
 (* Lifecycle markers are not invocation outcomes and never enter the quality
-   denominator. Neither does a composition's summary row: each of its steps is
-   already a [tool_call] row of its own, so counting the summary too would read
-   one composition as the step count plus one calls. An invocation row's
-   outcome is read by the rule every tool-call log reader shares
-   ({!Tool_result.recorded_call_outcome}). *)
+   denominator. An invocation row's outcome is read by the rule every tool-call
+   log reader shares ({!Tool_result.recorded_call_outcome}). *)
 let tool_outcome_of_record record =
   let invocation () =
     match Tool_result.recorded_call_outcome record with
@@ -92,15 +88,13 @@ let tool_outcome_of_record record =
      | Some (`String kind) ->
        (match Keeper_tool_call_log.record_kind_of_string kind with
         | Some Keeper_tool_call_log.Tool_call -> invocation ()
-        | Some Keeper_tool_call_log.Composition_run -> Composition_summary
         | Some Keeper_tool_call_log.Lifecycle_event -> Lifecycle_event
         | None -> Malformed_outcome)
      | Some _ -> Malformed_outcome)
   | _ -> Malformed_outcome
 
 (* Every invocation-result producer writes [result_bytes] (the [log_call]
-   callers in keeper_hooks_agent_core, keeper_tool_composition_surface_observation
-   and mcp_server_eio_call_tool all pass it). A result row without it is malformed:
+   callers in keeper_hooks_agent_core and mcp_server_eio_call_tool pass it). A result row without it is malformed:
    it is dropped from every aggregate and counted in [malformed]. Lifecycle
    markers are classified and excluded before this requirement is applied. *)
 let result_bytes_of_record record =
@@ -370,7 +364,7 @@ let projected_row_ts = function
 
 let project_record ~ts record : projected_row option =
   match tool_outcome_of_record record, result_bytes_of_record record with
-  | (Lifecycle_event | Composition_summary), (None | Some _) -> None
+  | Lifecycle_event, (None | Some _) -> None
   | (Settled _ | Deferred | Unsettled | Malformed_outcome), None ->
     Some (Proj_malformed ts)
   | Deferred, Some _ -> Some (Proj_deferred ts)

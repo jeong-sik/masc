@@ -269,7 +269,6 @@ let make_tool_bundle_for_capability_surface
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
       ?(identity_surface : Keeper_tools_agent_core.attached_surface option)
-      ?on_inline_receipt_committed
       ?turn_ctx_cell
       ?(checkpoint_owner = fun () -> None)
       ?(tool_result_inline_ceiling_bytes = fun () -> Common.max_tool_result_wire_bytes)
@@ -279,7 +278,6 @@ let make_tool_bundle_for_capability_surface
       ()
   : (tool_bundle, Tool_bridge.schema_error) result
   =
-  ignore on_inline_receipt_committed;
   (* Which lane will execute this call. The bundle is built before the turn
      resolves a runtime, so this is asked per call rather than read now.
 

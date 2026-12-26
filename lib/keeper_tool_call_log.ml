@@ -223,8 +223,7 @@ let clear_board_action_evidence ~invocation () =
 
 (* Complete observation artifacts must outlive their truncated log preview.
    The Agent Core hook keeps this carrier until it commits the exact
-   invocation row; a composition executor takes a child call's entry and
-   carries it to that node's row. *)
+   invocation row. *)
 let pending_retained_artifacts : Tool_output.artifact_ref list Invocation_table.t =
   Invocation_table.create 8
 let pending_mcp_view : Keeper_mcp_view.t Invocation_table.t =
@@ -395,53 +394,11 @@ type store_state =
 let store_state = Atomic.make { store = None; configured = None }
 type record_kind =
   | Tool_call
-  | Composition_run
   | Lifecycle_event
 [@@deriving enumerate]
 
-type committed_call =
-  { record_kind : record_kind
-  ; keeper_name : string
-  ; tool_name : string
-  ; execution_id : Ids.Execution_id.t option
-  ; tool_use_id : string option
-  ; trace_id : string option
-  ; task_id : string option
-  ; keeper_turn_id : int option
-  ; composition_node_id : string option
-  ; parent_tool_use_id : string option
-  }
-
-type commit_observer =
-  { notify : committed_call -> unit
-  ; failed_deliveries : int Atomic.t
-  }
-
-let commit_observer_key : commit_observer option Eio.Fiber.key = Eio.Fiber.create_key ()
-let make_commit_observer notify = {notify; failed_deliveries = Atomic.make 0}
-let current_commit_observer () = match Fs_compat.execution_context () with
-  | Fs_compat.Non_eio -> None
-  | Fs_compat.Eio_fiber -> Option.join (Eio.Fiber.get commit_observer_key)
-let with_commit_observer observer operation = Eio.Fiber.with_binding commit_observer_key (Some observer) operation
-let capture_commit_observer operation =
-  let observer = current_commit_observer () in
-  fun () -> match Fs_compat.execution_context () with
-    | Fs_compat.Non_eio -> operation ()
-    | Fs_compat.Eio_fiber -> Eio.Fiber.with_binding commit_observer_key observer operation
-let failed_commit_deliveries observer = Atomic.get observer.failed_deliveries
-
-let notify_commit observer receipt =
-  match observer.notify receipt with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as error) -> raise error
-  | exception error ->
-    ignore (Atomic.fetch_and_add observer.failed_deliveries 1);
-    Log.Misc.warn "keeper Tool commit observer delivery failed: %s" (Printexc.to_string error)
-;;
-
 let record_kind_to_string = function
   | Tool_call -> "tool_call"
-  | Composition_run -> "composition_run"
   | Lifecycle_event -> "lifecycle_event"
 ;;
 
@@ -1001,12 +958,6 @@ let log_call
       ?mcp_view
       ?(mcp_images = [])
       ?(made_attachments = [])
-      ?composition_tool
-      ?skill_reference
-      ?composition_run_id
-      ?composition_node_id
-      ?composition_tool_kind
-      ?parent_tool_use_id
       ?trace_id
       ?session_id
       ?turn
@@ -1033,9 +984,8 @@ let log_call
           Board_tool_evidence.of_metadata (Tool_result.metadata result)) in
     Option.map (Board_tool_evidence.for_tool ~tool_name) evidence
   in
-  let commit_observer = current_commit_observer () in
   let requires_commit =
-    Option.is_some commit_observer || Option.is_some on_committed
+    Option.is_some on_committed
     || Option.is_some tool_observation || artifact_refs <> [] || Option.is_some mcp_view || mcp_images <> []
     || made_attachments <> []
     || Option.exists (fun result -> Tool_result.retained_artifacts result <> []) typed_result
@@ -1321,28 +1271,6 @@ let log_call
           [ "execution_evidence", bound_input_json (preview_input_strings evidence) ]
         | None -> []
       in
-      let composition_fields =
-        [ "composition_tool", composition_tool
-        ; "composition_run_id", composition_run_id
-        ; "composition_node_id", composition_node_id
-        ; "parent_tool_use_id", parent_tool_use_id
-        ]
-        |> List.filter_map (fun (key, value) ->
-          Option.map (fun value -> key, `String value) value)
-      in
-      let skill_reference_field =
-        match skill_reference with
-        | Some reference -> [ "skill_reference", Skill_reference.to_yojson reference ]
-        | None -> []
-      in
-      let composition_tool_kind_field =
-        match composition_tool_kind with
-        | Some value ->
-          [ ( "composition_tool_kind"
-            , `String (Keeper_tool_descriptor.tool_kind_to_string value) )
-          ]
-        | None -> []
-      in
       let session_id_field =
         match session_id with
         | Some value -> [ "session_id", `String value ]
@@ -1486,14 +1414,11 @@ let log_call
            @ file_target_field
            @ made_attachments_field
            @ execution_evidence_field
-           @ composition_fields
-           @ skill_reference_field
-           @ composition_tool_kind_field
            @ trace_id_field
            @ (match record_kind, List.sort_uniq String.compare answer_source_ids with
               | Tool_call, (_ :: _ as sources) ->
                   ["answer_source_ids", `List (List.map (fun id -> `String id) sources)]
-              | Tool_call, [] | (Composition_run | Lifecycle_event), _ -> [])
+              | Tool_call, [] | Lifecycle_event, _ -> [])
            @ session_id_field
            @ turn_field
            @ keeper_turn_id_field
@@ -1523,10 +1448,6 @@ let log_call
       (match committed with
        | None -> ()
        | Some (Ok ()) ->
-         Option.iter (fun observer -> notify_commit observer
-           {record_kind; keeper_name; tool_name; execution_id; tool_use_id;
-            trace_id; task_id; keeper_turn_id; composition_node_id; parent_tool_use_id})
-           commit_observer;
          Option.iter (fun notify -> notify ()) on_committed
        | Some (Error exn) -> raise exn)
 ;;

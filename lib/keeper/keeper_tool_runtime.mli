@@ -55,11 +55,11 @@ type context =
   ; execution_scope : Keeper_execution_scope_id.t option
     (** The chat execution this call runs for: the one whose turn would end on
         a wait the call asks for. [None] on callers that serve no chat
-        execution (composition sub-calls, tests, direct dispatch). *)
+        execution (tests, direct dispatch). *)
   ; result_projection : Tool_output.model_projection option
     (** The projection this call's result crosses on its way to the model,
         resolved for the lane running the call. [None] when the caller did
-        not resolve a lane (composition sub-calls, tests); a handler that
+        not resolve a lane (tests); a handler that
         sizes its output then uses its descriptor's own projection, the
         narrower one. *)
   ; capability_surface : Keeper_capability_surface.t

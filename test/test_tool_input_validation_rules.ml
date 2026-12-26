@@ -754,11 +754,6 @@ let test_oneof_empty_array_presence () =
       rejection.Tool_input_validation.message
 ;;
 
-let test_composition_run_exclusive_inputs () =
-  (* Composition draft tool retired; keep standalone oneOf contract check. *)
-  ()
-;;
-
 let test_negated_required_group_is_a_conjunction () =
   let schema = `Assoc ["type", `String "object";
       "properties", `Assoc (List.map (fun name -> name, `Assoc ["type", `String "string"])
@@ -819,9 +814,7 @@ let suites =
     , [ Alcotest.test_case "capture the selected host contract" `Quick test_selected_host_contract
       ] )
   ; ( "required"
-    , [ Alcotest.test_case "composition run selectors stay mutually exclusive" `Quick
-        test_composition_run_exclusive_inputs
-      ; Alcotest.test_case "negated required group means all fields" `Quick
+    , [ Alcotest.test_case "negated required group means all fields" `Quick
         test_negated_required_group_is_a_conjunction
       ; Alcotest.test_case "schema faults differ from invalid arguments" `Quick
         test_schema_fault_is_distinct_from_argument_range_error

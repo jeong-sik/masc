@@ -51,7 +51,7 @@ describe('Workspace connector activity', () => {
     const calls = connectorCalls(source, [
       call(1, { tool: 'githubx_search_issues', input: 'github_search_issues' }),
       call(2, { tool: 'github_' }), call(3, { keeper: 'other' }), call(4, { tool: 'slack_search_messages' }),
-      call(5, { record_kind: 'composition_run' }), call(6, { record_kind: 'lifecycle_event' }),
+      call(6, { record_kind: 'lifecycle_event' }),
       call(7, { tool: 'github_compare_branches' }), call(8, { tool: 'github_get_pr_info' }),
     ])
     expect(calls.map(r => r.entry.ts)).toEqual([7, 8])

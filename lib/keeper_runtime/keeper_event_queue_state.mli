@@ -80,7 +80,6 @@ type projected_source_kind = Keeper_event_queue_state_core.projected_source_kind
   | Source_task_cancelled
   | Source_workspace_message
   | Source_delegate_completed
-  | Source_composition_completed
   | Source_fork_completed
   | Source_check_run_finished
   | Source_tool_result_ready

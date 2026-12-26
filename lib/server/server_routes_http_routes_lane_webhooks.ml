@@ -213,7 +213,7 @@ let personal_call_page ~config ~keeper_name (page : Server_keeper_call_window.pa
             let* call = Keeper_tool_call_view.row_of_json row in
             let task_id = Safe_ops.json_string_opt "task_id" row in
             project (personal_call_json ~task_id call :: acc) rest
-        | Some (Composition_run | Lifecycle_event) -> project acc rest
+        | Some Lifecycle_event -> project acc rest
         | None -> Error "unrecognised tool activity"
   in
   let* entries = project [] rows in

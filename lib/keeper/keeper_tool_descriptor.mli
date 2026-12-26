@@ -50,23 +50,10 @@ type execution =
   | Ordinary of ordinary_execution_mode
   | Terminal
 (** Descriptor-owned execution contract. Read-only classification does not
-    imply concurrency safety. [Terminal] ends a direct model tool turn and a
-    composition after success. Terminal concurrent execution is not
-    representable. *)
+    imply concurrency safety. [Terminal] ends the model's tool turn after
+    success. Terminal concurrent execution is not representable. *)
 
 val execution_to_string : execution -> string
-
-(** Closed execution-semantics classification of one tool call: whether the
-    call is itself a multi-call execution unit. [Atomic_tool] runs
-    one capability per call. [Composition_tool] runs one fixed, validated
-    catalog plan inline. [Async_composition_tool] covers durable async
-    composition submissions and their status/cancel controls. This
-    axis is orthogonal to {!execution}: kind classifies what a call contains,
-    execution classifies how that call runs. *)
-type tool_kind =
-  | Atomic_tool
-  | Composition_tool
-  | Async_composition_tool
 
 type identity_validation =
   | Validate_once_before_translation
@@ -181,7 +168,6 @@ type t =
       while it belongs to [input_schema], and checks a replaced schema again. *)
   ; model_output_projection : Tool_output.model_projection
   ; execution : execution
-  ; tool_kind : tool_kind
   ; policy : policy
   ; executor : executor
   ; backend : backend
@@ -216,7 +202,6 @@ val reach_of_handler : runtime_handler -> Keeper_tool_reach.t option
 
 val reach : t -> Keeper_tool_reach.t option
 
-val tool_kind_to_string : tool_kind -> string
 
 (** [public_descriptors] is the LLM-native public surface. Each descriptor has
     exactly one [public_name]. *)

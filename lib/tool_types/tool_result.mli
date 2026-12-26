@@ -128,8 +128,8 @@ val recorded_call_outcome_to_string : recorded_call_outcome -> string
     read back through its own decoder, never by matching keys here. *)
 type output_payload =
   { retained_artifacts : Tool_output.artifact_ref list
-    (** Durable observer roots. Intentionally omitted from [to_json] so nested
-        composition serialization does not force model artifact retrieval. *)
+    (** Durable observer roots. Intentionally omitted from [to_json], so
+        serializing a result does not force model artifact retrieval. *)
   ; data : Yojson.Safe.t
   ; content_blocks : Llm_provider.Types.content_block list option
     (** Model-visible media, separate from the UTF-8 observation data.

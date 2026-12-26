@@ -814,7 +814,6 @@
   test_keeper_tool_call_sse_io_preview
   test_keeper_tool_descriptor_registry_integrity
   test_keeper_skill_catalog
-  test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
   test_run_local_script
@@ -1200,7 +1199,6 @@
   test_observability_redact
   test_keeper_tool_call_sse_io_preview
   test_keeper_tool_descriptor_registry_integrity
-  test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
   test_run_local_script
@@ -2187,7 +2185,7 @@
   masc.agent_core.digest
   masc.tool_metrics_store
   masc.json_encode)
- (deps ../bin/main_eio.exe fixtures/skill-ledger-async-actions.json
+ (deps ../bin/main_eio.exe
   (source_tree %{workspace_root}/config/prompts)))
 
 ; Task moves reach the Task observer after the backlog lock, in commit order.

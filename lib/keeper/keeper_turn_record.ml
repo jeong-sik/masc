@@ -12,24 +12,19 @@ type t =
   ; turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell
   ; requests : Requests.t
   ; raw_trace : Keeper_turn_raw_trace.t
-  ; execution_ids : Ids.Execution_id.t list Lazy.t
+  ; trajectory : Trajectory.accumulator
   ; mutable written : bool
   }
 
-(* The calls of the turn itself in the order they were made, then those made
-   inside another call. *)
-let take_execution_ids ~(trajectory : Trajectory.accumulator) accumulator =
-  let called_by_the_turn =
-    List.rev trajectory.entries
-    |> List.filter_map (fun (entry : Trajectory.tool_call_entry) ->
-      Option.map Ids.Execution_id.of_string entry.execution_id)
-  in
-  Keeper_run_tools_hook_accumulator.take_execution_ids accumulator
-    ~trajectory_execution_ids:called_by_the_turn
+(* The turn's calls in the order they were made. *)
+let execution_ids t =
+  List.rev t.trajectory.entries
+  |> List.filter_map (fun (entry : Trajectory.tool_call_entry) ->
+    Option.map Ids.Execution_id.of_string entry.execution_id)
 
 let create ~config ~keeper_name ~turn_kind ~trace_id ~absolute_turn
     ~requested_runtime_id ~turn_budget ~temperature ~turn_ctx_cell ~trajectory
-    ~accumulator ~requests ~raw_trace =
+    ~requests ~raw_trace =
   { config
   ; keeper_name
   ; turn_kind
@@ -41,9 +36,7 @@ let create ~config ~keeper_name ~turn_kind ~trace_id ~absolute_turn
   ; turn_ctx_cell
   ; requests
   ; raw_trace
-  ; (* The accumulator hands its ids out once. A turn that is cut after {!write}
-       read them still names the same calls. *)
-    execution_ids = lazy (take_execution_ids ~trajectory accumulator)
+  ; trajectory
   ; written = false
   }
 
@@ -66,7 +59,7 @@ let seen t ~runtime_profile ~reported_run : Turn_record.t =
   let price_input_per_million, price_output_per_million =
     Runtime.pricing_of_runtime_id runtime_profile
   in
-  { execution_ids = Lazy.force t.execution_ids
+  { execution_ids = execution_ids t
   ; keeper = t.keeper_name
   ; agent_name = t.keeper_name
   ; turn_kind = t.turn_kind

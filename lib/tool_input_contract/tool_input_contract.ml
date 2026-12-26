@@ -3,8 +3,7 @@
     Property type/enum/const/required, including nested objects and array
     items, go to
     [Agent_core.Tool_input_validation.validate] with the tool's full input
-    schema, so a node inside a composition and a top-level Agent-Core call are
-    held to the same rule. A mistyped scalar (e.g. string for integer) is a
+    schema, the rule a top-level Agent-Core call is held to. A mistyped scalar (e.g. string for integer) is a
     deterministic rejection carrying the field name, not a silent repair.
 
     Empty schemas are accepted only for empty/no-arg calls. *)
@@ -267,8 +266,8 @@ let negated_required_groups branch =
   | Some schema ->
       (match required_group schema with Some group -> [group] | None -> [])
   | None -> []
-(* This presence checker covers the exact forms emitted by [[one_of]] and
-   composition node schemas. Other JSON Schema predicates remain outside
+(* This presence checker covers the exact forms emitted by [[one_of]].
+   Other JSON Schema predicates remain outside
    its existing partial-validation contract; they are not parsed as prose. *)
 
 let one_of_branch_constraints schema =
@@ -581,9 +580,8 @@ let check_arguments ~contract ~schema ~name ~args =
              reject violation (Printf.sprintf "Tool '%s' %s" name message)
            | None ->
              (* The full schema, not its parameter projection: the projection
-                keeps name/type/required only, so a composition node validated
-                through it passed an [enum] value Agent-Core refuses on a
-                top-level call. *)
+                keeps name/type/required only, so it would pass an [enum] value
+                Agent-Core refuses. *)
              (match
                 Agent_core.Types.tool_schema_of_input_schema
                   ~name

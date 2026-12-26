@@ -120,8 +120,8 @@ type unreadable_reason =
 
 type classification =
   | Not_a_file_change
-      (** The call ran a tool that does not write files, or ran a
-          composition-surface tool that carries no descriptor at all. *)
+      (** The call ran a tool that does not write files, or the row
+          names no descriptor at all. *)
   | File_change of t
   | Unreadable of unreadable_reason
       (** Named rather than dropped: a row that should have projected and did

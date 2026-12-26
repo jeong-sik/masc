@@ -115,7 +115,6 @@ let queued_answers ~base_path ~keeper_name =
       | Event_queue.Task_cancelled _
       | Event_queue.Workspace_message _
       | Event_queue.Tool_result_ready _ | Event_queue.Check_run_finished _ | Event_queue.Fork_completed _
-      | Event_queue.Composition_completed _
       | Event_queue.Patchbay_event _ -> None)
 ;;
 

@@ -15,7 +15,7 @@ permissions:
   # The failure step below files or updates the fixed main-health issue.
   # Successful runs never reach it, so this scope is unused on green paths.
   issues: write
-  # The scheduled run deletes the Dune cache entries it has just replaced.
+  # A main build deletes the Dune cache entries it has just replaced.
   actions: write
 
 # Serialize before the receipt lookup. A queued run rechecks the successful
@@ -29,13 +29,16 @@ permissions:
 # only the newest waiting run of a group, so a burst of merges costs one
 # build, not one per merge.
 #
-# Push and the merge worker's dispatch share a group: both mean "main moved",
-# and separate groups built the same commit twice side by side. The schedule
-# keeps its own group so a waiting scheduled run is never replaced.
+# Push, the merge worker's dispatch and the schedule share a group: separate
+# groups built the same commit twice side by side (b209a527 on 2026-12-26, 14
+# and 17 minutes). A newer run may replace a waiting scheduled one, and loses
+# nothing by it: every main build saves the Dune cache. One group also keeps
+# the saves in the order of main, so an older build never replaces the entry
+# of a newer one.
 # Branch workflow_dispatch proof runs get their own concurrency group so they
 # neither queue main push builds behind them nor get replaced when main moves.
 concurrency:
-  group: main-minimal-build-${{ github.ref != 'refs/heads/main' && github.ref || (github.event_name == 'schedule' && 'schedule' || 'main-moved') }}
+  group: main-minimal-build-${{ github.ref != 'refs/heads/main' && github.ref || 'main-moved' }}
   cancel-in-progress: false
 
 jobs:
@@ -141,31 +144,33 @@ jobs:
           opam exec -- dune build --root . @check 2>&1 | tee -a "$RUNNER_TEMP/main-build.log"
 
       # PR type-checks restore this cache and never save one of their own
-      # (pr-type-check.yml). One entry is about 1.1 GB, so only the scheduled
-      # run saves: the number of entries per day then follows the half-hour
-      # schedule, not the number of merges. Trimming to zero removes only the
-      # entries this build did not use; the ones it used are hard-linked from
-      # _build and stay, so the entry does not grow from run to run.
+      # (pr-type-check.yml). They compile what differs from the newest entry,
+      # so every main build saves one. When only the scheduled build saved,
+      # the entry was a median of 11 main commits behind the pull requests
+      # that used it (88 type-checks on 2026-12-26). Trimming to zero removes
+      # only the entries this build did not use; the ones it used are
+      # hard-linked from _build and stay, so the entry does not grow from run
+      # to run.
       - name: Drop Dune cache entries this build did not use
-        if: success() && github.event_name == 'schedule' && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         run: opam exec -- dune cache trim --size=0B
 
       - name: Save Dune build artifacts for pull request type-checks
-        if: success() && github.event_name == 'schedule' && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/masc-dune-cache
           key: ${{ steps.inputs.outputs.dune }}-${{ github.sha }}
 
-      # One entry is about 1.35 GB and the repository limit is 10 GB. Two
-      # scheduled saves 20 minutes apart put usage at 10.6 GB on 2026-11-12,
-      # and past the limit GitHub evicts whatever was read least recently,
-      # which can be a toolchain cache. A type-check only ever restores the
-      # newest entry, so the older ones are deleted here. A failed delete
+      # One entry is about 1.9 GB and the repository limit is 10 GB. Two saves
+      # 20 minutes apart put usage at 10.6 GB on 2026-11-12, and past the
+      # limit GitHub evicts whatever was read least recently, which can be a
+      # toolchain cache. A type-check only ever restores the newest entry, so
+      # the older ones are deleted here. A failed delete
       # leaves an entry behind and shows as a warning; it does not fail the
       # build.
       - name: Delete the Dune cache entries this one replaces
-        if: success() && github.event_name == 'schedule' && steps.receipt.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.receipt.outputs.cache-hit != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -183,8 +188,8 @@ jobs:
 
       # Catch cross-PR semantic merge breaks in dashboard/ or schema.graphql
       # on main (e.g. #57717 + #57723 removing an export another merged PR
-      # imported). Placed after the scheduled Dune cache save so an OCaml-green
-      # scheduled run still refreshes the PR Dune cache, and before the receipt
+      # imported). Placed after the Dune cache save so an OCaml-green run
+      # still refreshes the PR Dune cache, and before the receipt
       # write so a broken dashboard fails the job and files main-health.
       - name: Set up Node
         id: node

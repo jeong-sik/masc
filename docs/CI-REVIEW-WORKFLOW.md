@@ -30,7 +30,9 @@ file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 `masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them
 (`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py` and
 every `test_radio_*_in_ocaml.py`); a native stack is type-checked once, at its
-top pull request. `rocq-proofs`
+top pull request. When the newest saved main build is of a newer main than
+GitHub's merge commit, `type-check` checks the pull request merged into that main
+(`scripts/ci/pr_on_saved_main.py`), and its log names the commit. `rocq-proofs`
 verifies Rocq proofs and extracted OCaml parity when proof inputs, extracted
 `lib/**/*_laws.ml(i)`, `scripts/ci/tests/test_rocq_*.py`, or the
 workflow/decision script change, and skips on other PRs; a native
@@ -67,7 +69,8 @@ executables in one Dune invocation, type-checks the whole tree with
 Successful non-documentation input fingerprints skip toolchain setup and build;
 the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
-repeated work. Builds are serialized without cancelling the active build.
+repeated work. Each main build saves the Dune cache pull requests start from.
+Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
 A `workflow_dispatch` run targeting a branch other than main executes as a

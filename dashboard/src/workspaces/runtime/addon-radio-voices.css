@@ -4,6 +4,8 @@
   min-width: 0;
   color: var(--fg-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   font-size: var(--fs-13);
@@ -60,7 +62,12 @@
 }
 .radio-voices .rv-toggle + .rv-toggle { border-block-start: 1px solid var(--line-1); }
 .radio-voices .rv-toggle[aria-expanded=true] { background: var(--brass-soft); }
-.rv-toggle strong { font-size: var(--fs-14); }
+:root[data-dashboard-look] .radio-voices .rv-toggle[aria-expanded="true"] {
+  background-image: var(--look-active, none);
+  color: var(--fg-1);
+}
+:root[data-dashboard-look] .rv-toggle[aria-expanded="true"] span { color: inherit; }
+.rv-toggle strong { font-family: var(--look-heading, inherit); font-size: var(--fs-14); }
 .rv-toggle span { color: var(--fg-2); font-size: var(--fs-12); }
 .rv-toggle svg:last-child { margin-inline-start: auto; }
 .rv-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }

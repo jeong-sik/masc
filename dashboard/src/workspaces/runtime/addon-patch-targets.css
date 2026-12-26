@@ -6,6 +6,8 @@
   border-radius: var(--radius-md);
   color: var(--fg-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   font-size: var(--fs-13);
   line-height: 1.5;
   word-break: keep-all;
@@ -24,8 +26,14 @@
   font: inherit;
   font-weight: 650;
 }
+.apt-panel .apt-open span:first-child { font-family: var(--look-heading, inherit); }
 .apt-panel .apt-open span:last-child { margin-inline-start: auto; font-size: var(--fs-16); }
 .apt-panel small { display: block; font-size: var(--fs-12); color: var(--fg-3); font-weight: 400; }
+:root[data-dashboard-look] .apt-panel .apt-open[aria-expanded="true"] {
+  background-image: var(--look-active, none);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+:root[data-dashboard-look] .apt-open[aria-expanded="true"] small { color: inherit; }
 .apt-panel :is(button, select):enabled { cursor: pointer; }
 .apt-panel :is(button, select, input, a):focus-visible {
   outline: 2px solid var(--focus);

@@ -4,8 +4,7 @@ let ack_closes_modal = function
   | Msg.Ack_close_modal | Msg.Ack_close_modal_and_refresh -> true
   | Msg.Ack_toast_only | Msg.Ack_refresh_view | Msg.Ack_editor_saved -> false
 
-(* Harness acknowledgements identify the notes hash. Add-on acknowledgements
-   identify the instance even when its title or available actions change. *)
+(* Match a worker or the exact file being removed, independent of its title. *)
 let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
   modal.submitting
   &&
@@ -15,8 +14,8 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
       let field_hash = String.trim (Modal_form.modal_field_value ~key:"notes_hash" modal) in
       let current = if String.equal field_hash "" then String.trim initial else field_hash in
       String.equal current acknowledged
-  | Some (Nav.Addon_detach_confirm { instance_id = acknowledged; _ }),
-    Nav.Addon_detach_confirm { instance_id; _ }
+  | Some (Nav.Addon_detach_confirm { target = acknowledged; _ }),
+    Nav.Addon_detach_confirm { target; _ } -> target = acknowledged
   | Some (Nav.Addon_invoke_action { instance_id = acknowledged; _ }),
     Nav.Addon_invoke_action { instance_id; _ } ->
       String.equal instance_id acknowledged

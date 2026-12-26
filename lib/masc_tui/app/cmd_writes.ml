@@ -327,15 +327,26 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_lane_addon_attach { from_modal = opened_here; _ } ->
       let label = Say.make ~ko:"Add-on 연결 요청 완료" ~en:"Lane addon attached" in
       if opened_here then from_modal Nav.Addon_attach_form label else from_screen label
-  | Post_lane_addon_detach { instance_id } ->
-      let answer = read (Wire_addon_detach.decode ~instance_id) in
+  | Post_lane_addon_detach target ->
+      let answer = match target with
+        | Nav.Detach_worker instance_id ->
+            read (Wire_addon_detach.decode ~instance_id) |> Result.map (detach_label ~instance_id)
+        | Nav.Remove_inactive file ->
+            read (Wire_addon_detach.decode_removal file) |> Result.map (function
+              | Wire_addon_detach.Durable ->
+                  Say.make ~ko:"꺼진 Add-on의 등록 파일을 삭제했습니다."
+                    ~en:"Removed the disabled Add-on's declaration."
+              | Unconfirmed ->
+                  Say.make ~ko:"등록 파일을 삭제했지만 디스크 반영은 확인하지 못했습니다."
+                    ~en:"Declaration removed. Disk durability is unconfirmed.")
+      in
       let label = match answer with
-        | Ok outcome -> detach_label ~instance_id outcome
-        | Error _ -> Say.make ~ko:"Add-on 분리 결과 미확인" ~en:"Add-on detach unconfirmed"
+        | Ok message -> message
+        | Error _ -> Say.make ~ko:"Add-on 해제 결과 미확인" ~en:"Add-on removal unconfirmed"
       in
       say (Reply_action_ack {
         label; ack_scope = Ack_close_modal_and_refresh;
-        for_modal = Some (Nav.Addon_detach_confirm { instance_id; title = "" });
+        for_modal = Some (Nav.Addon_detach_confirm { target; title = "" });
         result = Result.map (fun _ -> ()) answer })
   | Post_lane_addon_action { instance_id; _ } ->
       from_modal

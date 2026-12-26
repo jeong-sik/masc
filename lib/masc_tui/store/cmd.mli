@@ -465,7 +465,7 @@ type post_request =
       binding : Yojson.Safe.t;
       from_modal : bool;
     }
-  | Post_lane_addon_detach of { instance_id : string }
+  | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
       instance_id : string;
       expected_incarnation : string;

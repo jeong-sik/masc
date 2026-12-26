@@ -446,7 +446,7 @@ type post_request =
       binding : Yojson.Safe.t;
       from_modal : bool;
     }
-  | Post_lane_addon_detach of { instance_id : string }
+  | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
       instance_id : string;
       expected_incarnation : string;
@@ -1025,7 +1025,8 @@ let post_request_path = function
       Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper op
   | Post_keeper_purge _ -> Wire_keeper_lifecycle.keeper_purge_path
   | Post_lane_addon_attach _ -> Wire_lane_addons.lane_addon_attach_path
-  | Post_lane_addon_detach _ -> Wire_lane_addons.lane_addon_detach_path
+  | Post_lane_addon_detach (Nav.Detach_worker _) -> Wire_lane_addons.lane_addon_detach_path
+  | Post_lane_addon_detach (Nav.Remove_inactive _) -> Wire_lane_addons.lane_addon_declaration_save_path
   | Post_lane_addon_action _ -> Wire_lane_addons.lane_addon_actions_path
   | Post_lane_addon_ask_answer _ -> Wire_lane_addons.lane_addon_ask_answer_path
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
@@ -1347,8 +1348,9 @@ let post_request_body = function
       Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
   | Post_lane_addon_attach { manifest_path; expected_execution_revision; run_id; binding; _ } ->
       Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding
-  | Post_lane_addon_detach { instance_id } ->
+  | Post_lane_addon_detach (Nav.Detach_worker instance_id) ->
       Wire_lane_addons.encode_lane_addon_detach ~instance_id
+  | Post_lane_addon_detach (Nav.Remove_inactive file) -> Wire_addon_detach.remove_body file
   | Post_lane_addon_action
       { instance_id; expected_incarnation; request_id; action } ->
       Wire_lane_addons.encode_lane_addon_action ~instance_id ~expected_incarnation

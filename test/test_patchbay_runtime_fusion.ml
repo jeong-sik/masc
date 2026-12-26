@@ -7,9 +7,75 @@ module Workspace = Masc.Workspace
 module S = Patchbay_signal
 module FC = Patchbay_first_class
 
+let panel_text ~instructions ~receiver =
+  Printf.sprintf {|[patch]
+name = "Task review"
+enabled = true
+operator_authority = true
+
+[[utilities]]
+id = "input"
+kind = "fusion_input"
+preset = "council"
+
+[[utilities]]
+id = "reader"
+kind = "fusion_panel"
+preset = "council"
+seat = "review"
+order = "read"
+instructions = %S
+
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = "council"
+instructions = "Weigh the reviews."
+
+[[utilities]]
+id = "output"
+kind = "fusion_output"
+preset = "council"
+
+[[cables]]
+id = "c-fusion"
+from = "domain:tasks.out.task_submitted"
+to = "fusion:council.in.deliberate"
+
+[[cables]]
+id = "read"
+from = "utility:input.out.fire"
+to = "utility:reader.in.trigger"
+
+[[cables]]
+id = "weigh"
+from = "utility:reader.out.fire"
+to = "utility:judge.in.trigger"
+
+[[cables]]
+id = "done"
+from = "utility:judge.out.fire"
+to = "utility:output.in.trigger"
+
+[[cables]]
+id = "tell"
+from = "fusion:council.out.settled"
+to = "keeper:%s.in.inbox"
+wake = "carry"
+|} instructions receiver
+
+let panel_patch ~id text =
+  match Patchbay_toml.parse_toml ~id text with
+  | Ok doc -> doc
+  | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+
+let panel_wiring () =
+  let doc = panel_patch ~id:"p" (panel_text ~instructions:"Find faults." ~receiver:"alpha") in
+  Patchbay_fusion_wiring.of_patch ~utilities:doc.utilities ~cables:doc.cables ~preset:(slug "council")
+
 (* What deliberations are computed with here: each one answers "ship it". The
    first value is what they were asked, newest first. *)
-let answering_ground () =
+let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ()) () =
   let module Host = Masc.Patchbay_fusion_host in
   let usage : Fusion_types.usage = { input_tokens = 1; output_tokens = 1 } in
   let synthesis : Fusion_types.judge_synthesis =
@@ -25,13 +91,14 @@ let answering_ground () =
   let asked = ref [] in
   let ground () =
     Ok
-      { Host.fork = (fun work -> work ())
+      { Host.fork; default_order = Some "default-at-dispatch"
       ; compute =
-          (fun ~graph:_
+          (fun ~plan
                (request : Patchbay_fusion_receipt.patchbay_fusion_invocation) ->
+            on_plan plan;
             asked := request :: !asked;
-            Ok (Masc.Fusion_orchestrator.Computed
-              { question = request.prompt
+            Ok
+              { Fusion_types.question = request.prompt
               ; panel =
                   [ Fusion_types.Answered
                       { model = "m"; answer = "ship it"; usage }
@@ -44,7 +111,7 @@ let answering_ground () =
               ; judge_usage = usage
               ; tool_trace = Fusion_types.empty_tool_trace
               ; seat_routes = []
-              }))
+              })
       }
   in
   (asked, ground)
@@ -61,7 +128,8 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
   let task_id = create_one config "Ship the importer" in
   let asked, ground = answering_ground () in
   let published = ref [] in
-  let emit ~happened_at:(_ : float) ~outcome envelope =
+  let emit ~patch_id ~happened_at:(_ : float) ~outcome envelope =
+    Alcotest.(check string) "the panel belongs to this patch" "p" patch_id;
     published := (outcome, envelope) :: !published;
     Ok ()
   in
@@ -82,8 +150,7 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
   in
   let dispatch ~ground envelope =
     Host.dispatch_deliberate ~ground ~config ~emit
-      ~headline:"The Task was submitted." ~patch_id:"p" ~cable_id:"c" ~preset
-      ~graph:None envelope
+      ~headline:"The Task was submitted." ~patch_id:"p" ~cable_id:"c" ~wiring:(panel_wiring ()) envelope
   in
   let request_id =
     match dispatch ~ground envelope with
@@ -143,6 +210,63 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
   | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
       Alcotest.fail "an event that points at nothing is not delivered"
 
+(* Editing a saved copy after dispatch changes the next question only. A
+   failed delivery uses the original patch id when it is offered again. *)
+let test_panel_snapshot_and_replay () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module Host = Masc.Patchbay_fusion_host in
+  let module Engine = Patchbay_engine in
+  let task_id = create_one config "A panel question" in
+  let file id = Filename.concat (Filename.concat config_root "patches") (id ^ ".toml") in
+  let put id receiver instructions = write_raw (file id) (panel_text ~instructions ~receiver) in
+  put "left" "alpha" "Original review";
+  put "right" "beta" "A different review";
+  let effects event_id =
+    let patch = panel_patch ~id:"left" (read_raw (file "left")) in
+    Engine.step_trigger ~patches:[patch] ~rosters:[]
+      ~eval_gate:(fun ~assuming:_ _ -> Engine.Gate_opens)
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      { event_id; source = FC.Mod_tasks; subject_key = task_id; fact = S.Task_submitted;
+        refs = [{ FC.kind = FC.Task_ref; id = task_id; revision_digest = event_id }]; actor = None }
+  in
+  let pending = Queue.create () in
+  let seen = ref [] in
+  let on_plan (plan : Fusion_seat_graph.plan) =
+    let preset = Fusion_policy.Validated_preset.preset plan.preset in
+    List.iter (fun (g : Fusion_policy.panel_group) ->
+        seen := (g.models, g.system_prompt, preset.judge.jmodel) :: !seen) plan.panels
+  in
+  let _, ground = answering_ground ~on_plan ~fork:(fun work -> Queue.add work pending) () in
+  let dispatch ~emit event =
+    match effects event with
+    | [Engine.Trigger_fusion_deliberate {patch_id; cable_id; wiring; envelope; _}] ->
+        (match Host.dispatch_deliberate ~ground ~config ~emit ~headline:"Question"
+                 ~patch_id ~cable_id ~wiring envelope with
+         | Patchbay_passage.Delivered _ -> ()
+         | _ -> Alcotest.fail "the panel should start")
+    | _ -> Alcotest.fail "one input cable starts this panel"
+  in
+  let emit = Patchbay_routing.emit_for_panel ~config in
+  let refuse ~patch_id:_ ~happened_at:_ ~outcome:_ _ = Error "delivery interrupted" in
+  dispatch ~emit:refuse "first";
+  put "left" "alpha" "Revised review";
+  Queue.take pending ();
+  Alcotest.(check bool) "the first delivery is still owed" true
+    (List.is_empty (queued_events ~config "alpha"));
+  Host.publish_owed ~config ~emit;
+  Alcotest.(check int) "the original patch receives the replay" 1
+    (List.length (queued_events ~config "alpha"));
+  dispatch ~emit "next";
+  Queue.take pending ();
+  Alcotest.(check (list (triple (list string) string string))) "each call uses its captured seats"
+    [ ["read"], "Original review", "default-at-dispatch";
+      ["read"], "Revised review", "default-at-dispatch" ]
+    (List.rev !seen);
+  Alcotest.(check int) "one answer for each question" 2
+    (List.length (queued_events ~config "alpha"));
+  check_rows "the other patch has the same panel name but receives neither answer"
+    [] (queued_events ~config "beta")
+
 (* A deliberation of a check run's end reads the run in the record of check
    runs: the sentence the Keeper that started it was told, and the files it
    checked. A run the record does not hold gives it nothing to judge, so none
@@ -201,7 +325,7 @@ let test_a_deliberation_of_a_check_end_reads_its_run () =
          }));
   let asked, ground = answering_ground () in
   let ended = ref [] in
-  let emit ~happened_at:(_ : float) ~outcome (envelope : S.trigger_envelope) =
+  let emit ~patch_id:_ ~happened_at:(_ : float) ~outcome (envelope : S.trigger_envelope) =
     ended := (envelope.fact, outcome) :: !ended;
     Ok ()
   in
@@ -209,7 +333,7 @@ let test_a_deliberation_of_a_check_end_reads_its_run () =
     match
       Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
         ~headline:"The check stopped." ~patch_id:"p" ~cable_id:"c"
-        ~preset:(slug "council") ~graph:None
+        ~wiring:(panel_wiring ())
         { event_id
         ; source = FC.Mod_group (slug "page-desk")
         ; subject_key = task_id
@@ -299,14 +423,14 @@ let test_a_fusion_refusal_does_not_stall_later_task_rows () =
   write_raw
     (Filename.concat (Filename.concat config_root "patches")
        "fusion-refusal.toml")
-    "[patch]\nname = \"Fusion Refusal\"\ndescription = \"\"\nenabled = true\n\
-     operator_authority = true\n\n\
-     [[cables]]\nid = \"c-fusion\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-     to = \"fusion:trio.in.deliberate\"\nwake = \"now\"\nwhen = \"any\"\n\
-     exclude_actor = false\n\n\
-     [[cables]]\nid = \"c-watch\"\nfrom = \"domain:tasks.out.task_created\"\n\
-     to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
-     exclude_actor = false\n";
+    (panel_text ~instructions:"Review the task." ~receiver:"alpha"
+     ^ {|
+[[cables]]
+id = "c-watch"
+from = "domain:tasks.out.task_created"
+to = "keeper:watcher.in.inbox"
+wake = "carry"
+|});
   let outbox_head () =
     Patchbay_task_input.head
       (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs

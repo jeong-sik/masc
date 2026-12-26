@@ -59,7 +59,7 @@ ego 를 live 레인의 세 번째 연결 방식 `ego` 로 둔다. 그 연결은 
 - live 레인은 "운영자의 로그인을 가진 브라우저"다. ego 공간은 운영자 프로필의 로그인을 쓴다. 뜻이 같다.
 - browser Add-on worker 는 이미 호스트 프로세스로 돌고, `[browser.live.bidi]` 의 Keeper Firefox 를 띄워 BiDi 연결로 붙인다. ego 연결도 같은 자리에서 `ego-browser nodejs` 를 부른다.
 - Keeper 는 지금처럼 BrowserTabs·BrowserRead·BrowserInteract·BrowserAct·BrowserGoto 를 부른다. 샌드박스는 그대로다.
-- 연결 방식마다 할 수 있는 일은 `Browser_lane.live_transport_serves` 표 한 곳에 적는다. 모든 칸을 적어야 컴파일된다.
+- 이 연결이 할 수 있는 일은 `Browser_capabilities.support` 표 한 곳에 적는다. 모든 동작을 적어야 컴파일된다.
 - live 는 운영자와 같은 신뢰 수준이다. ego 연결에 따로 허용 목록을 두지 않는다. browser 도구를 부를 수 있는 Keeper 는 BiDi·확장 연결처럼 이 연결도 쓴다. 공간이 운영자 프로필의 로그인을 그대로 쓰므로, 그 Keeper 는 운영자가 로그인한 사이트 모두에 닿는다.
 - 이동은 절대 http(s) 주소만 받는다. loopback 과 사설 주소는 BiDi 연결처럼 막지 않는다.
 
@@ -90,7 +90,7 @@ ego 를 live 레인의 세 번째 연결 방식 `ego` 로 둔다. 그 연결은 
 | `tab_listing` | `task.tabs()` | 한다 |
 | `text_read`, `element_inventory`, `scene_read` | `page.evaluate` 로 `Browser_page_script`·`Browser_scene_script` 를 그대로 실행 | 한다. selector 와 `within` 이 다른 연결과 같은 뜻이 된다 |
 | `viewport_capture` | `page.screenshot()` 파일을 읽어 base64, 앞뒤로 `info()` 비교 | 한다 |
-| `accessibility_snapshot` | `page.snapshot()`(viewport), `{scope: "full_page"}`, `{scope: "subtree", root: "@12"}`. 글을 `maxChars` 에서 자르되 서로게이트 쌍은 쪼개지 않는다 | 한다(BrowserRead `mode=snapshot`). ego 연결만 한다. 프레임 읽기(`read_frames`)도 이 길이다: viewport snapshot 이 iframe 내용을 담고, 그 iframe 의 ref 를 root 로 한 subtree 가 한 프레임을 읽는다. 읽기의 `framePath` 와 `mode=frames` 는 peer 에 오기 전 live 전송 역량 검사에서 `live_transport_unsupported` 로 거절된다. snapshot 을 쓰는 길은 도구 설명과 가이드가 알려 준다 |
+| `accessibility_snapshot` | `page.snapshot()`(viewport), `{scope: "full_page"}`, `{scope: "subtree", root: "@12"}`. 글을 `maxChars` 에서 자르되 서로게이트 쌍은 쪼개지 않는다 | 한다(BrowserRead `mode=snapshot`). ego 연결만 한다. 프레임 읽기(`read_frames`)도 이 길이다: viewport snapshot 이 iframe 내용을 담고, 그 iframe 의 ref 를 root 로 한 subtree 가 한 프레임을 읽는다. snapshot 을 쓰는 길은 도구 설명과 가이드가 알려 준다 |
 | `dom_interaction` | selector click·fill·hover·double_click·select_option은 Ego의 `page.click/fill/hover/dblclick/selectOption`에 그대로 보낸다. Ego가 locator·actionability·자동 스크롤·iframe/shadow 탐색을 맡는다 | selector는 Ego SDK 문법이다. selectOption은 `{value}` 또는 그 배열로 정확한 값을 전달하며 native programmatic selection을 따른다(비활성 option도 선택 가능). scene node, 문서 전체 scroll, 직접 href 이동만 공통 DOM 어댑터를 쓴다 |
 | `snapshot_target_input` | snapshot ref·role·text를 Ego locator로 바꾸어 `page.click/fill/hover/dblclick`에 보낸다. 별도 `waitForSelector`를 덧붙이지 않는다 | 소유·대화상자·관측 URL 검사는 native 메서드 진입 전에 한다. native 메서드가 실패하면 이미 입력됐을 수 있어 결과 모름이며 재실행하지 않는다. popup·dialog 영수증과 탭의 위치를 돌려준다 |
 | `native_workflow` | BrowserInteract `action=workflow`가 native Page 입력·이동·wait와 마지막 snapshot을 한 broker 명령으로 실행한다. selector와 대기는 Ego가 처리한다 | 최초 expectedUrl과 순서가 정해진 steps를 받으며 메서드별 native `options`를 SDK에 전달한다. `selectionJson`은 string/object/array/null 선택을 보존한다. 호스트의 누적 명령 타이머를 더하지 않는다. 실패·dialog·제어권 상실에서 멈추고 completed 진행을 보존한다. 드래그 실패 뒤 해제를 합성하지 않는다. 좌표 기반 `page.drag`는 workflow 메서드에 없다. 해제 미확인은 추가 입력을 막는다. 입력 결과 불확실 시 전체 재실행하지 않는다. 임의 host JavaScript는 노출하지 않는다 |
@@ -107,7 +107,7 @@ ego 를 live 레인의 세 번째 연결 방식 `ego` 로 둔다. 그 연결은 
 | 드래그 | selector 간 `drag_to`는 `page.dragAndDrop` | 한다. 좌표·scene node·waypoint 드래그는 받지 않는다 |
 | 터치, 줌, 뷰포트 | 이 연결에서 아직 지원하지 않는다 | 다음 단계 |
 
-ego 만의 읽기는 연결 방식 표의 기능 `accessibility_snapshot` 으로 둔다. BrowserRead `mode=snapshot` 이 ego 스냅샷을 그대로 돌려주고, 줄마다 붙은 ref(`ref=12`)는 그 순간의 페이지를 가리킨다. BrowserInteract 의 click·fill·hover·double_click은 그 ref 나 role·글을 `target` 으로 받는다(`snapshot_target_input`). Ego 연결의 `selector`와 `target`은 Ego 자신의 locator 뜻을 따른다. `target`은 다른 연결에서 효과 전에 거절한다. 페이지가 바뀌거나 입력한 뒤, 또는 ego 가 Stale/Unknown ref 를 거절하면 새 snapshot 을 읽는다. ref 수명과 문서 식별은 ego 의 고유 registry 가 맡고 MASC 가 다시 구현하지 않는다. URL 검사는 native 메서드를 호출하기 전 관측이며, 메서드 내부 대기·입력과 원자적인 검사는 아니다.
+ego 만의 읽기는 `read_snapshot` 동작으로 둔다. BrowserRead `mode=snapshot` 이 ego 스냅샷을 그대로 돌려주고, 줄마다 붙은 ref(`ref=12`)는 그 순간의 페이지를 가리킨다. BrowserInteract 의 click·fill·hover·double_click은 그 ref 나 role·글을 `target` 으로 받는다(`snapshot_target_input`). Ego 연결의 `selector`와 `target`은 Ego 자신의 locator 뜻을 따른다. `target`은 다른 연결에서 효과 전에 거절한다. 페이지가 바뀌거나 입력한 뒤, 또는 ego 가 Stale/Unknown ref 를 거절하면 새 snapshot 을 읽는다. ref 수명과 문서 식별은 ego 의 고유 registry 가 맡고 MASC 가 다시 구현하지 않는다. URL 검사는 native 메서드를 호출하기 전 관측이며, 메서드 내부 대기·입력과 원자적인 검사는 아니다.
 
 ### 사람에게 넘기기
 
@@ -121,7 +121,6 @@ ego 만의 읽기는 연결 방식 표의 기능 `accessibility_snapshot` 으로
 - 둘 다 탭이 없는 공간 단위 동작이다. `open_tab` 처럼 관측한 `clientId` 가 꼭 있어야 한다.
 - 모든 스크립트의 틀이 `taskSpace()` 바로 뒤에 `task.ownership` 을 본다. `agent` 가 아니면 그 명령을 행동 전에 거절한다(`before: true`). 운영자가 ego 화면에서 직접 가져간 공간도 같다. 거절 문장은 `take_over` 를 운영자가 끝났다고 말한 뒤에만 쓰라고 알린다.
 - `take_over` 만 반대로 `agent` 일 때 거절한다. 되찾을 것이 없어서다.
-- 연결 방식 표의 기능은 `operator_handoff` 이고, `ego_task_space` 만 한다.
 
 ## 6. 실패
 
@@ -171,7 +170,7 @@ Goal별 Space 자동 생성·저장·재개 관리와는 구분한다.
 ## 8. 검사
 
 - 가짜 `ego-browser`: 세션 루프의 소켓에 붙어, 받은 스크립트 맨 위의 표지 주석(`// masc-ego: tabs.list` 등)을 읽고 정해진 답을 내는 실행 파일. worker 의 연결·탭 번호·실패 분류와, 프로세스 하나가 명령을 모두 실행하는지를 이걸로 본다.
-- 표 검사: `test_browser_lane` 의 연결 방식 표 검사에 `ego` 열을 더한다.
+- 표 검사: `test_browser_task_capabilities` 가 ego 연결이 하는 동작을 모두 적는다.
 - 실제 ego: 샌드박스 밖에서 example.com 과 고정 fixture 페이지로 목록·읽기·클릭·이동·닫기를 돈다. 결과는 PR 본문에 적는다.
 - live: 운영자 승인 뒤 Keeper 가 BrowserTabs 로 ego 연결을 보고 Slack 채널 하나를 읽는다.
 

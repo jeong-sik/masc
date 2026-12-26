@@ -268,9 +268,7 @@ val input_status : t -> Browser_ego_input.status
     [page.act] [stop_loading] recovers the exact cached managed Page through
     native Page.stopLoading, without Page observation or URL preflight. It
     preserves uncertain input and never reports document readiness or release.
-    Normal Space ownership and command serialization still apply.
-    Verbs this connection does not serve are refused before any effect; selection
-    refuses them earlier ({!Browser_lane.live_transport_serves}). *)
+    Normal Space ownership and command serialization still apply. *)
 val dispatch
   :  ?command_id:string
   -> ?actor:string

@@ -414,152 +414,11 @@ let verb_json = function
     `Assoc ["verb", `String "page.act"; "args", Browser_action.to_json action]
 ;;
 
-(* Two different questions, two different classifications, both exhaustive
-   over the closed verb set:
-
-   - [verb_is_read]: does this leave browser content unchanged? Interaction
-     and navigation are writes.
-   - [live_capability]: what does this ask of the operator's browser, if it
-     may run there at all? Readers and explicit-tab interactions are
-     supported. *)
+(* Does this leave browser content unchanged? Interaction and navigation are
+   writes. *)
 let verb_is_read = function
   | Tabs_list | Page_read _ | Page_document _ | Page_elements _ | Page_capture _ | Page_scene _ | Page_snapshot _ | Page_context _ | Page_downloads _ | Page_cookies _ | Page_network _ | Page_console _ -> true
   | Page_goto _ | Page_act _ | Page_interact _ | Page_native_workflow _ -> false
-
-(* What the live lane asks of the operator's browser, named by what the
-   connection must be able to do there. The two live transports reach the
-   browser differently and each serves a different part of this list;
-   [live_transport_serves] is the one place that says which. *)
-type live_capability =
-  | Tab_listing
-  | Text_read
-  | Document_source
-  | Element_inventory
-  | Viewport_capture
-  | Scene_read
-  | Accessibility_snapshot
-  | Snapshot_target_input
-  | Native_workflow
-  | Page_recovery
-  | Dom_interaction
-  | Point_click
-  | Point_scroll
-  | Trusted_hover
-  | Trusted_drag
-  | Trusted_double_click
-  | Trusted_button_click
-  | Touch_input
-  | Trusted_keyboard
-  | Viewport_resize
-  | Tab_activation
-  | Tab_history
-  | Tab_navigation
-  | Tab_closing
-  | Tab_creation
-  | Dialog_read
-  | Dialog_answer
-  | Operator_handoff
-  | Page_management
-  | Download_listing
-  | File_upload
-  | Environment_emulation
-  | Request_blocking
-  | Storage_listing
-  | Request_listing
-  | Console_reading
-  | Cookie_writing
-[@@deriving enumerate]
-
-let live_capability_to_wire = function
-  | Tab_listing -> "tab_listing"
-  | Text_read -> "text_read"
-  | Document_source -> "document_source"
-  | Element_inventory -> "element_inventory"
-  | Viewport_capture -> "viewport_capture"
-  | Scene_read -> "scene_read"
-  | Accessibility_snapshot -> "accessibility_snapshot"
-  | Snapshot_target_input -> "snapshot_target_input"
-  | Native_workflow -> "native_workflow"
-  | Page_recovery -> "page_recovery"
-  | Operator_handoff -> "operator_handoff"
-  | Page_management -> "page_management"
-  | Dom_interaction -> "dom_interaction"
-  | Point_click -> "point_click"
-  | Point_scroll -> "point_scroll"
-  | Trusted_hover -> "trusted_hover"
-  | Trusted_drag -> "trusted_drag"
-  | Trusted_double_click -> "trusted_double_click"
-  | Trusted_button_click -> "trusted_button_click"
-  | Touch_input -> "touch_input"
-  | Trusted_keyboard -> "trusted_keyboard"
-  | Viewport_resize -> "viewport_resize"
-  | Tab_activation -> "tab_activation"
-  | Tab_history -> "tab_history"
-  | Tab_navigation -> "tab_navigation"
-  | Tab_closing -> "tab_closing"
-  | Tab_creation -> "tab_creation"
-  | Dialog_read -> "dialog_read"
-  | Dialog_answer -> "dialog_answer"
-  | Download_listing -> "download_listing"
-  | File_upload -> "file_upload"
-  | Environment_emulation -> "environment_emulation"
-  | Request_blocking -> "request_blocking"
-  | Storage_listing -> "storage_listing"
-  | Request_listing -> "request_listing"
-  | Console_reading -> "console_reading"
-  | Cookie_writing -> "cookie_writing"
-;;
-
-let live_capability_of_wire raw =
-  List.find_opt
-    (fun capability -> String.equal (live_capability_to_wire capability) raw)
-    all_of_live_capability
-;;
-
-let live_capability_of_interaction = function
-  | Activate_tab -> Tab_activation
-  | Set_viewport _ -> Viewport_resize
-  | Double_click _ | Double_click_at _ -> Trusted_double_click
-  | Type_text _ | Press_key _ -> Trusted_keyboard
-  | Click _ | Fill _ | Select_option _ | Scroll _ | Follow_link _ | Click_node _ | Fill_node _ -> Dom_interaction
-  | Click_target _ | Fill_target _ | Hover_target _ | Double_click_target _ -> Snapshot_target_input
-  | Click_at {button = Pointer.Primary; _} -> Point_click
-  | Click_at {button = Pointer.Middle | Pointer.Secondary; _} -> Trusted_button_click
-  | Scroll_at _ -> Point_scroll
-  | Hover _ | Hover_at _ -> Trusted_hover
-  | Drag_to _ -> Trusted_drag
-  | Tap_at _ | Swipe _ -> Touch_input
-;;
-
-let live_capability = function
-  | Tabs_list -> Tab_listing
-  | Page_read _ -> Text_read
-  | Page_document _ -> Document_source
-  | Page_elements _ -> Element_inventory
-  | Page_capture {options=None;_} -> Viewport_capture
-  | Page_capture {options=Some _;_} -> Native_workflow
-  | Page_scene _ -> Scene_read
-  | Page_native_workflow _ -> Native_workflow
-  | Page_snapshot _ -> Accessibility_snapshot
-  | Page_interact { action; _ } -> live_capability_of_interaction action
-  | Page_act (Action.Open_tab _) -> Tab_creation
-  | Page_act (Action.Control (Action.Hand_off | Action.Take_over | Action.Space_status | Action.List_spaces | Action.Finish_space _ | Action.Wait_for_control _)) -> Operator_handoff
-  | Page_act (Action.Control (Action.Adopt_tab _|Action.Release_tab _)) -> Page_management
-  | Page_act (Action.On_tab {interaction = (Action.Back | Action.Forward | Action.Reload); _}) -> Tab_history
-  | Page_act (Action.On_tab {interaction = Action.Stop_loading; _}) -> Page_recovery
-  | Page_act (Action.On_tab {interaction = Action.Close_tab; _}) -> Tab_closing
-  | Page_goto _ -> Tab_navigation
-  | Page_act (Action.On_tab {interaction = (Action.Accept_dialog _ | Action.Dismiss_dialog); _}) -> Dialog_answer
-  | Page_downloads _ -> Download_listing
-  | Page_cookies _ -> Storage_listing
-  | Page_network _ -> Request_listing
-  | Page_console _ -> Console_reading
-  | Page_context _ -> Dialog_read
-  | Page_act (Action.On_tab {interaction = Action.Upload _; _}) -> File_upload
-  | Page_act (Action.On_tab {interaction = (Action.Set_emulation _ | Action.Clear_emulation); _}) -> Environment_emulation
-  | Page_act (Action.On_tab {interaction = (Action.Block_requests _ | Action.Unblock_requests); _}) -> Request_blocking
-  | Page_act (Action.On_tab {interaction = (Action.Set_cookie _ | Action.Delete_cookie _); _}) -> Cookie_writing
-;;
 
 type issued = { id : string; verb_json : Yojson.Safe.t }
 
@@ -610,7 +469,7 @@ let client_id_of_string value =
   match Uuidm.of_string value with
   | Some id when String.equal (Uuidm.to_string id) value -> Ok id
   | _ -> Error "invalid_client_id"
-type live_transport = Ego_task_space [@@deriving enumerate]
+type live_transport = Ego_task_space
 let live_reply_policy transport verb = match transport with
   | Ego_task_space -> ego_reply_policy verb
 let live_transport_to_string = function
@@ -618,39 +477,6 @@ let live_transport_to_string = function
 let live_transport_of_string = function
   | "ego_task_space" -> Ok Ego_task_space
   | _ -> Error "unsupported_browser_transport"
-
-(* Which live work each transport serves. Every pair is spelled out, so a new
-   capability or transport does not compile until this table answers for it.
-
-   The ego connection runs fixed scripts in one ego lite task space
-   (RFC-browser-live-ego). It reads that space's pages, their document source
-   included, with the same page scripts as the other connections, and opens,
-   moves and closes only the pages an agent opened there. It hands its space
-   to the operator and takes it back, lists downloads saved into the worker's
-   own folder, sets files on their file inputs from the worker's upload
-   copies, and sets a page's viewport, location, locale and time zone, and
-   the hosts its subresource requests may not reach, through CDP settings
-   that last as long as the ego SDK process. It lists the names of the
-   cookies, web storage keys and IndexedDB databases a page sees, never a
-   value, the requests a page made, with no header value, cookie, body
-   or query value, and what a page wrote to its console. It sets and
-   deletes a page's cookies in the operator's ego profile. It taps and
-   swipes with CDP touch events and no touch emulation;
-   test_browser_ego_peer holds its column to what Browser_ego_peer does. *)
-let live_transport_serves transport capability =
-  match transport, capability with
-  | Ego_task_space, (Tab_listing | Text_read | Document_source | Element_inventory | Viewport_capture | Scene_read
-                    | Tab_creation | Tab_navigation | Tab_closing | Dom_interaction | Point_click
-                    | Point_scroll | Trusted_hover | Trusted_double_click | Trusted_button_click
-                    | Trusted_drag | Trusted_keyboard | Tab_history | Accessibility_snapshot | Dialog_read | Dialog_answer
-                    | Snapshot_target_input | Native_workflow | Page_recovery | Operator_handoff | Page_management | Download_listing | File_upload | Tab_activation
-                    | Viewport_resize | Environment_emulation | Request_blocking | Storage_listing | Request_listing | Console_reading
-                    | Cookie_writing | Touch_input) -> true
-;;
-
-let live_transports_serving capability =
-  List.filter (fun transport -> live_transport_serves transport capability) all_of_live_transport
-;;
 
 type ego_space = { id : int; name : string }
 let ego_space_to_json (space : ego_space) = `Assoc ["id",`Int space.id;"name",`String space.name]
@@ -911,10 +737,6 @@ type selection_error =
   | No_live_client
   | Selected_client_disconnected of client_id
   | Ambiguous_clients of client_id list
-  (* The chosen browser is connected, and its connection does not serve this
-     work. Another connection may: that is the caller's next choice. *)
-  | Transport_unsupported of
-      { client_id : client_id; transport : live_transport; capability : live_capability }
 
 (* The refusal's name without its details: what a reader of a recorded
    rejection recovers from the code. *)
@@ -924,7 +746,6 @@ type selection_case =
   | No_live_client_case
   | Selected_client_disconnected_case
   | Ambiguous_clients_case
-  | Transport_unsupported_case
 [@@deriving enumerate]
 
 let selection_case = function
@@ -933,7 +754,6 @@ let selection_case = function
   | No_live_client -> No_live_client_case
   | Selected_client_disconnected _ -> Selected_client_disconnected_case
   | Ambiguous_clients _ -> Ambiguous_clients_case
-  | Transport_unsupported _ -> Transport_unsupported_case
 
 let selection_case_code = function
   | Lane_off_case -> "browser_lane_off"
@@ -941,7 +761,6 @@ let selection_case_code = function
   | No_live_client_case -> "no_live_client"
   | Selected_client_disconnected_case -> "selected_client_disconnected"
   | Ambiguous_clients_case -> "ambiguous_browser_clients"
-  | Transport_unsupported_case -> "live_transport_unsupported"
 
 let selection_case_of_code code =
   List.find_opt (fun case -> String.equal (selection_case_code case) code) all_of_selection_case
@@ -967,22 +786,6 @@ let choice_case_code = function
 
 let selection_error_message = function
   | Activity_rejected rejection -> activity_rejection_message rejection
-  | Transport_unsupported { transport; capability; _ } as error ->
-    (* The refusal already names the transport that did not serve the
-       capability, so the remedy must name the *other* connections that do.
-       Listing the reported transport again produced "this browser is
-       connected over ego_task_space, which does not serve touch_input; a
-       ego_task_space connection does" -- one sentence contradicting
-       itself. With one transport left over nothing, the sentence says so. *)
-    let serving = match
-      List.filter (fun other -> other <> transport) (live_transports_serving capability)
-    with
-      | [] -> "no other connection serves it"
-      | transports ->
-        "a " ^ String.concat " or " (List.map live_transport_to_string transports) ^ " connection does" in
-    Printf.sprintf "%s: this browser is connected over %s, which does not serve %s; %s"
-      (selection_error_code error) (live_transport_to_string transport)
-      (live_capability_to_wire capability) serving
   | (No_live_client | Selected_client_disconnected _ | Ambiguous_clients _) as error ->
     selection_error_code error
 
@@ -1118,9 +921,7 @@ let hold_client ~client_id =
           else (client.liveness <- Worker_held; Ok ())))
 (* A browser whose lease ended after its target was resolved is the same
    selection failure as naming it when it had already gone, so the caller
-   answers both from one place. Work this connection's transport does not
-   serve is a selection failure too: nothing is queued, and another
-   connection is the remedy. *)
+   answers both from one place. *)
 type live_issue_admission =
   | Admitted
   | Refused_admission of answer
@@ -1131,10 +932,6 @@ let issue_live_with ~activity_check ?actor ?(only_if_idle = false) client ~verb 
   | Some refusal -> Ok refusal
   | None -> if not (connected client) then
     Error (Selected_client_disconnected client.info.client_id)
-  else let capability = live_capability verb in
-  if not (live_transport_serves client.info.transport capability) then
-    Error (Transport_unsupported
-      { client_id = client.info.client_id; transport = client.info.transport; capability })
   else
     Eio.Switch.run (fun sw ->
       let policy = live_reply_policy client.info.transport verb in

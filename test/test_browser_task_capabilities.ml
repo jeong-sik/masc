@@ -20,7 +20,7 @@ let test_required_actions_schema_lists_every_operation () =
 
 let test_bound_request_keeps_its_browser () =
   check bool "bound automatic request cannot be reselected by capabilities" true
-    (Selection.choose ~required_actions:[Cap.Type_text] ~verb:Lane.Tabs_list ~bound:true
+    (Selection.choose ~required_actions:[Cap.Type_text] ~bound:true
        ~snapshot:{live_activity=Lane.Enabled;live_clients=[];live_space_presence=[]}
        Selection.Automatic
       = Error Selection.Binding_required)
@@ -52,8 +52,8 @@ let snapshot () : Selection.snapshot =
   {live_activity=Lane.Enabled;live_clients=clients;
    live_space_presence=List.filter_map (fun (info:Lane.client_info) -> Option.map (fun (space:Lane.ego_space) ->
      info.client_id,{Masc.Browser_ego_space_observation.space_id=space.id;observed_at=0.;state=Present}) info.space) clients}
-let automatic ?(verb=Lane.Tabs_list) names =
-  Selection.choose ~required_actions:(operations names) ~verb ~bound:false
+let automatic names =
+  Selection.choose ~required_actions:(operations names) ~bound:false
     ~snapshot:(snapshot ()) Selection.Automatic
 let chosen = function
   | Ok (selected : Selection.selected) -> Some selected.route
@@ -68,7 +68,7 @@ let none_serves = function
    other browser tests use answers commands itself, so it never runs this. *)
 let admitted names route =
   let snapshot=snapshot () in
-  match Selection.choose ~required_actions:(operations names) ~verb:Lane.Tabs_list ~bound:false ~snapshot
+  match Selection.choose ~required_actions:(operations names) ~bound:false ~snapshot
           (Selection.Exact route) with
   | Error error -> Error error
   | Ok selected ->
@@ -82,9 +82,8 @@ let unsupported = function
 
 let test_task_choice () = with_browsers (fun ~ego ->
   (* #49295 gave the ego connection tap_at/swipe, so Cap.support says Touch is
-     served there (lib/browser_capabilities.ml:266-271) and this file's own
-     test_touch_table asserts the same at "ego sends touch". A touch-only
-     request therefore chooses that connection instead of finding none. *)
+     served there. A touch-only request therefore chooses that connection
+     instead of finding none. *)
   check bool "touch chooses the ego connection" true
     (chosen (automatic ["touch"]) = live ego);
   check bool "hover and typing choose the ego connection" true
@@ -102,9 +101,7 @@ let test_impossible_and_explicit () = with_browsers (fun ~ego ->
   (* An explicit route skips the capability filter in [choose] and reaches
      [Selection.require] for the missing set, so this is the one place that
      asserts Unsupported_required_actions affirmatively. The ego connection
-     serves touch since #49295 (lib/browser_capabilities.ml:266-271), and it
-     has no browser zoom (lib/browser_capabilities.ml:194-197), which the
-     two assertions above already rely on. *)
+     has no browser zoom, which the two assertions above already rely on. *)
   check bool "an explicit ego connection that cannot zoom is refused, not replaced" true
     (unsupported (admitted ["page_zoom"] (Lane.Live_route (Some ego.client_id)))))
 
@@ -153,125 +150,41 @@ let test_invalid_required_actions_reach_no_browser () =
     (command ["lane",`String "live";"clientId",`String raw_id;"command",Lane.verb_json Lane.Tabs_list]
      = Ok (Lane.Live_route (Some client_id),Lane.Tabs_list))
 
-let test_button_click_table () =
-  let reaches backend operation = match Cap.support backend operation with
-    | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false in
-  List.iter (fun operation ->
-    check bool (Cap.operation_name operation ^ " on ego") true
-      (reaches (Cap.Connected Lane.Ego_task_space) operation);
-    check bool (Cap.operation_name operation ^ " is not claimed for Safari") false
-      (reaches Cap.Safari_unavailable operation);
-    match Cap.support (Cap.Connected Lane.Ego_task_space) operation with
-    | Cap.Conditional {invocation;_} ->
-      check bool (Cap.operation_name operation ^ " is invoked through click_at") true
-        (invocation.action = Some "click_at" && invocation.tool = Cap.Interact)
-    | Cap.Available _ | Cap.Unsupported _ -> fail "a button click is conditional on an observed point")
-    [Cap.Right_click; Cap.Middle_click]
+(* What a Keeper calls for an operation whose name is not the call's own.
+   [test_ego_table] says which operations are served at all. *)
+let test_invocations () =
+  List.iter (fun (operation,tool,action,mode) ->
+    match Cap.support Lane.Ego_task_space operation with
+    | Cap.Conditional {invocation;constraints=_::_} ->
+      check bool (Cap.operation_name operation ^ " names its call") true
+        (invocation = {Cap.tool;action;mode})
+    | Cap.Conditional {constraints=[];_} | Cap.Available _ | Cap.Unsupported _ ->
+      failf "%s is served under conditions" (Cap.operation_name operation))
+    [ Cap.Right_click, Cap.Interact, Some "click_at", None
+    ; Cap.Middle_click, Cap.Interact, Some "click_at", None
+    ; Cap.Html5_drop, Cap.Interact, Some "drag_to", None
+    ; Cap.Select_option, Cap.Interact, Some "select_option", None
+    ; Cap.Close_tab, Cap.Act, Some "close_tab", None
+    ; Cap.Stop_loading, Cap.Act, Some "stop_loading", None
+    ; Cap.Intercept_network, Cap.Act, Some "block_requests", None
+    ; Cap.Write_storage, Cap.Act, Some "set_cookie", None
+    ; Cap.Read_dialog, Cap.Read, None, Some "dialog"
+    ; Cap.Read_storage, Cap.Read, None, Some "cookies"
+    ; Cap.Read_network, Cap.Read, None, Some "network"
+    ; Cap.Read_console, Cap.Read, None, Some "console" ]
 
-let test_resize_viewport_table () =
-  let reaches backend = match Cap.support backend Cap.Resize_viewport with
-    | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false in
-  check bool "ego sets the page viewport through its CDP session" true (reaches (Cap.Connected Lane.Ego_task_space));
-  check bool "Safari does not" false (reaches Cap.Safari_unavailable)
-
-let test_tab_history_and_close_table () =
-  let reaches backend operation = match Cap.support backend operation with
-    | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false in
-  List.iter (fun operation ->
-    check bool (Cap.operation_name operation ^ " on ego") true (reaches (Cap.Connected Lane.Ego_task_space) operation);
-    check bool (Cap.operation_name operation ^ " is not claimed for Safari") false (reaches Cap.Safari_unavailable operation))
-    [Cap.Back; Cap.Forward; Cap.Reload; Cap.Close_tab]
-
-let test_touch_table () =
-  let reaches backend = match Cap.support backend Cap.Touch with
-    | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false in
-  check bool "ego sends touch" true (reaches (Cap.Connected Lane.Ego_task_space));
-  check bool "Safari has no touch" false (reaches Cap.Safari_unavailable)
-
-let test_select_option_table () =
-  let invocation backend = match Cap.support backend Cap.Select_option with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.action)
-    | Cap.Unsupported _ -> None in
-  List.iter (fun (label,backend) ->
-    check bool (label ^ " selects through BrowserInteract") true
-      (invocation backend = Some (Cap.Interact, Some "select_option")))
-    ["ego",Cap.Connected Lane.Ego_task_space];
-  check bool "Safari has no select" true (invocation Cap.Safari_unavailable = None)
-
-let test_list_windows_table () =
-  let reaches backend = match Cap.support backend Cap.List_windows with
-    | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false in
-  check bool "ego names each tab's window" true (reaches (Cap.Connected Lane.Ego_task_space));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") false (reaches backend))
-    ["Safari",Cap.Safari_unavailable]
-
-let test_intercept_network_table () =
-  let invocation backend = match Cap.support backend Cap.Intercept_network with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.action)
-    | Cap.Unsupported _ -> None in
-  check bool "ego blocks requests through BrowserAct" true
-    (invocation (Cap.Connected Lane.Ego_task_space) = Some (Cap.Act, Some "block_requests"));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") true (invocation backend = None))
-    ["Safari",Cap.Safari_unavailable]
-
-let test_read_storage_table () =
-  let invocation backend = match Cap.support backend Cap.Read_storage with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.mode)
-    | Cap.Unsupported _ -> None in
-  check bool "ego lists cookie and storage names through BrowserRead" true
-    (invocation (Cap.Connected Lane.Ego_task_space) = Some (Cap.Read, Some "cookies"));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") true (invocation backend = None))
-    ["Safari",Cap.Safari_unavailable]
-
-let test_read_console_table () =
-  let invocation backend = match Cap.support backend Cap.Read_console with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.mode)
-    | Cap.Unsupported _ -> None in
-  check bool "ego reads a tab's console through BrowserRead" true
-    (invocation (Cap.Connected Lane.Ego_task_space) = Some (Cap.Read, Some "console"));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") true (invocation backend = None))
-    ["Safari",Cap.Safari_unavailable]
-
-let test_write_storage_table () =
-  let invocation backend = match Cap.support backend Cap.Write_storage with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.action)
-    | Cap.Unsupported _ -> None in
-  check bool "ego writes cookies through BrowserAct" true
-    (invocation (Cap.Connected Lane.Ego_task_space) = Some (Cap.Act, Some "set_cookie"));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") true (invocation backend = None))
-    ["Safari",Cap.Safari_unavailable]
-
-let test_read_network_table () =
-  let invocation backend = match Cap.support backend Cap.Read_network with
-    | Cap.Available invocation | Cap.Conditional {invocation; _} -> Some (invocation.Cap.tool, invocation.Cap.mode)
-    | Cap.Unsupported _ -> None in
-  check bool "ego lists a tab's requests through BrowserRead" true
-    (invocation (Cap.Connected Lane.Ego_task_space) = Some (Cap.Read, Some "network"));
-  List.iter (fun (label,backend) -> check bool (label ^ " does not") true (invocation backend = None))
-    ["Safari",Cap.Safari_unavailable]
-
-(* The catalog claims on an Ego connection only what its peer does
-   (Browser_lane.live_transport_serves Ego_task_space). Page operations retain
-   explicit conditions; the peer tests exercise their actual admission. *)
+(* The catalog claims on an Ego connection only what its peer does. Page
+   operations retain explicit conditions; the peer tests exercise their actual
+   admission. *)
 let test_ego_table () =
-  let backend = Cap.Connected Lane.Ego_task_space in
-  (match Cap.support backend Cap.Close_tab with
-   | Cap.Conditional {invocation={tool=Act;mode=None;action=Some "close_tab"};_} -> ()
-   | Cap.Available _|Cap.Conditional _|Cap.Unsupported _ -> fail "Ego closing must use its explicit close_tab action");
-  (match Cap.support backend Cap.Read_dialog with
-   | Cap.Conditional {invocation={tool=Read;mode=Some "dialog";action=None};_} -> ()
-   | Cap.Available _|Cap.Conditional _|Cap.Unsupported _ -> fail "Ego dialog metadata must use its explicit read mode");
-  (match Cap.support backend Cap.Html5_drop with
-   | Cap.Conditional {invocation={tool=Interact;mode=None;action=Some "drag_to"};_} -> ()
-   | Cap.Available _|Cap.Conditional _|Cap.Unsupported _ -> fail "Ego HTML5 drop must use the selector-to-selector drag_to");
-  let reachable = List.filter (fun operation -> match Cap.support backend operation with
+  let reachable = List.filter (fun operation -> match Cap.support Lane.Ego_task_space operation with
     | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false) Cap.operations in
   check (list string) "reads, capture, the tab list and its windows, its own tabs, their history, input, touch, dialogs, uploads and downloads on them, their viewport size, environment, blocked hosts, storage names, requests, console and cookie writes, and the space handed to the operator and back"
     ["list_tabs";"open_tab";"close_tab";"activate_tab";"list_windows";"navigate";"follow_link";"back";"forward";"reload";"stop_loading";"read_text";"read_html";"read_elements";"read_scene";"read_regions";"read_snapshot";"screenshot";"native_workflow";"click_snapshot_target";"fill_snapshot_target";
      "hover_snapshot_target";"double_click_snapshot_target";"click";"double_click";"right_click";"middle_click";"hover";"pointer_drag";"html5_drop";"scroll_page";"scroll_at";
      "fill";"type_text";"press_key";"key_chord";"select_option";"read_dialog";"accept_dialog";"dismiss_dialog";"hand_off";"take_over";"space_status";"list_spaces";"finish_space";"wait_for_control";"adopt_tab";"release_tab";"upload_file";"list_downloads";"resize_viewport";"touch";"emulate_environment";"intercept_network";"read_storage";"read_network";"read_console";"write_storage"]
     (List.map Cap.operation_name reachable);
-  List.iter (fun operation -> match Cap.support backend operation with
+  List.iter (fun operation -> match Cap.support Lane.Ego_task_space operation with
     | Cap.Conditional {constraints=_::_;_} -> ()
     | Cap.Conditional {constraints=[];_} | Cap.Available _ | Cap.Unsupported _ ->
       failf "%s needs explicit Ego Page conditions" (Cap.operation_name operation))
@@ -282,29 +195,6 @@ let test_ego_table () =
       [Cap.List_tabs; Cap.Open_tab; Cap.Space_status; Cap.List_spaces; Cap.Finish_space; Cap.Wait_for_control;
        Cap.Adopt_tab; Cap.Release_tab])) reachable)
 
-(* ego's own accessibility snapshot, and acting on the targets it names, are
-   claimed by the ego connection alone. *)
-let test_loading_recovery_table () =
-  List.iter (fun (backend, label, claimed) ->
-    check bool (label ^ " native loading recovery") claimed
-      (match Cap.support backend Cap.Stop_loading with
-       | Cap.Conditional {invocation; _} -> invocation.Cap.tool=Cap.Act && invocation.Cap.action=Some "stop_loading"
-       | Cap.Available _ -> fail "recovery must retain native Page authority constraints"
-       | Cap.Unsupported _ -> false))
-    [Cap.Connected Lane.Ego_task_space, "Ego", true;
-     Cap.Safari_unavailable, "Safari", false]
-
-let test_snapshot_table () =
-  List.iter (fun (backend, label, claimed) ->
-    List.iter (fun operation ->
-      check bool (label ^ (if claimed then " claims " else " does not claim ") ^ Cap.operation_name operation) claimed
-        (match Cap.support backend operation with
-         | Cap.Available _ | Cap.Conditional _ -> true | Cap.Unsupported _ -> false))
-      [Cap.Read_snapshot; Cap.Click_snapshot_target; Cap.Fill_snapshot_target;
-       Cap.Hover_snapshot_target; Cap.Double_click_snapshot_target])
-    [Cap.Connected Lane.Ego_task_space, "ego", true;
-     Cap.Safari_unavailable, "Safari", false]
-
 let test_native_input_admission_surface () =
   let schema=Tool_schemas_misc.browser_interact_schema in
   let methods=Yojson.Safe.Util.(schema.input_schema |> member "properties" |> member "steps"
@@ -314,7 +204,7 @@ let test_native_input_admission_surface () =
     (List.length (List.filter ((=) "keyboard.type") methods));
   List.iter (fun name -> check bool (name ^ " remains explicit") true (List.mem name methods))
     ["fill";"keyboard.insertText";"keyboard.paste";"keyboard.press";"dragAndDrop"];
-  (match Cap.support (Cap.Connected Lane.Ego_task_space) Cap.Type_text with
+  (match Cap.support Lane.Ego_task_space Cap.Type_text with
    | Cap.Conditional {invocation;constraints=_::_} ->
      check bool "typing remains an exact observed native interaction" true
        (invocation.Cap.tool=Cap.Interact && invocation.Cap.action=Some "type_text")
@@ -340,9 +230,8 @@ let test_native_input_admission_surface () =
    constraints only for an operation the caller named; an Available or
    Unsupported row never does. *)
 let test_constraints_follow_required_actions () =
-  let backend = Cap.Connected Lane.Ego_task_space in
   let rows constraints_for =
-    Yojson.Safe.Util.(Cap.to_json backend ~constraints_for |> member "operations" |> to_list) in
+    Yojson.Safe.Util.(Cap.to_json Lane.Ego_task_space ~constraints_for |> member "operations" |> to_list) in
   let name row = Yojson.Safe.Util.(row |> member "operation" |> to_string) in
   let listing constraints_for =
     List.filter_map (fun row -> match Yojson.Safe.Util.member "constraints" row with
@@ -364,20 +253,8 @@ let () = run "task-aware browser choice" ["scenarios",[
   test_case "an impossible combination lists candidates and an explicit browser is kept" `Quick
     test_impossible_and_explicit;
   test_case "invalid required actions reach no browser" `Quick test_invalid_required_actions_reach_no_browser;
-  test_case "right and middle click are claimed only where a button is pressed" `Quick test_button_click_table;
-  test_case "viewport resize is claimed only where a size can be set" `Quick test_resize_viewport_table;
-  test_case "history and close are claimed on every backend that acts on tabs" `Quick test_tab_history_and_close_table;
-  test_case "touch is claimed only where a touch pointer is sent" `Quick test_touch_table;
-  test_case "select_option is claimed where the shared script runs" `Quick test_select_option_table;
-  test_case "window listing is claimed only where tabs name their window" `Quick test_list_windows_table;
-  test_case "request blocking is claimed only on ego" `Quick test_intercept_network_table;
-  test_case "storage names are claimed only on ego" `Quick test_read_storage_table;
-  test_case "requests are claimed only on ego" `Quick test_read_network_table;
-  test_case "the console is claimed only on ego" `Quick test_read_console_table;
-  test_case "cookie writes are claimed only on ego" `Quick test_write_storage_table;
+  test_case "an operation names the call that serves it" `Quick test_invocations;
   test_case "an ego connection is claimed only for what its peer does" `Quick test_ego_table;
-  test_case "native loading recovery is exposed only by Ego" `Quick test_loading_recovery_table;
-  test_case "the ego snapshot is claimed by the ego connection alone" `Quick test_snapshot_table;
   test_case "native input availability is truthful and preflights the entire workflow" `Quick test_native_input_admission_surface;
   test_case "discovery schemas list every operation" `Quick test_required_actions_schema_lists_every_operation;
   test_case "constraints are listed only for the operations the caller named" `Quick test_constraints_follow_required_actions]]

@@ -163,13 +163,10 @@ let prepare_read json =
   | `Screenshot ->
       let* tab_id=tab request in prepared request (Screenshot (tab_id,options)) (B.Page_capture {tab_id;options})
   | `Downloads ->
-      (* A live connection that does not list downloads refuses at selection
-         (Browser_lane.live_transport_serves). *)
       let* ()=match request.route with Browser_selection.Exact (B.Live_route _) -> Ok ()
         | Automatic -> Error "downloads require an explicit live browser" in
       let* tab_id=tab request in prepared request Raw (B.Page_downloads {tab_id})
-  (* Names and attributes only, never a value. A connection that does not
-     list them refuses at selection (Browser_lane.live_transport_serves). *)
+  (* Names and attributes only, never a value. *)
   | `Cookies ->
       let* ()=match request.route with Browser_selection.Exact (B.Live_route _) -> Ok ()
         | Automatic -> Error "cookie and storage names require an explicit live browser" in
@@ -326,7 +323,7 @@ let restamp ~tool_name ~start_time : Tool_result.result -> Tool_result.result = 
   | Failed data -> Tool_result.Failed {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
 let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
   let annotate=Browser_binding.annotate receipt.binding in
-  let capability_fields=["browserCapabilities",C.to_json (Browser_binding.backend receipt.binding)
+  let capability_fields=["browserCapabilities",C.to_json (Browser_binding.transport receipt.binding)
       ~constraints_for:request.required_actions;
     "requiredActions",`List (List.map (fun action -> `String (C.operation_name action)) request.required_actions)] in
   (* The browser selection and the tabs come first, so a reader that stops early

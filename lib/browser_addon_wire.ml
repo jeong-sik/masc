@@ -228,15 +228,11 @@ let selection_error_to_json error =
     | B.Activity_rejected (B.Lane_off lane) -> ["lane", string (B.Lane_name.to_wire lane)]
     | B.Activity_rejected B.Activity_unavailable | B.No_live_client -> []
     | B.Selected_client_disconnected id -> ["clientId", string (B.client_id_to_string id)]
-    | B.Ambiguous_clients ids -> ["clients", `List (List.map (fun id -> string (B.client_id_to_string id)) ids)]
-    | B.Transport_unsupported {client_id;transport;capability} -> [
-        "clientId", string (B.client_id_to_string client_id);
-        "transport", string (B.live_transport_to_string transport);
-        "capability", string (B.live_capability_to_wire capability)] in
+    | B.Ambiguous_clients ids -> ["clients", `List (List.map (fun id -> string (B.client_id_to_string id)) ids)] in
   `Assoc (("error", string (B.selection_error_code error)) :: details)
 let selection_error_of_json value =
   let* fields = Json_decode_fields.object_fields ~context:"selection error" ~required:["error"]
-    ~optional:["lane";"clientId";"clients";"transport";"capability"] value in
+    ~optional:["lane";"clientId";"clients"] value in
   let* code = text_field fields "error" in
   let exact keys = Json_decode_fields.object_members ~context:"selection error" ~required:("error"::keys) fields in
   let id () = let* raw = text_field fields "clientId" in B.client_id_of_string raw in
@@ -253,11 +249,6 @@ let selection_error_of_json value =
       let* raw = required fields "clients" in
       let* ids = list (fun value -> let* raw = text value in B.client_id_of_string raw) raw in
       Ok (B.Ambiguous_clients ids)
-  | Some B.Transport_unsupported_case -> let* () = exact ["clientId";"transport";"capability"] in
-      let* client_id = id () in let* raw = text_field fields "transport" in
-      let* transport = B.live_transport_of_string raw in let* raw = text_field fields "capability" in
-      let* capability = Option.to_result ~none:"unknown browser capability" (B.live_capability_of_wire raw) in
-      Ok (B.Transport_unsupported {client_id;transport;capability})
 let answer_to_json = function
   | Error error -> `Assoc ["status", string "selection_error"; "error", selection_error_to_json error]
   | Ok answer -> let status, fields = match answer with

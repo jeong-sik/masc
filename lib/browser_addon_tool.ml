@@ -84,7 +84,7 @@ let refused ~start_time ~class_ detail = result ~start_time ~failure:(Some (clas
    choice between browsers is the caller's to make. *)
 let selection_failure_class = function
   | B.Activity_rejected _ | No_live_client | Selected_client_disconnected _ -> Tool_result.Dependency_unavailable
-  | Ambiguous_clients _ | Transport_unsupported _ -> Tool_result.Workflow_rejection
+  | Ambiguous_clients _ -> Tool_result.Workflow_rejection
 (* What the reply says happened. The class comes only from the reply's
    variant. A failure whose cause is only in words, which the model reads,
    stays Workflow_rejection with the effect its phase states: an answer from

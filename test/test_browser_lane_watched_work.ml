@@ -227,7 +227,8 @@ let test_only_native_ego_inputs_delegate_waits () =
     [Lane.Page_goto {url="https://example.test/";tab_id=Some 1};
      Lane.Page_act (Lane.Action.Open_tab "https://example.test/");
      Lane.Page_act (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Reload});
-     Lane.Page_act (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Stop_loading})];
+     Lane.Page_act (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Stop_loading});
+     Lane.Page_interact {tab_id=1;expected_url=Some "https://example.test/";action=Lane.Activate_tab}];
   verify Lane.Ego_task_space (Lane.Page_act (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Back})) Lane.Reply_window;
   verify Lane.Ego_task_space native_click Lane.Executor_owned;
   let guarded=Lane.Page_interact {tab_id=1;expected_url=None;action=Lane.Scroll {x=0;y=1}} in

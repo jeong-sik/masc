@@ -1,40 +1,73 @@
 // The words of a page, line by line as they were set. Runs inside the page.
 import type { Inside, Rect } from './inside.ts'
+import { setting, type Setting, type Tint } from './setting.ts'
 
-export interface Line {
-  /** Page coordinates in CSS pixels. */
-  readonly x: number; readonly y: number; readonly w: number; readonly h: number
-  readonly block: number
+/** Words in one colour and one size: a line of a text, or what stands in a field. */
+export interface Writing {
+  /** The place that a fault names: that of the block, or of the field. */
+  readonly at: string
+  /** That of the element that holds the words. */
+  readonly by: string
   readonly chars: number
   readonly text: string
   /** As it is drawn: a drawing that is shown at half its size halves its letters. */
   readonly size: number
   readonly weight: number
+  /** The box of the letters alone, in page coordinates in CSS pixels. The box of a line is taller and can be wider. */
+  readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  /** The part of it where they can be seen: in the box that they stand in, and before anything is scrolled. */
+  readonly view: Writing['ink']
+  /** Points that the letters cover, where they can be seen. None where they cannot be set again. */
+  readonly points: readonly Point[]
+  /** The same, where letters of another line stand so near that a picture does not tell whose they are. */
+  readonly mixed: readonly Point[]
+  /** Points beside the letters, clear of all of them. */
+  readonly blanks: readonly Point[]
+  /** How much the letters cover, in square px, where they can be seen. */
+  readonly area: number
+  /** Letters of a line that cannot be set again may stand here too. */
+  readonly crossed: boolean
+  /** The colour of the letters as it is written. */
+  readonly colour: string
+  /** What they are drawn in: their fill, and their outline where they have one. */
+  readonly tints: readonly [Tint, ...Tint[]]
+  /** They cast a shadow. */
+  readonly cast: boolean
+  /** Part of a picture of something, such as a drawn card or screen. */
+  readonly drawn: boolean
+  /** Part of a control that cannot be used. */
+  readonly idle: boolean
+  /** Something that stays on the screen lies over it, until the page is scrolled. */
+  readonly behind: boolean
+  /** It never stops moving, so the place where it stands says nothing. */
+  readonly rolls: boolean
+  /** How much of it shows before anything is scrolled, from 0 to 1. */
+  readonly within: number
+}
+export interface Line extends Writing {
+  /** In page coordinates in CSS pixels. */
+  readonly x: number; readonly y: number; readonly w: number; readonly h: number
+  readonly block: number
+  /** The row of its block that it stands in, counted from 0. */
+  readonly row: number
   readonly family: string
   /** Letter spacing in em. */
   readonly track: number
   readonly upper: boolean
-  /** The box of its letters alone. The box of the line is taller and can be wider. */
-  readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
-  /** Points that its letters cover, where they can be seen. None where the line cannot be set again. */
-  readonly points: readonly Point[]
-  /** Points beside its letters, clear of all of them. */
-  readonly blanks: readonly Point[]
-  /** The colour of its letters as it is written, and how much of it shows, from 0 to 1. */
-  readonly colour: string
-  readonly strength: number
-  /** Part of a picture of something, such as a drawn card or screen. */
-  readonly drawn: boolean
+  /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
+  readonly filled: boolean
   /** The line ends inside a Hangul word. */
   readonly cut: boolean
+  /** Its words are kept whole as long as they fit. */
+  readonly kept: boolean
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
   readonly lost: number
-  /** How much of it shows before anything is scrolled, from 0 to 1. */
-  readonly within: number
   /** The box that it stands in, where it sticks out of one, and how far in px. */
   readonly out: { readonly box: string; readonly by: number } | null
 }
 export type Point = readonly [number, number]
+/** What is known of a line once it is set again. */
+export type Again = 'points' | 'mixed' | 'blanks' | 'area' | 'crossed'
 
 export interface Block {
   readonly at: string
@@ -45,90 +78,30 @@ export interface Block {
   readonly align: string
   readonly hangul: boolean
   readonly vertical: boolean
+  /** Its last line came of the width, and was not broken off by hand. */
+  readonly wrapped: boolean
   /** The widest space between two words of a justified block, in em. */
   readonly loose: number | null
 }
 
-/** How a line was set, so that it can be set again on a canvas: `place` takes a letter from the start of its baseline to the page. */
-export interface Setting { readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string; readonly place: readonly [number, number, number, number, number, number] }
-
 export interface Words {
-  /** Their points are found when they are set again. */
-  readonly lines: readonly Omit<Line, 'points' | 'blanks'>[]
+  readonly lines: readonly Omit<Line, Again>[]
   /** One for each line; undefined where it runs downwards, along a path or in another way that a canvas cannot set. */
   readonly settings: readonly (Setting | undefined)[]
-  /** What of the page each line can show in before anything is scrolled. */
+  /** Where the letters of each line can be seen at all before anything is scrolled. */
   readonly windows: readonly Rect[]
   readonly blocks: readonly Block[]
-  readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
+  /** There are more lines than are read. */
+  readonly more: boolean
 }
 
-export function readWords({ root, tenth, paint, hex, style, shown, hidden, opacity, under, viewIn, placeOf }: Inside): Words {
+export function readWords(tools: Inside): Words {
+  const { tenth, paint, hex, style, shown, hidden, isDrawn, isIdle, isKept, under, onPage, areaOf, both, extent, screen, viewIn, isBehind, placeOf } = tools
+  const { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
-  const MOST_LINES = 6000, NARROWER = 0.5, TURNED = 0.1
-  const cell = document.createElement('canvas').getContext('2d')!
-
-  // -- How letters are turned and stretched on the way to the screen, by everything around them. --
-  // A matrix reads the words of `transform`, and not those of `rotate` and `scale`, which can name an axis or a third number.
-  const AXES: Record<string, string> = { x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
-  const turnedBy = (rotate: string) => { const all = rotate.split(' '), angle = all.pop()!; return rotate === 'none' ? '' : all.length ? `rotate3d(${AXES[all[0]!] ?? all.join(', ')}, ${angle})` : `rotate(${angle})` }
-  const stretchedBy = (scale: string) => { const all = scale.split(' '); return scale === 'none' ? '' : `scale${all.length === 3 ? '3d' : ''}(${all.join(', ')})` }
-  type Turn = readonly [number, number, number, number]
-  const turns = new Map<Element, Turn>()
-  const turnOf = (e: Element | null): Turn => {
-    if (!e || e === root) return [1, 0, 0, 1]
-    let is = turns.get(e)
-    if (!is) {
-      const inDrawing = e instanceof SVGGraphicsElement && e.ownerSVGElement ? e.getScreenCTM() : null
-      if (inDrawing) is = [inDrawing.a, inDrawing.b, inDrawing.c, inDrawing.d]
-      else {
-        const { rotate, scale, transform } = style(e), above = turnOf(e.parentElement)
-        const own = new DOMMatrix([turnedBy(rotate), stretchedBy(scale), transform === 'none' ? '' : transform].join(' ').trim())
-        const [a, b, c, d] = above
-        is = [a * own.a + c * own.b, b * own.a + d * own.b, a * own.c + c * own.d, b * own.c + d * own.d]
-      }
-      turns.set(e, is)
-    }
-    return is
-  }
-  const zoomOf = (e: Element) => (e instanceof SVGElement ? 1 : (e as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1)
-
-  // Where the letters of a line lie, asked of the font that draws them.
-  interface Laid { readonly ink: Line['ink']; readonly setting: Setting | undefined }
-  const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
-    const whole = { ink: { x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(q.bottom - q.top) }, setting: undefined }
-    if (s.writingMode !== 'horizontal-tb' || e.closest('textPath')) return whole
-    const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
-    const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
-    cell.font = font; cell.letterSpacing = spacing
-    const [a, b, c, d] = turnOf(e).map(v => v * zoomOf(e)) as [number, number, number, number], lying = Math.abs(a) >= Math.abs(b), w = q.right - q.left, h = q.bottom - q.top
-    // A justified line is as wide as its block because of the spaces between its words.
-    const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = cell.measureText(words)
-    const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`
-    cell.wordSpacing = gap
-    const m = cell.measureText(words), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
-    cell.wordSpacing = '0px'
-    // The page sets some lines narrower or wider than a canvas does. The longer side of the box tells by how much.
-    const fit = lying ? (w - Math.abs(c) * tall) / (Math.abs(a) * m.width) : (h - Math.abs(d) * tall) / (Math.abs(b) * m.width)
-    const off = lying ? Math.abs(b) * m.width * fit + Math.abs(d) * tall - h : Math.abs(a) * m.width * fit + Math.abs(c) * tall - w
-    if (!(fit > NARROWER && fit < 1 / NARROWER) || Math.abs(off) > tall * Math.hypot(c, d) * TURNED + 1) return whole
-    // The middle of the box is the middle of the line, however it is turned.
-    const lead = [a * fit, b * fit] as const, below = tall / 2 - up
-    const x = (q.left + q.right) / 2 + scrollX - lead[0] * m.width / 2 - c * below, y = (q.top + q.bottom) / 2 + scrollY - lead[1] * m.width / 2 - d * below
-    const corners = [-m.actualBoundingBoxLeft, m.actualBoundingBoxRight].flatMap(u => [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map(v => [x + lead[0] * u + c * v, y + lead[1] * u + d * v] as const))
-    const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
-    return {
-      ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) },
-      setting: { words, font, spacing, gap, place: [lead[0], lead[1], c, d, x, y] },
-    }
-  }
-  const inkOf = (e: Element, s: CSSStyleDeclaration) => {
-    if (!(e instanceof SVGElement)) return paint(s.webkitTextFillColor || s.color)
-    const [colour, share] = s.fill === 'none' ? [s.stroke, s.strokeOpacity] : [s.fill, s.fillOpacity]
-    // A gradient has no one colour to read.
-    const [r, g, b, a] = colour.startsWith('url(') || colour === 'none' ? [0, 0, 0, 0] as const : paint(colour)
-    return [r, g, b, a * Number(share)] as const
-  }
+  const MOST_LINES = 6000
+  const ROOM = 0.1        // In em: where only the box of the letters is known, they can end so much before it does.
+  const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
 
   /** The nearest box around the words whose sides can be seen, as long as nothing between them was placed freely. */
   const frames = new Map<Element, Element | null>()
@@ -137,79 +110,96 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
     if (is === undefined) {
       const s = style(e), fill = paint(s.backgroundColor), around = under(e.parentElement)
       const sides = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(k => s[`border${k}Style`] !== 'none' && parseFloat(s[`border${k}Width`]) > 0 && paint(s[`border${k}Color`])[3] > 0.05).length
-      const seen = !s.display.startsWith('inline') || s.display.includes('-') ? sides >= 3 || (fill[3] > 0.05 && (!around || hex(around) !== hex(fill))) : false
+      const alike = !!around && hex(around) === hex(fill)
+      const seen = !s.display.startsWith('inline') || s.display.includes('-') ? sides >= 3 || (fill[3] > 0.05 && !alike) : false
+      // A title on the border of its box brings the ground along that hides the line behind it.
+      const free = s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' || (alike && fill[3] === 1)
       is = e === document.body || !e.parentElement || e instanceof SVGElement || /auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY) ? null
-        : seen ? e : s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' ? null : frameOf(e.parentElement)
+        : seen ? e : free ? null : frameOf(e.parentElement)
       frames.set(e, is)
     }
     return is
   }
 
   // -- Text, line by line as it was set. --
-  interface Row { x: number; right: number; y: number; h: number; chars: number }
-  const lines: Omit<Line, 'points' | 'blanks'>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
+  /** Of its last letter: where it begins, along the writing, and its lower side. */
+  interface Run { left: number; right: number; top: number; bottom: number; from: number; to: number; at: number; low: number }
+  /** Whether a letter goes on with a line. It stands beside the letter before it, as a line that is turned climbs or falls, and further
+   *  on: lines that are set too tight are nearly as high. Between letters that are written from the right, numbers run the other way. */
+  const goesOn = (last: Run, q: DOMRect, down: boolean, back: boolean) =>
+    down ? Math.abs(last.left - q.left) < q.width / 2 && q.top >= last.at - 1 : Math.abs(last.low - q.bottom) < q.height / 2 && (back || q.left >= last.at - 1)
+  const lines: Omit<Line, Again>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   const range = document.createRange()
+  let broken = false, node = walker.nextNode()
   const families = new Map<string, { plain?: Element; hangul?: Element }>()
-  for (let node = walker.nextNode() as Text | null; node && lines.length < MOST_LINES; node = walker.nextNode() as Text | null) {
+  for (; node && lines.length < MOST_LINES; node = walker.nextNode()) {
+    if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
     const text = node.data, e = node.parentElement
-    if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
+    if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || isKept(e) || !shown(e) || hidden(e)) continue
     const s = style(e)
+    if (FAR.test(s.textIndent)) continue
     let host: Element = e
     while (host.parentElement && host !== document.body && style(host).display.startsWith('inline') && !style(host).display.includes('block')) host = host.parentElement
-    const runs: { left: number; right: number; top: number; bottom: number; from: number; to: number }[] = []
+    const runs: Run[] = [], down = s.writingMode.startsWith('vertical')
     const from = text.search(/\S/), to = text.trimEnd().length
     range.setStart(node, from); range.setEnd(node, to)
     const single = range.getClientRects().length === 1
     if (single) {
       const q = range.getBoundingClientRect()
-      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to })
+      if (q.width > 0 && q.height > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: 0, low: 0 })
     } else for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text[i]!)) continue
       range.setStart(node, i); range.setEnd(node, i + 1)
       const q = range.getClientRects()[0]
-      if (!q || q.width === 0) continue
-      const last = runs.at(-1)
-      if (last && Math.abs(last.bottom - q.bottom) < q.height / 2 && q.left >= last.left - 1) {
-        last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1
-      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1 })
+      if (!q || q.width === 0 || q.height === 0) continue
+      const last = runs.at(-1), at = down ? q.top : q.left, low = q.bottom
+      if (last && goesOn(last, q, down, s.direction === 'rtl')) {
+        last.left = Math.min(last.left, q.left); last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom)
+        last.to = i + 1; last.at = at; last.low = low
+      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at, low })
     }
     if (!runs.length) continue
-    const [a, b, c, d] = turnOf(e), written = parseFloat(s.fontSize), size = Math.round(written * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
-    const family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), first = families.get(family) ?? {}
+    const size = sizeOf(e, s), family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), first = families.get(family) ?? {}
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const ink = inkOf(e, s), { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)]
+    const { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
+    const drawn = isDrawn(e), idle = isIdle(e), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e)
     runs.forEach((q, k) => {
-      const after = runs[k + 1], words = text.slice(q.from, q.to)
-      const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
+      const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to), h = q.bottom - q.top, y = q.top + scrollY
+      // A raised figure or a smaller word goes on with the last row, beside its end. The next line of a text does not, nor does the next of its columns.
+      const last = (before ? Math.abs(q.top - before.top) > 1 : broken) ? undefined : block.rows.at(-1), LEVEL = 0.4, AFTER = 0.5
+      const isBeside = !!last && (s.direction === 'rtl' ? q.right <= last.x + AFTER * size : q.left >= last.right - AFTER * size)
+      if (last && isBeside && Math.min(last.y + last.h, y + h) - Math.max(last.y, y) > Math.min(last.h, h) * LEVEL) {
+        last.x = Math.min(last.x, q.left); last.right = Math.max(last.right, q.right); last.chars += words.length; last.h = Math.max(last.h, h)
+      } else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
+      const { ink: letters, setting } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
-      const seenWide = Math.min(right, open.right) - Math.max(left, open.left), seenHigh = Math.min(bottom, open.bottom) - Math.max(top, open.top)
-      const past = sides ? Math.max(right - scrollX - sides.right, sides.left - left + scrollX, (bottom - scrollY - sides.bottom), (sides.top - top + scrollY)) : 0
+      const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
+      const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
       settings.push(setting); windows.push(open)
       lines.push({
-        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index,
+        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, row: block.rows.length - 1, at, by,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
-        track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
-        upper: s.textTransform === 'uppercase', colour: hex(ink), strength: Math.round(ink[3] * opacity(e) * 1000) / 1000, ink: letters,
-        drawn,
+        track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / parseFloat(s.fontSize)) * 1000) / 1000,
+        upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
+        view: areaOf(view), filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
-        lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
-        within: seenWide > 0 && seenHigh > 0 ? Math.round((seenWide * seenHigh) / Math.max(1, letters.w * letters.h) * 100) / 100 : 0,
+        cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 &&
+          HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
+        kept: s.wordBreak === 'keep-all',
+        lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
+        within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })
-      // A raised figure or a smaller word belongs to the row it overlaps.
-      const y = q.top + scrollY
-      const row = block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
-      if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
-      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length })
       block.chars += words.length
     })
+    broken = false
   }
 
   // The space between two words, where every line is stretched to one width.
@@ -230,13 +220,13 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
       loose: s.textAlign === 'justify' && b.rows.length > 1 ? stretched(e, b.size) : null,
       at: placeOf(e), tag: e.tagName.toLowerCase(), size: b.size, align: s.textAlign, hangul: HANGUL.test(e.textContent ?? ''),
       lead: s.lineHeight === 'normal' ? null : Math.round((parseFloat(s.lineHeight) / parseFloat(s.fontSize)) * 100) / 100,
-      vertical: s.writingMode !== 'horizontal-tb',
+      vertical: s.writingMode !== 'horizontal-tb', wrapped: b.rows.length > 1 && !!b.rows.at(-1)?.wrapped,
       rows: b.rows.map(r => ({ x: tenth(r.x), right: tenth(r.right), y: tenth(r.y), h: tenth(r.h), chars: r.chars })),
     }
   })
-  // The marks of an earlier frame can lie on other elements.
+  // These elements tell later which fonts drew the letters. The marks of an earlier frame can lie on others.
   for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
-  let marks = 0
-  const mark = (e: Element): string => { const has = e.getAttribute('data-eyes'); if (has) return has; const now = `f${marks++}`; e.setAttribute('data-eyes', now); return now }
-  return { lines, settings, windows, blocks, families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })) }
+  const drawn = [...new Set([...families.values()].flatMap(({ plain, hangul }) => [plain, hangul]))]
+  drawn.forEach((e, i) => e?.setAttribute('data-eyes', `f${i}`))
+  return { lines, settings, windows, blocks, more: !!node }
 }

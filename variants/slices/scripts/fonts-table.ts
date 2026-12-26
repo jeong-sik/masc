@@ -25,8 +25,8 @@ const get = async (url: string): Promise<Response> => {
 
 /** Reads the sample letters alone, which the service sends to a plain client as TrueType. */
 async function measure(family: string, weights: readonly number[], korean: boolean): Promise<Level | undefined> {
-  const weight = weights.toSorted((a, b) => Math.abs(a - REGULAR) - Math.abs(b - REGULAR))[0]!
-  const css = await (await get(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:wght@${weight}&text=${encodeURIComponent((korean ? SYLLABLES : '') + CAPITAL)}`)).text()
+  const [weight] = weights.toSorted((a, b) => Math.abs(a - REGULAR) - Math.abs(b - REGULAR)), style = weight === undefined ? `ital,wght@1,${REGULAR}` : `wght@${weight}`
+  const css = await (await get(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:${style}&text=${encodeURIComponent((korean ? SYLLABLES : '') + CAPITAL)}`)).text()
   const url = /url\((https:[^)]+)\)/.exec(css)?.[1]
   if (!url) throw new Error('no font came')
   return levelOf(openFont(Buffer.from(await (await get(url)).arrayBuffer())))

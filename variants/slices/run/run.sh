@@ -1,12 +1,11 @@
 #!/bin/bash
-# Types and tests of every tree in .trees, one after another.
+# Types and tests of every tree in .trees, one after another. They find the modules in the folder above.
 set -u
 out="$1"; here="$(pwd)"; bad=0
 for tree in run/.trees/*/; do
   name="$(basename "$tree")"
-  ln -s "$here/node_modules" "$tree/node_modules"
   echo "== $name types"
-  (cd "$tree" && node node_modules/typescript/bin/tsc -p .) | sed "s|^|$name: |" | tee "$out/$name.types.txt"
+  (cd "$tree" && node "$here/node_modules/typescript/bin/tsc" -p .) | sed "s|^|$name: |" | tee "$out/$name.types.txt"
   [ "${PIPESTATUS[0]}" = 0 ] || bad=1
 done
 for tree in run/.trees/*/; do

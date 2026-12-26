@@ -1,9 +1,10 @@
 // What is told of a drawing beside its numbers, and the whole of it in the few
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
+import { cssName } from './css.ts'
 import { nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
-import type { Stray } from './stray.ts'
+import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
 import { verdictOf } from './verdict.ts'
 
@@ -21,11 +22,9 @@ export const lackingIn = ({ unnamed, missing, parts, refused }: Made): string[] 
   ...some(refused.map(address => `nothing outside the sheet is loaded: ${address.slice(0, 100)}`)),
 ]
 
-const SAME_COLOUR = 0.02, SAME_NUMBER = 1e-6
-function sayStray(s: Stray): string {
-  const near = s.nearest, name = near && `var(--${near.name.replaceAll('.', '-')})`
-  const hint = !near ? '' : s.sort === 'colour' && near.off < SAME_COLOUR ? `; it looks the same as ${name}` : s.sort !== 'colour' && near.off < SAME_NUMBER ? `; ${name} is the same` : `; nearest is ${name}`
-  return `${s.property}: ${s.value} (${s.at}${s.times > 1 ? `, ${s.times}x` : ''})${hint}`
+function sayStray({ property, value, at, times, nearest }: Stray): string {
+  const hint = nearest ? `; ${partOf(`var(${cssName(nearest.name)})`, nearest.share)} ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
+  return `${property}: ${value} (${at}${times > 1 ? `, ${times}x` : ''})${hint}`
 }
 
 function unmeasuredNotes(shown: Made['shown']): string[] {

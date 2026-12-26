@@ -1886,47 +1886,38 @@ let test_dropped_notices_reread_every_screen () =
     false
     (Observed.is_stale after.fleet.fleet_reading)
 
-(* Nobody asked for this reading, so it keeps to what the reader has open. *)
-let test_dropped_notices_read_what_is_open () =
-  let reads req m = Cmd.reads req (snd (Update.step ~now:t0 m (Msg.Stream_gap 1))) in
-  let entry revision : Wire_artifacts.artifact_entry =
-    { id = "report"; revision; title = "Report"; summary = ""; author = "alpha";
-      created_at_unix = 0.; body = { sha256 = "sha"; bytes = 0; mime = "text/plain" } }
-  in
+let report_entry revision : Wire_artifacts.artifact_entry =
+  { id = "report"; revision; title = "Report"; summary = ""; author = "alpha";
+    created_at_unix = 0.; body = { sha256 = "sha"; bytes = 0; mime = "text/plain" } }
+
+(* The list names a third revision, which was not there when the reader opened
+   this one. The server may have a fourth by now. *)
+let on_report_revision revision =
   let row revision : Wire_artifacts.artifact_revision_summary =
     { revision; title = "Report"; summary = ""; format = `Markdown; author = "alpha";
       created_at_unix = None; sha256 = "sha"; bytes = 0; mime_type = "text/plain";
       preview = None; task_id = None; goal_id = None }
   in
-  (* The list names a third revision, which was not there when the reader opened
-     this one. The server may have a fourth by now. *)
-  let on_revision revision =
-    let detail : Wire_artifacts.published_artifact_detail =
-      { artifact = entry revision; content = ""; revisions = [ row 1; row 2 ];
-        sharing = None }
-    in
-    let m = on_workspace Nav.Knowledge in
-    let knowledge =
-      Knowledge_store.set_tab Nav.Knowledge_artifacts m.knowledge
-      |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ entry 3 ]
-      |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail
-    in
-    { m with knowledge }
+  let detail : Wire_artifacts.published_artifact_detail =
+    { artifact = report_entry revision; content = ""; revisions = [ row 1; row 2 ];
+      sharing = None }
   in
-  let stepping_to revision (m : Model.t) =
-    let knowledge =
-      Knowledge_documents_store.set_pending_artifact_revision
-        (Some ("report", Some revision)) m.knowledge
-    in
-    { m with knowledge }
+  let m = on_workspace Nav.Knowledge in
+  let knowledge =
+    Knowledge_store.set_tab Nav.Knowledge_artifacts m.knowledge
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ report_entry 3 ]
+    |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail
   in
+  { m with knowledge }
+
+(* Nobody asked for this reading, so it keeps to what the reader has open. *)
+let test_dropped_notices_read_what_is_open () =
+  let reads req m = Cmd.reads req (snd (Update.step ~now:t0 m (Msg.Stream_gap 1))) in
   let detail revision = Cmd.Get_artifact_detail { id = "report"; revision } in
   Alcotest.(check bool) "an earlier revision the reader went back to" true
-    (reads (detail (Some 1)) (on_revision 1));
-  Alcotest.(check bool) "an earlier revision still on its way" true
-    (reads (detail (Some 1)) (stepping_to 1 (on_revision 2)));
+    (reads (detail (Some 1)) (on_report_revision 1));
   Alcotest.(check bool) "the newest one, whatever the list says" true
-    (reads (detail None) (on_revision 2));
+    (reads (detail None) (on_report_revision 2));
   let scope = Wire_infra.Ws_project and path = "lib/a.ml" in
   let file : Wire_infra.workspace_file_content =
     { path; content = "let a = 1"; revision = "1" }
@@ -1939,6 +1930,52 @@ let test_dropped_notices_read_what_is_open () =
   in
   Alcotest.(check bool) "the file in the Code tab" true
     (reads (Cmd.Get_workspace_file { scope; path }) { m with infra })
+
+let test_a_pending_revision_belongs_to_its_publication () =
+  let pending, _ =
+    Update_action_steps.step_artifact_revision ~now:t0 ~delta:(-1) (on_report_revision 2)
+  in
+  let gap, refresh = Update.step ~now:t0 pending (Msg.Stream_gap 1) in
+  let earlier = Cmd.Get_artifact_detail { id = "report"; revision = Some 1 } in
+  Alcotest.(check bool) "an earlier revision still on its way" true (Cmd.reads earlier refresh);
+  let reread items =
+    let generation = gap.knowledge.artifact_list_generation in
+    receive gap (Msg.Reply_artifacts { generation; result = Ok items })
+  in
+  let other = { (report_entry 3) with id = "other"; title = "Other" } in
+  let shown (m : Model.t) =
+    Knowledge_documents_store.shown_artifact m.knowledge
+    |> Option.map (fun (a : Wire_artifacts.artifact_entry) -> a.id, a.revision)
+  in
+  let reordered, _ = reread [ other; report_entry 3 ] in
+  Alcotest.(check (option (pair string int))) "the open report follows its new list position"
+    (Some ("report", 2)) (shown reordered);
+  let _, again = Update.step ~now:t0 reordered (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "the same report still asks for its pending revision" true
+    (Cmd.reads earlier again);
+  let switched, reads = reread [ other ] in
+  Alcotest.(check bool) "a different publication asks for its newest revision" true
+    (Cmd.reads (Cmd.Get_artifact_detail { id = other.id; revision = None }) reads);
+  let delayed, _ =
+    receive switched
+      (Msg.Reply_artifact_detail { id = "report"; result = Error (Msg.Decode_error "late") })
+  in
+  (match Knowledge_documents_store.selected_artifact_detail delayed.knowledge with
+   | Observed.Loading _ | Observed.Unreported -> ()
+   | Observed.Value _ | Observed.Absent | Observed.Failed _ ->
+       Alcotest.fail "the report's body and late failure belong to the old selection");
+  let detail : Wire_artifacts.published_artifact_detail =
+    { artifact = { other with revision = 4 }; content = "New body"; revisions = []; sharing = None }
+  in
+  let loaded, _ =
+    receive delayed (Msg.Reply_artifact_detail { id = other.id; result = Ok detail })
+  in
+  Alcotest.(check (option (pair string int))) "the open revision supersedes the list entry"
+    (Some ("other", 4)) (shown loaded);
+  match Knowledge_documents_store.selected_artifact_detail loaded.knowledge with
+  | Observed.Value { data; _ } -> Alcotest.(check string) "the new body" detail.content data.content
+  | Observed.Loading _ | Observed.Unreported | Observed.Absent | Observed.Failed _ ->
+      Alcotest.fail "the old revision request blocked the new selection's answer"
 
 (* A reader stepped back to an earlier page of a turn's record. The newer page
    they left can be old when they return to it. *)
@@ -2111,6 +2148,8 @@ let () =
             test_dropped_notices_reread_every_screen;
           Alcotest.test_case "read again what is open, as it is open" `Quick
             test_dropped_notices_read_what_is_open;
+          Alcotest.test_case "a pending revision belongs to its publication" `Quick
+            test_a_pending_revision_belongs_to_its_publication;
           Alcotest.test_case "a page left behind is read again" `Quick
             test_a_page_left_behind_is_read_again;
           Alcotest.test_case "the fleet's reading is as old as its stream" `Quick

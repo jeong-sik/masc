@@ -24,20 +24,6 @@ let test_with_message_gives_the_message () =
     ]
 ;;
 
-let test_schema tool =
-  { Masc_domain.name = tool
-  ; description = "test tool " ^ tool
-  ; input_schema =
-      `Assoc
-        [ "type", `String "object"; "properties", `Assoc []; "required", `List [] ]
-  }
-;;
-
-let register_test_tool ~tool_name ~handler =
-  Tool_dispatch.register ~tool_name ~handler;
-  Tool_dispatch.register_module_tag ~schemas:[ test_schema tool_name ] ~tag:Mod_misc
-;;
-
 let test_wall_clock_changes_do_not_retime_a_call () =
   Alcotest.(check bool) "standalone test has no ambient wall clock" false
     (Time_compat.has_clock ());
@@ -375,29 +361,6 @@ let test_message_json_roundtrip () =
   match Tool_result.data r with
   | `String text -> Alcotest.(check string) "data remains text" json_str text
   | _ -> Alcotest.fail "expected opaque String"
-;;
-
-let test_dispatch_structured () =
-  (* Register a test handler *)
-  register_test_tool ~tool_name:"__test_tool" ~handler:(fun ~name ~args:_ ->
-    tool_ok ~tool_name:name {|{"result":"ok"}|});
-  let token =
-    match Tool_dispatch.mint_token ~name:"__test_tool" with
-    | Ok t -> t
-    | Error e -> Alcotest.fail e
-  in
-  match Tool_dispatch.guarded_dispatch ~token ~args:`Null () with
-  | Some r ->
-    Alcotest.(check bool) "success" true (Tool_result.is_success r);
-    Alcotest.(check string) "tool_name" "__test_tool" (Tool_result.tool_name r);
-    Alcotest.(check bool) "duration >= 0" true (Tool_result.duration_ms r >= 0.0)
-  | None -> Alcotest.fail "dispatch_structured returned None for registered tool"
-;;
-
-let test_dispatch_structured_unknown () =
-  match Tool_dispatch.mint_token ~name:"__nonexistent" with
-  | Error _ -> ()
-  | Ok _ -> Alcotest.fail "mint_token should return Error for unknown tool"
 ;;
 
 (* ─── Typed result variant ─────────────────────────────────────────────── *)
@@ -766,10 +729,6 @@ let () =
     ; ( "message"
       , [ Alcotest.test_case "roundtrip string" `Quick test_message_roundtrip
         ; Alcotest.test_case "roundtrip json" `Quick test_message_json_roundtrip
-        ] )
-    ; ( "dispatch_structured"
-      , [ Alcotest.test_case "registered tool" `Quick test_dispatch_structured
-        ; Alcotest.test_case "unknown tool" `Quick test_dispatch_structured_unknown
         ] )
     ; ( "rfc-0189 typed result"
       , [ Alcotest.test_case "make_ok round-trip" `Quick test_make_ok_roundtrip

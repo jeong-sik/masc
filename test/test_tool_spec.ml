@@ -268,37 +268,21 @@ let () =
          categories the classifier never produced). *)
       ( "handler binding registers through Tool_dispatch",
         [
-          test_case "Tag_dispatch binding not in verify missing" `Quick (fun () ->
-            let spec =
-              Tool_spec.create
-                ~name:"__test_spec_tag_dispatch"
-                ~description:"tag dispatch test"
-                ~module_tag:Tool_dispatch.Mod_misc
-                ~input_schema:empty_schema
-                ~handler_binding:Tag_dispatch
-                ()
+          test_case "only a registered binding is a direct implementation" `Quick (fun () ->
+            let direct () = Tool_dispatch.Snapshot.(handler_count (current ())) in
+            let register name handler_binding =
+              register_test_metadata name;
+              Tool_spec.register
+                (Tool_spec.create ~name ~description:"binding test"
+                   ~module_tag:Tool_dispatch.Mod_misc ~input_schema:empty_schema
+                   ~handler_binding ())
             in
-            register_test_metadata "__test_spec_tag_dispatch";
-            Tool_spec.register spec;
-            (* Tag_dispatch routes through the module tag, so [register] must
-               not put a name in the handler registry. *)
-            check bool "Tag_dispatch registers no direct handler" false
-              (Tool_dispatch.is_registered "__test_spec_tag_dispatch"));
-          test_case "registered binding registers handler" `Quick (fun () ->
-            let name = "__test_spec_registered_handler" in
-            let spec =
-              Tool_spec.create
-                ~name
-                ~description:"registered handler test"
-                ~module_tag:Tool_dispatch.Mod_misc
-                ~input_schema:empty_schema
-                ~handler_binding:(Registered (fun ~name:_ ~args:_ -> tool_ok "ok"))
-                ()
-            in
-            register_test_metadata name;
-            Tool_spec.register spec;
-            check bool "handler registered in Tool_dispatch" true
-              (Tool_dispatch.is_registered name));
+            let before = direct () in
+            register "__test_spec_tag_dispatch" Tag_dispatch;
+            check int "a tag binding adds none" before (direct ());
+            register "__test_spec_registered_handler"
+              (Registered (fun ~name:_ ~args:_ -> tool_ok "ok"));
+            check int "a registered binding adds one" (before + 1) (direct ()));
           test_case "republication exposes one complete policy and tag" `Quick test_one_publication;
           test_case "concurrent Tool_spec.register and Tool_catalog.metadata across domains" `Quick (fun () ->
             let names =

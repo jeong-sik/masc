@@ -353,7 +353,7 @@ let with_typesafeai_policy (policy : Runtime_schema.typesafeai) f =
 ;;
 
 let init_unified_tool_registry () =
-  if not (Tool_dispatch.is_tag_registry_initialized ()) then
+  if not Tool_dispatch.Snapshot.(initialized (current ())) then
     (Masc.Unified_tool_registry.register_all ();
      Masc.Unified_tool_registry.enforce_visible_tag_coverage ())
 

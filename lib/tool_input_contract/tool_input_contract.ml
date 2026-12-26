@@ -35,7 +35,6 @@ type bound_keyword = Tool_input_bounds.bound_keyword =
   | Count_bound of count_keyword
 
 type violation =
-  | Schema_not_registered
   | Schema_declares_required_without_properties
   | Schema_unusable of { detail : string }
   | Schema_bound_malformed of
@@ -445,7 +444,6 @@ let accepted_reason = function
 ;;
 
 let violation_class = function
-  | Schema_not_registered
   | Arguments_for_fieldless_schema
   | Retired_transition_alias _
   | Arguments_did_not_arrive
@@ -461,7 +459,6 @@ let violation_class = function
 ;;
 
 let violation_reason = function
-  | Schema_not_registered -> "missing_schema"
   | Schema_declares_required_without_properties
   | Schema_unusable _
   | Schema_bound_malformed _ -> "malformed_schema"
@@ -486,7 +483,6 @@ let rejection_result ~start_time (rejection : rejection) =
         ; "validation", `String "agent_core_tool_middleware"
         ; "exception", `String exception_text
         ]
-    | Schema_not_registered
     | Schema_declares_required_without_properties
     | Schema_unusable _
     | Schema_bound_malformed _
@@ -505,9 +501,7 @@ let rejection_result ~start_time (rejection : rejection) =
         ; "failure_class", `String (Tool_result.tool_failure_class_to_string class_)
         ]
       in
-      (match rejection.schema with
-       | None -> `Assoc base_data
-       | Some schema -> `Assoc (("schema_shape", schema_shape_json schema) :: base_data))
+      `Assoc (("schema_shape", schema_shape_json rejection.schema) :: base_data)
   in
   Tool_result.make_err
     ~tool_name:rejection.tool_name
@@ -529,27 +523,17 @@ let schema_unusable_message ~name detail =
   Printf.sprintf "Tool '%s' input schema cannot be validated: %s" name detail
 ;;
 
-let check_arguments ~contract ~(schema : Yojson.Safe.t option) ~name ~args =
+let check_arguments ~contract ~schema ~name ~args =
   let prepared_args = match contract with
     | Host_tool -> strip_internal_marker_args args
     | Declared_schema | External_export -> args
   in
-  let reject ~schema violation message =
-    Error { tool_name = name; schema; violation; message }
-  in
-  match schema with
-  | None ->
-    reject
-      ~schema:None
-      Schema_not_registered
-      (Printf.sprintf
-         "Tool '%s' has no registered input schema; refusing schema-less dispatch"
-         name)
-  | Some schema when refuses_fieldless_arguments contract && not (schema_has_properties schema) ->
+  let reject violation message = Error { tool_name = name; schema; violation; message } in
+  if refuses_fieldless_arguments contract && not (schema_has_properties schema)
+  then (
     if required_names schema <> []
     then
       reject
-        ~schema:(Some schema)
         Schema_declares_required_without_properties
         (Printf.sprintf
            "Tool '%s' schema declares required fields without input properties"
@@ -558,11 +542,9 @@ let check_arguments ~contract ~(schema : Yojson.Safe.t option) ~name ~args =
     then Ok (prepared_args, Accepted_empty_schema)
     else
       reject
-        ~schema:(Some schema)
         Arguments_for_fieldless_schema
-        (Printf.sprintf "Tool '%s' declares no input fields but received arguments" name)
-  | Some schema ->
-    let reject = reject ~schema:(Some schema) in
+        (Printf.sprintf "Tool '%s' declares no input fields but received arguments" name))
+  else
     let retired_aliases = match contract with
       | Host_tool -> retired_transition_alias_names ~name prepared_args
       | Declared_schema | External_export -> []

@@ -41,7 +41,6 @@ val bound_keyword_json_name : bound_keyword -> string
     [Field_errors] paths are JSON Pointers ([/query]); range paths are dotted
     property paths ([query], [items[0]]). *)
 type violation =
-  | Schema_not_registered
   | Schema_declares_required_without_properties
   | Schema_unusable of { detail : string }
       (** Agent-Core refused the input schema itself. *)
@@ -68,7 +67,7 @@ type violation =
 (** [message] is the rendering shown to the caller; branch on [violation]. *)
 type rejection =
   { tool_name : string
-  ; schema : Yojson.Safe.t option
+  ; schema : Yojson.Safe.t
   ; violation : violation
   ; message : string
   }
@@ -125,9 +124,9 @@ type argument_contract = Host_tool | Declared_schema | External_export
     a tool name it shares with a host tool brings no host alias. External
     exports own every declared argument name and their open-object schema. *)
 val check_arguments : contract:argument_contract ->
-  schema:Yojson.Safe.t option -> name:string -> args:Yojson.Safe.t ->
+  schema:Yojson.Safe.t -> name:string -> args:Yojson.Safe.t ->
   ((Yojson.Safe.t * accepted), rejection) result
-(** Pure schema contract. The caller owns registry lookup, telemetry and effects.
+(** Pure schema contract. The caller owns telemetry and effects.
     External exports preserve their input and use conservative shared checks:
     property/item required/type/enum/const, top-level closed properties without
     patternProperties, and

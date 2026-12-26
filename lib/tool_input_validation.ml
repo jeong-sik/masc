@@ -1,4 +1,4 @@
-(** Host registry and telemetry boundary for shared input validation. *)
+(** Telemetry and pre-hook boundary for shared input validation. *)
 include Tool_input_contract
 
 let emit_validation_telemetry ~tool ~result ~reason =
@@ -25,7 +25,7 @@ let checked ~contract ~schema ~name ~args =
     let exception_text = Printexc.to_string exn in
     Error
       { tool_name = name
-      ; schema = None
+      ; schema
       ; violation = Validation_raised { exception_text }
       ; message =
           Printf.sprintf
@@ -64,10 +64,9 @@ let validate_with_contract ~contract ?internal_name ~schema ~name ~args () =
          "tool_input_validation rejected %s (server schema defect): %s"
          tool
          rejection.message
-     | Schema_not_registered
      | Retired_transition_alias _ ->
        Log.Tool_validation.warn
-         "tool_input_validation rejected %s (unknown or retired schema): %s"
+         "tool_input_validation rejected %s (retired field): %s"
          tool
          rejection.message
      | Arguments_for_fieldless_schema
@@ -84,23 +83,20 @@ let validate_with_contract ~contract ?internal_name ~schema ~name ~args () =
     Error rejection
 ;;
 
-let validate ?internal_name ?schema ~name ~args () =
-  let schema = match schema with
-    | Some _ -> schema
-    | None -> Tool_dispatch.lookup_schema name in
+let validate ?internal_name ~schema ~name ~args () =
   validate_with_contract ~contract:Host_tool ?internal_name ~schema ~name ~args ()
 ;;
 
-let validate_args ?internal_name ?schema ~name ~args () =
+let validate_args ?internal_name ~schema ~name ~args () =
   let start_time = Tool_timing.start () in
-  match validate ?internal_name ?schema ~name ~args () with
+  match validate ?internal_name ~schema ~name ~args () with
   | Ok prepared_args -> Ok prepared_args
   | Error rejection -> Error (rejection_result ~start_time rejection)
 ;;
 
 let check_args ~internal_name ~schema ~name ~args =
   let start_time = Tool_timing.start () in
-  match checked ~contract:Host_tool ~schema:(Some schema) ~name ~args with
+  match checked ~contract:Host_tool ~schema ~name ~args with
   | Ok (prepared_args, (_ : accepted)) -> Ok prepared_args
   | Error rejection ->
     Error (rejection_result ~start_time { rejection with tool_name = internal_name })
@@ -110,7 +106,7 @@ let validation_action ~schema ~name ~args : Tool_dispatch.pre_hook_action =
   let start_time = Tool_timing.start () in
   let contract, schema = match schema with
     | Tool_dispatch.Host_schema selected -> Host_tool, selected
-    | Tool_dispatch.External_schema selected -> External_export, Some selected in
+    | Tool_dispatch.External_schema selected -> External_export, selected in
   match validate_with_contract ~contract ~schema ~name ~args () with
   | Ok prepared_args when Yojson.Safe.equal prepared_args args -> Tool_dispatch.Pass
   | Ok prepared_args -> Tool_dispatch.Proceed prepared_args

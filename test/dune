@@ -720,7 +720,6 @@
   test_metrics_rotation
   test_keeper_metrics_storage
   test_tool_error
-  test_tool_token
   test_keeper_unified_claim_progress
   test_keeper_unified_context_overflow
   test_keeper_context_overflow_shrink
@@ -1092,7 +1091,6 @@
   test_metrics_rotation
   test_keeper_metrics_storage
   test_tool_error
-  test_tool_token
   test_keeper_unified_claim_progress
   test_keeper_unified_context_overflow
   test_keeper_context_overflow_shrink
@@ -1941,7 +1939,6 @@
   test_tool_dispatch
   test_tool_spec
   test_tool_result
-  test_tool_hooks
   test_sse_external_sub
   test_ws_transport
   test_transport_integration
@@ -2083,7 +2080,6 @@
   test_tool_dispatch
   test_tool_spec
   test_tool_result
-  test_tool_hooks
   test_sse_external_sub
   test_ws_transport
   test_transport_integration
@@ -3571,17 +3567,6 @@
  (modules test_pool_metrics)
  (libraries masc_test_deps))
 
-; RFC-0084 PR-3 — Tool_telemetry.with_span + Tool_dispatch.guarded_dispatch
-; skeleton tests. Verifies 4-tuple emission wrapper invariants (callback
-; invocation count, trace_id thunk callable, outcome label propagation,
-; result passthrough). Requires masc_test_deps
-; because it exercises Masc.Tool_telemetry.* directly.
-
-(test
- (name test_guarded_dispatch_telemetry)
- (modules test_guarded_dispatch_telemetry)
- (libraries masc_test_deps))
-
 ; A tool's required capability comes from its catalog row, at registration and at
 ; dispatch alike.
 
@@ -3589,18 +3574,6 @@
  (name test_tool_capability_typed)
  (modules test_tool_capability_typed)
  (libraries masc_test_deps))
-
-; RFC-0084 PR-10 — Typed Dispatch_outcome.t arm invariants. Pins
-; cardinality (2), to_string vocabulary, round-trip preservation, and
-; string-vocab parity with PR-7/8/9 ("handled" / "no_handler"). Requires
-; masc_test_deps because it accesses Masc.Dispatch_outcome.* directly.
-
-(test
- (name test_dispatch_outcome_total)
- (modules test_dispatch_outcome_total)
- (libraries masc_test_deps))
-
-; RFC-0084 PR-11 — Legacy dispatch entry surface removal pin.
 
 ; RFC-0084 PR-12 — Host_config typed record invariants. Pins
 ; host field values matching the 11 hardcode sites,

@@ -45,7 +45,7 @@ val execute_tool_eio :
   arguments:Yojson.Safe.t ->
   Tool_result.result
 (** Routes [(name, arguments)] to the matching tool tag
-    via {!Tool_dispatch.lookup_tag} and runs the handler.
+    via {!Tool_dispatch.resolve} and runs the handler.
     Returns a structured {!Tool_result.result} carrying success
     flag, typed payload, tool name, elapsed duration, and
     failure classification.  The wrapper layer

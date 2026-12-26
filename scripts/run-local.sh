@@ -61,6 +61,8 @@ usage() {
 Usage: scripts/run-local.sh [--target-dir PATH] [--host HOST] [--port PORT] [--print-port] [--bootstrap-only] [--build-dashboard]
 
 Dir-local local-dev launcher:
+  - on hosts with agent-check, a busy host defers the development build
+    before the local server starts. See scripts/dune-local.sh --help.
   - runtime data root defaults to <target>/.masc/
   - config root defaults to <target>/.masc/config
   - WS is disabled by default

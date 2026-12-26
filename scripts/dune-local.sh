@@ -13,6 +13,8 @@ Local Dune wrapper for multi-agent development:
   - keeps Dune's per-worktree lock
   - on a shared host with ~/.local/bin/agent-check, takes one nonblocking
     slot for builds and tests across all worktrees and browser checks
+  - exec and utop hold the slot until the program exits. For a long-running
+    service, build it first and start the resulting executable separately.
   - shares one read lease across builds while excluding opam switch mutations
   - defaults local concurrency to DUNE_JOBS, or 2
   - disables the shared Dune artifact cache by default for local builds
@@ -22,8 +24,9 @@ Local Dune wrapper for multi-agent development:
   - asserts OCaml exactly matches the repo version declared in dune-project
 
 Set MASC_DUNE_THROTTLE=0 to bypass only the worktree lock.
-The install and server-start scripts use MASC_DUNE_OPERATIONAL_BUILD=1 to
-skip the verification slot while retaining the worktree and opam locks.
+Installation and actual server startup use MASC_DUNE_OPERATIONAL_BUILD=1
+for the build step only. They still take the worktree and opam locks.
+start-masc.sh --build-only and scripts/run-local.sh are development checks.
 Set MASC_DUNE_CACHE=enabled or enabled-except-user-rules to opt into the shared Dune cache.
 Set MASC_DUNE_LOCK_DIAG=0 to suppress best-effort lock holder diagnostics.
 Set MASC_DUNE_DRY_RUN=1 to print the command without running it.
@@ -126,7 +129,7 @@ _lock_busy_exit=75
 # private handoff follows this script through its worktree and switch leases.
 host_check=""
 if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 \
-      && "${MASC_DUNE_OPERATIONAL_BUILD:-0}" != 1 ]]; then
+      && ( "$_subcommand" != build || "${MASC_DUNE_OPERATIONAL_BUILD:-0}" != 1 ) ]]; then
   case "$_subcommand" in
     build|runtest|test|exec|utop)
       candidate="${HOME:?}/.local/bin/agent-check"
@@ -215,7 +218,7 @@ if _needs_opam_read_lease; then
     read -- "${ENV_CMD:-/usr/bin/env}" MASC_OPAM_READ_LEASE_HELD=1 \
     "${script_path}" "$@"
 fi
-unset _MASC_DUNE_HOST_CHILD
+unset _MASC_DUNE_HOST_CHILD MASC_DUNE_OPERATIONAL_BUILD
 
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   # DUNE_LOCAL_JOBS was retired (masc#25123 Wave 2): DUNE_JOBS is the single

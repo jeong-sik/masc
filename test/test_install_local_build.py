@@ -1183,6 +1183,52 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="github-hosted"), 17)
             self.assertEqual(invoke("build", RUNNER_ENVIRONMENT="self-hosted"), 75)
             self.assertEqual(invoke("build", MASC_DUNE_OPERATIONAL_BUILD="1"), 17)
+            self.assertEqual(invoke("runtest", MASC_DUNE_OPERATIONAL_BUILD="1"), 75)
+
+    def test_shared_host_distinguishes_development_from_server_operations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for script in (SCRIPT, REPO / "scripts/dune-local.sh"):
+                shutil.copy2(script, scripts)
+            shutil.copy2(REPO / "start-masc.sh", root)
+            tools = root / "home/.local/bin"
+            tools.mkdir(parents=True)
+            calls = root / "calls"
+            gate = executable(tools / "agent-check", 'slot >> "$CALLS"\nexit 75')
+            executable(tools / "opam", "")
+            executable(tools / "dune", 'dune >> "$CALLS"\nexit 17')
+            executable(scripts / "build-music-studio.sh", 'studio >> "$CALLS"')
+            executable(scripts / "build-dashboard-if-needed.sh", 'dashboard >> "$CALLS"')
+            prefix = root / "test prefix"
+            start = ["start-masc.sh", "--base-path", str(root / "test workspace")]
+            env = dict(PATH=f"{tools}:{os.environ['PATH']}", HOME=str(root / "home"),
+                       CALLS=str(calls), DUNE_LOCAL_LOCK=str(root / "build.lock"),
+                       MASC_OPAM_READ_LEASE_HELD="1", MASC_SKIP_DEPS_CHECK="1",
+                       MASC_SKIP_OCAML_VERSION_CHECK="1", MASC_DASHBOARD_BUILD_BLOCKING="1")
+
+            def run(args: list[str], code: int, expected: list[str]) -> None:
+                calls.write_text("")
+                result = subprocess.run(["bash", *args], cwd=root, env=env,
+                                        timeout=10, capture_output=True, text=True)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), expected)
+                self.assertFalse(prefix.exists())
+
+            run([*start, "--build-only"], 75, ["slot"])
+            run([*start, "--stdio", "--build-only"], 75, ["slot"])
+            # Operational calls reach Dune but cannot install or start on failure.
+            run(["scripts/install-local-build.sh", "--prefix", str(prefix)], 17, ["studio", "dune"])
+            run(start, 17, ["dashboard", "dune"])
+            gate.write_text('#!/bin/sh\necho slot >> "$CALLS"\nshift\nexport SLOT_HELD=1\nexec "$@"\n')
+            executable(tools / "dune", 'dune >> "$CALLS"\n[ "$DUNE_JOBS" = 2 ]')
+            built = root / "_build/default/bin"
+            built.mkdir(parents=True)
+            executable(built / "main_eio.exe", 'server >> "$CALLS"\n'
+                       '[ -z "$SLOT_HELD$MASC_DUNE_OPERATIONAL_BUILD" ]')
+            run([*start, "--build-only"], 0, ["slot", "dune", "slot", "dashboard"])
+            run(start, 0, ["dashboard", "dune", "server"])
 
     def test_dune_local_checks_mounts_on_both_sides_of_a_symlink(self):
         # A free host lock cannot rule out an active build in the Docker VM.

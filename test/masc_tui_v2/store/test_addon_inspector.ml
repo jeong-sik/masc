@@ -316,6 +316,7 @@ let read_catalog fields =
                      "revision", `String package.revision; "description", `Null] @ fields) in
   Wire_lane_addon_packages.decode_addon_package_catalog
     (`Assoc ["root", `String "/addons"; "entries", `List [row]])
+  |> Result.map_error (fun detail -> Msg.Decode_error detail)
 
 let catalog ?(declarations = [disabled]) ?(extra = []) carried =
   let loaded, _ = load (initial Rbac.admin_session) declarations in

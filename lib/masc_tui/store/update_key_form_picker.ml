@@ -108,6 +108,8 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       pick
         [ "boot"; "pause"; "resume"; "shutdown"; "reset" ]
         (String.lowercase_ascii value)
+  | Nav.Addon_decl_form { mode = `Create; _ }, key when Study_registration.is_source key ->
+      pick Study_registration.switches value
   | Nav.Addon_invoke_action { action_names; _ }, "addon_action_name" ->
       pick action_names value
   | Nav.Ma_keeper_assign_form _, "ma_runtime_id" ->

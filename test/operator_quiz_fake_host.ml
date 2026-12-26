@@ -265,9 +265,13 @@ let quiz ?(fits = all_fit) ?host state =
 
 let sessions quiz = ok "sessions" (Flow.sessions quiz.flow)
 
-let compose ?(action = "act-1") ?(questions = 1) ?(binding = binding) ?opened_at quiz =
+let compose ?mode ?(action = "act-1") ?(questions = 1) ?(binding = binding) ?opened_at quiz =
   let opened_at = match opened_at with Some at -> at | None -> float_of_int (List.length (sessions quiz)) in
-  ok "compose" (Flow.compose quiz.flow ~action_request_id:action ~questions ~binding ~opened_at)
+  match Flow.compose ?mode quiz.flow ~action_request_id:action ~questions ~binding ~opened_at with
+  | Ok (Flow.Writing id | Flow.Reviewing id) -> id
+  | Ok Flow.Nothing_due -> Alcotest.fail "no review questions available"
+  | Error (`Review_refused reason) -> Alcotest.fail reason
+  | Error (#Addon_records.Errors.t as error) -> Alcotest.fail (message error)
 
 let session quiz session_id =
   match List.find_opt (fun (session : Session.t) -> String.equal session.session_id session_id) (sessions quiz) with

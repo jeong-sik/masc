@@ -117,7 +117,7 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~pla
           if draft.enabled then Ok `Null
           else match checked caller (submit {draft with enabled = true}) with
             | Ok _ -> Ok `Null
-            | Error (R.Bad_request_400, why) -> Ok (`String why)
+            | Error (status, why) when status = R.Bad_request_400 -> Ok (`String why)
             | Error failure -> Error failure
         in
         Ok ["kind", `String "proposed"; "explanation", `String explanation;

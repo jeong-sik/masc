@@ -21,8 +21,8 @@ import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
+import { readSheetEdits } from './src/edits.ts'
 import type { Asset, Part } from './src/compose.ts'
-import type { SheetEdit } from './src/protocol.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
@@ -110,7 +110,12 @@ else switch (verb) {
   }
   case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break
   case 'edit': {
-    const done = edit(await readFile(file, 'utf8'), [], JSON.parse(more ?? '[]') as SheetEdit[])
+    const parseEdits = (text: string): unknown => {
+      try { return JSON.parse(text) }
+      catch (problem) { return stop(`edits are not valid JSON: ${problem instanceof Error ? problem.message : String(problem)}`) }
+    }
+    const edits = readSheetEdits(parseEdits(more ?? '[]'), 'edits', stop)
+    const done = edit(await readFile(file, 'utf8'), [], edits)
     if (!done.ok) stop(`change ${done.edit + 1}: ${done.why}`)
     else await writeFile(file, done.value.sheet)
     break

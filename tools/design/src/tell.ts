@@ -21,16 +21,32 @@ export const lackingIn = ({ unnamed, missing, parts, refused }: Made): string[] 
   ...some(refused.map(address => `nothing outside the sheet is loaded: ${address.slice(0, 100)}`)),
 ]
 
-const SAME_COLOUR = 0.02
+const SAME_COLOUR = 0.02, SAME_NUMBER = 1e-6
 function sayStray(s: Stray): string {
   const near = s.nearest, name = near && `var(--${near.name.replaceAll('.', '-')})`
-  const hint = !near ? '' : s.sort === 'colour' && near.off < SAME_COLOUR ? `; it looks the same as ${name}` : s.sort !== 'colour' && near.off < 1 ? `; ${name} is the same` : `; nearest is ${name}`
+  const hint = !near ? '' : s.sort === 'colour' && near.off < SAME_COLOUR ? `; it looks the same as ${name}` : s.sort !== 'colour' && near.off < SAME_NUMBER ? `; ${name} is the same` : `; nearest is ${name}`
   return `${s.property}: ${s.value} (${s.at}${s.times > 1 ? `, ${s.times}x` : ''})${hint}`
 }
 
+function unmeasuredNotes(shown: Made['shown']): string[] {
+  const byKey = new Map<string, { readonly check: string; readonly lines: number; readonly why: string; readonly frames: string[] }>()
+  for (const { seen: { frame, unmeasured } } of shown) {
+    const at = nameOf(frame)
+    for (const u of unmeasured) {
+      const key = `${u.check}|${u.lines}|${u.why}`, prev = byKey.get(key)
+      if (prev) { if (!prev.frames.includes(at)) prev.frames.push(at) }
+      else byKey.set(key, { check: u.check, lines: u.lines, why: u.why, frames: [at] })
+    }
+  }
+  return [...byKey.values()].map(({ check, lines, why, frames }) =>
+    `${frames.length < shown.length ? `${frames.join(', ')}: ` : ''}${check}: ${lines} ${lines === 1 ? 'line was' : 'lines were'} not measured (${why})`)
+}
+
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking }: Made): string[] => [
+export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, scripts }: Made): string[] => [
   ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
+  ...(scripts ? ['scripts and event handlers in the sheet do not run in the drawing or in page.html'] : []),
+  ...group('not measured', unmeasuredNotes(shown)),
   ...group('fonts', [
     ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
     ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),

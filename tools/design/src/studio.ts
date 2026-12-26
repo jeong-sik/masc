@@ -1,4 +1,5 @@
 // Draws a sheet and tells its author what came of it.
+import { type DefaultTreeAdapterTypes as Tree, parse } from 'parse5'
 import type { Browser } from './eyes/browser.ts'
 import { draw, type Drawing, type Frame, type Region, type Seen } from './eyes/look.ts'
 import { assetsIn, compose, type Cut, expand, type Asset, type Expanded, face, type Part } from './compose.ts'
@@ -50,6 +51,8 @@ export interface Made {
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
   readonly refused: readonly string[]
+  /** Whether the sheet or any part contained scripts or inline event handlers (none run in the drawing or page.html). */
+  readonly scripts: boolean
 }
 
 const FONT_SERVICE = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//
@@ -60,9 +63,89 @@ const same = (asked: string, drew: string) => {
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
 }
 
-const whole = (fonts: string) => {
+/** Strict Content-Security-Policy placed at the start of <head> in standalone page.html outputs. */
+export const STANDALONE_CSP = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+
+const ATTR_ESCAPE: Record<string, string> = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }
+const escapeAttr = (text: string) => text.replace(/[&"<>]/g, ch => ATTR_ESCAPE[ch]!)
+
+const isRefreshMeta = (node: Tree.Element) =>
+  node.tagName === 'meta' && node.attrs.some(a => a.name === 'http-equiv' && a.value.trim().toLowerCase() === 'refresh')
+
+const hasStrictCspFirst = (head: Tree.Element): boolean => {
+  const first = head.childNodes.find((n): n is Tree.Element => 'tagName' in n)
+  return first?.tagName === 'meta' &&
+    first.attrs.some(a => a.name === 'http-equiv' && a.value.trim().toLowerCase() === 'content-security-policy') &&
+    first.attrs.some(a => a.name === 'content' && a.value === STANDALONE_CSP)
+}
+
+const walkElements = (root: Tree.Document, visit: (node: Tree.Element) => void) => {
+  const left: Tree.Node[] = [root]
+  for (let node = left.pop(); node; node = left.pop()) {
+    if ('tagName' in node) visit(node)
+    if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push(node.childNodes[i]!)
+  }
+}
+
+function stripRefresh(html: string, depth = 0): string {
+  const edits: { readonly from: number; readonly to: number; readonly text: string }[] = []
+  walkElements(parse(html, { sourceCodeLocationInfo: true, scriptingEnabled: false }), node => {
+    const at = node.sourceCodeLocation
+    if (!at) return
+    if (isRefreshMeta(node)) { edits.push({ from: at.startOffset, to: at.endOffset, text: '' }); return }
+    if (node.tagName === 'iframe' && depth < 8) {
+      const attr = node.attrs.find(a => a.name === 'srcdoc'), loc = at.attrs?.['srcdoc']
+      if (attr && loc) {
+        const cleaned = stripRefresh(attr.value, depth + 1)
+        if (cleaned !== attr.value) edits.push({ from: loc.startOffset, to: loc.endOffset, text: `srcdoc="${escapeAttr(cleaned)}"` })
+      }
+    }
+  })
+  return edits.sort((a, b) => b.from - a.from || b.to - a.to).reduce((text, e) => text.slice(0, e.from) + e.text + text.slice(e.to), html)
+}
+
+/** Ensures a standalone page carries the strict CSP meta first in <head> and contains no refresh meta. */
+export function sealPage(html: string): string {
+  const clean = stripRefresh(html)
+  const edits: { readonly from: number; readonly to: number; readonly text: string }[] = []
+  let sawHead = false
+  walkElements(parse(clean, { sourceCodeLocationInfo: true, scriptingEnabled: false }), node => {
+    if (node.tagName === 'head' && node.sourceCodeLocation?.startTag) {
+      sawHead = true
+      if (!hasStrictCspFirst(node)) {
+        const at = node.sourceCodeLocation.startTag.endOffset
+        edits.push({ from: at, to: at, text: `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_CSP}">` })
+      }
+    }
+  })
+  if (!sawHead) {
+    const doctype = /^\s*<!doctype\b[^>]*>\s*/i.exec(clean), at = doctype ? doctype[0].length : 0
+    edits.push({ from: at, to: at, text: `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_CSP}">\n` })
+  }
+  return edits.sort((a, b) => b.from - a.from || b.to - a.to).reduce((text, e) => text.slice(0, e.from) + e.text + text.slice(e.to), clean)
+}
+
+/** Whether markup contains scripts or inline event handlers that do not run in the drawing or page.html. */
+export function detectScripts(html: string): boolean {
+  let found = false
+  walkElements(parse(html, { scriptingEnabled: false }), node => {
+    if (found) return
+    if (node.tagName === 'script' || node.attrs.some(a => /^on[a-z]/i.test(a.name))) found = true
+  })
+  return found
+}
+
+const whole = (fonts: string, csp: string) => {
   // They serve whoever looks at this drawing, and nobody elsewhere.
   for (const mark of ['data-eyes', 'data-n']) for (const e of document.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark)
+  for (const meta of [...document.querySelectorAll('meta[http-equiv]')]) {
+    if (meta.getAttribute('http-equiv')?.trim().toLowerCase() === 'refresh') meta.remove()
+  }
+  const head = document.head ?? document.documentElement.insertBefore(document.createElement('head'), document.documentElement.firstChild)
+  const policy = document.createElement('meta')
+  policy.setAttribute('http-equiv', 'Content-Security-Policy')
+  policy.setAttribute('content', csp)
+  head.prepend(policy)
   document.querySelector('style[data-from="fonts"]')!.textContent = fonts
   return `<!doctype html>\n${document.documentElement.outerHTML}\n`
 }
@@ -123,12 +206,13 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return {
           fonts: (await drawing.fonts()).map(({ asked, drew }) => ({ asked, drew: drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && drew.some(d => same(asked, d)) })),
           stray: strays(await drawing.styles(), values),
-          page: await drawing.run(whole, rules(cuts, true)),
+          page: sealPage(await drawing.run(whole, rules(cuts, true), STANDALONE_CSP)),
           shown, parts, unfetched, lacking,
           bounds: [...hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)), ...house(shown.map(s => s.seen))],
           missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
           unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
           refused: drawing.refused.filter(a => !FONT_SERVICE.test(a)),
+          scripts: [job.html, ...job.parts.map(p => p.html)].some(detectScripts),
         }
       }),
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },

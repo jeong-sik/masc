@@ -501,7 +501,7 @@ let redirect_stderr_off_terminal ~base_path =
     let path =
       match base_path with
       | Error (_ : Workspace_root.error) ->
-          Filename.temp_file "masc-tui-" ".log"
+          Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "masc-tui-" ".log"
       | Ok base_path ->
           let dir =
             Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname

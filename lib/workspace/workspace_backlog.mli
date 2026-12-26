@@ -139,6 +139,11 @@ val write_backlog_result :
     after it is reported in [recovery_error], and the committed observer
     and [after_commit] still run. *)
 
+(** Runs what follows a saved backlog to its end, although the caller may be
+    cancelled meanwhile. The caller meets the cancellation at its next
+    checkpoint. *)
+val protect_backlog_commit_settlement : (unit -> 'a) -> 'a
+
 (** Publish new Goal membership and its Task snapshot under the caller's
     held Goal, backlog and index leases. Both [link] and [rollback] run
     under all three fences, without reacquiring any of them. [rollback]

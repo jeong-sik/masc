@@ -368,7 +368,7 @@ let test_precommit_failure_compensates_only_new_request () =
   Alcotest.(check (list string)) "failed commit schedules no review" [] !scheduled;
   Alcotest.(check (list string)) "failed commit sends no notification" [] !notified
 
-let test_late_raised_cancellation_asks_only_for_the_review () =
+let test_a_saved_submission_is_finished_after_a_late_cancellation () =
   with_pending_receipt_task @@ fun config original ->
   let _, _, old_id = receipt_submission original in
   let deleted = ref [] in
@@ -400,10 +400,9 @@ let test_late_raised_cancellation_asks_only_for_the_review () =
   let _, _, new_id = receipt_submission (receipt_task config) in
   Alcotest.(check bool) "backlog committed before cancellation" false (new_id = old_id);
   Alcotest.(check (list string)) "the saved submission still gets its review" [new_id] !scheduled;
-  Alcotest.(check (list string)) "cancellation runs no compensation or supersede deletion" [] !deleted;
-  Alcotest.(check (list string)) "cancellation runs no outside-lock notification" [] !notified;
-  Alcotest.(check (list string)) "both requests retain their existing cancellation evidence"
-    (List.sort String.compare [old_id; new_id]) (request_ids config.W.base_path)
+  Alcotest.(check (list string)) "the request it replaced is deleted" [old_id] !deleted;
+  Alcotest.(check (list string)) "the new request is told of" [new_id] !notified;
+  Alcotest.(check (list string)) "and is the only one left" [new_id] (request_ids config.W.base_path)
 
 let suites =
   [ ( "workspace_boundary"
@@ -415,7 +414,7 @@ let suites =
         test_rejected_submission_captures_current_handoff_on_first_retry
       ; Alcotest.test_case "precommit failure compensates only the new request" `Quick
         test_precommit_failure_compensates_only_new_request
-      ; Alcotest.test_case "late raised cancellation asks only for the review" `Quick
-        test_late_raised_cancellation_asks_only_for_the_review
+      ; Alcotest.test_case "a saved submission is finished after a late cancellation" `Quick
+        test_a_saved_submission_is_finished_after_a_late_cancellation
       ] )
   ]

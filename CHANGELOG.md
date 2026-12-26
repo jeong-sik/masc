@@ -1,5 +1,1012 @@
 ## [Unreleased]
 
+## [0.92.0] - 2026-12-26
+
+### Upgrade notes
+
+- Install the new TUI together with the server: it asks for `ModelJob.description`, which an older server does not have (#62885).
+- The prompt `exec_policy.cwd_existing_siblings_hint` is gone. A saved edit of it is not applied any more: the server logs that at every start, and the dashboard lists the edit above the shared prompts until an admin clears it there (#62886).
+- Install the new TUI together with the server: it asks for `ModelMediaSeat.picked`, which an older server does not have (#62903).
+- `scripts/install-radio.py` no longer takes `--agent-clients`, and the radio package has no `human_requests` and `external_requests` outputs. The installer keeps an installed patch as it is, so cables from those outputs stay in it and carry nothing. Delete them in Patchbay when convenient. The tables `human_requests` and `external_agent_requests` in the station's `broadcast.sqlite3` are not read any more. (#62908)
+- A voice call that waits for an approval while the server is upgraded, and holds a secret or the name of a header, asks for a new approval (#62909).
+- A question that waits for the approval to be posted in Slack or Discord while the server is upgraded, and holds a secret, is not posted any more: the approval no longer matches its record. It stays open on the dashboard, where it can be answered (#62909).
+- In the record grants of an Add-on, write one path on each line. A comma no longer separates two paths: `lib/, README.md` on one line is saved as one path (#62914).
+- An entry of `repositories.toml` whose address or default branch is blank or starts with `-` was listed as a working repository, while every save and every periodic sync failed. It now stands in the list as a repository in error. Repair the entry in the file or remove the repository (#62914).
+- Install the new TUI together with the server: an older one shows no repository while an entry of `repositories.toml` cannot be read (#62914).
+- Before upgrading, remove doubled slashes and `.` or `..` components from the `remote_root` of every SSH endpoint. One that is left keeps the server from reading the whole `runtime.toml`: it starts with `Model setup required`, and no Keeper runs until the path is corrected (#62936).
+- A `station.toml` with a `[studio]` table does not load any more. Delete the table before the radio is published again. The four `radio_studio*` tables of an existing `radio.sqlite3` stay and are not read. (#62938)
+- `start-masc.sh` and `quickstart.sh` now serve the folder that `--base-path`
+  names, relative to where you call them, instead of the root of the Git
+  repository around it. To keep using the same data, name the repository root
+  if you named a folder inside a repository, or the main checkout if you named
+  a linked worktree (#62951).
+- Every Claude Code Keeper opens one new conversation at this release, and a chat request that waits for an approval in Claude Code at that moment ends once and says why.
+- The server does not start while `[discord]`, `[telegram]` or `[imessage]` of `runtime.toml` holds a key it does not know; the log names the key. No shipped file ever held one. Remove or correct a key you added yourself before the first start.
+- These environment variables are no longer read. Move the value to the `runtime.toml` key; a server started with one of them exported names it in its log. `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC` → `heartbeat.interval_sec`, `MASC_KEEPER_BODY_TIMEOUT_SEC` → `heartbeat.body_timeout_sec`, `MASC_TLS_CERT_FILE` → `transport.tls_cert_file`, `MASC_TLS_KEY_FILE` → `transport.tls_key_file`, `MASC_RATE_LIMIT` → `transport.rate_limit_per_sec`, `MASC_RATE_BURST` → `transport.rate_burst`, `MASC_AGENT_RATE_LIMIT` → `transport.agent_rate_limit_per_sec`, `MASC_AGENT_RATE_BURST` → `transport.agent_rate_burst`, `MASC_SSE_CONNECT_MAX_IN_WINDOW` → `transport.sse_connect_max_in_window`, `MASC_SSE_RECONNECT_MIN_INTERVAL_S` → `transport.sse_reconnect_min_interval_s`, `MASC_SSE_CONNECT_WINDOW_S` → `transport.sse_connect_window_s`, `MASC_TCP_LISTEN_BACKLOG` → `transport.tcp_listen_backlog`, `MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH` → `transport.channel_gate_max_content_bytes`, `MASC_BOARD_FLUSHER_INBOX_CAPACITY` → `board.flusher_inbox_capacity`. Move `MASC_TLS_CERT_FILE` and `MASC_TLS_KEY_FILE` before the first start: without the two keys the HTTPS port serves the certificate masc made itself.
+- Before going back to an older version, turn off each patch that has a tool cable. An older server
+  does not know its jacks and closes the connector cables of every Keeper while such a patch is on.
+- Once a tool cable has left a call to a person, an older server cannot read the approval store.
+  Before going back, answer those approvals, restart this version after the turns that took the
+  answers have ended, and wait until `cable_handover` is in neither `.masc/gate/pending.json` nor
+  `.masc/gate/pending.log.jsonl`. An answered approval leaves the store when a server starts. Its
+  old lines leave the two files as new approvals come, or at once when no approval is left.
+- 0.91.0 and earlier do not know the `owner_account` mark that messages of a Keeper's owner get from
+  Slack, nor the `request_sent_again` mark of a request that went on after an approval. After going
+  back to one of them, a Keeper with such a message still runs its turns, but without the turns in its
+  turn store (`canonical turn store hydration skipped` in the log), so what was said on another model
+  can be missing from what the model reads. Upgrading again does not bring all of it back. A build
+  with #63175 but without this change keeps those turns and takes such a message for one of an unknown
+  sender.
+- If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
+  stays as it is and does not say what the marks mean. Put `{{input_speaker}}` in it where the judge
+  should read that.
+- Before stopping the old server, run the new `masc-deployment-preflight-helper validate-keeper-names --base-path <workspace>`. It lists refused names from declarations, metadata and Keeper directories without changing any of them. If it cannot list the workspace, it exits with an error and gives no list. Check patch references separately.
+- Some names are no longer taken for a Keeper: `docker`, `base`, `webhook-keepers`, `lane-webhooks`, `tenants`, `corps`, a name longer than 64 bytes (128 before), a name that starts with a dot, and one that reads as a file of another Keeper, such as `foo.json`. A Keeper with such a name is not listed and does not run, and the server does not start while the folder that records the work sent to it is still there. Before you update, follow `docs/guides/upgrade-0.91-to-0.92.ko.md`. It has a command that lists these Keepers, and says what to do while the old version runs.
+- Do not delete such a Keeper in the dashboard of the old version: the folder of its name can also hold files of others. Take the logins off it before the update, because the new version refuses the name there too.
+- A patch is refused as a whole when a cable, a `[[walks]]` entry or an `[[outside_text]]` rule in it names a Keeper that cannot exist. A name with a capital letter is one of these. The Patchbay screen says why, and the patch works again when the name is mended. Until then a Slack or Discord conversation of another Keeper that the same patch carries stops too, and while such a name is in an `[[outside_text]]` rule, every Keeper asks for approval more often.
+- An agent that is not a Keeper and has a capital letter in its name can no longer submit `artifact:` files as Task evidence. It can use `note:` and `board:` references, or submit under a lowercase name.
+- `masc_keeper_sandbox_stop` refuses an empty or null `name`, and `masc_keeper_status` a blank one. Leave `name` out to stop the containers of every Keeper, or to ask about the calling Keeper.
+- The server now keeps one file per Apple container Keeper, `.masc/microvm/volumes/apple_container/<name>.json`, that says which work volume the Keeper last used. When the file cannot be read, the Keeper's next boot is refused with `microvm_volume_record_unreadable` and the file's path.
+- Removing a Keeper writes this file too, on every sandbox, so that a later Keeper of that name does not start on volumes the removed one may have left.
+- When the workspace's own work volume of a removed Keeper is still on disk, a new Apple container Keeper of that name starts empty on a volume with a number in its name, `masc-keeper-ws-<workspace hash>-new-<number>-<name>`. The older volume is kept and the server log names it. `masc_sandbox_volume_gc` lists a numbered volume under `foreign_volumes` and does not delete it; removing the Keeper does.
+- A new Apple container Keeper is refused with `microvm_volume_owner_unknown` when that volume is on disk and the file names a Keeper created at another time, which is what a removal by an older version leaves. Masc neither uses nor deletes the volume, and the error names the volume and the file. Delete the volume to start empty, or delete the file to keep the volume's files.
+- Version 0.91.0 and older do not read this file and do not find a numbered volume: a Keeper that has one starts there on the older volume, or on an empty one. If you create a Keeper there with the name of a removed one and upgrade again, that Keeper may have worked on a volume the file marks as the removed Keeper's. It then starts on an empty volume, and its files stay on the older one. To go back to them on the workspace's own volume, stop the Keeper and delete the file.
+- The rows of `masc_config` hold `key`, `env`, `description`, `value`, `default`, `source` and, for a value that cannot be read, `error`. The fields `source_detail`, `provenance` and `sensitive` are gone, and `source` says `toml` where it said `runtime`.
+- A Slack post by `keeper_surface_post` that does not fit one message is refused. One message holds 12,000 characters. If your instructions or schedules have a Keeper post long reports to Slack, have it shorten them, or attach the whole text as a file with `attachment_ids`. Posts that already wait for an approval go out as before.
+- `keeper_analyze_image` takes no `media_type` any more, and a call that sends one is refused. Take it out of the instructions you give your Keepers. The format is read from the image itself.
+- A program that reads the marker of a cut web page finds other names in it: `total_bytes`, `kept_head_bytes` and `kept_tail_bytes`. `kept_head` and `kept_tail` are gone. `total_chars`, `content_chars` and `page_content_chars` count characters now, not bytes.
+- If you go back to an older version, the Librarian of a Keeper can stop there. That version cannot read a last log line that holds `refused_by_world_memory` or `too_many_promotions`. Choose `adopt` for that Keeper in the Memory tab, or update again.
+- An Add-on that has a webhook is no longer loaded when its id holds a backslash, and the list of Add-ons says why. Its webhooks never worked. Give it another id and draw its cables again. An Add-on without webhooks may keep such an id.
+- A webhook key that is already stored is not changed. When a service's events are all refused because its key was pasted with a blank at either end, save the key again.
+- The dashboard refuses a `masc_v1` key with a blank at either end. Such a key is the exact text that two servers agreed on, so save the same key without the blank on both sides.
+- A cable from an Add-on's `out.all` now also carries an output whose name cannot be a jack, such as `pull.request`. No Add-on that comes with masc has one. If yours has, the Keeper at the other end is woken more often.
+- An older version does not read a patch that names an Add-on by an address of the new form, such as `addon:home/.radio%2Emain`. It also refuses an Add-on with a webhook when its id holds a dot, a blank or a colon.
+- Reload dashboard tabs that were open during the upgrade. An approval row has a new field, and
+  a tab from before shows no approval rows until it is reloaded.
+- The older Apple container build volumes (`masc-keeper-build-<name>`) are no longer used and are not deleted, so they stay on disk. `masc_sandbox_volume_gc` still lists one as kept while a Keeper of that name is registered. To get the space back, remove one by hand after checking that no other workspace on the machine runs a Keeper of the same name on an older masc; `docs/MICROVM-REMOTE-RUNBOOK.md` says what to check.
+- An Apple container guest that was started with the older work and build volumes keeps both after the upgrade. Until its next boot, the volume check looks for the new build volume: the status can say that it could not be read, and an error in the older build volume is not reported.
+- After going back to 0.91.0, a Keeper on an older work volume boots a new guest, and that boot deletes and recreates `masc-keeper-build-<name>` again. Removing such a Keeper on 0.91.0 also leaves its workspace on the work volume's list of users.
+- 설정 API로 `keeper_create`를 호출할 때는 `keeper.instructions`에 맡길 일을 넣어 주세요. 지시문이 없으면 미리 보기와 저장 모두 422로 거절해요. 이미 지시문 없이 만든 Keeper는 설정에서 개별 지시문을 저장해 주세요.
+- GraphQL clients: `KeeperRosterReady.runtimeId` and
+  `KeeperPathRest.runtimeId` can now be `null`, and `runtimePathRest.status`
+  has two new values, `UNASSIGNED` and `NOT_LOADED`.
+- Update the terminal together with the server and reload open dashboard tabs.
+  An older terminal, or a tab opened before the update, cannot show the Keeper
+  list once one Keeper reads `UNASSIGNED` or `NOT_LOADED`.
+- Radio registers a Spotify link without `spotify.toml` only when
+  `radio_media` gives its `duration`, leaves out local files whose length
+  `ffprobe` cannot read, and needs `yt-dlp` to register YouTube or SoundCloud
+  links through `radio_search` (YouTube links can still be registered with
+  `radio_media` and a `duration`).
+- A server that sent agent_core spans with `OTEL_EXPORTER_OTLP_ENDPOINT` alone
+  now needs `[otel] enabled = true` in `runtime.toml`, or
+  `MASC_OTEL_ENABLED=true`. Without it nothing is sent, and the server log says
+  so at startup.
+- Saved searches over agent_core spans need new names: `gen_ai.turn` (text) is
+  `agent_core.turn` (a number), `service.name` is `masc` or `OTEL_SERVICE_NAME`
+  instead of `agent-sdk`, and these spans no longer carry
+  `gen_ai.operation.name`.
+- The `masc.keeper.turn.usage` event is on the `hook_invoke/after_turn` span
+  inside the Keeper turn, no longer on the Keeper turn span itself.
+- If you turned on the TypeSafe AI Skill question before, it now sends
+  requests. The Skill a Keeper reads goes to the configured service together
+  with the conversation of its turn and the input of the tool calls it already
+  made. Secret values are masked. Turn the setting off if you do not want that.
+- `POST /api/v1/auth/pats` needs a name. The body is `{"name": "…", "scope": {…}, "expires_at_ms": …}` with the members in this order, and a body without a name is a 400. Tokens that were issued before go on working and have no name.
+- If a personal Keeper has a name but no definition, repeat `masc_my_keeper_create`
+  with its original name, instructions and activation mode. A turn with a
+  missing or unreadable definition stops before saving the message.
+- Publish the radio package only after the server is 0.91.0 or later. An older server refuses a
+  package that names `read_tools`.
+- Slack schedules created before 0.89 lack their original registration.
+  Their tools cannot run, including the tool that would notify you in
+  Slack. Find them in **Work → Schedules**, cancel them and recreate them
+  in the original Slack conversation. Editing preserves the old route.
+- An approval to read a media file over SSH that is still waiting when the
+  server is upgraded has to be asked for again, because the command it was
+  given for has changed.
+- Once the log of the accounts holds an access token with a name, or a sign-in or token that an Admin ended for somebody else, an earlier build cannot read the log and does not start. To be able to go back, stop the server and copy `<base-path>/.masc` and `~/.config/masc/authz-stores/` before the first start of this build.
+- Enabling a person whom you disabled no longer gives them back their sign-ins and access tokens. A program that holds one of the tokens needs a new one.
+- 0.91.0에서 올리기 전에 [0.92.0 업그레이드 안내서](docs/guides/upgrade-0.91-to-0.92.ko.md)에서 설정 변경과 되돌리기 절차를 확인하세요. (#62986)
+- A wiki page takes at most 524,288 bytes (512 KiB) with its header. The dashboard, `masc_wiki_create` and `masc_wiki_update` refuse a larger one. Shorten it, or split it into several pages.
+- A larger page that was saved before the update is still on disk and still missing from the wiki. In the workspace folder, `find .masc/wiki -name '*.md' ! -name index.md ! -name log.md -size +524288c` names such files. Shorten the file in a text editor, leave its header as it is, and the page is back.
+- A Task that was submitted before the update with a Board post as its evidence has to be submitted again if that post holds a broken character. Its reviewer still cannot read that evidence.
+- `operator_operation_id` is refused when it holds control characters or bytes that are not UTF-8. The dashboard, the terminal client and the server do not make such ids. A script that makes its own has to use plain text, such as a UUID.
+- Of what was stuck before the update, only approvals come back by themselves. The rest is repaired by hand in the `.masc` folder. Stop the server and copy the file first.
+- Schedules that masc cannot read: in `schedules.json`, put a text where the `reason` of a `cancellation`, a `timezone` or a cron field holds only blanks.
+- Goals that masc cannot read: in `goals.json`, put a text where a `title` or a `procedure` holds only blanks. When every measurement is refused, take the blank away from the end of `evidence` in the `payload` of a row in `pending_events`.
+- Goal proofs that masc cannot read: in `goal_verifications.json`, the `sha256` of a `collaboration` item in `submitted_evidence` has to be the SHA-256 of the `content` next to it.
+- A Keeper queue that masc cannot read keeps the server from starting. In `keepers/<name>/event-queue-v19.json`, put a text where a `reason` holds only blanks. `--accept-store-quarantine` moves the queue aside instead, and the work that waited in it is not carried over.
+
+### Fresh state required
+
+- An exact-output request with a `route_guard` is not read any more. A plugin
+  that lists one has its whole list refused: leave the field out. A stored one
+  makes `validate-stores` refuse the store: stop the server and delete the files
+  that its `fresh state:` line names below `<base-path>/.masc/lane-addons/`.
+
+### Known issues
+
+- 느린 SSH 연결에서는 명령 출력이 잘려도 성공으로 표시될 수 있습니다. (#63162)
+
+### Added
+
+- `masc voice-transcribe FILE` transcribes a recording with the workspace's transcription settings and prints the answer as JSON. `--language` and `--name` tell the transcriber which languages are spoken and which names may be said, and can be repeated. They are sent to an OpenAI-compatible endpoint whose model is `gpt-transcribe`. Any other model or kind of endpoint is asked without them, and the answer says `"hints":"not_taken"`. When it fails, it says whether the recording may already have been sent to a transcription service. (#62876)
+- An Add-on package can say in one line what each of its models does, with `description` under `[world.exact_outputs.<name>]`. The Models screens of the dashboard and the TUI show it with the job. The Candle appraiser, the operator quiz and the TRPG table have theirs (#62885).
+- The Models screens name the model and the account that read images while nobody chose a model for it, or say that no model can be called. Before, they said only that MASC picks one (#62903).
+- The Models screen of the dashboard has links at its top that lead past the orders to the internal jobs, and on a narrow screen to the accounts too (#62917).
+- Answer a waiting Keeper question in the strip under the top bar, from any screen (#62919).
+- An operator can have a model judge a Keeper's tool calls from the dashboard. The Patchbay has a cable from a Keeper's tool calls to their run, a choice of which kinds of call to judge, and an editor for the judges of a patch: what each is told and the model order it asks. An approval that a judge left to a person says which judge and why. (#62923)
+- GraphQL `PatchbayCablePassage.recentDeliveries` counts the deliveries of a cable in each half hour of the last day (#62946).
+- GraphQL `KeeperPortraitReady.body` and `style` say which candle a Keeper is drawn as (#62948).
+- `masc_lane_declaration_save` and `POST /api/v1/lane-addons/declaration` take `mode = "remove"`. It deletes a Lane Add-on's declaration at the exact revision that was read, also when the Add-on is off or its file does not load.
+- An operator can put a judge before a Keeper's tool calls with a patch: a cable from
+  `keeper:<name>.out.tool_input` to `keeper:<name>.in.tool_run` whose `judge` names one of the
+  patch's `[[judges]]`. The judge is a model call with instructions of its own and is no Keeper. It
+  lets the call run, stops it with a reason, or leaves it to a person, whatever the Gate mode is. A
+  call that a person already approved, or that an Always rule or the Keeper's always-allow covers,
+  runs without it, and a call without a verdict does not run.
+- A judge has an `id`, the `instructions` that the model reads and the model `order` it asks, which
+  is the default order when the line is missing. A save that leaves out stored judges is refused;
+  `judges = []` before `[patch]` removes them all.
+- While a tool cable is on, the Keeper's turns start without the MCP servers that its client reaches
+  directly, and full built-in tools are lowered to read. An enabled patch cannot name a Keeper that
+  does not exist there.
+- In the terminal, `f` on the Models screen goes to the next line that needs a person: an account to sign in to or whose key was refused, a model with settings the server refuses, Keepers without a model, and a job nobody does now. It is offered only while there is one.
+- In the terminal, the search for a model also reads an effort typed after the name, such as `sol high`. For the first model of a new order it reads the context limit of the order too, such as `sol high 200k`, and for a model nobody describes it reads the size of its context, which was asked for in a second step. A model that does not take what was typed is not offered, and the list says why. With the service in front, as in `codex gpt-nova-7 high 300k`, a model the list does not have comes first.
+- Account → Profile & UI lists where you are signed in, with the last use and the program, and ends one sign-in or every other one.
+- Account → Sign-ins & Tokens shows an Admin every sign-in, access token, Service credential and guest credential that still works, and ends any sign-in or token.
+- Account → Members ends every sign-in and access token of one person, who stays a member.
+- An Add-on can ask a person something on behalf of a Keeper: the `ask` host
+  request takes an optional `keeper`. The answer goes to the Add-on as before,
+  and the Keeper gets it as a chat message from the person who answered, if the
+  server had seen that Keeper call a tool of the Add-on. The question's card says
+  before the answer whether the Keeper gets it, and the reply of
+  `POST /api/v1/lane-addons/ask-answer` says in `told` whether it did.
+- The dashboard can uninstall a Lane Add-on that is off, and a declaration file that the server refuses. The button is on the declaration card and on each unread file in the list.
+- A step on GLM-5.3, GLM-5.3-Flash or GLM-5.4 can say how deep the model thinks, with `effort = "low"`, `"high"` or `"max"`, and the Models screen offers the three. These models cannot be told not to think. A step that says nothing still thinks at `max`, as before.
+- Keeper settings: whether a Keeper asks in its chat before it uses a tool is chosen under Approval in the chat (대화 중 승인). The dashboard only showed the choice, and the terminal was the one place to change it. A Keeper whose client may use its own tools without limits is told before the choice that not asking also lets those tools run commands and change files unasked.
+- Lanes를 처음 열면 목록이 보입니다. 머리줄에서 유리를 고르면 흐름과 Keeper가 그림으로 보이고 선택이 저장됩니다. 휴대폰과 작은 창에서는 목록이 보입니다.
+- On the dashboard, **Undo** on the Models screen takes back one save after the other, and no longer only the last one. **Redo** (`Shift+U`) makes again what was taken back. Both name the change they are about. Undo goes back as far as this browser tab has saved, until a save that cannot be taken back or an account that was connected.
+- `GET /api/v1/auth/sessions` lists where you are signed in, with the last use and the program of each sign-in. `DELETE /api/v1/auth/sessions/<session_id>` ends one, and `POST /api/v1/auth/sessions/end-others` ends all but the one you ask from.
+- An Admin reads every sign-in, access token, Service credential and Player credential that still works at `GET /api/v1/auth/credentials` and ends any sign-in or token there. `POST /api/v1/auth/members/<user_id>/end-credentials` ends all of one person's at once, and the person stays a member.
+- The server records when each of them last worked and from which program, in `<base-path>/.masc/auth/credential-use.json`. The record holds no secret and decides nothing.
+- The Keepers screen, the approval methods, shared memory and the log link to the settings page that changes them. Administrators see the link, under the name the settings menu gives the page.
+- In the terminal's Models screen, `/` goes to an order, a model, an account or an internal job by its name, also when it is folded away. Before, a person walked there line by line.
+- `+` gives an internal job a model of its own from the line with its name too, not only from the line below it.
+- In the TUI, press `n` on Work → Schedules to create a daily or cron wake.
+  Leave the first delay blank to start at the next matching time in the chosen time zone.
+- The TUI now accepts optional multiline instructions when you create a personal
+  Keeper. Leave the field blank to use the server default. If the server refuses
+  the request or the connection drops, retry from the same form.
+
+### Changed
+
+- Requests and records with a fixed set of JSON fields are read by one checker for Add-ons, machines and Patchbay. A field written twice is refused, and a refusal lists the missing, unknown and repeated fields. (#62465)
+- Requests and records with a fixed set of JSON fields are read by one checker for the server, Keeper stores, connectors and provider records. A refusal lists the missing, unknown and repeated fields. (#62466)
+- Reading a Keeper's transcript no longer holds the main domain: the read, the decoding and the masking are one job on a worker. A fork that answered in a channel used to stop the server for more than 0.1 seconds while it read what was said there (#62837).
+- The questions an open page repeats every few seconds, such as the Shell, the host disk, planning and pending approvals, are answered on a worker (#62837).
+- A worker masks, encodes and writes the events a running turn publishes. The order of the rows and what live readers see are unchanged (#62837).
+- GraphQL fields refuse a Keeper the caller may not act on with the same sentence as the MCP tools and the Keeper routes, and `Query.memoryDiff` and the `keeper` argument of the activity and thread lists check the caller's right before the shape of the name (#62869)
+- A long JSON answer is written and fingerprinted on a worker, and so is a long tool answer, which the main domain used to write four or five times over. A short one is still written in place (#62870).
+- Starting an official client finds its executable and builds its arguments and environment on a worker (#62870).
+- With an approval rule set, a tool call's input is checked once in the metrics, the trace and the log. It used to be counted twice (#62870).
+- The command box (`⌘K`) reaches every setting. Its last row, "설정에서 … 찾기", hands the typed words to the settings search and opens the settings that hold them, ready to change. Before, the box named the settings pages only and said that no command matched. The address `#/settings?q=…` opens the same search. The settings screen of one Keeper links to the settings of all Keepers. (#62880)
+- The settings search reads a comma as a space, so "memory, compute" looks for both words. The Git repositories page has the button that shows the key names, and its refresh reads the settings again too. (#62880)
+- In a Docker sandbox the shell answers for a `cd` to a folder that is not there, as it did on a microVM and over SSH. The steps in front of that `cd` have run by then, a step behind `&&` does not run, and a step behind `;` runs in the folder the shell is still in. Before, the whole line was refused with a list of the folders that are there, unless a `mkdir` stood in front. The `cwd` field of a call is checked as before (#62886).
+- In Auto Judge mode on Docker and microVM, these commands do not pass at once any more: a script behind `bash -lc`, `sh -ic` or `zsh -c`, because the shell runs a startup file of the home folder first; and a gh read whose words can name another host, `gh api --hostname` among them. A microVM runs them in the observation box, and they wait for no approval. On Docker the judge answers first (#62886).
+- Unified the remaining Korean UI copy, terminology, and particle spacing across the terminal UI (localized Panel Deliberation section and SSH binding labels, restored legacy Korean palette search aliases, pending-removal and PAT scope notices), the Linux desktop app, the Radio web receiver, and the Music Studio web UI (#62898).
+- A TUI slash command that is missing an argument names the subcommand that wants it, such as `/gate del-rule`, instead of only `/gate` (#62900)
+- `/page 01` opens page 1, and `/detach` takes only decimal numbers (#62900)
+- `keeper_capability_search` and `keeper_tools_list` compute their answers on a worker. One search used to hold the main domain for about 14 ms (#62910).
+- Choosing the checkpoint that closes a turn, reading the last prompt and provider-input captures for reuse, and decoding the repetition record of a direct conversation run on a worker (#62910).
+- A request that sends old tool results as markers finds them by tool ID instead of parsing every result and argument, and the tools offered to a request are matched by a set of names (#62910).
+- Before its first model request a turn fits its tool lists to the chosen runtime on a worker, and a finished turn's trace is read back there too (#62910).
+- A non-streaming model request that is refused no longer parses its own request body again to write the log line, so a refused turn with a long conversation costs less. The line drops `balanced=` and `parse_ok=`, and redirects (3xx) are logged as well (#62911)
+- `Query.repositories` lists an entry that cannot be read with the status `ERROR`, the reason in `errorMessage`, and a blank `url`, `resolvedLocalPath` and `defaultBranch` (#62914).
+- The repositories page of the dashboard calls the reason of a repository in error an error. Before, it always said that the last sync had failed (#62914).
+- The list a model is chosen from says over its columns which is the model and which the context, in the dashboard and the TUI (#62917).
+- The seat that reads images stays in sight on both Models screens when nobody chose a model for it and MASC finds none that can be called (#62917).
+- The top bar shows connection, build, approval and incident marks only when they have something to say (#62920).
+- Goal, task, schedule and approval lists start with their first row; the reason and a way to read again appear only when a read failed or is late (#62922).
+- The Wiki list, the open page, the lint report and the log read again by themselves when a page is saved (#62925).
+- Board, artifacts, shared memory and Candle follow the server, so their refresh rows are gone (#62926).
+- Set when a schedule runs by dragging the time, pressing weekdays and sliding the interval instead of typing them (#62927).
+- The Models screen names the model that makes images while the chosen one is away or nobody chose one, in the dashboard and in the TUI. When there is none, it says so and counts the job among those that cannot run (#62945).
+- Beside the title of the internal jobs, the Models screen says when no job is stopped (#62945).
+- The Korean dashboard names the big numbers of the observation screen, a Keeper's phase (`offline`, `draining`) and the memory tables in Korean instead of in English or in the server's codes. (#62956)
+- The names of the folded internal jobs on the Models screen are buttons, and each opens its own job. The job of an Add-on is told by what the Add-on says of it (#62974).
+- The dashboard and the TUI name the job of an Add-on in full, `<add-on>/<job>`, so two Add-ons with a job of the same name are told apart (#62974).
+- The dashboard and TUI use the same Korean names for internal jobs and image models. A search for 「작업 검증」 in the TUI run history now finds the job shown under that name in Models (#63007).
+- The button of a folded internal job says the full name of the job beside what its Add-on says of it (#63025).
+- On hosts with `~/.local/bin/agent-check`, local Dune checks share one slot
+  with other builds and browser checks. A busy host returns status 75.
+  This includes `start-masc.sh --build-only`. Installation and actual server
+  startup retain their worktree and toolchain locks and do not need that slot. (#63262)
+- `masc_board_search` finds a post that holds every word of the query, in any order, instead of only the query in one piece. When no post does, it searches the comments, shows each from the first word it found on, and gives the `comment_offset` that reads it. The Board search boxes of the dashboard and the TUI also ask for every word. GraphQL `boardPosts(query:)` follows the same rule, in which a word of one or two ASCII letters or digits must stand alone.
+- After a model of an order or a job is changed, the Models screens say what was there before: “glm-5.4 medium → glm-5.3”. An effort that the new model does not take can be seen to be gone.
+- Fourteen settings are read from `runtime.toml` only. An environment variable no longer wins over the value a settings screen saved.
+- A refused Goal proof no longer copies the verifier's reason into the Goal's transition note. Keepers, deliberations, walks and the terminal read it from the verification ledger, so a Keeper reads it once and not while a new review runs.
+- `keeper_memory_search` with `source=history` also finds what the Keeper itself said: its replies and what it wrote in turns of its own. Every match says who said it (`author=other_side` or `author=this_keeper`), and what was said to the Keeper takes the places first. A match is now an object with `author` and `text`.
+- The dashboard, the TUI, the tools, patches and the SSH bootstrap hold a Keeper's name to one rule and say why they refuse one.
+- A person's own Keeper that already has such a name goes on working. Only a new one is refused.
+- A stored row with a refused name does not stop other Keepers. A shared folder shows its grant, which lets nobody in and can be revoked. A model assignment can be put back to the default, and a preset is restored without it. A draft opens with the mention as plain text. A file of secrets from another server is refused only in that row.
+- The system prompt that every Keeper shares is 2.6 KB shorter. Sentences that a tool text, a Skill or a check in the code already carries are gone. What a fork result means is now said in `keeper_fork` and in the radio Skill.
+- On HTTP models, Claude Code and Codex, the emoji reaction tool `keeper_surface_react` is loaded when a Keeper asks for it, like the other Slack and Discord tools, instead of riding in every request.
+- The Librarian can promote what World Memory takes: a claim of up to 2,048 bytes (512 before), a scope of up to 128 bytes (64 before), and up to 16 facets of 64 bytes (8 of 48 before). Its prompt states these limits. Its log says `refused_by_world_memory` with the reason, or `too_many_promotions`. Both were `promotion_refused`.
+- Slack text that masc cuts fits whether Slack counts an emoji as one character or as two. A long reply with many emoji goes on in the next message a little earlier.
+- An image that masc stores for a Keeper is judged by its bytes and not by the type its sender declared. A good image with a wrong type is taken, and one that is not a PNG, JPEG, GIF or WebP is refused.
+- Keepers are given `keeper_pull_requests_list` only while the server has its own GitHub token file and can read it. `keeper_tools_list` says why the tool is missing.
+- A Keeper woken by a Board post or comment gets its whole text with the wake, so it does not have to fetch the post first. The texts of one turn share 16 KiB; one that does not fit is named by its ids and its length. Connector messages and delegated answers arrive whole, once.
+- An access token needs a name, and the list shows it with its last use.
+- Disabling a person asks first, and says that their sign-ins and access tokens end.
+- `masc_agent_timeline` reads the activity events from the newest row back and stops when it has its answer, instead of loading every stored day. It says how many stored rows it could not read, and answers with an error when the activity store does not open. The `include_board` argument, which did nothing, is gone: a call that sends it is refused.
+- `GET /api/v1/activity/events` answers with the newest `limit` events and nothing else to choose by. `kinds`, `kind` and `after_seq` are no longer read, and the answer has no `next_after_seq` or `latest_seq`.
+- An alert names the account and the model as the Models screen does: “OpenRouter A” and “gpt-6.2-sol (Codex A)” instead of ids such as `router-a.deepseek-deepseek-v4-flash-max-context-200000`. `GET /api/v1/runtime/alerts` gives these names as `accounts`, `models` and `release_model`, beside the ids it gave before.
+- The Models screens name an account once when its own name already says the service: “Codex B” instead of Codex “Codex B”, and a new subscription named “Claude Code” is no longer Claude Code “Claude Code”.
+- The form that adds a webhook Add-on in the Patchbay takes every id that a webhook's address can hold, and any `run_id`. It took only ASCII letters, digits, `_` and `-`.
+- An `Execute` that an SSH endpoint's readiness check stopped says in
+  `preflight` whether the endpoint `refused` it or was `unanswered`. A shim
+  without the Effect box is reported as `remote_ssh_effect_box_missing`.
+- While a `*.toml` file in the patch folder is no TOML, cannot be read or has a cable with neither
+  end readable, every Keeper's calls that a tool cable can take wait for a person, also while the
+  Gate allows everything. The file may hold such a cable, and nothing in it tells whose. A
+  Keeper's always-allow and an Always rule still let a call run. Connector messages were already
+  held in that case, and calls that reach outside already waited in a conversation that holds
+  other people's words. Mending the file or taking it out of the folder ends this for later calls;
+  a call that already waits stays in the approval list until someone answers.
+- Usage & Cost draws no empty chart. While no cost can be added up, as with subscription accounts, one line says so, and the Keeper table leaves out its cost column.
+- The Keeper table's 「비용 발생」 filter is gone. Sorting by cost puts the same Keepers first.
+- Changing the model of a step says when the new model does not take the reasoning effort or the thinking switch the step had, before it is saved. The dashboard and the terminal both dropped it without a word.
+- The disk has its own screen beside Sandboxes. The disk warning in the top bar opens it. It shows the space left, what MASC stores, and what the cleanups last did, with a link to the cleanup settings.
+- The Sandboxes screen shows only the kinds of sandbox a Keeper uses, and says so in one line when none does. One refresh button has the server measure again and reads the result.
+- When no account of a provider can be used, the Limits screen names every reason. It used to say that all limits were spent even when a login was the cause.
+- Schedules: a finished schedule is stored in `.masc/schedules-finished.json`. `.masc/schedules.json` holds only the schedules that can still run, so each step of an occurrence writes those alone. The first write moves what has already finished. An earlier build started on the same workspace does not show the finished schedules that moved.
+- 그림을 볼 수 없는 모델에 사진 여러 장을 보내면 판독 모델이 사진마다 읽어 줘요. 첫 장을 읽지 못해도 다음 장을 읽어요. 같은 시도에서 같은 사진을 여러 번 보내면 판독 결과를 다시 써요.
+- Keeper 설정에서 멤버가 없는 그룹도 고를 수 있습니다. 새 Keeper를 만들거나
+  설정을 바꿀 때는 등록된 원격 SSH 연결을 목록에서 고를 수 있습니다.
+- Keeper: three screens of one Keeper are named after what they hold. Work & Sandbox, which only shows, is Work & Status (하는 일 · 실행 상태). Instructions & Behavior is Model, Instructions, Sandbox & Schedules (모델 · 지시문 · 샌드박스 · 예약). Connections & Secrets is Messengers, Services & Secrets (메신저 · 서비스 · 시크릿). The terminal keeps its own tab names.
+- Keeper settings: a field that goes with a setting for every Keeper leads there: the instructions to the shared prompts, the size of a microVM to the size all of them get, an SSH connection to the list of servers, and an approval to how approvals work.
+- Keeper settings: "When it works" says that a Keeper does not wake by itself while working by themselves is off for every Keeper.
+- The Keepers list fits more rows on screen. On desktop each group has a collapsible heading with its size, active turns and Keepers waiting for a person. On phones each row shows its group and stays visible even when the desktop group is closed.
+- A Keeper goes to another group when it is dragged there, or from the menu on the grip before its name. A new group can be named on the way. Before, the group's id had to be typed.
+- A Keeper's line shows how full its context is as a ring, and adds the number once it is high. The connector timeline opens from the menu on the left.
+- With no Keeper chosen, the screen opens with the first one of the list. It was the first one the server sent, which could stand anywhere in the list.
+- The Limits screen says in plain words how many providers can be used and when all accounts of one are blocked. "0 / 2 blocked" used to stand there while both were blocked. A row no longer says its state twice.
+- The GraphQL Hive card moved from the Limits screen to the settings about records, logs and metrics, because Hive is one more place the server sends those to. While the settings file has no Hive section it only says that it is off.
+- A button that leads from an account to the Models screen brings that account into sight there and marks it.
+- The dashboard says what becomes of the key or the login of an account before the account is disconnected: what is in a file, in the environment or in a client stays, and a key written in the settings goes.
+- A name that no service lists is offered first through a service the order calls already, and of those through one that has others of its family: `gpt-nova-7` through Codex. The terminal calls these rows “call it by this name” as the dashboard does.
+- A step that names its own accounts says which one it waits for: “Codex B · 로그인이 필요합니다”.
+- Where one account waits for a key and another can be added beside it, the two key fields have names of their own.
+- The sentence after a save gives the context size that was written down for a new model. Replacing a model everywhere does not say it yet.
+- What a step loses when it goes to another model, its reasoning setting or its request values, is shown as a warning.
+- The running-now screen counts the Keepers that cannot answer and the internal jobs that do not run as the Models screen does, in the same words, and leads there. It used to count those without an account that had answered lately, so a new account that nobody had called yet read as a warning.
+- An account that goes by the name of its service is called by that name alone. A number is added only when the service has several of them.
+- Pulse counts an account that nobody has called yet among the usable ones. After every restart it used to say that no account was usable until calls had come back.
+- The wiki search a Keeper calls ranks pages by the same rule as the dashboard
+  search. A query made only of spaces is now refused with "query is required",
+  and spaces around a word are ignored.
+- The evidence drawer in the dashboard now opens the files a Keeper submitted:
+  a PNG or JPEG is shown, any other file is downloaded.
+- The 24-hour, 7-day and 30-day choice left the top bar. It now stands beside what it changes: the charts of Usage & Cost, the chart of Tools > Calls, the verification loop on Pulse, and the changes on Knowledge > Memory. Usage & Cost offers 24 hours and 7 days, because the server answers seven days at most. The choice is still shared by these screens and kept in the address.
+- Running Now, Limits, Usage & Cost and Internal Job Runs follow the server by themselves, so they no longer show a Refresh button all the time. 「다시 읽기」 (read again) appears when a read fails or the first one takes too long, and stays until it is answered.
+- The button on Sandboxes and Disk is named for what it does: 「다시 재기」 (measure again) has the server measure anew.
+- Exporting and importing settings is offered on the first settings screen and beside the settings file, not on every settings page. `/export` and `/import` in the settings search still work everywhere.
+- The settings page about approvals says where to choose who approves, and leads there.
+- The first page of Settings is the menu now: it lists every page once, with what each one changes and how many edits on it are not saved, and no second list beside it. A page keeps the menu at its side.
+- The settings pages stand in three parts: Connections, Keepers and Server. Their order and addresses are the same.
+- Settings show 「다시 읽기」 (read again) only when they could not be read.
+- On Models, an internal job that waits although its order answers names the account and model that cannot do it.
+- The settings about noticing a quiet Keeper and about activity summaries stand on the settings page about when Keepers work, not among the server's settings.
+- Settings: the limits of filtering saved tool results are on Sandbox, with the other limits of a Keeper's tools. They were on Records, logs & metrics.
+- Settings: how many access changes Account shows is set on Approvals, secrets & who sees what. It was on Server & Network.
+- Settings: the shared prompts lead to the prompt a Keeper gets when it wakes by itself, which is on the page about when Keepers work.
+- Settings: what each page changes is said in full on the first page, also the limits of messenger files, calling a model again after it stalls, and the names given to outside programs.
+- `masc_distributed_lock_acquire_failed_total` carries the label `refusal` (why the lock was not given) in place of `attempts`, which was always 50.
+- A request for an SSH endpoint leaves this server only after the endpoint
+  printed a ready line. When the connection fails, is refused or never gets
+  that far, the command did not run, and `Execute` says so with
+  `request_not_sent`. Some of these used to be answered as `unknown`, which
+  told the Keeper to look for effects that could not be there.
+- `keeper_lane_status` shows a request that never left this server as
+  `not_sent`, on SSH endpoints and in microVMs. It used to show it as
+  `transport_failed`, together with requests that may have run.
+- The time a command gets on an SSH endpoint now starts when the endpoint is
+  ready. Waiting for that has its own limit: one minute, or the endpoint's
+  `connect_timeout_sec` plus five seconds where that is longer. A GitHub
+  request sent from the endpoint and a check run's cleanup have one deadline
+  for everything, and leave `connect_timeout_sec` plus five seconds for it.
+- Disabling or deleting a person, and taking the Admin role away for a security incident, end every sign-in and access token of that person. Enabling the person used to bring them back, a stolen cookie too.
+- The guide to a first Lane Add-on builds one that runs as a host process, without Docker. Containers are a section at the end.
+- The head of the dashboard's Models screen keeps its two buttons on the line of the title. The note on when a change counts and the links to the other parts of the screen stand under the status sentences. On a narrow window the head takes less height than before.
+- In the dashboard, the accounts of an opened step show how each stands for that model, also when it fails for that model alone.
+- A step on the Models screen has one mark for itself, in the dashboard and in the terminal, in place of one for each account. How each account stands is said once, among the accounts.
+- In the terminal, a model nobody lists is offered first through the services the order already calls, starting with one that has models of that name, so `gpt-nova-7 high 300k` needs no service in front of it.
+- In the terminal, a fold names what it holds, the limit of an order says how much context it uses now, moving a Keeper starts on another order than the one it is on, and the sentence after a save says the context size that was written down for the model.
+- In the terminal, a step of an order that can call several accounts names the account that answers now, beside the dots of the others.
+- The menu of an order opens on its context limit instead of on moving every Keeper to it.
+- Disconnecting an account in the terminal lists the models that only this account answers before the first press, and one Enter disconnects it. It used to name them in a second question. When the server names others than were listed, or the settings change while the window is open, the new list is agreed to with `y`.
+- `f` on the terminal's Models screen says how many places need you and which one you are on.
+- In Auto Judge mode, a command line with a backslash or a `[` outside quotes, a word that begins with `#`, or a redirect spelled like `>&1x`, `12>file` or `02>&1` is no longer answered at once. It runs in the observation box where there is one, and goes to the judge elsewhere, so it takes longer there. The same characters inside quotes, as in `grep '[a-z]' f`, are answered as before.
+- Usage and Cost & Cache are one screen, Usage & Cost. Cost, model requests and the prompt cache hit rate each have a chart with the total beside its name, followed by the tokens of each model and each Keeper. The old addresses open it.
+- The Keeper list on that screen counts tokens, cost, cache hit rate, turns and latency over the same last 24 hours. It used to mix the last day with the current month.
+- The estimate of how many Keepers a week's quota can carry and the chart that averaged every account's limits are gone. An account's past use stays in its panel on the Limits screen, always for 14 days.
+- Tools > Calls gives the number of calls and failures once, beside the chart. A period without a call says so in one line.
+- When the server does not start a Keeper because of its settings or its
+  sandbox image, the dashboard and the terminal now say why, and the dashboard
+  lists it among the Keepers that need attention. Until now such a Keeper looked
+  the same as one that is turned off on purpose.
+
+### Removed
+
+- Remove the metric `masc_telemetry_observe_failures_total`, which no screen reads, and delete server code without a caller: the string command gate, the unused sandbox tier picker and decoders nothing reads. (#62462)
+- Remove the metric `masc_tool_bind_required_guard_total`, which no screen reads, and delete server code without a caller. (#62464)
+- The metric `masc_keeper_stream_projection_event_cutoff_total`. It counted events dropped after a chat turn's reader left or its request was refused, and neither could happen (#62871)
+- Radio no longer has its own questions to the operator (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`) or its intake for outside agents (`POST /agent/request`, `radio_agent_requests`, `radio_agent_resolve`, `radio_agent_submit`). A presenter asks with `masc_ask`: the question shows on the dashboard and in the TUI, and the answer goes back to the Keeper. (#62908)
+- The gauge masc_active_agents, which only ever went up, and the session_ended and session_rebound records nothing produced; an agent that binds again while it holds a Task stays busy (#62933)
+- Radio no longer has a private listening room, where Keepers could rehearse a talk off the air. No station held a rehearsal. The tools `radio_studio`, `radio_studio_cue`, `radio_studio_turn` and `radio_studio_review`, the room on the dashboard and its Patchbay preset are gone. A script for the air is still reviewed with `radio_script_review`. (#62938)
+- `start-masc.sh` and `scripts/run-local.sh` no longer copy `config/` into a
+  new workspace, because the server fills a new config root itself. The
+  question that `start-masc.sh` asked about it on a terminal and the option
+  `run-local.sh --bootstrap-keepers` are gone (#62951).
+- Removed `make check-memory-leak` and its script. Since it was added, the
+  command never started the server under Valgrind (#62952).
+- The observation and shared-memory screens no longer show "Facts" beside "Claims". Both were the length of the same list. (#62956)
+- The settings `bootstrap.keeper_warmup_sec` and `bootstrap.keeper_stagger_sec`. A `runtime.toml` that still holds one loads, and the server says in its log that the line can be deleted.
+- A Keeper's turn no longer counts Tasks held outside MASC as failed: the prompt line, the `failed_task` signal, the `task_audit` affordance and the turn reason `task_backlog` are gone. When a turn opens does not change.
+- The prompt text `keeper.world.event_rows.delegate_reply_lookup`. A saved edit of it is refused with a log line at each start until it is deleted.
+- `/.well-known/agent.json` and `/.well-known/agent-card.json`. The document was not an A2A agent card and needed a login, so no client could discover anything with it. `/health` has the version, the build, the MCP address and the number of sessions.
+- Keeper crashes are no longer copied to `.masc/keepers/<name>/crash-events/`,
+  which nothing read; the transition audit and the server log keep the reason,
+  and an old folder can be deleted. `crash_persist_drain_interval_sec` in
+  `[turn]` of `runtime.toml` is no longer used: a file that still holds it
+  starts with a warning, and the line can be deleted.
+- What the dashboard and the server had for review teams of a plugin, which no
+  plugin uses any more: the model assignment panel (모델 배정), the check and
+  vote records in the question workshop, the `review_panel_v1` and
+  `workshop_checks_v1` tools they asked a plugin for, the `route_guard` of an
+  exact-output request with its `guarded_model_unavailable` and
+  `guarded_turn_rerouted` refusals, and the GraphQL fields `reviewModel`,
+  `reviewModelCatalog` and `takesJobs`. The model of a plugin's output is still
+  chosen as an internal job on the Models screen, and its signals are still
+  handed to a Keeper or a team on the Add-on screen (담당자 연결).
+- The Keeper tool `keeper_tasks_audit` and the gauge `masc_orphan_tasks`. Both asked whether a Task's holder is an active member, which an outside session never is. A Keeper profile that names the tool in `tools.deny` no longer loads.
+
+### Fixed
+
+- `vision-kept-maintenance` goes on to the other Keepers when it cannot read the kept image folder of one, and a file that was already gone no longer counts as deleted. (#62457)
+- A Claude Code or Codex turn whose tools MASC cannot prepare now closes its trace, as the ACP hosts already did. (#62841)
+- Submitting a Task no longer holds up every other Task while the submitted files are read from the producer's machine. Claims, completions and verdicts of other Tasks failed after about 12 seconds of waiting, and a submission that took longer than two minutes failed itself (#62842).
+- When a Task is submitted again, the files stored for the request it replaces are deleted with that request (#62842).
+- A submitted Task keeps its verification request when a step after the commit fails. The request was deleted, which would leave the Task waiting for a verdict on a record that is gone (#62842).
+- A command of an SSH or microVM Keeper can name its own folder with `../`.
+  The path check reads a relative path from the folder's name on the machine
+  that runs the command. It read it from this server's name for the folder and
+  refused the call (#62855)
+- When a Keeper stops to wait for an approval, Discord, Slack and Telegram get what the Keeper wrote before it stopped. They got a fixed "saved to a checkpoint" text instead, and the conversation kept the same mention as unanswered, so it opened a second turn. "Waiting for approval" is sent only when the Keeper wrote nothing. Files that the run made are sent with the words, as before (#62857).
+- A request whose approved work goes to the Keeper's next turn is no longer reported as a failure on Discord and in the TUI. The Keeper wakes for that work as soon as the request ends. If the request could not go on because a store or a runtime setting failed, the server log has a warning with the reason (#62858).
+- A build without this change cannot open a Keeper's `chat-operations.sqlite3` once one request in it ended this way. Keep a copy of that file before you install this version if you may go back (#62858).
+- The TUI conversation names each step of an approval on one line: requested, approved or rejected and by whom, and what came of the call. It drew each step as an empty "external · broadcast" row (#62859).
+- A Codex turn that ran out of its admission time waiting for a free worker, before anything was written to Codex, now ends as a timeout, so the next model can take it. It used to be reported as a failed write whose delivery was unknown (#62870).
+- The Keeper cost and runtime metrics windows announce a row that leaves while the server is still looking for the next one to leave (#62870).
+- A recording sent to the server's transcription address, or to its check of the transcription settings, is no longer left behind for good when the server is killed. The next server removes it when it starts. (#62876)
+- The server writes its version and commit to the log once when it starts, so an old log tells which build was running. (#62879)
+- The save bar of the settings says how many waiting changes apply on save and how many wait for a restart, and how many an environment variable decides, so that a save does not change them. Before, one change that needs a restart made it say so of all of them. (#62880)
+- An answer to an MCP confirmation that is no longer waiting is refused with what to do next: check whether an earlier acceptance already ran the call, then call the tool without `requestState` and `inputResponses` to be asked again. (#62881)
+- Execute judges a command line by the words the shell runs. A backslash, a comment, a digit in front of a redirect and a command substitution are read as sh, bash, dash, zsh and ksh read them. Before, the command that was judged and the command that ran could differ. A line that these shells read differently does not pass without the observation box or the judge (#62886).
+- In a Docker sandbox a line such as `git clone URL r && cd r && ls` runs. It was refused before anything ran, also when a person had approved it, because `r` was not there yet (#62886).
+- The path check of Execute reads a relative name from the folder the line stands in, as in `git -C a worktree add ../b`. A step behind `||` is read from the folder in front of the `cd` that failed, and what follows `cd a || cd b` is read from `a` and from `b`: the call is refused when one of the two is outside of the allowed folders (#62886).
+- In Auto Judge mode on Docker and microVM, a backslash or a comment alone does not keep a plain read from passing at once. `find . \( -name a -o -name b \)`, a read that goes on in the next line and a read with a comment that holds a quote or a `;` all pass, and so does one with empty brackets such as `jq .[].name`. This takes back that part of #63009 (#62886).
+- `masc-tui` reaches a server that was told to listen on every interface: with `MASC_HOST=0.0.0.0` or `--host 0.0.0.0` it calls `127.0.0.1`, and `::1` for `::`, instead of sending requests that the server refuses (#62887).
+- `masc-tui --host` and `MASC_HOST` refuse an address with a port or a scheme at the start and say what to use, instead of showing a server that does not answer (#62887).
+- They also refuse what the server refuses as a `Host`: a name with letters outside of ASCII, which has to be written as `xn--...`, and an IPv6 address with a zone such as `fe80::1%en0` (#62887).
+- Pressing `o` on a repository whose remote is an SSH address says that there is no address to open. A GitHub login whose instructions arrive in one piece opens the browser. (#62887)
+- An Edit in patch mode on a microVM or SSH endpoint no longer loses the middle of a file longer than about 8 MiB. The whole file is read before it is patched. The endpoint now replaces the file only while it is as long as the text that was read; otherwise it writes nothing and the Edit fails with `patch_source_changed` (#62893).
+- Saving a prompt override no longer replaces an override file the server
+  could not read: the save is refused and names the file and the reason. A
+  prompt preset is neither captured nor applied while that file does not read
+  (#62894).
+- The contract harness no longer deletes the workspace or the log file that
+  `BASE_PATH` and `LOG_FILE` name; it removes only the temporary ones it made
+  itself (#62895).
+- The TUI can start a local server when none answers. Before, that start
+  always failed because the TUI runs its network in a second domain (#62896).
+- `masc setup` and the TUI wait for the server they started until it is ready
+  or its process has ended, so a workspace that takes long to boot can be
+  started from both. A server that was already running is given up after 60
+  seconds without an answer (#62896).
+- Pressing `[s]` while the TUI's local server is still starting waits for that
+  server instead of starting a second one (#62896).
+- A `masc setup` that fails, and quitting the TUI, wait for the server they
+  started to finish its own shutdown instead of killing it after 5 seconds
+  (#62896).
+- A completion review whose Task was submitted again, or sent back to its worker, while the reviewer was still answering is now recorded as superseded, with the state in which the Task was found. It was recorded as a failed commit, and the log asked the producer or the operator to act although nobody had anything to do (#62901).
+- An operator's task that could not be stored is answered as an error, and a confirmed action that failed is kept in the action log (#62906)
+- The approval card in Slack, and its notification text, hide only the values of a header. What the command runs stays in view (#62909).
+- `keeper_artifact_transfer` `attach` masks a text file as the text of a post is masked: the values registered for the Keeper and what has the known form of a secret become `[REDACTED]`, the other lines stay as they are. A dump of an environment, which holds NUL bytes, counts as a text (#62909).
+- `keeper_voice_speak` and `keeper_voice_clip` mask the secrets of a sentence before it is approved, sent to the speech service and stored (#62909).
+- `masc_ask` masks the secrets of a question, and of the reason it is taken back, once before it is recorded. The dashboard, the notices, GraphQL, Slack and Discord show that record (#62909).
+- The model that reviews an outgoing answer sees `[credential]` where the answer still carries a value and `[REDACTED]` only where one was taken out (#62909).
+- The card for a question that an attached MCP server asks while its tool runs shows the call with only its secret values masked, also one written as a number (#62909).
+- The terminal inbox tells an auto judge that was not asked, is at work, has failed or has advised from one another (#62909).
+- An entry of `repositories.toml` that cannot be read no longer hides every other repository. It stands in the list as a repository in error with the reason, the periodic sync goes on with the others, and it can be removed. The scan for new repositories and the export of the settings still stop with the reason until then (#62914).
+- While an entry cannot be read, the approval judge, the status of a sandbox and the record of written files still know the other repositories. An address that none of them has is answered as not known, not as unregistered (#62914).
+- A request that adds or changes a repository with a `sync_interval` below zero is refused with 400. Before, it was stored, and the next reading of the file refused every repository (#62914).
+- Blanks around the address and the default branch of a repository are dropped, in a request, in an imported settings file and in `repositories.toml`. A branch stored with a blank before it named no branch, so the checkout never moved to new commits (#62914).
+- In the record grants of an Add-on, a path with a comma stays one path when the form is saved again (#62914).
+- On a phone, the first page of the settings shows what each page holds under its name. The description took the whole row before, so long names stood one letter to a line. The mark of unsaved changes in the settings menu stays on one line, and the buttons of the save bar stay at the right when its text is long. (#62916)
+- A stored Task with a missing or malformed field is refused instead of being read with a made-up id, title, priority or predecessor (#62918)
+- A press on the approval strip is not taken in the first half second after another request came to its place, so it decides no request that nobody has read (#62919).
+- The list a model is chosen from no longer leaves empty room to scroll below it in the dashboard, and in the TUI it has no context heading when no model in it has one to show (#62921).
+- SSH endpoint configuration rejects `remote_root` paths containing `.`, `..` or empty components between directories. Trailing slashes on a named directory remain valid (#62936).
+- File tools on an SSH Keeper (`Read`, `Write`, `Edit`, `Grep`, `keeper_image_read` and `keeper_analyze_image`) keep `/tmp` closed by default unless the endpoint lists it in `allowed_paths`. When an endpoint opens `/tmp` through `allowed_paths`, the session record takes a file read there as text of an unknown writer (`unknown`), matching command output (#62936).
+- A write to an `allowed_paths` folder no longer follows a link that takes the place of its temporary file or of an `allowed_paths` folder below `/tmp`, confines a write approved for a declared root in `/tmp` to that root alone, refuses a named pipe or a device in the target's place, and serializes concurrent writes per `(host, port, path)`. When a step of it fails, it removes its temporary file and reports that no file was written instead of an unknown outcome. A write that is killed, or that loses its connection, still ends in an unknown outcome and can leave the temporary file (#62936).
+- `Read` and `Grep` look for a file in an `allowed_paths` folder by the `path` and `cwd` the call gave. They used the folder of this host that stands for the Keeper's, so a path with `..` could name another file (#62936).
+- A chat turn that waited for an approval, moved to another runtime or was stopped no longer keeps its tool calls in the server's memory until the next restart. (#62939)
+- A Task whose stored notes or cancel reason is not text is refused instead of read as having none, and the GC result names the Tasks it left in place (#62940)
+- Open dashboards hear when a Keeper writes a Wiki page, when a sub-board is made or changed, and when the curator has written shared memory (#62943).
+- Making an image goes on to the next model when the account of the first one asks for payment (HTTP 402), as it does after 401, 403 and 429 (#62945).
+- Making an image with a model the settings name records what the provider answered on its account, as reading one does. An account that asks for payment is shown so until it answers again or the wait it stated ends (#62945).
+- The result of making an image names the accounts that refused before one made it (#62945).
+- Rows that reach a Keeper's full decision log together rotate it once. Each of them used to rotate it, and the second rotation replaced the backup the first had just made, so about 10 MiB of decision rows went at once. Runtime manifests are written the same way (#62947).
+- When the server stops after a Keeper has stored its answer, the request is
+  now recorded as succeeded, and a Keeper that asked receives the answer
+  instead of a failure. Requests from Slack, Discord, Telegram and iMessage
+  end as before, because no record says whether their answer was sent (#62949).
+- `start-masc.sh` stops at a line of `.env` or `.env.local` that it cannot
+  read, and names the file and the line. It used to end without a message, or
+  to start the server without that setting (#62951).
+- `start-masc.sh` asks Dune at every start whether the server needs a build,
+  so it no longer starts the old server after a change in `packages/`, a
+  prompt or a Skill. Without Dune it says that it uses the server that was
+  built earlier (#62951).
+- `quickstart.sh` builds the server and the dashboard first, with the new
+  `start-masc.sh --build-only`, and its readiness limit covers only the start
+  of the server. A long first build used to run into that limit, and the
+  message named a log that did not exist (#62951).
+- `scripts/run-local.sh` builds the MASC checkout from whichever folder you
+  call it. Called from another project, it used to stop or to build that
+  project (#62951).
+- An install that fails or is interrupted before the new server is committed
+  now leaves the workspace's old guest exec shim in place. Before, the server
+  went back to the old version but the shim did not, and the old server
+  refused to start microVMs with it (#62952).
+- scripts/tui-graceful-restart.sh now checks that the new TUI binary exists
+  before it ends any running TUI, and it works on the bash 3.2 that macOS
+  ships (#62952).
+- The system health monitor now sends its file-descriptor alert when a process
+  name holds a space, counts inactive and speculative pages as free memory,
+  and keeps the real exit status after a failure (#62952).
+- The score viewer installer now says which Node.js version it needs and which
+  one it found, instead of ending without a message on an older version (#62952).
+- In the terminal arrangement editor, a live MIDI route that cannot be used is
+  now refused by itself, with the reason in the status line, and the routes
+  already playing go on. The MIDI monitor line now follows every change (#62953).
+- Adding or removing a live MIDI route while that keyboard is sending no
+  longer stops the other live routes (#62953).
+- The shared-memory screen no longer says that there is no retrieval history when the server could not read all of it. (#62956)
+- The server no longer keeps a progress tracker in memory for every chat turn that succeeded. (#62959)
+- One press on the dashboard's approval strip answers one approval. Holding `Y` or `N`, a double click on its buttons, and in Safari a held `Enter` on them went on to the approvals behind it, also those nobody had read (#62962).
+- A Mistral Vibe account whose monthly allowance is used up now rests until the plan resets, so turns go straight to the next model of their order. MASC started Vibe again for every turn, only to be refused. Vibe 3.1 reports the spent plan as an internal error, so MASC now asks it for the allowance when a prompt fails without a cause. From Vibe 3.2 on, MASC reads the reason that Vibe gives. After you sign in to another account or change the plan, restart the server to use Vibe before that reset (#62967).
+- A release build of `main` completes again. It stopped on two stream test helpers that only inline tests used (#62988).
+- A row of the internal jobs that went away and came back no longer takes the screen and the focus again (#63025).
+- One press in the TUI answers one waiting request. Holding `Y`, `N`, `a`, a choice letter or `Enter` went on to the requests behind it, also those nobody had read, and `Enter` chose the first answer of every question in an Ask with several. A request that comes up by itself now takes an answer after 1.2 seconds, and one that you select or open takes it at once (#63054).
+- The dashboard Inbox restores a request opened from a direct link and reports when it has left the queue. A new request that reuses a previously answered request's key is tracked independently. (#63150)
+- The OCaml radio shift desk checks a booking or an answer against the time it acquires the write lock. An invitation that expires while waiting can no longer be accepted. (#63248)
+- A shared-memory briefing that is being written no longer starts over when a
+  claim it has not read yet disappears; when that was the last one to read, the
+  text is published as it is. A pass that has to start over goes on from the
+  last published briefing when that still holds.
+- The shared-memory briefing now reads its parts one after another, so claims
+  that change meanwhile no longer make it start over before it is published.
+- A long backlog of memory classification no longer holds the shared-memory
+  briefing back; the two take turns until the briefing is published.
+- A Claude Code Keeper goes on in its conversation when its tool list has changed. Each change used to open a new conversation.
+- Terminal UI: a click on a card, or a move to it with the arrow keys, no longer moves what the card shows. A long list of skills could slide, and an open diagram or full text in the Memory tab could go back up.
+- An unknown key in `[discord]`, `[telegram]` or `[imessage]` of `runtime.toml` is refused by name, as in `[slack]`. A misspelt `trigger_policy` was ignored without a word.
+- Grep no longer lets one very long line hide the matches in other files. When
+  it leaves matches out, the last entry says that at least that many lines are
+  missing.
+- Execute on a microVM or SSH sandbox now stores the command's whole output.
+  Before, output longer than about 8 MB lost its middle and nothing said so,
+  so counts and searches over the stored result were wrong.
+- The host's file list, Git status and blame no longer show a shortened answer
+  as complete when git prints more than about 8 MB. They answer with an error,
+  and blame, log and diff also name the git command.
+- The form that registers a Lane Add-on by file path has a checkbox that allows the program to run directly on this computer (`operator_authority = true`). It is off when the form opens and goes off when the path or the package kind changes.
+- Deleting a Keeper removes every folder its official clients had in the user's MASC config directory: the Codex, Claude Code and ACP workspaces and the Codex and Muse homes, besides the Antigravity folder. A new Keeper of the same name used to start among the old files.
+- masc_schedule_create and masc_schedule_update refuse until_github_run and
+  until_github_checks when the server has no GitHub token to read them with,
+  and name the missing setting, instead of accepting the wait and waking the
+  Keeper at the next pass.
+- A turn that fails on several runtime candidates now says how many failed and
+  why, grouped by cause, before the error the turn ended on.
+- masc_keeper_status answers with everything it could read when a row of the
+  approval audit cannot be read, and gives the reason in
+  approval_audit_unavailable, instead of failing.
+- keeper_voice_speak reports chat_error with the reason when its message could
+  not be written to the chat, instead of answering as if the message had
+  arrived.
+- A key written twice in runtime.toml is answered as an error that names the
+  key by the model settings, Fusion and voice readers, so a running server
+  keeps the last egress rules that parsed instead of dropping a policy
+  Keeper's connections.
+- WebFetch writes a link to another page with its whole address. Before, a link that the page wrote from its own address, as most sites do, came back as words alone, so a Keeper had to guess where the next page was.
+- WebFetch reads a page in the encoding that the server or the page names: EUC-KR, GBK, Big5, Shift_JIS, UTF-16 or one of one byte a letter, such as windows-1252, besides UTF-8. Before, the Korean, Chinese or Japanese on such a page came back as `�` in an answer that said it had succeeded. A page in another encoding now fails, and the answer names the encoding.
+- A Keeper-management call or a file write that the Gate holds back says that it had no effect. It
+  said that the effect was unknown, which could end the whole turn for the former.
+- The model that decides on an approval and the judge that a patch puts before tool calls are told
+  who sent the message that opened the turn, as they already were for the earlier messages, and what
+  each kind of sender means. A request made in this very turn no longer reads as a message of an
+  unknown sender.
+- A message that a Keeper's owner sends from their registered Slack account is marked as the owner's
+  (`owner_account`), and so is their answer to the Keeper's question there. It had the same mark as
+  an account that nobody checked (`external`), so a judge, and the Keeper itself, could not tell that
+  the owner had asked.
+- A request that goes on after an approval is stored as the host's text (`request_sent_again`) with
+  who had asked, because the host sends it again with the outcome of the approval after it. It was
+  stored as the message of the person who had asked, so a judge of a later turn could take the outcome
+  for their words. The judges now see the original request and the host's outcome separately.
+  Compaction uses only the verified request. If its boundary is absent or the text has changed,
+  the replay supplies no user intent.
+- A Keeper can no longer have the name of a folder that others use. One called `docker` had the work folders of other Keepers for its own, and deleting it deleted them.
+- `masc_keeper_sandbox_stop` with an empty name no longer stops the containers of every Keeper.
+- A Keeper can no longer be made with a name under which every Task claim and every Board post is refused.
+- `masc_keeper_status` checks the name before it opens any file. Its answer could hold text that was not of a Keeper's record.
+- An event for a Keeper that cannot exist is no longer sent again without end while later events of the same source wait behind it.
+- Deleting an agent leaves the record of another agent whose name differs only in capital letters. When the record cannot be read and may be the other's, nothing is deleted and the answer says so.
+- A new Apple container Keeper no longer starts with the files of a removed Keeper of the same name. Removing a Keeper keeps its work volume when that volume has the older name (`masc-keeper-work-<name>`), and the next Keeper of that name used to start on it. It now starts on an empty volume of its own; the older volume and its files stay on disk.
+- When the volume of a removed Keeper could not be deleted, a new Keeper of that name no longer starts on it or takes over a guest that is still running with it. The guest is stopped and the new Keeper starts empty on a volume of its own, as described above.
+- An Apple container Keeper whose removal stopped before the Keeper was gone keeps its work volume. It used to be taken for a new Keeper of that name: its next boot put its own volume on the list of leftovers and started it empty on another one.
+- Terminal UI: in Goals, Tasks, Schedules, Harness, the Candle balances, the Add-ons, their package catalog and the browser clients and tabs beside them, the list stays where it is until the selection passes the first or the last row on the screen. On the way back up from the end of a long list, the selected row used to stay at the bottom while the list slid under it.
+- A Muse Code or Grok Build account names the folder it signs in from, where the account drawer used to name a `runtime.toml` row that does not exist. A refused Muse sign-in is reported as "outside the Mac login" when that is the cause. The usage history of a Muse account starts again under a new id.
+- A Task whose creation was saved is reported as created when announcing it fails. The announcement goes out after the Task list and Goal locks are released, so it can no longer hold up the Keeper it mentions.
+- The recovery of queue transitions no longer waits for a Keeper's intake inside the shared worker pool, where the holder may need the same worker. Neither do linking a Task to a Goal, the Goal confirmation, pending Goal measurements and the wakes after a saved Lane subscription.
+- In the Inbox a Goal that waits for a person's confirmation stands where its waiting time puts it and shows that time. It used to stand last, without a time.
+- Registering a Linear webhook now says when a Keeper's saved Linear login
+  could not be read, and why, instead of asking to connect Linear. The same
+  place names the server's GitHub token when it is declared and cannot be read.
+- When an attached service lists a tool masc cannot use, such as one whose
+  schema repeats a key or a name listed twice, the Keeper's log now names the
+  tool and the reason instead of leaving it out silently.
+- When publishing or reading an artifact fails in storage, the server log now
+  names the cause that the answer leaves out.
+- The admin route that lists a Keeper's native task problems now reports a
+  refused task event as invalid_observation instead of invalid_scope.
+- A refused patch file that is still TOML stops only the connector paths that its cables name,
+  also when its file name is no patch id or its `[patch]` header cannot be read. One that says
+  `enabled = false` stops none.
+- A hidden file in the patch folder, such as the lock an editor keeps beside an open file, is
+  no longer read as a patch. With one there, every approval rule counted as unread.
+- A model that a provider asked to call later stays at rest when its effort, its context or the name of its account changes. Before, a save forgot the time, so a Keeper called the model again before it, and the Models screens showed the account as free and “Not used yet”. A change of the headers that are sent, or of the folder an official client finds its login in, is taken for another account.
+- When a workspace is refused because its authorization log is gone while its external store is still there, `masc login`, the server and the `masc auth` commands name the store file and say how to get past it.
+- After a server start a Keeper whose queue already holds input starts on it at once instead of 60 seconds to 15 minutes later. Only the first self-wake waits for the Keeper's next tick. The first turn still waits for the Add-ons the Keeper reads. When the turn of a waiting row makes the server stop at every start, set `[autonomous] enabled = false` in `runtime.toml`: the server then starts no Keeper by itself, and that Keeper can be paused before the setting goes back.
+- `masc_config` names the `runtime.toml` key that sets each setting, and an environment variable only where the server reads one. Most rows named a variable that did nothing. Values and sources now come from the same functions as the settings screen.
+- The settings screens name `[exec.ssh.endpoints]` instead of a table the server refuses.
+- Shared Keeper texts no longer tell every model to load tools with `keeper_tool_search`, which only the two HTTP lanes have.
+- Radio no longer reads a song service that did not answer as one without the
+  song: `radio_search` names it in `unanswered`, the recording is looked up
+  again after 15 minutes, and the request page says that the search failed.
+- An error in `music-reserve.json` no longer switches the radio's music
+  reserve off without a word. The last valid settings stay in force, and
+  `radio_status` shows the error as `music_reserve.config_error`.
+- One failed read of the radio station's database no longer ends the loops
+  that follow the reading list, the station clips and the next-day plans. They
+  log the error and check again, and a background task that ends with an error
+  is logged.
+- When the Spotify player on the station's computer does not pause, the radio
+  logs the failure and answers the stop request with an error instead of
+  `stopped`. The next stop request sends the pause again.
+- A transcript in the TUI goes to the draft of the Keeper that the recording was made for, also when another chat is opened while the speech is transcribed.
+- `[voice.stt] send_on_stop = true` sends what was heard when the recording ends. Before, the TUI read the setting and did nothing with it.
+- A cancelled recording leaves nothing in the recording started after it.
+- Server shutdown ends the ACP host of a running turn (Vibe, Muse, Kimi, agy) at once, as it already did for Claude Code and Codex. The host used to keep its five-second grace, which took half of the ten seconds a stop has.
+- A stream closes when the access it was opened with ends. The server log, the fleet, metrics and chat streams, the MCP streams, the account sign-in and the language-server socket ran on after a sign-out, a disable or a revoked token. A stream now ends at its next event, or within 30 seconds when it is quiet, and the language-server socket at its next message.
+- The server no longer keeps a stack frame for every HTTP connection it has
+  ever accepted.
+- A repository whose sync was cut short, for example because the server was
+  killed during a fetch, is synced again at the next automatic sync instead of
+  staying "cloning" until someone presses Sync.
+- The shared MSX game runs at one speed however many people have the Play page
+  open. Before, each open page made it run faster.
+- A deploy preflight scan that cannot write its result now says which file it
+  could not write and why.
+- When the server cannot publish a change notice, its log now names the notice
+  and the kind of error.
+- A Slack post longer than one message no longer loses its end while the Keeper hears that it was posted. It is refused before it waits for an approval, and the refusal says what to do. A long question that masc posts by itself shows the part that fits and says that the rest is on the dashboard.
+- One promotion that World Memory refuses no longer takes the other promotions of the same Librarian answer with it.
+- A picture whose address is longer than Slack allows no longer goes out as a picture. Slack can refuse a message with such a picture as a whole, its text too. The picture stays a link, or a line says that it was left out.
+- `maxChars` of `masc_web_fetch` and `contentMaxChars` of `masc_web_search` count characters. They counted bytes, so a Korean page came back at about a third of the length asked for. The reason of a group check was cut in the same way.
+- A web page, or a search with page texts, that is larger than one tool result comes back as the widest part that fits. A Keeper saw only 4 KB of it, from its start and its end.
+- A model that reads an image for a Keeper, as `keeper_analyze_image` has it do, is told the format of the bytes. A JPEG that a call or a sender had named a PNG went to it as a PNG.
+- A tool call that its client took back no longer starts. Kimi and Vibe stop waiting after 60
+  seconds and Antigravity after 180, and could send the same call again while the first one was
+  still to run. A write that waits for its file and a host command that waits for its folder
+  count too. A command or write that waits for its turn on an SSH host or a guest still runs.
+- Terminal UI: in a Goal or Task opened on the whole screen, a click goes to the part drawn under the mouse. It used to split the card in half, so a click low in the description of a Task went to its verification.
+- Terminal UI: going back up a list of a zoomed Goal moves the selection within the rows shown. It used to stay on the bottom row for a while and the list slid instead.
+- Terminal UI: a verification and its raw JSON each stop at their own last line. The shorter one used to count keys past its end, so the first keys back up did nothing.
+- Terminal UI: when the last Task of the list is open on the whole screen and leaves the list, the screen says that no Task is selected. It used to show another Task that no key acted on.
+- The OpenAPI document no longer lists `/api/v1/messages`, which the server has not served since 0.19.
+- An edit that waited for an approval is no longer written over a file that changed while it
+  waited. The file is read once more before the write. The Keeper is told whether it changed, is
+  gone or cannot be read.
+- The Patchbay shows the jacks of an Add-on whose id or `run_id` holds a dot, a blank or a slash, such as `radio.main`. The Add-on ran without them, and nothing said why. A patch file writes such an id after a dot, percent-encoded: `addon:home/.radio%2Emain`. The addresses in saved patches do not change.
+- The outputs of an Add-on with a colon in its id or `run_id`, such as `kitchen:radio`, reach what a cable connects them to, and a cable can start its actions. The outputs were dropped without a line in the log.
+- The webhooks of an Add-on work whatever its id is written in. A slash and a backslash are the exceptions. With a Korean id the dashboard blamed the permissions of a folder, the key could not be saved, and every signed event was answered 404. An Add-on with a webhook was not loaded at all when its id held a dot, a blank or a colon.
+- The camera Add-on can report its state to a webhook with such an id too. It refused the key of its own webhook and did not start.
+- Every form of the dashboard drops the blanks around a webhook key that a service issued. The Add-on panel and the Keeper card stored them, and every event signed with the real key was refused.
+- `masc_board_sub_board_get`, `masc_board_sub_board_update`, `masc_board_sub_board_delete` and GraphQL `boardPosts(subBoard:)` find a sub-board by the name it was made with. One made as `Design` was not found as `Design`.
+- A comment sent with a blank or a line end beside the post id wakes the Keeper it is for once. It woke the Keeper a second time.
+- The snapshot of the corporation farm reads each company's prices and shares by its exact id. A company called `acme` showed the bids and shares of `ACME`, and one bid was counted twice.
+- A vote or a deletion through MCP is recorded under the stored id of the post or comment, also when the request has a blank beside it.
+- An invitation link stops working when the Admin who issued it is demoted, disabled or deleted. An Admin could keep a link they had issued before and come back through it as another account for up to a day. The list of invitations shows such a link as `issuer_ended`.
+- The Invitations tab of the dashboard loads when an invitation is for a Player.
+- A call to an SSH endpoint asks the endpoint again when its last readiness
+  check got no answer. The connection failure used to be reused for up to a
+  minute, so commands were refused on an endpoint that was already back. While
+  the endpoint is down, each call now waits for the connection again, normally
+  for the connect timeout.
+- `install.sh --uninstall` also removes what the installers of a source checkout added: the DOS and MSX workers, Pele and AlphaTex with their folders in `share/masc`, and the dashboard folder. It names the shell file that still holds the PATH lines.
+- The dashboard activity log shows denied, timed-out and failed tool approvals
+  as WARN. They used to look the same as approved ones.
+- Board posts by people and Keepers are no longer hidden from the default list
+  and the notification feed because of their title or metadata. Only posts
+  that MASC writes itself are left out.
+- MCP clients that subscribe to the task list are told when several tasks are
+  added in one call. They used to hear only about tasks added one at a time.
+- When MASC cannot read the record that says which Keeper holds a temporary
+  attachment, it now answers that the attachment cannot be read. It used to
+  say that the file belonged to another Keeper.
+- Dropping a schedule card on a patch now says that the schedules could not be
+  read when that is the reason. The dashboard used to say that there was no
+  schedule to choose.
+- When a Discord mention is refused because the Keeper cannot be verified, the
+  server log now names the channel, the Keeper and the reason, and the message
+  is counted as an error. It used to disappear without a trace.
+- The memory journal page now shows a read error when a Keeper's memory
+  snapshot cannot be read. It used to count the remaining facts up from zero.
+- When the quiz log cannot be read, a refused quiz action no longer empties
+  the quiz lane. The quizzes shown before stay in place.
+- Usage & Cost counted a request whose provider reported no cost as $0.00 when it was not the last one of its turn. A model now has no cost for a stretch of the chart with such a request in it, also where another request in that stretch did report one, so the total of a model that reports its cost only sometimes can be lower than before. The screen says that the real cost can be higher.
+- The lists of waiting and past approvals in the terminal UI, the notice that an
+  approval waits for you, and what a Keeper waits on name the tool of a call
+  that a Patchbay rule held, not `outside_text_auto`.
+- The terminal UI names the tool an approval is about when a Patchbay rule held
+  the call. It showed `outside_text_auto`, the name the approval is stored
+  under. Rows written before this version keep that name.
+- A word in front of a command is read as an assignment only when its name and its `=` stand outside quotes, as the shell reads it. `A="two words" cmd` still sets `A`; `"A=1" cmd` names a program called `A=1`.
+- When the authorization records cannot be trusted, a tool call that names a
+  Keeper is still refused, and the refusal now gives that reason instead of
+  saying the caller is not authorized.
+- When the authorization records cannot be trusted, a Keeper that answers a
+  webhook is told that reason instead of that it has no such delivery, and a
+  sender to a personal webhook gets 503 instead of 404.
+- When a scheduled wake that came back to a Keeper is held because the receipt
+  of its transfer cannot be read, the log, a refused cancel and the store
+  check now name that file instead of reporting conflicting queue records.
+- A Board post reaches every Keeper it addresses when its author's call is cancelled midway, and wakes a Keeper that registered or resumed while the signal was on its way.
+- Booting an Apple container Keeper no longer deletes a build volume that may belong to another workspace. A Keeper on a work volume with the older name (`masc-keeper-work-<name>`) also used the older build volume (`masc-keeper-build-<name>`), which every boot deletes and recreates. It now gets a build volume whose name carries the workspace (`masc-keeper-ws-<hash>-build-<name>`); its work volume stays the same. A guest that is already running keeps its volumes until its next boot.
+- Removing a Keeper on an older work volume still takes its workspace off that volume's list of users when the Keeper also has a build volume that carries the workspace.
+- In the dashboard, picking a model that takes no effort and then one that does brings the effort of the step back. It stayed empty before.
+- `masc-stdio` follows the `[shutdown]` settings of `runtime.toml`: cleanup
+  hooks get `cleanup_timeout_sec`, and the process ends after
+  `force_timeout_sec`. It used a fixed ten seconds for the hooks and had no
+  limit on the whole shutdown. Like the HTTP server, it does not start when a
+  time there cannot be used.
+- The connector timeline keeps the keyboard cursor on the selected message,
+  thread or tool call when a new message arrives or loading another page
+  folds the selection into a group. Open conversations stay expanded as
+  new replies arrive. Switching layouts, changing the time unit or using
+  the navigation keys brings the selection into view. Incoming records
+  alone leave scrolling to the reader. When the selection disappears,
+  Enter no longer opens the record that took its place.
+- 대시보드를 휴대폰 크기에서 큰 화면으로 다시 넓히면 휴대폰용 배치가 남지 않습니다.
+- In Auto Judge mode, `date`, `hostname` and `printf` are answered at once only in the forms that print: `date` with `-u`, `-R`, `-I`, `-d`, `-r`, `-f`, their long names and `+FORMAT`; `hostname` with the options that print a name or an address; and `printf` with a format of plain text, `%s`, `%%`, `\n`, `\t`, `\r` and `\\`. Every other form, such as `printf '%d'` or a shortened long option, runs in the observation box where there is one, and goes to the judge elsewhere, so it takes longer there.
+- 한 Keeper의 파일 읽기 요청이 같은 밀리초에 도착해도 일회용 Docker 컨테이너는 서로 다른 이름으로 실행돼요.
+- Docker에서 Keeper가 파일 여러 개를 처음부터 함께 읽을 때 같은 컨테이너를 한 번만 시작해요. 준비가 끝나면 각 명령은 따로 실행돼요.
+- Docker가 다시 시작하라는 명령에 오류를 돌려줘도 Keeper의 컨테이너를 강제로 지우지 않아요. 실행 중이면 그대로 쓰고, 여전히 멈춰 있거나 상태를 확인할 수 없으면 오류를 알려요. 멈춘 컨테이너는 자동으로 다시 만들지 않아요. 기존 설정으로 다시 시작할 수 없으면 오류에 표시된 `masc_keeper_sandbox_stop` 명령으로 운영자가 컨테이너를 정리한 뒤 다시 시도할 수 있어요.
+- The usage Claude Code and Codex report during a call is recorded for the account whoever made the call. Only Keeper turns recorded it, so an account checked right after it was connected, or called by an internal job or a Fusion seat, showed no usage on the Models screen until a Keeper called it.
+- In Auto Judge mode, `git branch` and `git tag` lists are now judged like `git status` and the other git reads. That covers `git branch`, `git branch -a`, `git branch -v`, `git tag` and `git tag -l`. The same goes for `git rev-parse` with anything other than a plain branch or tag name, such as `git rev-parse HEAD~1`, `git rev-parse main..HEAD`, `git rev-parse --abbrev-ref @{u}` or `git rev-parse <commit id>`, and to a branch name with `@`, `#` or `+` in it. Where commands can run in the observation box, they run there and wait for no approval. Elsewhere they go to the judge first, so they take longer than before. These are still answered at once: `git rev-parse HEAD`, also with `--short`, `--verify` or `--abbrev-ref`, `git rev-parse --show-toplevel`, `git branch --show-current` and `git remote -v`.
+- In Auto Judge mode, `git ls-files`, `git ls-tree`, `git describe`, `git merge-base`, `git cherry` and `git name-rev` are now judged like `git status` and the other git reads, and so are the less common forms of `git rev-parse`. Where commands can run in the observation box, they run there and wait for no approval. Elsewhere they go to the judge first. `git rev-parse HEAD` and `git rev-parse --show-toplevel` are still answered at once.
+- The dashboard Inbox no longer opens another request in place of the one you were reading. When you come back to the Inbox, it opens the request you left. When that request is answered elsewhere or expires, the Inbox says so and waits for you to pick the next one.
+- In the dashboard Inbox, a second press on Submit Answer no longer sends the answer you picked for the next question.
+- In the dashboard Inbox, a second press right after an answer no longer answers the next request. A press on Approve, Deny, Reject or Confirm within half a second after another request takes that place is not taken, and a notice says so. Holding Enter answers once.
+- Terminal UI: in a window of 16 rows or fewer, the list of incidents slides only when the selected one would leave the screen. The raw JSON of an incident that came from a Keeper names that Keeper.
+- Terminal UI: in Infra, the sandboxes, the file tree, the search results, the places the language server found and the activity log slide only when the selection passes the last row on the screen. On the way back up from the end of a long list, the selected row used to stay at the bottom while the list slid under it.
+- A Keeper can read a conversation containing a speaker kind it does not recognize. Each read reports the affected turns in one warning. The journal retains the original speaker until normal pruning. A copy saved in a checkpoint or archive without attribution stays unattributed after an upgrade. During compaction only a known person can supply the active request. Malformed records still fail the read.
+- A Keeper whose keepalive had stopped starts it again after every chat turn
+  that asked a runtime, also after one that waits for another runtime, starts
+  over, or could not save what it goes on from. It starts from the state the
+  turn just saved.
+- Keeper settings: "Without limits" for the tools Claude Code or Codex come with says that it is held at "Read only" while the Keeper asks in its chat, and what to change. It was saved and did nothing.
+- Keeper settings: skipping tool approvals says which tools it covers: running commands, changing files and writing to outside services. It said every tool. Skipping the approval of voice says what else can skip it.
+- Keepers와 Patchbay에서 Keeper를 만들 때 개별 지시문을 함께 받아요. 지시문이 비었거나 예시 문구가 남아 있으면 저장하기 전에 알려 줘요.
+- TUI 설정에서 값이 비었거나 목록에서 사라져도 첫 항목을 현재 값으로
+  표시하지 않습니다. 오른쪽 키로 첫 항목부터 고를 수 있습니다.
+- The Keeper list, masc_keeper_status and a Keeper's settings answer while the
+  server has no model settings it can use: the rows stay, runtimeId is null
+  and runtimePathRest.status is NOT_LOADED, and the dashboard and the terminal
+  say so. A Keeper with no runtime of its own reads UNASSIGNED instead of
+  SERVING.
+- When a Keeper has an image read, the tool-call ledger now records how long
+  each account it asked took. The rows always said 0 ms.
+- Terminal UI: beside the Goals, the keys that approve and reject a verification act only where the card draws one. In some low windows the card had no row for the queue and the keys still decided the selected request; in others they were refused although it was on the screen. While the card has the focus, the queue now gets its rows first.
+- Terminal UI: the posts, the wiki's topic tree and the artifacts in Knowledge slide only when the selection passes the last row on the screen. On the way back up from the end of a long list, the selected row used to stay at the bottom while the list slid under it.
+- The login on the Models screen offers its field once the login program has shown a page or written something. It offered it beside “Opening the login.”, when nothing had been asked yet. A program that writes what to do without a page to open is no longer called one that is still opening.
+- A new order comes into sight on the Models screen once it is made, with the focus on its card. The card could be below the window, or under the line that says what was saved.
+- The server always registers the stop of its Keepers for shutdown. Before, a background loop that failed to start left it out.
+- Radio no longer stores a song whose length it could not read as 3:30 or
+  3:00. `radio_search` and `radio_media` list it in `unregistered`, SoundCloud
+  lengths are read with `yt-dlp`, and `radio_media` registers a link or file
+  with a given `duration`.
+- The spans of agent turns, model calls and tools now follow the `[otel]`
+  settings and belong to the Keeper turn they ran in. Before, a second exporter
+  read only `OTEL_EXPORTER_OTLP_ENDPOINT`: it kept sending with
+  `[otel] enabled = false`, and sent nothing when the address came from
+  `runtime.toml`.
+- The `traceparent` MASC sends says that the span is recorded. Before, it said
+  the opposite, and a receiver that follows it dropped its part of the trace.
+- A Keeper volume that does not exist yet is logged once at INFO as absent and
+  shown as `absent` in the sandbox status, instead of being warned about as a
+  refused inspection at every start.
+- Stopping the server no longer logs a warning per Keeper about Gate
+  reconciliation. The Gate reconciliation warnings that remain now name the
+  Keeper.
+- A librarian pass cancelled by a server stop is logged at INFO instead of as
+  a warning or an error.
+- Goal reviews whose rows had left the bounded run registry are no longer
+  published as deferred again, with a warning per Goal, at every server start.
+- The Slack gateway closes its end of a connection as soon as Slack ends it,
+  so an ordinary reconnect no longer warns about force-closing a stale
+  connection.
+- A failed Keeper tool call now leaves one log line, at WARN for a refusal and
+  ERROR for a fault, instead of two lines of which one was always ERROR.
+- A turn that takes longer than ten minutes no longer logs a warning about a
+  timeout, because turns have no length limit.
+- A failed Keeper turn is now told by the line that ends its cycle; the
+  warnings that repeated its error are gone, and a turn that rests on a stated
+  quota no longer warns.
+- The two runtime outcome records of a failed model call are now logged at
+  INFO, because the client that failed has already warned with the cause.
+- The server no longer warns at start about models without a structured-output
+  catalog row that no internal job uses.
+- Submitting a Task that has no completion contract is now logged at INFO
+  instead of as a warning.
+- A Telegram or Discord connector that has no bot token is now logged at INFO
+  at start instead of as a warning.
+- A failed Discord gateway connection is now logged once, with its reason and
+  the wait before the next try.
+- With the TypeSafe AI Skill question turned on, a Keeper that reads a Skill
+  now asks the configured destination once and puts the answer in front of the
+  Skill's text. The setting was saved before but never used.
+- Personal Keepers using Claude Code receive their saved instructions when
+  you start or resume a conversation in the dashboard or with
+  `masc_my_keeper_turn`. You can enter the instructions when creating a personal
+  Keeper in the dashboard. The account server still refuses Codex turns here.
+- A Keeper is no longer asked about before it only looks at the station. The radio package now
+  names its five tools that only read. Tools that speak, queue or edit are asked about as before.
+- Radio: opening the station in a second browser tab no longer leaves the first tab showing a song it does not play. Apple Music sounds in one tab at a time: the tab tuned last has it, the other tab says so and offers a button, and it takes the song back when that tab closes.
+- Radio: a song that began a few seconds late now reaches its ending, for up to eight seconds, before the next item starts.
+- Radio: when Apple Music fails in the middle of a song, the page moves to another player instead of staying silent.
+- Terminal UI: the connectors, their bindings, the MCP clients and the spending table in Runtime slide only when the selection passes the last row on the screen. They used to count rows from the height of the window, so on the way up from the end the selection stayed at the bottom while the list moved.
+- The web search settings no longer say that an empty list finds nothing and, right below, that an empty list uses every service.
+- A workspace without a Keeper says so, instead of saying that no Keeper matches. The guidance beside the list names the button as it is labelled.
+- Dashboard settings: a number box without a unit picker keeps a zero typed after the decimal point. The box rewrote its text at every key, so `0.305` was saved as `0.35`, and `0.05` became `5`, which most of these settings refuse.
+- Dashboard settings: a box that takes one item on each line, such as the Keepers whose work TypeSafe AI does not get, keeps the line that Enter opens and a space inside an item. Before, `alice`, Enter, `bob` was saved as the one name `alicebob`.
+- The fold with the approval methods has the same heading and spacing as the other folds. Its text and choices touched the border.
+- Terminal UI: the section tree in Settings moves only when the selection passes the last row on the screen. It used to move three rows early.
+- Terminal UI: after the window gets lower, the first key no longer moves the incident list or the Settings tree by a row.
+- Terminal UI: the incident filter finds `client_http` and `sse_stream`, the words the raw JSON uses for a source.
+- Terminal UI: a setting with two or three choices shows them side by side, as a Keeper's own settings do, and a value of several lines is edited on up to four rows.
+- Terminal UI: when a value is longer than its row, editing in the middle of it also shows the text after the cursor.
+- Settings: an open page shows a value as soon as another person, a Keeper or the terminal has saved it. It kept the old value until the page was opened again.
+- A Keeper that writes the Task list, the schedules or a Goal waits as long as the line for that file moves. It used to be refused after about 12 seconds, also when it was next. A request is still refused at once when it already holds the file or when the wait would be circular.
+- Signing in to a subscription from the Models screen no longer fails at once on a Mac whose Python is older than 3.13, such as Apple's own 3.9. Releases bring their own Python and were not affected; a MASC built from source was.
+- On a Mac, what a login program wrote no longer goes missing now and then when the login starts or when a code is pasted.
+- The server log says why a login did not complete.
+- Revoking a Slack invitation now stops the request at its next host tool
+  call, even if no Patchbay rule asks for approval. A new invitation cannot
+  revive the old request. After waiting for Slack app verification the
+  Keeper checks the latest rules and target. A batch of the owner's schedules
+  keeps running unselected calls if its Slack delivery address lapses and
+  the original owner registration can be verified. Follow-up calls from
+  delegated or background work still require the current Slack registration.
+- The Task screen shows Start and Release only to the account that holds the Task. The server refuses them for everyone else.
+- Candle's state at server start is logged once its appraiser Add-on has come
+  up or failed, instead of always being reported as disabled before Add-ons
+  attach.
+- The shutdown cleanup limit now starts after the Keeper owners have stopped,
+  so the registered shutdown hooks run instead of being skipped at most stops.
+  After a slow stop the cleanup gets less time, and the Board is still saved.
+- The hourly chat audit no longer reports an error for tool results that a
+  server stop kept out of the journal while the conversation has them. Lost or
+  doubled tool rows are still errors.
+- Terminal UI: a click or a wheel turn in a Knowledge, Runtime or Infra tab acts on the card under the mouse. The row where a tab writes its switches no longer counts as part of the cards below it, a click beside the cards leaves the focus where it was, and Studio, which draws one card, no longer has a second one to move to.
+- Terminal UI: the list of skills in the Tools tab slides when the selection passes the last row that is shown, no longer some rows before it.
+- When `masc-alphatex` or `masc-pele` is missing, the message says that the install script is in a masc source checkout. A release install does not have it.
+- The Context tab in the TUI says how many compaction records MASC stored, or that it could not read them. It used to say "Never compacted" for a Keeper whose own client had compacted the conversation, and for a store it could not read.
+- `keeper_fork`, `keeper_fork_status` and `keeper_fork_cancel` stay in an operator Keeper's tool list whatever woke the turn. They used to come and go with the wake, and an official client opened a new conversation each time.
+- The log row of a Board event's shared judgment keeps what Jev answered for each Keeper and with what confidence, also when the confidence is under the settle floor.
+- The daily scan for unreferenced tool results, and the offline
+  `tool-blob-maintenance` and `media-reading-maintenance` commands, no longer
+  end at a file that a person saved by hand in `wire-capture/` or
+  `tool_calls/`. Every stored result whose digest appears in such a file stays
+  referenced, and the server log and the `tool-blob-maintenance` report name
+  the file. A saved file that is not text, or one that names a result over
+  32 MiB, still ends them, and nothing is counted as unreferenced.
+- A verification request whose stored evidence body cannot be decoded ends the
+  scan for unreferenced tool results with an error that names the file. The
+  scan used to pass over it and count the body as unreferenced.
+- The terminal waits up to 30 seconds for the server to save a change on the Models screen, as it does for other settings. It gave up after 12 seconds, and a change saved after that could not be undone with `u`. While it looks up whether a change was saved it says so without the address of the request.
+- While a change is being saved, `u` is labelled with what it does then: it takes that change back.
+- TUI, Infra › Activity & Logs: the list and the copy key now give the same words as the detail, with secrets hidden. The detail also scrolls exactly to its last line when a hidden secret made the text shorter. The event list of the selected sandbox hides secrets too.
+- TUI: rows keep their spaces. In Infra › Code the file tree and the outline show their depth again, line numbers are right-aligned, and the columns of the branch, worktree, status and log lists line up. JSON and source text in Knowledge › Artifacts keep their indents, and so do the nested rows of the Board, Tools and Prompts lists.
+- The 24-hour cost on Pulse leaves out only the hours without a reported cost. One answer without a cost used to drop that model's whole day.
+- Clearing the search box in Settings keeps the cursor in it on a page opened from a link to one section.
+- The Sandboxes screen no longer says that no Keeper uses a sandbox when a Keeper's settings could not be read.
+- The Limits summary of a provider names the reason of the accounts that cannot be used, without 「available」 for those that can.
+- `[otel]` 추적을 켠 서버에서 동시에 실행되는 Keeper의 추적이 서로 섞이지 않도록 고쳤습니다. (#63137)
+- 승인 심판에 보내는 자료의 비밀값도 승인 화면과 같은 규칙으로 가립니다. (#63210)
+- Watch the Apple container volume a Keeper actually uses for ext4 damage. A Keeper on a volume whose name carries the workspace (`masc-keeper-ws-…`) got no Board notice when that volume was damaged, because the watch only read the older names. The watch, the Keeper sandbox status (`volume_filesystem`, `work_volume_discard_default`), the Sandboxes view and the mount error now name the volume by the rule boot uses.
+- When the server cannot tell which volume a Keeper uses, `volume_filesystem` holds an entry with `volume: null` and the reason in `observation_failed`, after the volumes it knew from an earlier read. The server keeps reading those, so damage already found stays in view. Until the first read after a server start both are null, and the Sandboxes view counts that Keeper's volume as not identified. The watch now lists volumes once per maintenance pulse.
+- A wiki page whose file cannot be opened is now listed with the reason in the
+  wiki list, `index.md` and the `masc://wiki` resources, and a search names
+  the pages it could not check. Before, such a page disappeared and reading it
+  answered "Resource not found".
+- A wiki page or published artifact that cannot be read keeps its entry in the
+  World Memory index, and a folder that does not list leaves the index as it
+  was. Before, such entries were deleted as if the files were gone.
+- New activity events are numbered above the stored ones when the counter file
+  is lost or garbled; before, numbering restarted at 1 and the activity feed
+  hid new events below the old ones. When the counter file is there but cannot
+  be read, the event is not stored and the log names the file and the reason.
+- One waiting request that edits a file that is not UTF-8 no longer closes the approvals of every Keeper after a restart. Approvals that were closed for this reason come back with the update, together with the requests that waited.
+- A Board post that was cut inside a character can be used as evidence. For a Goal it made the proofs of all Goals unreadable, and for a Task the reviewer could not read it. The broken character is stored as `U+FFFD`.
+- A text of nothing but control characters counts as blank and is refused, and the file stays as it was. It was answered as saved. As the reason of a cancelled schedule it made every schedule unreadable, as the procedure of a Goal every Goal. As a measurement it stopped the measurements of all Goals, and as the reason of a cancelled queue entry it closed the queue of that Keeper.
+- A wiki page over the size limit is refused, and the page stays at its last revision. It was answered as saved, and the page was gone from the lists, the search and the reads.
+- An operator note that is saved while a Keeper's request is being built goes with the next request. It was shown as delivered although no request carried it.
+- A review whose reason quotes coloured terminal output ends with its verdict. The verdict was saved, but the review of a Goal ended with "the Goal changed while its proof was reviewed", and a review that sent a Task back was listed as not saved and tried again and again.
+- Saving a Goal again under the same title does not reopen it when the title holds a control character. A finished Goal went back to work, and a proof review that was running was dropped.
+- A measurement whose evidence ends in a control character is recorded without that character. It was answered as saved, and after it no measurement of any Goal was taken.
+- Sending a queue cancellation again after a lost answer says that it is already applied, also when its reason quotes terminal output. It was refused as the cancellation of another request.
+- A server that stops while it saves a cancellation whose reason holds a control character opens that Keeper's queue again. The journal and the snapshot held different words, and the queue stayed closed.
+- An `operator_operation_id` that masc cannot store as it is gets refused before anything is saved. Such an id closed the queue of the Keeper, or left a receipt that no retry could finish.
+- Terminal UI: on the Work tab, the Candle ledger and the details of a Goal or a Task now scroll to their last line at every terminal size, and a click focuses the pane that is under the mouse.
+
+### Performance
+
+- After a restart, Discord, Slack, iMessage and Telegram no longer wait for
+  the first measurement of the store sizes, and the Keepers' last-day logs are
+  read three at a time on the worker pool instead of one by one on the main
+  domain (#62941).
+- The start checks the kept workspace messages in one job instead of one trip
+  to a system thread for each file (#62941).
+- A restart opens only the payload folders of model calls that a restart cut
+  off and folders without a run, not those of every kept run (#62941).
+- Whether a wake already reached a Keeper is asked of each day of its ledger,
+  without first joining all days into one set (#62941).
+- The start checks each of the four Keeper stores in one job instead of
+  several trips to a system thread for each file. `masc restart` runs the same
+  check (#62941).
+- Tool statistics are rebuilt after a restart without sorting the stored calls
+  first (#62941).
+- Before it drops old approval decisions, the start reads only the requests
+  that can wait for an approval, not every Add-on request. An approval can no
+  longer be written on any other kind of request (#62941).
+- Before reporting ready, the server retries failed requests whose journal
+  has no readable end. It checks the rest in the background. It writes a
+  missing transcript row or journal entry only for the original Keeper
+  handling the request. The notification to the Keeper that asked for the
+  work is still addressed by name. A first message can wait for the transcript
+  to load or arrive before a missing failure row is restored (#62942).
+- On a busy Mac a key press on the DOS or the MSX machine no longer waits behind builds and virtual machines. The two workers now run above ordinary processes, as the server has since 0.91.0. In a test on a 16-core Mac with a load average in the hundreds, the median press took 0.44 seconds instead of 20.8 on the DOS machine and 0.06 seconds instead of 2.9 on the MSX. While a machine computes, builds and virtual machines on the same Mac get up to one processor core less. A worker started with `nice`, or held to a lower priority by `taskpolicy`, keeps that priority and says so in the log. No other setting turns this off. Machines in a container and on Linux are unchanged.
+- Addressing a Board post by a name that is not a Keeper's own reads the fleet's settings on a worker instead of the main domain.
+- Most dashboard reads no longer have their answers put together on the server's main domain. A worker does it for the waiting approvals, the verification lists, the Board, the activity feeds, the Wiki, the logs, the lane runs, the Candle ledger, the tool and runtime metrics, the accounts, and the records and the memory of a Keeper. The list of runtime alerts is read on a worker too.
+- Routing a Board post yields after each Keeper instead of holding the main domain for the whole fleet, the volume check reads the host's volume names once per sweep, and the librarian's prompt is rendered and hashed on a worker.
+- Searching shared memory for a word that many claims share no longer compares
+  every pair of matches.
+- Writing to the shared memory log reads back to its last commit instead of
+  reading the whole log four times per batch, so a save no longer costs more
+  as the log grows.
+- Preparing a Candle payout walks the Task backlog once instead of once for
+  each linked Task while it holds the backlog lock.
+- Commands on a Keeper's chat store no longer decode every execution that
+  Keeper has already settled; they decode only the open ones. Settled records
+  are still checked when the store opens.
+- A request to a model API no longer walks its history on the server's main domain to choose, convert and encode its media. A worker does it.
+- Thirteen GraphQL reads with large answers, such as prompts, model settings, connectors, presets and the task loop, are read and filled on a worker. Other Keepers and screens no longer wait while the answer is built.
+- A signed-in GET no longer decodes and rebuilds its whole query to drop a token from it. TUI requests that carry a long GraphQL document in the address are lighter on the main domain.
+- When a tool call puts writers on the Keeper's session record, one worker job takes the record's lock, reads the lines and appends. The main domain no longer opens the lock file or decodes the lines for it.
+- The server builds its GraphQL usage report, the answers of the sandbox and Keeper cost reads, and the signature check of a webhook delivery on a worker. Each report used to hold the main domain for 21 to 58 ms.
+
+### Documentation
+
+- The live MIDI section of the alphaTex README now says that it is an added or
+  changed route that is refused by itself (#62953).
+- The Slack RFC says that files received from Slack stay after their
+  conversation is deleted. It used to name a deletion that nothing runs.
+
+### Internal
+
+- Delete agent_core code that only its own tests called: the agent card, the in-memory metrics aggregator, the tool-call projection, the checkpoint encoding memo and the ID correlation table. (#62453)
+- Use the standard library `Result.Syntax` and `Option.Syntax` instead of about 550 private definitions of `let*`. (#62454)
+- Call one owner for blank-text checks, optional JSON fields, SHA-256 of a string, list prefixes and result traversal instead of about 290 private copies. (#62455)
+- Give about 30 functions that had two to eight identical bodies one owner each (part 1 of 4). (#62456)
+- Share one private-log append, one unreferenced-file sweep, one capture row store, one receiver journal and one ID token check (part 2 of 4). (#62457)
+- Give the four chat gateways one supervised fiber, the patchbay files one cache, and public addresses one judge (part 3 of 4). (#62458)
+- Check installers, read versions and header fields, word a local I/O failure, and declare job tools in one place each (part 4 of 4). (#62459)
+- Delete Keeper code no program calls: the in-memory list of completed turns, the tool-result page reader and readers of records that are only written (part 1 of 2). (#62460)
+- Delete Keeper code no program calls: image eviction entry points, prompt pair attribution, the board name matcher and second names only tests used (part 2 of 2). (#62461)
+- Every `masc` command keeps its options next to the work it does, and the server process and its shutdown have modules of their own; `bin/main_eio.ml` only lists the commands (#62827)
+- Read what a finished turn said, to the person and to the next turn, in one module. (#62830)
+- Split what a turn does after its answer into named steps. (#62831)
+- The Keepers screen's requests, chat stream and roster live in a module per subject instead of one 4,460-line file, and an unreadable list of waiting work is an error instead of a shorter list (#62833)
+- Claude Code, Codex and the ACP hosts end a turn through one module, `Keeper_official_client_finish`, instead of three copies of the same steps. A Claude Code result now says whether its session was resumed. (#62838)
+- The opening steps the official clients repeated now live with the claim, the tool receipts and the task reference. (#62841)
+- One module opens the session an ACP turn sends its prompt to: the settled one, or a new one when that cannot go on. (#62845)
+- An ACP host that stays for the next turn and one that lives for a single turn are started by the same code. (#62849)
+- One module sends an ACP prompt and says what ended it, and a turn that must go on in its own session can no longer be given a new one. (#62850)
+- Stopped, failed and answered runs of Codex and Claude Code are each settled by a function of their own. (#62854)
+- One module chooses the history a new ACP session starts with, and cuts it until the host keeps the opening message whole. (#62861)
+- An operator's turn and an autonomous turn publish their progress through one module, `Keeper_turn_stream`. The queue and second fiber in front of an operator's turn are gone (#62871)
+- The TUI says how each of its 137 reads is decoded and which reply it becomes in one table, `Cmd_read_answer` (#62882)
+- A SHA-256 that names a checkpoint, a stored picture, a request body, a batch of events or a tool call is read once, where its text arrives, and stays a digest behind that. The one spelling masc writes, 64 lowercase hexadecimal characters, is the one it reads. Two records inside a checkpoint, the loaded tools and the repeated tool calls, used to take a digest with capitals or blanks as well; a checkpoint edited by hand that way is now refused when a turn reads it (#62884).
+- A GraphQL request brings every reader and judge it needs, and the answers for a missing one are gone (#62889)
+- The TUI says once how a request that changes something is sent and answered, and per request only what the screen is told. A Gate change names the one thing to read again instead of three booleans (#62890)
+- What a radio programme's team prepares for its presenter is kept in OCaml too: `Radio_store.Briefs` saves the versions of the notes, and `Radio_store.Commissions` asks the music editor of the next programme and the editor of the next day. Whose notes count and when an editor is asked again follow rules proved in Rocq (`proofs/radio_briefs`). The station still runs its Python worker. (#62891)
+- What Enter, `n`, reject and edit do in the TUI is each written in a module of its own, apart from the slash commands, the composer and the palette (#62892)
+- Each TUI slash command states how its argument is read in one table, which the parser, the refusals, the hints and the completion all use (#62900)
+- Split the streamed completion into the order of attempts, the reading of a provider's payloads, and the progress of the stream, and gave the streaming and non-streaming paths one order of attempts instead of two copies (#62911)
+- Removed the non-HTTP transport branch and the `streaming_unknown` stream state, which nothing could reach (#62911)
+- Workspace Task tests read the stored state instead of the wording of the answer, and are split by subject (#62912)
+- A web chat turn now ends in one of two ways, answered or stopped, and one function tells its reader which. Choosing and writing the rows it leaves is a module of its own. (#62935)
+- The comments on the journal replay position now describe the events page
+  only and point to the chat stream's own rule (#62949).
+- The Gate's read-only check and the fusion web tools take tool names from
+  their typed tables instead of literals (#62949).
+- The ACP client owns how long a session close and a stopped agent may take,
+  and its callers no longer repeat the numbers (#62949).
+- A chat turn hands its answer to the server as a value instead of JSON text that the server parsed again. Three failure causes that only that parsing could produce are gone. (#62950)
+- `start-masc.sh` checks its port with one function, before the build and
+  again before the start. The waiting times are unchanged (#62951).
+- scripts/disk-hygiene.sh no longer stops without a message when one file
+  cannot be measured; it says which size is partial and goes on with the
+  cleanup (#62952).
+- The sharded CI test run now reports how many test targets dune refused, and
+  which ones (#62952).
+- The advice for leaving a local opam pin now includes
+  OPAM_PIN_REPLACE_LOCAL=1, without which the script keeps the pin (#62952).
+- The merge worker waits at most 120 seconds for each write to GitHub. A merge
+  that got no answer is read back and never sent again, and the job ends after
+  90 minutes (#62952).
+- `queue-ledger.sh --pairs` now names each pull request whose diff could not
+  be read and ends with a failure status, instead of leaving it out of the
+  overlap table (#62952).
+- The local install script keeps one rule for the source identity of a
+  checkout; a second rule that nothing reached is gone (#62952).
+- The contract harness reads tool answers with one pair of helpers instead of
+  two copies (#62952).
+- The install smoke test checks the browser-lanes Skill files once instead of
+  twice (#62952).
+- The radio's sound files are read in OCaml too: `Radio_sounds` opens what a presenter says and the songs of the music folder without following a link, and lists that folder with ffprobe. The station still runs its Python worker. (#62955)
+- test_workspace is split by subject into nine files, and the cases that could not fail or that another suite already checks are gone (#62957)
+- The radio's calls to its presenters are sent in OCaml too: `Radio_calls` signs a signal, sends it to MASC and keeps what became of it. `proofs/radio_calls` proves that a call has only ids, numbers, a yes and known reasons, and that it has arrived only when MASC names this very call. The station still runs its Python worker. (#62975)
+- The radio can read a presenter's line aloud in OCaml too: `Radio_voices` asks the voice service, MASC, a preset voice on this machine and the voice of the system, one at a time, and keeps the recording under the name that the Python station gives it. `proofs/radio_voices` proves that nobody reads a line that was withdrawn, and that a line that is still wanted stays silent only when every voice that is left rests. The station still runs its Python worker. (#63023)
+- The TLS WebSocket connection of the Discord gateway and Slack's Socket Mode is a library of its own, `masc.wss_connection`. The radio's OCaml code speaks with ElevenLabs' dialogue model over it. (#63070)
+- The radio's chime before an answer and its music before a handover are made in OCaml too, in `Radio_voices.Tones`. The station still runs its Python worker. (#63092)
+- The radio's operator tools `radio_voices` and `radio_settings` are answered in OCaml too, in `Radio_voices.Desk` and `Radio_station.Desk`. A failed voice preview says why there. The station still runs its Python worker. (#63113)
+- The radio's hourly weather, with an ending for every city, and its traffic report are recorded in OCaml too, in `Radio_bulletins`. `proofs/radio_bulletins` says which recording may start and which one takes the place of another. The station still runs its Python worker. (#63118)
+- The openings, signals and backgrounds that the radio station made for itself are read and chosen in OCaml too, in `Radio_sounds.Themes`. `proofs/radio_themes` says where in a recording a ready voice may take over. The station still runs its Python worker. (#63124)
+- The radio finds songs in OCaml too: for a presenter over the catalog and all services at once (`Radio_search.Find`), for a listener who asks for a song (`Radio_search.Public`), and the other recordings of a song while the station goes on (`Radio_search.Linker`). `proofs/radio_searches` says whom a search asks and which songs are one choice. The station still runs its Python worker. (#63141)
+- The local Spotify player uses the extracted playback rules and waits for the previous process to exit. The station still runs the Python worker. (#63168)
+- The radio decides who presents a channel in OCaml too, in `Radio_store.Presenters`, with functions extracted from the proofs in `proofs/radio_shifts`. No presenter has two channels at once, and who let a programme go is not called back. The station still runs its Python worker. (#63180)
+- Radio presenters' shift requests (list, book, accept, decline and release) are answered in OCaml too, in `Radio_store.Rota`, with functions extracted from the proofs in `proofs/radio_shifts`. Nobody but the operator gives a presenter a shift without their yes, and a presenter on the air stays until the programme ends. The station still runs its Python worker. (#63181)
+- The names of the folders beside the Keepers' folders are read from the modules that make them.
+- The run of a Task review has a shorter name. Reviews started before and old verdicts are still read.
+- Discord, Slack, the TUI, World Memory and a Keeper's memory index count and cut characters with the same functions.
+
 ## [0.91.0] - 2026-12-25
 
 ### Upgrade notes

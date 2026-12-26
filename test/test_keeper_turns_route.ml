@@ -114,6 +114,8 @@ let with_test_state f =
               with_pending_confirm_read_result (Ok []) (fun () -> f ~sw ~config ~state)))))
 ;;
 
+(* A scan is the same whoever reads. What a reader may not see is left out of
+   their own answer afterwards, so an administrator and a member share one. *)
 let test_overlapping_reads_share_one_fresh_waiting_scan () =
   with_test_state (fun ~sw ~config ~state:_ ->
     let started, mark_started = Eio.Promise.create () in
@@ -127,16 +129,19 @@ let test_overlapping_reads_share_one_fresh_waiting_scan () =
         Error "first observation failed")
       else Ok []
     in
-    let read () =
+    let read role () =
       Server_keeper_waiting_inventory.keeper_turns_by_name
-        ~caller:Keeper_access.Operator_keeper_turn
+        ~caller:
+          (Keeper_access.Caller
+             { (Masc_test_deps.operator_caller ()) with Auth_gate.role })
         config
     in
+    let administrator = read Masc_domain.Admin and member = read Masc_domain.Worker in
     with_pending_confirm_reader read_pending (fun () ->
-      let first = Eio.Fiber.fork_promise ~sw read in
+      let first = Eio.Fiber.fork_promise ~sw administrator in
       Eio.Promise.await started;
-      let second = Eio.Fiber.fork_promise ~sw read in
-      let third = Eio.Fiber.fork_promise ~sw read in
+      let second = Eio.Fiber.fork_promise ~sw administrator in
+      let third = Eio.Fiber.fork_promise ~sw member in
       Alcotest.(check int) "overlapping reads wait for the scan in progress" 1 !scans;
       Eio.Promise.resolve release_first ();
       (match Eio.Promise.await_exn first with
@@ -151,7 +156,7 @@ let test_overlapping_reads_share_one_fresh_waiting_scan () =
             Alcotest.fail "later readers must see the fresh observation")
         [ second; third ];
       Alcotest.(check int) "later readers shared one scan" 2 !scans;
-      ignore (read () : (Server_keeper_waiting_inventory.turns_waiting, string) result);
+      ignore (member () : (Server_keeper_waiting_inventory.turns_waiting, string) result);
       Alcotest.(check int) "a completed scan is not kept" 3 !scans))
 ;;
 

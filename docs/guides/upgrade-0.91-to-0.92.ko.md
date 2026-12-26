@@ -231,8 +231,9 @@ grep -rnE \
 말하는 사람의 개인 액세스 토큰으로 MCP의 `masc_keeper_msg`나 `POST /api/v1/keepers/chat/stream`을 부르게 바꿉니다.
 Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 
-**관리자의 토큰으로 운영 Keeper의 파일을 읽으려면 범위에 `manage_operator_keeper`가 있어야 합니다** (#63277). 범위가
-`all`인 토큰도 이 이름이 없으면 404를 받습니다. `masc mcp-config`가 만드는 토큰에는 들어 있습니다.
+**관리자의 토큰으로 운영 Keeper의 파일, 예약, 대기 목록을 읽으려면 범위에 `manage_operator_keeper`가 있어야 합니다**
+(#63277, #63282). 범위가 `all`인 토큰도 이 이름이 없으면 파일은 404를 받고, 예약과 대기 목록에는 그 Keeper가 나오지
+않습니다. `masc mcp-config`가 만드는 토큰에는 들어 있습니다.
 
 계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
 `masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.

@@ -124,13 +124,41 @@ let unverified_lane_installation ~installation_id detail =
        detail)
 ;;
 
+let authorize_lane_visibility ~refusal ~access ~keeper_caller ~scope visibility =
+  Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller ~scope visibility
+  |> Result.map_error (function
+    | Lane_addon_operation.Authorization_unread detail -> Authorization_unread detail
+    | Lane_addon_operation.Request_rejected detail
+    | Lane_addon_operation.Policy_rejected detail
+    | Lane_addon_operation.Runtime_failed detail -> Policy_refusal (refusal detail))
+;;
+
+(* A read must not wait for a container engine during a configuration pass.
+   A change still waits until that pass has finished. *)
+let installation_visibility (scope : Keeper_access_scope.t) =
+  match scope with
+  | Private_read -> Lane_addon_installation_keeper.installation_visibility_now
+  | Private_mutate | Sandbox_or_stop | Operator_admin ->
+    Lane_addon_installation_keeper.installation_visibility
+;;
+
 let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
-  match Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id with
+  match installation_visibility scope ~config ~installation_id with
   | Error detail -> Error (unverified_lane_installation ~installation_id detail)
   | Ok None -> Ok ()
-  | Ok (Some raw_keeper) ->
-    authorize_raw_keeper_name
-      ~caller ~scope ~allow_unregistered_for_admin:false raw_keeper
+  | Ok (Some visibility) ->
+    (* A Keeper's turn does not carry the operator's configuration authority.
+       Linked people are judged by the current account behind their id. *)
+    let access =
+      match caller with
+      | Keeper_access.Caller who -> (Lane_addon_visibility.reader_of_request who).access
+      | Keeper_access.Person_keeper_turn keeper ->
+        Lane_addon_sources.Keeper (Authz_types.Engine_name.to_string keeper)
+      | Keeper_access.Operator_keeper_turn
+      | Keeper_access.Unresolved_turn
+      | Keeper_access.Slack_linked_person _ -> Lane_addon_sources.Unauthenticated
+    in
+    authorize_lane_visibility ~refusal:Fun.id ~access ~keeper_caller:caller ~scope visibility
 ;;
 
 (* An act a schedule is given is judged as a direct masc_lane_act call of the
@@ -150,16 +178,8 @@ let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
     (* [refusal] words a decision. Records that could not be read decided
        nothing, so they are reported as they are. *)
     let may_act ~refusal ~access ~keeper_caller =
-      Lane_addon_visibility.require_visibility_for_caller
-        ~access
-        ~keeper_caller
-        ~scope:Keeper_access_scope.Private_mutate
-        visibility
-      |> Result.map_error (function
-        | Lane_addon_operation.Authorization_unread detail -> Authorization_unread detail
-        | Lane_addon_operation.Request_rejected detail
-        | Lane_addon_operation.Policy_rejected detail
-        | Lane_addon_operation.Runtime_failed detail -> Policy_refusal (refusal detail))
+      authorize_lane_visibility
+        ~refusal ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility
     in
     let access =
       match ctx.caller with
@@ -1845,9 +1865,7 @@ let cursor_of_args ~owner ~status args =
    page shows it.
 
    A row the caller may not read is left out before the page is cut, so
-   neither the length of a page nor [next_cursor] tells that it exists. The
-   caller is judged last: the judgement of a lane action waits while a lane is
-   attached or detached, and a row no page would show is no reason to wait. *)
+   neither the length of a page nor [next_cursor] tells that it exists. *)
 let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
   let parsed =
     let* owner = owner_filter_of_args ctx args in

@@ -127,15 +127,12 @@ type waiting_row =
   ; detail : Yojson.Safe.t
   }
 
-(* Whose rows a read holds. [Fleet] is for the server's own reads, whose answer
-   is aggregate health counts and fleet metrics. Every caller-facing read
-   ([One_keeper] and [Readable_by]) filters schedules with
-   {!Tool_schedule.schedule_readable_by} and operator confirmations with
-   {!Keeper_access.holds_admin}. *)
+(* Whose rows a read holds. [Fleet] is for the server's own reads. Their answer
+   is a count, or a list that is cut for each reader later. *)
 type scope =
   | Fleet
   | One_keeper of
-      { keeper_name : string
+      { keeper : string
       ; caller : Keeper_access.caller
       }
   | Readable_by of Keeper_access.caller
@@ -1046,47 +1043,41 @@ let pending_confirm_keeper_target
 (* Only an administrator confirms, so a read for one caller lists what waits for
    it to an administrator alone. A confirmation that names an unregistered
    Keeper stays in that read: no other reader could find it. *)
-let confirm_in_scope ~scope entry =
-  match scope, pending_confirm_keeper_target entry with
-  | Fleet, (Some _ | None) -> true
-  | (One_keeper { keeper_name = _; caller } | Readable_by caller), None ->
-    Keeper_access.holds_admin ~caller
-  | One_keeper { keeper_name = requested; caller }, Some keeper ->
-    String.equal requested keeper
-    && Keeper_access.holds_admin ~caller
-    && Result.is_ok
-         (Keeper_access.judge_named_keeper
-            ~caller
-            ~scope:Keeper_access_scope.Private_read
-            ~allow_unregistered_for_admin:true
-            ~keeper)
-  | Readable_by caller, Some keeper ->
-    Keeper_access.holds_admin ~caller
-    && Result.is_ok
-         (Keeper_access.judge_named_keeper
-            ~caller
-            ~scope:Keeper_access_scope.Private_read
-            ~allow_unregistered_for_admin:true
-            ~keeper)
+let confirm_shown_to ~caller entry =
+  Keeper_access.holds_admin ~caller
+  && (match pending_confirm_keeper_target entry with
+      | None -> true
+      | Some keeper ->
+        Result.is_ok
+          (Keeper_access.judge_named_keeper
+             ~caller
+             ~scope:Keeper_access_scope.Private_read
+             ~allow_unregistered_for_admin:true
+             ~keeper))
 ;;
 
+let confirm_in_scope ~scope entry =
+  match scope with
+  | Fleet -> true
+  | One_keeper { keeper; caller } ->
+    (match pending_confirm_keeper_target entry with
+     | None -> true
+     | Some target -> String.equal keeper target)
+    && confirm_shown_to ~caller entry
+  | Readable_by caller -> confirm_shown_to ~caller entry
+;;
+
+(* A confirmation is a row of the Keeper it names, or of no Keeper when it names
+   none of [keeper_names]. *)
 let pending_confirm_rows keeper_names pending_confirms =
   let keeper_set = Set_util.StringSet.of_list keeper_names in
-  pending_confirms
-  |> List.filter_map (fun (entry : Workspace_hooks.operator_pending_confirm_request) ->
-    match pending_confirm_keeper_target entry with
-    | Some keeper_name when Set_util.StringSet.mem keeper_name keeper_set ->
-      Some (pending_confirm_row ~keeper_name entry)
-    | Some _ | None -> None)
-;;
-
-let global_pending_confirm_rows keeper_names pending_confirms =
-  let keeper_set = Set_util.StringSet.of_list keeper_names in
-  pending_confirms
-  |> List.filter_map (fun entry ->
-    match pending_confirm_keeper_target entry with
-    | Some target when Set_util.StringSet.mem target keeper_set -> None
-    | Some _ | None -> Some (pending_confirm_row entry))
+  List.map
+    (fun entry ->
+       match pending_confirm_keeper_target entry with
+       | Some keeper_name when Set_util.StringSet.mem keeper_name keeper_set ->
+         pending_confirm_row ~keeper_name entry
+       | Some _ | None -> pending_confirm_row entry)
+    pending_confirms
 ;;
 
 let schedule_active (request : Schedule_domain.schedule_request) =
@@ -1115,32 +1106,24 @@ let schedule_keeper_owner keeper_set request =
   |> List.find_opt (fun name -> Set_util.StringSet.mem name keeper_set)
 ;;
 
-(* What a schedule says is for who may read the Keeper it wakes. Every
-   caller-scoped read ([Readable_by] and [One_keeper]) admits only rows
-   {!Tool_schedule.schedule_readable_by} allows, so its rows quote the
-   schedule's summary. [Fleet] is for the server's own aggregate health read,
-   which never exposes [what] and keeps the id. *)
-let schedule_what ~scope (request : Schedule_domain.schedule_request) =
-  let quotes_words =
-    match scope with
-    | Readable_by _ | One_keeper _ -> true
-    | Fleet -> false
-  in
+let schedule_what (request : Schedule_domain.schedule_request) =
   let _, summary = Schedule_payload_projection.target_summary request in
   let label =
     match summary with
-    | Some text when quotes_words && not (String.equal (String.trim text) "") ->
-      String.trim text
+    | Some text when not (String.equal (String.trim text) "") -> String.trim text
     | Some _ | None -> request.schedule_id
   in
   Printf.sprintf "예약 실행 · %s" label
 ;;
 
+(* A Keeper can make a schedule for another one, and who may read the first may
+   not read the second. A read for one caller holds a schedule when the caller
+   may read the Keeper it wakes, in whichever Keeper's row it would be. *)
 let schedule_in_scope ~config ~scope request =
   match scope with
   | Fleet -> true
-  | One_keeper { keeper_name; caller } ->
-    Schedule_payload_projection.visible_to_keeper (Some keeper_name) request
+  | One_keeper { keeper; caller } ->
+    Schedule_payload_projection.visible_to_keeper (Some keeper) request
     && Tool_schedule.schedule_readable_by ~config ~caller request
   | Readable_by caller -> Tool_schedule.schedule_readable_by ~config ~caller request
 ;;
@@ -1151,15 +1134,14 @@ let schedule_rows ~config ~scope ~keeper_names state =
   |> List.filter (fun request ->
     schedule_active request && schedule_in_scope ~config ~scope request)
   |> List.map (fun (request : Schedule_domain.schedule_request) ->
-    let keeper_name = schedule_keeper_owner keeper_set request in
-    { keeper_name
+    { keeper_name = schedule_keeper_owner keeper_set request
     ; source = Schedule_waiting
     ; bearing =
         (match request.status with
          | Scheduled -> Listed_only
          | Due | Running | Succeeded | Failed | Cancelled | Expired -> Holds_state)
     ; waiting_on = schedule_waiting_on request
-    ; what = schedule_what ~scope request
+    ; what = schedule_what request
     ; wake_producer =
         (match request.status with
          | Scheduled | Due | Running -> Schedule_runner
@@ -1252,6 +1234,37 @@ let pending_confirm_observation_rows ~before ~after =
         ; detail = `Assoc [ "kind", `String kind ]
         } ]
       , action_required )
+;;
+
+type confirm_reading =
+  { confirms : Workspace_hooks.operator_pending_confirm_request list
+  ; unread_rows : waiting_row list
+      (* The store or its observer did not answer. *)
+  ; observer_action_required : bool
+  }
+
+let read_confirms config =
+  let before = Pending_confirm_observation.read config in
+  let confirms, read_error_rows = pending_confirms_or_error_rows config in
+  let after = Pending_confirm_observation.read config in
+  let observation_rows, observer_action_required =
+    pending_confirm_observation_rows ~before ~after
+  in
+  { confirms; unread_rows = read_error_rows @ observation_rows; observer_action_required }
+;;
+
+(* A reader who sees no confirmation does not hear either that their store
+   failed: that text quotes the file. *)
+let confirms_in_scope ~scope reading =
+  let hears_of_the_store =
+    match scope with
+    | Fleet -> true
+    | One_keeper { caller; keeper = _ } | Readable_by caller ->
+      Keeper_access.holds_admin ~caller
+  in
+  if hears_of_the_store
+  then { reading with confirms = List.filter (confirm_in_scope ~scope) reading.confirms }
+  else { confirms = []; unread_rows = []; observer_action_required = false }
 ;;
 
 let keeper_names_or_error_rows config =
@@ -1642,7 +1655,7 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
          ])
 ;;
 
-let keeper_base_rows ~now ~config ~pending_approvals keeper_names =
+let keeper_rows ~now ~config ~pending_approvals keeper_names =
   let base_path = config.Workspace.base_path in
   (* Both stores preserve positions, including errors and duplicate names.
      Only the durable reads enter the batch. Owner and registry lookups
@@ -1656,27 +1669,16 @@ let keeper_base_rows ~now ~config ~pending_approvals keeper_names =
     let queue_rows, queue_residence =
       event_queue_observation ~now ~config ~keeper_name ~owner snapshot
     in
-    let before_confirms =
+    let rows =
       queue_rows
       @ chat_operation_rows ~base_path keeper_name
       @ owner_shutdown_rows ~config keeper_name owner
       @ hitl_rows keeper_name pending_approvals
       @ external_attention_store_error_rows ~keeper_name attention_error
-    in
-    let after_confirms = runtime_quota_spent_rows ~now ~base_path keeper_name in
-    keeper_name, queue_residence, before_confirms, after_confirms)
-    attention queues
-;;
-
-let keeper_rows ~now ~config ~pending_approvals ~pending_confirms keeper_names =
-  keeper_base_rows ~now ~config ~pending_approvals keeper_names
-  |> List.map (fun (keeper_name, queue_residence, before_confirms, after_confirms) ->
-    let rows =
-      before_confirms
-      @ pending_confirm_rows [ keeper_name ] pending_confirms
-      @ after_confirms
+      @ runtime_quota_spent_rows ~now ~base_path keeper_name
     in
     keeper_name, queue_residence, rows)
+    attention queues
 ;;
 
 let rows_for_keeper keeper_name rows =
@@ -1716,9 +1718,7 @@ type inventory_snapshot =
   ; keeper_names : string list
   ; keeper_count_known : bool
   ; pending_approval_state : Yojson.Safe.t
-  ; pending_confirm_count_known : bool
-  ; pending_confirm_observation_action_required : bool
-  ; global_confirm_count : int
+  ; confirm_reading : confirm_reading
   ; per_keeper :
       (string * bool * Keeper_event_queue_persistence.queue_residence * waiting_row list) list
   ; global_rows : waiting_row list
@@ -1726,7 +1726,7 @@ type inventory_snapshot =
       ((Schedule_store.state * Schedule_store.read_source), Schedule_store.read_error) result
   }
 
-let read_inventory_for_census ~scope ~now ~keeper_names
+let read_inventory_for_census ~now ~keeper_names
     ~keeper_name_read_error_rows ~read_pending config =
   let pending_approvals, pending_approval_state, pending_approval_read_error_rows =
     match read_pending ~base_path:config.Workspace.base_path with
@@ -1742,71 +1742,86 @@ let read_inventory_for_census ~scope ~now ~keeper_names
       , Keeper_approval_queue_result.approval_queue_unavailable_state_json error
       , [ pending_approval_read_error error ] )
   in
-  let pending_confirm_before = Pending_confirm_observation.read config in
-  let pending_confirms, pending_confirm_read_error_rows =
-    pending_confirms_or_error_rows config
-  in
-  let pending_confirms = List.filter (confirm_in_scope ~scope) pending_confirms in
-  let pending_confirm_after = Pending_confirm_observation.read config in
-  let pending_confirm_observation_rows, pending_confirm_observation_action_required =
-    pending_confirm_observation_rows ~before:pending_confirm_before ~after:pending_confirm_after in
+  let confirm_reading = read_confirms config in
   let schedule_observation = Schedule_store.read_state_observed config in
-  let schedule_rows =
-    schedule_rows_of_observation ~config ~scope ~keeper_names schedule_observation
-  in
   let busy_names = busy_keeper_names ~base_path:config.Workspace.base_path in
   let per_keeper =
-    keeper_rows ~now ~config ~pending_approvals ~pending_confirms keeper_names
+    keeper_rows ~now ~config ~pending_approvals keeper_names
     |> List.map (fun (keeper_name, queue_residence, rows) ->
-      let rows = rows @ rows_for_keeper keeper_name schedule_rows in
       keeper_name, keeper_is_busy busy_names keeper_name, queue_residence, rows)
   in
-  let global_confirm_rows = global_pending_confirm_rows keeper_names pending_confirms in
-  let global_rows =
-    global_rows_from schedule_rows
-    @ global_confirm_rows
-    @ keeper_name_read_error_rows
-    @ pending_confirm_read_error_rows
-    @ pending_confirm_observation_rows
-    @ pending_approval_read_error_rows
-  in
-  (match scope with
-   | Fleet -> record_metrics ~now ~per_keeper ~global_rows
-   | One_keeper _ | Readable_by _ -> ());
   { base_path = config.Workspace.base_path
   ; now
   ; keeper_names
   ; keeper_count_known = keeper_name_read_error_rows = []
   ; pending_approval_state
-  ; pending_confirm_count_known =
-      pending_confirm_read_error_rows = [] && pending_confirm_observation_rows = []
-  ; pending_confirm_observation_action_required
-  ; global_confirm_count = List.length global_confirm_rows
+  ; confirm_reading
   ; per_keeper
-  ; global_rows
+  ; global_rows = keeper_name_read_error_rows @ pending_approval_read_error_rows
   ; schedule_observation
   }
+;;
+
+(* Which schedules and operator confirmations a read holds, and whose row each
+   one is, depends on who reads, so they join the rows of the other sources
+   last. [keeper_names] are the Keepers whose row one can be. *)
+let with_schedules_and_confirms ~config ~scope ~keeper_names snapshot =
+  let confirm_reading = confirms_in_scope ~scope snapshot.confirm_reading in
+  let rows_by_reader =
+    pending_confirm_rows keeper_names confirm_reading.confirms
+    @ schedule_rows_of_observation ~config ~scope ~keeper_names snapshot.schedule_observation
+  in
+  { snapshot with
+    confirm_reading
+  ; per_keeper =
+      List.map
+        (fun (keeper_name, busy, queue_residence, rows) ->
+           ( keeper_name
+           , busy
+           , queue_residence
+           , rows @ rows_for_keeper keeper_name rows_by_reader ))
+        snapshot.per_keeper
+  ; global_rows =
+      global_rows_from rows_by_reader @ confirm_reading.unread_rows @ snapshot.global_rows
+  }
+;;
+
+let record_fleet_metrics snapshot =
+  record_metrics
+    ~now:snapshot.now
+    ~per_keeper:snapshot.per_keeper
+    ~global_rows:snapshot.global_rows
+;;
+
+let readable_keepers ~caller keeper_names =
+  List.filter
+    (fun keeper ->
+       Keeper_access.check_in_process
+         ~caller
+         ~scope:Keeper_access_scope.Private_read
+         ~keeper)
+    keeper_names
 ;;
 
 let read_inventory_snapshot ~scope ~read_pending config =
   let now = Time_compat.now () in
   let keeper_names, keeper_name_read_error_rows =
     match scope with
-    | One_keeper { keeper_name = name; caller = _ } -> [ name ], []
+    | One_keeper { keeper; caller = _ } -> [ keeper ], []
     | Fleet -> keeper_names_or_error_rows config
     | Readable_by caller ->
       let keeper_names, error_rows = keeper_names_or_error_rows config in
-      ( List.filter
-          (fun keeper ->
-             Keeper_access.check_in_process
-               ~caller
-               ~scope:Keeper_access_scope.Private_read
-               ~keeper)
-          keeper_names
-      , error_rows )
+      readable_keepers ~caller keeper_names, error_rows
   in
-  read_inventory_for_census ~scope ~now ~keeper_names
-    ~keeper_name_read_error_rows ~read_pending config
+  let snapshot =
+    read_inventory_for_census ~now ~keeper_names
+      ~keeper_name_read_error_rows ~read_pending config
+    |> with_schedules_and_confirms ~config ~scope ~keeper_names
+  in
+  (match scope with
+   | Fleet -> record_fleet_metrics snapshot
+   | One_keeper _ | Readable_by _ -> ());
+  snapshot
 ;;
 
 let inventory_rows snapshot =
@@ -1875,136 +1890,72 @@ let schedule_recovery_reason : Schedule_store.recovery_cause -> string = functio
   | Finished_unusable -> "schedule_finished_unusable"
 ;;
 
-type raw_turns_census =
-  { keeper_names : string list
-  ; pending_confirms : Workspace_hooks.operator_pending_confirm_request list
-  ; schedule_observation :
-      ((Schedule_store.state * Schedule_store.read_source), Schedule_store.read_error) result
-  ; per_keeper_base : (string * bool * waiting_row list * waiting_row list) list
-  ; fleet_errors : waiting_row list
-  }
+let turns_waiting_of_snapshot snapshot =
+  let fleet_read_errors =
+    List.filter
+      (fun row -> row.source = Read_error || row.source = Observation_unavailable)
+      snapshot.global_rows
+  in
+  let recovery_errors =
+    match snapshot.schedule_observation with
+    | Ok (_, Recovery_mirror cause) ->
+      [ read_error_row ~waiting_on:(schedule_recovery_reason cause)
+          ~next_action:Repair_schedule_ledger
+          (`Assoc [ "source", `String "recovery_mirror" ]) ]
+    | Ok (_, (Uninitialized | Primary_ledger)) | Error _ -> []
+  in
+  match fleet_read_errors @ recovery_errors with
+  | [] ->
+    Waiting_by_name
+      (List.map
+         (fun (keeper_name, busy, _queue_residence, rows) ->
+           keeper_name, keeper_turn_waiting_of_rows keeper_name ~busy rows)
+         snapshot.per_keeper)
+  | errors ->
+    Waiting_unavailable { keeper_names = snapshot.keeper_names; errors }
+;;
 
 (* The same ordered census supplies both the membership of the response
    and every waiting row. A failed census cannot establish membership,
-   even when the other sources can be read. Schedules and operator
-   confirmations are projected per caller after the shared scan so
-   overlapping callers share store I/O without leaking rows across callers. *)
-let read_raw_turns_census config =
+   even when the other sources can be read. *)
+let read_fleet config =
   match Keeper_meta_store.keeper_names_result config with
   | Error _ as error -> error
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
   | Ok keeper_names ->
-    let now = Time_compat.now () in
-    let pending_approvals, pending_approval_read_error_rows =
-      match
-        Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
-          ~base_path:config.Workspace.base_path
-      with
-      | Ok (entries, errors) -> entries, List.map pending_approval_read_error errors
-      | Error error -> [], [ pending_approval_read_error error ]
+    let fleet =
+      read_inventory_for_census ~now:(Time_compat.now ()) ~keeper_names
+        ~keeper_name_read_error_rows:[]
+        ~read_pending:Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
+        config
     in
-    let pending_confirm_before = Pending_confirm_observation.read config in
-    let pending_confirms, pending_confirm_read_error_rows =
-      pending_confirms_or_error_rows config
-    in
-    let pending_confirm_after = Pending_confirm_observation.read config in
-    let pending_confirm_observation_rows, (_ : bool) =
-      pending_confirm_observation_rows
-        ~before:pending_confirm_before
-        ~after:pending_confirm_after
-    in
-    let schedule_observation = Schedule_store.read_state_observed config in
-    let schedule_read_error_rows =
-      match schedule_observation with
-      | Ok _ -> []
-      | Error err ->
-        [ read_error_row
-            ~waiting_on:"schedule_store"
-            ~next_action:Repair_schedule_ledger
-            (schedule_read_error_detail err)
-        ]
-    in
-    let recovery_errors =
-      match schedule_observation with
-      | Ok (_, Recovery_mirror cause) ->
-        [ read_error_row ~waiting_on:(schedule_recovery_reason cause)
-            ~next_action:Repair_schedule_ledger
-            (`Assoc [ "source", `String "recovery_mirror" ]) ]
-      | Ok (_, (Uninitialized | Primary_ledger)) | Error _ -> []
-    in
-    let fleet_errors =
-      schedule_read_error_rows
-      @ pending_confirm_read_error_rows
-      @ pending_confirm_observation_rows
-      @ pending_approval_read_error_rows
-      @ recovery_errors
-    in
-    let busy_names = busy_keeper_names ~base_path:config.Workspace.base_path in
-    let per_keeper_base =
-      keeper_base_rows ~now ~config ~pending_approvals keeper_names
-      |> List.map (fun (keeper_name, _queue_residence, before_confirms, after_confirms) ->
-        keeper_name, keeper_is_busy busy_names keeper_name, before_confirms, after_confirms)
-    in
-    Ok
-      { keeper_names
-      ; pending_confirms
-      ; schedule_observation
-      ; per_keeper_base
-      ; fleet_errors
-      }
-;;
-
-let turns_waiting_for_caller ~config ~caller raw =
-  match raw.fleet_errors with
-  | _ :: _ as errors ->
-    Waiting_unavailable { keeper_names = raw.keeper_names; errors }
-  | [] ->
-    let scope = Readable_by caller in
-    let pending_confirms = List.filter (confirm_in_scope ~scope) raw.pending_confirms in
-    let readable_keeper_names =
-      List.filter
-        (fun keeper ->
-           Keeper_access.check_in_process
-             ~caller
-             ~scope:Keeper_access_scope.Private_read
-             ~keeper)
-        raw.keeper_names
-    in
-    let schedule_rows =
-      schedule_rows_of_observation
-        ~config
-        ~scope
-        ~keeper_names:readable_keeper_names
-        raw.schedule_observation
-    in
-    Waiting_by_name
-      (List.map
-         (fun (keeper_name, busy, before_confirms, after_confirms) ->
-           let rows =
-             before_confirms
-             @ pending_confirm_rows [ keeper_name ] pending_confirms
-             @ after_confirms
-             @ rows_for_keeper keeper_name schedule_rows
-           in
-           keeper_name, keeper_turn_waiting_of_rows keeper_name ~busy rows)
-         raw.per_keeper_base)
+    record_fleet_metrics
+      (with_schedules_and_confirms ~config ~scope:Fleet ~keeper_names fleet);
+    Ok fleet
 ;;
 
 (* One notice makes every open screen ask again at once. Reads that overlap
-   share one scan. A read that arrives after a scan has started waits for the
-   next, so no answer is older than its question. The key is the folder: a
-   read asked just after the workspace was replaced can join one asked under
-   the earlier configuration, and both read the same files. *)
-let turn_reads : (string, (raw_turns_census, string) result) Single_flight.t =
+   share one scan, whoever reads. A read that arrives after a scan has started
+   waits for the next, so no answer is older than its question. The key is the
+   folder: a read asked just after the workspace was replaced can join one asked
+   under the earlier configuration, and both read the same files. *)
+let fleet_reads : (string, (inventory_snapshot, string) result) Single_flight.t =
   Single_flight.create ()
 ;;
 
 let keeper_turns_by_name ~caller (config : Workspace.config) =
-  Single_flight.run turn_reads ~key:config.base_path
+  Single_flight.run fleet_reads ~key:config.base_path
     ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
-    (fun () -> read_raw_turns_census config)
-  |> Result.map (turns_waiting_for_caller ~config ~caller)
+    (fun () -> read_fleet config)
+  |> Result.map (fun fleet ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      fleet
+      |> with_schedules_and_confirms
+           ~config
+           ~scope:(Readable_by caller)
+           ~keeper_names:(readable_keepers ~caller fleet.keeper_names)
+      |> turns_waiting_of_snapshot))
 ;;
 
 (* What the dashboard read and the typed read both report from one snapshot:
@@ -2078,8 +2029,9 @@ let dashboard_json_of_snapshot snapshot =
     ; "oldest_since_iso", unix_iso_json oldest_since
     ; "oldest_age_seconds", oldest_age_seconds
     ; ( "global_pending_confirm_count_known"
-      , `Bool snapshot.pending_confirm_count_known )
-    ; "global_pending_confirm_count", `Int snapshot.global_confirm_count
+      , `Bool (snapshot.confirm_reading.unread_rows = []) )
+    ; ( "global_pending_confirm_count"
+      , `Int (count_rows_for_source Operator_pending_confirm global_rows) )
     ; "pending_approval_state", snapshot.pending_approval_state
     ; "source_counts", `Assoc (source_counts (all_keeper_rows @ global_rows))
     ; "rows", `List (List.map waiting_row_json all_rows)
@@ -2162,7 +2114,7 @@ let health_json_of_snapshot snapshot =
   let action_reasons =
     schedule_reasons
     @ List.map (fun row -> row.waiting_on ^ "_unreadable") read_errors
-    @ (if snapshot.pending_confirm_observation_action_required
+    @ (if snapshot.confirm_reading.observer_action_required
        then [ "operator_pending_confirm_observer_unavailable" ] else [])
     @ quota_spent_reasons
     |> List.sort_uniq String.compare
@@ -2274,7 +2226,7 @@ let dashboard_json ~caller config =
 
 let dashboard_json_for_keeper ~caller config ~keeper_name =
   dashboard_json_with_pending_reader_scoped
-    ~scope:(One_keeper { keeper_name; caller })
+    ~scope:(One_keeper { keeper = keeper_name; caller })
     ~read_pending:
       Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
     config
@@ -2282,7 +2234,7 @@ let dashboard_json_for_keeper ~caller config ~keeper_name =
 
 let keeper_summary_for_keeper ~caller config ~keeper_name =
   read_inventory_snapshot
-    ~scope:(One_keeper { keeper_name; caller })
+    ~scope:(One_keeper { keeper = keeper_name; caller })
     ~read_pending:
       Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
     config

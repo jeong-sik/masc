@@ -6,8 +6,8 @@
 val dashboard_json : caller:Keeper_access.caller -> Workspace.config -> Yojson.Safe.t
 (** Cross-subsystem keeper waiting/deferred read model for dashboard tools,
     holding what [caller] may read: the Keepers [caller] holds [Private_read]
-    on, the schedules {!Tool_schedule.schedule_readable_by} admits, and operator
-    confirmations when {!Keeper_access.holds_admin} does. Every count comes from
+    on, the schedules {!Tool_schedule.schedule_readable_by} admits, and the
+    operator confirmations of {!confirm_shown_to}. Every count comes from
     those rows alone. It does not overwrite fleet-wide waiting metrics.
     This parent-library module is shared by server and tool entrypoints; it may
     join MASC stores, but it does not add a dashboard dependency to lower
@@ -27,11 +27,20 @@ val health_placeholder : status:Health_status.t -> Yojson.Safe.t
 val dashboard_json_for_keeper :
   caller:Keeper_access.caller -> Workspace.config -> keeper_name:string -> Yojson.Safe.t
 (** The same typed projection narrowed to one keeper for latency-sensitive
-    detail surfaces, holding only the schedules
-    {!Tool_schedule.schedule_readable_by} admits for [caller] and operator
-    confirmations when {!Keeper_access.holds_admin} does. Every count,
-    timestamp and row comes from those rows alone. It does not overwrite
-    fleet-wide waiting metrics. *)
+    detail surfaces. The surface has judged that [caller] may read that keeper.
+    A schedule that this keeper made is here when
+    {!Tool_schedule.schedule_readable_by} admits it: the keeper it wakes can be
+    one that [caller] may not read. An operator confirmation of the whole
+    workspace, or one that names the keeper, is here when {!confirm_shown_to}
+    admits it. It does not overwrite fleet-wide waiting metrics. *)
+
+val confirm_shown_to :
+  caller:Keeper_access.caller -> Workspace_hooks.operator_pending_confirm_request -> bool
+(** Whether [caller] sees a staged operator action. Only an administrator
+    confirms one, so it takes {!Keeper_access.holds_admin}; without that an
+    answer does not say either that the store of these actions failed. An
+    action that names a Keeper takes the right to read that Keeper too, unless
+    the Keeper is not registered: no other reader could find it. *)
 
 type waiting_source =
   | Event_queue_pending
@@ -161,15 +170,18 @@ type turns_waiting =
 
 val keeper_turns_by_name :
   caller:Keeper_access.caller -> Workspace.config -> (turns_waiting, string) result
-(** Every Keeper's waiting from one name census, in [String.compare] order,
-    holding only the schedules {!Tool_schedule.schedule_readable_by} admits for
-    [caller] and operator confirmations when {!Keeper_access.holds_admin} does.
-    Every count, timestamp and head comes from those rows alone.
-    [Error] means the census itself could not be read. The underlying store scan
-    runs on the domain pool, and calls that overlap share it before projecting
-    for each [caller]: a call that arrives before the scan starts takes its
-    answer, and one that arrives later waits for the next scan. Call it from the
-    request's fiber, not from a pool worker. *)
+(** Every Keeper's waiting from one name census, in [String.compare] order.
+    A Keeper's rows are for a reader who may read that Keeper, so the surface
+    leaves out the others. The schedules in them are those
+    {!Tool_schedule.schedule_readable_by} admits for [caller], each in the row
+    of the Keeper that made it, or of the one it wakes when [caller] may not
+    read the maker. The operator confirmations are those of
+    {!confirm_shown_to}.
+    [Error] means the census itself could not be read. The scan runs on the
+    domain pool, and calls that overlap share it, whoever calls: a call that
+    arrives before the scan starts takes its answer, and one that arrives later
+    waits for the next scan. Call it from the request's fiber, not from a pool
+    worker. *)
 
 type keeper_summary =
   { keeper_count : int

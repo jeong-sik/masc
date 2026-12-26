@@ -295,6 +295,52 @@ let test_an_administrator_finds_the_schedule_of_an_unregistered_keeper () =
   check (pair (list string) bool) "a member" ([], false) (lists_and_gets member)
 ;;
 
+(* A lane action wakes no Keeper. Who reads it is who reads the Keeper its
+   installation belongs to, which the installation's own record names. *)
+let test_a_lane_action_is_for_who_reads_its_installations_keeper () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  let instance_id = "private-instance" and installation_id = "private-installation" in
+  (match
+     Lane_addon_store.save_binding (Lane_addon_store.of_config config) ~instance_id
+       (`Assoc
+         [ "instance_id", `String instance_id
+         ; ( "configuration"
+           , `Assoc
+               [ "id", `String installation_id
+               ; "source_path", `String "private.toml"
+               ; "revision", `String "1"
+               ] )
+         ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String "personal" ]
+         ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+         ])
+   with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  ignore
+    (create_service_exn config ~schedule_id:"sched-lane" ~due_at:future_due_at
+       ~payload:
+         (`Assoc
+           [ "kind", `String Schedule_supported_kinds.lane_act
+           ; ( "body"
+             , `Assoc
+                 [ "installation_id", `String installation_id
+                 ; "action", `Assoc [ "kind", `String "compose" ]
+                 ] )
+           ])
+       ()
+     : Schedule_domain.schedule_request);
+  let listed keeper_caller =
+    listed_ids
+      (dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+         (`Assoc [ "owner", `String "all" ]))
+  in
+  check (list string) "the owner of that Keeper" [ "sched-lane" ] (listed member);
+  check (list string) "an administrator" [] (listed admin)
+;;
+
 (* An MCP caller that gave no name has only a name the endpoint minted for
    its session, which nobody owns across sessions. Where the tool would stand
    on the caller's name -- owner=self, the scheduler, the canceller, a note's
@@ -1289,6 +1335,8 @@ let suites =
             test_list_pages_hold_the_rows_the_caller_may_read
       ; test_case "an administrator finds the schedule of an unregistered Keeper" `Quick
             test_an_administrator_finds_the_schedule_of_an_unregistered_keeper
+      ; test_case "a lane action is for who reads its installation's Keeper" `Quick
+            test_a_lane_action_is_for_who_reads_its_installations_keeper
       ; test_case "an unnamed caller names the actor itself" `Quick
             test_an_unnamed_caller_names_the_actor_itself
       ; test_case "the recorded actor is the caller, not an argument" `Quick

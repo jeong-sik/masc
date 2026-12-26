@@ -1368,11 +1368,34 @@ let write_pending_confirms_exn config entries =
   | Error err -> fail ("write pending confirms failed: " ^ err)
 ;;
 
+let auth_session_of user role : Masc.Auth_gate.authenticated =
+  { (Masc_test_deps.operator_caller ()) with
+    Masc.Auth_gate.principal = Authz_types.Principal.Human user
+  ; role
+  }
+;;
+
+let session_of user role =
+  Masc.Keeper_access.Caller (auth_session_of user role)
+;;
+
+(* The read of one Keeper goes to everyone who may read that Keeper, and only an
+   administrator confirms. The owner of a personal Keeper gets no confirmation,
+   not even one that names it: no row, no count, and no word of a store that
+   failed. *)
 let test_scoped_confirmations_keep_target_identity () =
+  let module W = Masc.Server_keeper_waiting_inventory in
   with_workspace @@ fun config ->
-  let requested = "confirm-requested" and other = "confirm-other" in
-  ensure_keeper config requested;
-  ensure_keeper config other;
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let requested = "confirm-requested" and other = "confirm-other" and personal = "personal" in
+  List.iter (ensure_keeper config) [ requested; other; personal ];
+  List.iter (Masc_test_rbac_fixture.register_operator_keeper accounts) [ requested; other ];
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:personal ~engine_name:personal;
+  let administrator = session_of accounts.admin_user_id Masc_domain.Admin in
+  let owner = session_of accounts.worker_user_id Masc_domain.Worker in
   let global = pending_confirm_fixture () in
   let targeted target token =
     { global with
@@ -1383,8 +1406,8 @@ let test_scoped_confirmations_keep_target_identity () =
       confirm_token = token } in
   write_pending_confirms_exn config
     [global; targeted requested "confirm-a"; targeted other "confirm-b";
-     targeted "not-registered" "confirm-missing"];
-  let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name:requested in
+     targeted personal "confirm-personal"; targeted "not-registered" "confirm-missing"];
+  let json = W.dashboard_json_for_keeper ~caller:administrator config ~keeper_name:requested in
   let tokens rows = List.map (fun row -> U.(row |> member "detail" |> member "confirm_token" |> to_string)) rows in
   check (list string) "scoped global rows contain only workspace confirmation"
     [global.confirm_token] (tokens U.(json |> member "global_waiting_on" |> to_list));
@@ -1393,12 +1416,37 @@ let test_scoped_confirmations_keep_target_identity () =
   let keeper = match find_keeper json requested with Some row -> row | None -> fail "missing requested keeper" in
   check (list string) "only the requested keeper confirmation is local"
     ["confirm-a"] (tokens U.(keeper |> member "waiting_on" |> to_list));
-  let fleet = Server_keeper_waiting_inventory.dashboard_json config in
+  let fleet = W.dashboard_json ~caller:administrator config in
   check (list string) "fleet still exposes an unresolved target for diagnosis"
     [global.confirm_token; "confirm-missing"]
     (tokens U.(fleet |> member "global_waiting_on" |> to_list));
+  let confirms_in_turns caller keeper_name =
+    match W.keeper_turns_by_name ~caller config with
+    | Ok (Waiting_by_name rows) ->
+      (List.assoc keeper_name rows : W.keeper_turn_waiting).waiting_heads
+      |> List.filter (fun (head : W.waiting_row) -> head.source = W.Operator_pending_confirm)
+      |> List.length
+    | Ok (Waiting_unavailable _) | Error _ -> fail "every source the caller is told of is readable"
+  in
+  check int "an administrator's turns hold the Keeper's confirmation" 1
+    (confirms_in_turns administrator requested);
+  let check_the_owner_reads_none store =
+    let json = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:personal in
+    let answer = Yojson.Safe.to_string json in
+    List.iter
+      (fun words ->
+         check bool (Printf.sprintf "%s: the owner does not read %s" store words) false
+           (String_util.contains_substring answer words))
+      [ global.confirm_token; global.trace_id; "confirm-personal" ];
+    check int (store ^ ": no row for the owner") 0 (json_int_member "total_row_count" json);
+    check int (store ^ ": no count for the owner") 0
+      (json_int_member "global_pending_confirm_count" json);
+    check int (store ^ ": none in the owner's turns") 0 (confirms_in_turns owner personal)
+  in
+  check_the_owner_reads_none "readable store";
   save_text (Operator_pending_confirm.pending_confirms_path config) "{broken";
-  let failed = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name:requested in
+  check_the_owner_reads_none "broken store";
+  let failed = W.dashboard_json_for_keeper ~caller:administrator config ~keeper_name:requested in
   check bool "scoped pending confirmation read failure is not zero certainty" false
     (json_bool_member "global_pending_confirm_count_known" failed);
   check (list string) "scoped view retains authoritative read failure" ["read_error"]
@@ -1476,17 +1524,6 @@ let keeper_wake_payload ~keeper_name ~message =
     [ "kind", `String "masc.keeper_wake"
     ; "body", `Assoc [ "keeper_name", `String keeper_name; "message", `String message ]
     ]
-;;
-
-let auth_session_of user role : Masc.Auth_gate.authenticated =
-  { (Masc_test_deps.operator_caller ()) with
-    Masc.Auth_gate.principal = Authz_types.Principal.Human user
-  ; role
-  }
-;;
-
-let session_of user role =
-  Masc.Keeper_access.Caller (auth_session_of user role)
 ;;
 
 let share_person_keeper_exn (accounts : Masc_test_rbac_fixture.t) ~owner ~keeper_id =

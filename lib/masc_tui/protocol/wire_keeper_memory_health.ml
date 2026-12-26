@@ -1,23 +1,26 @@
 open Result.Syntax
-open Json_decode_fields
-open Wire_common
+module Gql = Keeper_memory_health_graphql_t
 
 let keeper_memory_health_path ?keeper () =
   match keeper with
-  | None -> "/api/v1/dashboard/keeper-memory-health"
-  | Some k ->
-      "/api/v1/dashboard/keeper-memory-health?keeper=" ^ percent_encode k
+  | None -> Keeper_memory_health_fleet_graphql_query.get_path
+  | Some keeper -> Keeper_memory_health_graphql_query.get_path ~keeper
 
-(* {1 Fleet Keeper Memory Health ([/api/v1/dashboard/keeper-memory-health])} *)
+type memory_health_alert_code = Gql.alert_code =
+  | Snapshot_read_error
+  | Commit_log_rows_skipped
+  | Source_snapshot_read_error
+  | Librarian_failures
+  | Librarian_starvation
+  | Vision_ingest_errors
 
-type memory_health_alert_severity =
+type memory_health_alert_severity = Gql.alert_severity =
   | Alert_warn
   | Alert_error
 
-type memory_health_alert = {
-  code : string;
+type memory_health_alert = Gql.alert = {
+  code : memory_health_alert_code;
   severity : memory_health_alert_severity;
-  target : string;
   label : string;
   message : string;
 }
@@ -25,7 +28,6 @@ type memory_health_alert = {
 type keeper_memory_health_row = {
   keeper_id : string;
   revision : int;
-  updated_at_unix : float option;
   facts : int;
   observed_facts : int;
   derived_facts : int;
@@ -39,127 +41,25 @@ type keeper_memory_health_row = {
   librarian_failures : int;
   vision_ingest_errors : int;
   read_error : string option;
-  source_revision : int;
   source_facts : int;
   source_invalidations : int;
-  source_snapshot_bytes : int;
-  source_snapshot_present : bool;
   source_read_error : string option;
   alerts : memory_health_alert list;
 }
 
-type keeper_memory_health_fleet = {
-  schema : string;
-  generated_at_unix : float;
-  keepers : keeper_memory_health_row list;
-}
-
-let memory_health_alert_severity_of_string = function
-  | "warn" -> Some Alert_warn
-  | "error" -> Some Alert_error
-  | _ -> None
-
-let decode_memory_health_alert json =
-  let* code = required_nonblank_string json "code" in
-  let* severity =
-    decode_enum ~field:"severity" memory_health_alert_severity_of_string json
-  in
-  let* target = required_nonblank_string json "target" in
-  let* label = required_string_field json "label" in
-  let* message = required_string_field json "message" in
-  Ok { code; severity; target; label; message }
-
-let decode_age_bins_opt json =
-  let* raw = required_member json "age_bins" in
-  match raw with
-  | `Null -> Ok None
-  | bins -> Result.map Option.some (Keeper_memory_age_bins.of_json bins)
-
-let decode_facts_by_hour_point json =
-  let* recorded_at = required_finite_float json "recorded_at" in
-  let* facts = required_nonnegative_int_field json "facts" in
-  Ok (recorded_at, facts)
-
-let decode_keeper_memory_health_row json =
-  let* keeper_id = required_nonblank_string json "keeper_id" in
-  let* revision = required_nonnegative_int_field json "revision" in
-  let* updated_at_unix = required_nullable_float_field json "updated_at" in
-  let* () =
-    match updated_at_unix with
-    | Some t when not (Float.is_finite t) ->
-        Error "field \"updated_at\" must be finite"
-    | Some _ | None -> Ok ()
-  in
-  let* facts = required_nonnegative_int_field json "facts" in
-  let* observed_facts = required_nonnegative_int_field json "observed_facts" in
-  let* derived_facts = required_nonnegative_int_field json "derived_facts" in
-  let* support_invalidations =
-    required_nonnegative_int_field json "support_invalidations"
-  in
-  let* snapshot_bytes = required_nonnegative_int_field json "snapshot_bytes" in
-  let* added = required_nonnegative_int_field json "added" in
-  let* removed = required_nonnegative_int_field json "removed" in
-  let* snapshot_present = required_bool_field json "snapshot_present" in
-  let* age_bins = decode_age_bins_opt json in
-  let* raw_fbh = required_list_field json "facts_by_hour" in
-  let* facts_by_hour =
-    decode_list "facts_by_hour" decode_facts_by_hour_point raw_fbh
-  in
-  let* librarian_failures =
-    required_nonnegative_int_field json "librarian_failures"
-  in
-  let* vision_ingest_errors =
-    required_nonnegative_int_field json "vision_ingest_errors"
-  in
-  let* read_error = required_nullable_nonblank_string_field json "read_error" in
-  let* source_revision = required_nonnegative_int_field json "source_revision" in
-  let* source_facts = required_nonnegative_int_field json "source_facts" in
-  let* source_invalidations =
-    required_nonnegative_int_field json "source_invalidations"
-  in
-  let* source_snapshot_bytes =
-    required_nonnegative_int_field json "source_snapshot_bytes"
-  in
-  let* source_snapshot_present =
-    required_bool_field json "source_snapshot_present"
-  in
-  let* source_read_error =
-    required_nullable_nonblank_string_field json "source_read_error"
-  in
-  let* raw_alerts = required_list_field json "alerts" in
-  let* alerts = decode_list "alerts" decode_memory_health_alert raw_alerts in
-  Ok
-    {
-      keeper_id;
-      revision;
-      updated_at_unix;
-      facts;
-      observed_facts;
-      derived_facts;
-      support_invalidations;
-      snapshot_bytes;
-      added;
-      removed;
-      snapshot_present;
-      age_bins;
-      facts_by_hour;
-      librarian_failures;
-      vision_ingest_errors;
-      read_error;
-      source_revision;
-      source_facts;
-      source_invalidations;
-      source_snapshot_bytes;
-      source_snapshot_present;
-      source_read_error;
-      alerts;
-    }
+let memory_health_alert_code_to_string = function
+  | Snapshot_read_error -> "snapshot_read_error"
+  | Commit_log_rows_skipped -> "commit_log_rows_skipped"
+  | Source_snapshot_read_error -> "source_snapshot_read_error"
+  | Librarian_failures -> "librarian_failures"
+  | Librarian_starvation -> "librarian_starvation"
+  | Vision_ingest_errors -> "vision_ingest_errors"
 
 let memory_health_alert_severity_to_string = function
   | Alert_warn -> "warn"
   | Alert_error -> "error"
 
-let memory_health_fleet_totals (fleet : keeper_memory_health_fleet) =
+let memory_health_fleet_totals (rows : keeper_memory_health_row list) =
   List.fold_left
     (fun (tf, ti, ta, tw, te) (row : keeper_memory_health_row) ->
       let w, e =
@@ -175,36 +75,62 @@ let memory_health_fleet_totals (fleet : keeper_memory_health_fleet) =
       , ta + List.length row.alerts
       , tw + w
       , te + e ))
-    (0, 0, 0, 0, 0) fleet.keepers
+    (0, 0, 0, 0, 0) rows
+
+let row_of_graphql (h : Gql.health) =
+  let* age_bins =
+    match h.age_bins with
+    | None -> Ok None
+    | Some counts ->
+        Result.map Option.some (Keeper_memory_age_bins.of_counts counts)
+  in
+  Ok
+    {
+      keeper_id = h.keeper_name;
+      revision = h.revision;
+      facts = h.facts;
+      observed_facts = h.observed_facts;
+      derived_facts = h.derived_facts;
+      support_invalidations = h.support_invalidations;
+      snapshot_bytes = h.snapshot_bytes;
+      added = h.added;
+      removed = h.removed;
+      snapshot_present = h.snapshot_present;
+      age_bins;
+      facts_by_hour =
+        List.map
+          (fun (p : Gql.facts_at_hour) -> (p.recorded_at, p.facts))
+          h.facts_by_hour;
+      librarian_failures = h.librarian_failures;
+      vision_ingest_errors = h.vision_ingest_errors;
+      read_error = h.read_error;
+      source_facts = h.source_facts;
+      source_invalidations = h.source_invalidations;
+      source_read_error = h.source_read_error;
+      alerts = h.alerts;
+    }
+
+let decode_root root_of_string json =
+  let* data = Planning_graphql_normalize.extract_data json in
+  try Ok (root_of_string (Yojson.Safe.to_string data)) with
+  | Atdgen_runtime.Oj_run.Error msg ->
+      Error ("keeper memory health GraphQL decode failed: " ^ msg)
+  | Yojson.Json_error msg ->
+      Error ("keeper memory health GraphQL JSON error: " ^ msg)
 
 let decode_keeper_memory_health_fleet json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* schema = required_nonblank_string body "schema" in
-  let* () =
-    if String.equal schema "keeper.memory_os.current_health.v19" then Ok ()
-    else
-      Error
-        (Printf.sprintf
-           "unsupported keeper memory health schema %S (expected \
-            \"keeper.memory_os.current_health.v19\")"
-           schema)
+  let* (root : Gql.keeper_memory_health_fleet_query_root) =
+    decode_root
+      Keeper_memory_health_graphql_j.keeper_memory_health_fleet_query_root_of_string
+      json
   in
-  let* generated_at_unix = required_finite_float body "generated_at" in
-  let* keepers =
-    if has_field body "keepers" then
-      let* raw_rows = required_list_field body "keepers" in
-      decode_list "keepers" decode_keeper_memory_health_row raw_rows
-    else if has_field body "keeper" then
-      match required_member body "keeper" with
-      | Error _ as err -> err
-      | Ok `Null -> Ok []
-      | Ok row_json ->
-          let* row = decode_keeper_memory_health_row row_json in
-          Ok [ row ]
-    else missing_field "keepers"
-  in
-  Ok { schema; generated_at_unix; keepers }
+  Json_decode_fields.decode_list "keeperMemoryHealthFleet" row_of_graphql
+    root.keeper_memory_health_fleet
 
 let decode_keeper_memory_health_single json =
-  let* fleet = decode_keeper_memory_health_fleet json in
-  Ok (List.nth_opt fleet.keepers 0)
+  let* (root : Gql.query_root) =
+    decode_root Keeper_memory_health_graphql_j.query_root_of_string json
+  in
+  match root.keeper_memory_health with
+  | None -> Ok None
+  | Some health -> Result.map Option.some (row_of_graphql health)

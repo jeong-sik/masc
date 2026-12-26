@@ -128,9 +128,9 @@ let request_messages server = Fixture.request_bodies server |> List.hd
 let has_content rows text = List.exists (fun row -> U.member "content" row = `String text) rows
 
 (* Where the latest request started against the writer's read end, as the
-   Keeper's memory-health row carries it under [writer] (RFC
-   librarian-call-only-proposes §11.3, §12.2 W2): the row's [request] and
-   whether W2 is on, or the member itself when the process makes no row. *)
+   writer's status carries it (RFC librarian-call-only-proposes §11.3, §12.2
+   W2): its row's [request] and whether W2 is on, or the status itself when
+   the process makes no row. *)
 let request_start ~(config : Workspace.config) =
   let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
   let writer =

@@ -150,6 +150,8 @@ type live_ctx = {
     Dashboard_http_tool_quality.sampling ->
     (Dashboard_http_tool_quality.Summary.t, Gql_field_error.t) result;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
+  (* The Keepers the caller may read. *)
+  keeper_memory_health : unit -> Keeper_memory_health.row list;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;

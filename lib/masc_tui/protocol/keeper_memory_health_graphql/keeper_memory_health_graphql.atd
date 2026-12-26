@@ -1,0 +1,69 @@
+(* TUI read model for [Query.keeperMemoryHealth] and
+   [Query.keeperMemoryHealthFleet].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate both query modules.
+
+   One Keeper is null when the fleet has no Keeper of that name. The fleet
+   lists every Keeper the caller may read, the largest stored Memory first. *)
+
+type alert_code = [
+  | Snapshot_read_error <json name="SNAPSHOT_READ_ERROR">
+  | Commit_log_rows_skipped <json name="COMMIT_LOG_ROWS_SKIPPED">
+  | Source_snapshot_read_error <json name="SOURCE_SNAPSHOT_READ_ERROR">
+  | Librarian_failures <json name="LIBRARIAN_FAILURES">
+  | Librarian_starvation <json name="LIBRARIAN_STARVATION">
+  | Vision_ingest_errors <json name="VISION_INGEST_ERRORS">
+] <ocaml repr="classic">
+
+type alert_severity = [
+  | Alert_warn <json name="WARN">
+  | Alert_error <json name="ERROR">
+] <ocaml repr="classic">
+
+type alert = {
+  code : alert_code;
+  severity : alert_severity;
+  label : string;
+  message : string;
+}
+
+type facts_at_hour = {
+  recorded_at <json name="recordedAt"> : float;
+  facts : int;
+}
+
+type health <graphql fragment="KeeperMemoryHealth"> = {
+  keeper_name <json name="keeperName"> : string;
+  revision : int;
+  facts : int;
+  observed_facts <json name="observedFacts"> : int;
+  derived_facts <json name="derivedFacts"> : int;
+  support_invalidations <json name="supportInvalidations"> : int;
+  snapshot_bytes <json name="snapshotBytes"> : int;
+  added : int;
+  removed : int;
+  snapshot_present <json name="snapshotPresent"> : bool;
+  age_bins <json name="ageBins"> : int list nullable;
+  facts_by_hour <json name="factsByHour"> : facts_at_hour list;
+  librarian_failures <json name="librarianFailures"> : int;
+  vision_ingest_errors <json name="visionIngestErrors"> : int;
+  read_error <json name="readError"> : string nullable;
+  source_facts <json name="sourceFacts"> : int;
+  source_invalidations <json name="sourceInvalidations"> : int;
+  source_read_error <json name="sourceReadError"> : string nullable;
+  alerts : alert list;
+}
+
+type query_variables = {
+  keeper : string;
+}
+
+type query_root = {
+  keeper_memory_health <json name="keeperMemoryHealth"> : health nullable;
+}
+
+type keeper_memory_health_fleet_query_root = {
+  keeper_memory_health_fleet <json name="keeperMemoryHealthFleet"> : health list;
+}

@@ -24,8 +24,8 @@ val bins : bin list
 (** Every bin once, the newest (under an hour) first. *)
 
 val index : bin -> int
-(** The bin's place in {!bins} and in the wire array: 0 for under an hour,
-    23 for 30 days or older. *)
+(** The bin's place in {!bins} and in {!counts}: 0 for under an hour, 23 for
+    30 days or older. *)
 
 (** {1 The exact edges} *)
 
@@ -65,9 +65,9 @@ val total : t -> int
 
 val add : t -> t -> t
 
-val to_json : t -> Yojson.Safe.t
-(** A JSON array of the {!bin_count} counts, bin 0 first. *)
+val counts : t -> int list
+(** Every bin's count in the order of {!bins}. *)
 
-val of_json : Yojson.Safe.t -> (t, string) result
-(** Takes exactly an array of {!bin_count} non-negative integers. Anything
-    else, an object included, is an [Error]. *)
+val of_counts : int list -> (t, string) result
+(** Reads {!counts} back. A list of another length or with a count below zero
+    is an [Error]. *)

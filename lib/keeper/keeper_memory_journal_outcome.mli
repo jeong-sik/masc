@@ -64,9 +64,6 @@ val within : now:float -> facts_at_hour list -> facts_at_hour list
 (** The points in the {!trend_hours} clock hours that end with [now]'s hour.
     A point after [now]'s hour is left out too. *)
 
-val facts_by_hour_to_json : facts_at_hour list -> Yojson.Safe.t
-(** An array of [{"recorded_at", "facts"}] objects in the order given. *)
-
 val recent_inline
   :  keepers_dir:string
   -> keeper_id:string

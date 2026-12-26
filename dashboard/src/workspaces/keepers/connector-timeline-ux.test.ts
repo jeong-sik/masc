@@ -121,6 +121,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     press('End')
     const newer = [message('discord', 'newest', 601), message('slack', 'newer', 600)]
     recordScrolls(scrolls => {
+      update([newer[1]!, ...initial])
       update([...newer, ...initial])
       expect(scrolls).toEqual([])
       press('Enter')
@@ -132,11 +133,34 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
       expect(cursor()?.contains(view.getByRole('cell'))).toBe(true)
       update([...newer, ...initial.slice(0, -1)])
       expect(cursor()).toBeNull()
+      expect(view.container.querySelectorAll('[data-ct-nav-index]')).toHaveLength(page)
       update([...newer, ...initial])
       press('Enter')
       expect(cursor()).toBeNull()
       expect(view.queryByRole('table')).toBeNull()
+      press('End')
+      expect(view.queryByRole('table')).toBeNull()
     })
+  })
+
+  it('drops only the temporary rows on Home and retains pages the reader requested', () => {
+    const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
+    const { view, update, press } = keyboardTimeline(calls, 'stream')
+    const size = () => view.container.querySelectorAll('[data-ct-nav-index]').length
+    const page = size()
+    let rows: TimelineRow[] = calls.slice(0, page)
+    update(rows)
+    press('End')
+    for (const arrival of ['one', 'two', 'three']) {
+      rows = [message('slack', arrival, 600 + rows.length), ...rows]
+      update(rows)
+      expect(size()).toBe(rows.length)
+    }
+    press('Home')
+    expect(size()).toBe(page)
+    press('End')
+    press('Home')
+    expect(size()).toBe(rows.length)
   })
 
   it('restores a table that left the page while the reader was on another receipt', () => {

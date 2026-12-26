@@ -94,6 +94,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (kind === 'words') return words(text)
       if (kind === 'style') return style(text)
       if (pieces.some(p => typeof p !== 'string')) return undefined
+      // Of what is on or off, only hidden has a third way to be.
+      if (kind === 'switch' && /^until-found$/i.test(text)) lose('hidden="until-found"', 'approximated', 'React knows hidden as on or off, so a search in the page does not open what stands in it.')
       return kind === 'switch' ? 'true' : kind === 'choice' ? quoted(text) : isNumber(text) ? text : undefined
     }
     const written = (property: string, code: string) => (code === 'true' ? property : /^"/.test(code) && isLiteral(JSON.parse(code) as string) ? `${property}=${code}` : `${property}={${code}}`)

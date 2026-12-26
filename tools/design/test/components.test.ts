@@ -143,3 +143,8 @@ test('an element finds its pictures beside its own file, where that is a module 
     assert.match(page.innerHTML!, /src="https:\/\/a\.site\/design\/pictures\/loaf\.svg"/)
   }
 })
+
+test('a part that a search in the page would open is told, since React only knows it hidden', () => {
+  const { lost } = made({ 'day-more': '<div hidden="{how}">more</div>', 'day-list': '<day-more how="until-found"></day-more><day-more how="yes"></day-more><p hidden></p>' })
+  assert.deepEqual(lost.map(l => [l.in, l.outcome]), [['components/DayList.tsx', 'approximated']])
+})

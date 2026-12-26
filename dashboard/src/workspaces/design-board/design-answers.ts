@@ -88,6 +88,16 @@ export interface FrontPage {
   readonly next_offset?: number
 }
 
+/** A run of a kept file's bytes, beginning at `from`. `bytes` is the length of the whole file. */
+export interface Piece {
+  readonly sha: string
+  readonly type: string
+  readonly bytes: number
+  readonly from: number
+  readonly base64: string
+  readonly next?: number
+}
+
 const Sha = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
 const FromOne = Schema.Int.pipe(Schema.positive())
 const Seconds = Schema.Finite.pipe(Schema.nonNegative())
@@ -149,11 +159,18 @@ const FrontShape: WireSchema<FrontPage> = Schema.Struct({
   next_offset: Offset,
 })
 
+const PieceShape: WireSchema<Piece> = Schema.Struct({
+  sha: Sha, type: Schema.NonEmptyString, bytes: FromOne, from: Schema.NonNegativeInt,
+  base64: Schema.NonEmptyString, next: Offset,
+})
+
 /** What each reading answers when it is confirmed. */
 export interface Results {
   readonly board: FrontPage
+  readonly picture: Piece
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
+  picture: Schema.decodeUnknownSync(PieceShape),
 }

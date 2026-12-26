@@ -14,6 +14,7 @@ import { readLaneAddons } from '../runtime/addon-address'
 import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { openLine } from './design-line'
+import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignWaiting } from './design-waiting'
@@ -22,19 +23,23 @@ import { DesignWaiting } from './design-waiting'
 export interface Board {
   readonly installationId: string
   readonly store: DesignStore
+  readonly shelf: Shelf
+  /** Reads the studio again, and fetches the pictures that failed once more. */
+  refresh(): void
 }
 
 interface OpenBoard extends Board {
   readonly epoch: number
-  /** The running worker. A restarted one has another incarnation; what was read stays. */
+  /** The running worker. A restarted one has another incarnation; what was read and drawn stays. */
   address: OperatorAddress | null
 }
 
 let opened: OpenBoard | null = null
 
-/** The board stays open while the page is: a person who comes back finds what was there. */
+/** The board stays open while the page is: its pictures are fetched and decoded once. */
 function boardOf(epoch: number, installationId: string): OpenBoard {
   if (opened !== null && opened.epoch === epoch && opened.installationId === installationId) return opened
+  opened?.shelf.close()
   const line = openLine(async (action) => {
     if (board.address === null) return null
     const answer = await readOperator(epoch, board.address, { mode: 'invoke', arguments: { action } })
@@ -42,7 +47,12 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
     if (answer !== null && !answer.ok && answer.error.kind === 'conflict_cas') void readLaneAddons('manual')
     return answer
   })
-  const board: OpenBoard = { epoch, installationId, address: null, store: openStore(line) }
+  const store = openStore(line)
+  const shelf = openShelf(line)
+  const board: OpenBoard = {
+    epoch, installationId, address: null, store, shelf,
+    refresh() { store.refresh(); shelf.retry() },
+  }
   opened = board
   return board
 }
@@ -107,6 +117,7 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   // Nothing more is read there, nothing of it stays on display, and a studio installed later begins with a board of its own.
   else if (worker.kind === 'none' && worker.gone && board.address !== null) {
     board.address = null
+    board.shelf.close()
     opened = null
   }
 
@@ -119,14 +130,13 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
   // The studio is read again when it says that something changed, and when a notice of that may have been missed.
   useEffect(() => {
     if (instance === undefined) return
-    const refresh = () => board.store.refresh()
-    refresh()
+    board.refresh()
     const stops = [
       subscribeObserverFrames(({ data }) => {
-        if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) refresh()
+        if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) board.refresh()
       }),
-      subscribeObserverReconnect(refresh),
-      subscribeObserverResync(refresh),
+      subscribeObserverReconnect(board.refresh),
+      subscribeObserverResync(board.refresh),
     ]
     return () => stops.forEach(stop => stop())
   }, [board, instance, incarnation])

@@ -610,15 +610,35 @@ describe('files', () => {
     mime_type: 'image/png', kind: 'image', bytes: 8, filename: 'shot.png', origin: 'user_upload',
   } }, { status: 201 })
 
-  it('keeps an attachment-only edit on the list when the previous post succeeds', async () => {
+  async function composeWithImage(answer: () => Response) {
     openBoard([fakePost('p-1')])
     await screen.findByText('Body of p-1')
-    uploads(uploaded)
+    uploads(answer)
+    press(screen.getByRole('button', { name: '게시글 목록' }))
     press(list().getByRole('button', { name: /새 글/ }))
     write(list().getByPlaceholderText('제목'), 'Sketch')
     write(list().getByPlaceholderText(/Markdown/), 'Same words')
     fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
-    const send = () => list().getByRole('button', { name: '게시' })
+  }
+  const send = () => list().getByRole('button', { name: '게시' })
+
+  it('keeps the draft visible after removing a failed upload and sends it without the file', async () => {
+    await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
+    await list().findByRole('button', { name: 'shot.png 재시도' })
+    expect(send().hasAttribute('disabled')).toBe(true)
+    expect(board.variablesOf(creation)).toEqual([])
+    press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    expect(screen.getByRole('button', { name: '게시글 목록', pressed: true })).toBeTruthy()
+    expect(send().hasAttribute('disabled')).toBe(false)
+    press(send())
+    await list().findByText('Sketch')
+    expect(board.variablesOf(creation)).toMatchObject([
+      { input: { title: 'Sketch', body: 'Same words', attachmentIds: [] } },
+    ])
+  })
+
+  it('keeps an attachment-only edit on the list when the previous post succeeds', async () => {
+    await composeWithImage(uploaded)
     await waitFor(() => expect(send().hasAttribute('disabled')).toBe(false))
     const release = hold(creation)
     press(send())

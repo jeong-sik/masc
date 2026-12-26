@@ -195,6 +195,27 @@ let build_volume_beside old others =
       others
 ;;
 
+(* A container probe can yield after a leftover's origin was found absent. *)
+let recheck_origin ~base_path ~keeper_name ~expected (old : Old.t) =
+  match old.kind with
+  | Old.Older_build | Old.Older_work -> []
+  | Old.Superseded | Old.Partial_copy ->
+    (match old.workspaces with
+     | [ path, Old.Left ] ->
+       (match Record.at_path ~base_path path with
+        | Record.No_folder -> []
+        | Record.Not_known detail -> [ Old.Unreadable detail ]
+        | Record.Another_folder | Record.This_folder ->
+          let obstacles = [ Old.Another_workspace_at path ] in
+          (match
+             Record.update ~base_path ~keeper_name ~expected
+               (Record.origin_returned ~volume:old.volume)
+           with
+           | Ok () -> obstacles
+           | Error detail -> obstacles @ [ Old.Unreadable detail ]))
+     | _ -> [])
+;;
+
 let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   match find ~run ~timeout_sec ~base_path ~image ~keeper_here volume with
   | Error detail -> Failed detail
@@ -207,12 +228,21 @@ let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
        let deleted =
          let* expected = record in
          let* () = Record.require_current ~base_path ~keeper_name ~expected in
-         let* () = Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ] in
-         Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume)
-         |> Result.map_error (Printf.sprintf "volume %s was deleted but its record could not be updated: %s" volume)
+         match recheck_origin ~base_path ~keeper_name ~expected old with
+         | _ :: _ as obstacles -> Ok (Held obstacles)
+         | [] ->
+           let* () =
+             Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ]
+           in
+           let+ () =
+             Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume)
+             |> Result.map_error
+                  (Printf.sprintf "volume %s was deleted but its record could not be updated: %s" volume)
+           in
+           Deleted
        in
        (match deleted with
-        | Ok () -> Deleted
+        | Ok outcome -> outcome
         | Error detail -> Failed detail))
 ;;
 

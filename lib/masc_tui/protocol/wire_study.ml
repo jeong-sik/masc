@@ -9,7 +9,10 @@ type target = {
   study : Wire_lane_addons.study;
 }
 
-type query = Latest | Snapshot of target
+type query =
+  | Latest
+  | Resolve of { declaration_id : string; ask_id : string }
+  | Snapshot of target
 type request = { generation : int; query : query }
 
 type fraction = { n : int; d : int }
@@ -37,15 +40,15 @@ type report = { round : card list; review : card list; measures : measures optio
 type reply = Latest_answer of target option | Results of report
 
 let path = function
-  | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
+  | Latest | Resolve _ -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
   | Snapshot target ->
       Wire_lane_addons.lane_addons_path ^ "?instance_id="
       ^ percent_encode target.study.instance_id
 
-let latest json =
+let latest ~select json =
   let* asks = Wire_lane_addons.decode_lane_addon_asks json in
   let newer held (row : Wire_lane_addons.lane_addon_ask_row) =
-    match row.study, row.resolution with
+    if not (select row) then held else match row.study, row.resolution with
     | Some study, Wire_approvals.Ask_answered { answered_at; _ } ->
         (match held with
          | Some (at, _) when at >= answered_at -> held
@@ -185,11 +188,12 @@ let snapshot target json =
     | [] | _ :: _ :: _ -> Error "study requires exactly one installation"
   in
   let* presence = required_nonblank_string instance "runtime_presence" in
+  let* stopping = required_bool_field instance "stopping" in
   let* instance_id = required_nonblank_string instance "instance_id" in
   let* configuration = required_object_field instance "configuration" in
   let* declaration_id = required_nonblank_string configuration "id" in
   let* () =
-    if String.equal presence "live"
+    if String.equal presence "live" && not stopping
        && String.equal instance_id target.study.instance_id
        && String.equal declaration_id target.declaration_id
     then Ok () else Error "the study installation has changed"
@@ -238,4 +242,9 @@ let snapshot target json =
   in
   read [] [] None rows
 
-let decode = function Latest -> latest | Snapshot target -> snapshot target
+let decode = function
+  | Latest -> latest ~select:(Fun.const true)
+  | Resolve { declaration_id; ask_id } ->
+      latest ~select:(fun row ->
+        String.equal row.declaration_id declaration_id && String.equal row.ask_id ask_id)
+  | Snapshot target -> snapshot target

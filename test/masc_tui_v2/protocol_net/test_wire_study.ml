@@ -20,12 +20,43 @@ let observation ?explanation instance_id =
   in
   let rows = Yojson.Safe.Util.to_list (json_field "rows" output) in
   let instance =
-    `Assoc [ "instance_id", `String instance_id; "runtime_presence", `String "live";
+    `Assoc [ "instance_id", `String instance_id; "runtime_presence", `String "live"; "stopping", `Bool false;
              "configuration", `Assoc ["id", `String "course"] ]
   in
   `Assoc ["instances", `List [instance]; "rows", `List (List.map scope rows)]
 
+let resolve_replacement () =
+  let open Wire_study in
+  let ask declaration_id ask_id worker answered_at =
+    let study = [
+      "instance_id", `String worker; "questions_lane", `String "quiz/questions";
+      "review_lane", `String "quiz/review"; "measures_lane", `String "quiz/measures" ] in
+    `Assoc [ "declaration_id", `String declaration_id; "ask_id", `String ask_id;
+             "title", `String "Course"; "asked_at", `Int 1; "questions", `List [];
+             "study", `Assoc study;
+             "resolution", `Assoc [ "state", `String "answered"; "answered_at", `Int answered_at;
+                                    "answered_question_ids", `List [`String "q1"] ] ]
+  in
+  let others = [ask "other" "s01-ask" "wrong-course" 4; ask "course" "later" "wrong-ask" 3] in
+  let resolve rows =
+    let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
+    expect_ok "find the current worker for this answer" (decode query (`Assoc ["asks", `List rows]))
+  in
+  (match resolve others with
+   | Latest_answer None -> ()
+   | Latest_answer (Some _) | Results _ -> Alcotest.fail "the answer switched to a different question");
+  match resolve (ask "course" "s01-ask" "replacement" 2 :: others) with
+  | Latest_answer (Some target) ->
+      let snapshot = Snapshot target in
+      Alcotest.(check bool) "the original worker no longer supplies the score" true
+        (Result.is_error (decode snapshot (observation "old")));
+      (match expect_ok "the new worker has this answer" (decode snapshot (observation "replacement")) with
+       | Results { round = {item_id = "multi"; _} :: _; _ } -> ()
+       | Results _ | Latest_answer _ -> Alcotest.fail "the replacement did not resume this answer")
+  | Latest_answer None | Results _ -> Alcotest.fail "the answer was lost during replacement"
+
 let read_observation () =
+  resolve_replacement ();
   let open Wire_study in
   let study : Wire_lane_addons.study =
     { instance_id = "worker"; questions_lane = "quiz/questions";

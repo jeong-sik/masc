@@ -8,7 +8,11 @@ type target = {
   study : Wire_lane_addons.study;
 }
 
-type query = Latest | Snapshot of target
+type query =
+  | Latest
+  | Resolve of { declaration_id : string; ask_id : string }
+      (** Resolve the worker that currently serves this recorded answer. *)
+  | Snapshot of target
 type request = { generation : int; query : query }
 
 type fraction = { n : int; d : int }

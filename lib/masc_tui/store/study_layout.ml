@@ -105,7 +105,14 @@ let card_lines lang ~hidden (card : Wire_study.card) =
 let contents lang (session : Study_session.t) =
   match session.page with
   | Dormant -> []
-  | Loading -> [Caption, say lang "풀이 기록을 읽고 있어요." "Loading your answers…"]
+  | Loading ->
+      let message = match session.request.query with
+        | Resolve _ ->
+            say lang "답을 기록했어요. 이 풀이를 제공할 애드온을 기다립니다."
+                "Answer recorded. Waiting for this round’s Add-on."
+        | Latest | Snapshot _ -> say lang "풀이 기록을 읽고 있어요." "Loading your answers…"
+      in
+      [Caption, message]
   | Failed reason -> [Status Theme.Status_critical, Say.resolve lang reason]
   | No_answers ->
       [Caption, say lang "아직 답한 문제가 없어요." "No answered rounds yet."]
@@ -142,7 +149,7 @@ let layout ~modal_rect (m : Model.t) =
   in
   let title =
     match session.request.query with
-    | Latest -> title
+    | Latest | Resolve _ -> title
     | Snapshot target -> title ^ "  ·  " ^ target.title
   in
   let badge = Option.map (fun (p : Study_session.position) ->

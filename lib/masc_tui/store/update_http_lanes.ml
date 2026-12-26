@@ -212,8 +212,9 @@ let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
             && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
             let study_target =
               if modal.submitting && Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer)
-              then Option.map (fun study -> Wire_study.Snapshot
-                  { declaration_id; ask_id; title = modal.ask.keeper; study }) modal.study
+              (* A worker can restart while the operator writes. The answer
+                 belongs to the installation, not the worker in that draft. *)
+              then Option.map (fun _ -> Wire_study.Resolve { declaration_id; ask_id }) modal.study
               else None
             in
             let nav =

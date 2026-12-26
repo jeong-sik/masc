@@ -13,7 +13,7 @@ import type {
   PatchbayRackLayout,
   PatchbayRoutedCable,
   PatchbaySnapshot,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 /** A moment the fixtures read time against, in epoch seconds. */
 const NOW_SEC = 1_800_000_000

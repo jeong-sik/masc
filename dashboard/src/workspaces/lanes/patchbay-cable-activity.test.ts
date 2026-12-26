@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchbay-cable-activity'
-import { createEmptyPatch, formatCableWorkKo, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { createEmptyPatch, formatCableWorkKo, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { PULSE_HOP_DURATION_MS, traceCablePulse, type SignalWave } from './patchbay-signal-flow'
 
 const direct: PatchbayCable = {

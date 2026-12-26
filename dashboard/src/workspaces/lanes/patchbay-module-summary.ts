@@ -21,7 +21,7 @@ import {
   type PatchbayCable,
   type PatchbayOutJack,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { chipFlowState, PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './patchbay-module-summary.css'
 

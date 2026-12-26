@@ -5,6 +5,7 @@
 
 import { html } from '../../lib/html'
 import { shortIdentifier } from '../../lib/short-id'
+import { patchbayPath } from '../../routes/paths'
 import { LaneAddonCategoryTitled } from '../../shell/lane-addon-category-glyph'
 import { readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
@@ -664,7 +665,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
                     ? html`
                         <div className="rack-webhook-route-hint" data-testid="addon-webhook-output-hint">
                           Webhook 수신 출력은 Lane 구독이 아니라 <strong>Patchbay 케이블</strong>로 Keeper에 전달됩니다.
-                          <a href="#/lanes?view=patchbay">Patchbay에서 연결하기</a>
+                          <a href=${'#' + patchbayPath()}>Patchbay에서 연결하기</a>
                         </div>
                       `
                     : subscribable !== null && html`

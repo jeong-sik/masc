@@ -10,10 +10,10 @@
 
 import { batch, signal } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
-import { unsavedPatch } from '../patchbay-drafts'
-import type { PatchbayPatch } from '../patchbay-model'
+import { unsavedPatch } from '../../../patchbay/patchbay-drafts'
+import type { PatchbayPatch } from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
-import type { PatchbayTransport } from '../patchbay-relay'
+import type { PatchbayTransport } from '../../../patchbay/patchbay-relay'
 import type { LaneFacts } from './lane-line'
 import type { LaneMoves, MoveQuestion, MoveWords } from './lane-moves'
 import { CHANGED_ELSEWHERE, planConnect, planMove, planSwitch, planUnplug, type Answers, type Plan, type PlanSave } from './lane-plan'

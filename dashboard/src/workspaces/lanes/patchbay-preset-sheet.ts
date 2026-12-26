@@ -6,14 +6,14 @@ import { useFocusScope } from '../../lib/use-focus-scope'
 import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
 import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
-import { effectFilterLabel } from './patchbay-effect-filter'
+import { effectFilterLabel } from '../../patchbay/patchbay-effect-filter'
 import type { MemberQualification } from './patchbay-group-qualification'
-import { humanGateLabel, judgesToolCalls, renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { humanGateLabel, judgesToolCalls, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PresetApplication, PresetPlan, PresetSheetState } from './patchbay-preset-apply'
 import { PresetRoles } from './patchbay-preset-roles'
 import type { PatchbayPreset } from './patchbay-presets'
 import { archetypeBadge, KEEPER_WITHOUT_PROFILE_NOTE, templateTile } from './patchbay-rack-helpers'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 export interface PresetSheetProps {
   readonly preset: PatchbayPreset

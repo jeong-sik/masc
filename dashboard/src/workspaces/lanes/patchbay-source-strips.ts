@@ -21,7 +21,7 @@ import {
   shortPortLabel,
   type PatchbayCable,
   type PatchbayToolPort,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   defaultPortsForTool,
   DOMAIN_CARD_TITLE,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { observedFailed, observedValue, type Observed } from '../../../core/resource-cache'
 import type { ApiError } from '../../../core/transport'
-import type { PatchbaySnapshot } from '../patchbay-model'
+import type { PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { answerTroubles, flowTrouble, lineOf, sourceTrouble } from './look-line'
 
 const error: ApiError = { kind: 'server', status: 503, code: null, message: 'HTTP 503', retryable: true }

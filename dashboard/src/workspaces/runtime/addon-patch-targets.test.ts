@@ -5,11 +5,11 @@ import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/au
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { forgetUnsavedPatch, keepUnsavedPatch } from '../lanes/patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
   createEmptyPatch, newCable, renderPatchToml, type PatchbayPatch, type PatchbaySnapshot,
-} from '../lanes/patchbay-model'
-import type { PatchbayTransport } from '../lanes/patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { modulesOf, rackOf } from './addon-rack'
 import { AddonPatchTargets } from './addon-patch-targets'
 import * as addonReader from './lane-addons-relay'

@@ -11,7 +11,7 @@ import {
   type WebhookInventoryRead,
 } from '../runtime/addon-webhooks'
 import { addonKey } from './patchbay-rack-helpers'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { PatchbayWebhooksDrawerTab } from './patchbay-webhooks-drawer'
 
 /** Calls `onAdvance` once for each session change, as it happens and not at the next render. */

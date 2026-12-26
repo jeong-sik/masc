@@ -1,9 +1,9 @@
 /** Saves a flow, or takes one back out, and says what the server holds after it. */
 
 import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
-import { renderPatchToml, type PatchbayPatch } from '../patchbay-model'
+import { renderPatchToml, type PatchbayPatch } from '../../../patchbay/patchbay-model'
 import { savePatchDocument, saveRefusalMessage } from '../patchbay-rack-writes'
-import type { PatchbayTransport } from '../patchbay-relay'
+import type { PatchbayTransport } from '../../../patchbay/patchbay-relay'
 import { CHANGED_ELSEWHERE } from './lane-plan'
 
 export type SaveEnd =

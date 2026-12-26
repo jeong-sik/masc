@@ -137,7 +137,7 @@ import type {
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -2110,7 +2110,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${!rackError && selectedInstance && routesThroughHost && html`
         <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
-          발신 Webhook은 <a href="#/lanes?view=patchbay">Patchbay</a>에서 연결합니다.
+          발신 Webhook은 <a href=${'#' + patchbayPath()}>Patchbay</a>에서 연결합니다.
           보낼 이벤트를 <span className="mono">in.act:${selectedInstance.package?.action_tool ?? 'send'}</span>에 연결하세요.
           서명은 서버가 맡습니다. 여기서는 직접 발신할 수 없습니다.
         </div>

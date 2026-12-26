@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diagramLinks, type DiagramCable } from './patchbay-diagram-links'
-import type { PatchbayCable } from './patchbay-model'
+import type { PatchbayCable } from '../../patchbay/patchbay-model'
 
 function wire(id: string, from: string, to: string, props: Partial<PatchbayCable> = {}): DiagramCable {
   return {

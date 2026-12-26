@@ -9,7 +9,7 @@
  */
 
 import { moduleAddrKey, type ParsedModuleAddr } from '../../lib/patchbay-address'
-import { parseInJack, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
+import { parseInJack, type PatchbayCableWaiting, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { queuedRowsText, summarizeQueuedRows, type QueuedRowsSummary } from './patchbay-queued-rows'
 
 /** Rows the patch's cables added that a Keeper's queue still holds, read as one. */

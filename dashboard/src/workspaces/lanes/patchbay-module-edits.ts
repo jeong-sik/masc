@@ -11,7 +11,7 @@ import {
   type PatchbayPatch,
   type PatchbayUtility,
   type PatchbayWalk,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { utilityKey, walkKey } from './patchbay-rack-helpers'
 import type { WalkChange } from './patchbay-walk-form'
 

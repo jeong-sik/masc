@@ -27,7 +27,7 @@ import {
   type RackJacks,
   type StripLook,
 } from './patchbay-jack-bay'
-import { shortPortLabel, type PatchbayAddonPort, type PatchbayCable } from './patchbay-model'
+import { shortPortLabel, type PatchbayAddonPort, type PatchbayCable } from '../../patchbay/patchbay-model'
 import type { ModuleSummaryInput, SummaryTriggerProps } from './patchbay-module-summary'
 import { addonKey, mergeUnique, wiredOutPortsFor, type BayPort } from './patchbay-rack-helpers'
 

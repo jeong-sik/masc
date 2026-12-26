@@ -1,6 +1,6 @@
 /** What the card of a flow says in words: what waits and who works on it, what was lost, and whose the flow is. */
 
-import { formatRelativeTimeKo, SILENT_JACK_WORD } from '../patchbay-model'
+import { formatRelativeTimeKo, SILENT_JACK_WORD } from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneLine, SceneLost } from '../../../flow-views/scene'
 
 /** Of a receiver that a flow names and the workspace no longer has. */

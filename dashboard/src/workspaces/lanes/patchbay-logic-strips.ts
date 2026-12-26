@@ -25,7 +25,7 @@ import {
   type PatchbayUtility,
   type PatchbayWalk,
   type PatchbayWalkVocabulary,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   renderPatchbayGateBuilder,
   utilityKey,
@@ -36,7 +36,7 @@ import {
 } from './patchbay-rack-helpers'
 import { isReviewer, onlyReviews, WalkCard } from './patchbay-walk-card'
 import { WalkForm, type WalkChange } from './patchbay-walk-form'
-import { walkLawText, type WalkLaw } from './patchbay-walk-law'
+import { walkLawText, type WalkLaw } from '../../patchbay/patchbay-walk-law'
 
 export interface WalkStripProps {
   readonly walk: PatchbayWalk

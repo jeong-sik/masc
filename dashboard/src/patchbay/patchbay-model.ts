@@ -6,11 +6,10 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import type { LaneArchetype } from './lane-identity'
-import { writerFilterLabel } from '../../lib/patchbay-channel-writers'
+import { writerFilterLabel } from '../lib/patchbay-channel-writers'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
-import { GOAL_PHASES, type GoalPhase } from '../work/types'
+import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPhase } from '../lib/goal-phase-tone'
 import {
   isBlank,
   moduleAddrKey,
@@ -19,14 +18,15 @@ import {
   splitOutJack,
   type ParsedModuleAddr,
   type PatchbayDomainSource,
-} from '../../lib/patchbay-address'
+} from '../lib/patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
-import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../../lib/patchbay-delivery'
-import { PATCH_SLUG_MAX_LEN } from '../../lib/patchbay-slug'
-import { GOAL_PHASE_COPY } from '../../lib/copy'
-import { formatDurationCompound } from '../../lib/format-time'
+import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../lib/patchbay-delivery'
+import { PATCH_SLUG_MAX_LEN } from '../lib/patchbay-slug'
+import { GOAL_PHASE_COPY } from '../lib/copy'
+import { formatDurationCompound } from '../lib/format-time'
 
-export type { LaneArchetype }
+/** The optional archetype stored in the patch TOML. */
+export type LaneArchetype = 'goal' | 'pipeline' | 'watch' | 'solo'
 
 export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
 
@@ -2451,8 +2451,8 @@ export const GOAL_PHASE_OPTIONS = GOAL_PHASES.map((phase) => ({
 export const DEFAULT_GOAL_PHASE = 'executing'
 
 function goalPhaseLabelKo(phase: string): string {
-  const match = GOAL_PHASE_OPTIONS.find((opt) => opt.value.toLowerCase() === phase.trim().toLowerCase())
-  return match?.label ?? phase
+  const known = parseCanonicalGoalPhase(phase)
+  return known === null ? phase : GOAL_PHASE_LABELS[known]
 }
 
 export type ParsedGateKind =

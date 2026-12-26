@@ -1,4 +1,4 @@
-import type { PatchbayShutGuestPath } from './patchbay-model'
+import type { PatchbayShutGuestPath } from '../../patchbay/patchbay-model'
 
 /** What the rack says of a Keeper whose guests are not answered: how its path stands, and what opens it. A new
  *  guest code opens a path where no patch wires one, for an operator's Keeper and a person's alike. */

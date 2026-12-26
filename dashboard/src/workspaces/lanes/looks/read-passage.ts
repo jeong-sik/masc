@@ -1,6 +1,6 @@
 /** What went over some cables, read for the scene: the day, the last time, what still waits and what was lost. */
 
-import { newestUndelivered, type PatchbayCable } from '../patchbay-model'
+import { newestUndelivered, type PatchbayCable } from '../../../patchbay/patchbay-model'
 import { summarizeQueuedRows } from '../patchbay-queued-rows'
 import { isUndeliveredFault, undeliveredText } from '../../../lib/patchbay-delivery'
 import { eventLabel } from './event-name'

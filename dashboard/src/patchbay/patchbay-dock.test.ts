@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetAuthStateForTests } from '../../core/auth'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import { resourceCache } from '../../core/resource-cache'
+import { resetAuthStateForTests } from '../core/auth'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+import { resourceCache } from '../core/resource-cache'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,

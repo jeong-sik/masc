@@ -1,7 +1,7 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
-import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 
 type SavedPatch = Pick<PatchbayPatch, 'id' | 'name' | 'enabled' | 'outsideText'>
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>

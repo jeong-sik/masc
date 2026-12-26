@@ -20,7 +20,7 @@ import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
-import { portLabelOn, shortJackLabel, type PatchbayPatch } from './patchbay-model'
+import { portLabelOn, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayWirePacket } from './patchbay-wire-packet'
 import {
@@ -30,7 +30,7 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
-import type { DockAnswer, DockTemplate } from './patchbay-dock'
+import type { DockAnswer, DockTemplate } from '../../patchbay/patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
@@ -51,7 +51,7 @@ import {
   type StageRoster,
 } from './patchbay-stage-keepers'
 import { STAGE_FLOOR_ROOM_PX, STAGE_ROW_GAP_PX, useStageGeometry } from './patchbay-stage-geometry'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { StageCardReseat, useStageReseat, type SeatOccupant } from './patchbay-stage-reseat'
 import { useStageReading } from './patchbay-stage-reading'
 import { onlyReviews, WalkCard } from './patchbay-walk-card'

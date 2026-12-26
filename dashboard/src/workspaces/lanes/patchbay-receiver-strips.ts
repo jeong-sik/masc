@@ -26,7 +26,7 @@ import {
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayMemberStatus,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { ModuleSummaryInput, SummaryTriggerProps } from './patchbay-module-summary'
 import {
   CHECK_OUT_PORTS,
@@ -46,7 +46,7 @@ import {
   wiredOutPortsFor,
   type BayPort,
 } from './patchbay-rack-helpers'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { ShelfKeeper } from './patchbay-shelf-modules'
 
 function keeperChip(cards: KeeperCards, chip: {

@@ -3,7 +3,7 @@
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { pushShellToast } from '../../shell/shell-state'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { pendingMoveQuestion, type PendingMove } from './patchbay-rack-helpers'
 
 export function CopyDraftButton({ patch }: { readonly patch: PatchbayPatch }) {

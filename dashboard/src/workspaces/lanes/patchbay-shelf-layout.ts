@@ -1,6 +1,6 @@
 /** What the cables drawn over the shelves are measured against. */
 
-import type { PatchbayGroup, PatchbayPatch } from './patchbay-model'
+import type { PatchbayGroup, PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { RackMode } from './patchbay-rack-scope'
 import type { ShelfModules } from './patchbay-shelf-modules'
 import type { ShelfView } from './patchbay-shelf-view'

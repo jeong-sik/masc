@@ -36,8 +36,8 @@ import {
   LANE_ARCHETYPES,
   nextPosterCoverSlug,
   type BuiltInCoverSlug,
-  type LaneArchetype,
 } from './lane-identity'
+import type { LaneArchetype } from '../../patchbay/patchbay-model'
 import './lane-head.css'
 
 interface BuiltInCover {

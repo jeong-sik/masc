@@ -20,7 +20,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { SpotlightActor } from './lanes-model'
-import type { PatchbayMemberStatus, PatchbayWakeMode } from './patchbay-model'
+import type { PatchbayMemberStatus, PatchbayWakeMode } from '../../patchbay/patchbay-model'
 
 /** The parts of a Lanes list Keeper card the rack's card shows. */
 export type KeeperNow = Pick<

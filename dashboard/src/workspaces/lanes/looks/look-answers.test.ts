@@ -12,7 +12,7 @@ import {
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { stillClock } from '../../../test-support/still-clock'
 import type { Candle } from '../../../flow-views/candle'
-import type { LookEntry } from '../../../flow-views/catalogue'
+import type { LaneLook } from './look-stage'
 import type { MoveQuestion, MoveWords } from './lane-moves'
 import type { LookStage, Thing } from '../../../flow-views/look'
 // The frame loads this one late. Loaded here, its time is not taken from a test.
@@ -44,7 +44,8 @@ let reply: (response: Response) => void
 
 async function look() {
   const stages: LookStage[] = []
-  const entry: LookEntry = {
+  const entry: LaneLook = {
+    loadCards: async () => '',
     name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '',
     load: async () => ({
       css: '', fonts: [],

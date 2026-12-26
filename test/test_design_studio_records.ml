@@ -170,6 +170,32 @@ let a_flaw_is_told (_ : string) =
     (order [ paper; { ink with text = { written = "ink = ?"; wrong = Some "?" } } ]);
   refused (amend [ Laws.Drop "rule" ] (foundation [ paper ]))
 
+(* What a Keeper is handed over must not be refused when it comes. *)
+let a_flaw_is_mended (_ : string) =
+  let open Foundation in
+  let wrong key sort = { (line key sort) with Laws.text = { written = key ^ " = ?"; wrong = Some "?" } } in
+  let promise = { (wrong "keep sizes" (Promise None)) with Laws.key = "keep sizes = ?" } in
+  let mends what expected lines =
+    let flawed = foundation lines in
+    let mending = match order (Some flawed) with
+      | Ok (_ : string list) -> Alcotest.fail "it is in order"
+      | Error flaw -> mending flawed flaw in
+    texts what expected (List.map (function Write begun -> begun ^ "1" | Drop key -> "drop " ^ key) mending);
+    (* The engine reads a line that is written to its end. *)
+    let change = function
+      | Drop key -> Laws.Drop key
+      | Write "keep " -> Laws.Put (line "keep sizes" (Promise (Some Scale)))
+      | Write begun -> Laws.Put (line (List.hd (String.split_on_char ' ' begun)) (Under Colour)) in
+    match amend (List.map change mending) flawed with
+    | Error name -> Alcotest.fail ("there is no " ^ name)
+    | Ok mended -> Alcotest.(check bool) "it is in order then" true (Result.is_ok (order (Some mended))) in
+  let ink = line "ink" (Under Colour) ~needs:[ "paper" ] and paper = line "paper" (Under Colour) in
+  mends "names and promises" [ "paper = 1"; "drop keep sizes = ?"; "keep 1" ] [ wrong "paper" (Under Colour); ink; promise ];
+  mends "one line written twice" [ "drop keep sizes = ?"; "keep 1" ] [ promise; promise ];
+  mends "one name for the page" [ "drop title-size" ]
+    [ line "title.size" (Under Scale); wrong "title-size" (Under Scale) ];
+  mends "a name that nobody decides" [ "ink = 1" ] [ ink ]
+
 let () =
   let test name run = Alcotest.test_case name `Quick (with_state run) in
   Alcotest.run "design_studio_records" [
@@ -181,4 +207,5 @@ let () =
     "bytes", [ test "changed ones are refused" changed_bytes_are_not_what_was_said ];
     "a foundation", [
       test "facets of two designs come together" facets_of_two_designs_come_together;
-      test "a flaw is told" a_flaw_is_told ] ]
+      test "a flaw is told" a_flaw_is_told;
+      test "a flaw is mended" a_flaw_is_mended ] ]

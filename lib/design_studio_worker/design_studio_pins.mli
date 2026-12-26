@@ -1,0 +1,35 @@
+(** Words that a person left at a place of a picture. They are kept as they were
+    said. What lies at their place is written down beside them when the engine
+    has said it, and can be missing. *)
+
+module Store = Design_studio_store
+
+(** In whole CSS pixels of the page, from its left and its top. *)
+type place = { draft : int; frame : string; x : int; y : int }
+
+(** The smallest thing there that somebody wrote. *)
+type there = {
+  mark : string option;  (** [None]: nothing but the ground. *)
+  words : string;  (** [h1 "Slow bread"] *)
+}
+
+type t = {
+  id : int;
+  design : string;
+  place : place;
+  say : string;
+  at : float;
+  there : there option;
+}
+
+val put : Store.t -> design:string -> place -> string -> now:float -> (t, string) result
+(** The same words at the same place are one pin, until somebody takes them away. *)
+
+val lies_on : Store.t -> t -> there -> (unit, string) result
+(** The first one that is written down stays. *)
+
+val take_away : Store.t -> design:string -> int -> now:float -> (bool, string) result
+(** Whether there ever was such a pin in the design. *)
+
+val of_design : Store.db -> string -> (t list, string) result
+(** Those that nobody took away, the newest first. *)

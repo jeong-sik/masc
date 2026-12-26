@@ -15,9 +15,14 @@ type trouble =
   | Another_build of string
 
 let words_of = function
-  | Not_here why -> why
-  | Refused no when no.why = Protocol.Fault -> "something in the engine is wrong. Its log says what"
-  | Refused no -> String.concat "; " no.say
+  | Not_here (_ : string) -> "the engine does not start, and its log says why"
+  | Refused no ->
+    (match no.why with
+     | Protocol.Fault -> "something in the engine is wrong. Its log says what"
+     | No_browser -> "there is no browser to draw with"
+     | Browser_ended -> "the browser did not start in time, or ended before the picture was there"
+     | Bad_question | Unreadable | Not_applied | Unsettled | Too_heavy | No_place | Bytes_differ ->
+       String.concat "; " no.say)
   | Starting -> "the engine is still starting, which can take a minute on a busy machine"
   | Not_yet -> "the engine has not answered yet"
   | Took_too_long seconds -> Printf.sprintf "the engine was ended after %.0f s" seconds
@@ -69,11 +74,16 @@ let holding semaphore act =
 
 let complain why = prerr_endline ("Design Studio's engine: " ^ why)
 
-(* What {!words_of} keeps to itself. *)
+(* What {!words_of} keeps to itself: it names programs and folders of this
+   machine, or says something only to those who made the engine. *)
 let note_down = function
-  | Refused no when no.why = Protocol.Fault -> complain (String.concat "\n" no.say)
+  | Refused no ->
+    (match no.why with
+     | Protocol.Fault | No_browser | Browser_ended -> complain (String.concat "\n" no.say)
+     | Bad_question | Unreadable | Not_applied | Unsettled | Too_heavy | No_place | Bytes_differ -> ())
+  | Not_here why -> complain ("it does not start: " ^ why)
   | Another_build why -> complain ("it answers in a way that this worker does not know: " ^ why)
-  | Not_here _ | Refused _ | Starting | Not_yet | Took_too_long _ | Broke_off _ -> ()
+  | Starting | Not_yet | Took_too_long _ | Broke_off _ -> ()
 
 (* -- One run of the program. -- *)
 
@@ -107,7 +117,7 @@ let live run ~forget =
 
 (* How long a question may stay open before the program counts as stuck. It
    ends a drawing itself after five minutes, and on a busy machine a text can
-   wait for that. A font can be long in coming. *)
+   wait for that. It gives up on a font by itself, too, which can take longer. *)
 let longest = function
   | Protocol.Greeting -> Some 120.
   | Reading | Drawing -> Some 330.

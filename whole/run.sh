@@ -4,6 +4,7 @@
 #
 #   whole/run.sh build      makes whole/built/masc-addon-worker and addons/design-studio/engine
 #   whole/run.sh play OUT   calls the worker, and leaves in OUT all that it answered
+#   whole/run.sh tests      runs the OCaml tests of the worker
 #
 # Both are for a machine of GitHub's: whole/whole.yml runs them there. It needs
 # opam with the packages of masc.opam.locked, Node.js 24, pnpm and a Chrome.
@@ -44,8 +45,15 @@ play() {
   return "$failed"
 }
 
+tests() {
+  suites="$(for file in test/test_design_studio_*.ml; do basename "$file" .ml; done | paste -sd, -)"
+  echo "the suites: $suites"
+  TARGET_SUITES="$suites" opam exec -- scripts/ci-run-targeted-tests.sh
+}
+
 case "${1:-}" in
   build) build ;;
+  tests) tests ;;
   play) play "${2:?the folder for what comes back}" ;;
-  *) echo "usage: whole/run.sh build | play OUT" >&2; exit 2 ;;
+  *) echo "usage: whole/run.sh build | play OUT | tests" >&2; exit 2 ;;
 esac

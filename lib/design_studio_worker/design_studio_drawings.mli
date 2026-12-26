@@ -20,7 +20,7 @@ type made = { drawn : Protocol.drawn; maker : Engine.maker }
 (** Why there is no drawing. *)
 type trouble =
   | Records of string  (** Of the file with the tables, or of the words of the draft. *)
-  | Flawed of Foundation.flaw
+  | Flawed of { flaw : Foundation.flaw; mending : Foundation.mending list }
   | Unanswered of Engine.trouble
   | Goes_on  (** Somebody can ask for it again later. *)
 

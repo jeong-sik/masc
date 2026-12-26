@@ -42,6 +42,10 @@ val number : float t
 (** Finite. *)
 
 val flag : bool t
+
+val anything : Yojson.Safe.t t
+(** Any JSON, for whoever reads it further. *)
+
 val many : ?least:int -> 'a t -> 'a list t
 val nothing_in_it : unit t
 (** An empty array. *)

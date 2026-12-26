@@ -6,6 +6,7 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Pictures = Design_studio_pictures
 module Protocol = Design_studio_protocol
 module Records = Design_records_laws
 module Reply = Design_studio_reply
@@ -27,8 +28,9 @@ let pictures (kit : Kit.t) address (drawn : Protocol.drawn) see =
   List.partition_map (fun (shown : Protocol.shown) ->
       match Drawings.file kit.drawings shown.glance with
       | Ok webp ->
-        let again = Tools.to_look ~frame:shown.frame [ address ] in
-        Either.Left { Reply.webp; instead = Printf.sprintf "The picture at %s finds no room here: %s" shown.frame again }
+        let instead = Printf.sprintf "The picture at %s finds no room here: %s" shown.frame
+            (Tools.to_look ~frame:shown.frame [ address ]) in
+        Either.Left (shown.frame, { Reply.webp; instead })
       | Error why -> Right (Printf.sprintf "The picture at %s %s." shown.frame why))
     (List.filter (fun (shown : Protocol.shown) -> List.mem shown.frame see) drawn.shown)
 
@@ -53,13 +55,13 @@ let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let first, pictures, unseen = match Account.drawn account with
     | Ok drawn ->
       let pictures, unseen = pictures kit address drawn see in
-      let seen = Printf.sprintf "Pictured: %s. %s" (String.concat ", " see) Account.columns in
-      first ^ ", and drawn.", pictures, (if pictures = [] then unseen else seen :: unseen)
+      first ^ ", and drawn.", pictures, unseen
     | Error Goes_on ->
       Printf.sprintf "%s. %s." first (String.capitalize_ascii (fst (Account.not_drawn address Goes_on))), [], []
     | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
       Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
-  { Reply.parts = Reply.Lines ((first :: others) @ remarks @ unseen) :: Account.short account; pictures }
+  let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
+  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures }
 
 (* -- The call. -- *)
 
@@ -108,28 +110,6 @@ let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
 (* -- A page as a whole. -- *)
-
-let picture (kit : Kit.t) root { Tools.called; file } =
-  let named = Address.quoted file in
-  let* path = Result.map_error (fun why -> Reply.Wrong (Printf.sprintf "%s is not a file of the shared folder: %s" named why))
-      (Fs_compat.owned_relative_path (String.split_on_char '/' file)) in
-  match Fs_compat.load_single_link_regular_file_beneath ~root path with
-  | Error why ->
-    Error (Reply.Down (Printf.sprintf "%s cannot be read: %s" named (Fs_compat.owned_regular_file_read_error_to_string why)))
-  | Ok None -> wrong (Printf.sprintf "There is no %s in the shared folder." named)
-  | Ok (Some { content; snapshot = _ }) ->
-    (match Image_format.of_bytes content with
-     | None -> wrong (named ^ " is not a PNG, JPEG, GIF or WebP picture. An SVG goes into the page itself.")
-     | Some format ->
-       let+ bytes = put kit content in
-       { Words.called; media = Image_format.wire_mime format; bytes })
-
-let given_pictures (kit : Kit.t) = function
-  | None -> Ok None
-  | Some files ->
-    (match kit.folder with
-     | None -> wrong "This installation has no shared folder for pictures. The operator names one with --folder."
-     | Some root -> Result.map Option.some (Masc_result_list.map (picture kit root) files))
 
 type base = { draft : Drafts.t; words : Words.t }
 
@@ -204,7 +184,7 @@ let draw (kit : Kit.t) ~keeper ((asked : Tools.draw), sent) =
     | Nothing_there, None ->
       wrong (Printf.sprintf "There is no design %s yet. Send a brief with its first draft: what was asked for, in the \
                              words of whoever asked." asked.design) in
-  let* pictures = given_pictures kit asked.pictures in
+  let* pictures = Pictures.given kit asked.pictures in
   let call = call ~keeper Tools.draw_name sent (Option.value pictures ~default:[]) in
   let* before = match whose with
     | New (_ : string) -> Ok None
@@ -241,7 +221,22 @@ let in_order ~before ~after = match Foundation.order before, Foundation.order af
     wrong (String.concat "\n" (Printf.sprintf "With this change, %s." why :: lines))
   | (Ok _ | Error _), (Ok _ | Error _) -> Ok ()
 
-let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.t) (parent : Drafts.t) =
+(* The changes of an edit are all there or none. Whoever sent several hears it. *)
+let unchanged why = "Nothing was changed. " ^ why
+let nothing_changed = function
+  | Reply.Wrong why -> Reply.Wrong (unchanged why)
+  | Down why -> Down (unchanged why)
+
+(* What is replaced has to be given to the letter. *)
+let with_the_text address (words : Words.t) = function
+  | Reply.Wrong why ->
+    let text = match words.parts with
+      | [] -> Tools.to_read address ~what:Tools.Page
+      | _ :: _ -> Tools.to_read address in
+    Reply.Wrong (Printf.sprintf "%s\nIts exact text: %s" why text)
+  | Down why -> Down why
+
+let another (kit : Kit.t) ~keeper (asked : Tools.edit) (design : Designs.t) (parent : Drafts.t) =
   let address = Kit.address parent in
   let* words = Kit.words kit parent in
   let* see = seen kit asked.see ~frames:parent.frames in
@@ -253,22 +248,23 @@ let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.
   let* after = amended kit address asked.lines crossed in
   let foundation = if after = before then words.foundation else Some after in
   let* () = in_order ~before:words.foundation ~after:foundation in
-  let* edited = Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page) in
+  let* edited = Result.map_error (with_the_text address words)
+      (Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page)) in
   let* sheet = put kit edited.sheet in
   let* parts = put_parts kit edited.parts in
   let now = { words with foundation; sheet; parts } in
   if now = words then wrong (address ^ " says all of this already.")
   else
-    let* name = Kit.down (Words.put kit.kept now) in
+    let+ name = Kit.down (Words.put kit.kept now) in
     let took = List.map (fun (facet, address, _) -> facet, address) taken in
     let change = { Drafts.marks = Some edited.marks; stayed;
                    edited = Foundation.changed words.foundation foundation @ edited.touched } in
     let remarks = match stayed with
       | [] -> []
       | _ :: _ -> [ Printf.sprintf "Not decided in what you took, so they stay as they were: %s." (Reply.some stayed) ] in
-    keep kit design ~is_new:false call ~see ~remarks
-      { Drafts.came_from = Some (parent.n, change); took; words = name; frames = parent.frames; note = asked.note;
-        wears = if after = before then parent.wears else None }
+    see, remarks,
+    { Drafts.came_from = Some (parent.n, change); took; words = name; frames = parent.frames; note = asked.note;
+      wears = if after = before then parent.wears else None }
 
 let edit kit ~keeper ((asked : Tools.edit), sent) =
   let* design, parent = Kit.draft kit ~keeper asked.draft in
@@ -276,4 +272,6 @@ let edit kit ~keeper ((asked : Tools.edit), sent) =
   let* before = made_before kit design call ~see:(Fun.const asked.see) in
   match before with
   | Some answer -> Ok answer
-  | None -> edit_anew kit ~keeper asked call design parent
+  | None ->
+    let* see, remarks, fresh = Result.map_error nothing_changed (another kit ~keeper asked design parent) in
+    keep kit design ~is_new:false call ~see ~remarks fresh

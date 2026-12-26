@@ -57,9 +57,11 @@ let comes_in db ~keeper design =
       | Laws.Comes_in -> true
       | Stays_out | Nobody_can_tell -> false)
 
+let find db name =
+  Store.first db (Printf.sprintf "SELECT %s FROM designs WHERE name = ?" columns) [ Store.text name ] of_row
+
 let door db ~keeper name =
-  let* found = Store.first db (Printf.sprintf "SELECT %s FROM designs WHERE name = ?" columns)
-      [ Store.text name ] of_row in
+  let* found = find db name in
   match found with
   | None -> Ok Nothing_there
   | Some design ->

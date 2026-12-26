@@ -40,13 +40,15 @@ warning, where Node.js 22.18 or pnpm is missing.
 
 | Tool | What it does |
 | --- | --- |
-| `design_read` | Without arguments it says how to write a page and lists the designs that the Keeper may enter. It also reads a design, a draft, or one element of a draft (`slow-bread/4#e12`). |
+| `design_read` | Without arguments it begins with the drafts that people chose last, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. |
 | `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
+| `design_show` | Puts up to five drafts before a person with one question, or takes a question back. |
 
-A design belongs to the Keeper that made it, and no other Keeper reads or
-changes it.
+A design belongs to the Keeper that made it. Other Keepers come in when the
+operator lets them. What people were asked and what they answered is open to
+every Keeper.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
@@ -57,13 +59,39 @@ A page is drawn without scripts and without a network, in a Chromium that keeps
 its sandbox and gets none of masc's environment variables. One drawing may take
 60 seconds of processor time, 300 seconds by the clock and 3,000 MB.
 
-The only things that go out are names of fonts: `design_draw` and `design_edit`
-fetch the fonts of a page from Google Fonts when they are not here yet. Reading
-and looking never fetch anything.
+The only things that go out are names of fonts: `design_draw`, `design_edit` and
+`design_show` fetch the fonts of a page from Google Fonts when they are not here
+yet. Reading and looking never fetch anything.
 
 masc hands one call at a time to an installation, so a call waits ten seconds at
 most for the program that draws. A drawing that takes longer goes on after the
 answer, and `design_look` shows it later.
+
+## How a person chooses
+
+`design_show` draws the order of the drafts by lot and hands masc a question,
+which waits with the other questions for the operator. The person takes one of
+the drafts, says that they are alike or that none will do, or answers in words.
+Words alone choose no draft. Where the drafts differ in colours, letters or
+sizes, they can say that this was the reason.
+
+Nobody else can answer: there is no tool that writes down a choice for somebody.
+The first answer stays, with the name of whoever gave it and with the pictures
+that they saw. masc sends it to the Keeper that asked, as a message of that
+person. A draft that was chosen stands at the top of `design_read` for every
+Keeper, with who chose it, when, why and in which words.
+
+Where masc has nobody to ask, the question ends at once. The answers of the
+design say so with the reason, and so does the next `design_show`.
+
+A design has one open question. Another one takes its place, and a Keeper that
+heard the answer somewhere else takes the question back and says what it heard.
+
+The dashboard reads designs, questions and pictures through `lane_operator`,
+which masc lets only the operator call. There the operator also lets Keepers in
+to a design, and leaves words at a place of a picture. `design_read` tells them
+to the Keepers of the design, each with the element that lies there, until the
+operator takes them away.
 
 ## Where it is kept
 
@@ -71,11 +99,18 @@ Everything lies in the state folder of the installation.
 
 | Name | What it holds |
 | --- | --- |
-| `design-1.sqlite3` | Designs and drafts, and what came of drawing them. |
-| `kept` | The texts and pictures of the drafts, each under its SHA-256. |
+| `design-1.sqlite3` | Designs and drafts, what came of drawing them, and what people were asked and said. |
+| `kept` | The texts and pictures of the drafts, and the drawings that a person was shown, each under its SHA-256. |
 | `names` | The last number that was given out for each design. Keep it: with it a number never means two drafts. |
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
 
-The lane `design/drafts` has a row for each of the newest hundred drafts, and
-the output `drafts` rings once for each new one. A row says which draft it is
-and who made it. Whoever gets the bell reads the draft with `design_read`.
+Three lanes have a row for each of the newest hundred of their kind, and an
+output that rings once for each new one. A row says which one it is and whose,
+and that of a choice also why it was made and what the person said. Whoever gets
+the bell reads the rest with `design_read`.
+
+| Lane | Output | A row for |
+| --- | --- | --- |
+| `design/drafts` | `drafts` | each draft |
+| `design/to-choose` | `to_choose` | each question that a person was asked |
+| `design/picks` | `picks` | each draft that a person chose |

@@ -27,9 +27,6 @@ val lacks : Protocol.drawn -> called:string -> told:string -> string list
 (** That a drawing is not the last word, when it is not. The texts name it and
     say where to read what it lacks. *)
 
-val columns : string
-(** How to read the picture of a whole page. *)
-
 val short : t -> Reply.part list
 (** The report, with the longest lists cut, and where all of it is. *)
 

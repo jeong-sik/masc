@@ -61,5 +61,8 @@ THEN
 - Look at the picture once: is the thing seen first the one you decided on?
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
+- design_show puts one to five drafts before a person. Let them differ in what comes first and in how
+  they are built; one page in three colours is one choice. The answer comes as that person's message.
+  Then read the design: they may have left words at places of the pictures, too.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.

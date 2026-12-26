@@ -136,6 +136,9 @@ type difference = { changed : changed list; same : string list }
 val differ : before:string list -> after:string list -> marks:(string * string) list option -> difference question
 (** Of the facts of the frames that both were drawn at. *)
 
+val place : facts:string -> x:int -> y:int -> (string option * string) question
+(** The mark of the element that lies there, and what to say of it. *)
+
 type picture = {
   bytes : string;
   across : int;

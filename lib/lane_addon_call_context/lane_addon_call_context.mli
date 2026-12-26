@@ -47,6 +47,10 @@ type observation_effect =
   | Reads_only  (** the last observation still shows the worker after the call *)
   | May_change  (** the call may change what the next observation shows *)
 
+val operator_effect : observation_effect -> string * Yojson.Safe.t
+(** The field of a private operator reply with which its worker declares the
+    effect of that invocation. *)
+
 val inspect_operator_reply : Yojson.Safe.t -> observation_effect option * Yojson.Safe.t
 (** Private operator replies can describe the effect of one invocation. A
     missing, duplicate or unknown declaration gives [None]. Only an explicit

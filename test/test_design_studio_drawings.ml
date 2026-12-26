@@ -34,9 +34,9 @@ let draft ?(n = 1) run page =
 
 let waits (_ : Bytes.t) (_ : asked) = Waits
 
-let draws ?whole drawn asked = match asked.ask with
+let draws ?whole ?(page = "빵") drawn asked = match asked.ask with
   | "fonts" -> Answers (`Assoc [ "missing", `List [] ])
-  | _ -> Answers (drawing drawn ?whole "빵" [ "390" ])
+  | _ -> Answers (drawing drawn ?whole page [ "390" ])
 
 let nobody_waits = Eio.Promise.create_resolved ()
 let for_ever = fst (Eio.Promise.create ())
@@ -46,7 +46,7 @@ let said = function
   | Error Drawings.Goes_on -> "it goes on"
   | Error (Unanswered trouble) -> Engine.words_of trouble
   | Error (Records why) -> why
-  | Error (Flawed (_ : Foundation.flaw)) -> "a flaw"
+  | Error (Flawed { flaw = _; mending = _ }) -> "a flaw"
 
 let make ?(fetch = false) ?(until = for_ever) run asked = said (Drawings.make run.drawings asked ~fetch ~until:(lazy until))
 
@@ -74,8 +74,23 @@ let a_drawing_outlives_whoever_asked ~sw folder =
   texts "without asking" [] (asks later);
   Fs_compat.remove_tree (Bytes.folder run.drawn);
   run.played.reply <- draws run.drawn;
-  check "somebody removed the pictures" "drawn by Chromium/1" (make run page);
+  check "somebody removed the pictures" "never drawn" (state run page);
+  check "whoever asks gets new ones" "drawn by Chromium/1" (make run page);
   texts "so it is drawn again" [ "draw"; "draw" ] (asks run)
+
+let an_engine_that_comes_back_draws_once ~sw folder =
+  let run browser page = start ~sw ~browser folder (draws ~page) in
+  let first = run "Chromium/1" "빵" in
+  let page = draft first "<h1>빵</h1>" in
+  let without_the_pictures run =
+    Fs_compat.remove_tree (Bytes.folder run.drawn);
+    make run page in
+  check "one draws" "drawn by Chromium/1" (make first page);
+  check "then another one" "drawn by Chromium/2" (without_the_pictures (run "Chromium/2" "느린 빵"));
+  let back = run "Chromium/1" "빵" in
+  check "then the first one again" "drawn by Chromium/1" (without_the_pictures back);
+  check "and what it drew is found" "drawn by Chromium/1" (make back page);
+  texts "without asking twice" [ "draw" ] (asks back)
 
 let what_failed_is_told_and_then_tried_again ~sw folder =
   let run = start ~sw folder waits in
@@ -211,6 +226,7 @@ let () =
   Alcotest.run "design_studio_drawings" [
     "drawings", [
       test "one outlives whoever asked" a_drawing_outlives_whoever_asked;
+      test "an engine that comes back draws once" an_engine_that_comes_back_draws_once;
       test "what failed is told and tried again" what_failed_is_told_and_then_tried_again;
       test "a page that is too heavy is drawn once" a_page_that_is_too_heavy_is_drawn_once;
       test "one without its font is not kept" one_without_its_font_is_not_the_last_word;

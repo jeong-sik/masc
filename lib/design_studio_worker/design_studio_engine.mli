@@ -26,7 +26,8 @@ type trouble =
   | Another_build of string  (** It answers in a way that this worker does not know. *)
 
 val words_of : trouble -> string
-(** A clause that goes on after a colon. *)
+(** A clause that goes on after a colon, for a Keeper. It names no program and no
+    folder of this machine: the log does. *)
 
 val is_final : ('a, trouble) result -> bool
 (** The page needs more than a drawing may take, and would need it again. *)

@@ -23,7 +23,13 @@ let some names =
   let more = List.length names - most_named in
   String.concat ", " (List.take most_named names) ^ if more > 0 then Printf.sprintf " and %d more" more else ""
 
+let pictured = function
+  | [] -> []
+  | frames -> [ Printf.sprintf "Pictured: %s." (String.concat ", " frames) ]
+
 type refusal = Wrong of string | Down of string
+
+let for_the_operator = "Only the operator can mend that, so tell them."
 
 let call tool arguments = tool ^ " " ^ Yojson.Safe.to_string (`Assoc arguments)
 

@@ -36,38 +36,41 @@ let of_a_flaw = function
   | Lacks { who; what } -> Printf.sprintf "%s needs %s, and no line of its foundation decides that" who what, []
   | Runs_in_a_circle names -> "these names need each other in a circle: " ^ String.concat ", " names, []
 
-let any_line = "name = value"
+let to_amend address lines =
+  Reply.call Tools.edit_name [ "draft", `String address; "foundation", `String (String.concat "\n" lines) ]
 
-(* A line that says no name is known by all that it says. *)
-let line_to_send = function
-  | Foundation.Cannot_be_read lines ->
-    let says_no_name (line : Foundation.line) = String.equal line.key line.text.written in
-    (match List.find_opt says_no_name lines with
-     | Some line -> "drop " ^ line.key
-     | None -> any_line)
-  | One_in_css { first = _; later } -> "drop " ^ later
-  | Decided_twice _ | Lacks _ | Runs_in_a_circle _ -> any_line
-
-let mend address line =
-  "Send only the lines that change: "
-  ^ Reply.call Tools.edit_name [ "draft", `String address; "foundation", `String line ]
+(* The call can be sent as it stands, or says where something has to be written. *)
+let mend address mending =
+  let line = function
+    | Foundation.Write begun -> begun ^ "…"
+    | Drop key -> "drop " ^ key in
+  let is_to_write = function
+    | Foundation.Write (_ : string) -> true
+    | Drop (_ : string) -> false in
+  let call = to_amend address (List.map line mending) in
+  match mending with
+  | [] -> []
+  | _ :: _ when List.exists is_to_write mending -> [ "Fill in each … and send " ^ call ]
+  | [ _ ] -> [ call ^ " leaves it out" ]
+  | _ :: _ :: _ -> [ call ^ " leaves them out" ]
 
 (* The same page comes out the same, so that nobody is sent to draw it again. *)
 let what_to_do address trouble =
-  let again = [ Tools.to_look [ address ] ^ " tries again" ] in
-  match trouble with
-  | Engine.Refused no ->
+  let look = Tools.to_look [ address ] in
+  match Kit.remedy trouble with
+  | Another_text no ->
     (match no.why with
-     | Protocol.Unsettled -> [ mend address any_line ]
-     | Too_heavy -> []
-     | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | No_place | Bytes_differ | Fault -> again)
-  | Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Another_build _ -> again
+     | Protocol.Unsettled -> [ "Send only the lines that change: " ^ to_amend address [ "name = value" ] ]
+     | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | Too_heavy | No_place | Bytes_differ
+     | Fault -> [])
+  | Another_try -> [ look ^ " tries again" ]
+  | The_operator -> [ Printf.sprintf "%s After that %s draws it." Reply.for_the_operator look ]
 
 let not_drawn address = function
-  | Drawings.Records why -> why, []
-  | Flawed flaw ->
+  | Drawings.Records why -> why, [ Reply.for_the_operator ]
+  | Flawed { flaw; mending } ->
     let why, lines = of_a_flaw flaw in
-    why, lines @ [ mend address (line_to_send flaw) ]
+    why, lines @ mend address mending
   | Unanswered trouble -> Engine.words_of trouble, what_to_do address trouble
   | Goes_on ->
     "its drawing is still being made",
@@ -83,27 +86,33 @@ let facts_of_both (before : Protocol.drawn) (after : Protocol.drawn) =
         (List.find_opt (fun (first : Protocol.shown) -> String.equal first.frame shown.frame) before.shown)) after.shown
 
 let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
-  let* parent, change = Store.read kit.store (fun db ->
+  let records = Store.read kit.store (fun db ->
       let* parent = Drafts.find db ~design:draft.design n in
       let+ change = Drafts.change db ~design:draft.design draft.n in
       parent, change) in
+  let* parent, change = Result.map_error (fun (_ : string) -> "its records cannot be read") records in
   match parent, change with
   | None, (Some _ | None) | Some _, None -> Error "its records are gone"
   | Some parent, Some change ->
     let asked draft = { Drawings.draft; brief = design.brief } in
     let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read (Kit.address draft) ~what:Tools.Report) in
+    let unanswered why trouble = match Kit.remedy trouble with
+      | Another_text _ -> why
+      | Another_try -> later why
+      | The_operator -> Printf.sprintf "%s. %s" why Reply.for_the_operator in
     let has_no_drawing trouble =
       let address = Kit.address parent in
       let why = Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble)) in
       match trouble with
       | Drawings.Goes_on -> later why
-      | Records _ | Flawed _ | Unanswered _ -> why in
+      | Records _ | Flawed _ -> why
+      | Unanswered trouble -> unanswered why trouble in
     let* before, after = Result.map_error has_no_drawing
         (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
     (match List.split (facts_of_both before.drawn after.drawn) with
      | [], _ -> Error "the two were drawn at other frames"
      | first, second ->
-       let+ difference = Result.map_error (fun trouble -> later (Engine.words_of trouble))
+       let+ difference = Result.map_error (fun trouble -> unanswered (Engine.words_of trouble) trouble)
            (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
@@ -121,8 +130,6 @@ let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =
 
 let drawn { made; _ } = Result.map (fun (made : Drawings.made) -> made.drawn) made
 
-let columns = "A long page is cut into columns, to be read from left to right."
-
 (* -- In words. -- *)
 
 let lacks (drawn : Protocol.drawn) ~called ~told = if drawn.whole then [] else
@@ -132,7 +139,7 @@ let lacks (drawn : Protocol.drawn) ~called ~told = if drawn.whole then [] else
 let lines detail { address; made; since } = match made with
   | Error trouble -> snd (not_drawn address trouble)
   | Ok { drawn; maker = _ } ->
-    lacks drawn ~called:address ~told:"the end of the report"
+    lacks drawn ~called:address ~told:"the report"
     @ (match since with
         | None -> Report.of_drawing detail drawn
         | Some { parent; came = Ok since } -> Report.since detail ~parent since drawn

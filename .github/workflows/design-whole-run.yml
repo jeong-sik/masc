@@ -93,6 +93,11 @@ jobs:
       - name: Play
         run: bash whole/run.sh play "$RUNNER_TEMP/out"
 
+      # Its own tests, where OCaml is there anyway. They come last, so that the play is seen in any case.
+      - name: The tests of the worker
+        if: always() && steps.earlier.outputs.fits == 'no'
+        run: bash whole/run.sh tests
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

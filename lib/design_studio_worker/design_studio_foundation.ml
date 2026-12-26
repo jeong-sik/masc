@@ -12,6 +12,8 @@ let facet_text = function
   | Shape -> "shape"
   | Motion -> "motion"
 
+let facet = Argument_shape.one_of (List.map (fun facet -> facet_text facet, facet) facets)
+
 let by_facet value = Argument_shape.(
     let of_one facet rest =
       let+ given = may (facet_text facet) value and+ rest = rest in
@@ -106,6 +108,37 @@ let order = function
         | Missing (who, what) -> Error (Lacks { who; what })
         | Circle keys -> Error (Runs_in_a_circle keys)))
 
+(* -- What mends a flaw. -- *)
+
+type mending =
+  | Write of string
+  | Drop of string
+
+let mending { lines; _ } flaw =
+  let line_of key = Option.to_list (List.find_opt (fun (line : line) -> String.equal line.key key) lines) in
+  let at_fault = match flaw with
+    | Cannot_be_read wrong -> wrong
+    | Decided_twice key | One_in_css { first = _; later = key } | Lacks { who = key; what = _ }
+    | Runs_in_a_circle (key :: _) -> line_of key
+    | Runs_in_a_circle [] -> [] in
+  (* A line that says no name is known by all that it says. *)
+  let says_no_name (line : line) = String.equal line.key line.text.written in
+  let names = List.filter (fun line -> not (is_promise line || says_no_name line)) lines in
+  let has_the_name_of_another (line : line) =
+    match List.find_opt (fun (name : line) -> String.equal (in_css name.key) (in_css line.key)) names with
+    | Some first -> not (String.equal first.key line.key)
+    | None -> false in
+  let mend (line : line) =
+    if is_promise line then [ Drop line.key; Write "keep " ]
+    else if says_no_name line || has_the_name_of_another line then [ Drop line.key ]
+    else [ Write (line.key ^ " = ") ] in
+  (* To drop one line two times is refused. *)
+  let rec once = function
+    | [] -> []
+    | (line : line) :: more ->
+      line :: once (List.filter (fun (other : line) -> not (String.equal other.key line.key)) more) in
+  List.concat_map mend (once at_fault)
+
 (* -- Another foundation out of this one. -- *)
 
 type change = (string, sort, said) Laws.change
@@ -136,6 +169,20 @@ let cross taken foundation =
   { foundation with lines },
   List.filter_map (fun (line : line) ->
       if is_taken line && List.mem line.key stayed then Some line.key else None) lines
+
+(* Whoever writes a line aligns it as they like. *)
+let words_of line = List.filter (fun word -> not (String.equal word "")) (String.split_on_char ' ' line)
+
+let differ foundations =
+  let under facet = function
+    | None -> []
+    | Some { lines; _ } ->
+      List.sort (List.compare String.compare) (List.filter_map (fun (line : line) ->
+          if line.sort = Under facet then Some (words_of line.text.written) else None) lines) in
+  let is_not_the_same facet = match List.map (under facet) foundations with
+    | [] -> false
+    | first :: others -> List.exists (fun other -> other <> first) others in
+  List.filter is_not_the_same facets
 
 let changed before after =
   let names = function

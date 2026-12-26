@@ -13,6 +13,9 @@ val facets : facet list
 
 val facet_text : facet -> string
 
+val facet : facet Argument_shape.t
+(** One of their words. *)
+
 val by_facet : 'a Argument_shape.t -> (facet * 'a) list Argument_shape.t
 (** An object that may have such a value for each facet. *)
 
@@ -56,6 +59,15 @@ val order : t option -> (string list, flaw) result
 (** The names that have a value, each after those that it needs. A draft whose
     foundation has a flaw is kept and cannot be drawn. *)
 
+(** A line to send for one that is at fault. *)
+type mending =
+  | Write of string  (** ["paper = "], of which only its author knows the rest. *)
+  | Drop of string
+
+val mending : t -> flaw -> mending list
+(** What puts this foundation in order, once the lines are written to their end.
+    A flaw that lies behind this one can show then. *)
+
 (** {1 Another foundation out of this one} *)
 
 type change = (string, sort, said) Laws.change
@@ -70,6 +82,9 @@ val cross : (facet * t) list -> t -> t * string list
 (** With the lines of these facets out of those foundations, and the lines that
     they need. The names are those of the same facets that kept their value all
     the same: the other foundation has no line for them. *)
+
+val differ : t option list -> facet list
+(** The facets under which these do not all say the same. *)
 
 val changed : t option -> t option -> string list
 (** The names that have another line in the second one, or a line in one of the

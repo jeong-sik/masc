@@ -1073,7 +1073,7 @@ let test_study_observation () =
     | Latest_answer (Some target) -> target
     | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
   in
-  let observe id kind =
+  let observe ?(grading = `Null) id kind =
     let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
                            "runtime_presence", `String "live"] in
     let row lane fields =
@@ -1086,7 +1086,7 @@ let test_study_observation () =
          "key":{"kind":"choices","choice_ids":["x"]},"judgments":[],
          "sources":[{"source_id":"notes","pin":"demo@2","quote":"A posed session advances."}]}|}) in
     let rows = [row "lessons" ["ask_id", `String "earlier"];
-                row "lessons" (["ask_id", `String "done"; "verdict", `String kind] @ fields);
+                row "lessons" (["ask_id", `String "done"; "verdict", `String kind; "grading", grading] @ fields);
                 row "review" (("latest", `String kind) :: fields);
                 row "score" ["score", parse_json {|{"n":2,"d":3}|};
                              "participation", parse_json {|{"n":3,"d":4}|};
@@ -1101,6 +1101,10 @@ let test_study_observation () =
    | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
     (Result.is_error (observe "replaced" "incorrect"));
+  let grading = parse_json {|{"state":"waiting","delivery":{"state":"grants_changed"}}|} in
+  (match expect_ok "grade withheld" (observe ~grading "active" "awaiting_judgment") with
+   | Results {round = [{verdict = Awaiting_judgment; grading_problem = Some Grants_changed; _}]; _} -> ()
+   | Results _ | Latest_answer _ -> Alcotest.fail "missing change of source permissions");
   Alcotest.(check bool) "unknown verdict is not graded" true
     (Result.is_error (observe "active" "submitted"))
 

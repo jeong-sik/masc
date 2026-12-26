@@ -16,6 +16,7 @@ type measures = { score : fraction; participation : fraction; recovery : fractio
 type citation = { source_id : string; pin : string; quote : string }
 type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
 type expectation = Choices of string list | Rubric of string list
+type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
 
 type card = {
   item_id : string;
@@ -25,7 +26,7 @@ type card = {
   response : string list option;
   expected : expectation;
   verdict : verdict;
-  grading_problem : string option;
+  grading_problem : grading_problem option;
   rationale : string option;
   sources : citation list;
 }

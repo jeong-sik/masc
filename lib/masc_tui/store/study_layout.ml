@@ -64,8 +64,18 @@ let solution lang (card : Wire_study.card) =
   in
   let trouble = match card.grading_problem with
     | None -> []
-    | Some detail ->
-        [Status Theme.Status_critical, say "채점 중단   " "Grading blocked   " ^ detail]
+    | Some problem ->
+        let message = match problem with
+          | Wire_study.Grants_changed ->
+              say "출처 권한이 바뀌어 채점 요청을 보내지 않았어요."
+                  "Source permissions changed. The grading request was withheld."
+          | Body_unavailable ->
+              say "보관한 채점 요청을 읽을 수 없어요." "The saved grading request is unreadable."
+          | Exceeds_frame ->
+              say "채점 요청이 허용 크기를 넘어요." "The grading request exceeds the frame size."
+          | Grade_failed kind -> say "채점 실패   " "Grading failed   " ^ kind
+        in
+        [Status Theme.Status_critical, message]
   in
   [Text, say "내 답   " "Your answer   " ^ response]
   @ trouble @ expected
@@ -104,6 +114,8 @@ let contents lang (session : Study_session.t) =
       | None, Round ->
           [Caption, say lang "답을 제출했어요. 풀이가 나오면 여기에 표시해요."
                        "Answer recorded. Results will appear here when published."]
+      | None, Review when Option.is_none report.measures ->
+          [Caption, say lang "아직 복습 기록을 받지 못했어요." "Waiting for a study observation."]
       | None, Review ->
           [banner; Caption, say lang "복습할 문제가 없어요." "No missed questions to review."]
       | Some pos, section ->

@@ -195,7 +195,14 @@ let chosen_of_yojson json : (Apply.chosen, string) result =
   let* item = item_of_yojson (field "item") in
   match field "name", field "seen" with
   | `String name, `Null -> Ok { Apply.item; name; seen = None }
-  | `String name, `String digest -> Ok { Apply.item; name; seen = Some digest }
+  | `String name, `String seen ->
+    (* Another text than a digest is no document that changed here. *)
+    let+ digest =
+      Agent_core_sha256.of_hex seen
+      |> Result.map_error (fun error ->
+        "seen is the digest the preview gave: " ^ Agent_core_sha256.hex_error_to_string error)
+    in
+    { Apply.item; name; seen = Some (Agent_core_sha256.to_hex digest) }
   | _ -> Error "name is a text, and seen is a text or null"
 ;;
 

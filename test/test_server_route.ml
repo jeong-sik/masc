@@ -1037,7 +1037,7 @@ let test_settings_transfer_routes () =
   List.iter (fun selected ->
     check int "a choice that does not read writes nothing" 400
       (send apply [ "selected", `List selected ]).status)
-    [ []; [ chosen (`Int 1) ]; [ chosen seen; chosen seen ] ];
+    [ []; [ chosen (`Int 1) ]; [ chosen (`String "cut") ]; [ chosen seen; chosen seen ] ];
   let secret_env = Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"alpha"
     ~scope:Keeper_secret_projection.Keeper_secret ~name:"FIXTURE" ~value:"fixture-value" in
   check (result unit string) "the Keeper has a secret" (Ok ()) secret_env;

@@ -443,6 +443,28 @@ let an_admin_reads_what_acts () =
         ]
     in
     let list_of answer name = Yojson.Safe.Util.member name (body answer) in
+    let person user_id ~identity ~role =
+      `Assoc
+        [ "user_id", `String (user user_id)
+        ; "identity", `Assoc (List.map (fun (field, value) -> field, `String value) identity)
+        ; "role", `String role
+        ]
+    in
+    Alcotest.check
+      json
+      "who the people of the rows are, by their ids"
+      (`List
+          [ person t.admin_user_id ~identity:[ "provider", "local_operator" ] ~role:"admin"
+          ; person
+              t.player_user_id
+              ~identity:[ "provider", "google"; "sub", "fixture-player-sub" ]
+              ~role:"player"
+          ; person
+              t.worker_user_id
+              ~identity:[ "provider", "google"; "sub", "fixture-worker-sub" ]
+              ~role:"member"
+          ])
+      (list_of all "people");
     Alcotest.check json "the services" (`List [ service ]) (list_of all "service_credentials");
     Alcotest.check json "the guests" (`List [ guest ]) (list_of all "player_credentials");
     written

@@ -14,15 +14,18 @@
 val path : string
 
 (** What acts now, of the trusted snapshot that judged the session:
-    [{"recorded_since_ms", "sessions", "pats", "service_credentials",
+    [{"recorded_since_ms", "people", "sessions", "pats", "service_credentials",
     "player_credentials"}]. One whose end was given up before it reached the log
     is there too, with the [status] that says so
     ({!Login_credential_answers.status_of_active}). Nothing of a person is there
     when it is their stop that was given up: the members say it
     ({!Login_member_routes.list}).
 
-    A session and a PAT are shown as {!Login_credential_answers} shows them,
-    with the [user_id] of their person. A Service credential is
+    [people] is everybody who acts now, in the order of their ids, as
+    [{"user_id", "identity", "role"}] with the values of
+    {!Login_member_routes.list}. A session and a PAT are shown as
+    {!Login_credential_answers} shows them, with the [user_id] of their person,
+    who is one of [people]. A Service credential is
     [{"credential_id", "service_id", "issued_at_ms", "status",
     "last_used_at_ms", "client"}] and a player credential [{"credential_id",
     "player_name", "issued_at_ms", "expires_at_ms", "status",

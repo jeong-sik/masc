@@ -4,6 +4,7 @@ import {
   UNUSED,
   wireCredentials,
   wirePat,
+  wirePerson,
   wirePlayerCredential,
   wireServiceCredential,
   wireSession,
@@ -29,6 +30,10 @@ describe('the lists of sessions, tokens and credentials', () => {
     ['tokens without the time since which uses are recorded', () => decodePatsList({ pats: [] })],
     ['a session of nobody', () => decodeStandingCredentials(wireCredentials({ sessions: [wireSession('s-1')] }))],
     ['a token of nobody', () => decodeStandingCredentials(wireCredentials({ pats: [wirePat('p-1')] }))],
+    ['a session of somebody it does not name', () => decodeStandingCredentials(wireCredentials({
+      people: [wirePerson('u-a')],
+      sessions: [wireSession('s-1', { user_id: 'u-b' })],
+    }))],
     ['no list of Service credentials', () => decodeStandingCredentials(wireCredentials({ service_credentials: undefined }))],
     ['a player without a name', () =>
       decodeStandingCredentials(wireCredentials({ player_credentials: [wirePlayerCredential('c-1', { player_name: '' })] }))],
@@ -61,6 +66,7 @@ describe('the lists of sessions, tokens and credentials', () => {
   // Whoever makes a token picks its end. It must not be able to take everybody's list away from the Admin.
   it('keeps the list when a token ends later than any date', () => {
     const { people } = decodeStandingCredentials(wireCredentials({
+      people: [wirePerson('u-a'), wirePerson('u-b')],
       pats: [
         wirePat('p-far', { user_id: 'u-a', expires_at_ms: Number.MAX_SAFE_INTEGER }),
         wirePat('p-other', { user_id: 'u-b' }),
@@ -71,8 +77,9 @@ describe('the lists of sessions, tokens and credentials', () => {
     expect(() => formatUtcTime(far!.expiresAtMs!)).not.toThrow()
   })
 
-  it('puts every session and token under the person who has it', () => {
+  it('puts every session and token under the person who has it, and leaves out who has none', () => {
     const { people, services, players } = decodeStandingCredentials(wireCredentials({
+      people: ['u-a', 'u-b', 'u-c', 'u-without'].map((id) => wirePerson(id)),
       sessions: [wireSession('s-b', { user_id: 'u-b' }), wireSession('s-a', { user_id: 'u-a' })],
       pats: [wirePat('p-a', { user_id: 'u-a' }), wirePat('p-c', { user_id: 'u-c' })],
       service_credentials: [wireServiceCredential('c-service')],

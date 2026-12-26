@@ -16,13 +16,17 @@ import { asCount } from '../../lib/json-coerce'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import {
+  decodeExternalIdentity,
   decodeLastUse,
+  decodeMemberRole,
   decodePat,
   decodeRecordedSince,
   decodeRows,
   nonEmptyString,
   safeTimestampMs,
   type CredentialUse,
+  type ExternalIdentity,
+  type MemberRole,
   type PatRecord,
 } from './wire'
 
@@ -122,8 +126,11 @@ export function sessionsEndedBefore(error: ApiError): number {
 
 // ── Everybody's credentials (Admin-only) ────────────────────────────────
 
+/** A person with a session or a token that still stands. */
 export interface PersonCredentials {
   readonly userId: string
+  readonly identity: ExternalIdentity
+  readonly role: MemberRole
   readonly sessions: readonly SessionRecord[]
   readonly pats: readonly PatRecord[]
 }
@@ -161,18 +168,31 @@ function newestFirst(left: { readonly issuedAtMs: number }, right: { readonly is
 
 export function decodeStandingCredentials(raw: unknown): StandingCredentials {
   if (!isRecord(raw)) throw new Error('Invalid credentials payload')
+  const acting = decodeRows(raw.people, 'person', (row) => ({
+    id: requiredText(row, 'user_id'),
+    identity: decodeExternalIdentity(row.identity),
+    role: decodeMemberRole(row.role),
+  }))
+  const named = new Set(acting.map((person) => person.id))
   const owned = <T extends { readonly id: string }>(decode: (row: Record<string, unknown>) => T) =>
-    (row: Record<string, unknown>) => ({ ...decode(row), userId: requiredText(row, 'user_id') })
+    (row: Record<string, unknown>) => {
+      const userId = requiredText(row, 'user_id')
+      if (!named.has(userId)) throw new Error(`A credential of somebody the answer does not name: ${userId}`)
+      return { ...decode(row), userId }
+    }
   const sessions = decodeRows(raw.sessions, 'session', owned(decodeSession))
   const pats = decodeRows(raw.pats, 'PAT', owned(decodePat))
-  const userIds = [...new Set([...sessions, ...pats].map((credential) => credential.userId))].sort()
   return {
     recordedSinceMs: decodeRecordedSince(raw),
-    people: userIds.map((userId) => ({
-      userId,
-      sessions: sessions.filter((session) => session.userId === userId).sort(newestFirst),
-      pats: pats.filter((pat) => pat.userId === userId).sort(newestFirst),
-    })),
+    people: acting
+      .map(({ id: userId, identity, role }) => ({
+        userId,
+        identity,
+        role,
+        sessions: sessions.filter((session) => session.userId === userId).sort(newestFirst),
+        pats: pats.filter((pat) => pat.userId === userId).sort(newestFirst),
+      }))
+      .filter((person) => person.sessions.length + person.pats.length > 0),
     services: decodeRows(raw.service_credentials, 'Service credential', (row) => ({
       id: requiredText(row, 'credential_id'),
       serviceId: requiredText(row, 'service_id'),

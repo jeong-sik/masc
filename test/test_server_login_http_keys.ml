@@ -1464,7 +1464,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
                 | Some row ->
                   Alcotest.(check (option string))
                     "issued MCP PAT carries its mcp-config name"
-                    (Some "mcp-config env")
+                    (Some (Authz_name.to_string pat_name))
                     (Yojson.Safe.Util.member "name" row |> Yojson.Safe.Util.to_string_option)
                 | None ->
                   Alcotest.failf "issued MCP PAT %s not in list: %s" expected_pat_id listed.body)))))

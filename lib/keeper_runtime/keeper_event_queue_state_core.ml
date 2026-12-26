@@ -62,6 +62,7 @@ type projected_source_kind =
   | Source_task_cancelled
   | Source_workspace_message
   | Source_delegate_completed
+  | Source_composition_completed
   | Source_fork_completed
   | Source_check_run_finished
   | Source_tool_result_ready
@@ -1355,7 +1356,8 @@ let schedule_can_leave = function
   | Source_board_signal | Source_board_attention | Source_bootstrap
   | Source_connector_attention | Source_hitl_resolved | Source_ask_answered
   | Source_completion_authority_rejected | Source_task_outcome | Source_task_cancelled
-  | Source_workspace_message | Source_delegate_completed | Source_fork_completed
+  | Source_workspace_message | Source_delegate_completed | Source_composition_completed
+  | Source_fork_completed
   | Source_check_run_finished | Source_tool_result_ready -> false
 ;;
 

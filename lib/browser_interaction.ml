@@ -32,10 +32,13 @@ let parse json =
       |> Browser_interaction_arguments.read ~action
     | None | Some _ -> Error "action must be text" in
   let refused reason = Error (Browser_lane.interaction_verb action ^ " requires " ^ reason) in
-  match action, expected_url, route with
-  | Activate_tab, _, Automatic -> refused "the observed clientId"
-  | _, None, _ when needs_expected_url action -> refused "expectedUrl, the URL of the page you observed"
-  | _ -> Ok { route; tab_id; expected_url; action }
+  let* () = match route with
+    | Automatic when action = Browser_lane.Activate_tab -> refused "the observed clientId"
+    | Automatic | Exact _ -> Ok () in
+  let+ () = match expected_url with
+    | None when needs_expected_url action -> refused "expectedUrl, the URL of the page you observed"
+    | None | Some _ -> Ok () in
+  { route; tab_id; expected_url; action }
 
 let script = {js|function interactInPage(args) {
   let effectStarted = false;

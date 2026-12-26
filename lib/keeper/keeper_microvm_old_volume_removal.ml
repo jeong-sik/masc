@@ -49,16 +49,12 @@ let load_seen ~base_path ~keeper_name =
     Ok seen, not_written
 ;;
 
-let standing_of_other ~base_path ~keeper_name ~volume path =
-  match Record.at_path ~base_path path with
-  | Record.No_folder | Record.This_folder -> Old.Folder_missing
-  | Record.Not_known detail -> Old.Unverified detail
-  | Record.Another_folder ->
-    (match Record.load ~base_path:path ~keeper_name with
-     | Ok (Some { Record.used = Some used; _ }) when String.equal used.Record.volume volume ->
-       Old.Uses_it
-     | Ok (Some _ | None) -> Old.Not_answered
-     | Error detail -> Old.Unverified detail)
+let standing_of_other ~keeper_name ~volume path =
+  match Record.load ~base_path:path ~keeper_name with
+  | Ok (Some { Record.used = Some used; _ }) when String.equal used.Record.volume volume ->
+    Old.Uses_it
+  | Ok (Some _ | None) -> Old.Not_answered
+  | Error detail -> Old.Unverified detail
 ;;
 
 let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name =
@@ -78,7 +74,7 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record k
       ~keeper_here:(fun () -> keeper_here keeper_name)
       ~users:(fun volume_name ->
         Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
-      ~standing_of_other:(standing_of_other ~base_path ~keeper_name ~volume:older_work)
+      ~standing_of_other:(standing_of_other ~keeper_name ~volume:older_work)
   in
   old, !not_withdrawn
 ;;

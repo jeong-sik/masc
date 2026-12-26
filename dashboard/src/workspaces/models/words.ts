@@ -217,11 +217,13 @@ export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: rea
   return { ko: `여러 모델에게 함께 묻는 ${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}, which asks several models.` }
 }
 
-/** An account by its service and the name a person gave it: several services can have one of the same name. */
+/** An account by its service and the name a person gave it: several services can have one of the same name. A name that says the service itself stands alone. */
 export function accountName(settings: ModelSettings, name: string): BilingualCopy {
   for (const service of settings.services) {
     const account = service.accounts.find((entry) => entry.name === name)
-    if (account) return { ko: `${service.label} 「${account.label}」`, en: `${service.label} account “${account.label}”` }
+    if (!account) continue
+    const named = account.label.includes(service.label) ? '' : `${service.label} `
+    return { ko: `${named}「${account.label}」`, en: `${named}account “${account.label}”` }
   }
   return { ko: `「${name}」`, en: `account “${name}”` }
 }

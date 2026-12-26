@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200" fill="none">
+  <defs>
+    <linearGradient id="shell" x1=".2" y1="0" x2=".62" y2="1">
+      <stop stop-color="#fffef5"/><stop offset=".5" stop-color="#f1ece1"/><stop offset="1" stop-color="#dcd4c1"/>
+    </linearGradient>
+    <linearGradient id="metal" x1=".12" y1=".12" x2=".83" y2=".85">
+      <stop stop-color="#5b534c"/><stop offset=".25" stop-color="#eeeae2"/><stop offset=".7" stop-color="#70665c"/>
+      <stop offset="1" stop-color="#e6d6c1"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#77153e" stop-opacity=".55"/><stop offset=".65" stop-color="#b72144" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#fc537b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lcd" cx=".38" cy=".32" r=".69">
+      <stop stop-color="#fff089"/><stop offset=".6" stop-color="#ffcc09"/><stop offset="1" stop-color="#fa9700"/>
+    </radialGradient>
+    <radialGradient id="button" cx=".38" cy=".25" r=".78">
+      <stop stop-color="#ff845a"/><stop offset=".5" stop-color="#f03c07"/><stop offset="1" stop-color="#be1808"/>
+    </radialGradient>
+    <pattern id="matrix" width="2" height="2" patternUnits="userSpaceOnUse">
+      <path d="M0 2V0H2" stroke="#722305" stroke-opacity=".15" stroke-width=".65"/>
+    </pattern>
+    <pattern id="speaker" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2.75" r="1.15" fill="#fffdf0"/><circle cx="2" cy="2" r="1.15" fill="#59493d"/>
+    </pattern>
+    <g id="socket">
+      <circle cy="1" r="7.5" fill="#fffaf2"/>
+      <path d="M-8 0-4-7H4L8 0 4 7H-4Z" fill="url(#metal)" stroke="#665548" stroke-width=".6"/>
+      <circle r="5.5" fill="#251d17" stroke="#fffcdf" stroke-width=".6"/>
+      <circle r="3.3" fill="#100c09" stroke="#564b43"/>
+    </g>
+    <g id="plug">
+      <rect x="-4" y="-4" width="8" height="11" rx="3" fill="currentColor"/>
+      <path d="M-2-1V4" stroke="#fff" stroke-opacity=".68" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M-4 6H4M-3 8H3" stroke="#211108" stroke-opacity=".6"/>
+    </g>
+    <g id="key">
+      <rect y="2.5" width="22" height="19" rx="5" fill="#968670"/>
+      <rect width="22" height="18" rx="5" fill="url(#shell)" stroke="#fffcf6"/>
+      <rect x="5" y="6" width="12" height="5" rx="2" fill="#d4cbba"/>
+    </g>
+    <path id="cobalt" d="M42 132C25 192 104 211 114 132"/>
+    <path id="tangerine" d="M66 132C88 181 161 206 138 132"/>
+    <path id="spark" d="M0-5H2V-1H6V1H2V5H0V1H-4V-1H0Z"/>
+  </defs>
+  <ellipse cx="90" cy="117" rx="90" ry="83" fill="url(#shadow)"/>
+  <g transform="rotate(-5 90 106)">
+    <rect x="25" y="22" width="132" height="135" rx="15" fill="#743b39" opacity=".23"/>
+    <rect x="23" y="18" width="132" height="135" rx="15" fill="#a09683" stroke="#857764"/>
+    <rect x="23" y="13" width="132" height="135" rx="15" fill="url(#shell)" stroke="#c0b69f"/>
+    <path d="M25 45V27Q25 15 40 15H137Q149 15 152 26" stroke="#fff" stroke-width="2"/>
+    <rect x="31" y="23" width="116" height="57" rx="10" fill="#fffbee"/>
+    <rect x="31" y="21" width="116" height="57" rx="10" fill="#261e17" stroke="#aba08c"/>
+    <rect x="36" y="26" width="106" height="47" rx="6" fill="url(#lcd)"/>
+
+    <!-- A single Keeper, cut into the amber lattice. -->
+    <g transform="translate(90 30)" fill="#352412">
+      <path d="M-2 0H2V4H4V8H6V12H4V14H2V16H10V12H14V36H-14V12H-10V16H-2V14H-4V12H-6V8H-4V6H-2Z"/>
+      <path d="M0 4V8H-2V10H-4V12H4V8H2V4Z" fill="#ff5314"/>
+      <path d="M-2 12V10H0V8H2V12Z" fill="#fff6be"/>
+      <path d="M-12 18H12V34H-12Z" fill="#fff2be"/>
+      <path d="M-8 22H-4V28H-8ZM4 22H8V28H4ZM-4 28H-2V30H2V28H4V30H2V32H-2V30H-4Z"/>
+      <path d="M-10 28H-6V30H-10ZM6 28H10V30H6Z" fill="#f46945"/>
+      <path d="M-16 36H16V38H-16Z"/>
+    </g>
+    <g fill="#653910">
+      <use href="#spark" x="54" y="50"/><use href="#spark" x="119" y="38"/>
+      <path d="M66 39H69V42H66ZM113 58H116V61H113ZM127 50H129V52H127Z"/>
+    </g>
+    <rect x="36" y="26" width="106" height="47" rx="6" fill="url(#matrix)"/>
+    <path d="M43 30H133" stroke="#fff" stroke-opacity=".42" stroke-width="2.5" stroke-linecap="round"/>
+
+    <circle cx="45" cy="99" r="14.5" fill="#887763"/>
+    <circle cx="45" cy="99" r="12.5" fill="#770f07"/>
+    <circle cx="45" cy="96.5" r="12.5" fill="url(#button)"/>
+    <path d="M39 90Q43 86 49 89" stroke="#ffc1a0" stroke-width="1.5" stroke-linecap="round"/>
+    <rect x="63" y="84" width="54" height="29" rx="6" fill="#908271"/>
+    <use href="#key" x="66" y="87"/><use href="#key" x="91" y="87"/>
+    <rect x="121" y="86" width="25" height="25" rx="4" fill="url(#speaker)"/>
+    <path d="M31 117H147" stroke="#c0b69f"/><path d="M31 118H147" stroke="#fff9ee"/>
+    <use href="#socket" x="42" y="132"/><use href="#socket" x="66" y="132"/>
+    <use href="#socket" x="90" y="132"/><use href="#socket" x="114" y="132"/><use href="#socket" x="138" y="132"/>
+    <g stroke-linecap="round">
+      <g stroke="#792337" stroke-opacity=".18" stroke-width="6" transform="translate(1 4)">
+        <use href="#cobalt"/><use href="#tangerine"/>
+      </g>
+      <use href="#cobalt" stroke="#121e87" stroke-width="5"/>
+      <use href="#cobalt" stroke="#245efa" stroke-width="4" y="-1"/>
+      <use href="#cobalt" stroke="#98c4ff" stroke-width="1.25" y="-2"/>
+      <use href="#tangerine" stroke="#a43101" stroke-width="5"/>
+      <use href="#tangerine" stroke="#ff590c" stroke-width="4" y="-1"/>
+      <use href="#tangerine" stroke="#ffce7a" stroke-width="1.25" y="-2"/>
+    </g>
+    <g color="#245efa">
+      <use href="#plug" transform="translate(42 132) rotate(12)"/>
+      <use href="#plug" transform="translate(114 132) rotate(8)"/>
+    </g>
+    <g color="#fa5805">
+      <use href="#plug" transform="translate(66 132) rotate(-23)"/>
+      <use href="#plug" transform="translate(138 132) rotate(-15)"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,33 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascDesignRecords Require Import DesignRecordsLaws.
+
+Print Assumptions an_old_number_is_of_the_same_call.
+Print Assumptions a_new_call_gets_the_next_number.
+Print Assumptions a_number_is_used_once.
+Print Assumptions one_call_has_one_number.
+Print Assumptions a_call_keeps_its_number_for_ever.
+Print Assumptions shares_are_compared_as_fractions.
+Print Assumptions no_product_is_too_large.
+Print Assumptions not_comparable_means_no_bound_or_no_share.
+Print Assumptions not_measured_means_no_reading.
+Print Assumptions kept_means_that_every_reading_lies_inside.
+Print Assumptions broken_names_the_places_outside.
+Print Assumptions one_reading_outside_breaks_a_promise.
+Print Assumptions versions_stand_in_one_line.
+Print Assumptions the_first_version_is_1_0_0.
+Print Assumptions only_the_same_has_no_version.
+Print Assumptions every_version_is_newer_than_the_last.
+Print Assumptions the_first_number_tells_the_kind.
+Print Assumptions only_the_first_release_is_called_first.
+Print Assumptions the_same_pieces_are_nothing_new.
+Print Assumptions major_means_that_something_may_break.
+Print Assumptions unless_it_is_major_nothing_breaks.
+Print Assumptions minor_means_that_a_name_or_a_part_is_new.
+Print Assumptions patch_means_that_only_words_changed.
+Print Assumptions a_choice_made_later_is_a_patch.
+Print Assumptions the_order_of_the_pieces_does_not_count.
+Print Assumptions a_number_goes_up_for_a_reason.
+Print Assumptions every_release_is_newer_than_all_before.
+Print Assumptions while_the_first_number_stays_nothing_breaks.

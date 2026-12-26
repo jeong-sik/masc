@@ -1752,12 +1752,13 @@ let insert_request config ~runner_tick_sec ?passes_per_run
    fire at once for a time nobody chose. Judged under the ledger lock, against
    the row as stored, so a concurrent edit cannot make a stale "unchanged"
    true. *)
+let same_due_second ~(current : schedule_request) (request : schedule_request) =
+  Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
+;;
+
 let changed_due_not_past ~now ~(current : schedule_request) (request : schedule_request) =
   let current_second = Float.floor now in
-  let unchanged =
-    Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
-  in
-  if unchanged || Float.compare request.due_at current_second >= 0
+  if same_due_second ~current request || Float.compare request.due_at current_second >= 0
   then Ok ()
   else
     Error
@@ -1849,6 +1850,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
         let* () =
           match timing_update with
           | Keep_timing -> Ok ()
+          | Keep_recurrence when same_due_second ~current request -> Ok ()
           | Keep_recurrence | Replace_timing -> check_new_timing request
         in
         let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in

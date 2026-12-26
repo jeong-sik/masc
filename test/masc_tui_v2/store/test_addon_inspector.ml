@@ -149,6 +149,40 @@ let test_detail () =
   Alcotest.(check bool) "non-admin never asks for logs" true
     (denied.runtime.addon_view = Installations && not (has denied (Get_addon_logs (Registered target)) cmds))
 
+let test_connection_changes () =
+  let answer = Msg.Reply_addon_impact
+      {target; started_at = now; result = Ok { complete = true; items = [] }} in
+  let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
+  let ready, _ = reply loaded answer in
+  let notice (m : Model.t) event =
+    Update.step ~now m (Msg.Sse_event {epoch = m.epoch; event = Msg.Sse_observer_delivery {
+        cursor = Some 1; decoded = Wire_observer.Event event }})
+  in
+  let patch = Wire_observer.Dataset_changed {dataset = `Patchbay; keeper = None} in
+  let rereads m cmds = has m (Cmd.Get_addon_impact target) cmds in
+  List.iter (fun event ->
+      let _, cmds = notice ready event in
+      Alcotest.(check bool) "only this installation's connections changed" true
+        (rereads ready cmds && not (has ready Get_lane_addons cmds)))
+    [patch; Wire_observer.Schedule_store_changed];
+  let pending, cmds = notice loaded patch in
+  Alcotest.(check bool) "no parallel reads on a wiring change" false (rereads pending cmds);
+  let _, follow = reply pending answer in
+  Alcotest.(check bool) "read again after the older request settles" true (rereads pending follow);
+  let _, changed = load ready [active; { disabled with source_revision = "reads-active" }] in
+  Alcotest.(check bool) "a peer can change the selected connections" true (rereads ready changed);
+  let observed declaration =
+    let snap = inventory [declaration; disabled] in
+    let start, _ = reply (initial Rbac.admin_session) (Reply_lane_addons (Ok snap)) in
+    let settled, _ = reply start answer in
+    let newer = {snap with instances = [{current with observation_seq = 2}; manual]} in
+    let _, cmds = reply settled (Reply_lane_addons (Ok newer)) in
+    rereads settled cmds
+  in
+  Alcotest.(check bool) "ordinary observations leave the contributions in place" false (observed active);
+  Alcotest.(check bool) "a new page observation may change the address" true
+    (observed {active with advertises_page = true})
+
 let test_routes () =
   let route req = Cmd.get_request_path req in
   Alcotest.(check string) "current inventory excludes retained" "/api/v1/lane-addons?include_retained=false"
@@ -285,6 +319,7 @@ let () =
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
       "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
       "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
+                     Alcotest.test_case "connection changes" `Quick test_connection_changes;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
       "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;
                   Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]

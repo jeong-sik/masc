@@ -3,6 +3,10 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val invalidate_impact : Runtime_state.t -> Runtime_state.t
+(** Re-read the installation's connections on the next visible step.
+    A notice about wiring does not change the open log or the inventory. *)
+
 val apply_lane_addons :
   observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
 

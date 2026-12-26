@@ -1,9 +1,44 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let invalidate_impact (t : Runtime_state.t) =
+  match t.addon_detail with
+  | Some (Impact (target, slot)) ->
+      let slot = Observed.invalidate slot in
+      (* Wait for the in-flight read before following all its notices. *)
+      let addon_detail =
+        if Observed.noticed slot then Some (Runtime_state.Impact (target, slot)) else None
+      in
+      { t with addon_detail }
+  | Some (Journal _) | None -> t
+
+(* A peer can add an input from this installation without changing the
+   selected file. Observation changes affect the list of contributions
+   only for a worker that can publish a page. *)
+let impact_sources id (snap : Wire_lane_addons.lane_addons_snapshot) =
+  let source (d : Wire_lane_addons.addon_declaration) =
+    let page =
+      if not (d.advertises_page && String.equal d.id id) then None else
+      List.find_map (fun (i : Wire_lane_addons.addon_instance) ->
+          if i.runtime_presence = Addon_live && d.instance_id = Some i.instance_id
+             && i.config_declaration_id = Some d.id
+          then Some (i.instance_id, d.applied_revision, i.observation_seq)
+          else None) snap.instances
+    in
+    d.id, d.source_revision, d.desired_revision, page
+  in
+  let by_id (a, _, _, _) (b, _, _, _) = String.compare a b in
+  snap.configuration_complete, snap.issues, List.sort by_id (List.map source snap.declarations)
+
 let apply_lane_addons ~observed_at snap (t : Runtime_state.t) =
   let lane_addons = Observed.settle (Observed.answer ~observed_at snap) t.lane_addons in
   let next = { t with lane_addons } in
+  let next = match t.addon_detail, Observed.to_option t.lane_addons with
+    | Some (Impact (target, _)), Some prior ->
+        let sources = impact_sources target.installation_id in
+        if sources prior <> sources snap then invalidate_impact next else next
+    | Some (Impact _), None | (Some (Journal _) | None), _ -> next
+  in
   match t.addon_view with
   | History | Logs `History | Catalog -> next
   | Installations | Browser | Logs `Current -> Runtime_addon_rows.selection_after ~before:t next

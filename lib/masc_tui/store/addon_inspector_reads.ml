@@ -116,7 +116,10 @@ let impact ~now ~target ~started_at result (m : Model.t) =
          && Wire_addon_impact.equal_target held target
          && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime) ->
       let request = Say.make ~ko:"설치 영향 조회" ~en:"Add-on impact" in
-      let addon_detail = Some (Runtime_state.Impact (target, settle ~now ~request result slot)) in
+      let addon_detail =
+        if Observed.noticed slot then None
+        else Some (Runtime_state.Impact (target, settle ~now ~request result slot))
+      in
       { m with runtime = { m.runtime with addon_detail } }, []
   | Some (Impact _ | Journal _) | None -> m, []
 

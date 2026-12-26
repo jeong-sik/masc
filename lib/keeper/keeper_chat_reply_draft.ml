@@ -27,6 +27,7 @@ type t =
 
 type delivery =
   { projection : Keeper_chat_blocks.connector_projection option
+  ; shown : Keeper_chat_blocks.connector_projection option
   ; selected_response : Keeper_chat_events.text_response option
   ; prefix_response : Keeper_chat_events.text_response option
   ; answer_turn : Ids.Turn_ref.t option
@@ -114,7 +115,10 @@ let settle t (details : Keeper_chat_events.reply_details) =
   in
   { t with settled = Some ({ projection; turn = details.turn_ref; selected }, media) }
 
-let delivery t =
+let delivery ~reviewed t =
+  let shown projection ~answer_turn =
+    if reviewed && Option.is_none answer_turn then None else projection
+  in
   match t.settled, t.preview with
   | Some ({ projection; turn; selected }, media), (Nothing_open | Writing _) ->
     let answer_turn =
@@ -127,7 +131,14 @@ let delivery t =
       | Prefix_candidate response -> None, Some response
       | No_selection -> None, None
     in
-    { projection = Some projection; selected_response; prefix_response; answer_turn; media }
+    let projection = Some projection in
+    { projection
+    ; shown = shown projection ~answer_turn
+    ; selected_response
+    ; prefix_response
+    ; answer_turn
+    ; media
+    }
   | None, preview ->
     (* A server-written reconciliation can be terminal without a provider
        settlement. Never select an empty server stream. Materialize it only
@@ -141,12 +152,13 @@ let delivery t =
       | Writing { response = Keeper_chat_events.Observed_response _; _ } | Nothing_open ->
         None, None
     in
-    { projection; selected_response; prefix_response = selected_response
-    ; answer_turn = None; media = Connector_laws.Omit_media }
-
-let selected_response t = (delivery t).selected_response
-let final t = (delivery t).projection
-let answer_turn t = (delivery t).answer_turn
+    { projection
+    ; shown = shown projection ~answer_turn:None
+    ; selected_response
+    ; prefix_response = selected_response
+    ; answer_turn = None
+    ; media = Connector_laws.Omit_media
+    }
 
 module Pacing = struct
   type t =

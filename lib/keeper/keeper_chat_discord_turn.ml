@@ -26,7 +26,6 @@ type t =
   ; on_upload : Connector_upload.t -> unit
   ; on_send_result : (unit, Rest.error) result -> unit
   ; mutable payload : Rich.t
-  ; mutable private_refs : string list
   ; mutable trail : Trail.t
   ; mutable activity_failure_logged : bool
   }
@@ -46,7 +45,6 @@ let new_run nonce =
 ;;
 
 let reviewing t = Option.is_some t.review
-let keep_private t reference = t.private_refs <- reference :: t.private_refs
 
 let refresh_activity t =
   match t.show_activity with
@@ -99,7 +97,6 @@ let discard_payload t reason =
 
 let replace_payload t =
   ignore (discard_payload t Attempt_replaced : (unit, Rest.error) result);
-  t.private_refs <- [];
   t.payload <- t.new_payload ()
 ;;
 
@@ -125,12 +122,7 @@ type body =
   | No_text
 
 let body t (final : Draft.delivery) =
-  let projection =
-    match t.review, final.answer_turn with
-    | Some _, None -> None
-    | None, _ | Some _, Some _ -> final.projection
-  in
-  match projection with
+  match final.shown with
   | Some (Chat.Connector_text text | Chat.Connector_waiting_text text) ->
     let shown =
       match final.media with
@@ -197,7 +189,7 @@ let ask_release t (final : Draft.delivery) body ~writes =
     then Ok ()
     else
       Calls.permitted t.calls (fun () ->
-        Review.release review ~text ~parts ~private_refs:t.private_refs)
+        Review.release review ~text ~parts ~private_refs:(Rich.private_refs t.payload))
 ;;
 
 let send_reply t run (final : Draft.delivery) body ~trail ~writes =
@@ -238,7 +230,7 @@ let send_reply t run (final : Draft.delivery) body ~trail ~writes =
 ;;
 
 let run_finished t run =
-  let final = Draft.delivery run.draft in
+  let final = Draft.delivery ~reviewed:(reviewing t) run.draft in
   (* A reviewed answer includes no tool trail, even after its release. *)
   let trail = if reviewing t then None else Trail.fenced t.trail in
   let body = body t final in
@@ -357,7 +349,6 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
   | Agent_core_media_delta { media_type; media_ref; response; _ } ->
     Reading
       (when_owned run (Events.Observed_response response) (fun run ->
-         keep_private t media_ref;
          Rich.generated t.payload ~media_type ~media_ref;
          run))
   | Agent_core_stream_protocol_error error ->
@@ -368,9 +359,8 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
     Rich.embed t.payload (Rest.link_embed ~url ~title ~description ~image);
     Reading run
   | Attachment_emitted { role; attachment_id; caption; _ } ->
-    keep_private t attachment_id;
     (match role with
-     | Events.Attachment_user -> ()
+     | Events.Attachment_user -> Rich.keep_private t.payload attachment_id
      | Events.Attachment_tool | Events.Attachment_assistant ->
        Rich.attachment t.payload ~attachment_id ~caption);
     Reading run
@@ -378,7 +368,6 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
     Rich.image t.payload ~url ~caption;
     Reading run
   | Audio_block { token; message_text; _ } ->
-    keep_private t token;
     Rich.audio t.payload ~token ~message_text;
     Reading run
   (* An approval prompt has no operator on a connector channel: nobody is
@@ -471,7 +460,6 @@ let run ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_messag
     ; on_upload
     ; on_send_result
     ; payload = new_payload ()
-    ; private_refs = []
     ; trail = Trail.for_channel ()
     ; activity_failure_logged = false
     }

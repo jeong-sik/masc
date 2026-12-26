@@ -42,11 +42,14 @@ val retire_text : t -> unit
 
 (** {1 The last message} *)
 
+type line
+(** The Slack calls of the turn's stream. Only the functions below make them,
+    so what Slack accepted is always noted in {!stream}. *)
+
 type place =
-  | On_message of
-      Keeper_chat_slack_stream.stream_transport * Keeper_chat_slack_stream.open_stream
+  | On_message of line * Keeper_chat_slack_stream.open_stream
       (** One is open, or the person stopped it. That one lists no card. *)
-  | On_new_message of Keeper_chat_slack_stream.stream_transport
+  | On_new_message of line
   | May_be_shown of Keeper_chat_slack_post.error
       (** A preview may still show there, and nothing can be added to it. *)
   | Off_stream
@@ -72,24 +75,33 @@ val fail_cards : t -> unit
 val fresh_cards : t -> Slack_chat_stream.task list
 (** The cards a last message on a new stream carries. *)
 
-val opened_last :
+val start_last :
+  ?acknowledge:(unit -> unit) ->
   t ->
-  ts:string ->
+  line ->
   cards:Slack_chat_stream.task list ->
   plan_phase:Keeper_chat_slack_stream.plan_phase option ->
   wire:string ->
-  Keeper_chat_slack_stream.open_stream
-(** Slack started the last message with these. *)
+  (Keeper_chat_slack_stream.open_stream, Slack_chat_stream.error) result
+(** Start the last message on a stream of its own, with these. [acknowledge] as
+    in {!Keeper_chat_slack_receipt.stream}. *)
 
 val finish :
   t ->
-  Keeper_chat_slack_stream.stream_transport ->
+  line ->
   Keeper_chat_slack_stream.open_stream ->
   chunks:Slack_chat_stream.chunk list ->
   blocks:Yojson.Safe.t list ->
   Keeper_chat_slack_stream.stream_end
 (** The run's last call on its stream: [chunks] end it, after the cards
     whose latest state Slack has not taken, with [blocks] under them. *)
+
+val delete_last :
+  t ->
+  line ->
+  Keeper_chat_slack_stream.open_stream ->
+  (unit, Keeper_chat_slack_post.error) result
+(** Take the last message away, once Slack refused what {!finish} sent. *)
 
 val discard : t -> (unit, Keeper_chat_slack_post.error) result
 (** The run leaves no message: every stream message it made goes. Each

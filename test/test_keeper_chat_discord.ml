@@ -1312,6 +1312,35 @@ let test_missing_file_after_review () =
     ~upload:(Some false) ~receipt:(true, Ok ())
 ;;
 
+let test_review_hides_an_image_of_this_server () =
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let id = save Model_generated "chart.txt" "text/plain" "chart" in
+  let digest =
+    match Attachment_store.parse_id id with
+    | Ok digest -> digest
+    | Error reason -> fail reason
+  in
+  let drafts = ref [] in
+  let outcomes =
+    run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+      ~release_reply:(fun ~draft -> drafts := draft :: !drafts; Error "held")
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content:_ -> Ok ())
+      ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ ->
+        Ok (fun () -> fail "a held file is not posted"))
+      [ reply_started
+      ; Masc.Keeper_chat_events.Image_block
+          { url = Attachment_store.url_of_id id; caption = None }
+      ; reply_details ("The chart is " ^ digest)
+      ; reply_finished
+      ]
+  in
+  check (list bool) "the answer is held" [ true ] (List.map Result.is_error outcomes);
+  check (list bool) "the one draft leaves out the file's digest" [ false ]
+    (List.map (fun draft -> contains draft digest) !drafts)
+;;
+
 let test_upload_groups () =
   let module R = Discord_rest_client in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
@@ -2862,8 +2891,10 @@ let observed scope =
   Masc.Keeper_chat_events.Observed_response
     { response_generation = 1; response_scope = scope }
 
+let delivered draft = Draft.delivery ~reviewed:false draft
+
 let draft_final draft =
-  match Draft.final draft with
+  match (delivered draft).projection with
   | Some (Masc.Keeper_chat_blocks.Connector_text text) -> "text: " ^ text
   | Some (Masc.Keeper_chat_blocks.Connector_waiting_text text) -> "waiting: " ^ text
   | Some (Masc.Keeper_chat_blocks.Connector_status _) -> "status"
@@ -2906,7 +2937,7 @@ let test_connector_delivery_decisions () =
   let inspect (outcome, body, projection, media) =
     let label = O.to_label outcome in
     let draft = settle preview outcome body in
-    let delivery = Draft.delivery draft in
+    let delivery = delivered draft in
     let speaks, answer = match projection with
       | B.Connector_text _ -> true, true
       | B.Connector_waiting_text _ -> true, false
@@ -2917,13 +2948,18 @@ let test_connector_delivery_decisions () =
       (delivery.selected_response = (if speaks then Some (observed 2) else None));
     check bool (label ^ " rates only an answer") true
       (delivery.answer_turn = (if answer then Some turn_ref else None));
+    check bool (label ^ " shows the channel all of it") true
+      (delivery.shown = delivery.projection);
+    check bool (label ^ " passes a reviewer only as an answer") true
+      ((Draft.delivery ~reviewed:true draft).shown
+       = (if answer then Some projection else None));
     let retry = draft |> Draft.attempt_restarted |> Draft.attempt_restarted in
     check bool (label ^ " a retry cannot reuse media") true
-      (let retired = Draft.delivery retry in
+      (let retired = delivered retry in
        retired.media = Omit_media && retired.projection = delivery.projection
        && retired.selected_response = delivery.selected_response
        && retired.answer_turn = delivery.answer_turn);
-    let next = settle retry O.No_visible_reply "" |> Draft.delivery in
+    let next = settle retry O.No_visible_reply "" |> delivered in
     check bool (label ^ " the next settlement can own a new file") true
       (next.media = Include_media && next.projection = Some B.Connector_no_visible_reply
        && next.answer_turn = None && next.selected_response = None)
@@ -2941,23 +2977,23 @@ let test_connector_delivery_decisions () =
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in
   check bool "a whitespace-only server stream cannot own the answer" true
-    (Draft.selected_response blank = None && Draft.final blank = None);
+    ((delivered blank).selected_response = None && (delivered blank).projection = None);
   let unscoped draft reply =
     Draft.settle draft { Masc.Keeper_chat_events.reply; turn_ref; turn_outcome = O.Visible_reply;
                          terminal_stream_scope = None } in
   let adopted = unscoped preview (text ^ "more") in
-  let delivery = Draft.delivery adopted in
+  let delivery = delivered adopted in
   check bool "the provider prefix is eligible without selecting the response" true
     (delivery.selected_response = None && delivery.prefix_response = Some (observed 2));
   List.iter (fun inactive ->
     check bool "retiring a prefix cannot make it current a second time" true
-      ((Draft.delivery (Draft.append_text inactive ~response:(observed 2) text)).prefix_response = None))
+      ((delivered (Draft.append_text inactive ~response:(observed 2) text)).prefix_response = None))
     [ Draft.attempt_restarted adopted; Draft.tool_call_started adopted
     ; Draft.append_text adopted ~response:(observed 3) text ];
   check bool "only complete server replay is eligible" true
-    ((Draft.delivery (unscoped (server text) (text ^ "more"))).prefix_response = None
-     && (Draft.delivery (unscoped (server text) text)).prefix_response = Some Server_text);
-  let live = Draft.delivery (server text) in
+    ((delivered (unscoped (server text) (text ^ "more"))).prefix_response = None
+     && (delivered (unscoped (server text) text)).prefix_response = Some Server_text);
+  let live = delivered (server text) in
   check bool "unsettled server text has no media or rating" true
     (live.projection = Some (B.Connector_text text) && live.media = Omit_media
      && live.answer_turn = None && live.selected_response = Some Server_text)
@@ -2993,7 +3029,7 @@ let test_draft_answer_turn_names_only_an_answer () =
       ; terminal_stream_scope = None
       }
   in
-  let turn_of draft = Option.map Ids.Turn_ref.to_string (Draft.answer_turn draft) in
+  let turn_of draft = Option.map Ids.Turn_ref.to_string (delivered draft).answer_turn in
   check (option string) "an answer names its turn"
     (Some (Ids.Turn_ref.to_string turn))
     (turn_of (settled Masc.Keeper_turn_outcome.Visible_reply));
@@ -3430,6 +3466,8 @@ let () =
             test_cancelled_draft_cleanup_reports_unsent_media
         ; test_case "a missing-file notice cannot follow a reviewed answer" `Quick
             test_missing_file_after_review
+        ; test_case "a review hides an image of this server" `Quick
+            test_review_hides_an_image_of_this_server
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

@@ -27,6 +27,12 @@ val embed : t -> Discord_rest_client.embed -> unit
 (** A text-derived image or link can only add a remote embed. It cannot
     authorize an upload of local bytes. *)
 
+val keep_private : t -> string -> unit
+(** A stored file that the reply does not carry. A reviewer never sees the
+    reference, nor that of any file added above. *)
+
+val private_refs : t -> string list
+
 val project : t -> reply_to_message_id:string option -> string -> string
 (** Replace supported figures with their accessible message text and
     queue their files in this attempt. Invoke once at settlement. *)

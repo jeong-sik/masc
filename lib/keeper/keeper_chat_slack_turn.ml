@@ -78,7 +78,8 @@ let discard_stream t ~failure =
 (* What the run leaves for the channel. Every field but [prepared] is read
    before the reviewer, who can suspend, sees it. *)
 type outgoing =
-  { projection : Chat.connector_projection option
+  { shown : Chat.connector_projection option
+      (* What [Draft.delivery] shows, with its credentials redacted. *)
   ; blocks : Blocks.described_block list
   ; prepared : Keeper_chat_reply_media.preparation Lazy.t
       (* Resolved and masked once: the upload reuses the exact reviewed files. *)
@@ -91,27 +92,21 @@ let has_words = function
 ;;
 
 let outgoing t (final : Draft.delivery) =
-  let projection =
-    match final.projection with
-    | Some (Chat.Connector_status _ | Chat.Connector_text _ | Chat.Connector_waiting_text _)
-      when reviewing t && Option.is_none final.answer_turn ->
-      (* A server reconciliation without settled reply details, or a
-         status for a waiting turn, belongs to the operator. A checkpoint
-         can still carry files that only this attempt knows about. *)
-      None
+  let shown =
+    match final.shown with
     | Some (Chat.Connector_text text) ->
       Some (Chat.Connector_text (Keeper_chat_slack_text.redact text))
     | Some (Chat.Connector_waiting_text text) ->
       Some (Chat.Connector_waiting_text (Keeper_chat_slack_text.redact text))
-    | Some (Chat.Connector_status _ | Chat.Connector_no_visible_reply) | None ->
-      final.projection
+    | (Some (Chat.Connector_status _ | Chat.Connector_no_visible_reply) | None) as as_is ->
+      as_is
   in
   match final.media with
   | Laws.Omit_media ->
     Media.drop_files t.media ~because:"this outcome carries no reply media";
-    { projection; blocks = []; prepared = lazy (Ok []) }
+    { shown; blocks = []; prepared = lazy (Ok []) }
   | Laws.Include_media ->
-    { projection
+    { shown
     ; blocks = Media.blocks t.media
     ; prepared = lazy (Media.prepare t.media ~prepare_files:t.prepare_files)
     }
@@ -122,7 +117,7 @@ let ask_release t (final : Draft.delivery) out =
   | None -> Ok ()
   | Some review ->
     let text =
-      match out.projection with
+      match out.shown with
       | Some (Chat.Connector_text text | Chat.Connector_waiting_text text) -> text
       | Some (Chat.Connector_status _ | Chat.Connector_no_visible_reply) | None -> ""
     in
@@ -190,7 +185,7 @@ let send_media_alone t ~event_blocks ~send_files =
 let send t (final : Draft.delivery) out ~send_files =
   let event_blocks = List.map (fun (block : Blocks.described_block) -> block.wire) out.blocks in
   let send_files preview =
-    if has_words out.projection || not (List.is_empty event_blocks)
+    if has_words out.shown || not (List.is_empty event_blocks)
     then Receipt.await t.receipt preview;
     send_files preview
   in
@@ -199,7 +194,7 @@ let send t (final : Draft.delivery) out ~send_files =
       ~selected:final.prefix_response
       ~send_files:(fun preview -> ignore (send_files preview : bool))
   in
-  match out.projection with
+  match out.shown with
   | Some (Chat.Connector_text text) ->
     ( words text ~feedback:(feedback_buttons t final) ~answer:final.answer_turn
     , Words { is_answer = Option.is_some final.answer_turn } )
@@ -235,7 +230,7 @@ let settle_run t (final : Draft.delivery) out (sent, left) =
   (* A media-only answer needs all its files. For a text answer keep
      the text receipt independent of any missing supplementary file.
      A text that did not arrive says more than its missing files. *)
-  let files_only = not (has_words out.projection) in
+  let files_only = not (has_words out.shown) in
   let body = if files_only then with_media else sent in
   let needs_receipt, carries_answer =
     match left with
@@ -263,7 +258,7 @@ let settle_run t (final : Draft.delivery) out (sent, left) =
 
 let run_finished t =
   let edit_cards = Questions.withdraw t.questions ~outcome_label:"실행 종료로 취소됨" in
-  let final = Draft.delivery t.draft in
+  let final = Draft.delivery ~reviewed:(reviewing t) t.draft in
   let out = outgoing t final in
   let send_files preview =
     match final.media with
@@ -272,7 +267,7 @@ let run_finished t =
       false
     | Laws.Include_media ->
       Media.send_files t.media ~share:t.share ~receipt:t.receipt ~on_upload:t.on_upload
-        ~required:(not (has_words out.projection))
+        ~required:(not (has_words out.shown))
         ~preview ~before_send:edit_cards out.prepared
   in
   settle_run t final out
@@ -373,7 +368,7 @@ let tool_started t event =
 
 let reply_decided t (details : Events.reply_details) =
   t.draft <- Draft.settle t.draft details;
-  let final = Draft.delivery t.draft in
+  let final = Draft.delivery ~reviewed:(reviewing t) t.draft in
   (* The final response can be selected without a delta of its own. *)
   (match Live.stream t.live, details.terminal_stream_scope with
    | Stream.Unconfirmed_preview { response = Some response; _ }, Some _ ->

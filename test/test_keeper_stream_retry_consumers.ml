@@ -76,9 +76,12 @@ let test_slack failure () =
   let delivered = ref [] in
   let diagnostics = ref 0 in
   let outcomes = consume fixture (fun events settle ->
-    Masc.Keeper_chat_slack.For_testing.adapter_loop ~keeper_name:"slack-keeper" ~events
-      ~send_plain:(fun ~content:_ -> incr diagnostics; Ok ())
-      ~send_blocks:(fun ~content ~blocks:_ -> delivered := content :: !delivered; Ok ())
+    Masc.Keeper_chat_slack_turn.run ~keeper_name:"slack-keeper" ~mentionable:[] ~events
+      ~send_plain:(fun ~on_post:_ ~content:_ -> incr diagnostics; Ok ())
+      ~send_blocks:(fun ~on_post:_ ~content ~blocks:_ ->
+        delivered := content :: !delivered; Ok ())
+      ~approval_pending:(fun ~tool_call_id:_ ~approval_id:_ -> false)
+      ~post_approval:(fun ~pending:_ -> None)
       ~on_send_result:(fun result ->
         check (list string) "the next answer is delivered before settlement" [answer] !delivered;
         settle result)

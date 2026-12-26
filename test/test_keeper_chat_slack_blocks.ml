@@ -1,11 +1,9 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let test_link_block_renders_section () =
   let json =
-    S.link_block_json ~url:"https://example.com"
+    Masc.Keeper_chat_slack_blocks.link_block_json ~url:"https://example.com"
       ~title:"Example" ~description:(Some "A description")
   in
   let s = json_string json in
@@ -17,11 +15,11 @@ let test_link_block_renders_section () =
 let test_escape_mrkdwn_control_chars () =
   check string "control chars escaped"
     "&lt;@U123&gt; &amp; &lt;b&gt;"
-    (S.escape_mrkdwn_text "<@U123> & <b>")
+    (Masc.Keeper_chat_slack_text.escape_mrkdwn_text "<@U123> & <b>")
 
 let test_link_block_escapes_mrkdwn_fields () =
   let json =
-    S.link_block_json ~url:"https://example.com/?a=1&b=2"
+    Masc.Keeper_chat_slack_blocks.link_block_json ~url:"https://example.com/?a=1&b=2"
       ~title:"<@U123> & title" ~description:(Some "a > b")
   in
   let s = json_string json in
@@ -39,10 +37,10 @@ let test_cut_counts_utf_16_units () =
 
 let test_limit_blocks_adds_visible_omission_notice () =
   let mk_block n =
-    S.link_block_json ~url:(Printf.sprintf "https://example.com/%d" n)
+    Masc.Keeper_chat_slack_blocks.link_block_json ~url:(Printf.sprintf "https://example.com/%d" n)
       ~title:(Printf.sprintf "item %d" n) ~description:None
   in
-  let blocks = List.init 55 mk_block |> S.limit_blocks_for_slack in
+  let blocks = List.init 55 mk_block |> Masc.Keeper_chat_slack_blocks.limit_blocks_for_slack in
   check int "max 50 blocks" 50 (List.length blocks);
   let last = List.nth blocks 49 |> json_string in
   check bool "visible omission notice" true
@@ -50,8 +48,11 @@ let test_limit_blocks_adds_visible_omission_notice () =
 
 (* ── content_blocks_of_text ─────────────────────────────────────── *)
 
+let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
+  Masc.Keeper_chat_slack_blocks.content_blocks_of_text ~allow_subteam ~mentionable text
+
 let test_content_blocks_use_native_markdown_for_plain_text () =
-  let blocks = S.content_blocks_of_text "> quoted\n\n**just plain text**\n<@U123> <!channel>" in
+  let blocks = content_blocks_of_text "> quoted\n\n**just plain text**\n<@U123> <!channel>" in
   check int "one markdown block" 1 (List.length blocks);
   let s = json_string (List.hd blocks) in
   check bool "native markdown block" true (contains s "\"type\":\"markdown\"");
@@ -65,7 +66,7 @@ let test_content_blocks_use_native_markdown_for_plain_text () =
 
 let test_content_blocks_keep_only_mentions_of_mentionable_people () =
   let block =
-    S.content_blocks_of_text ~mentionable:[ "U1" ]
+    content_blocks_of_text ~mentionable:[ "U1" ]
       "<@U1> <@U12> <@U1|one> `<@U1>` <!here> <@U1"
     |> List.hd
   in
@@ -76,7 +77,7 @@ let test_content_blocks_keep_only_mentions_of_mentionable_people () =
 let test_table_cells_use_the_same_mention_rules_as_prose () =
   let open Yojson.Safe.Util in
   let table = "| 담당 | 검토 |\n| --- | --- |\n| <@U1> | <@U2> |" in
-  match S.content_blocks_of_text ~mentionable:[ "U1" ] table with
+  match content_blocks_of_text ~mentionable:[ "U1" ] table with
   | [ block ] ->
     check string "mentions need Markdown" "markdown" (block |> member "type" |> to_string);
     check string "only U1 can be mentioned" "| 담당 | 검토 |\n| --- | --- |\n| <@U1> | &lt;@U2> |"
@@ -85,7 +86,7 @@ let test_table_cells_use_the_same_mention_rules_as_prose () =
 
 let test_content_blocks_keep_strict_subteam_mentions () =
   let block =
-    S.content_blocks_of_text ~mentionable:[ "U1" ]
+    content_blocks_of_text ~mentionable:[ "U1" ]
       "<!subteam^S01EXR354RF> <!subteam^S01EXR354RF|@fe> <!subteam^bad> <!subteam^S1|a b> <!subteam^S1|a&b> <!subteam^S1|a|b> <!here> <!channel> <!everyone>"
     |> List.hd
   in
@@ -93,7 +94,7 @@ let test_content_blocks_keep_strict_subteam_mentions () =
     "<!subteam^S01EXR354RF> <!subteam^S01EXR354RF|@fe> &lt;!subteam^bad> &lt;!subteam^S1|a b> &lt;!subteam^S1|a&b> &lt;!subteam^S1|a|b> &lt;!here> &lt;!channel> &lt;!everyone>"
     Yojson.Safe.Util.(block |> member "text" |> to_string);
   let suppressed =
-    S.content_blocks_of_text ~allow_subteam:false ~mentionable:[]
+    content_blocks_of_text ~allow_subteam:false ~mentionable:[]
       "<!subteam^S01EXR354RF>"
     |> List.hd
   in
@@ -107,7 +108,7 @@ let test_content_blocks_keep_strict_subteam_mentions () =
 
 let test_content_blocks_detects_markdown_image () =
   let blocks =
-    S.content_blocks_of_text "Hello ![alt text](https://example.com/img.png) world"
+    content_blocks_of_text "Hello ![alt text](https://example.com/img.png) world"
   in
   check int "markdown plus image block" 2 (List.length blocks);
   let s = json_string (List.nth blocks 1) in
@@ -117,7 +118,7 @@ let test_content_blocks_detects_markdown_image () =
   check bool "alt_text" true (contains s "\"alt_text\":\"alt text\"")
 
 let test_content_blocks_detects_bare_image_url () =
-  let blocks = S.content_blocks_of_text "https://example.com/photo.jpg" in
+  let blocks = content_blocks_of_text "https://example.com/photo.jpg" in
   check int "markdown plus image block" 2 (List.length blocks);
   let s = json_string (List.nth blocks 1) in
   check bool "type image" true (contains s "\"type\":\"image\"");
@@ -125,7 +126,7 @@ let test_content_blocks_detects_bare_image_url () =
     (contains s "\"image_url\":\"https://example.com/photo.jpg\"")
 
 let test_content_blocks_detects_link () =
-  let blocks = S.content_blocks_of_text "https://example.com/page" in
+  let blocks = content_blocks_of_text "https://example.com/page" in
   check int "one block" 1 (List.length blocks);
   let s = json_string (List.hd blocks) in
   check bool "type markdown" true (contains s "\"type\":\"markdown\"");
@@ -133,19 +134,19 @@ let test_content_blocks_detects_link () =
     (contains s "https://example.com/page")
 
 let test_content_blocks_detects_code () =
-  let blocks = S.content_blocks_of_text "```ocaml\nlet x = 1 + 2\n```" in
+  let blocks = content_blocks_of_text "```ocaml\nlet x = 1 + 2\n```" in
   check int "one code block" 1 (List.length blocks);
   let s = json_string (List.hd blocks) in
   check bool "code block text" true (contains s "```ocaml")
 
 let test_content_blocks_detects_mermaid () =
-  let blocks = S.content_blocks_of_text "```mermaid\nflowchart TD\nA-->B\n```" in
+  let blocks = content_blocks_of_text "```mermaid\nflowchart TD\nA-->B\n```" in
   check int "one mermaid block" 1 (List.length blocks);
   let s = json_string (List.hd blocks) in
   check bool "mermaid block text" true (contains s "```mermaid")
 
 let test_content_blocks_draw_a_chart_after_the_text () =
-  let blocks = S.content_blocks_of_text ("Sales went up.\n\n" ^ sales_chart_fence) in
+  let blocks = content_blocks_of_text ("Sales went up.\n\n" ^ sales_chart_fence) in
   check (list string) "the text, then the chart"
     [ "markdown"; "data_visualization" ]
     (List.map
@@ -166,9 +167,9 @@ let test_chart_descriptions_do_not_mention_people () =
 {"type":"bar","title":"Revenue","labels":["<@U123>"],"series":[{"label":"<!subteam^S456>","values":[9]}]}
 ```|} in
   let source = "For <@U123>\n\n" ^ chart in
-  let blocks = S.content_blocks_of_text ~mentionable source in
+  let blocks = content_blocks_of_text ~mentionable source in
   let content = Masc.Keeper_chat_slack_chart.fallback_text source in
-  let wire = S.build_message_body ~allow_subteam:true ~mentionable
+  let wire = Masc.Keeper_chat_slack_post.build_message_body ~allow_subteam:true ~mentionable
       ~channel:"C1" ~content ~blocks () |> Yojson.Safe.from_string in
   let text = wire |> member "text" |> to_string in
   check string "the description is readable and addresses nobody"
@@ -178,7 +179,7 @@ let test_chart_descriptions_do_not_mention_people () =
 
 let test_content_blocks_mixed_content () =
   let blocks =
-    S.content_blocks_of_text
+    content_blocks_of_text
       "Check this out\nhttps://example.com/page\n![diagram](https://example.com/diagram.png)\nignore me"
   in
   check int "two blocks" 2 (List.length blocks)
@@ -186,7 +187,7 @@ let test_content_blocks_mixed_content () =
 let test_content_blocks_redacts_text_derived_image_secrets () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
   let blocks =
-    S.content_blocks_of_text
+    content_blocks_of_text
       (Printf.sprintf "![%s](https://example.com/diagram.png?token=%s)"
          secret secret)
   in
@@ -197,7 +198,7 @@ let test_content_blocks_redacts_text_derived_image_secrets () =
 
 let test_content_blocks_keeps_standard_markdown_contract_for_credential_url () =
   let blocks =
-    S.content_blocks_of_text "https://user:pass@example.com/diagram.png"
+    content_blocks_of_text "https://user:pass@example.com/diagram.png"
   in
   check int "no image block for credential URL" 1 (List.length blocks);
   check bool "remaining block is markdown" true
@@ -205,11 +206,12 @@ let test_content_blocks_keeps_standard_markdown_contract_for_credential_url () =
 
 let test_final_message_blocks_merges_text_and_event_blocks () =
   let event_block =
-    S.link_block_json ~url:"https://event.example.com"
+    Masc.Keeper_chat_slack_blocks.link_block_json ~url:"https://event.example.com"
       ~title:"event" ~description:None
   in
   let blocks =
-    S.final_message_blocks
+    Masc.Keeper_chat_slack_blocks.final_message_blocks ~base_url:None
+      ~expand_images:true ~allow_subteam:true ~mentionable:[]
       ~content:"https://example.com/photo.jpg"
       ~event_blocks:[ event_block ]
   in
@@ -223,7 +225,7 @@ let test_final_message_blocks_merges_text_and_event_blocks () =
 
 let test_message_blocks_render_visible_stable_mentions () =
   let blocks =
-    S.message_blocks_of_text ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
+    Masc.Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
       "**PR report** <@U060QL6SV1V> <!subteam^S01EXR354RF> raw <@U_UNTRUSTED> <!here>"
   in
   check int "mention plus markdown" 2 (List.length blocks);

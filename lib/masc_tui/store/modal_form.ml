@@ -297,6 +297,7 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
+    | Nav.Keeper_group_create_form -> Keeper_group_form.fields
     | Nav.Ma_keeper_create_form ->
         [
           {
@@ -919,6 +920,7 @@ let inline_modal_for kind =
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
     | Nav.Ma_provider_verify_form _
+    | Nav.Keeper_group_create_form
     | Nav.Ma_keeper_create_form
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
@@ -1009,7 +1011,8 @@ let modal_field_multiline (field : Model.modal_form_field) =
   | key -> (
       match Discord_reply_store.field_of_key key with
       | Some Discord_reply_store.Content -> true
-      | Some Discord_reply_store.Delivery | None -> false)
+      | Some Discord_reply_store.Delivery -> false
+      | None -> Keeper_group_form.multiline key)
 
 let modal_field_help ~key =
   match key with
@@ -1205,7 +1208,8 @@ let modal_field_help ~key =
             (Say.make
                ~ko:"files: 파일로 첨부 | voice: 음성 파일 1개를 음성 메시지로(글 없음)"
                ~en:"files: attach as files | voice: one sound file as a voice message, no text")
-      | Some Discord_reply_store.Content | None -> None)
+      | Some Discord_reply_store.Content -> None
+      | None -> Keeper_group_form.help key)
 
 let modal_field_value ~key modal = String.trim (modal_field_raw_value ~key modal)
 

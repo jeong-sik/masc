@@ -83,6 +83,7 @@ let describe_corruption = function
 let describe_read_error = function
   | I.Unreadable _ -> "unreadable"
   | I.Corrupt { reason; _ } -> "corrupt:" ^ describe_corruption reason
+  | I.Under_longer_name _ -> "under_longer_name"
 ;;
 
 let describe_write_error = function
@@ -465,6 +466,37 @@ let corrupt_records () =
     Alcotest.(check (option string)) "the members in the other order" (Some "/stores/one") (read_ok located))
 ;;
 
+(* macOS shows a folder of its data volume under two names. The record goes by
+   the shorter one, and a record that was written for the longer one is neither
+   read nor taken for none. The case runs where the volume is. *)
+let record_of_the_longer_macos_name_is_not_absent () =
+  let volume = "/System/Volumes/Data" in
+  if not (Sys.file_exists volume) then Alcotest.skip ();
+  with_dirs (fun dirs ->
+    let base = Unix.realpath dirs.base in
+    let longer = volume ^ base in
+    if not (Sys.file_exists longer) then Alcotest.skip ();
+    let located = locate_in dirs ~base_path:longer in
+    let record = I.file_path (record_of located) in
+    Alcotest.(check string)
+      "one record for both names"
+      (I.file_path (record_of (locate_in dirs ~base_path:base)))
+      record;
+    mkdir_config dirs;
+    let old_name = "authz-install-" ^ String.sub (Agent_core_sha256.hex longer) 0 16 ^ ".json" in
+    write_file (Filename.concat dirs.config old_name) "";
+    (match I.read located with
+     | Error (I.Under_longer_name { path; base_path; new_path; new_base_path }) ->
+       Alcotest.(check (list string))
+         "the record that is there, and what makes it right"
+         [ old_name; longer; Filename.basename record; base ]
+         [ Filename.basename path; base_path; Filename.basename new_path; new_base_path ]
+     | Error error -> Alcotest.failf "refused as %s" (describe_read_error error)
+     | Ok _ -> Alcotest.fail "the record was taken for none");
+    write_ok located ~external_store:"/stores/one";
+    Alcotest.(check (option string)) "its own record decides" (Some "/stores/one") (read_ok located))
+;;
+
 let leftover_temporary_file_is_not_a_record () =
   with_dirs (fun dirs ->
     let located = locate_in dirs ~base_path:dirs.base in
@@ -571,6 +603,10 @@ let () =
         ; Alcotest.test_case "unreadable file" `Quick unreadable_file
         ; Alcotest.test_case "config directory is a file" `Quick config_dir_that_is_a_file
         ; Alcotest.test_case "corrupt records" `Quick corrupt_records
+        ; Alcotest.test_case
+            "record of the longer macOS name"
+            `Quick
+            record_of_the_longer_macos_name_is_not_absent
         ; Alcotest.test_case "leftover temporary file" `Quick leftover_temporary_file_is_not_a_record
         ] )
     ; ( "config directory"

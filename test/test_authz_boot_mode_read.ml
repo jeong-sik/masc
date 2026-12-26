@@ -287,123 +287,58 @@ let test_install_record_lost () =
     write_config dirs {|{}|};
     Sys.remove (install_record_file dirs);
     (* Row 8: the log made Multi_account and the high-water mark is absent. *)
-    check_decision "row 8" (Read.Stop Read.Authorization_uncertain) dirs;
-    match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
-    | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
-      Alcotest.fail "missing install record booted"
-    | Error (first, rest) ->
-      Alcotest.(check bool)
-        "default refusal keeps no-recovery wording when no data-volume record exists"
-        true
-        (String_util.contains_substring first "no recovery procedure");
-      Alcotest.(check bool)
-        "detail explains missing external store"
-        true
-        (List.exists
-           (fun line -> String_util.contains_substring line "no external store answers")
-           rest))
+    check_decision "row 8" (Read.Stop Read.Authorization_uncertain) dirs)
 ;;
 
-(* On macOS, a workspace originally bootstrapped under [/System/Volumes/Data/...]
-   is refused when booted under its short path because the install record is
-   named after the long path. The refusal must not claim there is no recovery
-   procedure: it names the old record file and the two update steps (base_path
-   and target filename), and following those two steps lets boot succeed
-   without moving the external store. *)
-let test_macos_data_volume_install_record () =
+(* macOS has a second, longer name for a folder of its data volume, and a
+   workspace that was set up under it has its install record in the file of that
+   name. It is not a new workspace, also when its log is gone. The case runs
+   where the volume is. *)
+let test_record_under_the_longer_macos_name () =
   let volume = "/System/Volumes/Data" in
   if not (Sys.file_exists volume) then Alcotest.skip ();
   with_dirs (fun dirs ->
-    let short_base = Unix.realpath dirs.base in
-    let long_base = volume ^ short_base in
-    if not (Sys.file_exists long_base) then Alcotest.skip ();
-    (match
-       Authz_bootstrap.fresh_bootstrap
-         { Authz_bootstrap.base_path = long_base
-         ; config_dir = Some dirs.config
-         ; external_store = dirs.store
-         ; workspace_id = workspace
-         ; now_ms = (fun () -> at_ms)
-         }
-     with
-     | Ok _ -> ()
-     | Error error ->
-       Alcotest.failf "long-path bootstrap refused: %s" (Authz_bootstrap.error_to_string error));
+    let base = Unix.realpath dirs.base in
+    let longer = volume ^ base in
+    if not (Sys.file_exists longer) then Alcotest.skip ();
+    bootstrap dirs;
     write_config dirs {|{}|};
-    let old_record_file =
-      match I.locate ~config_dir:(Some dirs.config) ~base_path:long_base with
-      | Ok (I.Located record) -> I.file_path record
-      | Ok I.No_config_dir -> Alcotest.fail "config dir is known"
-      | Error error -> Alcotest.fail (I.locate_error_to_string error)
+    let record = install_record_file dirs in
+    let old_name = "authz-install-" ^ String.sub (Agent_core_sha256.hex longer) 0 16 ^ ".json" in
+    let old_record = Filename.concat dirs.config old_name in
+    let write_record file base_path =
+      write_file
+        file
+        (Yojson.Safe.to_string
+           (`Assoc [ "base_path", `String base_path; "external_store", `String dirs.store ]))
     in
-    let new_record_file = install_record_file dirs in
-    Alcotest.(check bool)
-      "long and short install records have distinct filenames"
-      true
-      (not (String.equal old_record_file new_record_file));
-    check_decision "short path sees Authorization_uncertain" (Read.Stop Read.Authorization_uncertain) dirs;
-    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
-     | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
-       Alcotest.fail "short path booted without updated install record"
-     | Error (first, rest) ->
-       Alcotest.(check bool)
-         "refusal does not falsely claim no recovery procedure"
-         false
-         (String_util.contains_substring first "no recovery procedure");
-       Alcotest.(check bool)
-         "refusal keeps AuthorizationUncertain tag"
-         true
-         (String_util.contains_substring first "AuthorizationUncertain");
-       let detail = String.concat "\n" rest in
-       Alcotest.(check bool) "names old record file" true (String_util.contains_substring detail old_record_file);
-       Alcotest.(check bool) "names short base_path" true (String_util.contains_substring detail short_base);
-       Alcotest.(check bool) "names target record file" true (String_util.contains_substring detail new_record_file));
-    (* If a short-path install record already exists (pointing to a missing store),
-       do not offer the long-path migration message. *)
-    let missing_store = Filename.concat (Filename.dirname dirs.store) "missing.jsonl" in
-    write_file
-      new_record_file
-      (Yojson.Safe.to_string
-         (`Assoc [ "base_path", `String short_base; "external_store", `String missing_store ])
-       ^ "\n");
-    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
-     | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
-       Alcotest.fail "missing store booted"
-     | Error (first, _rest) ->
-       Alcotest.(check bool)
-         "existing short record falls back to default message"
-         true
-         (String_util.contains_substring first "no recovery procedure"));
-    Sys.remove new_record_file;
-    (* Perform the exact two-step recovery: rewrite base_path to short_base,
-       keep external_store unchanged, and rename old_record_file to new_record_file. *)
-    let old_text = In_channel.with_open_bin old_record_file In_channel.input_all in
-    let store_from_old =
-      match Yojson.Safe.from_string old_text with
-      | `Assoc fields ->
-        (match List.assoc_opt "external_store" fields with
-         | Some (`String store) -> store
-         | Some _ | None -> Alcotest.fail "old install record missing external_store")
-      | _ -> Alcotest.fail "old install record is not a JSON object"
-    in
-    write_file
-      new_record_file
-      (Yojson.Safe.to_string
-         (`Assoc [ "base_path", `String short_base; "external_store", `String store_from_old ])
-       ^ "\n");
-    Sys.remove old_record_file;
-    match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
-    | Error (first, rest) ->
-      Alcotest.failf
-        "boot still refused after two-step recovery: %s"
-        (String.concat "; " (first :: rest))
-    | Ok (Read.Needs_auto_bootstrap _) ->
-      Alcotest.fail "boot asked for auto bootstrap after recovery"
-    | Ok (Read.Multi_account multi_account) ->
-      Alcotest.(check string)
-        "external store opens in place without moving it"
-        (Unix.realpath dirs.store)
-        (Unix.realpath (Read.multi_account_external_store multi_account)))
+    Sys.remove record;
+    write_record old_record longer;
+    check_decision "with the log" (Read.Stop Read.Authorization_uncertain) dirs;
+    let log = L.path_of_base_path ~base_path:dirs.base in
+    let kept = Filename.concat (Filename.dirname dirs.base) "kept.jsonl" in
+    Sys.rename log kept;
+    check_refused_by "without the log" store_unreadable dirs;
+    (match
+       Authz_activation.auto_bootstrap
+         ~base_path:dirs.base
+         ~config_dir:(Some dirs.config)
+         ~external_store:None
+         ~operator_keepers:[]
+         ~now_ms:(fun () -> at_ms)
+     with
+     | Ok (_ : Authz_activation.auto_bootstrapped) ->
+       Alcotest.fail "a first administrator was made a second time"
+     | Error (_ : Authz_activation.auto_bootstrap_error) -> ());
+    Alcotest.(check (list string))
+      "the old record is alone, with no second store beside it"
+      [ old_name ]
+      (Array.to_list (Sys.readdir dirs.config));
+    Sys.rename kept log;
+    (* What the refusal tells the person to do. *)
+    Sys.remove old_record;
+    write_record record base;
+    check_decision "with the record under the shorter name" Read.Boot_multi_account dirs)
 ;;
 
 (* Row 1 again once the log, the store and the install record are deleted and
@@ -887,9 +822,9 @@ let () =
         ; Alcotest.test_case "restored before bootstrap" `Quick test_restored_before_bootstrap
         ; Alcotest.test_case "install record lost" `Quick test_install_record_lost
         ; Alcotest.test_case
-            "macos /System/Volumes/Data install record recovery"
+            "record under the longer macOS name"
             `Quick
-            test_macos_data_volume_install_record
+            test_record_under_the_longer_macos_name
         ; Alcotest.test_case "everything deleted" `Quick test_everything_deleted
         ; Alcotest.test_case "turned off" `Quick test_turned_off
         ; Alcotest.test_case "config dir others can write" `Quick test_unreadable_config_dir

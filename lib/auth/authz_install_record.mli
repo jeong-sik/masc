@@ -12,8 +12,10 @@
     external store holds or when a boot reads the record.
 
     {b File.} [<config dir>/authz-install-<16 hex>.json]. The hex is the start
-    of the SHA-256 of the canonical base path ([Unix.realpath]), so two base
-    paths of one user have two files. The file holds two members, the
+    of the SHA-256 of the canonical base path: its realpath, by the shorter of
+    the two names that macOS can have for it
+    ({!Workspace_root.without_data_volume}). So one base path has one file and
+    two base paths of one user have two. The file holds two members, the
     canonical base path and the path of the external store, a {!Store_path.t}.
     The reader compares the base path, so a file that was written for another
     base path and is read for this one is {!Corrupt}.
@@ -41,16 +43,17 @@
     design 8.4 says that a party who can write both the config directory and
     the base path is not stopped.
 
-    {b Read.} {!read} gives [None] in two cases: the file is not there, or the
-    config directory is not there and no component of its path is a dangling
+    {b Read.} {!read} gives [None] in two cases: the file is not there and none
+    is there for the longer name of the same folder ({!Under_longer_name}), or
+    the config directory is not there and no component of its path is a dangling
     symbolic link. A dangling symbolic link on the way to the config
     directory, a symbolic link as the file, a directory, a file with a second
     hard link, a file that another user owns, a config directory that fails
     the test above, and any read error are {!Unreadable}. A file that is there
     is {!Corrupt} when its text is not JSON, when it does not hold exactly the
     two members as strings, when its base path is not this one, or when its
-    store path is not a {!Store_path.t}. A caller never treats either as an
-    absent record. The file is read with the owner-checked
+    store path is not a {!Store_path.t}. A caller never treats any of the three
+    as an absent record. The file is read with the owner-checked
     read of [Fs_compat], which checks the file and its directory before and
     after the read ([Fs_compat.load_owned_regular_file_with_snapshot]). Design
     8.4 reads the record for a [Fresh_bootstrap], and the boot reads it on
@@ -151,6 +154,18 @@ type read_error =
       { path : string
       ; reason : corruption
       }
+  | Under_longer_name of
+      { path : string
+      ; base_path : string
+      ; new_path : string
+      ; new_base_path : string
+      }
+      (** The base path has no record of its own, and [path] is the file for
+          [base_path], the longer name macOS has for the same folder
+          ({!Workspace_root.data_volume_name}). masc went by that name when a
+          workspace was given by it, so the workspace is set up. The record is
+          right again once its base path is [new_base_path] and its file is
+          [new_path]. *)
 
 (** The path of the external store the record names, or [None] when there is
     no record. *)

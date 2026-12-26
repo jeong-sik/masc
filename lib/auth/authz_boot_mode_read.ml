@@ -221,78 +221,6 @@ let rewound_files ~base_path ~config_dir =
        ])
 ;;
 
-(* macOS shows its data volume under two names ([/Users/x] and
-   [/System/Volumes/Data/Users/x]). A workspace bootstrapped under the long
-   name before [Workspace_root] shortened it has its install record under that
-   long name, so a boot on the short name sees [Absent]. Check whether the long
-   name holds a valid install record for the same directory so the refusal can
-   name that file and the two steps that update it instead of saying there is
-   no recovery procedure. *)
-let data_volume = "/System/Volumes/Data"
-
-type data_volume_record =
-  { old_file : string
-  ; new_file : string
-  ; old_base_path : string
-  ; new_base_path : string
-  }
-
-let same_directory a b =
-  match Unix.stat a, Unix.stat b with
-  | st_a, st_b ->
-    Int.equal st_a.Unix.st_dev st_b.Unix.st_dev
-    && Int.equal st_a.Unix.st_ino st_b.Unix.st_ino
-  | exception Unix.Unix_error _ -> false
-;;
-
-let data_volume_install_record ~base_path ~config_dir =
-  match I.locate ~config_dir ~base_path with
-  | Error (_ : I.locate_error) | Ok I.No_config_dir -> None
-  | Ok (I.Located short_record) ->
-    (match I.read (I.Located short_record) with
-     | Ok (Some (_ : I.Store_path.t)) | Error (_ : I.read_error) -> None
-     | Ok None ->
-       (match Unix.realpath base_path with
-        | exception Unix.Unix_error _ -> None
-        | short_base_path ->
-          if
-            String.equal short_base_path data_volume
-            || String.starts_with ~prefix:(data_volume ^ "/") short_base_path
-          then None
-          else (
-            let long_base_path = data_volume ^ short_base_path in
-            if not (same_directory short_base_path long_base_path)
-            then None
-            else (
-              match Unix.realpath long_base_path with
-              | exception Unix.Unix_error _ -> None
-              | long_canonical when not (String.equal long_canonical long_base_path) -> None
-              | long_canonical ->
-                (match I.locate ~config_dir ~base_path:long_canonical with
-                 | Error (_ : I.locate_error) | Ok I.No_config_dir -> None
-                 | Ok (I.Located long_record) ->
-                   let old_file = I.file_path long_record in
-                   let new_file = I.file_path short_record in
-                   if String.equal old_file new_file
-                   then None
-                   else (
-                     match I.read (I.Located long_record) with
-                     | Ok (Some (_ : I.Store_path.t)) ->
-                       Some
-                         { old_file
-                         ; new_file
-                         ; old_base_path = long_canonical
-                         ; new_base_path = short_base_path
-                         }
-                     | Ok None | Error (_ : I.read_error) -> None))))))
-;;
-
-let authorization_uncertain_default =
-  "the authorization log made Multi_account and the external store does not confirm it \
-   (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
-   build has no recovery procedure that makes them agree"
-;;
-
 let messages ~base_path ~config_dir (input : B.input) = function
   | Refuse (first, rest) ->
     let files =
@@ -305,24 +233,17 @@ let messages ~base_path ~config_dir (input : B.input) = function
     in
     B.refusal_to_string first, List.map B.refusal_to_string rest @ files
   | Authorization_uncertain ->
-    (match input.high_water with
-     | B.Judged H.Absent ->
-       (match data_volume_install_record ~base_path ~config_dir with
-        | Some { old_file; new_file; old_base_path; new_base_path } ->
-          ( "the authorization log made Multi_account and the install record for this workspace \
-             still names its macOS /System/Volumes/Data path (AuthorizationUncertain); no server \
-             serves the workspace until the install record is updated to the short path"
-          , [ Printf.sprintf
-                "found the install record %s for %s; set its \"base_path\" to %s and rename it \
-                 to %s (keep \"external_store\" unchanged)"
-                old_file
-                old_base_path
-                new_base_path
-                new_file
-            ] )
-        | None -> authorization_uncertain_default, high_water_detail input.high_water)
-     | B.Store_unreadable _ | B.Judged (H.Mismatch _ | H.Matches) ->
-       authorization_uncertain_default, high_water_detail input.high_water)
+    let first =
+      match input.high_water with
+      | B.Store_unreadable (_ : string) ->
+        "the authorization log made Multi_account and the external store that has to confirm it \
+         cannot be read (AuthorizationUncertain); no server serves the workspace until it can be"
+      | B.Judged (_ : H.t) ->
+        "the authorization log made Multi_account and the external store does not confirm it \
+         (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
+         build has no recovery procedure that makes them agree"
+    in
+    first, high_water_detail input.high_water
 ;;
 
 type multi_account =

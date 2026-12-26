@@ -64,11 +64,9 @@ val refused_line : base_path:string -> Authz_boot_mode.refusal -> string
 
 (** One line per reason, the first apart, so a stop always has a reason. An
     {!Authorization_uncertain} stop also says what the high-water mark
-    found; when no install record exists for [base_path] and one exists under
-    [/System/Volumes/Data] for the same directory, it names that record and how
-    to update it to the short path. A person puts right by hand a base path
-    that was rewound to before its bootstrap, so that stop also names the
-    external store and what to restore with it. *)
+    found. A person puts right by hand a base path that was rewound to before
+    its bootstrap, so that stop also names the external store and what to
+    restore with it. *)
 val messages
   :  base_path:string
   -> config_dir:string option

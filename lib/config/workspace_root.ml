@@ -102,19 +102,24 @@ let holds_config dir =
    is a link into the volume, so its realpath is already the long name. *)
 let data_volume = "/System/Volumes/Data"
 
+let has_two_names short =
+  match Unix.realpath short, Unix.stat short, Unix.stat (data_volume ^ short) with
+  | canonical, short_stat, long_stat ->
+    String.equal canonical short
+    && Int.equal short_stat.Unix.st_dev long_stat.Unix.st_dev
+    && Int.equal short_stat.Unix.st_ino long_stat.Unix.st_ino
+  | exception Unix.Unix_error _ -> false
+
 let without_data_volume path =
   if not (String.starts_with ~prefix:(data_volume ^ "/") path)
   then path
   else (
     let prefix = String.length data_volume in
     let short = String.sub path prefix (String.length path - prefix) in
-    match Unix.realpath short, Unix.stat short, Unix.stat path with
-    | canonical, short_stat, long_stat
-      when String.equal canonical short
-           && Int.equal short_stat.Unix.st_dev long_stat.Unix.st_dev
-           && Int.equal short_stat.Unix.st_ino long_stat.Unix.st_ino -> short
-    | (_ : string), (_ : Unix.stats), (_ : Unix.stats) -> path
-    | exception Unix.Unix_error _ -> path)
+    if has_two_names short then short else path)
+
+let data_volume_name path =
+  if has_two_names path then Some (data_volume ^ path) else None
 
 let realpath path =
   match Unix.realpath path with

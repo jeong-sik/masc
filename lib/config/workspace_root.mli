@@ -79,4 +79,14 @@ val adopted_source : unit -> source option
 val source_label : source -> string
 (** Observational label for the health and startup diagnostics. *)
 
+val without_data_volume : string -> string
+(** macOS shows a folder of its data volume under two names, [/Users/x] and
+    [/System/Volumes/Data/Users/x], and [Unix.realpath] answers either one as it
+    was asked. This gives the shorter name of a realpath that has both, and any
+    other path as it is. *)
+
+val data_volume_name : string -> string option
+(** The longer name of a folder that has both, given by the shorter one. A file
+    outside the folder that is named after its path can still carry it. *)
+
 val error_message : error -> string

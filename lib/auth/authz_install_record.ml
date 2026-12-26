@@ -73,7 +73,7 @@ let locate ~config_dir ~base_path =
   | Some config_dir when Filename.is_relative config_dir ->
     Error (Config_dir_not_absolute { config_dir })
   | Some config_dir ->
-    (match Unix.realpath base_path with
+    (match Workspace_root.without_data_volume (Unix.realpath base_path) with
      | exception Unix.Unix_error (error, _, _) ->
        Error (Base_path_unresolved { base_path; detail = Unix.error_message error })
      | canonical_base_path ->
@@ -163,6 +163,12 @@ type read_error =
       { path : string
       ; reason : corruption
       }
+  | Under_longer_name of
+      { path : string
+      ; base_path : string
+      ; new_path : string
+      ; new_base_path : string
+      }
 
 let corruption_to_string = function
   | Not_json -> "the text is not JSON"
@@ -185,6 +191,16 @@ let read_error_to_string = function
     Printf.sprintf "the install record %s cannot be read: %s" path detail
   | Corrupt { path; reason } ->
     Printf.sprintf "the install record %s is corrupt: %s" path (corruption_to_string reason)
+  | Under_longer_name { path; base_path; new_path; new_base_path } ->
+    Printf.sprintf
+      "the install record %s gives this workspace the longer macOS name %s, and masc goes by %s: \
+       write that as its %s, keep its %s, and rename the file to %s"
+      path
+      base_path
+      new_base_path
+      base_path_member
+      external_store_member
+      new_path
 ;;
 
 (* Both members, nothing else. With exactly two members that carry the two
@@ -246,6 +262,27 @@ let check_config_dir dir =
     -> Error "it is not a directory"
 ;;
 
+(* No file has the name of this base path. One can have the longer name that
+   macOS has for the same folder: masc went by that name when it was given, and
+   a workspace that was set up then is not a new one. *)
+let absent_record t dir ~path =
+  match Workspace_root.data_volume_name t.canonical_base_path with
+  | None -> Ok None
+  | Some longer ->
+    let old_path = Filename.concat dir (file_name longer) in
+    (match Authz_presence.of_path old_path with
+     | Authz_presence.Not_there -> Ok None
+     | Authz_presence.Cannot_check detail -> Error (Unreadable { path = old_path; detail })
+     | Authz_presence.There ->
+       Error
+         (Under_longer_name
+            { path = old_path
+            ; base_path = longer
+            ; new_path = path
+            ; new_base_path = t.canonical_base_path
+            }))
+;;
+
 let read_file t dir =
   let path = Filename.concat dir (Filename.basename t.file) in
   match
@@ -255,7 +292,7 @@ let read_file t dir =
       ~ownership_root:dir
       path
   with
-  | Ok None -> Ok None
+  | Ok None -> absent_record t dir ~path
   | Error error ->
     Error (Unreadable { path; detail = Fs_compat.owned_regular_file_read_error_to_string error })
   | Ok (Some contents) ->

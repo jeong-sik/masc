@@ -265,19 +265,20 @@ let previous_observation ~store ~run_id ~(owner : Lane_addon_retained_binding.co
   let may_hold_it (fault : Lane_addon_retained_binding.retained_fault) =
     Lane_addon_retained_binding.owner_concerns ~id:owner.id ~source_path:owner.source_path fault.fault_owner
     && (match last, fault.fault_instance with
-        | Some (found, _), Some unreadable -> String.compare unreadable found > 0
+        | Some (found, _, _), Some unreadable -> String.compare unreadable found > 0
         | Some _, None | None, (Some _ | None) -> true) in
   let faults = observation_faults @ reading.Lane_addon_retained_binding.faults
     @ List.map Lane_addon_retained_binding.fault_of_unreadable stored.Lane_addon_store.unreadable in
   match List.find_opt may_hold_it faults, last with
   | Some fault, (Some _ | None) -> Error (Lane_addon_retained_binding.blocking_fault_detail fault)
   | None, None -> Ok None
-  | None, Some (instance_id, seq) ->
+  | None, Some (_, _, revision) when not (String.equal revision owner.revision) -> Ok None
+  | None, Some (instance_id, seq, _) ->
       let* output = Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes store in
       Ok (Some (instance_id, seq, output.rows))
 (* A worker that has observed nothing changes every output that selects rows.
    Of those, its first observation announces the ones whose rows are not what
-   the installation observed last, so a restart does not ring a cable again for
+   the same declaration revision observed last, so a restart does not ring a cable again for
    rows it rang for. An output that selects no rows yet, such as one that waits
    for another installation, stays silent and rings once it has some. *)
 let changed_since_previous_worker m e ~changed output =

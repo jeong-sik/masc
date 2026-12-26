@@ -103,8 +103,8 @@ module Installation_map : Map.S with type key = string * string
 (** By world and installation id, the two a cable names an add-on by. *)
 
 val last_observed :
-  retained_binding list -> (string * int) Installation_map.t * retained_fault list
-(** The latest observed instance and sequence per world and installation,
+  retained_binding list -> (string * int * string) Installation_map.t * retained_fault list
+(** The latest observed instance, sequence and declaration revision per world and installation,
     together with observation records that could not be placed. *)
 
 val blocking_faults :

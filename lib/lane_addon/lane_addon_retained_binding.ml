@@ -229,8 +229,8 @@ let last_observed bindings =
              | Error detail -> fault detail
              | Ok run_id ->
                  let updated = Installation_map.update (run_id, owner.id) (function
-                   | Some (latest, _) as kept when String.compare latest instance_id >= 0 -> kept
-                   | Some _ | None -> Some (instance_id, seq)) last in
+                   | Some (latest, _, _) as kept when String.compare latest instance_id >= 0 -> kept
+                   | Some _ | None -> Some (instance_id, seq, owner.revision)) last in
                  updated, faults)) (Installation_map.empty, []) bindings
 
 let authorize_retained_read ~keeper_caller ~bindings ~access json =

@@ -14,7 +14,7 @@ let superseded_count ~now ~(held : Lane_addon_inventory.held) (reading : Lane_ad
     | Some id -> String_set.add id ids
     | None -> ids) String_set.empty observation_faults in
   let last_observed = Lane_addon_retained_binding.Installation_map.fold
-    (fun _ (instance_id, _) ids -> String_set.add instance_id ids) observations uncertain in
+    (fun _ (instance_id, _, _) ids -> String_set.add instance_id ids) observations uncertain in
   Lane_addon_superseded.plan
     ~now_ms:(Int64.of_float (now *. 1000.))
     ~live:(fun id -> String_set.mem id held.running || String_set.mem id held.recovering

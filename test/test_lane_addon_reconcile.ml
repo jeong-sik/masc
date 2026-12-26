@@ -1707,16 +1707,17 @@ let check_unchanged config records =
    cleanup makes one run. *)
 let note : Types.row = { (List.hd output.rows) with id = "note"; lane_id = "fixture/notes" }
 let two_lanes : Types.output = { output with rows = output.rows @ [note] }
-let the_next_worker_announces ?(between = fun _config _record -> ()) ?(first = two_lanes) ?(later = first)
-    expected () =
+let the_next_worker_announces ?(between = fun _config _record -> ()) ?(add_notes = false)
+    ?(first = two_lanes) ?(later = first) expected () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
-    write manifest (In_channel.with_open_bin manifest In_channel.input_all ^ {|
+    let notes = "notes = {lanes = [\"fixture/notes\"]}\n" in
+    let original_manifest = In_channel.with_open_bin manifest In_channel.input_all ^ {|
 [world.outputs]
 frames = {lanes = ["fixture/observations"]}
-notes = {lanes = ["fixture/notes"]}
-|});
+|} in
+    write manifest (original_manifest ^ (if add_notes then "" else notes));
     with_announcements (fun announced ->
       state.returned := two_lanes;
       write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
@@ -1730,6 +1731,7 @@ notes = {lanes = ["fixture/notes"]}
       let record = instance config ended in
       Runtime.For_testing.reset ();
       between config record;
+      if add_notes then write manifest (original_manifest ^ notes);
       announced := [];
       state.returned := first;
       let started, release_start = Eio.Promise.create () in
@@ -1751,6 +1753,8 @@ notes = {lanes = ["fixture/notes"]}
       detach clock config next))
 
 let both_outputs_at_once = [1, ["frames"; "notes"]]
+let test_added_output_rings_for_existing_rows =
+  the_next_worker_announces ~add_notes:true both_outputs_at_once
 let looked_at_later : Types.output =
   { two_lanes with rows = List.map (fun (row : Types.row) -> { row with observed_at = 2. }) two_lanes.rows }
 let test_a_restart_rings_no_unchanged_output = the_next_worker_announces ~first:looked_at_later []
@@ -2894,6 +2898,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_a_restart_rings_no_unchanged_output;
   test_case "a restart rings the output whose rows changed" `Quick
     test_a_restart_rings_the_output_whose_rows_changed;
+  test_case "a new output announces rows already seen by the previous declaration" `Quick
+    test_added_output_rings_for_existing_rows;
   test_case "rows that come back after the start ring then" `Quick
     test_rows_that_come_back_after_the_start_ring_then;
   test_case "a lost last observation rings each output with rows" `Quick

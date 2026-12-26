@@ -4,8 +4,7 @@ import type { ConnectorPatchActivityQuery } from '../../__generated__/ConnectorP
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { getPatchbayEnvironment } from '../../api/patchbay-environment'
-import { unreadQueuesText } from '../lanes/patchbay-queued-rows'
-import { decodeUndeliveredReason, isUndeliveredFault, undeliveredText } from '../lanes/patchbay-undelivered'
+import { PATCH_ACTIVITY, queuedCountText, unreadQueuesText, decodeUndeliveredReason, isUndeliveredFault, undeliveredText } from '../../lib/patchbay-delivery'
 import { activityScope } from './connector-timeline-scope'
 import { calendarDay, normalizeActivity, type TimelinePatch } from './connector-timeline-model'
 
@@ -47,15 +46,9 @@ type PatchRead =
 
 const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as const
 
-const operations = {
-  signal: '마지막 신호',
-  pending: 'Keeper 대기열에 남음',
-  attention: '전하지 않음',
-} as const satisfies Record<TimelinePatch['outcome'], TimelinePatch['operation']>
-
 function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
   const { ts, patchId, patchName, cableId, status, from, to } = input
-  const operation = operations[input.outcome]
+  const operation = PATCH_ACTIVITY[input.outcome]
   // A time the record holds can be zero or beyond the JS Date range. Keep
   // the row and the patch's other cables; the row shows no time.
   const time = new Date(ts * 1000)
@@ -92,7 +85,7 @@ function patchActivity(data: Snapshot): Observation {
       if (waiting != null && waiting.rowCount > 0) {
         rows.push(observation({
           ...base, id: JSON.stringify(['queued', patch.id, cable.id]), ts: waiting.oldestAt ?? Number.NaN,
-          outcome: 'pending', status: `대기열에 남은 사건 ${waiting.rowCount}건`,
+          outcome: 'pending', status: queuedCountText(waiting.rowCount),
         }))
       }
       for (const one of passage.undelivered) {

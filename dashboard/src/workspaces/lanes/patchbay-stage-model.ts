@@ -8,7 +8,7 @@
  */
 
 import { err, ok, type Result } from '../../lib/result'
-import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
+import { parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import {
   utilityKindLabel,
   type PatchbayCable,

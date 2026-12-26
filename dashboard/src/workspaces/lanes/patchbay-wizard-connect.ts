@@ -36,7 +36,7 @@ import {
   type WebhookKey,
   type WebhookSource,
 } from '../runtime/addon-webhooks'
-import type { WizardTriggerChoice } from './patchbay-trigger-choices'
+import type { WizardTriggerChoice } from '../runtime/addon-trigger-choices'
 import {
   awaitsServiceKey,
   draftInstallation,

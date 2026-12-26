@@ -9,7 +9,7 @@
 import { useEffect, useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { loadModelSettings, modelSettings } from '../runtime/model-names'
-import { isBlank } from './patchbay-address'
+import { isBlank } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'

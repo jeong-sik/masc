@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inJack, moduleAddrKey, outJack } from './patchbay-address'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import {
   extractQuorumPorts,
   filterBayPorts,

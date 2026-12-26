@@ -14,7 +14,7 @@ import { html } from '../../lib/html'
 import { useOneWrite } from '../../lib/use-request'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookDeclarationInventory, WebhookInventoryRead, WebhookSource } from '../runtime/addon-webhooks'
-import { WIZARD_TRIGGER_CHOICES, type WizardCategory, type WizardTriggerChoice } from './patchbay-trigger-choices'
+import { WIZARD_TRIGGER_CHOICES, type WizardCategory, type WizardTriggerChoice } from '../runtime/addon-trigger-choices'
 import { useEpochAdvance } from './patchbay-webhook-inventory'
 import {
   checkDraft,

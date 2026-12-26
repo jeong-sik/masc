@@ -14,7 +14,7 @@ import {
   type RackJacks,
   type StripLook,
 } from './patchbay-jack-bay'
-import { outJack } from './patchbay-address'
+import { outJack } from '../../lib/patchbay-address'
 import {
   humanToolName,
   shortJackLabel,

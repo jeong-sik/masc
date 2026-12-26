@@ -4,7 +4,7 @@ import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
 import { LANE_ARCHETYPE_META, resolvePatchIdentity } from './lane-identity'
-import { moduleAddrKey, splitOutJack } from './patchbay-address'
+import { moduleAddrKey, splitOutJack } from '../../lib/patchbay-address'
 import {
   APPROVAL_CLEAR_LABEL,
   DEFAULT_GOAL_PHASE,

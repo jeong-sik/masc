@@ -2,7 +2,7 @@
 
 import { newestUndelivered, type PatchbayCable } from '../patchbay-model'
 import { summarizeQueuedRows } from '../patchbay-queued-rows'
-import { isUndeliveredFault, undeliveredText } from '../patchbay-undelivered'
+import { isUndeliveredFault, undeliveredText } from '../../../lib/patchbay-delivery'
 import { eventLabel } from './event-name'
 import { DAY_SLOTS, HALF_HOUR_SEC, type DayCounts, type SceneLost, type ScenePassage, type SceneWaiting } from '../../../flow-views/scene'
 

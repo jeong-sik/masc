@@ -11,7 +11,7 @@
  * The text has no state: the same patch, layout and names give the same text.
  */
 
-import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
+import { parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import type { ChannelNames } from './patchbay-channel-filter'
 import type { ChannelNamesForCable } from './patchbay-slack-channels'
 import { hasGate } from './patchbay-gate'

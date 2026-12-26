@@ -10,7 +10,7 @@
 import { html } from '../../lib/html'
 import { wakeModeText } from './patchbay-keeper-card'
 import { describeCableFlow, type PatchbayLoopStep, type PatchbayPatch } from './patchbay-model'
-import { undeliveredText } from './patchbay-undelivered'
+import { undeliveredText } from '../../lib/patchbay-delivery'
 
 /** The loop the server named for the patch. Null when it named none, or has not answered for this document. */
 export function loopOf(patch: PatchbayPatch | null): readonly PatchbayLoopStep[] | null {

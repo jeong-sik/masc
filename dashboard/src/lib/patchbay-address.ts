@@ -7,7 +7,7 @@
  * `outJack` and `inJack`, and ask `parseOutJack` and `parseInJack` of the model what one is.
  */
 
-import { validatePatchSlug } from '../../lib/patchbay-slug'
+import { validatePatchSlug } from './patchbay-slug'
 
 export type PatchbayDomainSource =
   | 'tasks'

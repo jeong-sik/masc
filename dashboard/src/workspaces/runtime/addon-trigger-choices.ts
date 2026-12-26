@@ -1,6 +1,6 @@
 /** What the trigger wizard can connect: webhook protocols, sender recipes and device signals. */
 
-import type { WebhookProtocol } from '../runtime/addon-inputs'
+import type { WebhookProtocol } from './addon-inputs'
 import {
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
@@ -9,7 +9,7 @@ import {
   webhookDefaults,
   type SignalTriggerCategory,
   type SignalTriggerKind,
-} from '../runtime/addon-webhooks'
+} from './addon-webhooks'
 
 export type WizardCategory =
   | 'popular'

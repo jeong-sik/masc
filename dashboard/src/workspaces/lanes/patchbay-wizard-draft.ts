@@ -15,8 +15,8 @@ import {
   type WebhookDeclarationInventory,
   type WebhookInventoryRead,
 } from '../runtime/addon-webhooks'
-import { inJack, moduleAddrKey, outJack } from './patchbay-address'
-import type { WizardTriggerChoice } from './patchbay-trigger-choices'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
+import type { WizardTriggerChoice } from '../runtime/addon-trigger-choices'
 
 export type TriggerDirection = 'inbound' | 'outbound'
 

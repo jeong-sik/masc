@@ -85,6 +85,11 @@ type prompt_notations =
           [Native_read], a person's or an operator's while runtime roots of
           persons remain. *)
 
+val cli_admitted_reasoning_effort :
+  Llm_provider.Reasoning_effort.t -> Llm_provider.Reasoning_effort.t
+(** Compatibility for existing Keeper turns and previews: [Minimal] becomes [Low]
+    and [Ultra] becomes [Max]. The native command still requires a native tier. *)
+
 val takes_effort : Llm_provider.Reasoning_effort.t -> bool
 (** Whether the client has a flag for the effort. The model behind it may take
     less. *)

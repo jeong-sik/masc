@@ -35,8 +35,17 @@ let test_native_admission_preserves_explicit_intent () =
      Some Max, Some "max", None]
 ;;
 
+let test_legacy_keeper_efforts_use_native_tiers () =
+  let admitted effort =
+    Runtime_claude_command.cli_admitted_reasoning_effort effort |> Effort.to_string
+  in
+  check string "minimal maps to low" "low" (admitted Effort.Minimal);
+  check string "ultra maps to max" "max" (admitted Effort.Ultra)
+;;
+
 let () = run "Claude native effort admission"
   ["native vocabulary",[
+    test_case "legacy Keeper efforts use native tiers" `Quick test_legacy_keeper_efforts_use_native_tiers;
     test_case "unsupported raw tiers never reach argv" `Quick test_unadmitted_tiers_are_rejected;
     test_case "admitted argv preserves all explicit intent" `Quick test_native_admission_preserves_explicit_intent]]
 ;;

@@ -193,6 +193,12 @@ let reasoning_args = function
 
 let takes_effort effort = Result.is_ok (reasoning_args (Some effort))
 
+let cli_admitted_reasoning_effort : Llm_provider.Reasoning_effort.t -> Llm_provider.Reasoning_effort.t = function
+  | Minimal -> Low
+  | Ultra -> Max
+  | effort -> effort
+;;
+
 let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort ~session_mode ~session_id =
   let* reasoning_args = reasoning_args reasoning_effort in
   let* system_prompt_args, snapshot = match config.system_prompt, system_prompt_file with

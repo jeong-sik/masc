@@ -644,8 +644,9 @@ let test_first_chat_answer () =
          open_chat_stream ~sw ~clock ~router ~headers ~message:First_chat.question
        in
        await_on ~real_clock clock "the end of the first response" (fun () -> wire.ended);
-       First_chat.check_events ~keeper_name ~request_id (List.filter_map data_json (frames wire));
-       First_chat.check_request provider)
+       First_chat.check_response_head (Buffer.contents wire.bytes);
+       First_chat.check_request provider;
+       First_chat.check_events ~keeper_name ~request_id (List.filter_map data_json (frames wire)))
 ;;
 
 let () =

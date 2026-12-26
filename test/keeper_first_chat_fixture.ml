@@ -44,20 +44,7 @@ supports_native_streaming = false
     ~clock:env#clock ~mono_clock:env#mono_clock ~net:env#net ~base_path
 ;;
 
-let start_provider ~sw ~net ~clock =
-  let message = `Assoc [ "role", `String "assistant"; "content", `String answer ] in
-  let response =
-    `Assoc [ "id", `String "first-chat"; "model", `String model
-           ; "choices", `List [ `Assoc [ "index", `Int 0; "message", message
-                                      ; "finish_reason", `String "stop" ] ]
-           ; "usage", `Assoc [ "prompt_tokens", `Int 10; "completion_tokens", `Int 4
-                             ; "total_tokens", `Int 14 ] ]
-  in
-  Exact_output_fixture.start_server ~sw ~net ~clock
-    (Exact_output_fixture.Reply (Yojson.Safe.to_string response))
-;;
-
-let check_request provider =
+let request_for_answer body =
   let open Yojson.Safe.Util in
   let has_text messages role text =
     let contains value = Option.is_some (String_util.find_substring value text) in
@@ -68,17 +55,58 @@ let check_request provider =
       | `List blocks -> List.exists contains (filter_string (filter_member "text" blocks))
       | _ -> false) messages
   in
-  let for_this_question body =
-    let request = Yojson.Safe.from_string body in
-    let messages = request |> member "messages" |> to_list in
-    if has_text messages "user" question then Some (request, messages) else None
+  let request = Yojson.Safe.from_string body in
+  let messages = request |> member "messages" |> to_list in
+  if member "model" request <> `String model then Error "unexpected model"
+  else if not (has_text messages "user" question) then Error "missing first question"
+  else if not (has_text messages "system" instructions) then Error "missing saved instructions"
+  else Ok ()
+;;
+
+let start_provider ~sw ~net ~clock =
+  let message = `Assoc [ "role", `String "assistant"; "content", `String answer ] in
+  let response =
+    `Assoc [ "id", `String "first-chat"; "model", `String model
+           ; "choices", `List [ `Assoc [ "index", `Int 0; "message", message
+                                      ; "finish_reason", `String "stop" ] ]
+           ; "usage", `Assoc [ "prompt_tokens", `Int 10; "completion_tokens", `Int 4
+                             ; "total_tokens", `Int 14 ] ]
   in
-  match List.filter_map for_this_question (Exact_output_fixture.request_bodies provider) with
-  | [ request, messages ] ->
-    check string "the declared runtime was used" model (request |> member "model" |> to_string);
-    check bool "the first model request carries both lines of the saved role" true
-      (has_text messages "system" instructions)
-  | requests -> failf "the model got the first question %d times" (List.length requests)
+  let reply _index body =
+    match request_for_answer body with
+    | Ok () -> `OK, Yojson.Safe.to_string response
+    | Error detail -> `Bad_request, Yojson.Safe.to_string (`Assoc [ "error", `String detail ])
+  in
+  Exact_output_fixture.start_server ~sw ~net ~clock (Exact_output_fixture.Reply_with reply)
+;;
+
+let check_request provider =
+  (* This turn needs just one completion, with no tool calls or other models. *)
+  check (list string) "one call to the configured chat endpoint"
+    [ "/chat/completions" ] (Exact_output_fixture.request_paths provider);
+  List.iter
+    (fun body -> match request_for_answer body with Ok () -> () | Error detail -> fail detail)
+    (Exact_output_fixture.request_bodies provider)
+;;
+
+let check_response_head raw =
+  let header_end = match String_util.find_substring raw "\r\n\r\n" with
+    | Some offset -> offset
+    | None -> fail "missing HTTP response headers"
+  in
+  let header line =
+    match String.index_opt line ':' with
+    | None -> fail "malformed HTTP response header"
+    | Some i ->
+      String.sub line 0 i, String.trim (String.sub line (i + 1) (String.length line - i - 1))
+  in
+  match String.split_on_char '\n' (String.sub raw 0 header_end) with
+  | [] -> fail "missing HTTP status"
+  | status :: lines ->
+    check int "HTTP status" 200 (Scanf.sscanf status "HTTP/1.1 %d" Fun.id);
+    let open Mcp_transport_protocol.Http_negotiation in
+    check bool "the chat client can open the event stream" true
+      (response_media (List.map header lines) = Some Event_stream)
 ;;
 
 let check_events ~keeper_name ~request_id events =
@@ -94,6 +122,10 @@ let check_events ~keeper_name ~request_id events =
     | "RUN_STARTED" ->
       ids event;
       check string "accepted the submitted request" request_id (field (metadata ()) "operationId");
+      (match Keeper_chat_operation.State_name.of_wire (field (metadata ()) "state") with
+       | Ok (Queued | Running | Succeeded) -> ()
+       | Ok (Failed | Cancelled) -> fail "the first chat was already refused"
+       | Error detail -> fail detail);
       Some "accepted"
     | "CUSTOM" ->
       (match field event "name" with
@@ -101,6 +133,8 @@ let check_events ~keeper_name ~request_id events =
        | "masc.KEEPER_REPLY_DETAILS" ->
          ids (metadata ());
          let details = member "value" event in
+         check bool "the client can identify the answering turn" true
+           (Option.is_some (Ids.Turn_ref.of_string (field details "turn_ref")));
          check string "first answer" answer (field details "reply");
          check string "visible to the caller" "visible_reply" (field details "turn_outcome");
          Some "answered"

@@ -609,6 +609,18 @@ let memory_diff ~now
     ~(window : Knowledge_state.memory_diff_window)
     (result : (Wire_memory_diff.memory_diff, Msg.http_error) result)
     (m : Model.t) =
+  let on_error err =
+      Update_reply_failure.read_err_reply ~now
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
+               Knowledge_memory_store.set_memory_diff ~keeper ~window
+                 (settle_failed_read
+                    (Knowledge_memory_store.memory_diff_for ~keeper ~window x))
+                 x)))
+        ~source:Health.Source_client_http ~ko:"기억 변화 조회"
+        ~en:"Memory diff fetch" err m
+  in
   match result with
   | Ok diff ->
       (* A diff is stored for the scope it was asked about. One whose scope
@@ -632,40 +644,14 @@ let memory_diff ~now
                 m.knowledge;
           }
         , [] )
-      else (m, [])
-  | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_state.t) ->
-               Knowledge_memory_store.set_memory_diff ~keeper ~window
-                 (settle_failed_read
-                    (Knowledge_memory_store.memory_diff_for ~keeper ~window x))
-                 x)))
-        ~source:Health.Source_client_http ~ko:"기억 변화 조회"
-        ~en:"Memory diff fetch" err m
+      else on_error (Msg.Decode_error "memory diff reply does not match the request")
+  | Error err -> on_error err
 
 let keeper_memory_os_internals ~now
     ~(keeper : string)
     (result : (Wire_keeper_memory_journal.memory_os_internals, Msg.http_error) result)
     (m : Model.t) =
-  match result with
-  | Ok internals ->
-      (* Internals are stored for the keeper they were asked about. An answer
-         that names another keeper is not stored. *)
-      if String.equal internals.keeper keeper then
-        ( {
-            m with
-            knowledge =
-              Knowledge_memory_store.set_memory_os_internals ~keeper
-                (Observed.settle
-                   (Observed.answer ~observed_at:now internals)
-                   (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge))
-                m.knowledge;
-          }
-        , [] )
-      else (m, [])
-  | Error err -> (
+  let on_error err = (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( {
@@ -689,22 +675,30 @@ let keeper_memory_os_internals ~now
                      x)))
             ~source:Health.Source_client_http ~ko:"메모리 OS 내부 상태 조회"
             ~en:"Memory OS internals fetch" err m)
+  in
+  match result with
+  | Ok internals ->
+      (* Internals are stored for the keeper they were asked about. An answer
+         that names another keeper is not stored. *)
+      if String.equal internals.keeper keeper then
+        ( {
+            m with
+            knowledge =
+              Knowledge_memory_store.set_memory_os_internals ~keeper
+                (Observed.settle
+                   (Observed.answer ~observed_at:now internals)
+                   (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge))
+                m.knowledge;
+          }
+        , [] )
+      else on_error (Msg.Decode_error "memory internals reply does not match the request")
+  | Error err -> on_error err
 
 let keeper_memory_facts ~now
     ~(keeper : string)
     (result : (Wire_keeper_memory.keeper_memory_facts, Msg.http_error) result)
     (m : Model.t) =
-  match result with
-  | Ok facts ->
-      (* Facts land on the keeper they were asked about. An answer that names
-         another keeper is not stored. *)
-      if String.equal facts.keeper keeper then
-        let knowledge = Knowledge_memory_store.set_keeper_memory_facts ~keeper
-          (Observed.settle (Observed.answer ~observed_at:now facts)
-             (Knowledge_memory_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
-        View_fetches.refresh_memory_reading ~keeper ~previous:m {m with knowledge}
-      else (m, [])
-  | Error err -> (
+  let on_error err = (
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->
           ( {
@@ -739,26 +733,24 @@ let keeper_memory_facts ~now
             ~ko:("Keeper 기억 사실 조회: " ^ keeper)
             ~en:("Keeper memory facts fetch: " ^ keeper)
             err m)
+  in
+  match result with
+  | Ok facts ->
+      (* Facts land on the keeper they were asked about. An answer that names
+         another keeper is not stored. *)
+      if String.equal facts.keeper keeper then
+        let knowledge = Knowledge_memory_store.set_keeper_memory_facts ~keeper
+          (Observed.settle (Observed.answer ~observed_at:now facts)
+             (Knowledge_memory_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
+        View_fetches.refresh_memory_reading ~keeper ~previous:m {m with knowledge}
+      else on_error (Msg.Decode_error "memory facts reply does not match the request")
+  | Error err -> on_error err
 
 let keeper_memory_activity ~now
     ~(keeper : string)
     (result : (Wire_keeper_memory.keeper_memory_activity, Msg.http_error) result)
     (m : Model.t) =
-  match result with
-  | Ok activity ->
-      if String.equal activity.keeper keeper then
-        ( {
-            m with
-            knowledge =
-              Knowledge_memory_store.set_keeper_memory_activity ~keeper
-                (Observed.settle
-                   (Observed.answer ~observed_at:now activity)
-                   (Knowledge_memory_store.keeper_memory_activity_for ~keeper m.knowledge))
-                m.knowledge;
-          }
-        , [] )
-      else (m, [])
-  | Error err -> (
+  let on_error err = (
       match err with
       | Msg.Http_error { status = 404; _ } ->
           ( {
@@ -784,6 +776,22 @@ let keeper_memory_activity ~now
             ~ko:("Keeper 기억 변천 조회: " ^ keeper)
             ~en:("Keeper memory activity fetch: " ^ keeper)
             err m)
+  in
+  match result with
+  | Ok activity ->
+      if String.equal activity.keeper keeper then
+        ( {
+            m with
+            knowledge =
+              Knowledge_memory_store.set_keeper_memory_activity ~keeper
+                (Observed.settle
+                   (Observed.answer ~observed_at:now activity)
+                   (Knowledge_memory_store.keeper_memory_activity_for ~keeper m.knowledge))
+                m.knowledge;
+          }
+        , [] )
+      else on_error (Msg.Decode_error "memory activity reply does not match the request")
+  | Error err -> on_error err
 
 let keeper_memory_health ~now
     (result : (Wire_keeper_memory_health.keeper_memory_health_fleet, Msg.http_error) result)

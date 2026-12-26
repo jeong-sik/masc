@@ -68,7 +68,7 @@ function useReread(onReread: () => Promise<unknown>) {
  * one would only start that read over.
  */
 export function ReadAgain({ reads, onReread }: {
-  readonly reads: readonly Observed<unknown>[]
+  readonly reads: readonly (Observed<unknown> | { readonly kind: 'failed' })[]
   readonly onReread: () => Promise<unknown>
 }): ReactElement | null {
   const { strip, pressed, reread, onBlur } = useReread(onReread)

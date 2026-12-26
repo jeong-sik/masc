@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
-import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
+import { formatObserved, observedLoading, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
   extractObserverTopics,
@@ -34,7 +34,7 @@ import {
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { READ_LATE_AFTER_MS, useLateRead, useStayedTrue } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadAgain } from '../../components/common/read-state'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
@@ -51,6 +51,7 @@ import {
   PULSE_SOURCE_READS,
   PULSE_TASK_LOOP_TOPICS,
   readPulseBundle,
+  type PulseLoadBundle,
 } from './pulse-data'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
 import { ownPulseTabReads } from './pulse-route-reads'
@@ -70,7 +71,7 @@ import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { keeperPhaseLabel } from '../keepers/keeper-health'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
-import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
+import { readTaskLoopAfterChange, refreshTaskLoop, taskLoopReadOf } from './pulse-task-loop-reads'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -698,13 +699,24 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   )
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
+  // Each part says in its own place what it could not read. One button in the header reads them all again.
+  const sources: Readonly<Record<keyof PulseLoadBundle, Observed<unknown>>> = bundle
+  const reads = canAccessMemberWorkspace(authSession.value)
+    ? [
+        ...Object.values(sources),
+        resourceCache.observe<unknown>(taskLoopReadOf(win).key).value,
+        ...Object.values(effectiveHitlSourceStatus.value).filter((source) => source.kind === 'failed'),
+        ...(waitingDecisionNotes.loading ? [observedLoading()] : []),
+      ]
+    : []
+
   return html`
     <div className="pulse-root" data-workspace="pulse">
       <header className="pulse-header">
         <h1>${resolveCopy(NAV_SUBTAB_COPY.pulse)}</h1>
         <div className="pulse-header-meta">
           <${OperatorBroadcast} />
-          <${RefreshButton} onRefresh=${refreshAll} />
+          <${ReadAgain} reads=${reads} onReread=${refreshAll} />
         </div>
       </header>
 

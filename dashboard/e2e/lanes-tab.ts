@@ -1,0 +1,42 @@
+// The Lanes tab itself, with the same roster and permissions fixture as its component test.
+import '../src/styles/tokens.generated.css'
+import '../src/styles/base.css'
+import '../src/styles/primitives.css'
+import '../src/styles/shell.css'
+import '../src/styles/user-prefs.css'
+import { createRoot } from 'react-dom/client'
+import { authSession } from '../src/core/auth'
+import { html } from '../src/lib/html'
+import { initUserPrefs, userPrefs } from '../src/lib/user-prefs'
+import { currentRoute, navigate } from '../src/routes/router'
+import { installViewportListener, isMobileViewport } from '../src/shell/shell-state'
+import { makeSignedInSession } from '../src/test-support/auth-session'
+import { graphqlOperation } from '../src/test-support/graphql-request'
+import {
+  isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
+} from '../src/test-support/keepers-graphql'
+import { WorkflowsTab } from '../src/workspaces/lanes/workflows-tab'
+
+const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } })
+const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => ({ name }))
+const fetchAsset = window.fetch.bind(window)
+window.fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input)
+  if (isKeepersRosterGqlUrl(url, init)) return json(makeKeepersRosterGqlEnvelope({ keepers }))
+  if (isKeepersTurnsGqlUrl(url, init)) return json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
+  if (graphqlOperation(input, init) === 'WorkflowsTabQuery') return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+  if (new URL(url, location.href).pathname.startsWith('/assets/')) return fetchAsset(input, init)
+  return new Response('{}', { status: 503 })
+}
+const stop = installViewportListener()
+const prefs = initUserPrefs()
+authSession.value = makeSignedInSession({ role: 'admin' })
+function Page() {
+  return html`<div className="ap-shell" style=${{height: '100%', display: 'block'}} data-mobile=${isMobileViewport.value}>
+    <${WorkflowsTab} route=${currentRoute.value} subroute="workflows" onNavigate=${navigate} onInspect=${() => {}} />
+  </div>`
+}
+const root = createRoot(document.getElementById('root')!)
+root.render(html`<${Page} />`)
+Object.assign(window, { tabProbe: { chosen: () => userPrefs.peek().lanesLook } })
+window.addEventListener('pagehide', () => { root.unmount(); stop(); prefs() }, { once: true })

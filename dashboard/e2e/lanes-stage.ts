@@ -1,0 +1,116 @@
+/** Only the data and the effects are synthetic. Render the same look, host and font files as the dashboard. */
+import { signal } from '@preact/signals-react'
+import { installViewportListener, isMobileViewport, screenShortSide, viewportHeight, viewportWidth } from '../src/shell/shell-state'
+import type { Candle } from '../src/workspaces/lanes/looks/candle'
+import { LOOKS, type LookId } from '../src/workspaces/lanes/looks/catalogue'
+import { NOW, sample } from '../src/workspaces/lanes/looks/kit/scenes.test-fixture'
+import type { Drawing, LookHand, Thing } from '../src/workspaces/lanes/looks/look'
+import { openStage } from '../src/workspaces/lanes/looks/open-stage'
+
+const wax = ['ivory', 'mint', 'lavender', 'rose', 'sky', 'butter'] as const
+const colours = ['#ffdc91', '#60d6be', '#ae8aec', '#fa867f', '#78b9f3', '#f6af44']
+
+// A small synthetic portrait. No production names, content or image files enter the probe.
+async function face(i: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 160
+  const c = canvas.getContext('2d')!
+  c.fillStyle = '#222039'
+  c.fillRect(0, 0, 160, 160)
+  c.fillStyle = colours[i % colours.length]!
+  c.beginPath()
+  c.roundRect(33, 53, 94, 104, 18)
+  c.fill()
+  c.fillStyle = '#ff8238'
+  c.beginPath()
+  c.moveTo(80, 2)
+  c.bezierCurveTo(135, 70, 25, 70, 80, 2)
+  c.fill()
+  c.fillStyle = '#2b2027'
+  for (const x of [60, 100]) {
+    c.beginPath()
+    c.ellipse(x, 92, 7, 11, 0, 0, 2 * Math.PI)
+    c.fill()
+  }
+  c.beginPath()
+  c.arc(80, 110, 11, 0, Math.PI)
+  c.lineWidth = 4
+  c.stroke()
+  const img = new Image()
+  img.src = canvas.toDataURL()
+  await img.decode()
+  return img
+}
+
+const lit = signal<Thing | null>(null)
+const facts = signal(sample(59, 17))
+const opening: Thing[] = []
+const moves: unknown[] = []
+const hand: LookHand = {
+  point: thing => { lit.value = thing }, open: thing => { opening.push(thing) }, refusal: () => null,
+  connect: (from, to) => moves.push({ from, to }), move: (from, end, to) => moves.push({ from, end, to }),
+  switchFlow: (id, on) => moves.push({ id, on }),
+}
+const errors: string[] = []
+let drawing: Drawing | null = null
+let end: AbortController | null = null
+const settle = async () => {
+  await document.fonts.ready
+  await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+}
+const remove = installViewportListener()
+window.addEventListener('pagehide', () => { end?.abort(); remove() }, { once: true })
+const stage = document.getElementById('stage')!
+async function show(id: LookId, count: number, routes: number) {
+  end?.abort()
+  end = new AbortController()
+  lit.value = null
+  opening.length = moves.length = errors.length = 0
+  facts.value = sample(count, routes)
+  const { keepers } = facts.value
+  const faces = await Promise.all(colours.map((_, i) => face(i)))
+  const bodies = new Map<string, Candle>()
+  for (const [i, k] of keepers.entries()) {
+    bodies.set(k.name, {
+      style: 'classic', wax: wax[i % wax.length]!, halfWidth: 0.3, halfHeight: 0.4, corner: 0.1, drips: [],
+      flame: 'gold', flameSize: 1, flameLean: 0, twinFlame: false, horns: 'nub', hornColour: 'brass', hornLength: 1,
+      eyes: 'bean', mouth: 'smile', blush: false, wears: null,
+    })
+  }
+  const look = await LOOKS[id].load()
+  // Reduced motion still allows a module to build in stages. Wait for its
+  // first draw that requests no further build work, not a delay or a picture.
+  let done!: () => void
+  const built = new Promise<void>(resolve => { done = resolve })
+  drawing = await openStage(stage, { ...look, mount(host) {
+    let requested = false
+    const mounted = look.mount({ ...host, wake() { requested = true; host.wake() } })
+    return { ...mounted, draw(frame) {
+      requested = false
+      const active = mounted.draw(frame)
+      if (!requested) done()
+      return active
+    } }
+  } }, {
+    scene: facts, lit, still: signal(true), clock: signal(NOW), hand, signal: end.signal,
+    faces: { loaded: signal(new Map(keepers.map((k, i) => [k.name, faces[i % faces.length]!]))), want() {} },
+    candles: signal(bodies), onFail: error => {
+      errors.push(error instanceof Error ? error.stack ?? error.message : String(error))
+      done()
+    },
+  })
+  await built
+  await settle()
+}
+function measure() {
+  const s = facts.peek()
+  const boxes = [
+    ...(s.asks ?? []).map(a => ({ kind: 'ask', id: a.id } as const)),
+    ...(s.flows ?? []).map(f => ({ kind: 'flow', id: f.id } as const)),
+    ...s.keepers.map(k => ({ kind: 'keeper', id: k.name } as const)),
+  ].map(thing => ({ thing, box: drawing?.box(thing) ?? null }))
+  return { boxes, errors, opening, moves, overflow: document.documentElement.scrollWidth - innerWidth,
+    stage: [stage.clientWidth, stage.clientHeight], viewport: [viewportWidth.peek(), viewportHeight.peek()],
+    screen: [screen.width, screen.height], short: screenShortSide.peek(), mobile: isMobileViewport.peek() }
+}
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle } })

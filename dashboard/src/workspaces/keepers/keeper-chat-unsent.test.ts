@@ -262,6 +262,27 @@ describe('a chat message the server did not take', () => {
     expect(input.value).toBe('what is it doing?')
   })
 
+  it.each(UNSURE)('is asked beside again as the same request when it %s', async (_what, answer) => {
+    const posted = serve([answer, answered])
+    open()
+    const input = askBeside('what is it doing?')
+    await waitFor(() => expect(input.value).toBe('what is it doing?'))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]!.request_id).toBe(posted[0]!.request_id)
+  })
+
+  it('is asked beside again as another request once the Keeper failed to answer it', async () => {
+    const failed: Answer = (posted) => events(new Blob([started(posted), frame({ type: 'RUN_ERROR', message: WHY })]))
+    const posted = serve([failed, answered])
+    open()
+    const input = askBeside('what is it doing?')
+    await waitFor(() => expect(input.value).toBe('what is it doing?'))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]!.request_id).not.toBe(posted[0]!.request_id)
+  })
+
   it('opens the side-question box again when that was closed, and leaves the focus where it is', async () => {
     const { answer, refuse } = slowRefusal()
     serve([answer])

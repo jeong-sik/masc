@@ -1,0 +1,94 @@
+"""A three-channel station, a voice engine that records its calls, and times on the station clock."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import os
+from pathlib import Path
+import sys
+from zoneinfo import ZoneInfo
+
+TESTS_DIR = Path(__file__).resolve().parent
+ADDONS = TESTS_DIR.parent
+RADIO_DIR = ADDONS / "radio"
+for p in (TESTS_DIR, ADDONS, RADIO_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from voice import SpeechTiming, VoiceSynthesizer
+
+
+MULTI_CHANNEL_TOML = """
+[station]
+name = "Test Network FM"
+motto = "Two signals, one engine"
+timezone = "Asia/Seoul"
+language = "ko"
+country = "KR"
+pre_break_seconds = 120
+idle_spot_delay_seconds = 10
+max_consecutive_spots = 2
+
+[participants]
+hosts = ["host-a", "host-b"]
+panelists = ["host-b", "guest-c"]
+
+[participants.credits]
+host-a = "Host Alpha"
+host-b = "Host Beta"
+guest-c = "Guest Charlie"
+
+[[channels]]
+id = "main"
+name = "Channel One"
+frequency = "FM 91.9"
+default_host = "host-a"
+
+  [[channels.shows]]
+  start_hour = 0
+  end_hour = 24
+  title = "All-Day Main"
+  host = "host-a"
+  concept = "Eclectic music"
+  panelists = ["host-b", "guest-c"]
+
+[[channels]]
+id = "cinema"
+name = "Cinema Wave"
+frequency = "FM 98.5"
+
+  [[channels.shows]]
+  start_hour = 16
+  end_hour = 18
+  title = "Afternoon Cinema"
+  host = "host-b"
+  concept = "Film scores"
+  panelists = ["guest-c"]
+"""
+
+
+class FakeVoice(VoiceSynthesizer):
+    def __init__(self, audio_dir: Path, *, on_before_finish=None):
+        super().__init__(audio_dir)
+        self.ffmpeg = "test-encoder"
+        self.calls: list[tuple[str, str]] = []
+        self.timings: list[SpeechTiming] = []
+        self.on_before_finish = on_before_finish
+
+    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko", eligible=None,
+                         timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
+        if eligible is not None and not eligible():
+            return None, 0.0
+        self.calls.append((speaker, words))
+        self.timings.append(timing)
+        fname = f"fake_{len(self.calls)}_{os.urandom(4).hex()}.mp3"
+        p = self.audio_dir / fname
+        p.write_bytes(b"ID3FAKEAUDIO")
+        os.chmod(p, 0o600)
+        if self.on_before_finish is not None:
+            self.on_before_finish()
+        return fname, 6.0
+
+
+def _kst_ts(hour: int, minute: int = 10) -> float:
+    return datetime(2026, 6, 15, hour, minute, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()

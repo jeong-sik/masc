@@ -38,7 +38,7 @@ from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource  # noqa: E
 from search import TrackSearcher  # noqa: E402
 from store import RadioStore  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from test_radio_addon import FakeVoice  # noqa: E402
+from radio_fixture import FakeVoice  # noqa: E402
 from test_radio_briefs_in_ocaml import Driver  # noqa: E402
 
 NOW = datetime(2027, 1, 15, 15, 5, tzinfo=timezone(timedelta(hours=9))).timestamp()

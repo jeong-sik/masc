@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
 from clock_model import Deadline, Head
 from clock_state import world

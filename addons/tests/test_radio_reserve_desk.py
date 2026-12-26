@@ -3,7 +3,7 @@ import json
 from unittest.mock import patch
 
 from test_radio_reserve import ReserveStation
-from test_radio_addon import _kst_ts
+from radio_fixture import _kst_ts
 from air import AirEngine
 from models import PlaybackMode, SignalKind, TrackSource
 from patchbay_signal import delivery_body, event_id

@@ -3,7 +3,8 @@
 - A call to an SSH endpoint asks the endpoint again when its last readiness
   check got no answer. The connection failure used to be reused for up to a
   minute, so commands were refused on an endpoint that was already back. While
-  the endpoint is down, each call now waits for its connect timeout.
+  the endpoint is down, each call now waits for the connection again, normally
+  for the connect timeout.
 
 ### Changed
 

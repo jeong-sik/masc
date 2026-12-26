@@ -1196,7 +1196,7 @@ let effect_major t =
   in
   let unknown detail =
     transport_error t
-      ("the command was not sent, because the shim did not answer its probe: " ^ detail)
+      ("the command was not sent, because the shim's probe failed: " ^ detail)
   in
   match Atomic.get t.shared.probe_answer with
   | Some answer when boxed answer -> Ok answer.major
@@ -2582,10 +2582,22 @@ let available_kib output =
 
 (* The box is asked for here, not left to the first command: a shim without
    it is the endpoint's answer, and the command's own refusal does not say
-   that. *)
+   that. The refusal is recorded as that command's would be. The probe alone
+   leaves the lane answering, and this lane takes no Effect command. *)
 let perform_endpoint_preflight ~probe t =
   let* (_ : Exec_ssh_protocol.major) = probe in
-  let* (_ : Exec_ssh_protocol.major) = effect_major t in
+  let* (_ : Exec_ssh_protocol.major) =
+    Result.map_error
+      (fun failure ->
+         record_dispatch_for t
+           (Dispatch_failed
+              { at = Unix.gettimeofday ()
+              ; failure = Transport_failed
+              ; detail = preflight_failure_text failure
+              });
+         failure)
+      (effect_major t)
+  in
   let* _ =
     run_endpoint_preflight_command t ~error_code:(code t "root_missing")
       [ "test"; "-d"; t.remote_root ]
@@ -2690,6 +2702,14 @@ let refresh_preflight ~force ~request_number t =
   let checked_at = Unix.gettimeofday () in
   let probe = run_probe_recording ~force ~request_number t in
   let verdict = perform_preflight ~probe:probe.result t in
+  (* A check command the shim stopped at its own time limit is a shim that
+     answered, and that dispatch leaves the lane answering. The check has no
+     answer all the same, and no call gets past it. *)
+  (match verdict.readable with
+   | Error (Preflight_unanswered detail) ->
+     set_lane_standing_for t
+       (Lane_failed { at = Unix.gettimeofday (); endpoint = t.name; detail })
+   | Ok () | Error (Preflight_refused _) -> ());
   { checked_at; requests_before_probe = probe.requests_before_start; verdict }
 ;;
 

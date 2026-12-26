@@ -358,6 +358,45 @@ let test_a_refused_login_is_told_as_not_sent () =
     (status_is (Unix.WEXITED 1) (left_a_file "ran-after"))
 ;;
 
+(* A machine that refuses the login lets [ssh] end as a closed port does. Only
+   the key changes between the two checks, and the second comes well within the
+   time a refusal is reused. The key has no [.pub] beside it, which [ssh] would
+   offer instead of the key's own. *)
+let test_a_refused_login_is_asked_again () =
+  let fixture = fixture () in
+  with_eio @@ fun _clock ->
+  let key = Filename.concat fixture.key_dir "asked_again" in
+  let unknown = Filename.concat fixture.key_dir "unknown_ed25519" in
+  (match
+     Process_eio.run_argv_with_status_split ~timeout_sec:5.0 ~env:(Unix.environment ())
+       [ "ssh-keygen"; "-q"; "-t"; "ed25519"; "-N"; ""; "-f"; unknown ]
+   with
+   | Unix.WEXITED 0, _, _ -> Sys.rename unknown key
+   | status, _, stderr -> failf "ssh-keygen: %s %s" (status_to_string status) stderr);
+  let remote =
+    match
+      Keeper_sandbox_ssh.create ~base_path:fixture.key_dir ~keeper_name:"keeper-a"
+        ~endpoint:{ (endpoint fixture) with name = "asked-again"; identity_file = key } ()
+    with
+    | Ok remote -> remote
+    | Error error -> fail error
+  in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  (match Keeper_sandbox_remote.check_preflight remote with
+   | Error (Keeper_sandbox_remote.Preflight_unanswered error) ->
+     check bool ("the machine refused the login: " ^ error) true
+       (String_util.contains_substring error "Permission denied")
+   | Error (Keeper_sandbox_remote.Preflight_refused error) ->
+     fail ("a refused login counted as an answer: " ^ error)
+   | Ok () -> fail "a key the machine does not know passed");
+  Out_channel.with_open_bin key (fun channel ->
+    output_string channel
+      (In_channel.with_open_bin (endpoint fixture).identity_file In_channel.input_all));
+  check (result unit string) "with its own key the next check is let in" (Ok ())
+    (Keeper_sandbox_remote.check_preflight remote
+     |> Result.map_error Keeper_sandbox_remote.preflight_failure_text)
+;;
+
 let () =
   run "keeper SSH integration"
     [ ( "live fixture"
@@ -375,5 +414,7 @@ let () =
             test_preflight_ready_and_unreachable
         ; test_case "a refused login is told as not sent" `Quick
             test_a_refused_login_is_told_as_not_sent
+        ; test_case "a refused login is asked again" `Quick
+            test_a_refused_login_is_asked_again
         ] )
     ]

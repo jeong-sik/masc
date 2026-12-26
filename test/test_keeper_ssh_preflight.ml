@@ -58,6 +58,13 @@ let stub_main () =
     | "unreachable" ->
       write_all Unix.stderr "connection refused";
       exit 255
+    | "login-refused" ->
+      write_all Unix.stderr "masc@fixture.invalid: Permission denied (publickey).";
+      exit 255
+    | "silent" ->
+      (* Longer than this server waits for a probe: it ends the client. *)
+      Unix.sleep 60;
+      exit 0
     | "shim-missing" ->
       write_all Unix.stderr "masc-exec-shim: command not found";
       exit 127
@@ -683,10 +690,17 @@ let test_only_an_answer_is_reused () =
         (match first with
          | Keeper_sandbox_remote.Preflight_refused _ -> true
          | Keeper_sandbox_remote.Preflight_unanswered _ -> false);
+      check bool (mode ^ ": the lane does not count as answering without one") true
+        (answered
+         ||
+         match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
+         | Some (Keeper_sandbox_remote.Lane_failed _) -> true
+         | Some (Keeper_sandbox_remote.Lane_answering _) | None -> false);
       ignore (failure mode state);
       check bool (mode ^ ": the next caller is told without asking") answered
         (invocation_count count_path = asked))
     [ "unreachable", "remote_ssh_endpoint_unreachable:", false
+    ; "login-refused", "remote_ssh_endpoint_unreachable:", false
     ; "cut", "remote_ssh_preflight_unavailable:", false
     ; "command-timeout", "remote_ssh_preflight_unavailable:", false
     ; "shim-missing", "remote_ssh_endpoint_unreachable:", true
@@ -714,6 +728,39 @@ let test_a_client_that_did_not_start_is_asked_again () =
    | Ok () -> fail "there was no client to run");
   Unix.rename (ssh_bin ^ ".away") ssh_bin;
   check (result unit string) "the next caller asks" (Ok ()) (check_preflight state)
+;;
+
+(* Neither is this server ending a client that said nothing in time. *)
+let test_a_probe_that_ran_out_of_time_got_no_answer () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"silent" in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  match Keeper_sandbox_remote.check_preflight state with
+  | Error (Keeper_sandbox_remote.Preflight_unanswered _) -> ()
+  | Error (Keeper_sandbox_remote.Preflight_refused text) -> fail ("an answer: " ^ text)
+  | Ok () -> fail "the endpoint said nothing"
+;;
+
+(* A shim without the Effect box answers its probe, so the probe alone leaves
+   the lane answering. No command runs on it, and the lane says so in the
+   words the caller got. *)
+let test_a_shim_without_the_box_fails_the_lane () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, _ = make_stub ~dir:base_path ~mode:"no-box" in
+  let state = make_state ~base_path ~ssh_bin in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  match check_preflight state with
+  | Ok () -> fail "the shim has no box"
+  | Error refusal ->
+    (match Keeper_sandbox_remote.lane_standing ~base_path ~keeper_name:"keeper-a" with
+     | Some (Keeper_sandbox_remote.Lane_failed { detail; _ }) ->
+       check string "the lane's reason" refusal detail
+     | Some (Keeper_sandbox_remote.Lane_answering _) ->
+       fail "the lane reads as answering while it takes no command"
+     | None -> fail "the check left no standing")
 ;;
 
 (* The Keeper's answer carries which of the two it was. *)
@@ -846,6 +893,10 @@ let () =
           ; test_case "only an answer is reused" `Quick test_only_an_answer_is_reused
           ; test_case "a client that did not start is asked again" `Quick
               test_a_client_that_did_not_start_is_asked_again
+          ; test_case "a probe that ran out of time got no answer" `Quick
+              test_a_probe_that_ran_out_of_time_got_no_answer
+          ; test_case "a shim without the box fails the lane" `Quick
+              test_a_shim_without_the_box_fails_the_lane
           ; test_case "the Execute target says whether the endpoint answered" `Quick
               test_execute_target_says_whether_the_endpoint_answered
           ; test_case "a failed probe does not hold the next Execute" `Quick

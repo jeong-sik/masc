@@ -19,8 +19,8 @@ import type { LaneMoves, MoveQuestion, MoveWords } from './lane-moves'
 import { CHANGED_ELSEWHERE, planConnect, planMove, planSwitch, planUnplug, type Answers, type Plan, type PlanSave } from './lane-plan'
 import { createFlowSaves, type SaveEnd } from './lane-save'
 import { createLaneWords, type UndoOver } from './lane-words'
-import type { LineGrip, Thing } from './look'
-import type { LanesScene } from './scene'
+import type { LineGrip, Thing } from '../../../flow-views/look'
+import type { FlowScene } from '../../../flow-views/scene'
 
 /** What a room has read, for the plans. */
 export type LaneKnown = Pick<LaneFacts, 'patches' | 'isAdmin' | 'canWrite' | 'keeperOwners' | 'keepers'>
@@ -70,7 +70,7 @@ const nameOf = (flow: PatchbayPatch) => flow.name.trim() || flow.id
 
 export function createLaneMoves(transport: PatchbayTransport, reader: string | null): KeptMoves {
   const known = signal(NOTHING_KNOWN)
-  const laying = signal<LanesScene['laying']>([])
+  const laying = signal<FlowScene['laying']>([])
   const question = signal<MoveQuestion | null>(null)
   const switching = signal<ReadonlyMap<string, boolean>>(new Map())
   let stage: Stage | null = null

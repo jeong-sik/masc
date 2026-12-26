@@ -11,14 +11,14 @@ import {
 } from '../../../shell/shell-state'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { stillClock } from '../../../test-support/still-clock'
-import type { Candle } from './candle'
-import type { LookEntry } from './catalogue'
+import type { Candle } from '../../../flow-views/candle'
+import type { LookEntry } from '../../../flow-views/catalogue'
 import type { MoveQuestion, MoveWords } from './lane-moves'
-import type { LookStage, Thing } from './look'
+import type { LookStage, Thing } from '../../../flow-views/look'
 // The frame loads this one late. Loaded here, its time is not taken from a test.
 import './look-card-ask'
 import { LookFrame } from './look-frame'
-import type { LanesScene } from './scene'
+import type { FlowScene } from '../../../flow-views/scene'
 
 const NOW = 1_800_000_000
 const QUESTION: Thing = { kind: 'ask', id: 'ask-1' }
@@ -51,13 +51,13 @@ async function look() {
       mount: (stage) => { stages.push(stage); return { draw: () => false, box: () => ({ x: 1, y: 1, width: 9, height: 9 }) } },
     }),
   }
-  const scene = signal<LanesScene>({
+  const scene = signal<FlowScene>({
     dayStartsAt: NOW - 86_400, keepers: [], groups: [], flows: [], diskPct: null, laying: [],
     asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
   })
   const question = signal<MoveQuestion | null>(null)
   const moves = {
-    laying: signal<LanesScene['laying']>([]), question, words: signal<readonly MoveWords[]>([]), dismissWords: vi.fn(),
+    laying: signal<FlowScene['laying']>([]), question, words: signal<readonly MoveWords[]>([]), dismissWords: vi.fn(),
     switching: signal<ReadonlyMap<string, boolean>>(new Map()), refusal: () => null,
     connect: vi.fn(), move: vi.fn(), unplug: vi.fn(), switchFlow: vi.fn(),
   }

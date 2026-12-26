@@ -1,18 +1,20 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
-import type { LookId } from './catalogue'
+import type { LookId } from '../../../flow-views/catalogue'
 
 const NAMES = ['one', 'two', 'three', 'four', 'five', 'six']
 vi.mock('../../../lib/user-prefs', async (real) => ({
   ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES], FIRST_LANES_PICTURE: 'four',
 }))
-vi.mock('./catalogue', () => ({
+vi.mock('../../../flow-views/catalogue', () => ({
   LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
 }))
 const { LookPicker } = await import('./look-picker')
+const { viewportWidth } = await import('../../../shell/shell-state')
+const widthBefore = viewportWidth.peek()
 
 const wore = vi.fn()
 /** The Lanes screen, as far as the picker knows it. */
@@ -29,7 +31,7 @@ const key = (name: string) => fireEvent.keyDown(document.activeElement ?? docume
 const press = (on: Element) => { fireEvent.pointerDown(on); fireEvent.click(on) }
 
 describe('LookPicker', () => {
-  afterEach(() => { cleanup(); wore.mockClear(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); wore.mockClear(); viewportWidth.value = widthBefore })
 
   it('wears each look that is pressed and stays open, until a press elsewhere', () => {
     render(h(Bar, {}))
@@ -66,7 +68,7 @@ describe('LookPicker', () => {
 
   it('goes from picture to picture by key, wears one by Enter only, and gives the focus back on Escape', () => {
     // There is room for four of the six, so they stand three by three.
-    vi.stubGlobal('innerWidth', 800)
+    viewportWidth.value = 800
     render(h(Bar, {}))
     press(bar())
     press(bar())
@@ -83,6 +85,15 @@ describe('LookPicker', () => {
     key('ArrowUp')
     expect(document.activeElement).toBe(tile('three'))
     key('Home')
+    expect(document.activeElement).toBe(tile('one'))
+    // With the panel open, reflow to two columns without resetting focus.
+    key('ArrowRight')
+    act(() => { viewportWidth.value = 546 })
+    expect(document.activeElement).toBe(tile('two'))
+    key('ArrowDown')
+    expect(document.activeElement).toBe(tile('four'))
+    act(() => { viewportWidth.value = 800 })
+    key('ArrowUp')
     expect(document.activeElement).toBe(tile('one'))
     expect(wore).not.toHaveBeenCalled()
     key('Escape')

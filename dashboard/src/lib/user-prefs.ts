@@ -11,6 +11,7 @@
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
+import { FLOW_VIEW_IDS } from './flow-view-ids'
 import { persistentSignal } from './persisted-ui-signal'
 import { isRecord } from './type-guards'
 
@@ -30,7 +31,7 @@ export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
 /** Each scene has its own renderer. Adding a dashboard theme does not register a scene. */
-export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export const LANES_LOOK_PREFS = ['list', ...FLOW_VIEW_IDS] as const
 export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
 /** What the picture button offers until this tab has shown a picture. */
 export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'list'>

@@ -6,7 +6,7 @@
  */
 
 import { persistentSignal } from '../../../lib/persisted-ui-signal'
-import { FLOW_TINTS } from './scene'
+import { FLOW_TINTS } from '../../../flow-views/scene'
 
 /** Flow id → colour. A map, not an object: a flow id is any slug, and `constructor` is one. */
 export type FlowTints = ReadonlyMap<string, number>

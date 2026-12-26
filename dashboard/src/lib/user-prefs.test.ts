@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toggleHighContrast, toggleThemeMode } from '../shell/shell-state'
 import {
   DEFAULT_USER_PREFS,
+  LANES_LOOK_PREFS,
   USER_PREFS_STORAGE_KEY,
   activeContrast,
   activeTheme,
@@ -193,8 +194,10 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
   it('keeps a chosen Lanes picture and returns to the list on reset or a missing choice', () => {
     expect(sanitizeUserPrefs({}).lanesLook).toBe('list')
     expect(sanitizeUserPrefs({ lanesLook: 'a-look-that-was-removed' }).lanesLook).toBe('list')
-    updateUserPrefs({ lanesLook: 'glass' })
-    expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe('glass')
+    for (const lanesLook of LANES_LOOK_PREFS) {
+      updateUserPrefs({ lanesLook })
+      expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe(lanesLook)
+    }
     resetAppearancePrefs()
     expect(userPrefs.value.lanesLook).toBe('list')
   })

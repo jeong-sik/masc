@@ -1,7 +1,7 @@
 /** The pointer's light: it falls on what the pointer rests on, and not on what it passes on its way. */
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
-import type { Thing } from './look'
+import type { Thing } from '../../../flow-views/look'
 
 const REST_MS = 90
 /** Long enough for a hand to cross from one thing to the next: the room does not turn dark and bright on the way. */

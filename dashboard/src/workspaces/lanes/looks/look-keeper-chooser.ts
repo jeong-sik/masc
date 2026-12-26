@@ -4,10 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { html } from '../../../lib/html'
 import { isDismissEscape, isSubmitEnter } from '../../../lib/keyboard'
 import { matchesSearchQuery } from '../lanes-keyboard'
-import { ACTIVITY_WORD } from './look-card-keeper'
+import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
 import { Face } from './look-parts'
-import type { Faces } from './open-stage'
-import type { SceneKeeper } from './scene'
+import type { Faces } from '../../../flow-views/open-stage'
+import type { SceneKeeper } from '../../../flow-views/scene'
 
 export function KeeperChooser({ keepers, faces, refusal, onChoose, onClose, label, autoFocus = true }: {
   readonly label: string

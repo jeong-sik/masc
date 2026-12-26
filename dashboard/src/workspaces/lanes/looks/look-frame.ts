@@ -4,7 +4,7 @@
  */
 
 import { batch, useComputed, useSignal, useSignalEffect, type ReadonlySignal } from '@preact/signals-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { deepestActiveElement } from '../../../lib/focus-scope'
 import { useFocusScope } from '../../../lib/use-focus-scope'
 import { prefersReducedMotion } from '../../../components/common/pan-zoom'
@@ -12,11 +12,11 @@ import { sessionEpoch } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { userPrefs } from '../../../lib/user-prefs'
 import { asksOnStage, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
-import type { Candle } from './candle'
-import type { LookEntry } from './catalogue'
+import type { Candle } from '../../../flow-views/candle'
+import type { LookEntry } from '../../../flow-views/catalogue'
 import { createFaces } from './faces'
 import type { LaneMoves } from './lane-moves'
-import type { Box, LookHand, Thing } from './look'
+import type { Box, LookHand, Thing } from '../../../flow-views/look'
 import { FlowCard } from './look-card-flow'
 import { KeeperCard } from './look-card-keeper'
 import { useHang, type Corner, type Point } from './look-hang'
@@ -27,13 +27,13 @@ import { usePress } from './look-press'
 import { useWornLook, type LookFailure } from './look-stage'
 import type { ReadUntil } from './look-parts'
 import { LookWalk, ReachedRing } from './look-walk'
-import type { LanesScene } from './scene'
+import type { FlowScene } from '../../../flow-views/scene'
 import './look-frame.css'
 import './look-card.css'
 
 export interface LookFrameProps {
   readonly look: LookEntry
-  readonly scene: ReadonlySignal<LanesScene>
+  readonly scene: ReadonlySignal<FlowScene>
   /** Unix seconds, each second. It stands still when the facts stop following the server. */
   readonly clock: ReadonlySignal<number>
   readonly candles: ReadonlySignal<ReadonlyMap<string, Candle>>
@@ -120,14 +120,28 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
       act(...of)
     })
     return {
-      point: pointer.point, open: show, refusal: moves.refusal,
-      connect: onStage(moves.connect), move: onStage(moves.move),
-      // The look still draws the flow as it was, so a second press asks for the same again and means the other way.
-      switchFlow: onStage((flow, on) => moves.switchFlow(flow, moves.switching.peek().get(flow) === on ? !on : on)),
+      point: pointer.point, open: show,
+      edits: {
+        refusal: moves.refusal,
+        connect: onStage(moves.connect), move: onStage(moves.move),
+        // The look still draws the flow as it was, so a second press asks for the same again and means the other way.
+        switchFlow: onStage((flow, on) => moves.switchFlow(flow, moves.switching.peek().get(flow) === on ? !on : on)),
+      },
     }
   }, [moves, open, pointer, press, show])
 
-  const { drawing, worn, kept, AskCard } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
+  const frameId = useId()
+  const { drawing, worn, kept, AskCard, cardStyle } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
+  useLayoutEffect(() => {
+    if (!cardStyle) return
+    // Keep each look's bundled rules local to its frame without adding selector weight.
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(`.lk-frame:where([id="${frameId}"]){${cardStyle}}`)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet)
+    }
+  }, [cardStyle, frameId])
   const boxOf = (thing: Thing | null) => (thing === null ? null : drawing.current?.box(thing) ?? null)
 
   const question = moves.question.value
@@ -203,7 +217,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   }
   const builtAt = useMemo(() => clock.peek(), [now, clock])
   return html`
-    <section ref=${frame} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${look.name}>
+    <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${look.name}>
       <div
         ref=${stage}
         className="lk-stage"

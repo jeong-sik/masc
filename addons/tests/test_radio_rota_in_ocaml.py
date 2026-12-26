@@ -3,7 +3,7 @@
 Both live through a few days of the same station, as in
 test_radio_presenters_in_ocaml. Here presenters and the operator use the tool:
 they read a day, book, invite, accept, decline and let go. Python asks
-_handle_shifts of worker.py. Each refusal must have the same code, and at the
+handle_shifts of shift_booking.py. Each refusal must have the same code, and at the
 end the shifts and the invitations sent must be the same.
 """
 
@@ -30,9 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from inputs import Refusal  # noqa: E402
 from models import binding_id  # noqa: E402
+from shift_booking import handle_shifts  # noqa: E402
 import test_radio_presenters_in_ocaml as presenters  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-from worker import RadioWorker  # noqa: E402
 
 type Fields = dict[str, object]
 
@@ -105,9 +105,8 @@ class Days(presenters.Days):
     def python_says(self, by: str | None, asked: Fields) -> list[object]:
         python = self.python
         python.now = self.now
-        worker = SimpleNamespace(air=python.air, config=python.config, store=python.store)
         try:
-            return ["ok", RadioWorker._handle_shifts(worker, by, asked, lambda: None)]
+            return ["ok", handle_shifts(python.air, by, asked, lambda: None)]
         except Refusal as refusal:
             return ["refused", refusal.code, str(refusal)]
         except ValueError as refusal:

@@ -11,7 +11,7 @@ from test_radio_news_handoff import NewsDeskCase
 from models import LiveConfig, PlaybackMode, StationConfig
 from patchbay_signal import delivery_body
 from store import RadioStore
-from worker import pump_signals_once
+from signal_delivery import pump_signals_once
 
 
 class PreparationTests(NewsDeskCase):
@@ -48,7 +48,7 @@ class PreparationTests(NewsDeskCase):
 
     async def test_assigned_editor_can_resume_the_next_show_after_a_delivered_notice(self):
         self._plan_evening_music()
-        with patch("worker.deliver", return_value=("accepted", False)):
+        with patch("signal_delivery.deliver", return_value=("accepted", False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         notice, = self.music_calls()
         self.assertIsNotNone(notice["delivered_at"])
@@ -129,7 +129,7 @@ class PreparationTests(NewsDeskCase):
         self.air.briefs.request_music()
         signal, = self.music_calls()
         self.assertEqual(signal["binding"], "desk-news-cal")
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
             wire = json.loads(delivery_body("evt", signal["kind"],
@@ -176,7 +176,7 @@ class PreparationTests(NewsDeskCase):
         updated = await self.write((await self.read())["brief_revision"])
         self.assertEqual(updated, await self.read())
         await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": updated["brief_revision"]})
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.air.briefs.request_music()
             self.assertFalse(self.store.due_signals(self.clock()))
@@ -191,7 +191,7 @@ class PreparationTests(NewsDeskCase):
         original, = self.store.due_signals(self.clock())
         first = await self.read()
         self.assign_music("news-ed")
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             send.assert_not_called()
             self.assertFalse(self.store.due_signals(self.clock()))
@@ -211,7 +211,7 @@ class PreparationTests(NewsDeskCase):
         self.assign_music()
         self.air.briefs.request_music()
         for terminal in (False, True):
-            with patch("worker.deliver", return_value=(None, terminal)) as send:
+            with patch("signal_delivery.deliver", return_value=(None, terminal)) as send:
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
                 send.assert_awaited_once()
             row, = self.music_calls()
@@ -235,7 +235,7 @@ class PreparationTests(NewsDeskCase):
         self.assertEqual(cleared["preparation"]["body"], original["preparation"]["body"])
         self.assertNotIn("music_editor", cleared)
         self.air.briefs.request_music()
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             send.assert_not_called()
 
@@ -252,7 +252,7 @@ class PreparationTests(NewsDeskCase):
                 self.assertFalse(self.air.signal_current(prior, json.loads(prior["payload_json"]), self.clock()))
                 self.assertNotEqual(current["brief_revision"], revision)
             receipts.append((notice, current["brief_revision"]))
-            with patch("worker.deliver", return_value=("received", False)):
+            with patch("signal_delivery.deliver", return_value=("received", False)):
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.air.briefs.request_music()
             self.assertFalse(self.store.due_signals(self.clock()))
@@ -284,7 +284,7 @@ class PreparationTests(NewsDeskCase):
         self.assertIsNone(current["preparation"])
         self.assertEqual(current["music_editor"], "news-cal")
         await self.call(args={"action": "withdraw_brief", **self.slot, "brief_revision": current["brief_revision"]})
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             send.assert_not_called()
 
@@ -402,7 +402,7 @@ class PreparationTests(NewsDeskCase):
     async def test_earlier_show_does_not_repeat_a_delivered_commission(self):
         self._plan_evening_music()
         assignment = await self.read()
-        with patch("worker.deliver", return_value=("accepted", False)) as deliver:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as deliver:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             deliver.assert_awaited_once()
             self._insert_earlier_show()
@@ -424,14 +424,14 @@ class PreparationTests(NewsDeskCase):
             self._insert_earlier_show()
             return result
 
-        with patch("worker.deliver", side_effect=in_flight) as first:
+        with patch("signal_delivery.deliver", side_effect=in_flight) as first:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             first.assert_awaited_once()
         settled, = [s for s in self.music_calls() if s["id"] == original["id"]]
         receipt, terminal = result
         self.assertEqual(settled["receipt_id"], receipt)
         self.assertEqual(settled["terminal_error"], "rejected_or_unconfigured" if terminal else None)
-        with patch("worker.deliver", return_value=("accepted-earlier", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted-earlier", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.clock.advance(600)
             self.air.briefs.request_music()
@@ -515,7 +515,7 @@ class PreparationTests(NewsDeskCase):
         self.air.briefs.request_music()
         self.assertEqual(ledger, self.air.briefs._assignments())
         self.assertEqual([row["id"] for row in self.music_calls()], [job["id"]])
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             send.assert_awaited_once()
             self.assertNotIn(check["note"], str(send.await_args))

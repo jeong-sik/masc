@@ -36,7 +36,7 @@ export = [
   "radio_shifts",
   "radio_listeners",
 ]
-# READ_TOOLS in worker.py. masc asks no one before a Keeper calls one of these.
+# READ_TOOLS in radio_tools.py. masc asks no one before a Keeper calls one of these.
 read_tools = [
   "radio_status",
   "radio_scripts",

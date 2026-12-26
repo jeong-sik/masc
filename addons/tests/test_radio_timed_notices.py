@@ -1396,7 +1396,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
 
     async def test_a_reel_must_book_its_campaigns_at_the_timed_minutes(self):
         import json
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
         folder = self.home / "station-breaks"
         folder.mkdir(mode=0o700, exist_ok=True)
         rows = []

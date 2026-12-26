@@ -32,7 +32,8 @@ from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 import voice_buffer
-from worker import TOOL_SPECS, RadioWorker
+from radio_tools import TOOL_SPECS
+from worker import RadioWorker
 
 try:
     from aiohttp.test_utils import TestClient, TestServer

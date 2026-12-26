@@ -164,7 +164,7 @@ class InstallerAndCliTests(unittest.TestCase):
         self.assertEqual({path.relative_to(ADDONS_DIR) for path in reached - shipped}, set())
 
     def test_package_names_the_reads_of_its_worker(self):
-        from worker import READ_TOOLS
+        from radio_tools import READ_TOOLS
 
         tools = tomllib.loads((RADIO_DIR / "lane.toml").read_text(encoding="utf-8"))["world"]["tools"]
         self.assertEqual(set(tools["read_tools"]), READ_TOOLS & set(tools["export"]))

@@ -50,7 +50,10 @@ from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore, UnreadReview
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
-from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
+from radio_tools import OPERATOR_ONLY_TOOLS, READ_TOOLS
+from panel_inbox import inbox_payload
+from shift_booking import handle_shifts
+from worker import RadioWorker
 
 
 MULTI_CHANNEL_TOML = """
@@ -1340,7 +1343,7 @@ id = "cinema" """))
         ask = intro["structuredContent"]["panel_ask"]["ask_id"]
         before = set(self.store.audio_dir.iterdir())
         def take_booth():
-            self.worker._handle_shifts(None, {
+            handle_shifts(self.air, None, {
                 "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
             }, lambda: None)
         self.voice.on_before_finish = take_booth
@@ -2040,7 +2043,7 @@ id = "cinema" """))
         self.assertIsNone(self.air.next_break(ch, self.now)["next_cue_at"])
 
     async def test_deferred_cues_cannot_awaken_a_former_presenter_or_spent_invitation(self):
-        import worker
+        import signal_delivery
         self._add_substitute()
         await self.air.tick(self.now)
         pending = [s for s in self.store.due_signals(self.now) if s["binding"] == "mic-host-b"]
@@ -2048,9 +2051,9 @@ id = "cinema" """))
         await self._call_op("radio_shifts", {
             "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
         })
-        with patch("worker.deliver") as deliver:
+        with patch("signal_delivery.deliver") as deliver:
             for s in pending:
-                await worker.deliver_signal(self.air, self.root, 8935, "radio", s)
+                await signal_delivery.deliver_signal(self.air, self.root, 8935, "radio", s)
             deliver.assert_not_awaited()
         for s in pending:
             row = self.store.db.execute(
@@ -2182,14 +2185,14 @@ id = "cinema" """))
         self.assertEqual(len(self.store.due_signals(self.now + 1, limit=50)), 28)
 
     async def test_signal_batch_and_retry_share_the_station_clock(self):
-        import worker
+        import signal_delivery
         self.store.enqueue_signal(binding="cue", kind=SignalKind.SCRIPT_CHANGES, payload={"channel": "main"},
                                   dedup_key="retry", now=self.now)
-        with patch("worker.time") as wall, patch("worker.deliver", side_effect=OSError("retry")):
+        with patch("signal_delivery.time") as wall, patch("signal_delivery.deliver", side_effect=OSError("retry")):
             wall.time.return_value = self.now + 300
-            sent = await worker.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            sent = await signal_delivery.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(sent, 1)
-            self.assertEqual(await worker.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air), 0)
+            self.assertEqual(await signal_delivery.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air), 0)
         retry, = self.store.due_signals(self.now + 2)
         self.assertEqual((retry["attempts"], retry["next_attempt_at"]), (1, self.now + 2))
 
@@ -2360,7 +2363,7 @@ id = "cinema" """))
         ch = await read("host-a")
         self.assertFalse(ch["preparable_panelists"])
         self.assertEqual(ch["preparing_panel_asks"], [{**invitation, "can_prepare": False}])
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "guest-c", "main", True)["questions"])
         reply = await self._call_keeper("guest-c", "radio_panel_reply", {
             "ask_id": invitation["ask_id"], "consent": True, "decision": "accept", "text": "학교에서요."})
         self.assertTrue(reply["isError"])
@@ -2460,11 +2463,11 @@ id = "cinema" """))
         self.now += 170
         self.assertFalse(self.air.question_live(ask, self.now))
         self.assertTrue(self.air.question_preparing(ask, self.now))
-        self.assertFalse(self.worker._inbox_payload(None, "main", True)["questions"])
-        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
-        guest, = self.worker._inbox_payload("guest-c", "main", True)["questions"]
+        self.assertFalse(inbox_payload(self.worker.air, None, "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "host-b", "main", True)["questions"])
+        guest, = inbox_payload(self.worker.air, "guest-c", "main", True)["questions"]
         self.assertEqual((guest["phase"], guest["ask_id"]), ("preparing", aid))
-        self.assertFalse(self.worker._inbox_payload("host-a", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "host-a", "main", True)["questions"])
         sig, = [s for s in self.store.due_signals(self.now, prepare_panel=True) if s["kind"] == SignalKind.PANEL_ASK]
         payload = json.loads(sig["payload_json"])
         self.assertTrue(self.air.signal_current(sig, payload, self.now))
@@ -2788,7 +2791,7 @@ id = "cinema" """))
         self.assertEqual(entry["question"], private)
         self.assertNotIn("thread_history", entry)
         self.assertNotIn(private, json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
-        self.assertFalse(self.worker._inbox_payload("host-b", "main", False)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "host-b", "main", False)["questions"])
         for discussion in (False, True):
             for actor in (None, "host-a", "guest-c", "host-b"):
                 with self.subTest(actor=actor, discussion=discussion):
@@ -2803,7 +2806,7 @@ id = "cinema" """))
                     else:
                         self.assertEqual(item["prompt"], private)
         await self.answer_panel(turn)
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", False)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "guest-c", "main", False)["questions"])
 
     async def test_prepared_history_keeps_the_guests_own_words_and_the_actual_followup(self):
         first = await self._question_during_music()
@@ -3053,7 +3056,7 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
         self.air.wired_outputs.discard("panel-guest-c")
         await self._question_during_music()
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "guest-c", "main", True)["questions"])
         self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK
                              for s in self.store.due_signals(self.now, prepare_panel=True)))
         await self.finish_current()
@@ -3061,7 +3064,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(sig["binding"], "cue")
 
     async def test_prepared_panel_wake_bypasses_a_busy_desk_without_duplicating_a_delivery(self):
-        from worker import _SignalDeliveries, pump_signals_once
+        from signal_delivery import _SignalDeliveries, pump_signals_once
 
         deliveries = _SignalDeliveries(asyncio.Event())
         release, invited = asyncio.Event(), asyncio.Event()
@@ -3078,7 +3081,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             return await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air,
                                            deliveries=deliveries)
 
-        with patch("worker.deliver", deliver):
+        with patch("signal_delivery.deliver", deliver):
             try:
                 self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.SCRIPT_CHANGES,
                                           payload={"channel": "main"}, dedup_key="desk", now=self.now)
@@ -3095,7 +3098,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                 await deliveries.close()
 
     async def _prepared_wake_outage(self, song_seconds, online_at):
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
         self.store.db.execute("UPDATE tracks SET seconds=? WHERE id=?", (song_seconds, self.track["id"]))
         turn = await self._question_during_music()
@@ -3110,7 +3113,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                 received.append(self.now - start)
             return sid, False
 
-        with patch("worker.deliver", receive):
+        with patch("signal_delivery.deliver", receive):
             airtime = start + song_seconds
             deadline = airtime + self.config.station.panel_ask_timeout_seconds
             while self.now < deadline:
@@ -3165,10 +3168,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([tuple(row) for row in rows], [(first["id"], "max_attempts")])
 
     async def test_prepared_wake_does_not_repeat_an_acknowledged_invitation_after_rewiring(self):
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
         await self._question_during_music()
-        with patch("worker.deliver", return_value=("retained", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("retained", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.air.wired_outputs.discard("panel-guest-c")
             await self.finish_current()
@@ -3330,11 +3333,11 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_live_invitation_local_refusal_before_reinstall_uses_cue_once(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
         sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
-        with patch("worker.deliver", side_effect=patchbay_signal.NotSent()):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.NotSent()):
             await deliver_signal(self.air, self.root, 8935, "radio", sig)
         self.now += 2
         await self._restart_for_panel(connected=False)
@@ -3344,13 +3347,13 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_live_invitation_local_refusal_after_lost_receipt_keeps_original_route(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
         first, = await self._pump_invitations(receipt=None)
         self.now += 2
         sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
-        with patch("worker.deliver", side_effect=patchbay_signal.NotSent()):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.NotSent()):
             await deliver_signal(self.air, self.root, 8935, "radio", sig)
         self.now += 4
         await self._restart_for_panel(connected=False)
@@ -3385,9 +3388,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(first.args[4]))
 
     async def _pump_invitations(self, *, receipt="retained"):
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
-        with patch("worker.deliver", return_value=(receipt, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(receipt, False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         return [call for call in send.await_args_list if call.args[5] == SignalKind.PANEL_ASK]
 
@@ -3408,7 +3411,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.worker = RadioWorker(self.store, self.config, self.search, self.air)
 
     async def test_prepared_wake_unattempted_at_restart_can_use_the_live_cue(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         question = await self._question_during_music()
         stale, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
@@ -3419,7 +3422,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(stale["id"]))
         # A reader can have selected the original row before the handoff.
         await self._restart_for_panel(connected=True)
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", stale)
             send.assert_not_awaited()
         shared, = await self._pump_invitations()
@@ -3427,9 +3430,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertNotEqual(shared.args[4], stale["id"])
         self.assertEqual(shared.kwargs["context"], {"channel": "main"})
         self.assertEqual(await self._pump_invitations(), [])
-        inbox, = self.worker._inbox_payload("guest-c", "main", True)["questions"]
+        inbox, = inbox_payload(self.worker.air, "guest-c", "main", True)["questions"]
         self.assertEqual((inbox["ask_id"], inbox["phase"]), (question["panel_ask"]["ask_id"], "live"))
-        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "host-b", "main", True)["questions"])
 
     async def test_prepared_wake_unattempted_at_playout_can_switch_after_restart(self):
         await self._question_during_music()
@@ -3491,13 +3494,13 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(retry.args, first.args)
 
     async def test_prepared_wake_cancelled_during_send_cannot_move_to_a_new_wire(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self._question_during_music()
         original, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
                      if s["kind"] == SignalKind.PANEL_ASK]
         # The receiver may retain the event before the worker gets a receipt.
-        with patch("worker.deliver", side_effect=asyncio.CancelledError):
+        with patch("signal_delivery.deliver", side_effect=asyncio.CancelledError):
             with self.assertRaises(asyncio.CancelledError):
                 await deliver_signal(self.air, self.root, 8935, "radio", original)
         await self._restart_for_panel(connected=False)
@@ -3509,7 +3512,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(retry.args[3:5], (original["binding"], original["id"]))
 
     async def test_prepared_wake_cannot_fall_back_while_delivery_is_in_flight(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self._question_during_music()
         original, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
@@ -3521,13 +3524,13 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertTrue(self.store.signal_pending(original["id"]))
             return "retained", False
 
-        with patch("worker.deliver", handoff):
+        with patch("signal_delivery.deliver", handoff):
             await deliver_signal(self.air, self.root, 8935, "radio", original)
         self.assertFalse(self.store.signal_pending(original["id"]))
         self.assertEqual(await self._pump_invitations(), [])
 
     async def _start_question_during_attempt(self, failure):
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
         await self._question_during_music()
 
@@ -3539,7 +3542,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                 raise failure
             return None, False
 
-        with patch("worker.deliver", send):
+        with patch("signal_delivery.deliver", send):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.now += 3
         sent = await self._pump_invitations()
@@ -3555,14 +3558,14 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(await self._start_question_during_attempt(None), [])
 
     async def test_prepared_wake_held_off_air_keeps_its_reservation(self):
-        from worker import _deliver_one_signal
+        from signal_delivery import _deliver_one_signal
 
         await self._question_during_music()
         pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
                     if s["kind"] == SignalKind.PANEL_ASK]
         # The station leaves live mode between selection and delivery.
         with (patch.object(self.store, "mode", return_value=PlaybackMode.OFF),
-              patch("worker.deliver") as send):
+              patch("signal_delivery.deliver") as send):
             await _deliver_one_signal(self.store, self.root, 8935, "radio", pending)
         send.assert_not_awaited()
         await self._restart_for_panel(connected=False)
@@ -3572,7 +3575,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def _attempt_panel_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
                     if s["kind"] == SignalKind.PANEL_ASK]
@@ -3636,7 +3639,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_withdrawal_during_the_last_connection_attempt(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         aid, sid = await self._try_local_panel_attempts(MAX_SIGNAL_ATTEMPTS - 1)
         last, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
@@ -3646,7 +3649,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
             raise patchbay_signal.NotSent()
 
-        with patch("worker.deliver", refuse):
+        with patch("signal_delivery.deliver", refuse):
             await deliver_signal(self.air, self.root, 8935, "radio", last)
         self.assertFalse(self.store.signal_pending(sid))
         await self._restart_for_panel(connected=False)
@@ -3697,7 +3700,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_missing_local_key_does_not_pin_an_unsent_invitation(self):
         import patchbay_signal
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
         await self._question_during_music()
         with patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError):
@@ -3771,7 +3774,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.air.wired_outputs.remove("panel-guest-c")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
         self.assertEqual(await self._pump_invitations(), [])
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "guest-c", "main", True)["questions"])
         await self.finish_current()
         call, = await self._pump_invitations()
         self.assertEqual(call.args[3], "return-guest-c")
@@ -3779,7 +3782,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_prepared_wake_resumes_a_superseded_invitation_on_its_original_wire(self):
-        from worker import pump_signals_once
+        from signal_delivery import pump_signals_once
 
         self.air.wired_outputs.add("return-guest-c")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
@@ -3793,7 +3796,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         after, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
         for field in ("id", "binding", "return_binding", "payload_json", "created_at"):
             self.assertEqual(after[field], before[field])
-        with patch("worker.deliver", return_value=("retained", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("retained", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertFalse(any(c.args[5] == SignalKind.PANEL_ASK for c in send.await_args_list))
             self.air.wired_outputs.add("return-guest-c")
@@ -3814,7 +3817,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_receipt_mismatch_pins_the_return_and_recovers_on_the_same_wake(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         self.air.wired_outputs.add("return-guest-c")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
@@ -3874,12 +3877,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_superseded_receipt_mismatch_leaves_no_pending_alarm_or_recovery(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         turn = await self._question_during_music()
         first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
                   if s["kind"] == SignalKind.PANEL_ASK]
-        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+        with (patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
               self.assertLogs("radio", level="INFO") as logs):
             await deliver_signal(self.air, self.root, 8935, "radio", first)
             self.assertEqual(self.store.receipt_mismatches_pending(), 1)
@@ -3895,7 +3898,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_receipt_mismatch_survives_the_gap_between_private_and_live_attempts(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
         await self._question_during_music()
@@ -3906,7 +3909,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             return wake
 
         first = invitation()
-        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+        with (patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
               self.assertLogs("radio.store", level="WARNING") as logs):
             for _ in range(MAX_SIGNAL_ATTEMPTS):
                 await deliver_signal(self.air, self.root, 8935, "radio", invitation())
@@ -3976,7 +3979,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def _withdraw_while_waiting_for_receipt(self, *, matches, reply=False, stop=False, decline=False):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         if reply:
             self.air.wired_outputs.add("return-host-a")
@@ -4007,11 +4010,11 @@ models = ["runtime", "eleven_flash_v2_5"]
             return patchbay_signal.event_id(station, wire, delivery), False
 
         with self.assertLogs("radio.store", level="INFO") as logs:
-            with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+            with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
                 await deliver_signal(self.air, self.root, 8935, "radio", invitation())
             self.assertEqual(self.store.receipt_mismatches_pending(), 1)
             self.now += 3
-            with patch("worker.deliver", delayed):
+            with patch("signal_delivery.deliver", delayed):
                 await deliver_signal(self.air, self.root, 8935, "radio", invitation())
             self.assertEqual(self.store.receipt_mismatches_pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
@@ -4065,7 +4068,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_prepared_wake_retries_the_same_signed_bytes_when_the_receipt_is_lost(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self._question_during_music()
         first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
@@ -4103,7 +4106,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([tuple(row) for row in rows], [(before["id"], "rejected_or_unconfigured")])
 
     async def test_prepared_wake_late_failure_uses_the_live_retry_delay(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self._question_during_music()
         first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
@@ -4120,7 +4123,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             await self.finish_current()
             return None, False
 
-        with patch("worker.deliver", fail_after_playout):
+        with patch("signal_delivery.deliver", fail_after_playout):
             await deliver_signal(self.air, self.root, 8935, "radio", pending)
         retried, = [s for s in self.store.due_signals(self.now + 2) if s["kind"] == SignalKind.PANEL_ASK]
         self.assertEqual((retried["id"], retried["attempts"]), (first["id"], pending["attempts"] + 1))
@@ -4144,7 +4147,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept", "consent": True, "text": "아, 저음!"})
         self.assertTrue(result["isError"])
         self.assertEqual(set(self.store.audio_dir.iterdir()), before)
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "guest-c", "main", True)["questions"])
 
     async def test_preparation_can_be_retracted_before_the_question(self):
         turn = await self._question_during_music()
@@ -4163,7 +4166,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         return result["structuredContent"]["channel"]["prepared_panel_decisions"]
 
     async def test_preparation_decline_returns_the_floor_to_the_presenter_before_the_next_tick(self):
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         turn = await self._question_during_music()
         await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
@@ -4174,7 +4177,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         decline, = await self._prepared_decisions("host-a")
         self.assertEqual((decline["decision"], decline["ask_id"]), ("decline", turn["panel_ask"]["ask_id"]))
         self.assertNotIn("reason", decline)
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", notice)
             self.assertEqual(send.await_args.kwargs["context"], {"channel": "main"})
         await self.air.tick()
@@ -4821,7 +4824,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.air.dialogue_voice = self.voice
         turn = await self._question_during_music()
         aid = turn["panel_ask"]["ask_id"]
-        early, = self.worker._inbox_payload("guest-c", "main", False)["questions"]
+        early, = inbox_payload(self.worker.air, "guest-c", "main", False)["questions"]
         self.assertEqual(early["backchannel"]["question_ms"], 6000)
         args = {"decision": "accept", "ask_id": aid, "text": "베이스죠.", "consent": True,
                 "backchannel": {"text": "아, 맞다.", "at_ms": 1200}}
@@ -4847,7 +4850,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.air.dialogue_voice = self.voice
         self.voice.ffmpeg = None
         turn = await self._question_during_music()
-        invitation, = self.worker._inbox_payload("guest-c", "main", False)["questions"]
+        invitation, = inbox_payload(self.worker.air, "guest-c", "main", False)["questions"]
         self.assertNotIn("backchannel", invitation)
         result = await self._call_keeper("guest-c", "radio_panel_reply", {
             "ask_id": invitation["ask_id"], "decision": "accept", "consent": True, "text": "베이스죠.",
@@ -5059,7 +5062,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
         self.assertIsNone(self.store.get_segment(second["voice_segment"]["id"])["started_at"])
         self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "withdrawn")
-        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+        self.assertFalse(inbox_payload(self.worker.air, "host-b", "main", True)["questions"])
 
     async def test_handoff_follows_actual_playout_when_both_questions_were_queued_first(self):
         first = await self._question_during_music()
@@ -5156,7 +5159,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_receipt_mismatch_stays_with_the_channel_until_the_last_request_is_closed(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self.air.tick(self.now)
         requests = []
@@ -5181,12 +5184,12 @@ models = ["runtime", "eleven_flash_v2_5"]
             return patchbay_signal.event_id(station, wire, delivery), False
 
         with self.assertLogs("radio.store", level="INFO") as logs:
-            with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+            with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
                 await deliver_signal(self.air, self.root, 8935, "radio", signal())
             self.store.update_listener_request(requests[1]["id"], status=RequestStatus.DISMISSED)
             self.assertEqual(await pending(), 1)
             self.now += 3
-            with patch("worker.deliver", reply):
+            with patch("signal_delivery.deliver", reply):
                 await deliver_signal(self.air, self.root, 8935, "radio", signal())
             self.assertEqual(observations, [0])
             self.assertEqual(await pending(), 0)
@@ -5194,7 +5197,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_pausing_cannot_revive_a_mismatch_for_a_handled_listener_request(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self.air.tick(self.now)
         request = self.store.add_listener_request(channel="main", listener_name="A", query_text="One song")
@@ -5205,7 +5208,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             result = await self._call_op("radio_status", {"channel": "main"})
             return result["structuredContent"]["result"]["station"]["realtime"]["receipt_mismatches_pending"]
 
-        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
             await deliver_signal(self.air, self.root, 8935, "radio", alert)
         self.assertEqual(await pending(), 1)
         response = await self._call_keeper("host-a", "radio_request_reply", {
@@ -5220,7 +5223,7 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_paused_news_mismatch_ends_when_the_item_is_dismissed(self):
         import patchbay_signal
         from models import NewsroomKind, NewsroomStatus
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         item = self.store.create_newsroom_item(channel="main", kind=NewsroomKind.PITCH, author="writer",
                                                title="Evening", body="An idea for tonight", now=self.now)
@@ -5230,7 +5233,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             dedup_key=item["id"], now=self.now,
         )
         alert, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.NEWSROOM_BRIEF]
-        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+        with patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
             await deliver_signal(self.air, self.root, 8935, "radio", alert)
         await self._call_op("radio_control", {"channel": "main", "command": "pause"})
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
@@ -5239,12 +5242,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_receipt_mismatch_check_cannot_block_a_verified_receipt(self):
         import patchbay_signal
-        from worker import deliver_signal
+        from signal_delivery import deliver_signal
 
         await self._question_during_music()
         wake, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
                  if s["kind"] == SignalKind.PANEL_ASK]
-        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+        with (patch("signal_delivery.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
               self.assertLogs("radio.store", level="WARNING")):
             await deliver_signal(self.air, self.root, 8935, "radio", wake)
         self.now += 3
@@ -5257,14 +5260,14 @@ models = ["runtime", "eleven_flash_v2_5"]
             return expected, False
 
         with (patch.object(self.air, "signal_current", wraps=self.air.signal_current) as current,
-              patch("worker.deliver", reply)):
+              patch("signal_delivery.deliver", reply)):
             await deliver_signal(self.air, self.root, 8935, "radio", retry)
         self.assertEqual(self.store.db.execute(
             "SELECT receipt_id FROM signals WHERE id=?", (wake["id"],)
         ).fetchone()[0], expected)
 
     async def test_pause_and_request_coalescing_do_not_drop_an_earlier_unanswered_song(self):
-        import worker
+        import signal_delivery
         await self.air.tick(self.now)
         for name in ("A", "B"):
             request = self.store.add_listener_request(channel="main", listener_name=name, query_text=name)
@@ -5272,12 +5275,12 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED)
         sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
         self.store.set_mode(PlaybackMode.OFF)
-        with patch("worker.deliver", return_value=("webhook:example", False)) as delivery:
-            await worker.deliver_signal(self.air, self.root, 8080, "radio", sig)
+        with patch("signal_delivery.deliver", return_value=("webhook:example", False)) as delivery:
+            await signal_delivery.deliver_signal(self.air, self.root, 8080, "radio", sig)
             delivery.assert_not_awaited()
             self.assertTrue(self.store.signal_pending(sig["id"]))
             self.store.set_mode(PlaybackMode.LIVE)
-            await worker.deliver_signal(self.air, self.root, 8080, "radio", sig)
+            await signal_delivery.deliver_signal(self.air, self.root, 8080, "radio", sig)
             delivery.assert_awaited_once()
             self.assertFalse(self.store.signal_pending(sig["id"]))
 
@@ -5744,7 +5747,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                           and json.loads(s["payload_json"])["channel"] == "main"])
 
     async def test_notice_rest_keeps_the_pending_reminder_if_the_outbox_runs_before_the_clock(self):
-        import worker
+        import signal_delivery
         original = await self._waiting_for_host_after_notice(60)
         self.now += 20
         await self.air.tick()
@@ -5753,8 +5756,8 @@ models = ["runtime", "eleven_flash_v2_5"]
                      and json.loads(s["payload_json"])["channel"] == "main"]
         self.now = original["created_at"] + self.config.station.notice_repeat_seconds
         self.assertIsNone(self.store.current_segment("main"))
-        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
-            await worker.deliver_signal(self.air, self.root, 8935, "radio", reminder)
+        with patch("signal_delivery.deliver", return_value=("webhook:received", False)) as send:
+            await signal_delivery.deliver_signal(self.air, self.root, 8935, "radio", reminder)
             send.assert_not_called()
             self.assertTrue(self.store.signal_pending(reminder["id"]))
             await self.air.tick()
@@ -5762,7 +5765,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.now += 1
             retry, = [s for s in self.store.due_signals(self.now) if s["id"] == reminder["id"]]
             self.assertEqual(retry["attempts"], reminder["attempts"])
-            await worker.deliver_signal(self.air, self.root, 8935, "radio", retry)
+            await signal_delivery.deliver_signal(self.air, self.root, 8935, "radio", retry)
         self.assertEqual([c.args[4] for c in send.call_args_list], [reminder["id"]])
 
     async def test_notice_rest_is_optional_and_validated(self):
@@ -6316,7 +6319,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                                          self.air.breaks.short + self.air.breaks.music + [campaign])
 
     async def test_valid_calendar_reload_keeps_current_campaign_on_air_during_validation(self):
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
         self.now = _kst_ts(16, 30)
         self._with_campaign()
         current = self.air.breaks
@@ -6369,7 +6372,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             load_breaks(self.data_dir, self.store.audio_dir, timed_minutes=())
 
     async def test_notices_try_the_whole_available_reel_before_repeating_even_after_restart(self):
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
         self._add_breaks()
         clips = [StationClip(str(i), "Notice", f"station-promo-{i}.mp3", 8, None, Rotation("promo"))
                  for i in range(12)]
@@ -6398,7 +6401,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.air.breaks = None
             replacement = StationBreaks(self.store.audio_dir, library)
             (self.data_dir / "station-breaks.json").touch(mode=0o600)
-            with patch("worker.load_breaks", return_value=replacement):
+            with patch("station_files.load_breaks", return_value=replacement):
                 await reload_station_breaks(self.air, self.data_dir, None)
             self.assertIs(self.air.breaks, replacement)
             reel = replacement
@@ -6413,7 +6416,7 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_notice_preload_read_failure_rechecks_order_at_playout(self):
         import sqlite3
         from dataclasses import replace
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
 
         self._add_breaks()
         first = self.air.breaks.short[0]
@@ -6426,7 +6429,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(current["audio_file"], first.filename)
         self.air.breaks = None
         (self.data_dir / "station-breaks.json").touch(mode=0o600)
-        with patch("worker.load_breaks", return_value=fresh):
+        with patch("station_files.load_breaks", return_value=fresh):
             await reload_station_breaks(self.air, self.data_dir, None)
         st = self.config.station
         ch = st.channel("main")
@@ -6445,7 +6448,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_pop_up_reopens_after_a_reel_change_with_its_own_notice_history(self):
         from dataclasses import replace
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
         self._add_breaks()
         first = self.air.breaks.short[0]
         other = replace(first, filename="another-notice.mp3")
@@ -6463,7 +6466,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(closed["structuredContent"]["status"], "confirmed")
         fresh = StationBreaks(self.store.audio_dir, clips)
         (self.data_dir / "station-breaks.json").touch(mode=0o600)
-        with patch("worker.load_breaks", return_value=fresh):
+        with patch("station_files.load_breaks", return_value=fresh):
             await reload_station_breaks(self.air, self.data_dir, None)
         self.assertIs(self.air.breaks, fresh)
         opened = await self._call_op("radio_configure", opening)
@@ -6618,7 +6621,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
 
     async def test_restart_and_stop_before_first_note_does_not_repeat_last_heard_song(self):
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
 
         self._add_breaks()
         first = self.air.breaks.music[0]
@@ -6643,8 +6646,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
                              local_playback=LocalPlayback(enabled=False))
         self.air.reconcile_on_boot(self.now)
-        with patch("worker.load_breaks", return_value=StationBreaks(self.store.audio_dir, clips)), \
-             patch("worker._break_revision", return_value="reopen"):
+        with patch("station_files.load_breaks", return_value=StationBreaks(self.store.audio_dir, clips)), \
+             patch("station_files._break_revision", return_value="reopen"):
             await reload_station_breaks(self.air, self.data_dir, None)
         await self.air.tick(self.now)
         self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
@@ -6661,7 +6664,7 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_restart_recovers_recent_clips_and_only_reuses_measured_audio(self):
         import hashlib
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
 
         folder = self.data_dir / "station-breaks"
         folder.mkdir(mode=0o700)
@@ -6735,7 +6738,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertTrue(self.air.breaks_error)
 
     async def test_calendar_reload_holds_timed_media_on_error_and_restores_on_valid_publication(self):
-        from worker import reload_station_breaks
+        from station_files import reload_station_breaks
         self._with_campaign()
         first = self.air.breaks
         index = self.data_dir / "station-breaks.json"
@@ -6751,7 +6754,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         index.write_text("updated")
         self._with_campaign()
         second, self.air.breaks = self.air.breaks, first
-        with patch("worker.load_breaks", return_value=second) as load:
+        with patch("station_files.load_breaks", return_value=second) as load:
             rev = await reload_station_breaks(self.air, self.data_dir, rev)
             self.assertIsNotNone(rev)
             self.assertIs(self.air.breaks, second)
@@ -10218,6 +10221,7 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_keeper_is_called_only_once_the_host_has_the_tools(self):
         """Called earlier, a presenter spent the first turn after a start without a radio tool."""
+        import signal_delivery
         import worker as radio_worker
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -10247,12 +10251,12 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 "--state-dir", str(root / "state"), "--no-youtube",
                 "--base-path", str(root), "--masc-port", "8935",
             ])
-            with patch("worker.requests", new=stdio), patch("worker.deliver", new=deliver):
+            with patch("worker.requests", new=stdio), patch("signal_delivery.deliver", new=deliver):
                 station = asyncio.create_task(radio_worker.serve(args))
                 try:
                     await ask("initialize")
                     await ask("tools/list")
-                    await asyncio.sleep(3 * radio_worker.SIGNAL_POLL_SECONDS)
+                    await asyncio.sleep(3 * signal_delivery.SIGNAL_POLL_SECONDS)
                     self.assertTrue(called.empty())
                     await ask("tools/call", name="lane_tool_effects", arguments={})
                     self.assertEqual(await asyncio.wait_for(called.get(), 10), waiting)

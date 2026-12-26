@@ -29,7 +29,8 @@ import radio_mcp
 from search import TrackSearcher, Videos
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
-from worker import RadioWorker, deliver_signal, pump_signals_once
+from signal_delivery import deliver_signal, pump_signals_once
+from worker import RadioWorker
 
 
 EDITOR = "copy-editor"
@@ -382,7 +383,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return slot, cue["id"]
 
     async def send_story_call(self, delivery_id, receipt):
-        with patch("worker.deliver", return_value=(receipt, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(receipt, False)) as send:
             # The start of this programme may also have a call on the return wire.
             for _ in range(2):
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
@@ -2832,7 +2833,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 return receipt, False
             return "other", False
 
-        with patch("worker.deliver", side_effect=send):
+        with patch("signal_delivery.deliver", side_effect=send):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.now += 1
         await self.call("host-a", "radio_script_cancel", **ref)
@@ -2841,7 +2842,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_solo_followup_late_receipt_survives_a_cancelled_review(self):
         event = await self.solo_review_during_delivery("received")
-        with patch("worker.deliver", return_value=("duplicate", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("duplicate", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
         row = self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (event["id"],)).fetchone()
@@ -2853,7 +2854,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.now += 1
         (retry, _), = self.solo_script_wakes()
         self.assertEqual((retry["id"], retry["attempts"]), (event["id"], 1))
-        with patch("worker.deliver", return_value=("received", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("received", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         attempts = [call for call in send.call_args_list if call.args[4] == event["id"]]
         self.assertEqual([call.kwargs.get("retry") for call in attempts], [True])
@@ -2879,7 +2880,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.now += 3.1
         self.assertLess(self.now, line["ends_at"])
         # The delivery loop wakes before the hourly row is created.
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         dest = [call.args[3] for call in send.call_args_list if call.args[4] == event["id"]]
         self.assertEqual(dest, ["return-host-a" if steer else "cue"])
@@ -2924,7 +2925,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
 
     async def pump_solo(self, receipt="received"):
-        with patch("worker.deliver", return_value=(receipt, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(receipt, False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         return [(call.args[3], call.args[4], bool(call.kwargs.get("retry"))) for call in send.call_args_list
                 if (call.kwargs.get("context") or {}).get("voice_segment_id")]
@@ -2981,7 +2982,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
         async def render(*args, **kwargs):
             self.now += 3.1  # The continuous show crosses the hour during recording.
-            with patch("worker.deliver", return_value=("duplicate", False)) as send:
+            with patch("signal_delivery.deliver", return_value=("duplicate", False)) as send:
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
             self.assertTrue(self.store.signal_pending(event["id"]))
@@ -2991,7 +2992,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             await self.call("host-a", "radio_speak", channel="main", delivery="ad_lib", consent=True,
                             text="양말을 찾아 침대 아래까지 들여다봤어요.", rejected=fail)
         self.now += 1
-        with patch("worker.deliver", return_value=("received", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("received", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         sent = [call.args[4] for call in send.call_args_list if call.args[4] == event["id"]]
         self.assertEqual(sent, [event["id"]] if fail else [])
@@ -3055,7 +3056,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         line = await self.solo_opening()
         (event, payload), = self.solo_script_wakes()
         self.now = line["ends_at"]
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertFalse(any(call.args[4] == event["id"] for call in send.call_args_list))
         self.assertFalse(self.store.signal_pending(event["id"]))
@@ -3067,7 +3068,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.air.wired_outputs.remove("return-host-a")
         self.assertIsNone(self.air.return_ready(event, payload, self.now))
         self.air.wired_outputs.add("return-host-a")
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         dest = [call.args[3] for call in send.call_args_list if call.args[4] == event["id"]]
         self.assertEqual(dest, ["return-host-a"])
@@ -3234,7 +3235,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         ref = await self.draft()
         await self.review(EDITOR, **ref, decision="approve")
         self.now += self.store.AUDIO_RETENTION_SECONDS + 1
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             for _ in range(2):
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         sent = [call.kwargs["script_ref"]["script_id"] for call in send.call_args_list
@@ -3277,7 +3278,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     async def test_unplayed_panel_reply_expires_even_if_dispatch_runs_before_the_clock(self):
         rid, ask = await self.queued_guest_reply()
         self.now += self.store.AUDIO_RETENTION_SECONDS + 1
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertNotIn(SignalKind.PANEL_REPLY, [c.args[5] for c in send.call_args_list])
         self.assertEqual(self.store.get_segment(rid)["status"], "cancelled")
@@ -3291,7 +3292,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.shutdown()
         self.open_worker()
         self.air.wired_outputs.add("mic-host-a")
-        with patch("worker.deliver", return_value=("receipt", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("receipt", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertNotIn(SignalKind.PANEL_REPLY, [c.args[5] for c in send.call_args_list])
         self.assertEqual(self.store.get_panel_ask(ask)["reply_segment_id"], rid)
@@ -3582,7 +3583,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(relief["primary_host"], "host-a")
 
     async def deliver_return_call(self, signal):
-        with patch("worker.deliver", return_value=("webhook:back", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:back", False)) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", signal)
         send.assert_awaited_once()
         self.assertEqual(send.call_args.args[3:6], ("mic-host-a", signal["id"], SignalKind.BREAK_DUE))
@@ -3787,7 +3788,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         outcome = await self.unfilled_standby_return(last)
         self.cfg.write_text(self.cfg.read_text().replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
         self.cfg_live.reload_strict()
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", outcome)
         send.assert_not_called()
         self.assertTrue(self.store.signal_pending(outcome["id"]))
@@ -3937,7 +3938,7 @@ frequency = "FM 98.7"
         result = await self.unfilled_standby_return()
         await self.queue_news()
         for _ in range(2):  # Both queued and on air.
-            with patch("worker.deliver") as send:
+            with patch("signal_delivery.deliver") as send:
                 await deliver_signal(self.air, self.root, 8935, "radio", result)
             send.assert_not_called()
             self.assertTrue(self.store.signal_pending(result["id"]))
@@ -4008,7 +4009,7 @@ frequency = "FM 98.7"
         result = await self.unfilled_standby_return()
         await self.call("host-a", "radio_speak", channel="main", consent=True,
                         delivery="ad_lib", text="Back with you.")
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", result)
         send.assert_not_called()
         self.assertFalse(self.store.signal_pending(result["id"]))
@@ -4046,7 +4047,7 @@ frequency = "FM 98.7"
         result = await self.unfilled_standby_return()
         self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nstandby_failover_seconds = 0"))
         self.cfg_live.reload_strict()
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", result)
         send.assert_not_called()
         self.assertFalse(self.store.signal_pending(result["id"]))
@@ -4056,7 +4057,7 @@ frequency = "FM 98.7"
         await self.restart_filling({"mic-host-a"})
         outcome = await self.unfilled_standby_return(last)
         self.assertEqual(outcome["return_binding"], "return-host-a")
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertNotIn(outcome["id"], [c.args[4] for c in send.call_args_list])
         self.assertTrue(self.store.signal_pending(outcome["id"]))
@@ -4068,7 +4069,7 @@ frequency = "FM 98.7"
         await self.restart_filling({"mic-host-a", "return-host-a"})
         outcome = await self.unfilled_standby_return(last)
         self.assertIsNone(outcome["return_binding"])
-        with patch("worker.deliver", return_value=("webhook:mic", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:mic", False)) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", outcome)
         self.assertEqual(send.call_args.args[3], "mic-host-a")
 
@@ -4095,7 +4096,7 @@ frequency = "FM 98.7"
         self.cfg.write_text(original.replace('hosts = ["host-a", "host-b"]',
                                              'hosts = ["host-a", "host-b", "host-d"]'))
         self.cfg_live.reload_strict()
-        with patch("worker.deliver", return_value=("webhook:outcome", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:outcome", False)) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", result)
             send.assert_not_called()
             self.assertTrue(self.store.signal_pending(result["id"]))
@@ -4126,7 +4127,7 @@ frequency = "FM 98.7"
         first, = self.store.open_standby_offers(channel="main")
         await self.call(first["relief_host"], "radio_standby_reply", offer_id=first["id"], decision="decline")
         self.now = self.store.current_segment("main")["ends_at"]
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", original)
             send.assert_not_called()
         await self.air.tick()
@@ -4157,7 +4158,7 @@ frequency = "FM 98.7"
 
     async def check_boundary(self, signal):
         self.now = self.store.current_segment("main")["ends_at"] + 0.03
-        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:received", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertNotIn(signal["id"], [c.args[4] for c in send.call_args_list])
             self.assertTrue(self.store.signal_pending(signal["id"]))
@@ -4184,11 +4185,11 @@ frequency = "FM 98.7"
         self.air.breaks = StationBreaks(self.store.audio_dir, [ad, *self.air.breaks.music])
         reminder, = await self.next_station_clip()
         self.now = self.store.current_segment("main")["ends_at"] - 2
-        with patch("worker.deliver", return_value=(None, False)):
+        with patch("signal_delivery.deliver", return_value=(None, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         await self.next_station_clip()
         self.assertEqual(self.store.current_segment("main")["audio_file"], ad.filename)
-        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:received", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertNotIn(reminder["id"], [c.args[4] for c in send.call_args_list])
             self.assertTrue(self.store.signal_pending(reminder["id"]))
@@ -4200,7 +4201,7 @@ frequency = "FM 98.7"
     async def test_unconfirmed_initial_call_keeps_its_wire_on_a_late_tick(self):
         call = await self.start_unanswered_fill(reminder=20)
         self.now = self.store.current_segment("main")["ends_at"] - 2
-        with patch("worker.deliver", return_value=(None, False)):
+        with patch("signal_delivery.deliver", return_value=(None, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         await self.check_boundary(call)
 
@@ -4215,7 +4216,7 @@ frequency = "FM 98.7"
             dedup_key="standby-cue", coalesce_key="break:main:host-a", now=self.now,
         )
         self.store.mark_signal_delivered(cue, "webhook:standby-song", self.now)
-        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:received", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertNotIn(reminder["id"], [c.args[4] for c in send.call_args_list])
         self.assertFalse(self.store.signal_pending(reminder["id"]))
@@ -4251,7 +4252,7 @@ frequency = "FM 98.7"
             return result
 
         request = None
-        with patch("worker.deliver", side_effect=receive) as send:
+        with patch("signal_delivery.deliver", side_effect=receive) as send:
             await deliver_signal(self.air, self.root, 8935, "radio", cue)
         send.assert_awaited_once()
         if settle_first:
@@ -4311,7 +4312,7 @@ frequency = "FM 98.7"
                     self.now += 0.1
             return "webhook:retained", False
 
-        with patch("worker.deliver", side_effect=receive):
+        with patch("signal_delivery.deliver", side_effect=receive):
             for _ in range(2):
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertEqual(returns, [reminder["id"]])
@@ -4321,7 +4322,7 @@ frequency = "FM 98.7"
         call = await self.start_unanswered_fill(reminder=20)
         self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
         reminder, = await self.next_station_clip()
-        with patch("worker.deliver", return_value=(None, True)) as rejected:
+        with patch("signal_delivery.deliver", return_value=(None, True)) as rejected:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertIn(reminder["id"], [c.args[4] for c in rejected.call_args_list])
         await self.assert_no_more_presenter_calls()
@@ -4330,12 +4331,12 @@ frequency = "FM 98.7"
         call = await self.start_unanswered_fill(reminder=20)
         self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
         reminder, = await self.next_station_clip()
-        with patch("worker.deliver", return_value=(None, False)):
+        with patch("signal_delivery.deliver", return_value=(None, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         retry, = await self.next_station_clip()
         self.assertEqual(retry["id"], reminder["id"])
         self.assertEqual(retry["payload_json"], reminder["payload_json"])
-        with patch("worker.deliver", return_value=("webhook:retained", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:retained", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertIn(("return-host-a", reminder["id"], True),
                       [(c.args[3], c.args[4], c.kwargs.get("retry")) for c in send.call_args_list])
@@ -4347,7 +4348,7 @@ frequency = "FM 98.7"
         self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
         self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
         reminder, = await self.next_station_clip()
-        with patch("worker.deliver", return_value=("webhook:retained", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("webhook:retained", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertIn(("mic-host-a", reminder["id"]), [c.args[3:5] for c in send.call_args_list])
         await self.assert_no_more_presenter_calls()
@@ -4366,7 +4367,7 @@ frequency = "FM 98.7"
         reminder, = await self.next_station_clip()
         await self.call("host-a", "radio_speak", channel="main", text="Back with you.",
                         consent=True, delivery="ad_lib")
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", reminder)
         send.assert_not_called()
         self.assertFalse(self.store.signal_pending(reminder["id"]))
@@ -4376,7 +4377,7 @@ frequency = "FM 98.7"
         self.store.mark_signal_delivered(call["id"], "webhook:received", self.now)
         reminder, = await self.next_station_clip()
         self.now = json.loads(reminder["payload_json"])["slot_end"]
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", reminder)
         send.assert_not_called()
         self.assertFalse(self.store.signal_pending(reminder["id"]))
@@ -4411,7 +4412,7 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.host_call()["id"], call["id"])
         self.now = self.store.current_segment("main")["ends_at"]
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", call)
         send.assert_not_called()
         await self.air.tick()
@@ -4433,7 +4434,7 @@ frequency = "FM 98.7"
         await self.air.tick()
         expired = self.host_call()
         self.now = self.store.current_segment("main")["ends_at"]
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", expired)
         send.assert_not_called()
         await self.air.tick()
@@ -4520,7 +4521,7 @@ frequency = "FM 98.7"
         item = await self.call(EDITOR, "radio_scripts", grant=current)
         self.assertEqual(item["delivery"]["delivery_id"], delivery)
         self.assertEqual(item["delivery"]["attempts"], 1)
-        with patch("worker.deliver", return_value=(current, False)):
+        with patch("signal_delivery.deliver", return_value=(current, False)):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         outcome = await self.call(EDITOR, "radio_script_review", **ref, grant=current, decision="approve")
         self.assertEqual(outcome["state"], "queued")
@@ -5039,19 +5040,19 @@ frequency = "FM 98.7"
         invitation, = self.store.due_signals(self.now)
         replacement = self.event(ref)
         self.assertNotEqual(original, replacement)
-        with patch("worker.deliver", return_value=(None, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(None, False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertEqual(send.call_args.kwargs["script_ref"], {**ref, "channel": "main"})
         self.now += self.cfg_live.station.pre_break_seconds
         retry, = self.store.due_signals(self.now)
         self.store.set_mode(PlaybackMode.REHEARSAL)
         self.assertFalse(self.store.due_signals(self.now))
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", retry)
         send.assert_not_called()
         self.store.set_mode(PlaybackMode.LIVE)
         self.assertEqual(self.event(ref), replacement)
-        with patch("worker.deliver", return_value=(replacement, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(replacement, False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertEqual(send.call_args.args[4], invitation["id"])
         self.assertTrue(send.call_args.kwargs["retry"])
@@ -6543,7 +6544,7 @@ frequency = "FM 98.7"
             self.air.scripts.cancel("host-a", ref["script_id"], ref["revision"])
             return "retained-before-withdrawal", False
 
-        with patch("worker.deliver", side_effect=arrive):
+        with patch("signal_delivery.deliver", side_effect=arrive):
             await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now)
         current = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
         self.assertEqual(current["delivery"]["status"], "withdrawn")
@@ -6560,7 +6561,7 @@ frequency = "FM 98.7"
                 victim = next(x for x in (first, other) if x["script_id"] != sent[0])
                 self.air.scripts.cancel(None, victim["script_id"], 1)
             return "receipt", False
-        with patch("worker.deliver", side_effect=deliver):
+        with patch("signal_delivery.deliver", side_effect=deliver):
             await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now)
         self.assertEqual(len(sent), 1)
         result = await self.call(None, "radio_scripts", script_id=sent[0])
@@ -6572,7 +6573,7 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
         other = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
         self.now += 86400
-        with patch("worker.deliver", return_value=("late", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("late", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         send.assert_not_called()
         for ref in (first, other):
@@ -6595,7 +6596,7 @@ frequency = "FM 98.7"
                 self.now = _kst_ts(18, 0)
             return "receipt", False
 
-        with patch("worker.deliver", side_effect=send):
+        with patch("signal_delivery.deliver", side_effect=send):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, max_concurrency=1)
         self.assertIn(("return-guest-c", SignalKind.PANEL_ASK), sent)
         self.assertNotIn(("script_review", SignalKind.SCRIPT_REVIEW), sent)
@@ -8424,7 +8425,7 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **ref, decision="approve")
         self.cfg.write_text(STATION.replace("All-Day Main", "Late edition"))
         self.cfg_live.reload_strict()
-        with patch("worker.deliver", return_value=("ok", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertNotIn(SignalKind.SCRIPT_QUEUED, [c.args[5] for c in send.call_args_list])
         await self.air.tick()
@@ -11300,7 +11301,7 @@ models = ["runtime", "eleven_flash_v2_5"]
                 sent.append(data)
                 return b"body\n503", b""
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=FakeCurl()), \
-             patch("worker.time.time", return_value=self.now):
+             patch("signal_delivery.time.time", return_value=self.now):
             await pump_signals_once(self.store, ws / ".masc", 8935, "radio", now=self.now)
         self.assertEqual(len(sent), 1)
         body = json.loads(json.loads(sent[0].decode().split("data-binary = ")[1]))

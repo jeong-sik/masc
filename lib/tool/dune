@@ -9,7 +9,6 @@
 ;;   - tool_name              : domain-partitioned tool-name sum (submodules
 ;;                              Task_name / Board_name / Goal_name / Operator_name
 ;;                              held internally; self-only deps)
-;;   - tool_token             : opaque dispatch token (stdlib only)
 ;;   - dispatch_outcome       : typed dispatch outcome variant (ppx show/eq)
 ;;   - tool_catalog           : per-surface membership SSOT (Tool_catalog_surfaces +
 ;;                              Env_config + Masc_domain)

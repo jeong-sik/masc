@@ -469,7 +469,7 @@ let test_a_small_answer_stays_inline () =
 (* ── the observers: the dashboard series hears of every attached call ──── *)
 
 (* [Gate.agent_tool] answers Agent Core in Agent Core's types, so its calls
-   never pass through [Tool_dispatch.guarded_dispatch] or the Keeper exec
+   never pass through [Tool_dispatch.guarded_mcp_dispatch] or the Keeper exec
    handler, the two places that fire the dispatch observers. The dashboard
    series is written by one of those observers: until the tool fired them
    itself, an attached tool's refused calls were its only rows there. *)

@@ -8,7 +8,6 @@ let outcome_to_string = function
 let surface_to_string = function
   | Surface_mcp -> "Surface_mcp"
   | Surface_keeper -> "Surface_keeper"
-  | Surface_internal -> "Surface_internal"
 
 let outcome_t =
   testable (fun ppf x -> Format.pp_print_string ppf (outcome_to_string x)) ( = )
@@ -21,9 +20,9 @@ let test_enumerations () =
   check (list outcome_t) "all_dispatch_outcomes order"
     [ Outcome_handled; Outcome_no_handler ]
     all_dispatch_outcomes;
-  check int "all_tool_surfaces length" 3 (List.length all_tool_surfaces);
+  check int "all_tool_surfaces length" 2 (List.length all_tool_surfaces);
   check (list surface_t) "all_tool_surfaces order"
-    [ Surface_mcp; Surface_keeper; Surface_internal ]
+    [ Surface_mcp; Surface_keeper ]
     all_tool_surfaces;
   let samples = sample_pre_hook_decisions 42 "denied" in
   check int "sample_pre_hook_decisions length" 3 (List.length samples);
@@ -46,7 +45,7 @@ let test_outcome_of_option () =
 
 let test_observer_owner () =
   List.iter (fun surface ->
-    let local = match surface with Surface_keeper -> false | Surface_mcp | Surface_internal -> true in
+    let local = match surface with Surface_keeper -> false | Surface_mcp -> true in
     check bool (surface_to_string surface) local (observer_for_surface surface = Dispatch_here))
     all_tool_surfaces
 
@@ -139,16 +138,6 @@ let test_execute_dispatch_core_matrix () =
   List.iter
     (fun (label, hooks) ->
       let pre_err, pre_arg, _ = ref_chain hooks 2 in
-      (* Case 1: handler = None *)
-      let r_none, out_none = execute_dispatch_core eval hooks 2 None in
-      (match pre_err with
-       | Some err ->
-         check (option string) (label ^ "/none res") (Some err) r_none;
-         check outcome_t (label ^ "/none outcome") Outcome_handled out_none
-       | None ->
-         check (option string) (label ^ "/none res") None r_none;
-         check outcome_t (label ^ "/none outcome") Outcome_no_handler out_none);
-      (* Case 2: handler = Some f (tracks invocation count) *)
       let handler_calls = ref 0 in
       let seen_arg = ref (-1) in
       let handler a =
@@ -156,18 +145,17 @@ let test_execute_dispatch_core_matrix () =
         seen_arg := a;
         Printf.sprintf "ok:%d" a
       in
-      let r_some, out_some = execute_dispatch_core eval hooks 2 (Some handler) in
+      let answer, outcome = execute_dispatch_core eval hooks 2 handler in
+      check outcome_t (label ^ "/outcome") Outcome_handled outcome;
       (match pre_err with
        | Some err ->
          check int (label ^ "/reject skips handler") 0 !handler_calls;
-         check (option string) (label ^ "/some res") (Some err) r_some;
-         check outcome_t (label ^ "/some outcome") Outcome_handled out_some
+         check (option string) (label ^ "/refusal") (Some err) answer
        | None ->
          check int (label ^ "/pass runs handler once") 1 !handler_calls;
          check int (label ^ "/handler receives coerced arg") pre_arg !seen_arg;
-         check (option string) (label ^ "/some res")
-           (Some (Printf.sprintf "ok:%d" pre_arg)) r_some;
-         check outcome_t (label ^ "/some outcome") Outcome_handled out_some))
+         check (option string) (label ^ "/result")
+           (Some (Printf.sprintf "ok:%d" pre_arg)) answer))
     chains
 
 let test_response_stop_execution_partition () =

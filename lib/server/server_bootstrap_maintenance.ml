@@ -726,7 +726,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
   (* PR-S3: register the OTel/Otel_metric_store dispatch span wrapper. [Tool_dispatch]
      (lib/tool/, masc_tool_dispatch) no longer code-depends on [Tool_telemetry]
      / Otel / Otel_metric_store; the wrapper is injected here at the composition root.
-     Without this call [guarded_dispatch] runs with the identity wrapper (no
+     Without this call Keeper and external calls run with the identity wrapper (no
      span / no [tool_dispatch_total] metric). *)
   Tool_dispatch.set_span_wrapper Tool_telemetry.with_span;
   Otel_metric_store.register_otel_source_once ();

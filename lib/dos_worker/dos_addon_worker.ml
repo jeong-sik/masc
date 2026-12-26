@@ -316,7 +316,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
           Option.map (fun schema -> tool, schema) (List.assoc_opt tool schemas)) with
         | Some found -> Ok found | None -> Error "Unknown exported machine tool" in
       let validation = Tool_timing.start () in
-      match Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema:(Some schema.input_schema)
+      match Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema:schema.input_schema
         ~name:schema.name ~args:call.arguments with
       | Error error -> Ok (response (Tool_input_contract.rejection_result ~start_time:validation error))
       | Ok (arguments, _) ->

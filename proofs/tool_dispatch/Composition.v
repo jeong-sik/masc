@@ -26,9 +26,9 @@ Definition observe_hook h a : D.pre_hook_decision A evidence :=
 
 Definition run hooks initial (direct : option (A -> R)) (tag : A -> V) :=
   D.execute_dispatch_core observe_hook hooks initial
-    (Some (D.select_handler
+    (D.select_handler
        (option_map (fun handler a => Direct (handler a)) direct)
-       (fun a => Tagged (tag a)))).
+       (fun a => Tagged (tag a))).
 
 Theorem projection hooks initial :
   D.run_pre_hook_chain observe_hook initial hooks =
@@ -210,8 +210,7 @@ Theorem raw_fallthrough_control :
   let check := fun (_ : unit) (_ : bool) => @D.Hook_proceed bool unit true in
   let decision := run check [tt] false None claim in
   decision = (Some (Tagged (claim true)), D.Outcome_handled) /\
-  decision <> (Some (Tagged (claim false)), D.Outcome_handled) /\
-  D.execute_dispatch_core check [tt] false None = (None, D.Outcome_no_handler).
+  decision <> (Some (Tagged (claim false)), D.Outcome_handled).
 Proof. cbv. intuition discriminate. Qed.
 End Registered.
 

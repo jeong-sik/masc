@@ -246,7 +246,7 @@ let reported_error_effect = Tool_result.Effect_outcome_unknown
 
 (* What the shared dispatch observers (dashboard series, spans) are told about
    a call. [agent_tool] answers Agent Core in Agent Core's types, so the call
-   never passes through [Tool_dispatch.guarded_dispatch] or the Keeper exec
+   never passes through [Tool_dispatch.guarded_mcp_dispatch] or the Keeper exec
    handler, the two places that fire the observers. Without this the series
    held an attached tool's refused calls
    ([Keeper_hooks_agent_core.observe_refused_call]) and none of its completed

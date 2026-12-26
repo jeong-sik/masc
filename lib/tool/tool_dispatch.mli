@@ -2,9 +2,7 @@
     direct implementation in one registry read. A separate immutable snapshot
     owns the composition of pre-hooks, observers and telemetry. *)
 
-(** Registered handlers are total for their exact registry key. Missing
-    handlers are represented by the registry lookup performed by
-    {!guarded_dispatch}, not by the handler result. *)
+(** Registered handlers are total for their exact registry key. *)
 type handler = name:string -> args:Yojson.Safe.t -> Tool_result.result
 
 type module_tag = Tool_tag_types.module_tag =
@@ -33,6 +31,8 @@ val refresh_schema : schema:Masc_domain.tool_schema -> default_tag:module_tag ->
     and any installed direct implementation from the same registry read. *)
 
 type route
+(** One registered tool as a single registry read saw it. Only {!resolve}
+    makes one, so a caller that holds a route has checked the name. *)
 
 (** A read-only view of a single immutable publication. Snapshot identity
     changes even when a tool replacement leaves both counts unchanged. *)
@@ -46,7 +46,7 @@ module Snapshot : sig
   val lookup_tag : t -> string -> module_tag option
   val registered_names : t -> string list
   val handler_count : t -> int
-  val has_handler : t -> string -> bool
+  (** Number of tools with a direct implementation. *)
   val metadata : t -> string -> Tool_catalog_entries.metadata option
   val catalog_names : t -> string list
 end
@@ -64,19 +64,11 @@ module For_testing : sig
 end
 
 val resolve : name:string -> (route, string) result
-(** Resolve a tagged host call once. A handler alone cannot authorize a name. *)
+(** Resolve a host call once. *)
 
 val route_tag : route -> module_tag
-val route_schema : route -> Yojson.Safe.t
-
-val register : tool_name:string -> handler:handler -> unit
-(** Register a single tool name to handler mapping. *)
 
 (** {1 Dispatch} *)
-
-val mint_token : name:string -> (Tool_token.t, string) Result.t
-(** Mint a name token from the tagged routes. Internal direct dispatch
-    selects its implementation and schema together when the call starts. *)
 
 (** {2 Dispatch Hooks And Observers}
 
@@ -94,14 +86,12 @@ type pre_hook_action =
   | Reject of Tool_result.result
 
 type schema_source =
-  | Host_schema of Yojson.Safe.t option
+  | Host_schema of Yojson.Safe.t
   | External_schema of Yojson.Safe.t
 
 type pre_hook =
   schema:schema_source -> name:string -> args:Yojson.Safe.t -> pre_hook_action
-(** Every hook sees the schema selected for this call. [Host_schema None]
-    records a missing declaration. It never triggers a second lookup.
-    Exports preserve their worker-owned argument and marker semantics. *)
+(** Every hook sees the schema selected for this call. Exports preserve their worker-owned argument and marker semantics. *)
 
 type dispatch_observer =
   Dispatch_outcome.t -> Tool_result.result option -> unit
@@ -137,7 +127,7 @@ type span_wrapper =
   -> tool_name:string
   -> ((unit -> (trace_id * trace_id) option) -> Tool_result.result option * string)
   -> Tool_result.result option * string
-(** Wrapper applied around the dispatch body in {!guarded_dispatch}. Mirrors the
+(** Wrapper applied around the dispatch body. Mirrors the
     shape of [Tool_telemetry.with_span]: it opens a span, runs the body (which
     receives a trace-link thunk and returns [(result, outcome_label)]), and
     finalizes the metric with [outcome_label]. The default is the identity
@@ -154,35 +144,13 @@ val clear_hooks : unit -> unit
 (** Atomically reset pre-hooks, dispatch observers, and the span wrapper
     (back to identity). *)
 
-val run_pre_hooks :
-  schema:schema_source ->
-  name:string -> args:Yojson.Safe.t -> Tool_result.result option * Yojson.Safe.t
-(** Execute registered pre-hooks in order, threading coerced args.
-    Returns [(Some rejection, _)] on short-circuit,
-    or [(None, final_args)] when all hooks pass. *)
-
 val run_dispatch_observers :
   ?already_observed_by:observer_id ->
   Dispatch_outcome.t -> Tool_result.result option -> unit
 (** Execute registered observers against the typed outcome.
     For a handled completion delivered directly to one observer, pass that
     registration's identity to notify every other observer exactly as usual.
-    Failures, deferred results and missing handlers always reach everyone.
-    Invoked from [guarded_dispatch] for every
-    arm with the optional handler {!Tool_result.result} ([Some _] on the
-    [Handled] arm, [None] otherwise). *)
-
-val guarded_dispatch
-  :  token:Tool_token.t
-  -> args:Yojson.Safe.t
-  -> unit
-  -> Tool_result.result option
-(** Single dispatch entry with typed telemetry.
-
-    Owns the injected span wrapper ({!set_span_wrapper}, registered with
-    [Tool_telemetry.with_span] at the composition root), the pre-hook chain,
-    handler lookup, exception capture, and observer
-    fan-out. [None] means that the token has no directly registered handler. *)
+    Failures, deferred results and missing handlers always reach everyone. *)
 
 val guarded_mcp_dispatch :
   route:route -> args:Yojson.Safe.t -> span_wrapper:span_wrapper ->
@@ -218,30 +186,12 @@ val guarded_external_dispatch :
 
 (** {1 Introspection} *)
 
-val registered_count : unit -> int
-(** Number of direct implementations, including handler-only registrations. *)
-
-val is_registered : string -> bool
-(** Check whether a direct implementation exists. *)
-
-val register_module_tag : schemas:Masc_domain.tool_schema list -> tag:module_tag -> unit
-(** Register tool names from a schema list with a module tag. *)
-
 val lookup_tag : string -> module_tag option
 (** Look up the module tag for a tool name. *)
 
 val lookup_schema : string -> Yojson.Safe.t option
 (** Look up the current declaration for a new call. *)
 
-val tag_registry_count : unit -> int
-(** Number of entries in the tag registry. *)
-
 val mark_tag_registry_initialized : unit -> unit
-val is_tag_registry_initialized : unit -> bool
-
-(** {1 Registry Enumeration} *)
-
-val all_registered_names : unit -> string list
-(** Every tool name registered in the tag registry. Handler-only
-    registrations have no tag entry, so they never appear here. Iteration
-    order is unspecified. *)
+(** The full inventory is registered. {!Snapshot.initialized} answers [true]
+    from here on. *)

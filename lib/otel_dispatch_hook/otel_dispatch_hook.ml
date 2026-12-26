@@ -213,8 +213,7 @@ let on_tool_result (result : Tool_result.result) : unit =
 ;;
 
 (* Histogram + span emission fires only for handled results. Non-handled
-   outcomes already get their 4-tuple emission from [Tool_telemetry.with_span]
-   in guarded_dispatch. *)
+   outcomes already get their 4-tuple emission from [Tool_telemetry.with_span]. *)
 let install () =
   Tool_dispatch.register_dispatch_observer (fun outcome result ->
     match outcome, result with

@@ -1220,10 +1220,7 @@ let test_agent_core_handler_broadcasts_the_keeper_turn_asked_per_call () =
 let workflow_rejection_probe_tool = "test_keeper_workflow_rejection_probe"
 
 let register_workflow_rejection_probe () =
-  register_probe_schema workflow_rejection_probe_tool;
-  Tool_dispatch.register
-    ~tool_name:workflow_rejection_probe_tool
-    ~handler:(fun ~name ~args:_ ->
+  register_probe workflow_rejection_probe_tool (fun ~name ~args:_ ->
       Tool_result.error
         ~failure_class:Tool_result.Workflow_rejection
         ~tool_name:name
@@ -1231,10 +1228,7 @@ let register_workflow_rejection_probe () =
         workflow_rejection_message)
 
 let register_typed_outcome_probe name make_result =
-  register_probe_schema name;
-  Tool_dispatch.register
-    ~tool_name:name
-    ~handler:(fun ~name ~args:_ -> make_result name)
+  register_probe name (fun ~name ~args:_ -> make_result name)
 ;;
 
 (* The registered backend keeps the producer's typed outcome. Wiki tools

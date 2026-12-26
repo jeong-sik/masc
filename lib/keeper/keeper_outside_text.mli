@@ -32,7 +32,9 @@ val check :
 (** [Run] means the ordinary tool policy still decides the call.
     A direct Slack request must retain its original sender and registration
     even when no rule selects the call. On a batch made entirely of owner
-    schedules, a Slack result address does not bind an unselected call.
+    schedules with a proven original registration, a Slack result address
+    does not bind an unselected call. A schedule missing that registration
+    must be recreated, even if the same account is linked now.
     The address still authorizes neither a post nor an approval on its own.
     [before_review] may wait once
     while the app is being verified. After waiting, read the rules and

@@ -90,6 +90,21 @@ let identify ~keeper ~continuation ~chat_writer facts =
       (Manager _ | Guest _ | Refused | Unverified _ | Other_channel | Observation) -> Refused
 ;;
 
+let schedule_targets selected = function
+  | Some route -> Keeper_continuation_channel.same_route selected route
+  | None -> false
+;;
+
+(* A missing receipt cannot arrive in an app hello. A new link for this
+   account cannot tell us who created the schedule either. *)
+let schedule_missing_registration turn =
+  match turn.continuation with
+  | Some (Slack { registration = None; _ } as selected) ->
+    List.exists (schedule_targets selected) turn.scheduled_results
+  | Some (Slack { registration = Some _; _ } | Dashboard _ | Telegram _ | Imessage _
+         | Gate _ | Discord _ | Keeper _ | Unrouted _) | None -> false
+;;
+
 (* A scheduled result names where to send a reply. Only receipts issued
    to the owner of this Keeper can make a whole batch delivery-only.
    Never decide from the last row or from the account linked today. *)
@@ -97,11 +112,7 @@ let tool_origin turn snapshot =
   match turn.continuation, turn.scheduled_results with
   | Some (Slack _ as selected), (_ :: _ as results) ->
     let issued_to_owner = lazy (Writer.owner_delivery (Lazy.force snapshot) selected) in
-    let owner_result = function
-      | Some route ->
-        Keeper_continuation_channel.same_route selected route && Lazy.force issued_to_owner
-      | None -> false
-    in
+    let owner_result row = schedule_targets selected row && Lazy.force issued_to_owner in
     Connector_laws.tool_origin_of owner_result results
   | Some (Slack _), []
   | Some (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _), _
@@ -275,7 +286,10 @@ let rec check ?before_review ?(approval_requested = false) turn
       Reject "Cannot verify this Slack request. Check the app connection and the original \
               registration or invitation. The tool did not run."
   in
-  match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
+  if schedule_missing_registration turn then
+    Reject "This Slack schedule has no saved registration. Cancel it and create it again \
+            in the original Slack conversation. The tool did not run."
+  else match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
   | None -> with_sender ~review:false (fun _ _ -> Run)
   | Some (rules, described) ->
     let may_ask kind =

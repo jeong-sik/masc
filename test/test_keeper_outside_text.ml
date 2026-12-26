@@ -581,12 +581,15 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
 
 let another_task = Some (ok (Keeper_id.Task_id.of_string "task-0042"))
 
+let owner_address () =
+  ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
+    ~thread_ts:None ~user_id:owner)
+;;
+
 let owner_dm (installation : F.t) =
   let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
-  let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
-    ~thread_ts:None ~user_id:owner) in
-  ok (Keeper_continuation_channel.with_slack_registration dm registration)
+  ok (Keeper_continuation_channel.with_slack_registration (owner_address ()) registration)
 ;;
 
 let test_auto_owner ~rechecking () =
@@ -646,6 +649,25 @@ let scheduled channel : Keeper_event_queue.stimulus =
       ; result_delivery = Some channel } }
 ;;
 
+let test_missing_schedule_registration () =
+  with_slack @@ fun () ->
+  let source installation =
+    register_owner installation ~team ~owner;
+    Some (owner_dm installation)
+  in
+  with_session ~source @@ fun ~clock:_ ~installation ~turn:_ ~restart ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let wake route = restart ~continuation:(Some route) ~stimuli:[scheduled route] () in
+  check_unselected ~write (wake (owner_dm installation)) ~live:true;
+  let unbound = owner_address () in
+  check_unselected ~write (wake unbound) ~live:false;
+  verifying ();
+  let before_review () = fail "waiting for an app cannot supply a missing registration" in
+  match Outside.check (wake unbound) ~before_review ~identity_tool_index ~tool_name ~input with
+  | Reject _ -> ()
+  | Ask _ | Run -> fail "a current owner account cannot supply a past registration"
+;;
+
 let test_owner_schedule () =
   with_slack @@ fun () ->
   let source installation =
@@ -656,9 +678,7 @@ let test_owner_schedule () =
   ok (Record.enter place [L.Web_domain "docs.example.org"]);
   let original = owner_dm installation in
   let due = scheduled original in
-  let unbound = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
-    ~thread_ts:None ~user_id:owner) in
+  let unbound = owner_address () in
   let check_delivery () =
     let wake = restart ~stimuli:[due] () in
     check_unselected ~write wake ~live:true;
@@ -1458,6 +1478,8 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "an owner schedule needs its original registration"
+                    `Quick test_missing_schedule_registration
                 ; test_case "an owner schedule keeps working with a stale reply address"
                     `Quick test_owner_schedule
                 ; test_case "a rule changes during Slack verification" `Quick

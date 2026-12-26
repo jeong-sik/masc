@@ -700,7 +700,7 @@ let test_attached_guest_endpoint_names_the_derived_guest ~fs ~net () =
     let authority = match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:microvm () with
       | Ok (Some authority) -> authority
       | Ok None -> Alcotest.fail "microvm read authority was absent"
-      | Error error -> Alcotest.fail error in
+      | Error reason -> Alcotest.fail (Keeper_sandbox_remote_lane.unavailable_text reason) in
     let route = Keeper_sandbox_remote_lane.read_authority_route authority |> Yojson.Safe.to_string in
     let config_path =
       Filename.concat (Keeper_sandbox_microvm.shim_config_host_dir ~base_path:base ~image:"base")
@@ -728,7 +728,7 @@ let test_attached_guest_endpoint_names_the_derived_guest ~fs ~net () =
     let kata_authority = match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:kata () with
       | Ok (Some authority) -> authority
       | Ok None -> Alcotest.fail "Kata read authority was absent"
-      | Error error -> Alcotest.fail error in
+      | Error reason -> Alcotest.fail (Keeper_sandbox_remote_lane.unavailable_text reason) in
     let kata_route = Keeper_sandbox_remote_lane.read_authority_route kata_authority |> Yojson.Safe.to_string in
     let kata_root = Keeper_sandbox_remote_lane.read_authority_workspace_root kata_authority in
     Unix.unlink config_path;
@@ -1976,7 +1976,7 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     ; "Grep", (fun ~meta fields -> grep ~meta fields)
     ];
   match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () with
-  | Error detail -> Alcotest.fail detail
+  | Error reason -> Alcotest.fail (Keeper_sandbox_remote_lane.unavailable_text reason)
   | Ok None -> Alcotest.fail "a remote_ssh Keeper captured no read authority"
   | Ok (Some read_authority) ->
     check_refused "a Read on a captured authority naming an endpoint"

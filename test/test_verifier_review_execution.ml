@@ -826,7 +826,8 @@ let review_by_native_slots ~refuse_from ~first_calls = with_runtime (fun env sw 
     let authority = A.create_task_review ~config:(Workspace_core.default_config base_path)
       ~verification_id ~task_id ~producer
       ~evidence_access:(Workspace_verification_store.Evidence_available
-        {request={id=verification_id;task_id;worker=producer;created_at=1.};items=[]}) |> get in
+        {request={id=verification_id;task_id;worker=producer;created_at=1.};items=[]})
+      |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text |> get in
     let original = make_original ~lookup:(V.lookup_of_authority authority) () in
     O.retain ~store ~verification_id ~attempt:0 ~installation_id ~package_id original |> retained;
     let asked = ref [] in

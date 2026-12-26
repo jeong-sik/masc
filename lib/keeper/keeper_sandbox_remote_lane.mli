@@ -1,12 +1,28 @@
 (** The remote lane's endpoint for a keeper, by profile. *)
 
+(** Why a Keeper's tree cannot be used through the lane now. *)
+type unavailable =
+  | Unanswered of string
+      (** The SSH machine did not answer its readiness check
+          ({!Keeper_sandbox_remote.Preflight_unanswered}). The same call can
+          succeed once it does. *)
+  | Refused of string
+      (** Any other reason: the declaration, what the machine answered, a
+          guest or a snapshot that is not there. The text does not say
+          whether time changes it. *)
+
+val unavailable_text : unavailable -> string
+
+val refused : ('a, string) result -> ('a, unavailable) result
+(** A step whose error is text, as {!Refused}. *)
+
 type read_authority
 (** One attached endpoint and its declared path authority, captured together.
     It starts no guest and cannot select a replacement endpoint on dispatch. *)
 
 val capture_read_authority :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> unit ->
-  (read_authority option, string) result
+  (read_authority option, unavailable) result
 (** [None] for a shared Docker tree. SSH captures the actual typed declaration.
     Apple captures a route and host snapshot without observing the guest;
     guest use must go through {!with_read_authority_endpoint}. Other MicroVMs
@@ -17,7 +33,7 @@ val ssh_endpoint :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   Exec_ssh_endpoint.t ->
-  (Keeper_sandbox_remote.t, string) result
+  (Keeper_sandbox_remote.t, unavailable) result
 (** One SSH declaration as an endpoint for this Keeper, created and (when
     preflight is enabled) checked for [access]: the Keeper's own, or the one
     a call named. The declaration is taken as given, so the caller has
@@ -26,7 +42,7 @@ val ssh_endpoint :
 
 val ssh_read_authority :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Exec_ssh_endpoint.t ->
-  (read_authority, string) result
+  (read_authority, unavailable) result
 (** The read authority of a [remote_ssh] Keeper on one SSH declaration:
     {!ssh_endpoint} for [Read_only], kept with the declaration it came from. *)
 

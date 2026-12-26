@@ -72,10 +72,17 @@ Other reviews without a verdict need no operator step here:
   verdict, a timer asks again.
 - A verdict that could not be written to its Task is kept. When the log line says
   `will retry: Commit_failed`, the server writes it again and asks no reviewer.
-- `will retry: Infrastructure_unavailable` means the record store could not be
-  read or written. When it comes back every minute with the same reason, a record
-  file needs repair. Such a file stops the review it belongs to and no other. That
-  review goes on by itself once the file can be read.
+- `will retry: Infrastructure_unavailable{stage=review_preparation}` means the
+  record store could not be read or written. When it comes back every minute with
+  the same reason, a record file needs repair. Such a file stops the review it
+  belongs to and no other. That review goes on by itself once the file can be read.
+- `will retry: Infrastructure_unavailable{stage=lookup_surface}` means the SSH
+  machine with the submitter's files did not answer. No reviewer was asked. The
+  server asks the machine again every minute, and the review goes on by itself
+  once it answers. A changed host key and a refused login look the same to the
+  server, so when the line keeps coming back, read the `ssh` error in its reason.
+  With `in_sec=0.0` something else asked for the review while it ran, so the next
+  line says how it ended.
 - A refused review runs again by itself when its log line says `will retry`.
   When the line says `producer or operator must act`, it runs again after the
   runtime configuration is saved, an account signs in, or the server starts. See

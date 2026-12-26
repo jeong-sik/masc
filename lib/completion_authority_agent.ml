@@ -617,9 +617,10 @@ type retry_scheduling =
     is. *)
 type outlook =
   | Passes_with_time
-      (** A lock another writer held, or a store or a Task that could not be
-          read or written. A record file that does not decode comes as the same
-          store error, so it is looked at until somebody repairs it. *)
+      (** A lock another writer held, a machine that did not answer, or a store
+          or a Task that could not be read or written. A record file that does
+          not decode comes as the same store error, so it is looked at until
+          somebody repairs it. *)
   | Not_known_to_pass
       (** The step is refused the same way again, or the error is text that
           does not say. *)
@@ -673,10 +674,10 @@ type process_outcome =
 (* The one place that reads whether a stop comes back by itself. A non-verdict
    does when it names a runtime: a candidate whose typed failure passes with
    time, or one whose execution ended without a verdict when the walk stopped
-   at an unknown outcome. A store or a Task that could not be reached does when
-   its error passes with time; a judgment retained by then is committed without
-   asking a reviewer. Every other stop leaves the next move to the producer,
-   the operator, or the whole-backlog sweep. *)
+   at an unknown outcome. A store, a Task or the producer's machine that could
+   not be reached does when its error passes with time; a judgment retained by
+   then is committed without asking a reviewer. Every other stop leaves the
+   next move to the producer, the operator, or the whole-backlog sweep. *)
 let retry_request_of_stop_cause : stop_cause -> retry_request = function
   | Execution_pending _ -> Observe_original_requested
   | Not_reviewed { retryable_runtimes = _ :: _; _ }
@@ -1208,7 +1209,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
       (let lookup_authority = Eio.Lazy.from_fun ~cancel:`Record (fun () -> Verification_authority_tools.create_task_review
          ~config:runtime.config ~verification_id ~task_id:task.id ~producer:assignee
          ~evidence_access:prepared.evidence_access) in
-       let prepare_authority () = Eio.Lazy.force lookup_authority in
+       let prepare_authority () =
+         Eio.Lazy.force lookup_authority
+         |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text in
             (* Human labels close the judge's own loop: where an operator
                disagreed with a past verdict, the divergence returns to the
                judge as a few-shot example, false positives first. Filled
@@ -1462,8 +1465,15 @@ let process_task_once ?(registry=Verification_run_registry.global ())
             | Error Verifier_review_worker.Attempt_closed ->
               stop (Execution_pending {detail="the attempt closed without asking a reviewer; the next attempt asks"})
             | Error (Verifier_review_worker.Authority_unavailable detail) ->
-              defer_unavailable ~stage:Verification_run_registry.Lookup_surface
-                ~outlook:Not_known_to_pass ~detail
+              (* The worker passes the reason on as text. Whether time alone
+                 changes it is read off the authority this processing
+                 prepared, which is the one the worker was given. *)
+              let outlook =
+                match Eio.Lazy.force lookup_authority with
+                | Error (Keeper_sandbox_remote_lane.Unanswered _) -> Passes_with_time
+                | Error (Keeper_sandbox_remote_lane.Refused _) | Ok _ -> Not_known_to_pass
+              in
+              defer_unavailable ~stage:Verification_run_registry.Lookup_surface ~outlook ~detail
             | Error (Verifier_review_worker.Persistence_unavailable detail) ->
               defer_unavailable ~stage:Verification_run_registry.Review_preparation
                 ~outlook:Passes_with_time ~detail
@@ -1725,12 +1735,12 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
     (* An evaluator failure that passes with time -- a transient error, or a
        path resting until a time its provider stated -- has no producer
        action that can legally advance the Task: it is still
-       [AwaitingVerification]. The same holds for a store that did not answer
-       and for a Task that could not be written. Re-arm the application-owned
-       scan after the durable run observation is recorded, then say in the log
-       what the scheduler did. Every other stall keeps the producer/operator
-       contract, and restart recovery still comes from [start]'s initial
-       pending scan.
+       [AwaitingVerification]. The same holds for a machine or a store that
+       did not answer and for a Task that could not be written. Re-arm the
+       application-owned scan after the durable run observation is recorded,
+       then say in the log what the scheduler did. Every other stall keeps the
+       producer/operator contract, and restart recovery still comes from
+       [start]'s initial pending scan.
 
        A key requests a retry whenever one candidate's failure passes with
        time, and a provider rest dates that retry at the rest's end rather

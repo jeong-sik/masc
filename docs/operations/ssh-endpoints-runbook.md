@@ -426,7 +426,9 @@ under `[sandbox]` in runtime.toml.
 A failed `Execute` says which of the last two it was in `preflight`: `refused`
 or `unanswered`. `unanswered` is also what a refused login and a host key
 mismatch give, because `ssh` ends with exit 255 for them as for a connection
-that does not open. Each call then tries to log in again. Repair the key soon.
+that does not open. Each call then tries to log in again, and so does a
+completion review that waits for this endpoint, once a minute, even while no
+Keeper works. Repair the key soon.
 From OpenSSH 9.8 on, an `sshd` keeps a penalty per client address
 (`PerSourcePenalties`, on by default): five seconds for each failed login, and
 once 15 seconds have built up, which about four failures in quick succession

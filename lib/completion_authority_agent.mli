@@ -200,11 +200,11 @@ module For_testing : sig
     | Retry_admitted of retry_admission
 
   (** What the error behind a stop says about the same step taken again as it
-      is. [Passes_with_time]: a lock another writer held, or a store or a Task
-      that could not be read or written. A record file that does not decode
-      comes as the same store error, so it is looked at until somebody repairs
-      it. [Not_known_to_pass]: the step is refused the same way again, or the
-      error is text that does not say. *)
+      is. [Passes_with_time]: a lock another writer held, a machine that did
+      not answer, or a store or a Task that could not be read or written. A
+      record file that does not decode comes as the same store error, so it is
+      looked at until somebody repairs it. [Not_known_to_pass]: the step is
+      refused the same way again, or the error is text that does not say. *)
   type outlook =
     | Passes_with_time
     | Not_known_to_pass

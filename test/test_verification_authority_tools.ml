@@ -860,7 +860,8 @@ let test_task_review_does_not_require_inventory () =
     match VAT.create_task_review ~config ~verification_id:request.id
       ~task_id:request.task_id ~producer
       ~evidence_access:(Workspace_verification_store.Evidence_available {request;items=[]}) with
-    | Error detail -> Alcotest.failf "inventory vetoed Task admission: %s" detail
+    | Error reason -> Alcotest.failf "inventory vetoed Task admission: %s"
+        (Masc.Keeper_sandbox_remote_lane.unavailable_text reason)
     | Ok review ->
       (match VAT.task_review_root review with
        | AR.Producer_namespace {root} ->
@@ -904,7 +905,8 @@ let test_task_review_digests_name_the_question_and_the_authority () =
       ~evidence_access:(Workspace_verification_store.Evidence_available
         {request;items=[Workspace_verification_store.Evidence_note note]}) with
     | Ok review -> review
-    | Error detail -> Alcotest.failf "task review unavailable: %s" detail
+    | Error reason -> Alcotest.failf "task review unavailable: %s"
+        (Masc.Keeper_sandbox_remote_lane.unavailable_text reason)
   in
   let question = VAT.task_review_question_binding in
   let authority = VAT.task_review_authority_binding in

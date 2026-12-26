@@ -289,7 +289,7 @@ let answered_by step (s : step) : position =
   let account = (List.hd s.calls).account in
   { step; account; runtime_id = account ^ ".model" }
 
-let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
+let order ?context_limit ?answers_now ?resumes_at
     ?(goes_on_to_spare = true) ?(spare_unreached = []) ?window name steps : order =
   {
     name;
@@ -298,7 +298,6 @@ let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
     steps;
     answers_now;
     resumes_at;
-    fusion_seats;
     goes_on_to_spare;
     spare_unreached;
   }
@@ -309,8 +308,7 @@ let orders =
   [
     order "main" main_steps ~window:cap ~answers_now:(answered_by 1 opus);
     order "reviewers" [ opus; astra; glm_54 ] ~window:272_000
-      ~answers_now:(answered_by 0 opus)
-      ~fusion_seats:[ "review.judge" ];
+      ~answers_now:(answered_by 0 opus);
     order "quick-answers" [ sonnet_on_its_own; flash ] ~context_limit:200_000
       ~window:200_000
       ~answers_now:(answered_by 0 sonnet_on_its_own);

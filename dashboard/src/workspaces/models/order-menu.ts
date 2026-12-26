@@ -7,17 +7,13 @@ import { ShellIcon } from '../../shell/icons'
 import { billingsOf, costWords, isAsking, stepsToAsk, type Asking } from './asking'
 import type { Edit } from './edit'
 import { InlineField, useOpener } from './inline-field'
-import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings } from './model-types'
+import { followersOf, keepersOf, orderNamed, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
 import { removeOrder, renameOrder } from './order-edits'
 import { OrderToggles } from './order-toggles'
 import type { Reading } from './readings'
 import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
-import { fusionUses, say, usersWords } from './words'
-
-function isUsed(settings: ModelSettings, order: ModelOrder): boolean {
-  return keepersOf(settings, order.name).length > 0 || settings.defaultOrder === order.name || order.fusionSeats.length > 0
-}
+import { say, usersWords } from './words'
 
 export function OrderMenu({ order, asking, onRename, onRemove }: {
   readonly order: ModelOrder
@@ -29,6 +25,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const { stored, shown, canChange, change } = useModels()
   const { name } = order
   const isDefault = shown.defaultOrder === name
+  const needsTransfer = isDefault || keepersOf(shown, name).length > 0
   const isSpare = shown.spareOrder === name
   const isEverybodys = isDefault && shown.keepers.every((keeper) => keeper.followsDefault)
   const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
@@ -59,7 +56,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
       label: say('삭제', 'Remove'),
       danger: true,
       separatorBefore: true,
-      ...(isUsed(shown, order) ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),
+      ...(needsTransfer ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),
     },
   ]
   return html`
@@ -101,19 +98,17 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
   const { stored, shown, change } = useModels()
   const giveBack = useOpener()
   const users = usersWords(keepersOf(shown, order.name).length, followersOf(shown, order.name).length)
-  const isFixed = order.fusionSeats.length > 0
-  const question = isFixed
-    ? `${resolveCopy(fusionUses(order, shown.orders))} ${say('패널 심의 설정에서 먼저 바꾸세요.', 'Change that in the panel deliberation settings first.')}`
-    : shown.orders.every(({ name }) => name === order.name)
-      ? say('하나뿐인 순서라 삭제할 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
-      : users !== null
-        ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮기시겠습니까?`, `This order serves ${users.en}. Which order should they use?`)
-        : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓰시겠습니까?', 'Which order should be the default from now on?')
+  const hasOthers = shown.orders.some(({ name }) => name !== order.name)
+  const question = !hasOthers
+    ? say('하나뿐인 순서라 삭제할 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
+    : users !== null
+      ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮기시겠습니까?`, `This order serves ${users.en}. Which order should they use?`)
+      : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓰시겠습니까?', 'Which order should be the default from now on?')
   return html`
     <div className="mdl-note" role="group" aria-label=${say(`「${order.name}」 순서 삭제`, `Remove “${order.name}”`)}>
       <div className="mdl-note-text">
         <p>${question}</p>
-        ${!isFixed && html`
+        ${hasOthers && html`
           <${OrderToggles} without=${order.name} onPick=${(to: string) => { if (change(removeOrder(stored, order.name, to))) onClose() }} />
         `}
       </div>

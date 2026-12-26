@@ -444,7 +444,7 @@ try {
         row.error = error.name
         row.requestedTitleOccurrences = await p.getByText(savedTitle, { exact: true }).count()
         row.fileStates = await p.getByTestId('attachment-chip').evaluateAll(nodes => nodes.map(el => el.dataset.status))
-        console.error(error)
+        console.error('Board proof stopped', width, row.step, row.error)
         await p.screenshot({ path: output + '/board-' + width + '-failure.png' }).catch(() => {})
       } finally {
         gate?.release()

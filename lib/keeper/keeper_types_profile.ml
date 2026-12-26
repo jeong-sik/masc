@@ -457,7 +457,7 @@ let assess_declarative_materialization ~base_path ~name ~toml_edits =
           let finish_repair final_edits =
             if final_edits = toml_edits then Ok provisional
             else merge final_edits ~on_uneditable:(fun detail ->
-              { keeper_path = path; failing_path = path; kind = Profile_error; detail })
+              { keeper_path = path; failing_path = path; kind = Profile_error None; detail })
           in
           { provisional; finish_repair })
           (merge ~on_uneditable:(fun _ -> load_error) toml_edits)

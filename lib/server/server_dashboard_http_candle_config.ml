@@ -825,7 +825,7 @@ let validate_boot_fields ~target ~ops ~keeper_name
     let* () = instructions () in
     Keeper_meta_contract.sandbox_profile_admission ~keeper_name defaults
     |> Result.map ignore
-    |> Result.map_error (fun message -> None, message)
+    |> Result.map_error (fun (field, message) -> Some (Keeper_toml_key.full_name field), message)
 ;;
 
 let validate_patched_toml ~target ~after_text ~target_path
@@ -870,7 +870,14 @@ let validate_patched_toml ~target ~after_text ~target_path
        let* defaults =
          Keeper_types_profile.declared_profile_of_content ~path:target_path after_text
          |> Result.map_error (fun (error : Keeper_types_profile.keeper_toml_load_error) ->
-           None, error.detail)
+           let key =
+             match error.kind with
+             | Profile_error key -> key
+             | Unknown_deny_tool _ -> Some Keeper_toml_key.Tools_deny
+             | Invalid_name -> Some Keeper_toml_key.Name
+             | Read_error | Parse_error | Invalid_file_name | Declaration_not_found _ -> None
+           in
+           Option.map Keeper_toml_key.full_name key, error.detail)
        in
        let* () =
          validate_boot_fields ~target ~ops

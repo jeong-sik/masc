@@ -3,7 +3,8 @@ include module type of struct include Keeper_types_profile_toml_parser end
 type keeper_toml_error_kind =
   | Read_error
   | Parse_error
-  | Profile_error
+  | Profile_error of Keeper_toml_key.t option
+      (** The rejected setting, when the declaration names a known field. *)
   | Invalid_name
   | Invalid_file_name
       (** The file stem is not a Keeper name, so the file declares no Keeper. *)

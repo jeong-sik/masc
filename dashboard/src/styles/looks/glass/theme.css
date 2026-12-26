@@ -1,14 +1,14 @@
 /* Stained glass. The panes stay dark behind the text. Light catches their edges. */
 @font-face {
   font-family: 'Dashboard Hahmlet';
-  src: url('../../../workspaces/lanes/looks/fonts/hahmlet.woff2') format('woff2');
+  src: url('../../../assets/fonts/hahmlet.woff2') format('woff2');
   font-weight: 500 900;
   font-display: swap;
 }
 
 @font-face {
   font-family: 'Dashboard Grenze';
-  src: url('../../../workspaces/lanes/looks/fonts/grenze.woff2') format('woff2');
+  src: url('../../../assets/fonts/grenze.woff2') format('woff2');
   font-weight: 500 900;
   font-display: swap;
 }

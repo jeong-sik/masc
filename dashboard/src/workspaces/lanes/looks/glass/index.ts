@@ -6,8 +6,8 @@ import cards from './cards.css?inline'
 import { FLOW_TINTS } from '../scene'
 import { tintOf } from './tints'
 import gotisch from '../fonts/gotisch.woff2?url&no-inline'
-import grenze from '../fonts/grenze.woff2?url&no-inline'
-import hahmlet from '../fonts/hahmlet.woff2?url&no-inline'
+import grenze from '../../../../assets/fonts/grenze.woff2?url&no-inline'
+import hahmlet from '../../../../assets/fonts/hahmlet.woff2?url&no-inline'
 
 export { css }
 

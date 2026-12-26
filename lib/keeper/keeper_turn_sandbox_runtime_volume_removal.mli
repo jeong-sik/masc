@@ -12,9 +12,9 @@ val remove_apple_keeper_volumes_for_workspace_with :
   unit ->
   (unit, string) result
 (** Deletes this workspace's own volumes and releases its claim on a legacy
-    one, which stays. {!Keeper_microvm_volume_record} is marked before the
-    first volume is touched, when it can be written, and settled when all of it is done, so a removal
-    that failed or was refused is left marked. *)
+    one, which stays. Neither action starts unless the removal can be marked
+    and the marked record is still readable after listing. The record is
+    settled only when both actions finish. *)
 
 val finish_apple_volume_removal_with :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->

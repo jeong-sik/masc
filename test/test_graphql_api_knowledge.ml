@@ -292,14 +292,17 @@ let test_repositories_and_repository_pulls_fields () =
     {
       id = "repo-b1b";
       name = "MASC";
-      url = "https://github.com/example/masc";
+      url =
+        ok_or_fail "address"
+          (Repo_manager_types.Git_url.of_string "https://github.com/example/masc");
       local_path = "repos/masc";
       aliases = [ "work"; "main-repo" ];
-      default_branch = "main";
+      default_branch = Repo_manager_types.Branch.main;
       keepers = [ "alpha" ];
       status = Repo_manager_types.Active;
       auto_sync = true;
-      sync_interval = 420;
+      sync_interval =
+        ok_or_fail "interval" (Repo_manager_types.Sync_interval.of_int 420);
       created_at = 1790000000L;
       updated_at = 1790000123L;
     }
@@ -349,6 +352,30 @@ let test_repositories_and_repository_pulls_fields () =
   Alcotest.(check (list string)) "node fails as the list does"
     (error_messages unreadable_list) (error_messages unreadable_node);
   ok_or_fail "save repository again" (Repo_store.save_all ~base_path [ repo ]);
+  let catalog_path = Config_dir_resolver.repositories_toml_path ~base_path in
+  write_raw catalog_path
+    (In_channel.with_open_bin catalog_path In_channel.input_all
+     ^ "\n[repository.half-written]\ndefault_branch = \"\"\n");
+  let listed =
+    exec_ok ~config "{ repositories { repositoryId status errorMessage } }"
+    |> member "data" |> member "repositories" |> to_list
+  in
+  Alcotest.(check (list (pair string string)))
+    "a row that is not read is listed beside the others"
+    [ ("repo-b1b", "ACTIVE"); ("half-written", "ERROR") ]
+    (List.map
+       (fun row ->
+         ( row |> member "repositoryId" |> to_string
+         , row |> member "status" |> to_string ))
+       listed);
+  Alcotest.(check (list bool)) "its reason names it" [ false; true ]
+    (List.map
+       (fun row ->
+         match row |> member "errorMessage" |> to_string_option with
+         | Some reason ->
+             String_util.contains_substring reason "repository.half-written."
+         | None -> false)
+       listed);
   let prev = Masc.Repository_pulls.current () in
   Fun.protect
     ~finally:(fun () -> Masc.Repository_pulls.publish prev)

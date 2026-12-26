@@ -1305,7 +1305,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
               | Ok (Repo_sync.Advanced { behind }) ->
                 Log.Server.info
                   "repo_sync: %s advanced %d commit(s) to origin/%s"
-                  repo.id behind repo.default_branch
+                  repo.id behind (repo.default_branch :> string)
               | Ok (Repo_sync.Skipped_dirty { staged; unstaged; conflicted }) ->
                 Log.Server.warn
                   "repo_sync: %s not advanced (dirty tree: staged=%d unstaged=%d conflicted=%d)"
@@ -1313,7 +1313,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
               | Ok (Repo_sync.Skipped_not_on_default_branch { current }) ->
                 Log.Server.warn
                   "repo_sync: %s not advanced (checked out %s, default %s)"
-                  repo.id current repo.default_branch
+                  repo.id current (repo.default_branch :> string)
               | Ok (Repo_sync.Fast_forward_refused { behind; reason }) ->
                 Log.Server.warn
                   "repo_sync: %s is %d commit(s) behind but fast-forward was refused: %s"

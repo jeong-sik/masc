@@ -462,10 +462,10 @@ describe('binding.records helpers', () => {
     expect(isValidRecordPath('lib/../secret')).toBe(false)
     expect(isValidRecordPath('./lib')).toBe(false)
 
-    expect(parseRecordPaths('lib/,\n README.md , docs/')).toEqual(ok(['lib/', 'README.md', 'docs/']))
-    expect(parseRecordPaths('  , \n ')).toMatchObject({ ok: false })
-    expect(parseRecordPaths('lib/, lib/')).toMatchObject({ ok: false })
-    expect(parseRecordPaths('lib/, ../outside')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('lib/\r\n README.md \n\ndocs/a,b')).toEqual(ok(['lib/', 'README.md', 'docs/a,b']))
+    expect(parseRecordPaths('  \n ')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('lib/\nlib/')).toMatchObject({ ok: false })
+    expect(parseRecordPaths('lib/\n../outside')).toMatchObject({ ok: false })
     expect(parseRecordPaths('/abs/path')).toMatchObject({ ok: false })
   })
 
@@ -491,6 +491,9 @@ describe('binding.records helpers', () => {
     expect(recordSpecFromEntry(JSON.stringify({ source_id: 'w', kind: 'wiki', extra: true }))).toBeNull()
     expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: ' masc ', paths: ['lib/'] }))).toBeNull()
     expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['../x'] }))).toBeNull()
+    // The server takes these two; the form would send them back changed.
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a '] }))).toBeNull()
+    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a\nb'] }))).toBeNull()
   })
 
   it('serializes add_record, replace_record, and remove_record wire bodies and classifies changes', () => {
@@ -578,7 +581,7 @@ describe('AddonRecordsSection (DOM)', () => {
     expect(submit().textContent?.trim()).toBe('권한 바꾸기')
 
     // Reject parent traversal
-    fireEvent.input(pathsArea, { target: { value: 'lib/, ../secret' } })
+    fireEvent.input(pathsArea, { target: { value: 'lib/\n../secret' } })
     expect(submit().disabled).toBe(true)
 
     // Cross-kind id held by wiki stays blocked
@@ -595,6 +598,20 @@ describe('AddonRecordsSection (DOM)', () => {
       sourceId: 'code',
       record: { kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'docs/'] },
       shown: fileRecordEntryOf({ sources: [], records: [repo, wiki] }, 'code'),
+    }])
+  })
+
+  it('saves a grant with the paths it was opened with, also when a path holds a comma', async () => {
+    const repo = { source_id: 'code', kind: 'repository', repository_id: 'masc', paths: ['docs/a,b', 'lib/'] }
+    const { container, calls } = mountRecords([repo])
+    fireEvent.click(container.querySelector<HTMLButtonElement>('button[aria-label="code 편집"]')!)
+    fireEvent.input(container.querySelector<HTMLInputElement>('input[aria-label="저장소 id"]')!, { target: { value: 'other' } })
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="addon-record-submit"]')!.click() })
+    expect(calls).toEqual([{
+      kind: 'replace_record',
+      sourceId: 'code',
+      record: { kind: 'repository', repositoryId: 'other', paths: ['docs/a,b', 'lib/'] },
+      shown: fileRecordEntryOf({ sources: [], records: [repo] }, 'code'),
     }])
   })
 

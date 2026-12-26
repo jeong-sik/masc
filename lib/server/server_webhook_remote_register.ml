@@ -1010,11 +1010,11 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
     let repos =
       match Repo_store.load_all ~base_path:config.Workspace.base_path with
       | Error _ -> []
-      | Ok items ->
+      | Ok { Repo_store.repositories = items; unreadable = _ } ->
         let seen = Hashtbl.create (List.length items) in
         List.filter_map
           (fun (repo : Repo_manager_types.repository) ->
-             match Server_repository_pulls.github_slug_of_remote repo.url with
+             match Server_repository_pulls.github_slug_of_remote (repo.url :> string) with
              | None -> None
              | Some slug ->
                let key = String.lowercase_ascii slug in

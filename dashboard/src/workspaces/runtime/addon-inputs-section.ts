@@ -392,7 +392,7 @@ function readsRecord(row: RecordRow): string {
     case 'board':
       return `board · ${spec.visibilities.join(', ')}`
     case 'repository':
-      return `repository · ${spec.repositoryId} (${spec.paths.join(', ')})`
+      return `repository · ${spec.repositoryId} (${spec.paths.join(' · ')})`
     case 'wiki':
       return 'wiki'
     case 'github_pulls':
@@ -553,12 +553,13 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
               }} />
           `}
           ${recordKind === 'repository' && html`
-            <textarea rows=${2} value=${draft.pathsText} placeholder="lib/, README.md (줄바꿈 또는 쉼표)" aria-label="저장소 경로"
+            <textarea rows=${2} value=${draft.pathsText} placeholder=${'lib/\nREADME.md'} aria-label="저장소 경로"
               disabled=${locked !== null}
               onInput=${(event: SyntheticEvent) => {
                 const pathsText = (event.currentTarget as HTMLTextAreaElement).value
                 setDraft((prev) => ({ ...prev, pathsText }))
               }} />
+            <span className="rack-inputs-note">경로는 한 줄에 하나씩</span>
           `}
           ${recordKind === 'wiki' && html`
             <span className="rack-inputs-note">추가 필드 없음</span>

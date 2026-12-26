@@ -572,24 +572,63 @@ let repository_status_typ =
          [ Repository_active; Repository_paused; Repository_cloning;
            Repository_error ])
 
+type repository_row = {
+  repository_id : string;
+  repository_name : string;
+  repository_url : string;
+  repository_resolved_local_path : string;
+  repository_default_branch : string;
+  repository_status : Repo_manager_types.repository_status;
+  repository_keepers : string list;
+  repository_auto_sync : bool;
+  repository_sync_interval : int;
+  repository_updated_at : float;
+  repository_aliases : string list;
+}
+
 (* [local_path] is the persisted declaration and may be relative. Only the
    server knows the base path that resolves it, so the resolved path is read
    once with the row and clients do not repeat the resolution. *)
-type repository_row = {
-  repository : Repo_manager_types.repository;
-  repository_resolved_local_path : string;
-}
+let row_of_repository ~base_path (r : Repo_manager_types.repository) =
+  { repository_id = r.id
+  ; repository_name = r.name
+  ; repository_url = (r.url :> string)
+  ; repository_resolved_local_path = Repo_store.local_path ~base_path r
+  ; repository_default_branch = (r.default_branch :> string)
+  ; repository_status = r.status
+  ; repository_keepers = r.keepers
+  ; repository_auto_sync = r.auto_sync
+  ; repository_sync_interval = (r.sync_interval :> int)
+  ; repository_updated_at = Int64.to_float r.updated_at
+  ; repository_aliases = r.aliases
+  }
+
+(* A row of the store file that could not be read. Its id is known and nothing
+   uses the rest of it, so the rest is blank here and the reason stands where
+   the one of a failed sync does. *)
+let row_of_unreadable (row : Repo_store.unreadable_row) =
+  { repository_id = row.row_id
+  ; repository_name = row.row_id
+  ; repository_url = ""
+  ; repository_resolved_local_path = ""
+  ; repository_default_branch = ""
+  ; repository_status = Repo_manager_types.Error row.reason
+  ; repository_keepers = []
+  ; repository_auto_sync = false
+  ; repository_sync_interval = 0
+  ; repository_updated_at = 0.
+  ; repository_aliases = []
+  }
+
+let repository_row_id row = row.repository_id
 
 (* Every registered repository. Reads the repository store file. *)
 let read_repository_rows ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Repo_store.load_all ~base_path
-      |> Result.map
-           (List.map (fun repository ->
-                { repository
-                ; repository_resolved_local_path =
-                    Repo_store.local_path ~base_path repository
-                })))
+      |> Result.map (fun (catalog : Repo_store.catalog) ->
+             List.map (row_of_repository ~base_path) catalog.repositories
+             @ List.map row_of_unreadable catalog.unreadable))
 
 let repository_typ =
   Schema.obj "Repository"
@@ -598,26 +637,26 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.guid)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
-            Graphql_node_ref.encode (Graphql_node_ref.Repository r.repository.id))
+            Graphql_node_ref.encode (Graphql_node_ref.Repository r.repository_id))
       (* The key of the [repositories.toml] entry. The routes and the
          repository tools take this one. *)
       ; Schema.field "repositoryId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.id)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_id)
       ; Schema.field "name"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.name)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_name)
       ; Schema.field "url"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.url)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_url)
       ; Schema.field "codebase"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
-            Agent_observation.canonical_url_of_remote r.repository.url)
+            Agent_observation.canonical_url_of_remote r.repository_url)
       ; Schema.field "resolvedLocalPath"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -626,38 +665,37 @@ let repository_typ =
       ; Schema.field "defaultBranch"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.default_branch)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_default_branch)
       ; Schema.field "status"
           ~typ:(Schema.non_null repository_status_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
-            repository_status_word r.repository.status)
+            repository_status_word r.repository_status)
       ; Schema.field "errorMessage"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) ->
-            Repo_manager_types.status_error_message r.repository.status)
+            Repo_manager_types.status_error_message r.repository_status)
       ; Schema.field "keepers"
           ~typ:
             (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.keepers)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_keepers)
       ; Schema.field "autoSync"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.auto_sync)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_auto_sync)
       ; Schema.field "syncInterval"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.sync_interval)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_sync_interval)
       ; Schema.field "updatedAt"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) ->
-            Int64.to_float r.repository.updated_at)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_updated_at)
       ; Schema.field "aliases"
           ~typ:
             (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository.aliases)
+          ~resolve:(fun _ (r : repository_row) -> r.repository_aliases)
       ]

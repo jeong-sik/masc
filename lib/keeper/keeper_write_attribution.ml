@@ -41,11 +41,10 @@ let parse_origin ~checkout raw =
 ;;
 
 let catalog_slug (repo : Repo_manager_types.repository) =
-  if String.equal (String.trim repo.url) "" then Error Reason.Blank_remote_url
-  else
-    match Agent_observation.canonical_url_of_remote repo.url with
-    | None -> Error (Reason.Unparseable_remote_url repo.url)
-    | Some slug -> Ok slug
+  let url = (repo.url :> string) in
+  match Agent_observation.canonical_url_of_remote url with
+  | None -> Error (Reason.Unparseable_remote_url url)
+  | Some slug -> Ok slug
 ;;
 
 let catalog_root ~base_dir (repo : Repo_manager_types.repository) =
@@ -83,22 +82,25 @@ let local_matches ~base_dir ~budget ~origin repositories =
   collect [] repositories
 ;;
 
-let choose_identity repositories =
+let choose_identity ~catalog matches =
   let rec slugs acc = function
     | [] -> Ok (List.sort_uniq String.compare acc)
     | repo :: rest ->
       let* slug = catalog_slug repo in
       slugs (slug :: acc) rest
   in
-  let* identities = slugs [] repositories in
+  let* identities = slugs [] matches in
   match identities with
-  | [] -> Error Reason.Unregistered_origin
+  | [] ->
+    (match Repo_store.all_read catalog with
+     | Ok () -> Error Reason.Unregistered_origin
+     | Error _ -> Error Reason.Repository_catalog_unavailable)
   | [ slug ] -> Ok slug
   | _ :: _ :: _ -> Error Reason.Ambiguous_origin
 ;;
 
 let resolve_observed ~base_dir ~file_path =
-  let* repositories =
+  let* (catalog : Repo_store.catalog) =
     Result.map_error (fun _ -> Reason.Repository_catalog_unavailable)
       (Repo_store.load_all ~base_path:base_dir)
   in
@@ -131,10 +133,10 @@ let resolve_observed ~base_dir ~file_path =
       Ok (List.filter (fun repo ->
         match catalog_slug repo with
         | Ok candidate -> String.equal candidate slug
-        | Error _ -> false) repositories)
-    | Local origin -> local_matches ~base_dir ~budget ~origin repositories
+        | Error _ -> false) catalog.repositories)
+    | Local origin -> local_matches ~base_dir ~budget ~origin catalog.repositories
   in
-  let* slug = choose_identity matches in
+  let* slug = choose_identity ~catalog matches in
   let prefix = root_prefix identity.toplevel in
   if not (String.starts_with ~prefix abs) then Error Reason.Unregistered_path
   else
@@ -187,7 +189,7 @@ let rec is_prefix prefix components =
    the checkout's. A local origin names a directory on the endpoint, which no
    registered checkout on this host can share Git identity with. *)
 let address_of_endpoint_answer
-      ~repositories
+      ~(catalog : Repo_store.catalog)
       ~host_root
       ~file_name
       (answer : Keeper_sandbox_tree_search.git_answer)
@@ -204,12 +206,13 @@ let address_of_endpoint_answer
     in
     let* slug =
       choose_identity
+        ~catalog
         (List.filter
            (fun repo ->
               match catalog_slug repo with
               | Ok candidate -> String.equal candidate slug
               | Error _ -> false)
-           repositories)
+           catalog.repositories)
     in
     if not (is_prefix answer.git_checkout answer.git_directory) then Error Reason.Unregistered_path
     else
@@ -240,18 +243,18 @@ let endpoint_failure_reason = function
   | Keeper_sandbox_tree_read.Unreadable _ -> Reason.Checkout_unavailable
 ;;
 
-let resolve_on_endpoint_with ~ask ~repositories ~host_root ~file_path =
+let resolve_on_endpoint_with ~ask ~catalog ~host_root ~file_path =
   let* answer =
     Result.map_error endpoint_failure_reason (ask ~host_dir:(Filename.dirname file_path))
   in
-  address_of_endpoint_answer ~repositories ~host_root ~file_name:(Filename.basename file_path)
+  address_of_endpoint_answer ~catalog ~host_root ~file_name:(Filename.basename file_path)
     answer
 ;;
 
 let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =
   let observed =
     try
-      let* repositories =
+      let* catalog =
         Result.map_error (fun _ -> Reason.Repository_catalog_unavailable)
           (Repo_store.load_all ~base_path:base_dir)
       in
@@ -264,7 +267,7 @@ let resolve_on_endpoint ~config ~meta ~base_dir ~file_path =
           ~pathspec:Keeper_sandbox_tree_search.No_path ~max_bytes:endpoint_origin_max_bytes
           ~timeout_sec endpoint_origin_args
       in
-      resolve_on_endpoint_with ~ask ~repositories
+      resolve_on_endpoint_with ~ask ~catalog
         ~host_root:(Keeper_sandbox.host_root_abs_of_meta ~config meta) ~file_path
     with
     | Eio.Cancel.Cancelled _ as ex -> raise ex

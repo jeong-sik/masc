@@ -615,7 +615,7 @@ let repository_node =
       | Ok rows ->
           (match
              List.find_opt
-               (fun (row : Graphql_repositories.repository_row) -> String.equal row.Graphql_repositories.repository.id id)
+               (fun row -> String.equal (Graphql_repositories.repository_row_id row) id)
                rows
            with
            | Some row -> Graphql_node_ref.Found row

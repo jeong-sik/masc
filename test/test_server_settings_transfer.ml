@@ -465,14 +465,14 @@ sources = []
 let repository base : Repo_manager_types.repository =
   { id = "tool"
   ; name = "Tool"
-  ; url = "https://fixture.invalid/tool.git"
+  ; url = ok "address" (Repo_manager_types.Git_url.of_string "https://fixture.invalid/tool.git")
   ; local_path = Filename.concat base "repos/tool"
   ; aliases = [ "t" ]
-  ; default_branch = "main"
+  ; default_branch = Repo_manager_types.Branch.main
   ; keepers = []
   ; status = Repo_manager_types.Paused
   ; auto_sync = true
-  ; sync_interval = 300
+  ; sync_interval = Repo_manager_types.Sync_interval.default
   ; created_at = 0L
   ; updated_at = 0L
   }
@@ -816,16 +816,82 @@ instructions = "Read the call."
     | Ok patch ->
       Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text);
       Alcotest.(check int) "so are the judges" 0 (List.length patch.judges)
-    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
-  let below_zero =
-    Masc.Settings_repository.to_text
-      ~base_path:"/fixture"
-      { (repository "/fixture") with sync_interval = -1 }
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error))
+;;
+
+let repository_document ?(url = "https://fixture.invalid/tool.git") ?(local_path = "repos/tool")
+    ?(default_branch = "main") ?(sync_interval = 300) () =
+  Yojson.Safe.to_string
+    (`Assoc
+        [ "name", `String "Tool"
+        ; "url", `String url
+        ; "local_path", `String local_path
+        ; "aliases", `List []
+        ; "default_branch", `String default_branch
+        ; "keepers", `List []
+        ; "auto_sync", `Bool true
+        ; "sync_interval", `Int sync_interval
+        ])
+;;
+
+(* The preview, the save and git take the same text: the one that was judged. *)
+let test_a_repository_is_saved_as_it_was_judged () =
+  let import place document =
+    let bundle =
+      Bundle.make
+        ~origin:
+          { Bundle.masc_version = "0.0.0"; base_path = "/fixture"; config_root = "/fixture" }
+        ~left_out:[]
+        [ Item.Repositories, [ "tool", document ] ]
+      |> Result.map_error Bundle.error_to_string
+      |> ok "file"
+    in
+    let config = Masc.Workspace.default_config place.base in
+    Plan.plan ~config ~bundled_skills:[] bundle
+    |> List.map (fun (row : Plan.row) ->
+      { Apply.item = row.item
+      ; name = Bundle.Document_name.to_string row.name
+      ; seen = row.seen
+      })
+    |> Apply.apply
+         ~config
+         ~agent:"operator"
+         ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+         ~bundled_skills:[]
+         bundle
+    |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
   in
-  Alcotest.(check bool)
-    "a repository row that would stop the whole list from loading is refused"
-    true
-    (Result.is_error (Masc.Settings_repository.of_text ~id:"tool" below_zero))
+  with_place (fun place ->
+    Alcotest.check
+      named
+      "blanks around the texts"
+      [ "tool", "written" ]
+      (import
+         place
+         (repository_document
+            ~url:" https://fixture.invalid/tool.git "
+            ~local_path:" repos/tool"
+            ~default_branch:" main"
+            ()));
+    let saved = ok "repository" (Repo_store.find ~base_path:place.base "tool") in
+    Alcotest.check
+      names
+      "are not saved"
+      [ "https://fixture.invalid/tool.git"; "repos/tool"; "main" ]
+      [ (saved.url :> string); saved.local_path; (saved.default_branch :> string) ]);
+  List.iter
+    (fun (fault, document) ->
+      with_place (fun place ->
+        Alcotest.check named fault [ "tool", "refused" ] (import place document);
+        Alcotest.(check bool)
+          (fault ^ " saves nothing")
+          true
+          (Repo_store.load_all ~base_path:place.base = Ok Repo_store.empty)))
+    [ "an interval below zero", repository_document ~sync_interval:(-1) ()
+    ; "no branch", repository_document ~default_branch:" " ()
+    ; "an option for a branch", repository_document ~default_branch:"-x" ()
+    ; "an option for an address", repository_document ~url:"-x" ()
+    ]
 ;;
 
 let test_apply_folders_and_rows () =
@@ -1676,6 +1742,10 @@ let () =
             "what a store would not take"
             `Quick
             test_what_a_store_would_not_take
+        ; Alcotest.test_case
+            "a repository is saved as it was judged"
+            `Quick
+            test_a_repository_is_saved_as_it_was_judged
         ; Alcotest.test_case
             "folders and the rows of a store"
             `Quick

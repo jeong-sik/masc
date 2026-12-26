@@ -145,23 +145,28 @@ let repository_reference_candidates argv =
 let repository_catalog_match repositories canonical_id =
   List.filter
     (fun (repository : Repo_manager_types.repository) ->
-       match canonical_repository_id repository.url with
+       match canonical_repository_id (repository.url :> string) with
        | Some candidate -> String.equal candidate canonical_id
        | None -> false)
     repositories
 ;;
 
 let repository_reference_json ~catalog ~argument_index ~raw ~canonical_id =
+  let unavailable detail =
+    `Assoc
+      [ "state", `String "catalog_unavailable"
+      ; "detail", `String detail
+      ]
+  in
   let catalog_match =
     match catalog with
-    | Error detail ->
-      `Assoc
-        [ "state", `String "catalog_unavailable"
-        ; "detail", `String detail
-        ]
-    | Ok repositories ->
-      (match repository_catalog_match repositories canonical_id with
-       | [] -> `Assoc [ "state", `String "unregistered" ]
+    | Error detail -> unavailable detail
+    | Ok (catalog : Repo_store.catalog) ->
+      (match repository_catalog_match catalog.repositories canonical_id with
+       | [] ->
+         (match Repo_store.all_read catalog with
+          | Ok () -> `Assoc [ "state", `String "unregistered" ]
+          | Error detail -> unavailable detail)
        | [ repository ] ->
          `Assoc
            [ "state", `String "registered"

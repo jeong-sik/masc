@@ -464,7 +464,9 @@ let url_holds_an_account url =
 
 let read_repositories ~base_path =
   let* repositories =
-    Repo_store.load_all ~base_path
+    (let* catalog = Repo_store.load_all ~base_path in
+     let* () = Repo_store.all_read catalog in
+     Ok catalog.Repo_store.repositories)
     |> Result.map_error
          (refused
             Item.Repositories
@@ -473,7 +475,7 @@ let read_repositories ~base_path =
   let secret_places =
     List.filter_map
       (fun (repository : Repo_manager_types.repository) ->
-        if url_holds_an_account repository.url then Some (Repository_url repository.id) else None)
+        if url_holds_an_account (repository.url :> string) then Some (Repository_url repository.id) else None)
       repositories
   in
   Ok

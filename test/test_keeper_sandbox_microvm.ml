@@ -5823,7 +5823,7 @@ let test_unbooted_microvm_guest_is_not_booted_and_skips_freshness_scan () =
   in
   (match
      Masc.Keeper_sandbox_remote_checkouts.discover_and_inspect
-       ~timeout_sec:5.0 ~config ~meta ~catalog:(Ok []) ()
+       ~timeout_sec:5.0 ~config ~meta ~catalog:(Ok Repo_store.empty) ()
    with
    | Error (Masc.Keeper_playground_checkouts.Root_missing { root }) ->
      Alcotest.(check string) "root is keeper playground root" expected_root root

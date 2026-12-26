@@ -396,21 +396,24 @@ let canonical_url raw = Agent_observation.canonical_url_of_remote raw
 let resolve_catalog ~catalog ~origin =
   match catalog with
   | Error error -> Catalog_unavailable error
-  | Ok repositories ->
+  | Ok (catalog : Repo_store.catalog) ->
     (match canonical_url origin with
      | None -> Origin_unavailable "origin URL is not canonicalizable"
      | Some origin_id ->
        let matches =
          List.filter
            (fun (repo : Repo_manager_types.repository) ->
-             match canonical_url repo.url with
+             match canonical_url (repo.url :> string) with
              | Some catalog_id -> String.equal catalog_id origin_id
              | None -> false)
-           repositories
+           catalog.repositories
        in
        match matches with
        | [ repo ] -> Registered repo
-       | [] -> Unregistered
+       | [] ->
+         (match Repo_store.all_read catalog with
+          | Ok () -> Unregistered
+          | Error error -> Catalog_unavailable error)
        | repos -> Ambiguous (List.map (fun repo -> repo.Repo_manager_types.id) repos))
 
 let with_inspection_budget budget inspect =
@@ -428,10 +431,10 @@ let first_git_line ~budget ~cwd args =
   | Ok [] -> Error (Printf.sprintf "git %s returned no output" (String.concat " " args))
   | Error _ as error -> error
 
-let dirty_state ~budget ~repository =
+let dirty_state ~budget ~local_path =
   match
     with_inspection_budget budget (fun timeout_sec ->
-      Repo_git.status_summary ~timeout_sec ~repository ())
+      Repo_git.status_summary ~timeout_sec ~local_path ())
   with
   | Ok summary -> Ok (summary.Repo_git.changed_files > 0, summary.changed_files)
   | Error _ as error -> error
@@ -508,28 +511,24 @@ let freshness_from_counts ~now_unix ~target_ref ~upstream_head
   | behind, ahead -> Diverged { target_ref; upstream_head; ahead; behind }
 ;;
 
-let freshness_of_catalog ~budget ~repository = function
+let freshness_of_catalog ~budget ~local_path = function
   | Registered catalog_repo ->
-    let target_ref = "origin/" ^ catalog_repo.default_branch in
-    (match
-       first_git_line
-         ~budget
-         ~cwd:repository.Repo_manager_types.local_path
-         [ "rev-parse"; target_ref ]
-     with
+    let target_ref = Repo_git.origin_ref catalog_repo.default_branch in
+    (match first_git_line ~budget ~cwd:local_path [ "rev-parse"; target_ref ] with
      | Error error -> Freshness_unavailable error
      | Ok upstream_head ->
        (match
           with_inspection_budget budget (fun timeout_sec ->
-            Repo_git.ahead_behind ~timeout_sec ~repository ~target_ref ())
+            Repo_git.ahead_behind ~timeout_sec ~local_path
+              ~branch:catalog_repo.default_branch ())
         with
         | Error error -> Freshness_unavailable error
         | Ok (behind, ahead) ->
           let last_observed_at_unix =
             if behind = 0 && ahead = 0 then
               target_ref_last_observed_at_unix ~budget
-                ~cwd:repository.local_path ~target_ref ~upstream_head
-                ~origin_url:catalog_repo.url
+                ~cwd:local_path ~target_ref ~upstream_head
+                ~origin_url:(catalog_repo.url :> string)
             else None in
           freshness_from_counts ~now_unix:(Time_compat.now ()) ~target_ref
             ~upstream_head ~last_observed_at_unix ~behind ~ahead))
@@ -597,56 +596,43 @@ type checkout_inspection = {
 }
 
 (* The origin lookup and catalog match every inspection of a checkout starts
-   from, and the repository value the git probes run against. *)
+   from. *)
 let resolve_checkout ~budget ~catalog (checkout : Keeper_playground_checkouts.checkout) =
-  (* The checkout's own path, as discovered. Previously this reassembled
-     [sandbox_abs/repos/<name>], which meant any checkout found outside that
-     one shape was inspected at a path that does not exist — every git call
-     below would fail and the entry would render as "unavailable". *)
-  let checkout_abs = checkout.absolute_path in
-  let name = checkout.name in
   let origin =
     match Repo_git.Inspection_budget.remaining_timeout budget with
     | Error error -> Error (`Budget error)
     | Ok timeout_sec ->
-      Repo_git.get_origin_url ~timeout_sec ~local_path:checkout_abs ()
+      (* The checkout's own path, as discovered. Previously this reassembled
+         [sandbox_abs/repos/<name>], which meant any checkout found outside that
+         one shape was inspected at a path that does not exist — every git call
+         would fail and the entry would render as "unavailable". *)
+      Repo_git.get_origin_url ~timeout_sec ~local_path:checkout.absolute_path ()
       |> Result.map_error (fun error -> `Lookup error)
   in
-  let catalog_resolution =
-    match origin with
-    | Ok origin -> resolve_catalog ~catalog ~origin
-    (* A checkout without an origin remote is no catalog repository's
-       checkout: that is an answer, not an origin that could not be read. *)
-    | Error (`Lookup Repo_git.Origin_missing) -> Unregistered
-    | Error
-        (`Lookup
-           ((Repo_git.Origin_lookup_timed_out _ | Origin_lookup_failed _) as error)) ->
-      Origin_unavailable (Repo_git.origin_lookup_error_to_string error)
-    | Error (`Budget error) -> Origin_unavailable error
-  in
-  let repository : Repo_manager_types.repository =
-    match catalog_resolution with
-    | Registered repo -> { repo with local_path = checkout_abs }
-    | Unregistered | Ambiguous _ | Catalog_unavailable _ | Origin_unavailable _ ->
-      { id = name; name; url = ""; local_path = checkout_abs; aliases = []
-      ; default_branch = ""; keepers = []; status = Active; auto_sync = false
-      ; sync_interval = 0; created_at = 0L; updated_at = 0L }
-  in
-  catalog_resolution, repository
+  match origin with
+  | Ok origin -> resolve_catalog ~catalog ~origin
+  (* A checkout without an origin remote is no catalog repository's
+     checkout: that is an answer, not an origin that could not be read. *)
+  | Error (`Lookup Repo_git.Origin_missing) -> Unregistered
+  | Error
+      (`Lookup
+         ((Repo_git.Origin_lookup_timed_out _ | Origin_lookup_failed _) as error)) ->
+    Origin_unavailable (Repo_git.origin_lookup_error_to_string error)
+  | Error (`Budget error) -> Origin_unavailable error
 ;;
 
 let inspect_checkout ~budget ~catalog (checkout : Keeper_playground_checkouts.checkout) =
   let checkout_abs = checkout.absolute_path in
-  let catalog_resolution, repository = resolve_checkout ~budget ~catalog checkout in
+  let catalog_resolution = resolve_checkout ~budget ~catalog checkout in
   let branch =
     with_inspection_budget budget (fun timeout_sec ->
-      Repo_git.current_branch ~timeout_sec ~repository ())
+      Repo_git.current_branch ~timeout_sec ~local_path:checkout_abs ())
   in
   let head = first_git_line ~budget ~cwd:checkout_abs [ "rev-parse"; "HEAD" ] in
-  let dirty = dirty_state ~budget ~repository in
+  let dirty = dirty_state ~budget ~local_path:checkout_abs in
   (* Freshness stays the last probe so the budget drains in the same order as
      the pre-split [checkout_json] did. *)
-  let freshness = freshness_of_catalog ~budget ~repository catalog_resolution in
+  let freshness = freshness_of_catalog ~budget ~local_path:checkout_abs catalog_resolution in
   { inspected = checkout; catalog_resolution; branch; head; dirty; freshness }
 
 let checkout_json (inspection : checkout_inspection) =
@@ -892,13 +878,13 @@ let inspect_checkout_identity ~budget ~catalog (checkout : Keeper_playground_che
     ; identity_freshness = Freshness_unavailable reason
     }
   | Ok () ->
-    let catalog_resolution, repository = resolve_checkout ~budget ~catalog checkout in
+    let catalog_resolution = resolve_checkout ~budget ~catalog checkout in
     let branch =
       with_inspection_budget budget (fun timeout_sec ->
-        Repo_git.current_branch ~timeout_sec ~repository ())
+        Repo_git.current_branch ~timeout_sec ~local_path:checkout_abs ())
     in
     let head = first_git_line ~budget ~cwd:checkout_abs [ "rev-parse"; "HEAD" ] in
-    let freshness = freshness_of_catalog ~budget ~repository catalog_resolution in
+    let freshness = freshness_of_catalog ~budget ~local_path:checkout_abs catalog_resolution in
     { identity_checkout_path = checkout.relative_path
     ; identity_branch = Result.to_option branch
     ; identity_head = Result.to_option head

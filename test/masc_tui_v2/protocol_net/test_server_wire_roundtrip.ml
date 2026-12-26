@@ -2240,18 +2240,37 @@ let test_repositories_roundtrip () =
         {
           id = Printf.sprintf "repo-%d" i;
           name = Printf.sprintf "repo-%d" i;
-          url = Printf.sprintf "https://github.com/example/repo-%d" i;
+          url =
+            Result.get_ok
+              (Repo_manager_types.Git_url.of_string
+                 (Printf.sprintf "https://github.com/example/repo-%d" i));
           local_path = Printf.sprintf "repos/repo-%d" i;
           aliases = [];
-          default_branch = "main";
+          default_branch = Repo_manager_types.Branch.main;
           keepers = [ "alpha" ];
           status;
           auto_sync = true;
-          sync_interval = 300;
+          sync_interval = Repo_manager_types.Sync_interval.default;
           created_at = 0L;
           updated_at = 0L;
         })
       statuses
+  in
+  (* What the server lists for a row of the store file that it could not read. *)
+  let unread =
+    `Assoc
+      [
+        ("repositoryId", `String "half-written");
+        ("name", `String "half-written");
+        ("url", `String "");
+        ("codebase", `Null);
+        ("resolvedLocalPath", `String "");
+        ("defaultBranch", `String "");
+        ("status", `String "ERROR");
+        ("errorMessage", `String "the row is not read");
+        ("keepers", `List []);
+        ("autoSync", `Bool false);
+      ]
   in
   let body =
     `Assoc
@@ -2267,11 +2286,11 @@ let test_repositories_roundtrip () =
                          [
                            ("repositoryId", `String r.id);
                            ("name", `String r.name);
-                           ("url", `String r.url);
+                           ("url", `String (r.url :> string));
                            ("codebase", `Null);
                            ( "resolvedLocalPath",
                              `String (Repo_store.local_path ~base_path r) );
-                           ("defaultBranch", `String r.default_branch);
+                           ("defaultBranch", `String (r.default_branch :> string));
                            ( "status",
                              `String
                                (String.uppercase_ascii
@@ -2287,7 +2306,8 @@ let test_repositories_roundtrip () =
                              `List (List.map (fun k -> `String k) r.keepers) );
                            ("autoSync", `Bool r.auto_sync);
                          ])
-                     repos) );
+                     repos
+                   @ [ unread ]) );
             ] );
       ]
   in
@@ -2299,14 +2319,16 @@ let test_repositories_roundtrip () =
         (List.map
            (fun (r : Repo_manager_types.repository) ->
              repo_status_label (tui_status_of_server r.status))
-           repos)
+           repos
+        @ [ "error: the row is not read" ])
         (List.map
            (fun (r : Wire_infra.repository) -> repo_status_label r.status)
            decoded);
       Alcotest.(check (list string))
         "the link path is the absolute one the server resolved"
         (List.init (List.length repos)
-           (Printf.sprintf "/srv/masc-base/repos/repo-%d"))
+           (Printf.sprintf "/srv/masc-base/repos/repo-%d")
+        @ [ "" ])
         (List.map
            (fun (r : Wire_infra.repository) -> r.resolved_local_path)
            decoded)

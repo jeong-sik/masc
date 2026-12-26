@@ -6,14 +6,14 @@ let sample_repo ?(auto_sync = true) ?(sync_interval = 300) ?(updated_at = Int64.
   {
     id;
     name = "repo-" ^ id;
-    url = "https://github.com/test/" ^ id;
+    url = Result.get_ok (Git_url.of_string ("https://github.com/test/" ^ id));
     local_path = "repos/" ^ id;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync;
-    sync_interval;
+    sync_interval = Result.get_ok (Sync_interval.of_int sync_interval);
     created_at = Int64.of_int 1700000000;
     updated_at;
   }
@@ -157,14 +157,14 @@ let fixture_repo ~origin ~clone id =
   {
     id;
     name = id;
-    url = origin;
+    url = Result.get_ok (Git_url.of_string origin);
     local_path = clone;
     aliases = [];
-    default_branch = "main";
+    default_branch = Branch.main;
     keepers = [];
     status = Active;
     auto_sync = true;
-    sync_interval = 300;
+    sync_interval = Sync_interval.default;
     created_at = Int64.of_int 1700000000;
     updated_at = Int64.of_int 1700000000;
   }
@@ -205,7 +205,7 @@ let test_sync_advances_clean_clone () =
                Alcotest.(check int) "advanced over one commit" 1 behind
            | other -> check_outcome "advanced" other);
           (match
-             Repo_git.ahead_behind ~repository:repo ~target_ref:"origin/main" ()
+             Repo_git.ahead_behind ~local_path:clone ~branch:Branch.main ()
            with
            | Ok (behind, ahead) ->
                Alcotest.(check (pair int int))
@@ -213,6 +213,39 @@ let test_sync_advances_clean_clone () =
            | Error e -> Alcotest.fail e);
           Alcotest.(check string)
             "working tree file advanced" "two\n"
+            (read_file (Filename.concat clone "file.txt"))))
+
+(* The other repository is not due by its interval: an earlier server left it
+   at Cloning. *)
+let test_sync_all_goes_on_beside_a_row_it_cannot_read () =
+  with_temp_base_path (fun base_path ->
+      with_advance_fixture base_path (fun ~origin ~clone repo ->
+          commit_origin origin "two\n" "second";
+          (match Repo_store.save_all ~base_path [ { repo with status = Cloning } ] with
+           | Ok () -> ()
+           | Error e -> Alcotest.fail ("save_all failed: " ^ e));
+          let catalog = Filename.concat base_path ".masc/config/repositories.toml" in
+          write_file catalog
+            (read_file catalog
+             ^ {|
+[repository.r2]
+name = "r2"
+url = "https://github.com/test/r2"
+local_path = "repos/r2"
+aliases = []
+default_branch = ""
+keepers = []
+status = "Active"
+auto_sync = false
+sync_interval = 300
+created_at = 1700000000
+updated_at = 1700000000
+|});
+          (match Repo_sync.sync_all ~base_path ~now:(Int64.of_int 1700000010) with
+           | Ok _ -> ()
+           | Error e -> Alcotest.fail ("sync_all failed: " ^ e));
+          Alcotest.(check string)
+            "the other repository is advanced" "two\n"
             (read_file (Filename.concat clone "file.txt"))))
 
 let test_sync_fast_forward_suppresses_post_merge_hook () =
@@ -345,7 +378,13 @@ let test_sync_all_resumes_an_unrecorded_sync () =
   with_temp_base_path (fun base_path ->
       with_advance_fixture base_path (fun ~origin ~clone repo ->
           commit_origin origin "two\n" "second";
-          let gone = { repo with id = "gone"; url = origin ^ "-gone"; local_path = clone ^ "-gone" } in
+          let gone =
+            { repo with
+              id = "gone";
+              url = Result.get_ok (Git_url.of_string (origin ^ "-gone"));
+              local_path = clone ^ "-gone"
+            }
+          in
           let status id = (row ~base_path id).status in
           (match
              Repo_store.save_all ~base_path [ { repo with status = Cloning }; gone ]
@@ -387,6 +426,8 @@ let () =
           Alcotest.test_case "no due repos" `Quick test_sync_all_no_due_repos;
           Alcotest.test_case "resumes an unrecorded sync" `Quick
             test_sync_all_resumes_an_unrecorded_sync;
+          Alcotest.test_case "goes on beside a row it cannot read" `Quick
+            test_sync_all_goes_on_beside_a_row_it_cannot_read;
         ] );
       ( "advance_working_tree",
         [

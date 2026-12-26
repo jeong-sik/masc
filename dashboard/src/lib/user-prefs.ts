@@ -29,7 +29,10 @@ export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
 /** What the Lanes screen is drawn as: the list, or a look of `workspaces/lanes/looks/catalogue.ts`. */
-export type LanesLookPref = 'list' | 'glass' | 'cult' | 'btop' | 'machine'
+export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
+/** What the picture button offers until this tab has shown a picture. */
+export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'list'>
 
 export interface UserPrefs {
   // Appearance
@@ -79,8 +82,6 @@ export const CHAT_MEASURE_PREFS: readonly ChatMeasurePref[] = ['standard', 'wide
 export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on', 'off'] as const
 export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
 export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
-
-export const LANES_LOOK_PREFS: readonly LanesLookPref[] = ['list', 'glass', 'cult', 'btop', 'machine'] as const
 
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,

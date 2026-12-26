@@ -201,6 +201,57 @@ let invalid_modes_never_write state =
   check_bool "no queued work" true (W.requests worker = []);
   check_json "no sessions" (`Int 0) (measure "sessions" (W.observe worker))
 
+let a_large_mastered_item_leaves_room_for_fresh_records state =
+  let quiz = quiz state in
+  let frame = 4096 in
+  let long = String.make (frame + 1) 'p' in
+  quiz.host.board <- [ post 1 long; post 2 "the ledger records facts" ];
+  let prior = asked ~questions:2 quiz [
+    (fun p -> draft (material p 0) long);
+    (fun p -> draft (material p 1) "the ledger records facts") ] in
+  answer quiz prior [ R.Chose [ "a" ]; R.Skipped ];
+  let fits request = W.Worker.Reply.listing_bytes request <= frame in
+  quiz.flow <- Flow.create ~state ~prompts ~fits;
+  quiz.host.author <- (fun _ -> None);
+  quiz.host.board <- quiz.host.board @ [ post 3 "new context" ];
+  let next = compose ~action:"next" quiz in
+  run quiz.host quiz.flow;
+  let request = first_of quiz next in
+  let input = exact_payload request in
+  check_bool "the reduced author request fits" true (fits request);
+  W.check_strings "kept the fresh source" [ "p-3" ] (pins_of input);
+  let retained = one "miss remains" (items (get "items" input)) in
+  check_json "only the miss" (`String "skipped") (get "latest" retained);
+  check_bool "reported the actual history seen by the author" true
+    ((session quiz next).history_scope = Some Q.Parts.History_scope.Open_debt_only)
+
+let a_disputed_miss_cannot_reuse_the_contested_key state =
+  let worker = W.start state and host = W.host_with_posts () in
+  let ask = W.asked worker host in
+  W.answer_ask host ask (R.to_json (R.Chose [ "b" ]));
+  W.run_host worker host;
+  let disputed = W.act worker "dispute" [ "kind", `String "dispute"; "ask_id", get "request_id" ask;
+    "question_id", `String "q1"; "note", `String "the expectation looks wrong" ] in
+  check_json "dispute submitted" (`String "confirmed") (get "status" disputed);
+  check_json "not while under appeal" (`String "empty") (get "review" (get "result" (review worker "before")));
+  host.grade <- judging "incorrect";
+  W.run_host worker host;
+  check_json "eligible after the reviewer confirms it" (`String "asked")
+    (get "review" (get "result" (review worker "after")))
+
+let corrupt_grant_identity_refuses_future_actions state =
+  let quiz = quiz state in
+  ignore (compose quiz);
+  let log = log_path quiz in
+  let opening = Yojson.Safe.from_string (read_file log) in
+  let study = merge (get "study" opening) [ "scopes", `Assoc [ "board", `String "broken" ] ] in
+  let broken = Yojson.Safe.to_string (merge opening [ "study", study ]) ^ "\n" in
+  write_file log broken;
+  check_bool "cannot issue a request from damaged authority" true (Result.is_error (Flow.listing quiz.flow));
+  check_bool "cannot replace the evidence with a fresh session" true
+    (Result.is_error (Flow.compose quiz.flow ~action_request_id:"replace" ~questions:1 ~binding ~opened_at:100.));
+  check_string "log untouched" broken (read_file log)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_study" [
@@ -209,10 +260,13 @@ let () =
       case "opening a review leaves the current read intact" review_does_not_replace_an_active_reader;
       case "a written review waits for grading" written_review_waits_for_judgment;
       case "malformed modes or windows have no effect" invalid_modes_never_write;
+      case "large prior attempts leave room for fresh material" a_large_mastered_item_leaves_room_for_fresh_records;
+      case "a disputed miss waits for the verdict" a_disputed_miss_cannot_reuse_the_contested_key;
     ];
     "grants", [
       case "changed permissions reset cursors and author history" reusing_a_source_id_cannot_reuse_its_old_grant;
       case "dispatch and delivery recheck the current grants" pending_author_requires_the_original_scope;
       case "revocation withholds grading while keeping answers" a_revoked_grant_withholds_the_grade_not_the_answer;
+      case "a damaged grant identity stops the next session" corrupt_grant_identity_refuses_future_actions;
     ];
   ]

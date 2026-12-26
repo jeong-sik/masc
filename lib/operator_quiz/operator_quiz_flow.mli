@@ -84,8 +84,8 @@ val dispute :
     the worker stopped before the request was written, it writes the request,
     or names the one that a later quiz wrote for the same objection.
     Refused before anything is written: a blank note, a question
-    no answered ask of this package posed, and one whose grade request
-    still waits. *)
+    no answered ask of this package posed, one whose grade request
+    still waits, or one no longer covered by the current record grants. *)
 
 (** {1 The host's requests} *)
 

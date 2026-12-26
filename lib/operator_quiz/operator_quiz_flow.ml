@@ -48,16 +48,7 @@ let compose ?(mode = Study.mixed) store ~action_request_id ~questions ~binding ~
   let* language = language_of_binding binding in
   Operator_quiz_actions.compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language ~opened_at
 
-let dispute ?scopes store ~action_request_id ~ask_id ~question_id ~note =
-  let* () = match scopes with
-    | None -> Ok ()
-    | Some scopes ->
-      let* sessions = Store.sessions store in
-      match List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions with
-      | Some session when not (Study.covers scopes session.study) ->
-        Error (`Dispute_refused "the question's original record grants are not active")
-      | Some _ | None -> Ok () in
-  Operator_quiz_actions.dispute store ~action_request_id ~ask_id ~question_id ~note
+let dispute = Operator_quiz_actions.dispute
 
 (* -- Consuming results. -- *)
 

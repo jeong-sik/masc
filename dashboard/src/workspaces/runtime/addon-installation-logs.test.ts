@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
@@ -61,6 +61,30 @@ describe('AddonInstallationLogs', () => {
       expect.stringContaining('older line'),
     ])
     expect(container.querySelector('summary')!.textContent).toContain('(2)')
+  })
+
+  it('separates worker output from host receipts by origin, without fetching another page', async () => {
+    const worker = { ...row(3, 'WARN', 'action confirmed'), details: { stream: 'stderr', dropped_bytes: 12 } }
+    const action = { ...row(2, 'INFO', 'worker started'), details: { event: 'action', outcome: 'confirmed' } }
+    const host = row(1, 'ERROR', 'failed to start')
+    readLogsSnapshot.mockResolvedValue(ok([worker, action, host]))
+    const { container, getByRole, queryByText } = render(html`<${AddonInstallationLogs} installationId="radio" />`)
+    await setOpen(container, true)
+    const filter = (name: string) => fireEvent.click(getByRole('button', { name }))
+    filter('워커 출력')
+    expect(queryByText(worker.message)).not.toBeNull()
+    expect(queryByText('끝 12바이트 생략')).not.toBeNull()
+    expect(queryByText(action.message)).toBeNull()
+    filter('명령 결과')
+    expect(queryByText(action.message)).not.toBeNull()
+    expect(queryByText(worker.message)).toBeNull()
+    filter('경고·오류')
+    expect(queryByText(worker.message)).not.toBeNull()
+    expect(queryByText(host.message)).not.toBeNull()
+    expect(queryByText(action.message)).toBeNull()
+    filter('전체')
+    expect(queryByText(action.message)).not.toBeNull()
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
   })
 
   it('shows a read failure and tries again when the card is opened again', async () => {

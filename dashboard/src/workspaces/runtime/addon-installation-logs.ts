@@ -17,6 +17,65 @@ import { INSTALLATION_LOGS_LIMIT } from '../infra/logs-installation'
 import { readLogsSnapshot } from '../infra/logs-read'
 import { formatUnixTs, type TimelineEntry } from '../infra/types'
 import { levelColor } from '../infra/logs-tab'
+import './addon-installation-logs.css'
+
+const filters = [
+  { id: 'all', label: '전체' },
+  { id: 'stderr', label: '워커 출력' },
+  { id: 'action', label: '명령 결과' },
+  { id: 'warning', label: '경고·오류' },
+] as const
+type Filter = typeof filters[number]['id']
+
+// Only host-supplied fields identify the origin. A worker can print any text.
+function origin(entry: TimelineEntry) {
+  if (entry.module !== 'LaneAddon') return null
+  if (entry.details.stream === 'stderr') return 'stderr'
+  if (entry.details.event === 'action') return 'action'
+  return null
+}
+
+function matches(entry: TimelineEntry, filter: Filter): boolean {
+  switch (filter) {
+    case 'all': return true
+    case 'warning': return entry.level === 'WARN' || entry.level === 'ERROR'
+    case 'action':
+    case 'stderr': return origin(entry) === filter
+  }
+}
+
+function LogRows({ entries }: { readonly entries: readonly TimelineEntry[] }) {
+  const [filter, select] = useState<Filter>('all')
+  const shown = entries.filter(entry => matches(entry, filter))
+  return html`
+    <div role="group" aria-label="설치 로그 필터" className="la-log-filters">
+      ${filters.map(({ id, label }) => html`
+        <button key=${id} type="button" className="btn-ghost" aria-pressed=${filter === id}
+          onClick=${() => select(id)}>${label}</button>
+      `)}
+      <span role="status">${shown.length} / ${entries.length}</span>
+    </div>
+    ${!shown.length ? html`<p>불러온 로그에 이 조건과 맞는 항목이 없습니다.</p>` : html`
+      <ol data-testid="addon-installation-logs-rows" className="la-log-rows mono" key=${filter}>
+        ${shown.map(entry => {
+          const source = origin(entry)
+          const dropped = source === 'stderr' ? entry.details.dropped_bytes : null
+          return html`
+            <li key=${entry.id + '/' + entry.tsUnix}>
+              <div className="la-log-meta">
+                <span className="tnum">${formatUnixTs(entry.tsUnix)}</span>
+                <span style=${{ color: levelColor(entry.level) }}>${entry.level}</span>
+                <span>${source === 'stderr' ? '워커 출력' : source === 'action' ? '명령 결과' : entry.module}</span>
+                ${typeof dropped === 'number' && Number.isSafeInteger(dropped) && dropped > 0 &&
+                  html`<span className="la-log-cut">끝 ${dropped}바이트 생략</span>`}
+              </div>
+              <bdi>${entry.message}</bdi>
+            </li>`
+        })}
+      </ol>
+    `}
+  `
+}
 
 type LoadState =
   | { readonly kind: 'idle' }
@@ -99,18 +158,7 @@ export function AddonInstallationLogs({ installationId, manual }: AddonInstallat
                 어제와 오늘 이 ID로 기록한 로그가 없습니다.
               </div>
             `
-            : html`
-              <ol data-testid="addon-installation-logs-rows"
-                style=${{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)', maxHeight: '320px', overflowY: 'auto' }}>
-                ${state.entries.map((entry) => html`
-                  <li key=${entry.id} className="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', gap: 'var(--sp-2)', alignItems: 'baseline' }}>
-                    <span className="tnum" style=${{ flex: 'none', whiteSpace: 'nowrap' }}>${formatUnixTs(entry.tsUnix)}</span>
-                    <span style=${{ flex: 'none', whiteSpace: 'nowrap', color: levelColor(entry.level) }}>${entry.level}</span>
-                    <span style=${{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>${entry.message}</span>
-                  </li>
-                `)}
-              </ol>
-            `)}
+            : html`<${LogRows} entries=${state.entries} />`)}
         </div>
       `}
     </details>

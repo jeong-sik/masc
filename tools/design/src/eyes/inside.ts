@@ -89,8 +89,11 @@ export function inside(mark: string) {
     if (!e || e === document.body || e === root) return all
     let is = views.get(e)
     if (!is) {
-      const s = style(e), around = viewOf(e), r = e.getBoundingClientRect(), shuts = /hidden|clip/, cuts = /hidden|clip|auto|scroll/
-      is = { shut: cutTo(around.shut, r, shuts.test(s.overflowX), shuts.test(s.overflowY)), open: cutTo(around.open, r, cuts.test(s.overflowX), cuts.test(s.overflowY)) }
+      const s = style(e), around = viewOf(e), r = e.getBoundingClientRect(), cuts = /hidden|clip|auto|scroll/, scrolls = /auto|scroll/
+      const wide = cuts.test(s.overflowX), high = cuts.test(s.overflowY), shut = cutTo(around.shut, r, wide, high)
+      // What can be scrolled comes into view from as far away as there is something to scroll, in a conversation from above.
+      const x = scrolls.test(s.overflowX) ? e.scrollWidth - e.clientWidth : 0, y = scrolls.test(s.overflowY) ? e.scrollHeight - e.clientHeight : 0
+      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: cutTo(around.open, r, wide, high) }
       views.set(e, is)
     }
     return is

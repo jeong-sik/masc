@@ -1,10 +1,11 @@
 // A drawing in words, for a reader who sees no picture or need not look at one:
 // what stands where, how large, in which of the foundation's names, and what it
 // says. One line an element, inside the element that holds it.
-import { distance, fromHex, type Hex, toHex, toRgb } from './colour.ts'
+import { fromHex, type Hex, toHex } from './colour.ts'
 import type { Seen } from './eyes/look.ts'
 import type { Placed } from './eyes/nodes.ts'
 import type { Span } from './expression.ts'
+import { type Named, nearestColour, partOf } from './stray.ts'
 import { screenOf, type Values } from './values.ts'
 
 /** What a fluid value comes to at one width. */
@@ -13,28 +14,35 @@ export function at({ narrow, wide }: Span, screen: Span, width: number): number 
   return narrow + (wide - narrow) * along
 }
 
-interface Names { size(px: number): string | undefined; colour(hex: Hex): string | undefined; face(family: string): string | undefined }
+interface Names { size(px: number): string | undefined; readonly colours: readonly Named[]; face(family: string): string | undefined }
 
 /** The names of the foundation, by the values they have in this frame. */
 function namesAt(values: Values, width: number, dark: boolean): Names {
   const screen = screenOf(values)
-  const sizes: [string, number][] = [], colours: [string, string][] = [], faces: [string, string][] = []
+  const sizes: [string, number][] = [], colours: Named[] = [], faces: [string, string][] = []
   for (const [name, settled] of values) {
     const value = (dark ? settled.dark : undefined) ?? settled.light
     if (value.kind === 'number' && value.unit === 'px') sizes.push([name, at(value, screen, width)])
-    else if (value.kind === 'colour') colours.push([name, toHex(value.colour)])
+    // A screen rounds them, which is much for one that is nearly black.
+    else if (value.kind === 'colour') colours.push({ name, colour: fromHex(toHex(value.colour))! })
     else if (value.kind === 'face') faces.push([name, value.families[0]!.toLowerCase()])
   }
-  const HALF_A_PIXEL = 0.5, SAME = 0.01
-  const near = (a: string, b: string) => distance(toRgb(fromHex(a)!), toRgb(fromHex(b)!))
+  const HALF_A_PIXEL = 0.5
   return {
     size: px => sizes.filter(([, v]) => Math.abs(v - px) < HALF_A_PIXEL).sort((a, b) => Math.abs(a[1] - px) - Math.abs(b[1] - px))[0]?.[0],
-    colour: hex => colours.filter(([, v]) => near(v, hex) < SAME)[0]?.[0],
+    colours,
     face: family => faces.find(([, v]) => v === family.toLowerCase())?.[0],
   }
 }
 
-const nothing: Names = { size: () => undefined, colour: () => undefined, face: () => undefined }
+const nothing: Names = { size: () => undefined, colours: [], face: () => undefined }
+
+const SAME = 0.01   // In OKLab.
+/** A colour by its name, or as it is: `ink`, `12% of ink`, `#ffffff`, `50% of #000000`. */
+function colourIn(colours: readonly Named[], hex: Hex): string {
+  const colour = fromHex(hex)!, nearest = nearestColour(colour, colours, SAME)
+  return nearest?.same ? partOf(nearest.name, nearest.share) : partOf(hex.slice(0, '#rrggbb'.length), colour.a < 1 ? colour.a : undefined)
+}
 
 const MOST_SAID = 40
 const said = (words: string) => `"${words.length > MOST_SAID ? `${words.slice(0, MOST_SAID)}…` : words}"`
@@ -77,7 +85,7 @@ export function outline(seen: Told, values?: Values): string {
     const counted = Map.groupBy(seen.nodes.filter(n => n.words), of)
     return [...counted].map(([key, all]) => [key, all.reduce((sum, n) => sum + n.words.length, 0)] as const).sort((a, b) => b[1] - a[1])[0]?.[0]
   }
-  const named = (hex: Hex) => names.colour(hex) ?? hex
+  const named = (hex: Hex) => colourIn(names.colours, hex)
   const ink = ({ ink: fill, outlined }: Placed) => [
     ...(fill === undefined ? [] : [fill === 'gradient' || fill === 'picture' ? `filled with a ${fill}` : named(fill)]),
     ...(outlined === undefined ? [] : [`outlined in ${named(outlined)}`]),

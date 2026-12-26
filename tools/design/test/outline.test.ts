@@ -14,6 +14,7 @@ colour
   paper  = #f3ead7
   ink    = #2a1a10
   accent = #b3401a
+  veil   = alpha(ink, 8%)
 scale
   text.size = 16px`
 const read = readFoundation(TEXT)
@@ -44,10 +45,20 @@ test('letters are told by what is seen of them', () => {
   assert.match(one({ ink: undefined }), /transparent/)
 })
 
+test('a colour that lets its ground through is told as so much of a name', () => {
+  assert.match(one({ fill: '#2a1a100d' }), /\b5%.*\bink\b/)
+  assert.match(one({ ink: '#2a1a1099' }), /\b60%.*\bink\b/)
+  assert.match(one({ fill: '#00000080' }), /\b50%.*#000000(?![\da-f])/)
+  // It has a name of its own.
+  assert.match(one({ fill: '#2a1a1014' }), /\bveil\b/)
+})
+
 /** Styles that a browser writes down in its own way, by the words that are set in them. */
 const STYLES: readonly (readonly [words: string, style: string, is: RegExp])[] = [
   ['Slow', 'color:transparent;background:linear-gradient(90deg,var(--accent),var(--ink));background-clip:text', /gradient/],
   ['Bread', 'color:transparent;-webkit-text-stroke:1px var(--accent)', /\baccent\b/],
+  ['Rye', 'background:rgba(42,26,16,.05)', /\b5%.*\bink\b/],
+  ['Oats', 'background:color-mix(in oklab, var(--accent) 60%, transparent)', /\b60%.*\baccent\b/],
 ]
 
 test('what a browser draws is told in the names of the foundation', { ...drawing, timeout: 300_000 }, async t => {

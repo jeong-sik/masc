@@ -4,7 +4,7 @@
 import { cssName } from './css.ts'
 import { nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
-import type { Stray } from './stray.ts'
+import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
 import { verdictOf } from './verdict.ts'
 
@@ -26,7 +26,7 @@ export const lackingIn = ({ unnamed, missing, parts, misplaced, refused }: Made)
 ]
 
 function sayStray({ property, value, at, times, nearest }: Stray): string {
-  const hint = nearest ? `; var(${cssName(nearest.name)}) ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
+  const hint = nearest ? `; ${partOf(`var(${cssName(nearest.name)})`, nearest.share)} ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
   return `${property}: ${value} (${at}${times > 1 ? `, ${times}x` : ''})${hint}`
 }
 

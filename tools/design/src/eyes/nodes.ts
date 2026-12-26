@@ -38,10 +38,14 @@ export function readNodes(MARK: string): Placed[] {
   const MOST_WORDS = 200
   const tenth = (n: number) => Math.round(n * 10) / 10
   const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
+  const read = (css: string) => { cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1); return [...cell.getImageData(0, 0, 1, 1).data] }
+  /** What is nearly clear or nearly solid is taken as that. */
   const hex = (css: string): Hex | undefined => {
-    cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1)
-    const [r = 0, g = 0, b = 0, a = 0] = cell.getImageData(0, 0, 1, 1).data
-    return a < 5 ? undefined : `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`
+    const NEARLY = 5, drawn = read(css), share = drawn[3]!, solid = share > 255 - NEARLY
+    if (share < NEARLY) return undefined
+    // Of a colour that lets much through a canvas keeps a few steps only, so it is read from the same text without its share.
+    const rgb = solid ? drawn : read(css.replace(/(?:,| \/) [\d.]+\)$/, ')'))
+    return `#${[...rgb.slice(0, 3), ...(solid ? [] : [share])].map(v => v.toString(16).padStart(2, '0')).join('')}`
   }
   // Letters that are clear themselves show a ground around them that is cut to its letters.
   const isCut = ({ backgroundClip }: CSSStyleDeclaration) => backgroundClip.includes('text')

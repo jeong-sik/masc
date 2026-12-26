@@ -66,12 +66,6 @@ let scorecard_rows sessions zone =
               `Assoc [ "topic", `String topic; "misses", `Int count ]) miss_topics) ] in
       Ok (Row.make Row.Scorecard name title reference fields)) [ Day; Week; Month; All_time ]
 
-(* The response Python's next() finds: the first answer that names the
-   question. [verdicts] found the last, so there is one. *)
-let first_response (answer : Event.Answer_received.t) question_id ~last =
-  Option.value ~default:last (List.find_map (fun (given : Answer.t) ->
-    if String.equal given.question_id question_id then Some given.response else None) answer.answers)
-
 let review_rows sessions (items : Grading.item list) =
   (* A void judgment is not an attempt, so its pose must not be the note's
      question: the note carries the last pose that counted. *)
@@ -90,7 +84,6 @@ let review_rows sessions (items : Grading.item list) =
       let misses = List.filter_map (fun (attempt : Grading.attempt) ->
           if Grading.is_miss attempt.verdict then Some attempt.answered_at else None) item.attempts in
       let last_miss = match misses with first :: rest -> Rows.python_max first rest | [] -> latest.answered_at in
-      let response = first_response answer posed.question_id ~last:response in
       let fields =
         [ "item_id", `String item.item_id; "topic", `String item.topic;
           "latest", `String (Grading.verdict_name latest.verdict);

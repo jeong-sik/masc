@@ -235,6 +235,17 @@ let review_rows_carry_the_last_answer_of_each_unrecovered_miss () =
     (`List [ `Assoc [ "uri", `String ("lane-evidence:" ^ String.make 64 'a'); "sha256", `String (String.make 64 'a') ] ])
     (Yojson.Safe.Util.member "evidence" (Row.to_json i2))
 
+let review_uses_the_response_that_was_graded () =
+  let time = at 1 9 0 in
+  let given choice = { P.Answer.question_id = "q1"; response = response choice } in
+  let answer = E.Answer_received {
+    ask_id = session 1 ^ "-ask"; answers = [ given Correct; given Incorrect ];
+    responder = [ "surface", `String "tui" ]; answered_at = time } in
+  let output = observe (asked 1 "i1" "ledger" time @ [ answer ]) in
+  let note = one Row.Review "i1" output in
+  Alcotest.check value "last answer counted" (`String "incorrect") (field "latest" note);
+  Alcotest.check value "same answer in the note" (P.Response.to_json (response Incorrect)) (field "response" note)
+
 let no_scorecard_or_review_row_before_any_answer () =
   let output = observe ~now:(at 1 10 0) (asked 1 "i9" "fresh" (at 1 9 0)) in
   Alcotest.(check int) "scorecard" 0 (List.length (rows Row.Scorecard output));
@@ -324,6 +335,7 @@ let () =
         case "the scorecard windows anchor on the last answer day" the_scorecard_windows_anchor_on_the_last_answer_day;
         case "review rows carry the last answer of each unrecovered miss"
           review_rows_carry_the_last_answer_of_each_unrecovered_miss;
+        case "review and verdict use the same response" review_uses_the_response_that_was_graded;
         case "no scorecard or review row before any answer" no_scorecard_or_review_row_before_any_answer;
         case "a void latest pose is not the note's question" a_void_latest_pose_is_not_the_notes_question;
         case "a written latest answer gets no review row"

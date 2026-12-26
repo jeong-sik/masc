@@ -252,6 +252,19 @@ let leftover_of_json =
   | _ -> Error "a leftover is not an object"
 ;;
 
+let check_destination ~source ~copy =
+  if String.equal source copy
+  then Error "the source and destination of the copy are the same volume"
+  else Ok ()
+;;
+
+let check_pending_copy ~(used : used option) ~copying_to =
+  match used, copying_to with
+  | Some { volume; _ }, Some copy -> check_destination ~source:volume ~copy
+  | None, Some _ -> Error "the pending copy has no source"
+  | (None | Some _), None -> Ok ()
+;;
+
 let of_json =
   let open Result.Syntax in
   function
@@ -265,6 +278,7 @@ let of_json =
     let* copying_to =
       later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
     in
+    let* () = check_pending_copy ~used ~copying_to in
     let* copy_while_working =
       later_field "copy_while_working" ~absent:false ~of_json:copy_while_working_of_json fields
     in
@@ -475,8 +489,10 @@ let store ~base_path ~keeper_name record =
   let kept_path = kept_path ~base_path ~keeper_name in
   let to_keep =
     match record with
-    | None -> None
-    | Some { used; removal; leftovers; _ } ->
+    | None -> Ok None
+    | Some { used; copying_to; removal; leftovers; _ } ->
+      (* Validate before either file can be replaced or unlinked. *)
+      let+ () = check_pending_copy ~used ~copying_to in
       (match removal, used, leftovers with
        | Settled, None, [] -> None
        | Settled, Some _, _ | Settled, None, _ :: _ | Unfinished, _, _ -> record)
@@ -490,7 +506,8 @@ let store ~base_path ~keeper_name record =
     |> Result.map_error Keeper_fs.durable_write_error_to_string
   in
   (* The record itself goes last: until it is written, the one before holds. *)
-  (match to_keep with
+  (let* record = to_keep in
+   match record with
    | None ->
      let* () = remove kept_path in
      remove path
@@ -633,6 +650,8 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
 ;;
 
 let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
+  let open Result.Syntax in
+  let* () = check_destination ~source ~copy in
   let chosen = Some { answer = Copy; at } in
   let used = { volume = source; keeper_created_at = created_at; state = In_use } in
   match of_this_folder ~base_path record with

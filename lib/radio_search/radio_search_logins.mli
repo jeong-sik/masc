@@ -4,6 +4,9 @@
 (** Apple Music takes a token from the web pages of one [origin]. *)
 type apple = private { token : string; origin : string }
 
+val apple_token : file:string -> (string option, string) result
+(** Reads the same private token for search and the listener's player. *)
+
 val apple : file:string -> origin:string -> (apple option, string) result
 (** [None] when there is no such file. *)
 

@@ -18,15 +18,19 @@ let most_waiting = 32
 let everybody = "*"
 let create () = { here = []; said = 0; closed = false }
 
+let count t = List.length t.here
+
+type refusal = Client_full | Station_full
+
 let join t ~channel ~client =
-  if t.closed then Error Laws.Full
-  else
-    match Laws.seat_for String.equal most most_each client (List.map (fun other -> other.client) t.here) with
-    | Laws.Welcome ->
-      let listener = { channel; client; waiting = []; arrived = Eio.Condition.create () } in
-      t.here <- listener :: t.here;
-      Ok listener
-    | (Laws.Enough | Laws.Full) as why -> Error why
+  let here = List.map (fun other -> other.client) t.here in
+  match Laws.subscribe String.equal t.closed most most_each client here with
+  | Laws.Welcome ->
+    let listener = { channel; client; waiting = []; arrived = Eio.Condition.create () } in
+    t.here <- listener :: t.here;
+    Ok listener
+  | Enough -> Error Client_full
+  | Full -> Error Station_full
 
 let leave t listener = t.here <- List.filter (fun other -> other != listener) t.here
 
@@ -47,8 +51,8 @@ let say t ~channel ~category ~reason more ~at =
     List.iter (tell (Said news)) (List.filter concerned t.here)
   end
 
-(* What arrived in the very moment the time was up is heard the next time
-   round: it stays in [waiting]. *)
+(* Check the queue after waiting. An arrival at the deadline is heard
+   before a keepalive can be sent. *)
 let rec hear clock listener ~quiet =
   match listener.waiting with
   | message :: later ->

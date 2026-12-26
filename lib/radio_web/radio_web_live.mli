@@ -5,9 +5,13 @@ type listener
 
 val create : unit -> t
 
-val join : t -> channel:string -> client:string -> (listener, Radio_web_laws.seat) result
-(** Refused: [Full] when 256 listen or the station closes, [Enough] when this
-    client has eight. *)
+val count : t -> int
+
+type refusal = Client_full | Station_full
+
+val join : t -> channel:string -> client:string -> (listener, refusal) result
+(** [Station_full] when 256 listen or the station closes, [Client_full] when
+    this client has eight. *)
 
 val leave : t -> listener -> unit
 

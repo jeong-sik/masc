@@ -16,5 +16,5 @@ Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "radio_web_laws.ml" at_the_door to_change asks_again seat_for waits
+Extraction "radio_web_laws.ml" at_the_door to_change trusts_address asks_again subscribe waits
   part piece_end.

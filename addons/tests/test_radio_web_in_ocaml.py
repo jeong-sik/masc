@@ -10,10 +10,9 @@ connection, for many listeners and long times.
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -145,7 +144,6 @@ class Stations:
     python: int
     ocaml: int
     host: str
-    seen: Counter[object] = field(default_factory=Counter)
 
     async def both(self, method: str, target: str, headers: Headers = [], body: bytes = b"", *,
                    ocaml_target: str | None = None, host: bool = True) -> Page:
@@ -158,7 +156,6 @@ class Stations:
         self.test.assertEqual(meaning(ours), meaning(theirs), (method, target, headers, body[:80]))
         if ours.status >= 400 and ours.status != 416 and method != "HEAD":
             self.test.assertTrue(json.loads(ours.body)["error"])
-        self.seen[ours.status] += 1
         return ours
 
     async def tell(self, what: str, **query: str) -> None:
@@ -207,31 +204,31 @@ async def stations(test: unittest.TestCase, *, origin: str = "http://127.0.0.1:1
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         shutil.copytree(root / "python", root / "ocaml")
-        driver = Driver(root / "ocaml")
-        address = root / "address"
-        request = ["answer pages", origin, local, str(apple), str(settings), str(song), MIME[song.suffix], NOW,
-                   str(address)]
-        served = asyncio.create_task(asyncio.to_thread(driver.ask, request))
+        request = ["answer pages", origin, local, str(apple), str(settings), str(song), MIME[song.suffix], NOW]
+        server = await asyncio.create_subprocess_exec(records.PROGRAM, str(root / "ocaml"),
+                                                      stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         try:
-            while not address.exists():
-                if served.done():
-                    raise AssertionError(served.result())
-                await asyncio.sleep(0.01)
-            both = Stations(test, air, settings, runner.addresses[0][1], int(address.read_text()),
+            assert server.stdin and server.stdout
+            server.stdin.write((json.dumps(request) + "\n").encode())
+            await server.stdin.drain()
+            server.stdin.close()
+            ready = json.loads(await asyncio.wait_for(server.stdout.readline(), PATIENCE))
+            test.assertIn("listening", ready)
+            both = Stations(test, air, settings, runner.addresses[0][1], ready["listening"],
                             origin.partition("://")[2])
             try:
                 yield both
             finally:
                 await both.tell("stop")
-                await asyncio.wait({served}, timeout=PATIENCE)
-            test.assertEqual(served.result(), {"ok": []})
+            said = await asyncio.wait_for(server.stdout.readline(), PATIENCE)
+            test.assertEqual(json.loads(said), {"ok": []})
+            test.assertEqual(await asyncio.wait_for(server.wait(), PATIENCE), 0)
         finally:
             await runner.cleanup()
-            if not served.done():
-                driver.process.kill()
-                with suppress(AssertionError):
-                    await served
-            driver.close()
+            if server.returncode is None:
+                with suppress(ProcessLookupError):
+                    server.kill()
+                await server.wait()
             await air.shutdown()
             store.close()
 
@@ -296,7 +293,6 @@ async def listens(both: Stations, channel: str, headers: Headers = []) -> Heard:
     both.test.assertEqual(*(
         (one.page.status, [one.page.header(name) for name in HEADERS if name != "content-length"]
          if one.page.status == 200 else None) for one in (heard.ocaml, heard.python)))
-    both.seen["events", heard.ocaml.page.status] += 1
     return heard
 
 
@@ -419,8 +415,9 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
             async with stations(self, **scene) as both:
                 for name in names:
                     await both.both("GET", "/mark.svg", [("Host", name)], host=False)
-                await both.both("GET", "/mark.svg", [("Content-Encoding", "gzip")])
-                self.assertGreater(min(both.seen[200], both.seen[403]), 1, both.seen)
+                self.assertEqual((await both.both("GET", "/mark.svg")).status, 200)
+                self.assertEqual((await both.both("GET", "/mark.svg", [("Host", "evil.example")], host=False)).status, 403)
+                self.assertEqual((await both.both("GET", "/mark.svg", [("Content-Encoding", "gzip")])).status, 415)
                 # aiohttp itself refuses these.
                 for headers in ([], [("Host", both.host), ("Host", both.host)]):
                     raw = written("GET", "/mark.svg", headers)
@@ -459,8 +456,13 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                 for number, asked in enumerate([None, *ranges]):
                     headers = [] if asked is None else [("Range", asked)]
                     for method in ("GET", "HEAD") if number % 3 == 0 else ("GET",):
-                        await both.both(method, f"/track/{LOCAL}", headers, ocaml_target="/test/recording")
-                self.assertGreater(min(both.seen[200], both.seen[206], both.seen[416]), 2, both.seen)
+                        reply = await both.both(method, f"/track/{LOCAL}", headers, ocaml_target="/test/recording")
+                        if asked is None:
+                            self.assertEqual(reply.status, 200)
+                        elif asked == "bytes=0-0":
+                            self.assertEqual((reply.status, len(reply.body)), (206, 0 if method == "HEAD" else 1))
+                        elif asked == f"bytes={size}-":
+                            self.assertEqual(reply.status, 416)
 
     async def test_who_may_change_something(self) -> None:
         rng = random.Random(2)
@@ -472,6 +474,11 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
         bodies = [REACTION] * 4 + [b"[]", b"nope", b"", b"{", b'"text"', b"\xff\xfe", REACTION.ljust(4096),
                                    REACTION.ljust(4097), REACTION.ljust(300_000), b"[" * 3000]
         async with stations(self, origin=origin, local=False, trusts=True) as both:
+            own_headers = [JSON, ("Origin", origin)]
+            for extra, body, expected in (([], REACTION, 200), ([], b"[]", 400), ([], REACTION.ljust(4096), 200),
+                                          ([], REACTION.ljust(4097), 413), ([("Content-Encoding", "gzip")], REACTION, 415),
+                                          ([("Origin", origin)], REACTION, 403)):
+                self.assertEqual(await self.changes(both, [*own_headers, *extra], body), expected)
             for number in range(220):
                 kind, own, body = rng.choice(kinds), rng.choice(sites), rng.choice(bodies)
                 headers = [("CF-Connecting-IP", f"10.1.0.{number}"), *(("Origin", site) for site in own)]
@@ -480,7 +487,6 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
                 if rng.random() < 0.05:
                     headers.append(("Content-Encoding", rng.choice(("gzip", "identity"))))
                 await self.changes(both, headers, body)
-            self.assertGreater(min(both.seen[status] for status in (200, 400, 403, 413, 415)), 2, both.seen)
             await both.both("GET", "/react", ocaml_target="/test/react")
 
     async def changes(self, both: Stations, headers: Headers, body: bytes) -> int:
@@ -492,7 +498,6 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ours.status, theirs.status, (headers, body[:80]))
         if ours.status == 200:
             self.assertEqual(json.loads(ours.body), {"taken": json.loads(body)})
-        both.seen[ours.status] += 1
         return ours.status
 
     async def test_nobody_asks_too_often(self) -> None:
@@ -515,7 +520,7 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
             reader, writer = await asyncio.open_connection("127.0.0.1", both.ocaml)
             writer.write(raw[:-20])
             await writer.drain()
-            await asyncio.sleep(0.05)
+            await both.tell("reading")
             writer.write(raw[-20:])
             page = await asyncio.wait_for(page_of(reader, only_head=False), PATIENCE)
             self.assertEqual((page.status, json.loads(page.body)), (200, {"taken": json.loads(REACTION)}))
@@ -557,9 +562,17 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(other.ocaml.page.status, 200)
             # Who closes the page gives the place back, once the station notices.
             open_ones[0].leaves()
-            for _ in range(20):
-                await both.say(None, "playback", "tick")
-                await asyncio.sleep(0.01)
+            async with asyncio.timeout(PATIENCE):
+                while True:
+                    await both.say(None, "playback", "tick")
+                    pages = await asyncio.gather(*(ask(port, written("GET", path, [("Host", both.host)]))
+                                                   for port, path in ((both.python, "/health"),
+                                                                      (both.ocaml, "/test/listeners"))))
+                    counts = [json.loads(page.body)["sse_subscribers"] for page in pages]
+                    if counts == [8, 8]:
+                        break
+                    for count in counts:
+                        self.assertIn(count, (8, 9))
             again = await listens(both, "main", of(1))
             self.assertEqual(again.ocaml.page.status, 200)
             for _ in range(20):
@@ -584,18 +597,23 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
     async def test_the_same_news_for_a_slow_listener(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             driver = Driver(Path(folder).resolve())
-            seen: Counter[str] = Counter()
             try:
-                for steps in [*(happenings(random.Random(seed)) for seed in range(12)), full_house()]:
+                # The global cap comes first. Releasing one seat does not let a full client take it.
+                self.assertEqual(driver.ask(["live news", full_house()])["ok"],
+                                 ["welcome"] * 256 + ["global_cap", None, "ip_cap", "welcome", "global_cap"])
+                steps = [["join", 0, "main", "one"],
+                         *[["say", "main", "config", str(i), {}, float(i)] for i in range(33)],
+                         *[["hear", 0] for _ in range(33)], ["close"], ["hear", 0], ["join", 1, "main", "two"]]
+                result = driver.ask(["live news", steps])["ok"]
+                self.assertEqual([message["seq"] for message in result[34:66]], list(range(2, 34)))
+                self.assertEqual(result[66:], ["quiet", None, "over", "global_cap"])
+                for steps in [happenings(random.Random(seed)) for seed in range(12)]:
                     theirs = python_news(steps)
                     ours = driver.ask(["live news", steps])["ok"]
                     for number, (one, other) in enumerate(zip(ours, theirs, strict=True)):
                         self.assertEqual(one, other, (number, steps[number]))
-                    seen.update(answer if isinstance(answer, str) else "news" for answer in theirs if answer)
             finally:
                 driver.close()
-            words = ("welcome", "ip_cap", "global_cap", "quiet", "over", "news")
-            self.assertGreater(min(seen[word] for word in words), 1, seen)
 
 
 if __name__ == "__main__":

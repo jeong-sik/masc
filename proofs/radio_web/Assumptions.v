@@ -2,6 +2,8 @@ From MascRadioWeb Require Import RadioWebLaws.
 
 Print Assumptions only_our_own_names_are_answered.
 Print Assumptions another_site_changes_nothing.
+Print Assumptions the_proxy_is_known.
+Print Assumptions a_closed_station_takes_no_listener.
 Print Assumptions nobody_asks_too_often.
 Print Assumptions a_quiet_listener_may_ask_again.
 Print Assumptions the_seats_never_run_over.

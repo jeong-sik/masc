@@ -83,6 +83,24 @@ Proof.
   rewrite Hsites, He. reflexivity.
 Qed.
 
+(** A station that answers only this machine always uses the peer address.
+    Only an explicitly trusted public proxy may name the listener instead. *)
+Definition trusts_address (local trusted : bool) (maximum size : nat) : bool :=
+  if local then false
+  else if trusted then (0 <? size) && (size <=? maximum) else false.
+
+Theorem the_proxy_is_known :
+  forall local trusted maximum size,
+  trusts_address local trusted maximum size = true ->
+  local = false /\ trusted = true /\ 0 < size <= maximum.
+Proof.
+  intros local trusted maximum size.
+  destruct local, trusted; unfold trusts_address; try discriminate.
+  intros H. apply andb_true_iff in H as [Hpos Hmax].
+  apply Nat.ltb_lt in Hpos. apply Nat.leb_le in Hmax.
+  repeat split; assumption.
+Qed.
+
 (* -- How often one listener may ask. -- *)
 
 (** The visits that still count. *)
@@ -245,6 +263,15 @@ Definition seat_for {name : Type} (same : name -> name -> bool)
   then
     if length (filter (same who) here) <? most_each then Welcome else Enough
   else Full.
+
+Definition subscribe {name : Type} (same : name -> name -> bool)
+  (closed : bool) (most most_each : nat) (who : name) (here : list name) : seat :=
+  if closed then Full else seat_for same most most_each who here.
+
+Theorem a_closed_station_takes_no_listener :
+  forall (name : Type) (same : name -> name -> bool) most most_each who here,
+  subscribe same true most most_each who here = Full.
+Proof. reflexivity. Qed.
 
 Inductive move (name : Type) :=
 | Comes (who : name)

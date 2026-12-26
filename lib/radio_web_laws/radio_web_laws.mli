@@ -25,6 +25,8 @@ val at_the_door :
 val to_change :
   ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool -> refusal option
 
+val trusts_address : bool -> bool -> int -> int -> bool
+
 val recent : int -> int -> int list -> int list
 
 val one_more : int -> int -> int list -> int list option
@@ -37,6 +39,9 @@ type seat =
 | Full
 
 val seat_for : ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 -> 'a1 list -> seat
+
+val subscribe :
+  ('a1 -> 'a1 -> bool) -> bool -> int -> int -> 'a1 -> 'a1 list -> seat
 
 val room : int -> 'a1 list -> 'a1 list
 

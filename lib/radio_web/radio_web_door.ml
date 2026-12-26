@@ -64,7 +64,8 @@ let refuses_to_change t headers =
 let most_name = 64
 
 let client t ~behind_cloudflare ~peer headers =
-  let named =
-    if t.local || not behind_cloudflare then ""
-    else String.trim (Option.value (Http_field.value "cf-connecting-ip" headers) ~default:"") in
-  if named <> "" && String.length named <= most_name then named else peer
+  match Http_field.value "cf-connecting-ip" headers with
+  | None -> peer
+  | Some value ->
+    let named = String.trim value in
+    if Laws.trusts_address t.local behind_cloudflare most_name (String.length named) then named else peer

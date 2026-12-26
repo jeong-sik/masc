@@ -1,5 +1,4 @@
 module Config = Radio_station.Config
-module Laws = Radio_web_laws
 module Live = Radio_web_live
 module Mode = Radio_store.Mode
 module Policy = Radio_web_policy
@@ -106,8 +105,8 @@ let events t (asked : Server.asked) =
     | Ok { id; _ } ->
       with_mode t (fun mode ->
         match Live.join t.live ~channel:id ~client:asked.client with
-        | Error Laws.Enough -> Reply.problem 429 "Too many concurrent streams from this client"
-        | Error (Laws.Full | Laws.Welcome) -> Reply.problem 503 "Too many event subscribers"
+        | Error Live.Client_full -> Reply.problem 429 "Too many concurrent streams from this client"
+        | Error Live.Station_full -> Reply.problem 503 "Too many event subscribers"
         | Ok listener ->
           Eio.Switch.on_release asked.connection (fun () -> Live.leave t.live listener);
           let hello = event "hello" (`Assoc [ "channel", `String id; "mode", `String (Mode.to_string mode) ]) in

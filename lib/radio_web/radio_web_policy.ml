@@ -1,5 +1,3 @@
-module File = Radio_station.File
-
 (* A change of the text, the owner or the rights gives the file or its folder
    another one. *)
 type stamp = { file : Unix.stats; folder : int * int * int }
@@ -8,25 +6,18 @@ type t = { path : string option; mutable stamp : stamp option; mutable token : s
 
 let create ~apple_token = { path = apple_token; stamp = None; token = None }
 
-let most_token = 8192
-let least_part = 8
-
-(* Three parts of a signed token. *)
-let is_token text =
-  let whole part = String.length part >= least_part && String.for_all Radio_station.Text.key_character part in
-  let parts = String.split_on_char '.' text in
-  List.length parts = 3 && List.for_all whole parts
-
 let stamp path =
   match Unix.lstat path, Unix.lstat (Filename.dirname path) with
   | file, folder ->
     Some { file = { file with st_atime = 0. }; folder = folder.st_ino, folder.st_perm, folder.st_uid }
   | exception Unix.Unix_error _ -> None
 
-let read path =
-  match File.secret path ~most:most_token with
-  | Ok (Some text) when is_token (String.trim text) -> Some (String.trim text)
-  | Ok (Some _ | None) | Error _ -> None
+(* An absent or rejected credential leaves the player disabled. Never put
+   details of the file or the credential into an HTTP answer. *)
+let read file =
+  match Radio_search.Logins.apple_token ~file with
+  | Ok token -> token
+  | Error _ -> None
 
 let apple_token t =
   Option.iter

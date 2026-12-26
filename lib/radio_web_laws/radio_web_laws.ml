@@ -67,6 +67,13 @@ let to_change same page sites json =
   then if only same (page :: []) sites then None else Some Another_site
   else Some Not_json
 
+(** val trusts_address : bool -> bool -> int -> int -> bool **)
+
+let trusts_address local trusted maximum size =
+  if local
+  then false
+  else if trusted then (&&) ((<) 0 size) ((<=) size maximum) else false
+
 (** val recent : int -> int -> int list -> int list **)
 
 let recent window now visits =
@@ -96,6 +103,12 @@ let seat_for same most most_each who here =
        then Welcome
        else Enough
   else Full
+
+(** val subscribe :
+    ('a1 -> 'a1 -> bool) -> bool -> int -> int -> 'a1 -> 'a1 list -> seat **)
+
+let subscribe same closed most most_each who here =
+  if closed then Full else seat_for same most most_each who here
 
 (** val room : int -> 'a1 list -> 'a1 list **)
 

@@ -58,6 +58,7 @@ type t = {
   mutable asked : situation option;
   mutable due : float;
   mutable pause : float;
+  warned : (string, string) Hashtbl.t;
 }
 
 let shortest_pause = 1.
@@ -66,7 +67,7 @@ let interval = 15. *. 60.
 
 let create station ~settings =
   { station; file = settings; settings = Unread; takes = None; checks = []; asked = None; due = 0.;
-    pause = shortest_pause }
+    pause = shortest_pause; warned = Hashtbl.create 1 }
 
 let pause t = t.pause
 let settings_error t = match t.settings with Refused why -> Some why | Unread | Read -> None
@@ -364,5 +365,12 @@ let decide t (seen : Signal.kept) ~at =
            Result.map (fun posted -> Ok Handled, posted) (instead ()))
       | Some _ | None -> Ok (Ok Handled, [])) in
   wake t posted;
-  Result.iter_error t.station.warn decision;
+  (* A deferred letter remains repairable. Report each new defect once,
+     without consuming delivery attempts or changing the retry decision. *)
+  (match decision with
+   | Ok _ -> Hashtbl.remove t.warned seen.id
+   | Error why ->
+     if Hashtbl.find_opt t.warned seen.id <> Some why then (
+       Hashtbl.replace t.warned seen.id why;
+       t.station.warn why));
   decision

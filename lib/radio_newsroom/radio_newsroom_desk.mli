@@ -57,4 +57,5 @@ type decision =
 
 val decide : t -> Radio_store.Signal.kept -> at:float -> (decision, string) result
 (** Reads the current signal and station mode under the write lock. A malformed
-    signal is deferred and identified in the returned error and warning. *)
+    signal is deferred and identified in the returned error. The desk warns
+    once per signal and defect until recovery, or until it restarts. *)

@@ -657,6 +657,27 @@ class NewsroomInOcaml(unittest.TestCase):
                         days.now = saved["next_attempt_at"]
                         self.assertEqual(self.decide(days, number)["ok"], [True, False])
 
+    def test_a_deferred_letter_reports_the_same_fault_once_until_repair(self) -> None:
+        with self.station("main", presenters.MORNING_AT) as days:
+            days.looks(MORNING_NEWS)
+            with closing(days.db("ocaml")) as db:
+                row = db.execute("SELECT * FROM signals ORDER BY rowid LIMIT 1").fetchone()
+                good = row["payload_json"]
+                bad = json.dumps({**json.loads(good), "items": []})
+                for payload, warn in ((bad, True), (bad, False), (good, False), (bad, True)):
+                    with db:
+                        db.execute("UPDATE signals SET payload_json = ? WHERE id = ?", (payload, row["id"]))
+                    answer = self.decide(days, 0)
+                    if payload == good:
+                        self.assertEqual(answer["ok"], [True, False])
+                    else:
+                        self.assertIn(row["id"], answer["refused"])
+                        current = db.execute("SELECT * FROM signals WHERE id = ?", (row["id"],)).fetchone()
+                        self.assertEqual(current["attempts"], row["attempts"])
+                        self.assertGreater(current["next_attempt_at"], days.now)
+                        days.now = current["next_attempt_at"]
+                    self.assertEqual(days.ocaml.ask(["desk warnings"])["ok"], [answer["refused"]] if warn else [])
+
     def test_a_restart_holds_news_until_the_feeds_are_known(self) -> None:
         with self.station("main", presenters.MORNING_AT) as days:
             days.looks(MORNING_NEWS)

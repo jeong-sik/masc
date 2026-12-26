@@ -15,6 +15,7 @@ on:
           - exec-shim-linux-amd64
           - ego-runtime-macos-arm64
           - installable-runtime-macos-arm64
+          - dashboard-looks
 
       candidate_sha:
         description: Candidate source SHA (required for exec shim and Ego/installable runtime; optional for macOS runtime)
@@ -40,6 +41,36 @@ permissions:
   contents: read
 
 jobs:
+  dashboard-looks:
+    if: inputs.target == 'dashboard-looks'
+    name: Measure the Lanes looks with an in-memory scene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Open the actual drawing modules and check pointer actions and resizing
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium webkit
+          sudo apt-get install -y fonts-noto-cjk
+          node e2e/lanes-looks.mjs "$RUNNER_TEMP/lanes-looks"
+      - name: Save the measurements and synthetic previews
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lanes-looks-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lanes-looks
+          if-no-files-found: error
+          retention-days: 7
+
   exec-shim-probe:
     if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'
     name: Build and exercise exact-source static exec shim

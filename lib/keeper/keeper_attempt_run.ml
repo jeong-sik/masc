@@ -85,6 +85,7 @@ let open_own_journal (ctx : Keeper_attempt_context.try_provider_ctx) call =
       turn.on_request_execution_ready
   in
   Keeper_request_execution.prepare
+    ?history_trace_id:(Keeper_turn_continuity.input_trace_id ctx.request_input)
     ~first_message:(Keeper_turn_history.front_first_message turn.history_front)
     ?on_scope_ready
     ~base_path:turn.base_path

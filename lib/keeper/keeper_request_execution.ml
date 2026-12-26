@@ -50,7 +50,7 @@ let reopen ~base_path ~keeper_name ~call_id =
 let locator_path t = Filename.concat t.directory "locator.json"
 let journal_dir t = Eio.Path.(t.fs / t.directory / "journal")
 
-let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_message
+let prepare ?history_trace_id ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_message
     ~(config : Runtime_agent.config) () =
   let* () = match config.execution_store with
     | None -> Ok ()
@@ -71,7 +71,14 @@ let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_mes
     match owner_scope_ready with None -> Ok () | Some ready -> ready ~call_id:t.call_id in
   let execution_store = Agent.execution_store ~runtime:t.runtime
       ~dir:(journal_dir t) ~first_message ~on_scope_ready () in
-  Ok (t, { config with execution_store=Some execution_store })
+  let checkpoint_sink =
+    match history_trace_id with
+    | None -> config.checkpoint_sink
+    | Some trace_id ->
+      Option.map (Keeper_native_result_link.wrap ~trace_id ~call_id:t.call_id)
+        config.checkpoint_sink
+  in
+  Ok (t, { config with execution_store=Some execution_store; checkpoint_sink })
 
 let projection_typed t =
   let* bytes =

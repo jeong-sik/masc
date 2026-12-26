@@ -1,0 +1,28 @@
+/** The frames in which the drafts of a question were drawn. */
+
+import type { Round, Shot } from './design-answers'
+
+export interface Frame { readonly name: string; readonly width: number }
+
+/** A page may be this much wider than the window: beside another one it is drawn smaller in any case. */
+const WIDER = 1.2
+
+export const shotOf = (round: Round, draft: number, frame: string): Shot | undefined =>
+  round.shown[draft]?.find(shot => shot.frame === frame)
+
+/** Every frame that one of the drafts has, the narrowest first. */
+export function framesOf(round: Round): readonly Frame[] {
+  const widths = new Map<string, number>()
+  for (const draft of round.order) {
+    for (const { frame, width } of round.shown[draft] ?? []) widths.set(frame, Math.max(width, widths.get(frame) ?? 0))
+  }
+  return [...widths].map(([name, width]) => ({ name, width })).sort((one, other) => one.width - other.width)
+}
+
+/** The frame that is most like this window: the widest that it has room for, or else the narrowest there is. */
+export const frameLike = (frames: readonly Frame[], window: number): Frame | undefined =>
+  frames.filter(({ width }) => width <= window * WIDER).at(-1) ?? frames[0]
+
+/** The pictures of these frames, all drafts of one frame before those of the next. */
+export const picturesIn = (round: Round, frames: readonly (Frame | undefined)[]): readonly string[] =>
+  frames.flatMap(frame => round.order.flatMap(draft => (frame && shotOf(round, draft, frame.name)?.picture) ?? []))

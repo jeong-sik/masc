@@ -4,6 +4,7 @@ import { lines } from './difference/lines.ts'
 import { marks, quoted } from './difference/say.ts'
 import type { Able } from './eyes/able.ts'
 import { fitting } from './fitting.ts'
+import { sayBroken } from './fresh.ts'
 import type { State } from './protocol.ts'
 import { MOST, type Nothing, type States, type Tried } from './states.ts'
 
@@ -49,7 +50,7 @@ function lacking(state: State, one: Tried): string | undefined {
   return state === 'wrong' && !speaks(one) ? `no words say what is wrong, unless a script writes them (WCAG 3.3.1)${bubble ? BUBBLE : ''}` : undefined
 }
 
-export function tellStates(state: State, frame: string, { tried, flaws, left, unseen, picture }: States): string[] {
+export function tellStates(state: State, frame: string, { tried, flaws, broken, left, unseen, picture }: States): string[] {
   const order = new Map(tried[0]?.changes.laid.things.map((t, i) => [t.mark, i]))
   const name = ({ mark, tag, words, was, alike }: Able) => `${mark} ${tag}${words ? ` ${quoted(words, FEW_WORDS)}` : ''}${was ? ', written so' : ''}${alike.length ? ` (and ${marks(alike, order)})` : ''}`
   const changes = ({ changes, mark }: Tried): string => {
@@ -60,14 +61,14 @@ export function tellStates(state: State, frame: string, { tried, flaws, left, un
   const together = (say: (one: Tried) => string | undefined, more: (one: Tried) => string): string[] =>
     [...Map.groupBy(tried, say)].flatMap(([text, all]) => (text === undefined ? [] : [`${text}: ${all.map(one => name(one) + more(one)).join(', ')}`]))
   const many = tried.reduce((sum, t) => sum + 1 + t.alike.length, 0), seen = tried.filter(t => unshown(state, t) === undefined)
-  const sizes = [...new Set(picture.shown.map(share => Math.round(share * 100)))]
+  const sizes = [...new Set(picture.shown.map(share => Math.round(share * 100)))], wrong = [...sayBroken(broken), ...flaws.map(f => f.say)]
   const first = [
     `${state} at ${frame}, tried on ${tried.length === 1 ? name(tried[0]!) : `${tried.length} elements`}${many > tried.length ? `, for ${many} in all; those in brackets are written alike` : ''}`,
     `the picture shows each twice, on the left without it and on the right ${WHEN[state]}, at ${sizes.join(' to ')}% of its size`,
     ...together(t => unshown(state, t), t => { const wears = t.noticed.points ? '' : changes(t); return wears ? ` (what changes is not seen: ${wears})` : '' }),
     ...together(t => (seen.includes(t) ? lacking(state, t) : undefined), () => ''),
-    ...flaws.slice(0, FEW_FLAWS).map(f => `only ${WHEN[state]}: ${f.say}`),
-    ...(flaws.length > FEW_FLAWS ? [`and ${flaws.length - FEW_FLAWS} more such flaws`] : []),
+    ...wrong.slice(0, FEW_FLAWS).map(say => `only ${WHEN[state]}: ${say}`),
+    ...(wrong.length > FEW_FLAWS ? [`and ${wrong.length - FEW_FLAWS} more such flaws`] : []),
   ]
   const last = [
     ...(left.length ? [`not tried, being more than ${MOST} kinds: ${marks(left, order)}`] : []),

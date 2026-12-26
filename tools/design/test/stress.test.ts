@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import type { Stress } from '../src/protocol.ts'
 import type { Done, Stressed } from '../src/stress.ts'
-import { openHand } from '../src/studio.ts'
+import { type Job, openHand } from '../src/studio.ts'
+import { decided } from './decided.ts'
 import { idsIn } from './ids.ts'
 import { browser as program, drawing, start } from './program.ts'
 
@@ -71,8 +72,8 @@ const sheetOf = ({ styles, body }: Case): string =>
   `<style>* { box-sizing: border-box } ul { margin: 0 0 20px; padding: 0; list-style: none } input, button { font: inherit } button { padding: 12px 20px } input { padding: 12px; border: 2px solid #222 } ${styles}</style>
   <body style="margin:60px 20px 20px;background:#fff;color:#222;font:18px/1.5 sans-serif">${body}`
 
-const under = (eyes: Browser, html: string, stress: Stress, at?: string) => openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
-  .under({ html, lang: 'en', foundation: undefined, parts: [], assets: new Map(), frames: [] }, FRAME, { stress, at, scale: 1 })
+const under = (eyes: Browser, html: string, stress: Stress, at?: string, foundation?: Job['foundation']) => openHand(eyes, { wear: async () => ({ cuts: [], unfetched: [], lacking: [] }) })
+  .under({ html, lang: 'en', foundation, parts: [], assets: new Map(), frames: [] }, FRAME, { stress, at, scale: 1 })
 async function changed(...asked: Parameters<typeof under>): Promise<Stressed> {
   const came = await under(...asked)
   return 'done' in came ? came : assert.fail(`nothing was changed: ${JSON.stringify(came)}`)
@@ -103,6 +104,13 @@ test('what goes wrong only with other content is told, and what was changed', PA
     assert.deepEqual([namesOf(done, String), flaws, shown], [['words 1', 'names 1', 'amounts 0'], [], at])
     assert.deepEqual(await under(eyes, html, 'many', markOf('pale')), { missing: false })
     assert.deepEqual(await under(eyes, html, 'long', 'e99'), { missing: true })
+  })
+
+  await t.test('what its foundation promises', async () => {
+    // Without its loaves the page says so in small letters. With more of them it is longer, and that is not its fault.
+    const html = '<style>li { height: 80px } #none { display: none; font-size: 10px } body:not(:has(li)) #none { display: block }</style><ul><li>Rye</li><li>Spelt</li><li>Oats</li></ul><p>Baked today</p><p id="none">Nothing baked today</p>'
+    const breaks = async (promise: string, stress: Stress) => (await changed(eyes, html, stress, undefined, decided(`foundation a\nkeep ${promise}`))).broken.size > 0
+    assert.deepEqual([await breaks('smallest >= 12px', 'empty'), await breaks('screens <= 1', 'many')], [true, false])
   })
 })
 

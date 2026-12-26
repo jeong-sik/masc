@@ -8,7 +8,7 @@ import { allOf, type Drawing, type Seen, TALLEST } from './eyes/look.ts'
 import { PHOTOGRAPH } from './eyes/photographs.ts'
 import { KEPT_WHOLE } from './eyes/reading.ts'
 import { MARK, OF } from './expand.ts'
-import { anywhere, fresh } from './fresh.ts'
+import { anywhere, type Broken, brokenNow, fresh } from './fresh.ts'
 import type { Stress } from './protocol.ts'
 import { calendar, longer, type Rewritten, shorter } from './rewrite.ts'
 import { clipped, type Stage } from './states.ts'
@@ -34,6 +34,7 @@ export interface Stressed {
   readonly done: Done
   /** What goes wrong only with it. */
   readonly flaws: readonly Measured[]
+  readonly broken: Broken
   /** Whose picture it is: the mark of the element, or of what holds it where hardly anything is left of that. */
   readonly shown: string | undefined
   /** At so much of its size on the page, cut into columns where it is long. */
@@ -88,7 +89,7 @@ const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(
   // A name that is wider than its line can only be broken where it has no space.
   (stress === 'long' && check === 'cut' && like !== KEPT_WHOLE)
 
-export async function under({ browser, drawing, seen, dress, lang }: Stage, { stress, at, scale: wanted }: Other): Promise<Stressed | Unchanged> {
+export async function under({ browser, drawing, seen, dress, values, promises, lang }: Stage, { stress, at, scale: wanted }: Other): Promise<Stressed | Unchanged> {
   if (at !== undefined && !await drawing.run((selector: string) => !!document.querySelector(selector), `[${MARK}="${at}"]`)) return { missing: true }
   const changed = await change(drawing.run, stress, at ?? null, lang)
   if (!changed) return { missing: false }
@@ -98,5 +99,5 @@ export async function under({ browser, drawing, seen, dress, lang }: Stage, { st
   const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), all = allOf(then), region = place ? clipped(place, all) : all
   const scale = Math.min(wanted, TALLEST / Math.max(region.width, region.height)), size = { width: Math.round(region.width * scale), height: Math.round(region.height * scale) }
   const picture = await fold(browser, { ...size, picture: await drawing.picture(region, scale) })
-  return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m)), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
+  return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m)), broken: brokenNow(promises, values, seen, then, false), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
 }

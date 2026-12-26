@@ -17,8 +17,9 @@ import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
 import { readWorn } from './eyes/worn.ts'
 import { MARK, OF, OURS } from './expand.ts'
+import type { Keep } from './foundation.ts'
 import { lengthOf } from './frames.ts'
-import { fresh, inPlace } from './fresh.ts'
+import { type Broken, brokenNow, fresh, inPlace } from './fresh.ts'
 import type { State } from './protocol.ts'
 import { remember, type Remembered } from './remember.ts'
 import type { Values } from './values.ts'
@@ -40,6 +41,8 @@ export interface Stage {
   readonly dress: (frame: Frame) => Promise<void>
   readonly built: Built
   readonly values: Values
+  /** What its foundation promises. */
+  readonly promises: readonly Keep[]
   readonly lang: string
 }
 
@@ -57,6 +60,7 @@ export interface States {
   readonly tried: readonly Tried[]
   /** What goes wrong only in the state. */
   readonly flaws: readonly Measured[]
+  readonly broken: Broken
   /** The marks of others that can be so: of further kinds, and of those that are not drawn at rest. */
   readonly left: readonly string[]
   readonly unseen: readonly string[]
@@ -138,11 +142,13 @@ function touched({ mark, seat, changes: { laid, findings } }: Tried, state: Stat
   return [...marks(findings), ...withAll(laid, [...(state === 'open' ? [] : [mark, seat]), ...marks(findings.filter(f => LOOKS.has(f.kind)))])]
 }
 
+/** Only one element at a time can be so, and with it what holds it. */
+const ONE_BY_ONE: ReadonlySet<State> = new Set(['hover', 'focus', 'pressed'])
 const PALE: ReadonlySet<Check> = new Set(['contrast', 'contrast.large'])
 /** The spaces in a row are uneven while one of its cards is lifted, and what cannot be used may be pale (WCAG 1.4.3). */
 const allowed = (state: State, check: Check): boolean => check === 'uneven' || (state === 'disabled' && PALE.has(check))
 
-export async function inState({ browser, drawing, seen, dress, built, values }: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
+export async function inState({ browser, drawing, seen, dress, built, values, promises }: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
   const { frame, whole, worn: { rules } } = seen
   // None of the pictures is larger than a screen, and that has to find room in one.
   const scale = Math.min(wanted, TALLEST / Math.max(frame.width, frame.height))
@@ -175,16 +181,17 @@ export async function inState({ browser, drawing, seen, dress, built, values }: 
     cells.push([{ ...size, picture: before.picture, label: one.mark }, { ...size, picture: after.picture, label: state }])
   }
 
-  const flaws: Measured[] = []
+  const flaws: Measured[] = [], broken = new Map<string, string>()
   // The page at rest has shown those of what is written so.
   for (const group of groupsOf(tried.filter(t => !t.was && t.noticed.points), state)) {
     await hold.put(state, group.map(one => tried.indexOf(one)))
     await lay()
     // The page as a whole has no mark.
-    const { measured } = await drawing.see(frame), there = new Set(['body', ...group.flatMap(one => touched(one, state))])
+    const then = await drawing.see(frame), there = new Set(['body', ...group.flatMap(one => touched(one, state))])
     await hold.back()
-    flaws.push(...fresh([...seen.measured, ...flaws], measured, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!))))
+    for (const [promise, say] of brokenNow(promises, values, seen, then, group.length === 1 || !ONE_BY_ONE.has(state))) if (!broken.has(promise)) broken.set(promise, say)
+    flaws.push(...fresh([...seen.measured, ...flaws], then.measured, inPlace).filter(({ check, at }) => !allowed(state, check) && (at === undefined || there.has(at.split(' > ')[0]!))))
   }
   const { shown: [least, most], ...sheet } = await sets(browser, cells)
-  return { tried, flaws, left: found.able.slice(MOST).map(a => a.mark), unseen: found.unseen, picture: { ...sheet, shown: [least * scale, most * scale] } }
+  return { tried, flaws, broken, left: found.able.slice(MOST).map(a => a.mark), unseen: found.unseen, picture: { ...sheet, shown: [least * scale, most * scale] } }
 }

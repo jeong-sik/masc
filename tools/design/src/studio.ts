@@ -147,7 +147,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
 
   /** Lays it out at one frame, and hands it to whoever does something to it there. */
   const once = <T>(job: Job, frame: Frame, work: (stage: Stage) => Promise<T>): Promise<T> => drawn({ ...job, frames: [frame] },
-    (drawing, seen, dress, { parts: { built } }) => work({ browser, drawing, seen, dress, built, values: job.foundation?.values ?? new Map(), lang: job.lang }), async (_drawing, _composed, [came]) => came!)
+    (drawing, seen, dress, { parts: { built } }) => work({ browser, drawing, seen, dress, built, values: job.foundation?.values ?? new Map(), promises: job.foundation?.read.promises ?? [], lang: job.lang }), async (_drawing, _composed, [came]) => came!)
 
   return {
     make: job => {

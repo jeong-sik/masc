@@ -3,6 +3,7 @@
 import { CHECKS } from './eyes/checks.ts'
 import { quoted } from './difference/say.ts'
 import { fitting } from './fitting.ts'
+import { sayBroken } from './fresh.ts'
 import type { Stress } from './protocol.ts'
 import type { Done, Stressed, Unchanged } from './stress.ts'
 
@@ -45,11 +46,12 @@ function answers(done: Done): string[] {
   ]
 }
 
-export function tellStress(frame: string, at: string | undefined, { done, flaws, shown, picture: { columns, scale } }: Stressed): string[] {
+export function tellStress(frame: string, at: string | undefined, { done, flaws, broken, shown, picture: { columns, scale } }: Stressed): string[] {
   const { stress } = done, whose = shown === undefined ? 'the whole page' : shown === at ? shown : `${shown}, which holds ${at}`
   const first = [
     `${stress} at ${frame}${at === undefined ? '' : `, only in ${at}`}: ${changed(done)}`, ...answers(done),
-    ...(flaws.length ? [] : [`nothing goes wrong ${WITH[stress]} that was well before`]),
+    ...sayBroken(broken).map(say => `${WITH[stress]}: ${say}`),
+    ...(flaws.length || broken.size ? [] : [`nothing goes wrong ${WITH[stress]} that was well before`]),
   ]
   const last = `the picture: ${whose}${columns > 1 ? `, cut into ${columns} columns` : ''}, at ${Math.round(scale * 100)}% of its size`
   const told = [...Map.groupBy(flaws, f => kinds.get(f.check)).values()].flatMap(all => {

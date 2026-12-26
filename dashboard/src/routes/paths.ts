@@ -164,7 +164,7 @@ export function entityPath(tabPath: string, entityId: string): string {
 
 /** The Inbox lists an item can be linked from. */
 export type InboxItemSource =
-  | 'tool_approval' | 'keeper_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
+  | 'tool_approval' | 'keeper_ask' | 'addon_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
 
 /** Opens one Inbox item. A Keeper's question is addressed by its id alone; any
  *  other item also names its list, because an id does not say which it is from. */

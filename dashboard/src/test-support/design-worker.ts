@@ -212,7 +212,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         case '/api/v1/lane-addons/asks':
           return await between(path, body) ?? reply({
             asks: rounds().filter(round => open(round) && !kept.has(round.ask)).map(round => ({
-              declaration_id: installation, title: 'Design Studio', ask_id: round.ask,
+              declaration_id: installation, title: 'Design Studio', ask_id: round.ask, asked_at: round.at,
               context: `**${round.design}** · ${designs.find(one => one.design === round.design)?.brief ?? ''}`,
               keeper: { name: round.who, called },
               questions: questionsOf(round),

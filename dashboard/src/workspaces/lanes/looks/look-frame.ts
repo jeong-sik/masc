@@ -132,6 +132,16 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
 
   const frameId = useId()
   const { drawing, worn, kept, AskCard, cardStyle } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
+  useLayoutEffect(() => {
+    if (!cardStyle) return
+    // Keep each look's bundled rules local to its frame without adding selector weight.
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(`.lk-frame:where([id="${frameId}"]){${cardStyle}}`)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet)
+    }
+  }, [cardStyle, frameId])
   const boxOf = (thing: Thing | null) => (thing === null ? null : drawing.current?.box(thing) ?? null)
 
   const question = moves.question.value
@@ -208,7 +218,6 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   const builtAt = useMemo(() => clock.peek(), [now, clock])
   return html`
     <section ref=${frame} id=${frameId} className="lk-frame" style=${dressOf(worn ?? look)} data-testid="lanes-look" tabIndex=${-1} aria-label=${look.name}>
-      ${cardStyle && html`<style>${`.lk-frame[id="${frameId}"]{${cardStyle}}`}</style>`}
       <div
         ref=${stage}
         className="lk-stage"

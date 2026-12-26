@@ -6,7 +6,7 @@
 // `base` would be with the saves that were left out of the state, where there are any.
 import { lacksChannel, neutralSound, partLane } from '../studio-performance.mjs'
 import { clashes, meets, someMeet } from './note-edits.mjs'
-import { keepStaves, sameSheet, storedSheet } from '../studio-sheet.mjs'
+import { keepStaves, sameScoreValue, sameSheet, storedSheet } from '../studio-sheet.mjs'
 
 const placeFields = ['tick', 'duration', 'pitch'], noteFields = [...placeFields, 'velocity']
 const soundFields = ['program', 'level', 'pan']
@@ -136,7 +136,8 @@ function goTogether(base, mine, theirs) {
   // Different time maps make even edits on different tracks ambiguous.
   // Keep both revisions for the existing Save As / Undo conflict flow.
   if (!isSameState(mine, base) && !isSameState(theirs, base)) {
-    if (!sameSheet(mine.sheet?.clock, base.sheet?.clock) || !sameSheet(theirs.sheet?.clock, base.sheet?.clock)) return false
+    if (!sameScoreValue(mine.sheet?.clock ?? null, base.sheet?.clock ?? null) ||
+        !sameScoreValue(theirs.sheet?.clock ?? null, base.sheet?.clock ?? null)) return false
     if (!sameSheet(mine.sheet, theirs.sheet) && !sameSheet(base.sheet, mine.sheet) && !sameSheet(base.sheet, theirs.sheet)) return false
   }
   return ['tracks', 'parts'].every(key => {

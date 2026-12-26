@@ -1,4 +1,4 @@
-import { applySourceEdits, trackSounds } from '../studio-performance.mjs'
+import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
@@ -49,6 +49,7 @@ export function scoreBody(song, draft) {
 // note-on/off pairs before replacing any part of the current revision.
 export function checkedDraft(song, draft) {
   applySourceEdits(song.kind, song.midi, sourceEditsFor(song, draft))
+  validatePartRoutes(draft.parts, draft.tracks)
   return draft
 }
 

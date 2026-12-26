@@ -121,5 +121,13 @@ export function checkedSheet(sheet, kind, ppq) {
   return { endTick, sections, staves: sheet.staves, clock }
 }
 
-export const sameSheet = (a, b) => a === b || JSON.stringify(a ?? emptySheet) === JSON.stringify(b ?? emptySheet)
+// The reply has been through JSON and a different constructor. Member
+// order is not part of a revision's musical content.
+export function sameScoreValue(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameScoreValue(a[k], b[k]))
+}
+export const sameSheet = (a, b) => sameScoreValue(a ?? emptySheet, b ?? emptySheet)
 export const storedSheet = sheet => sheet ? { sheet } : {}

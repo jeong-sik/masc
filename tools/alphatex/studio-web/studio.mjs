@@ -635,7 +635,6 @@ export function mountStudio(host, bridge) {
       if (busy || !range) return
       const next = editBars(timing, draft, range, edit)
       checkedDraft(song, next.draft)
-      validatePartRoutes(next.draft.parts, next.draft.tracks)
       stop(false)
       notePlayer.stop()
       resetLoop()
@@ -812,7 +811,7 @@ export function mountStudio(host, bridge) {
   function placeEntry(at, pitch, velocity, string) {
     picked = []
     entry = { tick: at, pitch, velocity, ...(string !== undefined && { string }) }
-    if (view === 'score' && (!range || at < range.startTick || at >= range.endTick)) selectRange(selectedTrack, at, at)
+    if (!range || at < range.startTick || at >= range.endTick) selectRange(selectedTrack, at, at)
     show(at, pitch)
     drawRoll()
   }

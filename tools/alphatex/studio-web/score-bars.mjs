@@ -31,6 +31,7 @@ export function pageOf(song, at, horizon, count) {
 export function scoreSong(song, draft) {
   const sheet = draft.sheet
   if (song.sheet === sheet) return song
+  if (song.sheet?.clock === sheet?.clock && song.sheet?.endTick === sheet?.endTick) return { ...song, sheet }
   if (sheet?.clock) return { ...song, sheet, ticks: sheet.endTick, meters: sheet.clock.meters, tempos: sheet.clock.tempos }
   if (song.sheet?.clock || song.sheet?.endTick) {
     const { ticks, meters, tempos } = describePerformance({ kind: song.kind, sheet }, song.midi)
@@ -173,7 +174,7 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
   ]) }))
   const sections = sheet.sections.flatMap(row => pieces(row.startTick, row.endTick, change, edit.kind)
     .map(([startTick, endTick]) => ({ ...row, startTick, endTick }))).sort((a, b) => a.startTick - b.startTick)
-  const next = { clock: timing, endTick, staves, sections: checkedSections(sections) }
+  const next = { endTick, sections: checkedSections(sections), staves, clock: timing }
   const result = { ...draft, tracks, parts, sheet: keepStaves(next, [...tracks, ...parts]) }
   return { draft: result, start: cut, end: cut + length }
 }

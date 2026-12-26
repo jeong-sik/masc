@@ -474,62 +474,24 @@ type page =
   ; unreadable : V.unreadable_request list
   }
 
-type sorted_snapshot =
-  { raw : listed list
-  ; sorted : listed list
-  ; total : int
-  ; by_task_id : (string, listed list * int) Hashtbl.t
-  }
+(* The store lists a request from the row it keeps while the request's file is
+   the version it read, so a store nobody wrote to lists the very same rows,
+   and their order is the one the last page worked out. *)
+let last_sorted_store : (listed list * listed list) option Atomic.t = Atomic.make None
 
-let build_sorted_snapshot (rows : listed list) : sorted_snapshot =
-  let sorted = sort_desc rows in
-  let total = ref 0 in
-  let by_task_id : (string, listed list * int) Hashtbl.t = Hashtbl.create 64 in
-  (* Fold in reverse so consing into each task's bucket preserves [sorted]'s
-     exact descending [created_at] order and stable tie-breaking. *)
-  List.iter
-    (fun (r : listed) ->
-      incr total;
-      let prev_rows, prev_count =
-        match Hashtbl.find_opt by_task_id r.listed_task_id with
-        | Some bucket -> bucket
-        | None -> [], 0
-      in
-      Hashtbl.replace by_task_id r.listed_task_id (r :: prev_rows, prev_count + 1))
-    (List.rev sorted);
-  { raw = rows; sorted; total = !total; by_task_id }
-
-(* Warm [Verification.list_projected] calls return the same physical [readable]
-   list pointer from the settled directory snapshot; reuse its descending sort,
-   total count, and per-task index instead of rescanning thousands of entries. *)
-let last_sorted_all : sorted_snapshot option Atomic.t = Atomic.make None
-
-let sorted_all_snapshot (rows : listed list) : sorted_snapshot =
-  match Atomic.get last_sorted_all with
-  | Some cached when cached.raw == rows -> cached
+let sorted_store rows =
+  match Atomic.get last_sorted_store with
+  | Some (before, sorted) when List.equal ( == ) before rows -> sorted
   | Some _ | None ->
-    let snap = build_sorted_snapshot rows in
-    Atomic.set last_sorted_all (Some snap);
-    snap
+    let sorted = sort_desc rows in
+    Atomic.set last_sorted_store (Some (rows, sorted));
+    sorted
 
-let sorted_for_page ~view rows task_id =
-  match view, task_id with
-  | All_requests, (None | Some "") ->
-    let snap = sorted_all_snapshot rows in
-    snap.sorted, snap.total
-  | All_requests, Some id ->
-    let snap = sorted_all_snapshot rows in
-    (match Hashtbl.find_opt snap.by_task_id id with
-     | Some bucket -> bucket
-     | None -> [], 0)
-  | Awaiting_operator _, (None | Some _) ->
-    let sorted = sort_desc (filter_by_task_id rows task_id) in
-    sorted, List.length sorted
-
-let page_of_view ~view ~task_id ~limit ~offset ({ rows; read; awaiting } : view_read) : page =
+let page_of_view ~sort ~task_id ~limit ~offset ({ rows; read; awaiting } : view_read) : page =
   let limit = clamp_limit limit in
   let offset = clamp_offset offset in
-  let sorted, total = sorted_for_page ~view rows task_id in
+  let sorted = filter_by_task_id (sort rows) task_id in
+  let total = List.length sorted in
   let shown = sorted |> List.drop offset |> List.take limit in
   { total
   ; (* Whether a further page exists, computed here so a reader does not have
@@ -544,12 +506,13 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
   let view = match view with Some v -> v | None -> All_requests in
   Result.map
     (fun read ->
-      let page () = page_of_view ~view ~task_id ~limit ~offset read in
+      let page sort () = page_of_view ~sort ~task_id ~limit ~offset read in
       match view with
       | All_requests ->
-        (* The first page after a request was stored sorts the whole store. *)
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ page
-      | Awaiting_operator _ -> page ())
+        (* A page compares every row with the last page's, and sorts them all
+           when a request was stored since. *)
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (page sorted_store)
+      | Awaiting_operator _ -> page sort_desc ())
     (read_view ~base_path view)
 
 type question =

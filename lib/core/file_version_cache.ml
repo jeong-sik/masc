@@ -352,6 +352,15 @@ module Strict = struct
       Hashtbl.clear t.slots)
   ;;
 
+  let keep_written t path value =
+    let written = stat_regular path in
+    Mutex.protect t.mutex (fun () ->
+      match written with
+      | Some version ->
+        insert_slot_locked t path { version; value = Some value; readers = 0 }
+      | None -> Hashtbl.remove t.slots path)
+  ;;
+
   let rec load_slow ~inspect ~on_hit t path ~decode =
     let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
     let now = Unix.gettimeofday () in

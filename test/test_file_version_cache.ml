@@ -578,6 +578,31 @@ let test_strict_keeps_no_unsettled_file () =
     (Option.is_none (File_version_cache.Strict.stamp_regular cache path))
 ;;
 
+(* The writer's value stands for the file it just put there, settled or not. *)
+let test_strict_keeps_what_the_writer_wrote () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  let cache = File_version_cache.Strict.create () in
+  let decode, runs = counting_decode path in
+  let read () =
+    match File_version_cache.Strict.load_regular cache path ~decode with
+    | Ok value -> value
+    | Error () -> fail "strict decode failed"
+  in
+  replace path "two";
+  let written = "two" in
+  File_version_cache.Strict.keep_written cache path written;
+  check bool "the read takes the written value" true (read () == written);
+  check int "and decodes nothing" 0 !runs;
+  replace path "three";
+  check string "a later replacement is decoded" "three" (read ());
+  Sys.remove path;
+  File_version_cache.Strict.keep_written cache path "gone";
+  replace path "four";
+  check string "a missing file kept nothing" "four" (read ())
+;;
+
 let test_strict_directory () =
   let root = Filename.temp_dir "strict-directory" "" in
   let names = Filename.concat root "names" in
@@ -785,6 +810,8 @@ let () =
             test_strict_lstat_rejects_symlinks
         ; test_case "a file that changed as the read began is not kept" `Quick
             test_strict_keeps_no_unsettled_file
+        ; test_case "a file keeps what its writer wrote" `Quick
+            test_strict_keeps_what_the_writer_wrote
         ; test_case "a directory is kept until an entry comes or goes" `Quick
             test_strict_directory
         ; test_case "stamp/remember respects forget and max_entries bound" `Quick

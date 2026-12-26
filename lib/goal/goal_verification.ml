@@ -375,18 +375,8 @@ let default_state () =
 let default_prepared_state () =
   { state = default_state (); records_by_goal_id = Goal_store.Goal_id_map.empty }
 
-(* Content-addressed prepared cache — the byte-equality and locking mechanics
-   live in [Mirrored_store_cache.Content_cache], shared with the goal store.
-   [state] and [record] have no mutable fields. *)
-let verifications_cache : prepared_state Mirrored_store_cache.Content_cache.t =
-  Mirrored_store_cache.Content_cache.create ()
-
-let verifications_stat_cache : prepared_state File_version_cache.Strict.t =
+let kept_ledgers : prepared_state File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:16 ()
-
-let clear_verifications_cache_for path =
-  Mirrored_store_cache.Content_cache.clear verifications_cache path;
-  File_version_cache.Strict.forget verifications_stat_cache path
 
 (* A failed follow-symlink existence check is not evidence that the directory
    entry is absent. In particular, a dangling link may name an earlier ledger. *)
@@ -435,86 +425,51 @@ let read_raw_doc config path : (string option, Workspace_utils.json_doc_error) r
             | Ok (Some content) -> Ok (Some content)))
   | None -> read_local ()
 
+type unread_ledger =
+  | Ledger_absent
+  | Ledger_unreadable of string
+
+(* Parsing a large ledger already left the fiber; decoding it into records and
+   indexing them by Goal did not, and for a ledger that size they are a run of
+   the same order. The three read nothing but the text, so one pool job does
+   them all. A small ledger is decoded where it is read, on the boundary
+   [Safe_ops.parse_json_off_fiber] uses. *)
+let decode_ledger path content =
+  let text = String.trim content in
+  let decode () =
+    let* json =
+      Safe_ops.parse_json_safe ~context:path text
+      |> Result.map_error (fun detail ->
+        Workspace_utils.(json_doc_error_to_string (Json_doc_unparsable detail)))
+    in
+    Result.map prepare_state (state_of_yojson json)
+  in
+  if String.equal text ""
+  then Error Workspace_utils.(json_doc_error_to_string Json_doc_blank)
+  else if String.length text < Safe_ops.json_parse_offload_min_bytes
+  then decode ()
+  else Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ decode
+
 (* An absent ledger reads as [Ok None]; a present ledger that does not decode
    is an [Error] and never licenses a write. *)
 let read_state config path : (prepared_state option, string) result =
-  let use_stat_cache =
-    match config.Workspace_utils.backend with
-    | Workspace_utils.FileSystem _ -> true
-    | Workspace_utils.Memory _ -> false
+  let decode () =
+    match read_raw_doc config path with
+    | Error error -> Error (Ledger_unreadable (Workspace_utils.json_doc_error_to_string error))
+    | Ok None -> Error Ledger_absent
+    | Ok (Some content) ->
+        decode_ledger path content
+        |> Result.map_error (fun detail -> Ledger_unreadable detail)
   in
   match
-    if use_stat_cache then
-      File_version_cache.Strict.find_regular verifications_stat_cache path
-    else None
+    match config.Workspace_utils.backend with
+    | Workspace_utils.FileSystem _ ->
+        File_version_cache.Strict.load_regular kept_ledgers path ~decode
+    | Workspace_utils.Memory _ -> decode ()
   with
-  | Some prepared -> Ok (Some prepared)
-  | None ->
-      let stamp =
-        if use_stat_cache then
-          File_version_cache.Strict.stamp_regular verifications_stat_cache path
-        else None
-      in
-      match read_raw_doc config path with
-      | Error error ->
-          clear_verifications_cache_for path;
-          Error (Workspace_utils.json_doc_error_to_string error)
-      | Ok None ->
-          clear_verifications_cache_for path;
-          Ok None
-      | Ok (Some content) ->
-          let cached =
-            Mirrored_store_cache.Content_cache.find verifications_cache ~path
-              ~bytes:content
-          in
-          (match cached with
-           | Some prepared ->
-               Option.iter
-                 (fun stamp ->
-                   File_version_cache.Strict.remember_regular
-                     verifications_stat_cache path stamp prepared)
-                 stamp;
-               Ok (Some prepared)
-           | None ->
-               let trimmed = String.trim content in
-               if String.equal trimmed "" then (
-                 clear_verifications_cache_for path;
-                 Error
-                   (Workspace_utils.json_doc_error_to_string
-                      Workspace_utils.Json_doc_blank))
-               else
-                 (* Parsing a large ledger already left the fiber; decoding it
-                    into records and indexing them by Goal did not, and for a
-                    ledger that size they are a run of the same order. The three
-                    read nothing but the text, so one pool job does them all. A
-                    small ledger is decoded where it is read, on the boundary
-                    [Safe_ops.parse_json_off_fiber] uses. *)
-                 let decode () =
-                   match Safe_ops.parse_json_safe ~context:path trimmed with
-                   | Error detail ->
-                       Error
-                         (Workspace_utils.json_doc_error_to_string
-                            (Workspace_utils.Json_doc_unparsable detail))
-                   | Ok json -> Result.map prepare_state (state_of_yojson json)
-                 in
-                 let decoded =
-                   if String.length trimmed < Safe_ops.json_parse_offload_min_bytes
-                   then decode ()
-                   else Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ decode
-                 in
-                 match decoded with
-                 | Error _ as err ->
-                     clear_verifications_cache_for path;
-                     err
-                 | Ok prepared ->
-                     Mirrored_store_cache.Content_cache.replace
-                       verifications_cache path content prepared;
-                     Option.iter
-                       (fun stamp ->
-                         File_version_cache.Strict.remember_regular
-                           verifications_stat_cache path stamp prepared)
-                       stamp;
-                     Ok (Some prepared))
+  | Ok prepared -> Ok (Some prepared)
+  | Error Ledger_absent -> Ok None
+  | Error (Ledger_unreadable detail) -> Error detail
 
 (* When the primary is absent, an existing or uninspectable mirror cannot be
    treated as a new empty ledger. Inspect the entry itself so a dangling
@@ -593,16 +548,14 @@ let write_state_result config state =
   ensure_dirs config;
   let primary = verifications_path config in
   let recovery = verifications_recovery_path config in
-  clear_verifications_cache_for primary;
-  clear_verifications_cache_for recovery;
   (* One encoding serves both files, on the pool. Each file used to encode
      the document again on the calling fiber: for the 1.3 MB ledger of
      2026-11-12 that was two runs of 129 ms and 120 ms on the main domain for
      one update. The same job decodes the document it encodes -- the state a
      reader decodes from those bytes, with the UTF-8 repair the encoding
-     applies -- so the read after this write finds the bytes it reads already
-     decoded, and a ledger that this module could not read back is an error
-     to the caller before either file is touched. *)
+     applies -- so the read after this write has nothing to decode, and a
+     ledger that this module could not read back is an error to the caller
+     before either file is touched. *)
   let* content, prepared =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let json = Safe_ops.sanitize_json_utf8 (state_to_yojson state) in
@@ -613,26 +566,16 @@ let write_state_result config state =
       in
       Workspace_utils.encode_json_pretty json, prepare_state reread)
   in
-  let* () =
-    Fun.protect
-      ~finally:(fun () -> File_version_cache.Strict.forget verifications_stat_cache primary)
-      (fun () -> Workspace_utils.write_encoded_json_result config primary content)
-  in
-  Mirrored_store_cache.Content_cache.replace
-    verifications_cache primary (content :> string) prepared;
+  let* () = Workspace_utils.write_encoded_json_result config primary content in
+  File_version_cache.Strict.keep_written kept_ledgers primary prepared;
   Goal_store.projection_source_changed config;
-  Fun.protect
-    ~finally:(fun () -> File_version_cache.Strict.forget verifications_stat_cache recovery)
-    (fun () ->
-      match Workspace_utils.write_encoded_json_result config recovery content
-      with
-      | Ok () -> ()
-      | Error msg ->
-        Log.Misc.warn
-          "goal_verification: primary committed; recovery mirror write failed for \
-           %s: %s"
-          recovery
-          msg);
+  (match Workspace_utils.write_encoded_json_result config recovery content with
+   | Ok () -> ()
+   | Error msg ->
+       Log.Misc.warn
+         "goal_verification: primary committed; recovery mirror write failed for %s: %s"
+         recovery
+         msg);
   Ok ()
 
 (* {1 Record operations}

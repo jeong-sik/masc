@@ -95,6 +95,11 @@ module Strict : sig
       began and matches after [decode]. Errors, missing paths, and non-regular
       entries are never kept and drop any stale cached entry for [path]. *)
 
+  val keep_written : 'a t -> string -> 'a -> unit
+  (** The outer {!keep_written}, for a cache read with {!load_regular}. The
+      caller has just replaced [path] with a new file, and no other writer can
+      reach [path] until this returns. *)
+
   val load_lstat_regular :
     ?force:bool -> ?on_hit:(unit -> unit) -> 'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
   (** Like {!load_regular}, inspecting [path] with [Unix.lstat] so symbolic

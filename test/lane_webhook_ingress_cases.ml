@@ -444,7 +444,7 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
 
 (* The sender gives no delivery ID, and the connection declares the two fields
    that tell its events apart. *)
-let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued =
+let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued ~set_condition =
   let open Yojson.Safe.Util in
   let get path =
     let status, body = send ~meth:"GET" ~path ~headers:admin ~body:"" in
@@ -461,7 +461,13 @@ let check_event_key ~installation ~send ~url ~key ~admin ~await ~queued =
   check (list string) "the settings screen reads the declared fields" ["/orderId"; "/status"]
     (member "event_key" connection |> to_list |> List.map to_string);
   let notice ~sent status = Printf.sprintf {|{"orderId":42,"status":%S,"sentAt":%d}|} status sent in
+  set_condition "deliver_when={\"/status\"=\"refunded\"}\n";
+  let kept, _ = post (notice ~sent:0 "paid") in
+  check (pair string string) "a repeated notice is kept once under the same condition"
+    (kept, "already_retained") (post (notice ~sent:0 "paid"));
+  set_condition "";
   let paid, state = post (notice ~sent:1 "paid") in
+  check bool "a kept notice has a separate receipt from the offer" true (kept <> paid);
   check string "the first notice is retained" "retained" state;
   check (pair string string) "the same notice sent at another time is the event already received"
     (paid, "already_retained") (post (notice ~sent:2 "paid"));
@@ -539,7 +545,7 @@ all_lanes=true
       | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
       | Hmac_sha256_v1 -> "event_key=[\"/orderId\",\"/status\"]\n"
       | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Bearer_v1 -> "" in
-    let declaration = Printf.sprintf {|id=%S
+    let declaration condition = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
 operator_authority=true
@@ -552,8 +558,9 @@ output_id=%S
 secret_name="test-signature"
 [binding]
 sources=[]
-|} installation manifest binding protocol_id optional port in
-    write (Filename.concat directory (installation ^ ".toml")) declaration;
+|} installation manifest binding protocol_id (optional ^ condition) port in
+    let declaration_path = Filename.concat directory (installation ^ ".toml") in
+    write declaration_path (declaration "");
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";installation;binding;"test-signature"] in
     let replace_key key =
@@ -596,7 +603,10 @@ sources=[]
       check_slack ~config ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else if protocol = Config.Hmac_sha256_v1 then
-      check_event_key ~installation ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      let set_condition condition =
+        write declaration_path (declaration condition);
+        ignore (reconcile config directory) in
+      check_event_key ~installation ~send ~url ~key ~set_condition ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =

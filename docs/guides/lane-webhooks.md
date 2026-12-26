@@ -265,7 +265,14 @@ time, and rings no cable. The same order with another status is a new event.
 - Only `hmac_sha256_v1` and `bearer_v1` take an `event_key`. The other protocols
   say where a sender names its delivery. If the connection has `deliver_when`,
   `event_key` must name every field that it reads. Otherwise a delivery that did
-  not meet the condition could hide a later one that does.
+  not meet the condition could hide a later one that does. Kept receipts and
+  offered deliveries have separate names. If you edit or remove the condition,
+  a matching delivery can still be offered once.
+- A key like `["/host", "/status"]` treats the second `down` in
+  `down → up → down` as a repeat while the first receipt is kept. Include an
+  occurrence ID or timestamp when the sender supplies one.
+- A retained name can conflict (HTTP 409) after changing the connection's
+  identity or output, or the installation's run ID.
 - A repeat is known as long as its first receipt is kept. masc removes a settled
   receipt when neither it nor a repeat has arrived for `jsonl_retention_days`
   under `[maintenance]` in `runtime.toml`, 30 by default.

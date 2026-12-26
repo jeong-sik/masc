@@ -74,9 +74,12 @@ let handoff_of ~inbound ~payload =
 (* The operator wrote [event_key] for this connection, so it names a delivery
    before an ID that the sender gave. A payload without one of its fields has
    no such name and is received as if there were no key. *)
-let naming ~inbound (received : Lane_webhook_wire.accepted) =
+let naming ~inbound ~(handoff : S.handoff) (received : Lane_webhook_wire.accepted) =
   match Option.bind (B.event_key inbound) (fun key -> Lane_webhook_event_key.name key received.payload) with
-  | Some name -> S.Sender (Lane_webhook_wire.Named name), S.Same_name
+  | Some name ->
+      (* A receipt that rang no cable must not suppress a later offer. *)
+      let name = match handoff with Offer -> name | Keep -> name ^ " kept" in
+      S.Sender (Lane_webhook_wire.Named name), S.Same_name
   | None -> S.Sender received.delivery, S.Same_bytes
 
 let report_kept ~(connection : B.connection) ~event_id = function
@@ -129,7 +132,7 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
           let handoff = handoff_of ~inbound:selected ~payload:authenticated.payload in
-          let source, repeat = naming ~inbound:selected authenticated in
+          let source, repeat = naming ~inbound:selected ~handoff authenticated in
           let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~handoff
               ~source ~repeat ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in

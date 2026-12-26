@@ -145,7 +145,6 @@ val emit_message_activity : Workspace_utils_backend_setup.config ->
            ?operation_id:string ->
            ?worker_run_id:string ->
            ?evidence_refs:string list -> unit -> unit
-val broadcast_channel : Workspace_utils_backend_setup.config -> string
 
 (** Atomically replace the process-wide committed-broadcast notification
     handler. The handler runs only after the authoritative workspace message

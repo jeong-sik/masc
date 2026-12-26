@@ -56,7 +56,7 @@ let retention_window caller days =
 
 (** Task-archive phase of {!gc} on its own: archive terminal tasks older than
     [days] and self-heal mis-archived non-terminal tasks, without deleting
-    old messages or touching backend pubsub. Scheduled maintenance calls this;
+    old messages. Scheduled maintenance calls this;
     the manual [masc_gc] tool calls {!gc} for the full pass. Keep unresolved
     archive obligations separate from live tasks for message retention. *)
 let archive_task_phase config {days; cutoff} =
@@ -329,16 +329,6 @@ let gc config ~days () =
     record (Printf.sprintf "Could not confirm retention for %d message file(s)" !uncertain);
   if !old_msg_count + !preserved_count + !pending + !uncertain = 0 then
     record (Printf.sprintf "No old messages (threshold: %d days)" days);
-
-  (* 3. Cleanup backend pubsub - no-op for filesystem backend *)
-  let pubsub_cleanup_count = ref 0 in
-  (match backend_cleanup_pubsub config ~days ~max_messages:10000 with
-   | Ok count when count > 0 ->
-       pubsub_cleanup_count := count;
-       results := Printf.sprintf "Cleaned %d pubsub message(s) from backend" count :: !results
-   | Ok _ -> ()  (* No messages to clean *)
-   | Error e ->
-       results := Printf.sprintf "Backend pubsub cleanup failed: %s" (Backend_types.show_error e) :: !results);
 
   log_event config (`Assoc [
     ("type", `String "gc");

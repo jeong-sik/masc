@@ -288,9 +288,9 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
    not a wall-clock kill — non-terminal tasks are never archived and the
    archive holds the task before the backlog commit drops it, so a verdict
    or release obligation on a live task cannot be stranded by this pass.
-   Task-only: old workspace messages and backend pubsub keep their own
-   retention and are never touched here. A failure here is logged and never
-   cancels the cleanup loop. *)
+   Task-only: old workspace messages keep their own retention and are never
+   touched here. A failure here is logged and never cancels the cleanup
+   loop. *)
 let run_periodic_task_gc config ~days =
   try
     let _, summary = Workspace.archive_terminal_tasks config ~days () in

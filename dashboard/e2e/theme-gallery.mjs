@@ -261,6 +261,38 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
   p.setDefaultTimeout(10000)
   const prefix = name + '-' + viewport.width
   const log = { name, viewport, phone, views: {}, clicks: [], uploads: [], pickers: 0, operations: [], passed: false }
+  log.returns = []
+  await p.addInitScript(() => {
+    const events = window.__paneEvents = []
+    const ids = new WeakMap()
+    let id = 0
+    const identify = node => {
+      if (!(node instanceof Element)) return null
+      if (!ids.has(node)) ids.set(node, ++id)
+      return node.localName + '.' + node.classList[0] + '@' + ids.get(node)
+    }
+    let opener
+    function record(type, target) {
+      if (type === 'click' && target instanceof Element && target.closest('[data-opens-detail]')) {
+        opener = target.closest('[data-opens-detail]')
+      }
+      const split = document.querySelector('.md-split')
+      if (!split) return
+      events.push({ type, pane: split.dataset.pane, target: identify(target), active: identify(document.activeElement),
+        opener: identify(opener), mounted: opener?.isConnected, current: identify(split.querySelector('.md-master [data-opens-detail]')),
+        master: getComputedStyle(split.querySelector('.md-master')).visibility })
+    }
+    for (const event of ['keydown', 'click', 'focusin', 'focusout']) {
+      document.addEventListener(event, e => record(e.key ?? event, e.target), true)
+    }
+    const observer = new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.type === 'attributes') record('pane', change.target)
+        if (opener && [...change.removedNodes].some(node => node.contains(opener))) record('removed', change.target)
+      }
+    })
+    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-pane'] })
+  })
   const step = value => { log.step = value }
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=', 'base64')
   const sha = createHash('sha256').update(bytes).digest('hex')
@@ -354,6 +386,7 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
       assert.equal(log.pickers, 1)
       assert.deepEqual(log.uploads, Array(2).fill({ type: 'image/png', matches: true }))
       log.kept = true
+      log.attachmentAlerts = await master.getByRole('alert').allTextContents()
       await take('removed', postButton)
       await activate(master.getByRole('button', { name: phone ? '새 글 닫기' : '닫기', exact: true }))
     }
@@ -374,7 +407,9 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
       await detail.and(p.locator(':focus')).waitFor()
       step('return-' + key)
       await p.keyboard.press('Escape')
-      await row.and(p.locator(':focus')).waitFor()
+      await row.waitFor()
+      await master.and(p.locator(':focus-within')).waitFor()
+      log.returns.push({ key, rowFocused: await row.evaluate(el => el === document.activeElement) })
       log.clicks.push(key + '/Escape')
     }
     await take('returned', row)
@@ -385,12 +420,15 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
       assert.ok(pane.width > 0 && control.width > 0 && control.height > 0)
       assert.ok(control.x >= 0 && control.x + control.width <= viewport.width + .5)
     }
+    assert.deepEqual(log.returns.filter(entry => !entry.rowFocused), [])
+    if (name === 'board') assert.deepEqual(log.attachmentAlerts, [])
     log.passed = true
   } catch (e) {
     log.error = e.message.slice(0, 440)
     await capture(p, prefix + '-error').catch(() => {})
     throw e
   } finally {
+    log.events = await p.evaluate(() => window.__paneEvents)
     await writeFile(join(directory, prefix + '.json'), JSON.stringify(log, null, 2))
     await c.close()
   }

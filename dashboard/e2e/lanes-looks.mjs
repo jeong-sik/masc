@@ -563,6 +563,49 @@ async function viewOnly(page, id) {
   record({ label: id + '-no-source', opened: item.thing, overflow: missing.overflow })
 }
 
+async function capturedRelease(page, id) {
+  await page.setViewportSize({width:1040,height:640})
+  await page.evaluate(async id => {
+    const stage = document.getElementById('stage')
+    stage.style.bottom = '136px'
+    await window.probe.show(id, 140, 45)
+  }, id)
+  const {boxes, stage} = await page.evaluate(() => window.probe.measure())
+  assert.equal(stage[1],504)
+  const source = boxes.find(t => t.thing.kind === 'flow' && t.thing.id === 'flow-0')
+  const last = boxes.filter(t => t.thing.kind === 'keeper' && t.box).sort((a,b) => b.box.y-a.box.y)[0]
+  const x = source.box.x+source.box.width/2, y=source.box.y+source.box.height/2
+  assert.ok(y>0 && y<stage[1])
+  const canvas = page.locator('#stage .scroll canvas')
+  await canvas.evaluate(element => {
+    window.captured = []
+    element.addEventListener('gotpointercapture', e => window.captured.push(e.pointerId))
+  })
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x+14,y,{steps:4})
+  await page.mouse.move(x+20,y)
+  const captured = await page.evaluate(() => window.captured)
+  assert.equal(captured.length,1)
+  const release = await page.evaluate(async t => {
+    const scroll = document.querySelector('#stage').firstElementChild.shadowRoot.querySelector('.scroll')
+    scroll.scrollTop = t.box.y+t.box.height/2 - (scroll.clientHeight+32)
+    await window.probe.settle()
+    const {box} = window.probe.measure().boxes.find(item => item.thing.kind==='keeper' && item.thing.id===t.thing.id)
+    return {x:box.x+box.width/2,y:box.y+box.height/2,scroll:scroll.scrollTop}
+  }, last)
+  assert.ok(release.y >= stage[1] && release.y < 640)
+  await page.mouse.move(release.x,release.y,{steps:5})
+  await page.mouse.up()
+  const after = await page.evaluate(() => window.probe.measure())
+  record({label:id+'-outside',release,hidden:last.thing,stage,captured,moves:after.moves,opened:after.opening})
+  assert.deepEqual(after.moves,[])
+  assert.deepEqual(after.opening,[])
+  const shown = await page.evaluate(t => window.probe.reveal(t),last.thing)
+  await page.mouse.click(shown.x+shown.width/2,shown.y+shown.height/2)
+  assert.deepEqual(await page.evaluate(() => window.probe.measure().opening), [last.thing])
+}
+
 async function liveQuestion(page, engine) {
   for (const [width, height] of [[1304, 730], [1040, 504]]) {
     await page.setViewportSize({width, height})
@@ -665,6 +708,10 @@ async function run(engine, url, tab) {
       for (const size of [[1600, 900, 59, 17], [1040, 504, 140, 45], [1304, 730, 4, 2], [1304, 730, 0, 0]]) {
         try { await exercise(page, id, ...size) }
         catch (error) { report.failures.push(id + ': ' + error.message); console.error(error) }
+      }
+      if (await page.locator('#stage .scroll canvas').count()) {
+        try { await capturedRelease(page,id) }
+        catch (error) { report.failures.push(id + ' capture: ' + error.message); console.error(error) }
       }
     })
   } finally { await browser.close() }

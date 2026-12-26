@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { contrast, fromHex, toHex } from '../src/colour.ts'
+import { toCss } from '../src/css.ts'
+import { needs, type Order, readFoundation } from '../src/foundation.ts'
+import { settle } from '../src/values.ts'
+import { orderOf } from '../src/order.ts'
+
+const clay = `
+foundation october-clay "이천의 두 사람이 백자와 분청을 만드는 공방"
+screen = 390px..1440px
+colour
+  paper      = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색. 누런 종이색이 아니다
+  ink        = oklch(0.23 0.01 50)   | dark: oklch(0.93 0.005 174)
+  ink.soft   = mix(ink, paper, 35%)
+  glaze      = oklch(0.46 0.13 262)                              because 색은 청화 하나만 쓴다
+type
+  text.face  = "IBM Plex Sans KR", sans-serif
+scale
+  text.size  = 16px..18px
+  title.size = text.size * (2.4..3.6)                            because 넓은 화면에서 더 크게 벌어진다
+  track      = -0.02em
+keep contrast(ink, paper) >= 7
+keep area(glaze) <= 4%                                         because 청화는 아껴 쓴다
+keep line in 28..42
+`
+
+function settled(source: string) {
+  const read = readFoundation(source)
+  assert.ok(read.ok, JSON.stringify(read))
+  const order: Order = orderOf(needs(read.value))
+  assert.equal(order.kind, 'ordered')
+  const values = settle(read.value, order.kind === 'ordered' ? order.names : [])
+  assert.ok(values.ok, JSON.stringify(values))
+  return { foundation: read.value, values: values.value }
+}
+
+test('a value follows the names it is made of, at each end of the screen', () => {
+  const { values } = settled(clay)
+  const title = values.get('title.size')!.light
+  assert.deepEqual(title, { kind: 'number', unit: 'px', narrow: 16 * 2.4, wide: 18 * 3.6 })
+  assert.deepEqual(values.get('track')!.light, { kind: 'number', unit: 'em', narrow: -0.02, wide: -0.02 })
+})
+
+test('a colour mixed from colours that change in the dark changes with them', () => {
+  const { values } = settled(clay)
+  const soft = values.get('ink.soft')!
+  assert.ok(soft.dark?.kind === 'colour' && soft.light.kind === 'colour')
+  assert.ok(soft.light.colour.l < 0.6 && soft.dark.colour.l > 0.6)
+  assert.equal(values.get('glaze')!.dark, undefined)
+})
+
+test('the custom properties reach the narrow and wide values at the two ends of the screen', () => {
+  const { foundation, values } = settled(clay)
+  const css = toCss(foundation, values)
+  const at = (width: number) => {
+    const [, low, start, slope, high] = /--text-size: clamp\((.+?)px, (.+?)px \+ (.+?)vw, (.+?)px\)/.exec(css)!.map(Number)
+    return Math.min(high!, Math.max(low!, start! + (slope! * width) / 100))
+  }
+  assert.ok(Math.abs(at(390) - 16) < 0.01 && Math.abs(at(1440) - 18) < 0.01 && at(3000) === 18)
+  assert.match(css, /@media \(prefers-color-scheme: dark\)/)
+})
+
+test('reasons and promises are kept as they were written', () => {
+  const { foundation } = settled(clay)
+  assert.equal(foundation.definitions.find(d => d.name === 'paper')!.because, '백자의 흰색. 누런 종이색이 아니다')
+  const [reading, glaze, line] = foundation.promises
+  assert.deepEqual([reading!.measure, reading!.of, reading!.low, reading!.high], ['contrast', ['ink', 'paper'], 7, Infinity])
+  assert.deepEqual([glaze!.of, glaze!.high, glaze!.unit, glaze!.because], [['glaze'], 4, '%', '청화는 아껴 쓴다'])
+  assert.deepEqual([line!.low, line!.high], [28, 42])
+})
+
+test('every wrong line is told with its number', () => {
+  const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)')
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6])
+  const mixed = readFoundation('foundation a\nspace\nz = 1px + oklch(1 0 0)\nw = 2px * 3px\nv = 1 / 0')
+  assert.ok(mixed.ok)
+  const values = settle(mixed.value, ['z', 'w', 'v'])
+  assert.ok(!values.ok)
+  assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5])
+})
+
+test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {
+  for (const hex of ['#1d3d70', '#f4f0e8', '#000000', '#ffffff', '#b5532c']) assert.equal(toHex(fromHex(hex)!), hex)
+  const loud = { l: 0.7, c: 0.4, h: 150, a: 1 }
+  const shown = fromHex(toHex(loud))!
+  assert.ok(Math.abs(shown.l - loud.l) < 0.01 && Math.abs(shown.h - loud.h) < 1.5 && shown.c < loud.c)
+  assert.equal(Math.round(contrast(fromHex('#000')!, fromHex('#fff')!)), 21)
+})
+
+test('a colour is moved to the nearest lightness that reads on its ground, and keeps its hue', () => {
+  const { values } = settled(`foundation a
+colour
+  dawn    = oklch(0.95 0.02 90)
+  night   = oklch(0.2 0.02 260)
+  grey    = oklch(0.6 0 0)
+  orange  = oklch(0.71 0.19 42)
+  by.day   = clear(orange, dawn, 4.5)
+  by.night = clear(orange, night, 4.5)
+  too.much = clear(orange, grey, 12)
+  words    = over(dawn, #ffffff, #101010)
+  letters  = over(night, #ffffff, #101010)`)
+  const colour = (name: string) => { const v = values.get(name)!.light; assert.ok(v.kind === 'colour'); return v.colour }
+  const day = colour('by.day')
+  assert.ok(contrast(day, colour('dawn')) >= 4.5 && contrast(day, colour('dawn')) < 4.7 && day.h === 42)
+  assert.deepEqual(colour('by.night'), colour('orange'))
+  // On a middle grey nothing reaches 12; black comes nearest.
+  assert.equal(colour('too.much').l, 0)
+  assert.deepEqual([toHex(colour('words')), toHex(colour('letters'))], ['#101010', '#ffffff'])
+})
+
+test('font family names containing < or \\ are rejected in both primary and fallback positions', () => {
+  const cases = [
+    'a = "Bad</style><script>x</script>", sans-serif',
+    'b = "Bad\\", sans-serif',
+    'c = "IBM Plex Sans KR", "Also</style>"',
+    'd = "IBM Plex Sans KR", "Also\\"',
+  ]
+  const read = readFoundation(`foundation a\ntype\n  ${cases.join('\n  ')}`)
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [3, 4, 5, 6])
+  for (const problem of read.problems) assert.match(problem.why, /cannot contain "<" or "\\"/)
+  const ok = readFoundation('foundation a\ntype\n  good = "IBM Plex Sans KR", "Noto Sans KR", sans-serif')
+  assert.ok(ok.ok, JSON.stringify(ok))
+})
+
+test('names that collapse to the same CSS custom property are rejected', () => {
+  const read = readFoundation('foundation a\ncolour\n  ink.soft = #111111\n  ink-soft = #222222')
+  assert.ok(!read.ok)
+  assert.deepEqual(read.problems.map(p => p.line), [4])
+  assert.match(read.problems[0]!.why, /--ink-soft/)
+})

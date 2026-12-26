@@ -727,6 +727,17 @@ type http_reply =
     }
   | Reply_lane_addons of
       (Wire_lane_addons.lane_addons_snapshot, http_error) result
+  | Reply_addon_history of (Wire_lane_addons.lane_addons_snapshot, http_error) result
+  | Reply_addon_impact of {
+      target : Wire_addon_impact.target;
+      started_at : Clock.Mono.t;
+      result : (Wire_addon_impact.t, http_error) result;
+    }
+  | Reply_addon_logs of {
+      target : Wire_addon_impact.target;
+      started_at : Clock.Mono.t;
+      result : (Wire_addon_impact.logs, http_error) result;
+    }
   | Reply_lane_addon_asks of
       (Wire_lane_addons.lane_addon_ask_row list, http_error) result
   | Reply_lane_addon_ask_answer of {

@@ -84,10 +84,10 @@ val handle_read_resource_eio :
       filtered as that Keeper reads them.
     - World Memory holds what many Keepers remember. A fact, a claim, an edge or
       a change that came from a Keeper [sender] may not read is left out before
-      it is counted, and its id answers like an id nobody has. The digest is
-      made from the facts that stay. The curator's briefing is one text over all
-      of them, so it is [withheld] as long as one is left out.
-      {!World_memory_index} names no Keeper.
+      it is counted, and its id answers like an id nobody has.
+      The World digest and {!World_memory_index} reflect the entries this
+      reader can see. When the claims come from the Curator ledger,
+      [ledger_sha256] identifies the reader's part and [briefing] is pending.
     - {!World_memory_log} also needs an administrator's session.
     - {!Attachment} answers as the HTTP route: a signed-in member reads a
       durable one, and an ephemeral one that they or a Keeper of

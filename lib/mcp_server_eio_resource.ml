@@ -408,7 +408,7 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~base_path () =
          Ok
            (`Assoc
              [ "status", `String "available"
-             ; "ledger_sha256", `String descriptor.ledger_sha256
+             ; "ledger_sha256", `String (Workspace_memory_ledger.sha256 shown)
              ; "classified_count", `Int (List.length dispositions)
              ; "excluded_count", `Int excluded_count
              ; "claims", `List claims_json

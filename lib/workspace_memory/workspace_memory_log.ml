@@ -432,7 +432,6 @@ let subject_of_change (change : change_entry) =
     in
     Ok { entry; keepers }
   | "claim_retracted" | "conflict_dissolved" -> Ok { entry; keepers = [] }
-  | "briefing_updated" -> Ok { entry = None; keepers = [] }
   | kind -> Error (Unknown_record_kind kind)
 
 let for_reader ~reads_keeper (report : recovery_report) =

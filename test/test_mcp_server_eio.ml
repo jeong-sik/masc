@@ -5139,6 +5139,49 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Alcotest.(check int) "events.json clamps ?limit=1000000000 to 500" 500
     (List.length events_json)
 
+let world_resource_body reader path =
+  let open Yojson.Safe.Util in
+  reader path |> member "result" |> member "contents" |> index 0
+  |> member "text" |> to_string |> Yojson.Safe.from_string
+
+let check_curator_claims ~base_path ~personal ~admin ~worker =
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let add ledger keeper_id claim =
+    let fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim } in
+    let row : Ledger.pending_fact = { fact; claim } in
+    let assignment : Ledger.assignment = { fact; decision = Ledger.Create_claim claim } in
+    match Ledger.apply ledger ~selected:[row] [assignment] with
+    | Ok updated -> updated
+    | Error error -> Alcotest.fail (Ledger.apply_error_to_string error)
+  in
+  let save ledger =
+    match Ledger.save ~base_path ledger with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_claims reader visible =
+    let open Yojson.Safe.Util in
+    let body = world_resource_body reader "claims" in
+    Alcotest.(check string) "the claim version identifies the visible ledger"
+      (Ledger.sha256 visible) (body |> member "ledger_sha256" |> to_string);
+    Alcotest.(check (list string)) "the reader gets only its own claims"
+      (List.map snd (Ledger.claims visible))
+      (body |> member "claims" |> to_list |> List.map (fun row -> row |> member "text" |> to_string));
+    Alcotest.(check string) "a ledger has no World digest" "pending"
+      (body |> member "briefing" |> member "status" |> to_string)
+  in
+  let fleet = add Ledger.empty "fleet" "The bridge opens at five." in
+  save fleet;
+  check_claims admin fleet;
+  check_claims worker Ledger.empty;
+  let personal_claim = "The boat leaves at six." in
+  save (add fleet personal personal_claim);
+  check_claims admin fleet;
+  check_claims worker (add Ledger.empty personal personal_claim);
+  save fleet;
+  check_claims admin fleet;
+  check_claims worker Ledger.empty
+
 let check_private_index_batch ~base_path ~personal ~admin ~existing =
   let module Store = Masc.World_memory_store in
   let module View = Masc.World_memory_view in
@@ -5157,12 +5200,7 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
       in
       log.last_committed_seq, log.committed_changes_count, recent
   in
-  let log_page () =
-    let response = admin "log" in
-    let open Yojson.Safe.Util in
-    response |> member "result" |> member "contents" |> index 0
-    |> member "text" |> to_string |> Yojson.Safe.from_string
-  in
+  let log_page () = world_resource_body admin "log" in
   let original_log = visible_log () and original_page = log_page () in
   let original_count = (view personal).index_count in
   let reconcile now inputs expected_counts owner_count =
@@ -5223,6 +5261,7 @@ let test_world_memory_is_cut_for_its_reader () =
   in
   let member = session ~role:Masc_domain.Worker accounts.worker_user_id in
   let admin = session ~role:Masc_domain.Admin accounts.admin_user_id in
+  check_curator_claims ~base_path ~personal ~admin ~worker:member;
   let tells reader uri sentence =
     String_util.contains_substring (Yojson.Safe.to_string (reader uri)) sentence
   in

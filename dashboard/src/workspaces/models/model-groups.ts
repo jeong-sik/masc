@@ -50,9 +50,9 @@ function cannotWords({ ko, en }: BilingualCopy, use: StepUse): string {
     case 'job':
       return say(`${ko} 이 일을 할 수 없습니다.`, `${en} cannot do this.`)
     case 'reads_images':
-      return say(`${ko} 그림을 읽지 못합니다.`, `${en} cannot read images.`)
+      return say(`${ko} 이미지를 읽지 못합니다.`, `${en} cannot read images.`)
     case 'makes_images':
-      return say(`${ko} 그림을 만들지 못합니다.`, `${en} cannot make images.`)
+      return say(`${ko} 이미지를 만들지 못합니다.`, `${en} cannot make images.`)
   }
 }
 

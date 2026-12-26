@@ -433,7 +433,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised).toHaveLength(1)
     expect(raised[0]).toMatchObject({
       id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
-      title: '내부 작업 막힘 · 일 검증',
+      title: '내부 작업 막힘 · 작업 검증',
       href: '/models',
     })
     expect(raised[0]!.body).toContain('a (Claude), b (OpenAI)')
@@ -447,6 +447,6 @@ describe('NotificationDiffer · runtime alerts', () => {
     const openWithRelease = read(differ, 'inst-2', [withRelease], OBSERVED + 3)
     expect(openWithRelease[0]!.body).toContain('먼저 풀리는 모델: a (Claude)')
     const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
-    expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 일 검증'])
+    expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 작업 검증'])
   })
 })

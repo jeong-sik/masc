@@ -58,7 +58,7 @@ const GOAL_OUTCOMES: Readonly<Record<GoalVerificationRunStatus, JobRunOutcome>> 
 
 export const RUN_KIND_WORDS: Readonly<Record<LaneRunKind, BilingualCopy>> = {
   exact_output: { ko: '내부 작업', en: 'Internal jobs' },
-  task_verification: { ko: '일 검증', en: 'Checking work' },
+  task_verification: jobWords('verifier_exact').name,
   goal_verification: { ko: '목표 검증', en: 'Checking a goal' },
 }
 

@@ -100,7 +100,7 @@ export function jobWords(id: string): Named {
   switch (id) {
     case 'librarian_exact':
       return {
-        name: { ko: '하던 일 적어 두기', en: 'Working notes' },
+        name: { ko: '작업 요약 기록', en: 'Working notes' },
         about: { ko: 'Keeper가 하던 일을 짧게 적어 둡니다.', en: 'Notes what a Keeper is doing.' },
       }
     case 'librarian_memory':
@@ -110,12 +110,12 @@ export function jobWords(id: string): Named {
       }
     case 'workspace_memory_curator':
       return {
-        name: { ko: '함께 쓰는 기억 정리', en: 'Shared memory' },
+        name: { ko: '공유 기억 정리', en: 'Shared memory' },
         about: { ko: '모든 Keeper가 보는 기억을 다듬습니다.', en: 'Tidies the memory every Keeper reads.' },
       }
     case 'verifier_exact':
       return {
-        name: { ko: '일 검증', en: 'Checking work' },
+        name: { ko: '작업 검증', en: 'Work verification' },
         about: { ko: '끝냈다는 일을 다시 확인합니다.', en: 'Checks that finished work is done.' },
       }
     case 'hitl_auto_judge':
@@ -125,7 +125,7 @@ export function jobWords(id: string): Named {
       }
     case 'board_attention_exact':
       return {
-        name: { ko: '게시판 글 전하기', en: 'Board delivery' },
+        name: { ko: 'Board 글 전달', en: 'Board delivery' },
         about: { ko: '새 글을 어느 Keeper가 볼지 고릅니다.', en: 'Picks which Keeper should see a new post.' },
       }
     case 'candle_appraiser':
@@ -143,15 +143,15 @@ export function seatWords(seat: SeatName): { readonly name: BilingualCopy; reado
   switch (seat) {
     case 'reads_images':
       return {
-        name: { ko: '그림 읽기', en: 'Reading images' },
-        about: { ko: '그림을 못 보는 모델에게 말로 알려 줍니다.', en: 'Puts an image into words for a model that cannot see it.' },
+        name: { ko: '이미지 읽기', en: 'Reading images' },
+        about: { ko: '이미지를 읽지 못하는 모델에게 말로 알려 줍니다.', en: 'Puts an image into words for a model that cannot see it.' },
       }
     case 'makes_images':
       return {
-        name: { ko: '그림 만들기', en: 'Making images' },
+        name: { ko: '이미지 만들기', en: 'Making images' },
         about: {
-          ko: 'Keeper가 그림을 그릴 때 부릅니다. Keeper의 모델이 직접 그릴 수 있으면 그 모델이 먼저입니다.',
-          en: 'Called when a Keeper draws. The Keeper’s own model comes first when it can.',
+          ko: 'Keeper가 이미지를 생성할 때 부릅니다. Keeper의 모델이 직접 생성할 수 있으면 그 모델이 먼저입니다.',
+          en: 'Called when a Keeper generates images. The Keeper’s own model comes first when it can.',
         },
       }
   }

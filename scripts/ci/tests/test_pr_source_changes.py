@@ -47,8 +47,13 @@ class RocqInputs(unittest.TestCase):
             "proofs/suites.tsv",
             "proofs/turn_reader/TurnReaderLaws.v",
             "proofs/ci-report.jq",
+            "proofs/proof_inventory.py",
+            "proofs/verification_report.py",
+            "proofs/composition_report.py",
+            "proofs/new-control",
             "lib/turn_reader/turn_reader_laws.ml",
             "lib/masc_tui/store/tool_batch_laws.mli",
+            "lib/unregistered_laws.ml",
             "scripts/ci/tests/test_rocq_report.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
@@ -71,7 +76,7 @@ class RocqInputs(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_rocq_check([path]))
 
-    def test_one_matching_path_is_enough(self) -> None:
+    def test_release_paths_alone_cannot_establish_a_regular_document_edit(self) -> None:
         self.assertTrue(SOURCES.needs_rocq_check(["docs/a.md", "proofs/README.md"]))
         self.assertFalse(SOURCES.needs_rocq_check([]))
 
@@ -215,6 +220,8 @@ class PullRequestChecks(unittest.TestCase):
                     if not key.startswith("GIT_") and key != "STACK_JSON"}
         self.env["GIT_CONFIG_GLOBAL"] = os.devnull
         self.env["GIT_CONFIG_NOSYSTEM"] = "1"
+        self.env["GITHUB_HEAD_REF"] = "topic"
+        self.env["GITHUB_BASE_REF"] = "main"
         self.run_git("init", "-q")
         self.paths = Path(self.git) / ".git" / "pr-paths"
         self.run_git("config", "user.email", "test@example.invalid")
@@ -353,6 +360,72 @@ class PullRequestChecks(unittest.TestCase):
     def test_a_proof_change_answers_true(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
         self.assertIs(self.decision(merge)["rocq"], True)
+
+    def test_a_regular_proof_doc_edit_skips_only_the_prover(self) -> None:
+        path = "proofs/x/README.md"
+        created = self.commit(path, "original\n")
+        self.assertIs(self.decision(created)["rocq"], True)
+        edited = self.commit(path, "revised\n")
+        plan = self.decision(edited)
+        self.assertIs(plan["rocq"], False)
+        self.assertIs(plan["binary_free"], True)
+        self.assertEqual(plan["suite_since"], created)
+        self.assertEqual(self.paths.read_bytes(), b"proofs/x/README.md\0")
+        self.run_git("rm", "-q", path)
+        self.run_git("commit", "-q", "-m", "remove guide")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["rocq"], True)
+
+    def test_a_link_in_place_of_a_proof_document_still_needs_the_inventory(self) -> None:
+        path = "proofs/README.md"
+        self.commit(path, "original\n")
+        document = Path(self.git) / path
+        document.unlink()
+        document.symlink_to("../README.md")
+        self.run_git("add", path)
+        self.run_git("commit", "-q", "-m", "link guide")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["rocq"], True)
+
+    def test_a_document_edit_cannot_hide_a_deleted_extraction(self) -> None:
+        self.commit("proofs/README.md", "original\n")
+        path = "lib/demo/demo_laws.mli"
+        self.commit(path, "val agree : bool\n")
+        self.run_git("rm", "-q", path)
+        edited = self.commit("proofs/README.md", "revised\n")
+        self.assertIs(self.decision(edited)["rocq"], True)
+
+    def test_a_doc_at_the_stack_top_keeps_a_renamed_proof_in_scope(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        self.commit("proofs/README.md", "original\n")
+        base = self.commit("proofs/x/Laws.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        self.run_git("mv", "proofs/x/Laws.v", "proofs/x/Laws.md")
+        self.run_git("commit", "-q", "-m", "move proof")
+        top = self.commit("proofs/README.md", "revised\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
+        self.assertIs(self.decision(top)["rocq"], False)
+        self.assertIs(self.decision(top, stack)["rocq"], True)
+
+    def test_release_and_unknown_refs_keep_the_document_check(self) -> None:
+        self.commit("proofs/COMPOSITION.md", "original\n")
+        edited = self.commit("proofs/COMPOSITION.md", "revised\n")
+        for head, base in (("release/v1.2.3", "main"), ("topic", "release/v1.2.3"), ("", "main")):
+            with self.subTest(head=head, base=base):
+                self.env["GITHUB_HEAD_REF"] = head
+                self.env["GITHUB_BASE_REF"] = base
+                self.assertIs(self.decision(edited)["rocq"], True)
+
+    def test_a_doc_edit_at_the_top_uses_the_target_of_the_whole_stack(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.commit("proofs/README.md", "original\n")
+        self.commit("docs/summary.md", "lower layer\n")
+        top = self.commit("proofs/README.md", "revised\n")
+        self.env["GITHUB_BASE_REF"] = "feature/lower"
+        for ref, expected in (("main", False), ("release/v1.2.3", True), ("", True), (None, True)):
+            with self.subTest(ref=ref):
+                target = {"sha": base}
+                if ref is not None:
+                    target["ref"] = ref
+                stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": target})
+                self.assertIs(self.decision(top, stack)["rocq"], expected)
 
     def test_an_ordinary_source_change_answers_false(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")

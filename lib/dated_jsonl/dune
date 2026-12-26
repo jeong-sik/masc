@@ -20,6 +20,7 @@
   masc_core
   masc.config
   masc.config_dir_resolver
+  eio
   otel_metric_store
   unix
   yojson))

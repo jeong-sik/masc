@@ -931,6 +931,11 @@ type append_outcome =
   | Skipped_rotation_exhausted of { sequence_limit : int }
   | Skipped_by_append_guard
 
+let to_the_end work =
+  match Fs_compat.execution_context () with
+  | Fs_compat.Eio_fiber -> Eio.Cancel.protect work
+  | Fs_compat.Non_eio -> work ()
+
 (* Shared post-append maintenance for every append entry point: a
    best-effort byte-budget prune that never touches the current day file.
    Divergence between append paths here would give the same store two
@@ -940,10 +945,16 @@ let run_post_append_pruning_unlocked t ~(dated : Store.dated_path) =
   match t.max_bytes with
   | None -> `Kept_every_file
   | Some max_bytes ->
-    (* See byte-budget pruning is best-effort cleanup after append. *)
-    if prune_to_max_bytes_unlocked t ~max_bytes ~keep_path:dated.path > 0
-    then `Removed_files
-    else `Kept_every_file
+    (* Best-effort cleanup after the append. It lists the store and asks the
+       size of each file, so it leaves the caller's domain. The row is
+       committed by now: a caller cancelled meanwhile hears of that after the
+       append, as it did when the cleanup ran in place. *)
+    let removed =
+      to_the_end (fun () ->
+        Systhread_host.run ~label:"dated-jsonl-byte-budget" (fun () ->
+          prune_to_max_bytes_unlocked t ~max_bytes ~keep_path:dated.path))
+    in
+    if removed > 0 then `Removed_files else `Kept_every_file
 
 (* ── The facts kept in memory, on the write side ─────────
 
@@ -1695,6 +1706,51 @@ let close t =
   Fs_compat.invalidate_cached_writer dated.path
 ;;
 
+(* The files' part of a rotating append: how full today's file is, whether it is
+   moved aside first, and the row. *)
+let append_rows_rotating ~max_current_file_bytes (dated : Store.dated_path) rows =
+  let current_bytes = file_size dated.path in
+  let placement =
+    if
+      max_current_file_bytes <= 0
+      || current_bytes + String.length rows <= max_current_file_bytes
+    then Some Appended_to_current
+    else if current_bytes = 0
+    then
+      (* A single row larger than the cap: rotating an empty file out
+         would spin forever without ever accepting the row. The row
+         lands, the segment runs oversized once, and the next append
+         rotates it out. *)
+      Some Appended_to_current
+    else begin
+      let month_path = Filename.dirname dated.path in
+      let day_prefix = day_number_of_day_file_name dated.day_file in
+      match next_rotation_sequence ~month_path ~day_prefix with
+      | None -> None
+      | Some sequence -> begin
+        let segment = rotated_segment_name ~day_prefix ~sequence in
+        (* The cached writer holds the file about to be renamed. *)
+        Fs_compat.invalidate_cached_writer dated.path;
+        let target = Filename.concat month_path segment in
+        (* An incomplete listing must never allocate an existing identity.
+           A competing creation after the scan must also fail closed. *)
+        (match Fs_compat.rename_noreplace dated.path target with
+         | () -> ()
+         | exception Unix.Unix_error (error, op, _) ->
+           raise (Sys_error (Printf.sprintf "%s(%s, %s): %s"
+             op dated.path target (Unix.error_message error))));
+        Some (Appended_after_rotation { segment })
+      end
+    end
+  in
+  match placement with
+  | None ->
+    (* Nothing was renamed and nothing was written. *)
+    Skipped_rotation_exhausted { sequence_limit = max_int }
+  | Some outcome ->
+    Fs_compat.append_jsonl_rows dated.path rows;
+    outcome
+
 let append_rotating_unlocked ~on_committed t ~max_current_file_bytes
       (render_for : entry -> rendered)
   =
@@ -1702,61 +1758,28 @@ let append_rotating_unlocked ~on_committed t ~max_current_file_bytes
     let rendered = render_for entry in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
     let dated = Store.dated_path_now t.location in
-    let row_bytes = String.length rendered.rows in
-    let current_bytes = file_size dated.path in
     (* Before the rename: rotating the current file out is a change of the
        store's files too. The rows keep their order across it, so the row
        appended after it is still the newest. *)
     let before = see_kept entry in
-    let placement =
-      if
-        max_current_file_bytes <= 0
-        || current_bytes + row_bytes <= max_current_file_bytes
-      then Some Appended_to_current
-      else if current_bytes = 0
-      then
-        (* A single row larger than the cap: rotating an empty file out
-           would spin forever without ever accepting the row. The row
-           lands, the segment runs oversized once, and the next append
-           rotates it out. *)
-        Some Appended_to_current
-      else begin
-        let month_path = Filename.dirname dated.path in
-        let day_prefix = day_number_of_day_file_name dated.day_file in
-        match next_rotation_sequence ~month_path ~day_prefix with
-        | None -> None
-        | Some sequence -> begin
-          let segment = rotated_segment_name ~day_prefix ~sequence in
-          (* The cached writer holds the file about to be renamed. *)
-          Fs_compat.invalidate_cached_writer dated.path;
-          let target = Filename.concat month_path segment in
-          (* An incomplete listing must never allocate an existing identity.
-             A competing creation after the scan must also fail closed. *)
-          (match Fs_compat.rename_noreplace dated.path target with
-           | () -> ()
-           | exception Unix.Unix_error (error, op, _) ->
-             raise (Sys_error (Printf.sprintf "%s(%s, %s): %s"
-               op dated.path target (Unix.error_message error))));
-          Some (Appended_after_rotation { segment })
-        end
-      end
-    in
-    match placement with
-    | None ->
-      (* Nothing was renamed and nothing was written: the facts stand. *)
-      Skipped_rotation_exhausted { sequence_limit = max_int }
-    | Some outcome ->
-      let rotated = match outcome with
-        | Appended_after_rotation _ -> true
-        | Appended_to_current | Skipped_rotation_exhausted _ | Skipped_by_append_guard -> false
-      in
-      Fs_compat.append_jsonl_rows dated.path rendered.rows;
+    let settle ~rotated =
       settle_kept entry before (written_row ~rotated ~dated ~line:rendered.line rendered.parsed);
       on_committed ();
-      (match run_post_append_pruning_unlocked t ~dated with
-       | `Kept_every_file -> ()
-       | `Removed_files -> forget_kept entry);
-      outcome))
+      match run_post_append_pruning_unlocked t ~dated with
+      | `Kept_every_file -> ()
+      | `Removed_files -> forget_kept entry
+    in
+    let outcome =
+      Systhread_host.run ~label:"dated-jsonl-append-rotating" (fun () ->
+        append_rows_rotating ~max_current_file_bytes dated rendered.rows)
+    in
+    (match outcome with
+     | Appended_to_current -> settle ~rotated:false
+     | Appended_after_rotation _ -> settle ~rotated:true
+     | Skipped_rotation_exhausted _ | Skipped_by_append_guard ->
+       (* Nothing was written: the facts stand. *)
+       ());
+    outcome))
 
 let append_rotating_guarded ~on_committed t ~max_current_file_bytes render_for =
   let outcome = ref Skipped_by_append_guard in

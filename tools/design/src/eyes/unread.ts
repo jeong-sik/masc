@@ -63,7 +63,7 @@ const whyNot = (l: Lettered): Unread['why'] | undefined => {
   if (!l.shown) return undefined
   if (l.absent) return isCovered(l) ? undefined : 'absent'
   if (!isInked(l)) return l.filled ? 'filled' : 'clear'
-  if (l.covered !== null) return undefined
+  if (l.covered !== null || !WORD.test(l.text)) return undefined
   // A canvas sets no words that run downwards, along a path or in some kinds of capitals, so nothing tells where their letters are.
   return l.rolls ? 'rolls' : l.area ? 'over' : 'unset'
 }

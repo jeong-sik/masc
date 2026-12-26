@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designBoardPath, designQuestionLink } from '../../routes/paths'
-import { resetRouterForTests } from '../../routes/router'
+import { designAskLink, designBoardPath, designQuestionLink } from '../../routes/paths'
+import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
@@ -216,6 +216,16 @@ it('finds after a reload what was marked before, and nothing that this question 
   expect((await screen.findByLabelText<HTMLTextAreaElement>('하고 싶은 말')).value).toBe('따뜻합니다')
   expect(pressed('색')).toBe(true)
   expect(['1번, 이것', '2번, 이것', '3번, 이것'].some(pressed)).toBe(false)
+})
+
+it('opens the question that a link names by the id of the host, and says when it is closed', async () => {
+  openAt(designAskLink(board, 'slow-bread:3'))
+  await screen.findByRole('button', { name: '1번, 이것' })
+  expect(currentRoute.peek().query).toEqual({ design: 'slow-bread', round: '3' })
+  cleanup()
+
+  openAt(designAskLink(board, 'slow-bread:2'))
+  await screen.findByText('이미 닫힌 물음입니다.')
 })
 
 it('reads the studio again when asked, after a reading that failed', async () => {

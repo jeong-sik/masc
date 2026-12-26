@@ -64,6 +64,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
+import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
 import { AddonAskCard } from './addon-asks'
 import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
 import { AddonSchedulesCard } from './addon-schedules-card'
@@ -127,7 +128,7 @@ import type {
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -759,6 +760,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const musicStudioAddress = selectedActiveMusicLane && selectedInstance !== null && addonsObs.kind === 'value'
     ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
     : undefined
+  const selectedInstallation = selectedInstance !== null && addonsObs.kind === 'value'
+    ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
+    : undefined
+  const selectedDesignBoard = selectedInstallation !== undefined && addonsObs.kind === 'value'
+    && designStudioAt(addonsObs.data, selectedInstallation) !== undefined ? designBoardPath(selectedInstallation) : undefined
   const musicDiagnostic = (() => {
     if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
     if (musicCap.state === 'absent') {
@@ -1920,6 +1926,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
+              ${selectedDesignBoard !== undefined && html`<a className="btn-primary" href=${`#${selectedDesignBoard}`}>디자인 보드 열기</a>`}
               ${selectedSource && html`
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
@@ -1963,6 +1970,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
                 sending=${sendingAsks.has(key)}
+                ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
                 onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
                   setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
                 onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}

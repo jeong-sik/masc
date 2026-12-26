@@ -414,6 +414,12 @@ export interface LaneAddonAsksResponse {
   readonly asks: readonly LaneAddonAskRow[]
 }
 
+/** A place where a question can be answered, and what a link to it says. */
+export interface AskPlace {
+  readonly path: string
+  readonly label: string
+}
+
 export type ModelMetricsCachedInput = CachedInputMetric
 
 export interface ModelMetricsBucket {

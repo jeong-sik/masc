@@ -19,7 +19,7 @@ import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openStore, type DesignStore } from './design-store'
 import { designStudioAt, isTakenAway } from './design-studio'
-import { DesignWaiting } from './design-waiting'
+import { DesignAsked, DesignWaiting } from './design-waiting'
 
 /** What the screens of one board share. */
 export interface Board {
@@ -105,7 +105,8 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
 }
 
 function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['query'] }) {
-  const { design, round } = query
+  const { ask, design, round } = query
+  if (ask !== undefined) return html`<${DesignAsked} key=${ask} board=${board} ask=${ask} />`
   if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
     return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
   }

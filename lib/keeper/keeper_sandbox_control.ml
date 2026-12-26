@@ -22,9 +22,6 @@ let parse_stop_scope = Contract.parse_stop_scope
 let managed_kind = Keeper_sandbox_runtime_classify.managed_container_kind
 let turn_kind = Keeper_sandbox_runtime_classify.turn_container_kind
 
-let now_ms () =
-  int_of_float (Unix.gettimeofday () *. 1000.0)
-
 let normalize_path path =
   Keeper_alerting_path.normalize_path_for_check path
   |> Keeper_alerting_path.strip_trailing_slashes
@@ -98,22 +95,6 @@ let ensure_host_root path =
     in
     let* created = kind () in
     require_directory created
-
-(* Monotonically increasing counter to disambiguate managed containers
-   created within the same millisecond by the same process. *)
-let managed_container_counter : int Atomic.t = Atomic.make 0
-
-let managed_container_name ~(meta : keeper_meta) ~(network_mode : network_mode) =
-  let seq = Atomic.fetch_and_add managed_container_counter 1 in
-  Keeper_sandbox_container_name.make
-    (Keeper_sandbox_container_name.Docker_managed
-       { keeper_name = meta.name
-       ; network_mode
-         (* DET-OK: pid and wall-clock ms make a managed name unique per run. *)
-       ; pid = Unix.getpid ()
-       ; started_ms = now_ms ()
-       ; seq
-       })
 
 let configured_effective_network network_mode = network_mode
 
@@ -226,8 +207,10 @@ let start_managed_container
                   let uid = Unix.getuid () in
                   let gid = Unix.getgid () in
                   let container_name =
-                    Keeper_sandbox_container_name.to_string
-                      (managed_container_name ~meta ~network_mode)
+                    Keeper_sandbox_container_name.fresh_docker ~started_at:(Time_compat.now ())
+                      (Keeper_sandbox_container_name.Docker_managed
+                         { keeper_name = meta.name; network_mode })
+                    |> Keeper_sandbox_container_name.to_string
                   in
                   let argv =
                     Keeper_sandbox_runtime.docker_command_argv ()

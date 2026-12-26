@@ -135,15 +135,6 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
   ]
   @ command_argv
 
-let container_name_of meta =
-  Keeper_sandbox_container_name.make
-    (Keeper_sandbox_container_name.Docker_read
-       { keeper_name = meta.name
-         (* DET-OK: pid and wall-clock ms make a one-shot name unique per run. *)
-       ; pid = Unix.getpid ()
-       ; started_ms = int_of_float (Unix.gettimeofday () *. 1000.0)
-       })
-
 type exit_payload = Stdout | Diagnostic | Status_only
 type exits = (int * exit_payload) list
 type capture = Text of int | Bytes of { stdout_limit : int option }
@@ -433,7 +424,9 @@ let run_captured ?read_authority ?turn_sandbox_factory
           let host_root = host_playground_root ~config ~meta in
           let croot = container_root ~meta in
           let container_name =
-            Keeper_sandbox_container_name.to_string (container_name_of meta)
+            Keeper_sandbox_container_name.fresh_docker ~started_at:(Time_compat.now ())
+              (Keeper_sandbox_container_name.Docker_read { keeper_name = meta.name })
+            |> Keeper_sandbox_container_name.to_string
           in
           let uid = Unix.getuid () in
           let gid = Unix.getgid () in

@@ -19,17 +19,12 @@ type spec =
       ; base_path : string
       ; image : string
       }
-  | Docker_read of
-      { keeper_name : string
-      ; pid : int
-      ; started_ms : int
-      }
+
+type docker_launch =
+  | Docker_read of { keeper_name : string }
   | Docker_managed of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode
-      ; pid : int
-      ; started_ms : int
-      ; seq : int
       }
 
 (* apple/container [ManagedContainer.nameValid], unchanged from 1.3.1 to
@@ -138,21 +133,31 @@ let make spec =
         ; base_path_segment base_path
         ; Agent_core_sha256.hex image
         ]
-  | Docker_read { keeper_name; pid; started_ms } ->
+;;
+
+(* Docker reserves a name even for --rm while the command runs. The PID
+   separates processes, but reads in one process can start in the same
+   millisecond. Allocate their sequence here, just as for managed starts. *)
+let launch_sequence = Atomic.make 0
+
+let fresh_docker ~started_at launch =
+  let identity =
+    [ string_of_int (Unix.getpid ())
+    ; string_of_int (int_of_float (started_at *. 1000.))
+    ; string_of_int (Atomic.fetch_and_add launch_sequence 1)
+    ]
+  in
+  match launch with
+  | Docker_read { keeper_name } ->
     spell
       ~prefix:"masc-keeper-read"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
-      ~qualifiers:[ string_of_int pid; string_of_int started_ms ]
-  | Docker_managed { keeper_name; network_mode; pid; started_ms; seq } ->
+      ~qualifiers:identity
+  | Docker_managed { keeper_name; network_mode } ->
     spell
       ~prefix:"masc-keeper-managed"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
-      ~qualifiers:
-        [ Keeper_types_profile_sandbox.network_mode_to_string network_mode
-        ; string_of_int pid
-        ; string_of_int started_ms
-        ; string_of_int seq
-        ]
+      ~qualifiers:(Keeper_types_profile_sandbox.network_mode_to_string network_mode :: identity)
 ;;
 
 let to_string name = name

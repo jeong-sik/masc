@@ -1,0 +1,235 @@
+module Foundation = Design_studio_foundation
+module Laws = Design_records_laws
+module Shape = Argument_shape
+module Words = Design_studio_words
+
+type kind = Greeting | Reading | Fetching | Drawing
+type 'a question = { kind : kind; asks : (string * Yojson.Safe.t) list; answered : 'a Shape.t }
+
+let version = 1
+
+let question kind ask fields answered = { kind; asks = ("ask", `String ask) :: fields; answered }
+let kind question = question.kind
+let text question = Yojson.Safe.to_string (`Assoc question.asks)
+let line ~id question = Yojson.Safe.to_string (`Assoc (("id", `Int id) :: question.asks))
+
+let string text : Yojson.Safe.t = `String text
+let strings texts : Yojson.Safe.t = `List (List.map string texts)
+let optional key value of_value = Option.to_list (Option.map (fun value -> key, of_value value) value)
+
+(* -- Answers. -- *)
+
+type why =
+  | Bad_question
+  | Unreadable
+  | Not_applied
+  | Unsettled
+  | No_browser
+  | Browser_ended
+  | Too_heavy
+  | No_place
+  | Bytes_differ
+  | Fault
+
+type no = { why : why; say : string list }
+
+let refusal = Shape.(read (closed (
+    let+ why = need "why" (one_of [
+        "bad_question", Bad_question; "unreadable", Unreadable; "not_applied", Not_applied; "unsettled", Unsettled;
+        "no_browser", No_browser; "browser_ended", Browser_ended; "too_heavy", Too_heavy; "no_place", No_place;
+        "bytes_differ", Bytes_differ; "fault", Fault ])
+    and+ say = need "say" (many any_text) in
+    { why; say })) "a refusal")
+
+let answer line =
+  match Yojson.Safe.from_string line with
+  | exception Yojson.Json_error why -> Error why
+  | `Assoc fields ->
+    (match List.assoc_opt "id" fields, List.assoc_opt "ok" fields, List.assoc_opt "no" fields with
+     | Some (`Int id), Some answer, None -> Ok (id, Ok answer)
+     | Some (`Int id), None, Some refusal -> Ok (id, Error refusal)
+     | (Some _ | None), (Some _ | None), (Some _ | None) -> Error "it is neither an answer nor a refusal")
+  | _ -> Error "it is not an object"
+
+let read question answer = Shape.read question.answered "an answer" answer
+
+let sha = Words.sha
+let size = Shape.count
+
+(* -- Texts. -- *)
+
+type hello = { engine : string; browser : (string, string) result }
+
+let hello ~kept ~drawn ~fonts ~browser =
+  question Greeting "hello"
+    ([ "protocol", `Int version; "kept", string kept; "drawn", string drawn; "fonts", string fonts ]
+     @ optional "browser" browser string)
+    Shape.(closed (
+        that (function
+            | (engine, Some version), None -> Ok { engine; browser = Ok version }
+            | (engine, None), Some why -> Ok { engine; browser = Error why }
+            | (_, Some _), Some _ | (_, None), None -> Error "a browser is there, or there is a reason why not")
+          (let+ engine = need "engine" text and+ browser = may "browser" text and+ none = may "none" text in
+           (engine, browser), none)))
+
+let foundation written = question Reading "read" [ "text", string written ] Foundation.shape
+
+let changes written ~known =
+  let known = List.map (fun (line : Foundation.line) ->
+      `Assoc [ "key", string line.key; "sort", string (Foundation.sort_text line.sort) ]) known in
+  question Reading "changes" [ "text", string written; "known", `List known ]
+    Shape.(closed (need "changes" (many Foundation.change)))
+
+let frames written =
+  question Reading "frames" [ "frames", strings written ] Shape.(closed (need "frames" (many text)))
+
+let texts_of ~sheet ~parts =
+  [ "sheet", string sheet;
+    "parts", `List (List.map (fun { Words.part; markup } ->
+        `Assoc [ "name", string part; "text", string markup ]) parts) ]
+
+let element ~sheet ~parts mark =
+  question Reading "element" (texts_of ~sheet ~parts @ [ "mark", string mark ])
+    Shape.(closed (let+ markup = need "text" any_text and+ part = may "in" text in markup, part))
+
+type where = Before | After | First | Last
+
+let where_text = function Before -> "before" | After -> "after" | First -> "first" | Last -> "last"
+
+type edit =
+  | Swap of { inside : string option; old : string; new_ : string }
+  | Put of { markup : string; where : where; beside : string }
+  | Move of { mark : string; where : where; beside : string }
+  | Remove of string
+
+let edit_json edit : Yojson.Safe.t =
+  let there where beside = [ "where", string (where_text where); "of", string beside ] in
+  `Assoc (match edit with
+      | Swap { inside; old; new_ } -> optional "in" inside string @ [ "old", string old; "new", string new_ ]
+      | Put { markup; where; beside } -> ("put", string markup) :: there where beside
+      | Move { mark; where; beside } -> ("move", string mark) :: there where beside
+      | Remove mark -> [ "remove", string mark ])
+
+type edited = {
+  sheet : string;
+  parts : (string * string) list;
+  marks : (string * string) list;
+  touched : string list;
+}
+
+let edit ~sheet ~parts edits =
+  question Reading "edit" (texts_of ~sheet ~parts @ [ "edits", `List (List.map edit_json edits) ])
+    Shape.(
+      let part = closed (let+ name = need "name" text and+ markup = need "text" any_text in name, markup) in
+      closed (
+        let+ sheet = need "sheet" any_text and+ parts = need "parts" (many part)
+        and+ marks = need "marks" (many Design_studio_address.marks) and+ touched = need "edited" (many text) in
+        { sheet; parts; marks; touched }))
+
+(* -- Drawings. -- *)
+
+type draft = { words : Words.t; order : string list }
+
+let draft_json { words; order } = Words.to_ask words ~order
+
+let fonts draft =
+  question Fetching "fonts" [ "draft", draft_json draft ]
+    Shape.(
+      let one = closed (let+ (_ : string) = need "family" text and+ (_ : string) = need "why" any_text in ()) in
+      closed (let+ (_ : unit list) = need "missing" (many one) in ()))
+
+type shown = {
+  frame : string;
+  width : int;
+  height : int;
+  picture : string;
+  glance : string;
+  outline : string;
+  facts : string;
+}
+
+type reading = { value : Laws.share; say : string; meant : string option }
+
+type bound = {
+  promise : string;
+  house : bool;
+  low : Laws.share option;
+  high : Laws.share option;
+  readings : reading list;
+}
+
+type drawn = {
+  page : string;
+  shown : shown list;
+  bounds : bound list;
+  lacking : string list;
+  notes : string list;
+  whole : bool;
+}
+
+let share = Shape.(checked (function
+    | [ parts; whole ] -> Ok { Laws.parts; whole }
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be the parts and the whole")
+    (many (whole ~least:(- largest) ~most:largest)))
+
+let shown = Shape.(closed (
+    let+ frame = need "frame" text and+ width = need "width" size and+ height = need "height" size
+    and+ picture = need "picture" sha and+ glance = need "glance" sha and+ outline = need "outline" sha
+    and+ facts = need "facts" sha in
+    { frame; width; height; picture; glance; outline; facts }))
+
+let reading = Shape.(closed (
+    let+ value = need "value" share and+ say = need "say" any_text and+ meant = may "meant" any_text in
+    { value; say; meant }))
+
+let bound = Shape.(
+    let of_the_house = "house", true in
+    let sorts = of_the_house :: List.map (fun sort -> Foundation.sort_text sort, false) Foundation.sorts in
+    closed (
+      let+ promise = need "text" text and+ house = need "sort" (one_of sorts) and+ low = may "low" share
+      and+ high = may "high" share and+ readings = need "readings" (many reading) in
+      { promise; house; low; high; readings }))
+
+let drawn_fields = Shape.(
+    let+ page = need "page" sha and+ shown = need "frames" (many shown) and+ bounds = need "bounds" (many bound)
+    and+ lacking = need "lacking" (many any_text) and+ notes = need "notes" (many any_text)
+    and+ whole = need "whole" flag in
+    { page; shown; bounds; lacking; notes; whole })
+
+let drawn = Shape.closed drawn_fields
+
+let draw draft ~frames ~brief =
+  question Drawing "draw" [ "draft", draft_json draft; "frames", strings frames; "brief", string brief ]
+    Shape.(closed (let+ drawn, sent = as_sent drawn_fields in drawn, `Assoc sent))
+
+type changed = { key : string; because : string list; line : string }
+type difference = { changed : changed list; same : string list }
+
+let differ ~before ~after ~marks =
+  let pairs pairs : Yojson.Safe.t = `List (List.map (fun (before, after) -> strings [ before; after ]) pairs) in
+  question Reading "differ"
+    ([ "before", strings before; "after", strings after ] @ optional "marks" marks pairs)
+    Shape.(
+      let changed = closed (
+          let+ key = need "key" text and+ because = need "because" (many text) and+ line = need "say" any_text in
+          { key; because; line }) in
+      closed (
+        let+ changed = need "changes" (many changed) and+ same = need "same" (many any_text) in
+        { changed; same }))
+
+type picture = { bytes : string; across : int; down : int; says : string list }
+
+let picture says = Shape.(closed (
+    let+ bytes = need "picture" sha and+ across = need "width" size and+ down = need "height" size and+ says = says in
+    { bytes; across; down; says }))
+
+let look draft ~frame ~at ~scale =
+  question Drawing "look"
+    ([ "draft", draft_json draft; "frame", string frame ] @ optional "at" at string @ [ "scale", `Int scale ])
+    (picture Shape.(need "say" (many any_text)))
+
+let beside cells =
+  let cell (label, { bytes; across; down; says = _ }) : Yojson.Safe.t =
+    `Assoc [ "label", string label; "picture", string bytes; "width", `Int across; "height", `Int down ] in
+  question Drawing "beside" [ "cells", `List (List.map cell cells) ]
+    (picture Shape.(let+ () = nothing in []))

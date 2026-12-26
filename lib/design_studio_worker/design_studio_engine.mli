@@ -1,0 +1,44 @@
+(** The engine that runs beside the worker. It is started with the first
+    question, and again when it has ended. Questions are answered in any order,
+    except for those that need the browser: one of them is asked at a time. A
+    question that is open already is not asked a second time.
+
+    When the engine ends under an open question, the question is asked once more.
+    One that stays open too long ends the engine. *)
+
+module Protocol = Design_studio_protocol
+
+type t
+
+val create :
+  sw:Eio.Switch.t -> sleep:(float -> unit) -> start:(unit -> (Line_program.t, string) result) ->
+  hello:Protocol.hello Protocol.question -> t
+(** Its fibers end with the switch. *)
+
+(** Why there is no answer. *)
+type trouble =
+  | Not_here of string  (** Node or the engine is missing, or does not start. *)
+  | Refused of Protocol.no
+  | Starting  (** Whoever asked did not wait until it was there. *)
+  | Not_yet  (** Whoever asked did not wait until it had answered. *)
+  | Took_too_long of float  (** The engine was ended after so many seconds. *)
+  | Broke_off of string  (** The engine ended twice under it. *)
+  | Another_build of string  (** It answers in a way that this worker does not know. *)
+
+(** Two drawings are held against each other only when the same ones made both. *)
+type maker = { engine : string; browser : string }
+
+val after : t -> float -> unit Eio.Promise.t Lazy.t
+(** So many seconds from when somebody first waits for it. *)
+
+val ask : t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, trouble) result
+(** The answer is waited for until then, whatever the engine is busy with, its
+    start included. The question goes on after that. *)
+
+val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
+(** A question that needs the browser, and who answered it. The answer is waited
+    for until it is there. Without a browser the engine is started again:
+    somebody may have installed one. *)
+
+val stop : t -> unit
+(** Ends the engine, which takes its browser with it. *)

@@ -14,11 +14,13 @@
  (flags (:standard -open Masc_sqlite3))
  (libraries
   digestif
+  eio
   masc.addon_database
   masc.addon_records
   masc.argument_shape
   masc.design_lines_laws
   masc.design_records_laws
+  masc.line_program
   masc.sqlite_file
   masc.string_util
   masc.studio_arrangement_laws

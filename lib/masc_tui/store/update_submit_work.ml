@@ -92,9 +92,10 @@ let create_task (form : Form.t) =
     |> String.split_on_char '\n'
     |> List.filter_map task_item
   in
-  Form.post form
-    (Cmd.Post_task_create
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_task_create
        {
+         modal_submission_id;
          title = Form.text form "task_title";
          priority = Option.value priority ~default:default_task_priority;
          description = Form.optional_text form "task_description";

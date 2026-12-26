@@ -416,6 +416,7 @@ type post_request =
       hostname : string option;
     }
   | Post_task_create of {
+      modal_submission_id : int;
       title : string;
       priority : int;
       description : string option;

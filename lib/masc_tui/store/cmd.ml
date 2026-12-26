@@ -397,6 +397,7 @@ type post_request =
       hostname : string option;
     }
   | Post_task_create of {
+      modal_submission_id : int;
       title : string;
       priority : int;
       description : string option;
@@ -1309,7 +1310,7 @@ let post_request_body = function
   | Post_github_token { token; hostname; _ } ->
       Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
   | Post_task_create
-      { title; priority; description; goal_id; completion_contract; required_evidence;
+      { modal_submission_id = _; title; priority; description; goal_id; completion_contract; required_evidence;
         expected_workspace } ->
       let arguments =
         Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id

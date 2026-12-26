@@ -1891,9 +1891,11 @@ let test_per_keeper_projections_hide_due_unauthorized_schedule_metadata () =
   check int "admin turn waiting_count is 0" 0 admin_turn.waiting_count;
   check int "admin turn state_holding_count is 0" 0 admin_turn.state_holding_count;
   check (list (pair string int)) "admin turn sources is empty" [] admin_turn.sources;
-  check bool "admin turn since is None" true (Option.is_none admin_turn.since);
+  let head_times (turn : W.keeper_turn_waiting) =
+    List.map (fun (head : W.waiting_row) -> head.since) turn.waiting_heads
+  in
+  check (list (option (float 0.0))) "admin has no waiting heads" [] (head_times admin_turn);
   check bool "admin turn due_at is None" true (Option.is_none admin_turn.due_at);
-  check int "admin turn waiting_heads is empty" 0 (List.length admin_turn.waiting_heads);
   (* Owner can read [private]: all three projections observe the due wait. *)
   let owner_http = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:"shared" in
   let owner_shared =
@@ -1921,7 +1923,8 @@ let test_per_keeper_projections_hide_due_unauthorized_schedule_metadata () =
    | W.Idle | W.Busy | W.Deferred -> fail "owner turn state must be Waiting");
   check int "owner turn waiting_count is 1" 1 owner_turn.waiting_count;
   check int "owner turn state_holding_count is 1" 1 owner_turn.state_holding_count;
-  check (option (float 0.0)) "owner turn since is 200.0" (Some 200.0) owner_turn.since;
+  check (list (option (float 0.0))) "owner sees the due schedule's wait"
+    [ Some 200.0 ] (head_times owner_turn);
   check (option (float 0.0)) "owner turn due_at is 200.0" (Some 200.0) owner_turn.due_at
 ;;
 

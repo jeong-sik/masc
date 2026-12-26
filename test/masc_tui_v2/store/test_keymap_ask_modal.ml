@@ -39,19 +39,19 @@ let find_ask_post cmds =
       | _ -> None)
     cmds
 
-let test_part1_ask_modal_and_honest_surfaces () =
+let m_with_asks asks =
   let base = populated_model () in
+  {
+    base with
+    nav = { base.nav with workspace = Nav.Pulse; overlay = None; inspector = None };
+    work =
+      Work_store.empty
+      |> Work_store.apply_asks ~observed_at:t0 asks;
+  }
+  |> Model.rebuild_attention
+
+let test_part1_ask_modal_and_honest_surfaces () =
   let single_ask = mk_single_ask () in
-  let m_with_asks asks =
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Pulse; overlay = None; inspector = None };
-      work =
-        Work_store.empty
-        |> Work_store.apply_asks ~observed_at:t0 asks;
-    }
-    |> Model.rebuild_attention
-  in
   let m0 = m_with_asks [ single_ask ] in
 
   (* 1. Y (Fast_approve_top) on Ask opens Ask_answer modal, NEVER blindly submits choice 1 *)
@@ -226,7 +226,8 @@ let test_part1_ask_modal_and_honest_surfaces () =
          &&
          (match Ask_modal_draft.ask_modal_current_question am with
          | Some q ->
-             String.equal (Ask_modal_draft.ask_question_draft_for am q).free_text
+             String.equal
+               (Ask_modal_draft.ask_question_draft_for m_ft_esc am q).free_text
                "한글780"
          | None -> false)
      | None -> false);
@@ -286,7 +287,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
      | Some am ->
          (not am.submitting)
          && Option.is_some am.error
-         && (match Ask_modal_draft.ask_modal_build_answers am with
+         && (match Ask_modal_draft.ask_modal_build_answers m_all_err am with
             | Ok ans ->
                 ans
                 = [
@@ -438,11 +439,11 @@ let test_part1_ask_modal_and_honest_surfaces () =
           (Printf.sprintf "hotkey '%s' moves cursor to choice index %d" ch_s idx)
           idx am.cursor;
         let q = List.hd full_alpha_ask.questions in
-        let d = Ask_modal_draft.ask_question_draft_for am q in
-        Alcotest.(check (list string))
+        Alcotest.(check bool)
           (Printf.sprintf "hotkey '%s' selects ch-%02d" ch_s idx)
-          [ Printf.sprintf "ch-%02d" idx ]
-          d.choice_ids
+          true
+          (Ask_modal_draft.ask_question_response m_sel am q
+           = Some (Wire_approvals.Ask_chose [ Printf.sprintf "ch-%02d" idx ]))
     | None -> Alcotest.fail "expected ask_modal open"
   done;
   (* Pressing 'g' moves cursor to 0 (Move Home) without colliding with any advertised choice letter *)
@@ -470,10 +471,205 @@ let test_part1_ask_modal_and_honest_surfaces () =
         (answers = [ ("q-many", Wire_approvals.Ask_chose [ "r-7" ]) ])
   | None -> Alcotest.fail "expected Post_ask_answer for choice #7"
 
+(* From here on each case looks at the answers that [Ctrl+Enter] sends, or at the
+   answers the model keeps. *)
+
+let press m keys = fst (step_keys m keys)
+let escape = mk_key Keymap.Input.Escape
+let ctrl_enter = mk_key ~ctrl:true Keymap.Input.Enter
+
+(* [Alt+Y] opens the question that waits, also where a text field has the focus. *)
+let open_ask m = press m [ char_key ~alt:true "y" ]
+
+let write text =
+  (char_key "i" :: List.init (String.length text) (fun i -> char_key (String.make 1 text.[i])))
+  @ [ escape ]
+
+let answers =
+  let response ppf = function
+    | Wire_approvals.Ask_chose ids ->
+        Format.fprintf ppf "chose %s" (String.concat "+" ids)
+    | Wire_approvals.Ask_wrote text -> Format.fprintf ppf "wrote %S" text
+    | Wire_approvals.Ask_skipped -> Format.pp_print_string ppf "skipped"
+  in
+  Alcotest.(option (list (pair string (testable response ( = )))))
+
+let check_sent label expected m =
+  let sent =
+    Option.map (fun (_, _, sent) -> sent) (find_ask_post (snd (step m ctrl_enter)))
+  in
+  Alcotest.check answers label expected sent
+
+(* A choice, two choices and a text. *)
+let unsent_answers =
+  [ ("q1", Wire_approvals.Ask_chose [ "prod" ])
+  ; ("q2", Wire_approvals.Ask_chose [ "lint"; "smoke" ])
+  ; ("q3", Wire_approvals.Ask_wrote "after 6")
+  ]
+
+let with_unsent_answers () =
+  press
+    (open_ask (m_with_asks [ mk_multi_question_ask () ]))
+    ([ char_key "b"; char_key "]"; char_key "a"; char_key "c"; char_key "]" ]
+     @ write "after 6")
+
+let ask_answer_reply result (m : Model.t) =
+  fst
+    (Update.step ~now:t0 m
+       (Msg.Http_reply
+          { epoch = m.epoch
+          ; reply =
+              Msg.Reply_work_mutation
+                { label = Say.literal "Ask answer"
+                ; attention_id = Some "ask:ask-multi-q"
+                ; decision_kind = Some Work_store.Decision_ask_answered
+                ; target_id = Some "ask-multi-q"
+                ; keeper = Some "alpha"
+                ; result
+                }
+          }))
+
+let signed_in session m =
+  fst (Update_session.apply_auth_session_transition ~now:t0 ~next_session:session m)
+
+let server_goes_away_and_comes_back m =
+  let health result (m : Model.t) =
+    fst
+      (Update.step ~now:t0 m (Msg.Server_health_result { epoch = m.epoch; result }))
+  in
+  let running =
+    match
+      Wire_common.decode_server_health
+        (`Assoc
+           [ ("server", `String "masc")
+           ; ("version", `String "fixture")
+           ; ("account_mode", `String "multi_account")
+           ; ("ready", `Bool true)
+           ])
+    with
+    | Ok health -> health
+    | Error detail -> Alcotest.fail detail
+  in
+  m
+  |> health
+       (Error (Msg.startup_probe_error (Msg.Transport Health.Connect_refused)))
+  |> health (Ok running)
+  |> signed_in Rbac.admin_session
+
+let test_answers_outlive_their_window () =
+  List.iter
+    (fun (label, close) ->
+      let closed : Model.t = close (with_unsent_answers ()) in
+      Alcotest.(check bool) (label ^ " closed the window") false
+        (Option.equal Nav.equal_overlay closed.nav.overlay (Some Nav.Ask_answer));
+      check_sent label (Some unsent_answers) (open_ask closed))
+    [ ("[Esc]", fun m -> press m [ escape ])
+    ; ("the palette", fun m -> press m [ char_key ~ctrl:true "k"; escape ])
+    ; ("the way to the chat", fun m -> press m [ char_key ~shift:true "C" ])
+    ; ("a server that went away", server_goes_away_and_comes_back)
+    ; ( "an answer that failed after its window closed"
+      , fun m ->
+          press m [ ctrl_enter; escape ]
+          |> ask_answer_reply (Error (Msg.Transport Health.Timeout)) )
+    ]
+
+let test_answers_go_when_they_are_over () =
+  let check_none label (m : Model.t) =
+    Alcotest.(check bool) label true (Model.Ask_draft_map.is_empty m.ask_drafts)
+  in
+  check_none "the server has them"
+    (press (with_unsent_answers ()) [ ctrl_enter; escape ]
+     |> ask_answer_reply (Ok ()));
+  let another_admin =
+    Rbac.Signed_in
+      { principal = { kind = Rbac.Human; id = "another-admin" }
+      ; role = Rbac.Admin
+      ; binding = { kind = Rbac.Session; id = "another-session" }
+      ; auth_methods = Rbac.default_auth_methods
+      }
+  in
+  check_none "another person signs in"
+    (signed_in another_admin (with_unsent_answers ()))
+
+(* An Add-on names its questions itself, so its name can be one a Keeper has. *)
+let test_a_question_of_the_same_name_is_another_question () =
+  let ask = mk_single_ask ~ask_id:"setup" () in
+  let addon_ask : Wire_lane_addons.lane_addon_ask_row =
+    { declaration_id = "decl-browser"
+    ; title = "Browser"
+    ; ask_id = ask.ask_id
+    ; asked_at = ask.asked_at
+    ; context = None
+    ; study = None
+    ; asked_for = None
+    ; questions = ask.questions
+    ; resolution = Wire_approvals.Ask_open
+    }
+  in
+  let ready (m : Model.t) =
+    Option.bind m.ask_modal (fun modal ->
+        Result.to_option (Ask_modal_draft.ask_modal_build_answers m modal))
+  in
+  let answered = press (open_ask (m_with_asks [ ask ])) [ char_key "b"; escape ] in
+  Alcotest.check answers "the Add-on's question has no answer" None
+    (ready
+       (Ask_modal_draft.ask_modal_open answered
+          (Ask_modal_draft.ask_modal_for_lane_addon ~lang:answered.lang addon_ask)));
+  Alcotest.check answers "the Keeper's question has its own"
+    (Some [ ("q-deploy", Wire_approvals.Ask_chose [ "full" ]) ])
+    (ready (open_ask answered))
+
+let test_only_what_is_marked_is_sent () =
+  let several = mk_multi_question_ask () in
+  let ask =
+    { several with
+      ask_id = "ask-gates"
+    ; questions =
+        List.filter
+          (fun (q : Wire_approvals.ask_question) -> String.equal q.question_id "q2")
+          several.questions
+    }
+  in
+  let opened = open_ask (m_with_asks [ ask ]) in
+  let a = char_key "a" and b = char_key "b" and space = char_key " " in
+  let skip = [ mk_key Keymap.Input.End; space ] in
+  List.iter
+    (fun (label, keys, expected) ->
+      check_sent label
+        (Option.map (fun response -> [ ("q2", response) ]) expected)
+        (press opened keys))
+    [ ( "a choice after a text took the place of two"
+      , [ a; b ] @ write "x" @ [ a ]
+      , Some (Wire_approvals.Ask_chose [ "lint" ]) )
+    ; ( "a choice after a skip took the place of two"
+      , [ a; b ] @ skip @ [ a ]
+      , Some (Wire_approvals.Ask_chose [ "lint" ]) )
+    ; ( "two choices under a skip that is taken back"
+      , [ a; b ] @ skip @ [ space ]
+      , Some (Wire_approvals.Ask_chose [ "lint"; "unit" ]) )
+    ; ( "a text under a skip that is taken back"
+      , (a :: write "x") @ skip @ [ space ]
+      , Some (Wire_approvals.Ask_wrote "x") )
+    ; ( "a text under a choice that is taken back"
+      , write "x" @ [ a; a ]
+      , Some (Wire_approvals.Ask_wrote "x") )
+    ; ( "a text that is erased after it took the place of a choice"
+      , [ a; char_key "i"; char_key "x"; mk_key Keymap.Input.Backspace; escape ]
+      , None )
+    ]
+
 let suites =
   [ ( "ask_modal"
     , [ Alcotest.test_case
             "Part 1: Ask Answer Modal (single/multi-select, multi-q, UTF-8 free-text, skip, live guard, entry points)"
             `Quick test_part1_ask_modal_and_honest_surfaces
+      ; Alcotest.test_case "answers outlive their window" `Quick
+          test_answers_outlive_their_window
+      ; Alcotest.test_case "answers go when they are over" `Quick
+          test_answers_go_when_they_are_over
+      ; Alcotest.test_case "a question of the same name is another question" `Quick
+          test_a_question_of_the_same_name_is_another_question
+      ; Alcotest.test_case "only what is marked is sent" `Quick
+          test_only_what_is_marked_is_sent
       ] )
   ]

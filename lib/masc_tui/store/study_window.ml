@@ -39,8 +39,7 @@ let next_question (m : Model.t) =
   match m.ask_modal with
   | Some ({ lane_addon_declaration_id = Some owner; editing_free_text = false;
             submitting = false; error = None; _ } as modal)
-    when Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer)
-         && not (Ask_modal_draft.escape_discards_draft modal) ->
+    when Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer) ->
       let rows = waiting m in
       let here (ask : Wire_lane_addons.lane_addon_ask_row) =
         String.equal ask.declaration_id owner && String.equal ask.ask_id modal.ask.ask_id in
@@ -53,19 +52,19 @@ let next_question (m : Model.t) =
         match after with Some _ -> after | None -> before)
   | Some _ | None -> None
 
-let frame (m : Model.t) ask_modal =
+let frame (m : Model.t) =
   let nav =
     { m.nav with overlay = Some Nav.Ask_answer; return_overlay = None;
                  filter_focused = false; sidebar_focused = false }
   in
-  { m with nav; inline_modal = None; ask_modal;
+  { m with nav; inline_modal = None; ask_modal = None;
            drafts = Drafts.set_focus false m.drafts;
            config = Config_store.cancel_edit_field m.config }
 
 let show_question row (m : Model.t) =
   let modal = Ask_modal_draft.ask_modal_for_lane_addon ~lang:m.lang row in
   let runtime = { m.runtime with study_session = Study_session.leave m.runtime.study_session } in
-  frame { m with runtime } (Some modal), []
+  Ask_modal_draft.ask_modal_open (frame { m with runtime }) modal, []
 
 let apply (m : Model.t) (study_session, read) =
   let cmd request = Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_study request } in
@@ -77,9 +76,12 @@ let show query (m : Model.t) =
   | Rbac.Denied _ -> m, []
   | Rbac.Allowed ->
       let session, request = Study_session.open_sheet query m.runtime.study_session in
-      apply (frame m None) (session, Some request)
+      apply (frame m) (session, Some request)
 
 let recorded ~declaration_id ~ask_id (m : Model.t) =
+  let m =
+    Ask_modal_draft.forget_ask ~lane_addon_declaration_id:(Some declaration_id) ~ask_id m
+  in
   let keep (row : Wire_lane_addons.lane_addon_ask_row) =
     not (String.equal declaration_id row.declaration_id && String.equal ask_id row.ask_id)
   in
@@ -106,8 +108,8 @@ let recovery (m : Model.t) =
       else Unavailable
   | Some _ | None -> Unavailable
 
-(* A transport failure can arrive after the write. Keep the draft in its
-   modal until this exact installation and question turn up as answered. *)
+(* A transport failure can arrive after the write. Keep the window open
+   until this exact installation and question turn up as answered. *)
 let check_record (m : Model.t) =
   match recovery m, m.ask_modal with
   | Check_record, Some ({ lane_addon_declaration_id = Some declaration_id; _ } as modal) ->

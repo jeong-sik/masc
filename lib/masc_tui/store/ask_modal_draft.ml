@@ -1,19 +1,6 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let equal_ask_answer_mode a b =
-  match a, b with
-  | Model.Ask_mode_unanswered, Model.Ask_mode_unanswered
-  | Model.Ask_mode_choices, Model.Ask_mode_choices
-  | Model.Ask_mode_free_text, Model.Ask_mode_free_text
-  | Model.Ask_mode_skipped, Model.Ask_mode_skipped ->
-      true
-  | Model.Ask_mode_unanswered, (Model.Ask_mode_choices | Model.Ask_mode_free_text | Model.Ask_mode_skipped)
-  | Model.Ask_mode_choices, (Model.Ask_mode_unanswered | Model.Ask_mode_free_text | Model.Ask_mode_skipped)
-  | Model.Ask_mode_free_text, (Model.Ask_mode_unanswered | Model.Ask_mode_choices | Model.Ask_mode_skipped)
-  | Model.Ask_mode_skipped, (Model.Ask_mode_unanswered | Model.Ask_mode_choices | Model.Ask_mode_free_text) ->
-      false
-
 let equal_ask_live_status a b =
   match a, b with
   | Model.Ask_live_open, Model.Ask_live_open
@@ -43,10 +30,10 @@ let ask_choice_index_of_char ch =
 
 let empty_ask_question_draft : Model.ask_question_draft =
   {
-    Model.choice_ids = [];
+    Model.mode = Model.Ask_mode_choices [];
+    skipped = false;
     free_text = "";
     free_text_cursor = 0;
-    mode = Model.Ask_mode_unanswered;
   }
 
 let ask_modal_rows (q : Wire_approvals.ask_question) : Model.ask_modal_row list =
@@ -66,43 +53,51 @@ let ask_modal_current_row (modal : Model.ask_modal) : Model.ask_modal_row option
       let rows = ask_modal_rows q in
       List.nth_opt rows (Text_util.clamp_index (List.length rows) modal.Model.cursor)
 
-let ask_question_draft_for (modal : Model.ask_modal) (q : Wire_approvals.ask_question) :
-    Model.ask_question_draft =
-  match Model.Ask_draft_map.find_opt (modal.Model.ask.ask_id, q.question_id) modal.Model.per_question with
+let ask_draft_key (modal : Model.ask_modal) (q : Wire_approvals.ask_question) :
+    Model.Ask_draft_key.t =
+  {
+    lane_addon_declaration_id = modal.Model.lane_addon_declaration_id;
+    ask_id = modal.Model.ask.ask_id;
+    question_id = q.question_id;
+  }
+
+let ask_question_draft_for (m : Model.t) (modal : Model.ask_modal)
+    (q : Wire_approvals.ask_question) : Model.ask_question_draft =
+  match Model.Ask_draft_map.find_opt (ask_draft_key modal q) m.Model.ask_drafts with
   | Some d -> d
   | None -> empty_ask_question_draft
 
-let ask_question_response (modal : Model.ask_modal) (q : Wire_approvals.ask_question) :
-    Wire_approvals.ask_response option =
-  let d = ask_question_draft_for modal q in
-  match d.Model.mode with
-  | Model.Ask_mode_choices ->
-      if d.Model.choice_ids = [] then None
-      else Some (Wire_approvals.Ask_chose d.Model.choice_ids)
-  | Model.Ask_mode_free_text ->
-      let trimmed = String.trim d.Model.free_text in
-      if String.equal trimmed "" then None
-      else Some (Wire_approvals.Ask_wrote trimmed)
-  | Model.Ask_mode_skipped -> Some Wire_approvals.Ask_skipped
-  | Model.Ask_mode_unanswered -> None
+let has_text (d : Model.ask_question_draft) =
+  not (String.equal (String.trim d.Model.free_text) "")
 
-let ask_modal_all_answered (modal : Model.ask_modal) =
+let answer_of_draft (d : Model.ask_question_draft) :
+    Wire_approvals.ask_response option =
+  if d.Model.skipped then Some Wire_approvals.Ask_skipped
+  else
+    match d.Model.mode with
+    | Model.Ask_mode_choices [] -> None
+    | Model.Ask_mode_choices picked -> Some (Wire_approvals.Ask_chose picked)
+    | Model.Ask_mode_free_text ->
+        if has_text d then
+          Some (Wire_approvals.Ask_wrote (String.trim d.Model.free_text))
+        else None
+
+let ask_question_response (m : Model.t) (modal : Model.ask_modal)
+    (q : Wire_approvals.ask_question) : Wire_approvals.ask_response option =
+  answer_of_draft (ask_question_draft_for m modal q)
+
+let ask_modal_all_answered (m : Model.t) (modal : Model.ask_modal) =
   modal.Model.ask.questions <> []
   && List.for_all
-       (fun q -> Option.is_some (ask_question_response modal q))
+       (fun q -> Option.is_some (ask_question_response m modal q))
        modal.Model.ask.questions
 
-let escape_discards_draft (modal : Model.ask_modal) =
-  Option.is_some modal.lane_addon_declaration_id && not modal.editing_free_text
-  && List.exists (fun question -> Option.is_some (ask_question_response modal question))
-       modal.ask.questions
-
-let ask_modal_build_answers (modal : Model.ask_modal) =
+let ask_modal_build_answers (m : Model.t) (modal : Model.ask_modal) =
   let rec loop idx acc = function
     | [] ->
         if acc = [] then Error 0 else Ok (List.rev acc)
     | (q : Wire_approvals.ask_question) :: rest -> (
-        match ask_question_response modal q with
+        match ask_question_response m modal q with
         | Some resp -> loop (idx + 1) ((q.question_id, resp) :: acc) rest
         | None -> Error idx)
   in
@@ -145,32 +140,14 @@ let ask_live_status (m : Model.t) (modal : Model.ask_modal) =
       then Model.Ask_live_open
       else Model.Ask_live_closed
 
-let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Model.ask_modal =
-  let per_question, cursor =
-    match preselect_choice_1based, ask.questions with
-    | Some n, q :: _ when n >= 1 -> (
-        match List.nth_opt q.choices (n - 1) with
-        | Some ch ->
-            let draft =
-              {
-                empty_ask_question_draft with
-                Model.choice_ids = [ ch.choice_id ];
-                mode = Model.Ask_mode_choices;
-              }
-            in
-            ( Model.Ask_draft_map.singleton (ask.ask_id, q.question_id) draft
-            , n - 1 )
-        | None -> (Model.Ask_draft_map.empty, 0))
-    | Some _, _ | None, _ -> (Model.Ask_draft_map.empty, 0)
-  in
+let ask_modal_for (ask : Wire_approvals.ask_row) : Model.ask_modal =
   {
     ask;
     Model.lane_addon_declaration_id = None;
     opens_study = false;
     Model.question_idx = 0;
-    cursor;
+    Model.cursor = 0;
     Model.prompt_scroll = 0;
-    per_question;
     Model.editing_free_text = false;
     Model.submitting = false;
     Model.error = None;
@@ -222,17 +199,32 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
     Model.lane_addon_declaration_id = Some row.declaration_id;
     opens_study = Option.is_some row.study }
 
-let with_current_ask_draft f (modal : Model.ask_modal) : Model.ask_modal =
+(* Shows [modal] and changes the answer to its question. *)
+let with_current_ask_draft f (m : Model.t) (modal : Model.ask_modal) : Model.t =
+  let m = { m with Model.ask_modal = Some modal } in
   match ask_modal_current_question modal with
-  | None -> modal
+  | None -> m
   | Some q ->
-      let key = (modal.Model.ask.ask_id, q.question_id) in
-      let prev = ask_question_draft_for modal q in
-      let next = f q prev in
+      let draft = f q (ask_question_draft_for m modal q) in
       {
-        modal with
-        Model.per_question = Model.Ask_draft_map.add key next modal.Model.per_question;
+        m with
+        Model.ask_drafts =
+          Model.Ask_draft_map.add (ask_draft_key modal q) draft m.Model.ask_drafts;
       }
+
+let forget_ask ~lane_addon_declaration_id ~ask_id (m : Model.t) : Model.t =
+  let is_of_ask (key : Model.Ask_draft_key.t) =
+    String.equal key.ask_id ask_id
+    && Option.equal String.equal key.lane_addon_declaration_id
+         lane_addon_declaration_id
+  in
+  {
+    m with
+    Model.ask_drafts =
+      Model.Ask_draft_map.filter
+        (fun key _ -> not (is_of_ask key))
+        m.Model.ask_drafts;
+  }
 
 let ask_modal_set_cursor idx (modal : Model.ask_modal) : Model.ask_modal =
   match ask_modal_current_question modal with
@@ -291,7 +283,8 @@ let ask_modal_prompt_markdown ~compact (ask : Wire_approvals.ask_row)
     | Some c -> main ^ "\n\n> " ^ c
     | None -> main
 
-let ask_modal_select_question idx (modal : Model.ask_modal) : Model.ask_modal =
+let ask_modal_select_question (m : Model.t) idx (modal : Model.ask_modal) :
+    Model.ask_modal =
   let n = List.length modal.Model.ask.questions in
   if n <= 0 then modal
   else
@@ -300,24 +293,16 @@ let ask_modal_select_question idx (modal : Model.ask_modal) : Model.ask_modal =
       match List.nth_opt modal.Model.ask.questions question_idx with
       | None -> 0
       | Some q -> (
-          let d = ask_question_draft_for modal q in
-          match d.Model.mode with
-          | Model.Ask_mode_choices -> (
-              match d.Model.choice_ids with
-              | first_id :: _ ->
-                  let rec find i = function
-                    | [] -> 0
-                    | (ch : Wire_approvals.ask_choice) :: rest ->
-                        if String.equal ch.choice_id first_id then i
-                        else find (i + 1) rest
-                  in
-                  find 0 q.choices
-              | [] -> 0)
-          | Model.Ask_mode_free_text when q.allow_free_text -> List.length q.choices
-          | Model.Ask_mode_free_text -> 0
-          | Model.Ask_mode_skipped ->
+          match ask_question_response m modal q with
+          | Some (Wire_approvals.Ask_chose ids) ->
+              let is_chosen (ch : Wire_approvals.ask_choice) =
+                List.exists (String.equal ch.choice_id) ids
+              in
+              Option.value ~default:0 (List.find_index is_chosen q.choices)
+          | Some (Wire_approvals.Ask_wrote _) -> List.length q.choices
+          | Some Wire_approvals.Ask_skipped ->
               List.length q.choices + if q.allow_free_text then 1 else 0
-          | Model.Ask_mode_unanswered -> 0)
+          | None -> 0)
     in
     {
       modal with
@@ -327,13 +312,14 @@ let ask_modal_select_question idx (modal : Model.ask_modal) : Model.ask_modal =
       Model.editing_free_text = false;
     }
 
-let ask_modal_step_question ~delta (modal : Model.ask_modal) : Model.ask_modal =
+let ask_modal_step_question ~delta (m : Model.t) (modal : Model.ask_modal) :
+    Model.ask_modal =
   let n = List.length modal.Model.ask.questions in
   if n <= 1 then modal
   else
     let raw = (modal.Model.question_idx + delta) mod n in
     let idx = if raw < 0 then raw + n else raw in
-    ask_modal_select_question idx modal
+    ask_modal_select_question m idx modal
 
 let ask_modal_set_editing_free_text editing (modal : Model.ask_modal) : Model.ask_modal =
   if not editing then { modal with Model.editing_free_text = false }
@@ -347,75 +333,67 @@ let ask_modal_set_editing_free_text editing (modal : Model.ask_modal) : Model.as
 let ask_modal_enter_free_text (modal : Model.ask_modal) : Model.ask_modal =
   ask_modal_set_editing_free_text true modal
 
-let ask_modal_toggle_or_select_choice choice_idx (modal : Model.ask_modal) : Model.ask_modal =
-  match ask_modal_current_question modal with
-  | None -> modal
-  | Some q -> (
-      match List.nth_opt q.choices choice_idx with
-      | None -> modal
-      | Some ch ->
-          let modal1 =
-            { modal with Model.cursor = choice_idx; editing_free_text = false }
+let ask_modal_toggle_or_select_choice choice_idx (m : Model.t)
+    (modal : Model.ask_modal) : Model.t =
+  let pressed =
+    Option.bind (ask_modal_current_question modal)
+      (fun (q : Wire_approvals.ask_question) -> List.nth_opt q.choices choice_idx)
+  in
+  match pressed with
+  | None -> m
+  | Some pressed ->
+      with_current_ask_draft
+        (fun (q : Wire_approvals.ask_question) d ->
+          let picked =
+            match q.mode with
+            | Wire_approvals.Ask_single -> [ pressed.choice_id ]
+            | Wire_approvals.Ask_multi ->
+                (* From what is marked: a choice that a text or a skip replaced
+                   is not part of the answer any more. *)
+                let marked =
+                  match answer_of_draft d with
+                  | Some (Wire_approvals.Ask_chose ids) -> ids
+                  | Some (Wire_approvals.Ask_wrote _ | Wire_approvals.Ask_skipped)
+                  | None ->
+                      []
+                in
+                List.filter_map
+                  (fun (c : Wire_approvals.ask_choice) ->
+                    let was_marked = List.exists (String.equal c.choice_id) marked in
+                    let is_marked =
+                      if String.equal c.choice_id pressed.choice_id then
+                        not was_marked
+                      else was_marked
+                    in
+                    if is_marked then Some c.choice_id else None)
+                  q.choices
           in
-          with_current_ask_draft
-            (fun (q : Wire_approvals.ask_question) d ->
-              match q.mode with
-              | Wire_approvals.Ask_single ->
-                  {
-                    d with
-                    Model.choice_ids = [ ch.choice_id ];
-                    mode = Model.Ask_mode_choices;
-                  }
-              | Wire_approvals.Ask_multi ->
-                  let already =
-                    List.exists (String.equal ch.choice_id) d.Model.choice_ids
-                  in
-                  let next_set =
-                    if already then
-                      List.filter
-                        (fun id -> not (String.equal id ch.choice_id))
-                        d.Model.choice_ids
-                    else ch.choice_id :: d.Model.choice_ids
-                  in
-                  (* Keep canonical choice order from q.choices *)
-                  let choice_ids =
-                    List.filter_map
-                      (fun (c : Wire_approvals.ask_choice) ->
-                        if List.exists (String.equal c.choice_id) next_set then
-                          Some c.choice_id
-                        else None)
-                      q.choices
-                  in
-                  let mode =
-                    if choice_ids <> [] then Model.Ask_mode_choices
-                    else if not (String.equal (String.trim d.Model.free_text) "") then
-                      Model.Ask_mode_free_text
-                    else Model.Ask_mode_unanswered
-                  in
-                  { d with Model.choice_ids; mode })
-            modal1)
+          let mode =
+            if picked = [] && has_text d then Model.Ask_mode_free_text
+            else Model.Ask_mode_choices picked
+          in
+          { d with Model.mode; skipped = false })
+        m
+        { modal with Model.cursor = choice_idx; editing_free_text = false }
 
-let ask_modal_toggle_skip (modal : Model.ask_modal) : Model.ask_modal =
+let ask_modal_toggle_skip (m : Model.t) (modal : Model.ask_modal) : Model.t =
   with_current_ask_draft
-    (fun _q d ->
-      if equal_ask_answer_mode d.Model.mode Model.Ask_mode_skipped then
-        let mode =
-          if d.Model.choice_ids <> [] then Model.Ask_mode_choices
-          else if not (String.equal (String.trim d.Model.free_text) "") then
-            Model.Ask_mode_free_text
-          else Model.Ask_mode_unanswered
-        in
-        { d with Model.mode }
-      else { d with Model.mode = Model.Ask_mode_skipped })
+    (fun _q d -> { d with Model.skipped = not d.Model.skipped })
+    m
     { modal with Model.editing_free_text = false }
 
-let ask_modal_set_skipped (modal : Model.ask_modal) : Model.ask_modal =
+let ask_modal_set_skipped (m : Model.t) (modal : Model.ask_modal) : Model.t =
   with_current_ask_draft
-    (fun _q d -> { d with Model.mode = Model.Ask_mode_skipped })
+    (fun _q d -> { d with Model.skipped = true })
+    m
     { modal with Model.editing_free_text = false }
 
-let ask_modal_edit_free_text (edit : Masc_tui_term.Text_cursor.edit) (modal : Model.ask_modal) : Model.ask_modal =
-  if not modal.Model.editing_free_text then modal
+let answer_with_text (d : Model.ask_question_draft) =
+  { d with Model.mode = Model.Ask_mode_free_text; skipped = false }
+
+let ask_modal_edit_free_text (edit : Masc_tui_term.Text_cursor.edit) (m : Model.t)
+    (modal : Model.ask_modal) : Model.t =
+  if not modal.Model.editing_free_text then m
   else
     let edit : Masc_tui_term.Text_cursor.edit =
       match edit with
@@ -431,34 +409,42 @@ let ask_modal_edit_free_text (edit : Masc_tui_term.Text_cursor.edit) (modal : Mo
         let free_text, free_text_cursor =
           Masc_tui_term.Text_cursor.apply edit ~text:d.Model.free_text ~cursor:d.Model.free_text_cursor
         in
-        let mode =
-          if String.equal free_text d.Model.free_text then d.Model.mode
-          else if not (String.equal (String.trim free_text) "") then
-            Model.Ask_mode_free_text
-          else if d.Model.choice_ids <> [] then Model.Ask_mode_choices
-          else Model.Ask_mode_unanswered
-        in
-        { d with Model.free_text; free_text_cursor; mode })
-      modal
+        let edited = { d with Model.free_text; free_text_cursor } in
+        if String.equal free_text d.Model.free_text || not (has_text edited) then
+          edited
+        else answer_with_text edited)
+      m modal
 
-let ask_modal_confirm_free_text (modal : Model.ask_modal) : Model.ask_modal * bool =
-  match ask_modal_current_question modal with
-  | None -> ({ modal with Model.editing_free_text = false }, false)
-  | Some q ->
-      let d = ask_question_draft_for modal q in
-      let trimmed = String.trim d.Model.free_text in
-      let has_text = not (String.equal trimmed "") in
-      let next_modal =
-        with_current_ask_draft
-          (fun _q d ->
-            if has_text then
-              { d with Model.mode = Model.Ask_mode_free_text }
-            else
-              let mode =
-                if d.Model.choice_ids <> [] then Model.Ask_mode_choices
-                else Model.Ask_mode_unanswered
-              in
-              { d with Model.mode })
-          { modal with Model.editing_free_text = false }
-      in
-      (next_modal, has_text)
+let ask_modal_confirm_free_text (m : Model.t) (modal : Model.ask_modal) :
+    Model.t * bool =
+  let modal = { modal with Model.editing_free_text = false } in
+  let is_written =
+    match ask_modal_current_question modal with
+    | Some q -> has_text (ask_question_draft_for m modal q)
+    | None -> false
+  in
+  if is_written then
+    (with_current_ask_draft (fun _q d -> answer_with_text d) m modal, true)
+  else ({ m with Model.ask_modal = Some modal }, false)
+
+let ask_modal_open ?preselect_choice_1based (m : Model.t)
+    (modal : Model.ask_modal) : Model.t =
+  let modal = ask_modal_select_question m 0 modal in
+  let shown = { m with Model.ask_modal = Some modal } in
+  match preselect_choice_1based, modal.Model.ask.questions with
+  | Some n, q :: _ when n >= 1 -> (
+      match List.nth_opt q.choices (n - 1) with
+      | None -> shown
+      | Some ch ->
+          let is_marked =
+            match ask_question_response m modal q with
+            | Some (Wire_approvals.Ask_chose ids) ->
+                List.exists (String.equal ch.choice_id) ids
+            | Some (Wire_approvals.Ask_wrote _ | Wire_approvals.Ask_skipped)
+            | None ->
+                false
+          in
+          if is_marked then
+            { m with Model.ask_modal = Some (ask_modal_set_cursor (n - 1) modal) }
+          else ask_modal_toggle_or_select_choice (n - 1) m modal)
+  | Some _, _ | None, _ -> shown

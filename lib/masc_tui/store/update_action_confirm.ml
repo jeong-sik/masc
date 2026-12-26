@@ -16,44 +16,45 @@ let close_btw (m : Model.t) =
   ({ m with nav; drafts = Drafts.clear_btw m.drafts; inline_modal = None }, [])
 
 (* Sends the answers when every question has one, or goes to the next that has none. *)
-let answer_or_go_on ~now (m : Model.t) (modal : Model.ask_modal) =
-  let m = { m with ask_modal = Some modal } in
-  match Ask_modal_draft.ask_modal_build_answers modal with
-  | Ok _ -> Attention_answers.submit_ask_modal ~now m
-  | Error unanswered ->
-      let modal = Ask_modal_draft.ask_modal_select_question unanswered modal in
-      ({ m with ask_modal = Some modal }, [])
+let answer_or_go_on ~now (m : Model.t) =
+  match m.ask_modal with
+  | None -> (m, [])
+  | Some modal -> (
+      match Ask_modal_draft.ask_modal_build_answers m modal with
+      | Ok _ -> Attention_answers.submit_ask_modal ~now m
+      | Error unanswered ->
+          let modal = Ask_modal_draft.ask_modal_select_question m unanswered modal in
+          ({ m with ask_modal = Some modal }, []))
 
 let ask_answer ~now (m : Model.t) (modal : Model.ask_modal) =
-  let go_on = answer_or_go_on ~now m in
-  let stay modal = ({ m with ask_modal = Some modal }, []) in
   if modal.editing_free_text then
-    let modal, has_text = Ask_modal_draft.ask_modal_confirm_free_text modal in
-    if has_text then go_on modal
+    let m, has_text = Ask_modal_draft.ask_modal_confirm_free_text m modal in
+    if has_text then answer_or_go_on ~now m
     else
       info ~now
         (Say.make ~ko:"직접 입력 내용이 비어 있습니다" ~en:"Free-text input is empty")
-        { m with ask_modal = Some modal }
+        m
   else
     match
       ( Ask_modal_draft.ask_modal_current_question modal
       , Ask_modal_draft.ask_modal_current_row modal )
     with
     | Some question, Some (Ask_row_choice (index, _)) -> (
-        let chosen () = Ask_modal_draft.ask_modal_toggle_or_select_choice index modal in
+        let chosen = Ask_modal_draft.ask_modal_toggle_or_select_choice index m modal in
         match question.mode with
-        | Ask_single -> go_on (chosen ())
-        | Ask_multi ->
-            let draft = Ask_modal_draft.ask_question_draft_for modal question in
-            if
-              Ask_modal_draft.equal_ask_answer_mode draft.mode Model.Ask_mode_choices
-              && draft.choice_ids <> []
-            then go_on modal
-            else stay (chosen ()))
+        | Ask_single -> answer_or_go_on ~now chosen
+        | Ask_multi -> (
+            match Ask_modal_draft.ask_question_response m modal question with
+            | Some (Wire_approvals.Ask_chose _) -> answer_or_go_on ~now m
+            | Some (Wire_approvals.Ask_wrote _ | Wire_approvals.Ask_skipped)
+            | None ->
+                (chosen, [])))
     | Some question, Some Ask_row_free_text ->
-        if question.allow_free_text then stay (Ask_modal_draft.ask_modal_enter_free_text modal)
+        if question.allow_free_text then
+          ({ m with ask_modal = Some (Ask_modal_draft.ask_modal_enter_free_text modal) }, [])
         else (m, [])
-    | Some _, Some Ask_row_skip -> go_on (Ask_modal_draft.ask_modal_set_skipped modal)
+    | Some _, Some Ask_row_skip ->
+        answer_or_go_on ~now (Ask_modal_draft.ask_modal_set_skipped m modal)
     | None, _ | Some _, None -> (m, [])
 
 (* A preference of this TUI takes effect as it is written; anything else waits

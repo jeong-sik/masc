@@ -166,27 +166,29 @@ let move_ask_answer (m : Model.t) (dir : Keymap.move_dir) =
   match m.ask_modal with
   | None -> (m, [])
   | Some modal ->
-      let next_modal =
+      let show modal = { m with ask_modal = Some modal } in
+      let edit move = Ask_modal_draft.ask_modal_edit_free_text (Move move) m modal in
+      let next =
         if modal.editing_free_text then
           match dir with
-          | Keymap.Left -> Ask_modal_draft.ask_modal_edit_free_text (Move Left) modal
-          | Keymap.Right ->
-              Ask_modal_draft.ask_modal_edit_free_text (Move Right) modal
-          | Keymap.Home -> Ask_modal_draft.ask_modal_edit_free_text (Move Line_start) modal
-          | Keymap.End -> Ask_modal_draft.ask_modal_edit_free_text (Move Line_end) modal
+          | Keymap.Left -> edit Left
+          | Keymap.Right -> edit Right
+          | Keymap.Home -> edit Line_start
+          | Keymap.End -> edit Line_end
           | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down ->
-              modal
+              show modal
         else
           match dir with
-          | Keymap.Up -> Ask_modal_draft.ask_modal_move_cursor ~delta:(-1) modal
-          | Keymap.Down -> Ask_modal_draft.ask_modal_move_cursor ~delta:1 modal
-          | Keymap.Page_up -> Ask_modal_draft.ask_modal_move_cursor ~delta:(-5) modal
-          | Keymap.Page_down -> Ask_modal_draft.ask_modal_move_cursor ~delta:5 modal
-          | Keymap.Home -> Ask_modal_draft.ask_modal_set_cursor 0 modal
-          | Keymap.End -> Ask_modal_draft.ask_modal_set_cursor Store_scroll.past_the_end modal
-          | Keymap.Left | Keymap.Right -> modal
+          | Keymap.Up -> show (Ask_modal_draft.ask_modal_move_cursor ~delta:(-1) modal)
+          | Keymap.Down -> show (Ask_modal_draft.ask_modal_move_cursor ~delta:1 modal)
+          | Keymap.Page_up -> show (Ask_modal_draft.ask_modal_move_cursor ~delta:(-5) modal)
+          | Keymap.Page_down -> show (Ask_modal_draft.ask_modal_move_cursor ~delta:5 modal)
+          | Keymap.Home -> show (Ask_modal_draft.ask_modal_set_cursor 0 modal)
+          | Keymap.End ->
+              show (Ask_modal_draft.ask_modal_set_cursor Store_scroll.past_the_end modal)
+          | Keymap.Left | Keymap.Right -> show modal
       in
-      ({ m with ask_modal = Some next_modal }, [])
+      (next, [])
 
 let scroll_queue_context ~delta ~tab (m : Model.t) (dir : Keymap.move_dir) =
   match dir with

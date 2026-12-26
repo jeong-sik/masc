@@ -123,9 +123,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
   | Some modal when modal.editing_free_text -> (
       match Masc_tui_term.Text_cursor.edit_of_key norm with
       | Some edit ->
-          Some
-            ( { m with ask_modal = Some (Ask_modal_draft.ask_modal_edit_free_text edit modal) }
-            , [] )
+          Some (Ask_modal_draft.ask_modal_edit_free_text edit m modal, [])
       | None -> (
           match norm.key with
           | Keymap.Input.Escape ->
@@ -137,9 +135,8 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                   }
                 , [] )
           | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
-              let modal', _confirmed = Ask_modal_draft.ask_modal_confirm_free_text modal in
-              Some
-                (Attention_answers.submit_ask_modal ~now { m with ask_modal = Some modal' })
+              let m, _confirmed = Ask_modal_draft.ask_modal_confirm_free_text m modal in
+              Some (Attention_answers.submit_ask_modal ~now m)
           | Keymap.Input.Enter ->
               Some (Update_actions.execute_action ~now m Keymap.Confirm_selected)
           | Keymap.Input.Tab when (not norm.mods.ctrl) && not norm.mods.alt ->
@@ -285,14 +282,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                   match Ask_modal_draft.ask_modal_current_question modal with
                   | Some q when idx >= 0 && idx < List.length q.choices ->
                       Some
-                        ( {
-                            m with
-                            ask_modal =
-                              Some
-                                (Ask_modal_draft.ask_modal_toggle_or_select_choice idx
-                                   modal);
-                          }
-                        , [] )
+                        (Ask_modal_draft.ask_modal_toggle_or_select_choice idx m modal, [])
                   | Some _ | None -> Some (m, []))
               | None -> Some (m, []))
           | Keymap.Input.Char _

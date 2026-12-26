@@ -84,13 +84,7 @@ let apply_paste ~now (m : Model.t) text =
     | Some Nav.Ask_answer -> (
         match m.ask_modal with
         | Some modal when modal.editing_free_text && not modal.submitting ->
-            ( {
-                m with
-                ask_modal =
-                  Some
-                    (Ask_modal_draft.ask_modal_edit_free_text (Insert text) modal);
-              }
-            , [] )
+            (Ask_modal_draft.ask_modal_edit_free_text (Insert text) m modal, [])
         | Some _ | None -> (m, []))
     | Some
         ( Nav.Settings _

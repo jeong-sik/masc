@@ -60,11 +60,12 @@ let test_cycle_questions () =
   let next = deliver first [ask; other; second] |> step second in
   let again = next |> step other |> step ask in
   let selected, _ = key again (Keymap.Input.Char "b") in
-  let unchanged = step ask selected in
-  match unchanged.ask_modal with
+  let around = selected |> step second |> step other |> step ask in
+  match around.ask_modal with
   | Some modal ->
-      Alcotest.(check bool) "F7 leaves a draft in place" true
-        (Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]])
+      Alcotest.(check bool) "a picked answer is there when the walk comes back to its question" true
+        (Ask_modal_draft.ask_modal_build_answers around modal
+         = Ok ["q", Wire_approvals.Ask_chose ["b"]])
   | None -> Alcotest.fail "lost the current answer"
 
 let test_operator_questions () =
@@ -116,6 +117,7 @@ let test_recorded_with_warning () =
     let lookup = request reads in
     Alcotest.(check bool) "look up the recorded answer without a new POST" true
       (not (posted reads) && Study_window.active next && Option.is_none next.ask_modal
+       && Model.Ask_draft_map.is_empty next.ask_drafts
        && lookup.query = Resolve { declaration_id = "learning"; ask_id = "round" });
     Alcotest.(check bool) "delivery trouble is still reported" true
       (match next.toast with Some { level = Model.Toast_warning; _ } -> true | Some _ | None -> false);
@@ -127,7 +129,8 @@ let test_recorded_with_warning () =
             | Some modal ->
                 modal.submitting && modal.lane_addon_declaration_id = Some "learning"
                 && modal.ask.ask_id = "round"
-                && Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]]
+                && Ask_modal_draft.ask_modal_build_answers other modal
+                   = Ok ["q", Wire_approvals.Ask_chose ["b"]]
             | None -> false))
       ["other", "round"; "learning", "other"])
     [Ok (Some { Wire_lane_addons.keeper_name = "alpha"; detail = "unavailable" });
@@ -152,7 +155,8 @@ let test_uncertain_answer () =
     Study_window.recovery model = Check_record
     && match model.ask_modal with
        | Some modal -> not modal.submitting
-          && Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]]
+          && Ask_modal_draft.ask_modal_build_answers model modal
+             = Ok ["q", Wire_approvals.Ask_chose ["b"]]
        | None -> false
   in
   Alcotest.(check bool) "failure retains the draft without polling" true
@@ -180,12 +184,14 @@ let test_uncertain_answer () =
   let between, deferred = answer confirmed new_check (recorded target.declaration_id) in
   Alcotest.(check bool) "confirmed without a worker waits for a notice and never submits again"
     true (Study_window.active between && Option.is_none between.ask_modal
+          && Model.Ask_draft_map.is_empty between.ask_drafts
           && new_check.query = lookup.query && between.runtime.study_session.page = Study_session.Loading
           && not (posted checks) && deferred = []);
   let recovered, reads = answer retry lookup (Latest_answer (Some target)) in
   Alcotest.(check bool) "F9 recovers that exact quiz even after its question closes" true
     (lookup.query = first.query && lookup.generation > first.generation
-     && Study_window.active recovered && (request reads).query = Snapshot target && not (posted reads));
+     && Study_window.active recovered && Model.Ask_draft_map.is_empty recovered.ask_drafts
+     && (request reads).query = Snapshot target && not (posted reads));
   let ordinary = { ask with study = None } in
   let inbox, _ = receive (session Nav.Work) (Msg.Reply_lane_addon_asks (Ok [ordinary])) in
   let opened, _ = key inbox (Keymap.Input.Function 7) in

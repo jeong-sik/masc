@@ -131,9 +131,9 @@ let submit_ask_modal ~now (m : Model.t) =
           , [] )
       | Model.Ask_live_open when modal.submitting -> (m, [])
       | Model.Ask_live_open -> (
-          match Ask_modal_draft.ask_modal_build_answers modal with
+          match Ask_modal_draft.ask_modal_build_answers m modal with
           | Error first_idx ->
-              let jumped = Ask_modal_draft.ask_modal_select_question first_idx modal in
+              let jumped = Ask_modal_draft.ask_modal_select_question m first_idx modal in
               let total = List.length modal.ask.questions in
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Say.make
@@ -384,8 +384,8 @@ let chosen_in_window ~(before : Model.t) ~(after : Model.t) =
               (question_of_window is) -> (
       match Ask_modal_draft.ask_modal_current_question was with
       | Some question
-        when Ask_modal_draft.ask_question_response was question
-             <> Ask_modal_draft.ask_question_response is question ->
+        when Ask_modal_draft.ask_question_response before was question
+             <> Ask_modal_draft.ask_question_response after is question ->
           Some (question_of_window was, was.question_idx)
       | Some _ | None -> None)
   | Some _, (Some _ | None) | None, (Some _ | None) -> None

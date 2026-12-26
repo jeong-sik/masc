@@ -54,12 +54,7 @@ let toggle_expand ~now (m : Model.t) =
       | Some modal -> (
           match Ask_modal_draft.ask_modal_current_row modal with
           | Some (Model.Ask_row_choice (idx, _)) ->
-              ( {
-                  m with
-                  ask_modal =
-                    Some (Ask_modal_draft.ask_modal_toggle_or_select_choice idx modal);
-                }
-              , [] )
+              (Ask_modal_draft.ask_modal_toggle_or_select_choice idx m modal, [])
           | Some Model.Ask_row_free_text ->
               ( {
                   m with
@@ -67,11 +62,7 @@ let toggle_expand ~now (m : Model.t) =
                 }
               , [] )
           | Some Model.Ask_row_skip ->
-              ( {
-                  m with
-                  ask_modal = Some (Ask_modal_draft.ask_modal_toggle_skip modal);
-                }
-              , [] )
+              (Ask_modal_draft.ask_modal_toggle_skip m modal, [])
           | None -> (m, [])))
   | Some Nav.Account -> (m, [])
   | Some Nav.Incidents ->

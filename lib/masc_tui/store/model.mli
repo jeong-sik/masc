@@ -197,21 +197,30 @@ type inline_modal_state = {
   error : string option;
 }
 
+(** What answers a question: the choices that were picked, or the text that was
+    typed. Nothing is answered while the list is empty or the text is blank. *)
 type ask_answer_mode =
-  | Ask_mode_unanswered
-  | Ask_mode_choices
+  | Ask_mode_choices of string list
   | Ask_mode_free_text
-  | Ask_mode_skipped
 
 type ask_question_draft = {
-  choice_ids : string list;
-  free_text : string;
-  free_text_cursor : int;
   mode : ask_answer_mode;
+  skipped : bool;
+  (** Lies over the answer. The answer is there again when it is taken back. *)
+  free_text : string;
+  (** Stays when a choice is picked instead. *)
+  free_text_cursor : int;
 }
 
 module Ask_draft_key : sig
-  type t = string * string
+  type t = {
+    lane_addon_declaration_id : string option;
+    (** The installation that asks. Its [ask_id] is its own, so another
+        installation or a Keeper can have the same one. *)
+    ask_id : string;
+    question_id : string;
+  }
+
   val compare : t -> t -> int
 end
 
@@ -224,7 +233,6 @@ type ask_modal = {
   question_idx : int;
   cursor : int;
   prompt_scroll : int;
-  per_question : ask_question_draft Ask_draft_map.t;
   editing_free_text : bool;
   submitting : bool;
   error : Say.t option;
@@ -340,6 +348,10 @@ type t = {
   image_inspector : image_inspector_state option;
   discord_replies : Discord_reply_store.t;
   ask_modal : ask_modal option;
+  ask_drafts : ask_question_draft Ask_draft_map.t;
+  (** What was picked or typed for each question. It belongs to the question and
+      not to its window, so closing the window leaves it. It goes when the server
+      has the answer or when the session is another person's. *)
   toast : toast option;
   quit_armed_at : Clock.Mono.t option;
   keeper_stop_armed : (string * Clock.Mono.t) option;

@@ -7,7 +7,7 @@ import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../k
 import { MUCH_BACKLOG, type LanesScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
-import { LOW_KEY, tagRoom } from './cables'
+import { besidePlugs, FIGURE_ROW, LOW_KEY, PLUG_ROW, tagRoom } from './cables'
 import { hueOf } from './tints'
 import { clamp, drawn, figureFont, keeperFont, textFont } from './type'
 
@@ -43,13 +43,15 @@ const nameSize = ({ w, h, big }: Cell): number => big ? clamp(18, h * 0.085, 30)
 
 /** How a key of this size is filled. `side`: the dial at the left, words beside it. `stack`: words under it. */
 function dressOf({ cell, plugs, keeper }: Key, measure: Measure): Dress {
-  const { w, h, big } = cell, top = plugs === 0 ? 0 : h < LOW_KEY ? 14 : 21, figures = Math.max(2, String(keeper?.backlog ?? 0).length), name = nameSize(cell)
+  const { w, h, big } = cell, top = plugs === 0 ? 0 : h < LOW_KEY ? PLUG_ROW : 21, figures = Math.max(2, String(keeper?.backlog ?? 0).length), name = nameSize(cell)
   // A dial and a separate line of type no longer fit. Keep the cable row
   // free and lay the portrait and waiting count on a single line.
   if (h < top + 24 + name * 1.1 + 6) {
     const count = keeper?.backlog == null ? '–' : keeper.backlog === 0 ? '' : String(keeper.backlog)
-    const room = w - 8 - (count === '' ? 0 : measure(count, figureFont(14)) + 4)
-    return { side: 'compact', dial: Math.max(0, Math.min(h - top - 4, room)), top, discs: 0, flap: 0, two: false, aside: false }
+    const aside = plugs > 0 && besidePlugs(h), start = aside ? 0 : top
+    const room = w - 4 - (aside ? plugs : 0) - (count === '' ? 0 : measure(count, figureFont(FIGURE_ROW)) + 4)
+    const dial = Math.min(h - start - 4, room)
+    return { side: 'compact', dial: dial >= 12 ? dial : 0, top: start, discs: 0, flap: 0, two: false, aside }
   }
   const longer = (room: number) => keeper !== null && tailStart(keeper.name) > 0 && measure(keeper.name, keeperFont(12.5)) > room
   if (big) {
@@ -137,9 +139,13 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
     if (side === 'compact') {
       const row = el('span', 'compact-row')
       row.style.top = `${top}px`
+      if (aside) row.style.left = `${key.plugs}px`
       if (dial > 0) row.append(faces.make(keeper.name, dial))
-      row.append(el('b', 'count'))
-      return [row, ...key.asks ? [el('span', 'asks', '?')] : []]
+      const value = el('b', 'count')
+      value.style.font = figureFont(FIGURE_ROW)
+      value.style.lineHeight = '1'
+      row.append(value)
+      return [row, ...key.asks && !aside ? [el('span', 'asks', '?')] : []]
     }
     const { cell, plugs, asks } = key, works = side !== 'bare', face = el('span', works ? 'dial' : 'still')
     face.style.cssText = `--d:${dial}px;top:${top}px;padding-left:${aside ? plugs + 1 : 0}px`

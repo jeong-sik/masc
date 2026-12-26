@@ -165,6 +165,10 @@ const MOST_ON_SHELF = 6
 const PLUG = 13
 /** On a key lower than this the plugs sit on its edge, for the face needs the room. */
 export const LOW_KEY = 86
+/** The short plug row takes 14px. A figure below takes 14px and 4px of padding. */
+export const PLUG_ROW = 14
+export const FIGURE_ROW = 14
+export const besidePlugs = (h: number) => h < PLUG_ROW + FIGURE_ROW + 4
 const LEAST_GAP = 0.8
 /** Width of a tag: figures are narrow, and the letters of a word are not. */
 export const tagRoom = (tag: string): number => tag === '' ? 0 : [...tag].reduce((all, letter) => all + (letter > '~' ? 11.6 : 6.8), 6)
@@ -175,7 +179,7 @@ function plugsOn(at: Rect, cell: Cell | null, tags: readonly string[], sizes: re
   if (cell === null) return tags.map(() => ({ x: at.x + at.w / 2, y: at.y + 1, tag: '' }))
   const room = at.w - 5, widths = tags.map((tag, i) => (sizes[i] ?? PLUG) + tagRoom(tag) + 2)
   const bare = sizes.reduce((all, s) => all + s, 0) + 2 * tags.length
-  let left = room - bare
+  let left = besidePlugs(at.h) ? 0 : room - bare
   const fits = new Set<number>()
   for (const { tag, i } of tags.map((tag, i) => ({ tag, i })).sort((a, b) => b.tag.length - a.tag.length)) if (tag !== '' && tagRoom(tag) <= left) { left -= tagRoom(tag); fits.add(i) }
   const shown = tags.map((tag, i) => fits.has(i) ? tag : '')

@@ -1,6 +1,6 @@
 // The fonts that the words of a page are set in. Runs inside the page, before
 // its fonts are there, and holds all it uses.
-import { koreanCounterLetters } from '../letters.ts'
+import { counterLetters } from '../letters.ts'
 
 export interface Used {
   /** The families in the order they are tried: each letter is drawn by the first one that has it. */
@@ -27,10 +27,9 @@ export function readCuts(): Used[] {
   }
 
   // What is written without standing in the page as a text.
-  const DIGITS = '0123456789', MARKS = '“”‘’', DRAWN = /^(disc|circle|square|disclosure-(open|closed))$/, TICKED = /^(checkbox|radio|hidden|range|color|file|image|password)$/
-  const counter = (style: string) => DIGITS + koreanCounterLetters(style)
+  const MARKS = '“”‘’', DRAWN = /^(disc|circle|square|disclosure-(open|closed))$/, TICKED = /^(checkbox|radio|hidden|range|color|file|image|password)$/
   const written = (content: string) => [...content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]!).join('')
-    + (/\bcounters?\(/.test(content) ? counter(content) : '')
+    + (/\bcounters?\(/.test(content) ? counterLetters(content, true) : '')
     + (/\b(open|close)-quote\b/.test(content) ? MARKS : '')
   for (const e of document.body.querySelectorAll('*')) {
     if (!e.checkVisibility()) continue
@@ -43,11 +42,11 @@ export function readCuts(): Used[] {
     if (s.display === 'list-item' && s.listStyleType !== 'none') {
       const point = getComputedStyle(e, '::marker')
       if (point.content !== 'normal') add(point, written(point.content))
-      else if (!DRAWN.test(s.listStyleType)) add(point, written(s.listStyleType) || counter(s.listStyleType))
+      else if (!DRAWN.test(s.listStyleType)) add(point, written(s.listStyleType) || counterLetters(s.listStyleType, true))
     }
     if ((e instanceof HTMLInputElement && !TICKED.test(e.type)) || e instanceof HTMLTextAreaElement) add(e.value ? s : getComputedStyle(e, '::placeholder'), e.value || e.placeholder)
     if (e instanceof HTMLSelectElement) add(s, e.selectedOptions[0]?.text ?? '')
   }
   return [...found.values()].map(({ seen, ...cut }) => ({ ...cut, letters: [...seen].sort().join('') }))
 }
-readCuts.uses = [koreanCounterLetters]
+readCuts.uses = [counterLetters]

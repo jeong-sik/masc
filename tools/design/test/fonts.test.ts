@@ -144,7 +144,11 @@ test('an empty list item fetches the font of its Hangul number', async t => {
 
   const wanted = (html: string) => wantedBy([html], new Map())
   await fetcher.bring(wanted('<p style="font-family: Gowun Dodum"></p>'))
+  await fetcher.bring(wanted('<style>.hangul-title { font-family: Gowun Dodum }</style><p></p>'))
   assert.equal(requests.mock.callCount(), 0)
+  const numbered = wanted('<ol style="font-family: Gowun Dodum"><li></li></ol>')
+  assert.ok(numbered.letters.has('1'))
+  assert.ok(!numbered.letters.has('가'))
   const list = wanted('<ol style="font-family: Gowun Dodum; list-style: hangul"><li></li></ol>')
   assert.ok(list.letters.has('가'))
   assert.deepEqual(await fetcher.bring(list), [])

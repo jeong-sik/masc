@@ -588,9 +588,10 @@ let test_a_setting_says_what_it_holds () =
       ])
 ;;
 
-(* The settings screen says when a save applies. The name of a preset or of an
-   SSH server is the operator's own word, so [server] names no listener here,
-   and neither does the port of an SSH server. *)
+(* The settings screen says when a save applies. The name of a service, an
+   order, a preset or an SSH server is the operator's own word, so [server] and
+   [pool] name no part of the server here, and neither does the port of an SSH
+   server. *)
 let test_a_save_names_when_its_table_applies () =
   List.iter
     (fun (key, expected) ->
@@ -604,6 +605,8 @@ let test_a_save_names_when_its_table_applies () =
     ; "fusion.presets.trio.judge", Candle_cfg_api.Hot_reload
     ; "fusion.presets.server.judge", Candle_cfg_api.Hot_reload
     ; "exec.ssh.endpoints.server.port", Candle_cfg_api.Hot_reload
+    ; "providers.server.endpoint", Candle_cfg_api.Hot_reload
+    ; "runtime.orders.pool.steps", Candle_cfg_api.Hot_reload
     ; "egress.keepers.alpha.allow", Candle_cfg_api.Hot_reload
     ; "voice.tts.default_voice", Candle_cfg_api.Hot_reload
     ; "transport.https_port", Candle_cfg_api.Restart_required

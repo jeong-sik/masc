@@ -255,10 +255,6 @@ let split_table_key full_key =
   | leaf :: rev_prefix -> String.concat "." (List.rev rev_prefix), leaf
 ;;
 
-let normalize_key_separators (s : string) : string =
-  String.map (function '-' -> '_' | c -> c) s
-;;
-
 let is_secret_key raw_key =
   let segments = split_dotted_key_segments raw_key in
   let leaf =
@@ -565,38 +561,6 @@ let category_of_runtime_key (full_key : string) : config_category =
   | [] -> Cat_runtime_providers
 ;;
 
-let is_restart_only_section_segment seg_norm =
-  match seg_norm with
-  | "server" | "http" | "listener" | "listeners" | "storage"
-  | "pool" | "pools" | "domain_pool" | "executor_pool" | "worker_pool"
-  | "tls" | "ssl" | "socket" | "sockets" | "bind" -> true
-  | _ -> false
-;;
-
-let is_restart_only_runtime_key ~segs_norm ~leaf_norm =
-  let any_seg_is_restart = List.exists is_restart_only_section_segment segs_norm in
-  let leaf_is_restart =
-    match leaf_norm with
-    | "bind" | "bind_host" | "bind_addr" | "bind_address"
-    | "listen" | "listen_addr" | "listen_address" | "listen_host" | "listen_port"
-    | "port" | "http_port"
-    | "storage_root" | "storage_dir" | "storage_path" | "storage_backend"
-    | "data_root" | "data_dir" | "base_path" | "masc_root"
-    | "socket" | "socket_path" | "unix_socket"
-    | "pool_size" | "domain_pool_size" | "executor_pool_size"
-    | "worker_pool_size" | "max_domains" -> true
-    | _ ->
-      String.ends_with ~suffix:"_port" leaf_norm
-      || String.ends_with ~suffix:"_bind" leaf_norm
-      || String.ends_with ~suffix:"_socket" leaf_norm
-      || String.ends_with ~suffix:"_socket_path" leaf_norm
-      || String.ends_with ~suffix:"_pool_size" leaf_norm
-      || String.starts_with ~prefix:"tls_" leaf_norm
-      || String.starts_with ~prefix:"ssl_" leaf_norm
-  in
-  any_seg_is_restart || leaf_is_restart
-;;
-
 let registry_reload_scope (row : Registry.setting) : reload_scope =
   match row.applies with
   | Registry.On_save -> Hot_reload
@@ -609,45 +573,28 @@ let saved_value_holds_at_once full_key =
   | Some { Registry.applies = Registry.After_restart; _ } | None -> false
 ;;
 
+(* By the table, never by a name inside it: a service, an order, a preset, an
+   SSH server and a Keeper carry the operator's own word, and one called
+   [server] names no listener. A table that is not here waits for a restart. *)
 let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
-  let segs = split_dotted_key_segments full_key |> List.map strip_toml_quotes in
-  let segs_norm =
-    List.map (fun s -> normalize_key_separators (String.lowercase_ascii (String.trim s))) segs
-  in
-  let leaf_norm =
-    match List.rev segs_norm with
-    | leaf :: _ -> leaf
-    | [] -> ""
-  in
-  match segs_norm with
-  (* Read at each use: an SSH server and the hosts of a Keeper from the file
-     itself, and voice too. A save publishes the Skill list. A Fusion preset, an SSH server and a Keeper carry
-     the operator's own name, so one called [server], and the [port] of an SSH
-     server, are not the restart-only names below. *)
-  | ("keeper_readers" | "fusion" | "voice" | "egress" | "skills") :: _
-  | "exec" :: "ssh" :: "endpoints" :: _ -> Hot_reload
-  | _ when saved_value_holds_at_once full_key -> Hot_reload
-  | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
-  | _ ->
-    let is_hot_reload_section =
-      match segs_norm with
-      | ("providers" | "runtime" | "media_readers"
-        | "browser" | "machines" | "typesafeai") :: _ -> true
-      | "lsp" :: "servers" :: _ -> true
-      (* The TUI applies its own settings as they are saved. *)
-      | "tui" :: _ -> true
-      | _ ->
-        (match segs with
-         | [ "slack"; ("enabled" | "trigger_policy") ] -> true
-         | [ "discord"; ("enabled" | "trigger_policy") ] -> true
-         | [ "telegram"; "enabled" ] -> true
-         | [ "imessage"
-           ; ( "enabled" | "reply_mode" | "poll_interval_sec"
-             | "chat_db_path" | "self_chat_guid" | "cursor_path" )
-           ] -> true
-         | _ -> false)
-    in
-    if is_hot_reload_section then Hot_reload else Restart_required
+  match split_dotted_key_segments full_key |> List.map strip_toml_quotes with
+  (* A save publishes these. *)
+  | ("providers" | "runtime" | "media_readers" | "keeper_readers" | "browser"
+    | "machines" | "typesafeai" | "skills") :: _
+  | "lsp" :: "servers" :: _
+  (* The file is read again at each use. *)
+  | ("fusion" | "voice" | "egress") :: _
+  | "exec" :: "ssh" :: "endpoints" :: _
+  (* The TUI applies its own settings as they are saved. *)
+  | "tui" :: _
+  (* The connectors follow the save. *)
+  | [ ("slack" | "discord"); ("enabled" | "trigger_policy") ]
+  | [ "telegram"; "enabled" ]
+  | [ "imessage"
+    ; ( "enabled" | "reply_mode" | "poll_interval_sec" | "chat_db_path"
+      | "self_chat_guid" | "cursor_path" )
+    ] -> Hot_reload
+  | _ -> if saved_value_holds_at_once full_key then Hot_reload else Restart_required
 ;;
 
 let title_case_leaf (raw : string) : string =

@@ -74,3 +74,11 @@ let after_call d what =
   | Listeners -> Reads_only
   | Shifts -> Observe
   | Request_reply -> Observe
+
+(** val refresh : observation -> bool -> bool **)
+
+let refresh observe attempted =
+  match observe with
+  | Reads_only -> false
+  | Observe -> false
+  | Reload -> attempted

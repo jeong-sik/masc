@@ -12,8 +12,9 @@ val create :
   settings_changed:(unit -> unit) -> max_reply_bytes:int -> t
 (** A worker holds one voice desk across calls. [station] names station.toml.
     The roster is read again under the lock that protects a change to the
-    radio's records. [settings_changed] tells the station to reload a saved
-    file. A preview has no such effect. *)
+    radio's records. [settings_changed] invalidates the cached settings
+    whenever a save reached the write, including an uncertain outcome.
+    A preview and an unchanged file leave the cache alone. *)
 
 val call :
   t -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->

@@ -111,7 +111,7 @@ let observation_effect_of_json = function
 (* An operator port multiplexes reads and mutations. Its worker, never
    the caller's input, declares the effect of this particular reply. *)
 let operator_effect_key = "io.github.jeong-sik/masc.observation-effect"
-let operator_effect effect = operator_effect_key, observation_effect_to_json effect
+let operator_effect observation = operator_effect_key, observation_effect_to_json observation
 
 let inspect_operator_reply reply =
   let marked (key, _) = String.equal key operator_effect_key in

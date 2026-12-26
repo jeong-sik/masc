@@ -32,6 +32,11 @@ val request : Yojson.Safe.t -> (request, string) result
 val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
+val perform :
+  fits:(Yojson.Safe.t -> bool) -> t -> Addon_records.Writes.t -> request ->
+  (Yojson.Safe.t, Radio_station.Desk.problem) result
+(** Preserves the distinction between correctable input and private errors. *)
+
 val answer :
   ?fits:(Yojson.Safe.t -> bool) -> t -> Addon_records.Writes.t -> request ->
   (Yojson.Safe.t, string) result

@@ -38,3 +38,5 @@ type observation =
 val after_edit : edit -> observation
 
 val after_call : desk -> edit -> observation
+
+val refresh : observation -> bool -> bool

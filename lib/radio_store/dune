@@ -17,6 +17,7 @@
  (public_name masc.radio_store)
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  eio
   masc.addon_database
   masc.addon_records
   masc.iana_zone
@@ -35,8 +36,10 @@
   masc.radio_station
   masc.result_list
   masc.sqlite_file
+  masc.storage_locking
   otoml
   ptime
+  threads
   unix
   uucp
   yojson))

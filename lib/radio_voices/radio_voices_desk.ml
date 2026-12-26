@@ -214,24 +214,24 @@ let numbered now speaker (route : Config.route) = match route with
   | Runtime | Supertonic _ | Local _ -> Ok ()
 
 let for_speaker t ~revision ~speaker =
-  let* now = now t in
-  let* () = still now revision in
-  let+ () = known now speaker in
+  let* now = Station.internal (now t) in
+  let* () = Station.input (still now revision) in
+  let+ () = Station.input (known now speaker) in
   now
 
 let save t writes ~fits ~revision ~speaker profile =
   let* now = for_speaker t ~revision ~speaker in
-  let* speech = Config.speech now.station.local_voices "the profile" profile in
-  let* (_ : unit list) = Masc_result_list.map (numbered now speaker) (speech.models @ speech.backchannel_models) in
-  let* text = Radio_station.Edit.speaker now.text speaker speech in
-  let* after = with_text t now.numbers text in
+  let* speech = Station.input (Config.speech now.station.local_voices "the profile" profile) in
+  let* () = Station.input (Masc_result_list.iter (numbered now speaker) (speech.models @ speech.backchannel_models)) in
+  let* text = Station.internal (Radio_station.Edit.speaker now.text speaker speech) in
+  let* after = Station.internal (with_text t now.numbers text) in
   (* An answer that is too large is refused before anything is written. *)
-  let* answer = status t after in
-  let* () = if fits answer then Ok () else Error "the voices of this station do not fit in one answer" in
-  let* numbers = t.voices.numbers () in
-  if numbers <> now.numbers then Error Station.stale
+  let* answer = Station.internal (status t after) in
+  let* () = if fits answer then Ok () else Error (Station.Invalid "the voices of this station do not fit in one answer") in
+  let* numbers = Station.internal (t.voices.numbers ()) in
+  if numbers <> now.numbers then Error (Station.Invalid Station.stale)
   else
-    let+ () = Radio_station.Edit.save (Some writes) t.path ~was:now.text text in
+    let+ () = Station.internal (Radio_station.Edit.save (Some writes) t.path ~was:now.text text) in
     answer
 
 (* -- Hearing a voice. -- *)
@@ -266,18 +266,19 @@ let hear t now route line = match read_aloud t now route line with
 
 let preview t writes ~fits ~revision ~speaker { route; words; allow_paid; short } =
   let* now = for_speaker t ~revision ~speaker in
-  let* route = Config.route now.station.local_voices "the voice" route in
-  let* () = numbered now speaker route in
+  let* route = Station.input (Config.route now.station.local_voices "the voice" route) in
+  let* () = Station.input (numbered now speaker route) in
   let* () =
-    if may_charge route && not allow_paid then Error "this voice can cost money, which nobody allowed" else Ok () in
+    if may_charge route && not allow_paid
+    then Error (Station.Invalid "this voice can cost money, which nobody allowed") else Ok () in
   let* () = match t.preview with
-    | Some { heard = Pending; _ } -> Error "another line is being read"
+    | Some { heard = Pending; _ } -> Error (Station.Invalid "another line is being read")
     | Some { heard = Ready _ | Failed _; _ } | None -> Ok () in
   let line : Reading.line =
     { speaker; words; about = ""; language = now.station.language; timing = if short then Backchannel else Reply } in
   let preview = { id = Random_id.hex ~bytes:32; heard = Pending } in
   let receipt = `Assoc [ "preview_id", text preview.id; "state", text "pending" ] in
-  let* () = if fits receipt then Ok () else Error "the preview id does not fit in one answer" in
+  let* () = if fits receipt then Ok () else Error (Station.Invalid "the preview id does not fit in one answer") in
   Addon_records.Writes.perform (Some writes) (fun ~fsync:_ ->
     t.preview <- Some preview;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
@@ -297,8 +298,11 @@ let preview_result t id = match t.preview with
       | Failed why -> [ "state", text "failed"; "message", text ("Nothing was read: " ^ why) ]))
   | Some _ | None -> Error "there is no such preview, or not any more"
 
-let answer ?(fits = Fun.const true) t writes = function
-  | Status -> Result.bind (now t) (status t)
+let perform ~fits t writes = function
+  | Status -> Station.internal (Result.bind (now t) (status t))
   | Save { revision; speaker; profile } -> save t writes ~fits ~revision ~speaker profile
   | Preview { revision; speaker; wanted } -> preview t writes ~fits ~revision ~speaker wanted
-  | Preview_result id -> preview_result t id
+  | Preview_result id -> Station.input (preview_result t id)
+
+let answer ?(fits = Fun.const true) t writes request =
+  Result.map_error Station.diagnostic (perform ~fits t writes request)

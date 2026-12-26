@@ -5,3 +5,4 @@ Print Assumptions the_operators_pages_are_private.
 Print Assumptions only_a_recipient_may_use_a_delivery.
 Print Assumptions reload_only_after_a_save.
 Print Assumptions reads_do_not_hide_mutations.
+Print Assumptions refresh_exactly_the_possible_changes.

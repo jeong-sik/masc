@@ -80,14 +80,22 @@ let listeners worker ~by ~fits args =
    already have taken effect. Details of the filesystem and service stay
    private, including when the revision could not be read. *)
 let edit worker change run =
-  let transfer, result = Addon_records.Writes.observe run in
+  let transfer, outcome =
+    Addon_records.Writes.observe (fun writes ->
+      match run writes with
+      | result -> Ok result
+      | exception exn -> Error (exn, Printexc.get_raw_backtrace ())) in
+  let attempted = match transfer with
+    | Lane_action_laws.Not_attempted -> false
+    | Started | Completed -> true in
+  if Laws.refresh change attempted then worker.settings_changed ();
+  let result = match outcome with
+    | Ok result -> result
+    | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace in
   match Lane_action_laws.worker_status transfer (Result.is_ok result), result with
-  | Package_confirmed, Ok page ->
-    let () = match (change : Laws.observation) with
-      | Reload -> worker.settings_changed ()
-      | Reads_only | Observe -> () in
-    Ok page
-  | Package_failed_before_effect, Error _ ->
+  | Package_confirmed, Ok page -> Ok page
+  | Package_failed_before_effect, Error (Settings.Invalid why) -> Command.refused "refused" why
+  | Package_failed_before_effect, Error (Settings.Private _) ->
     Command.refused "refused" "The station could not apply this request. Read the current settings before retrying."
   | Package_outcome_unknown, (Ok _ | Error _) | Package_confirmed, Error _ | Package_failed_before_effect, Ok _ ->
     Error (Command.Failed "incomplete radio operation")
@@ -104,11 +112,11 @@ let respond worker port ?id ~previous_pending args =
   | Settings ->
     let* request = invalid (Settings.request fields) in
     send (Settings.edit request) (fun change ~fits ->
-      edit worker change (fun writes -> Settings.answer ~fits (Some writes) worker.station request))
+      edit worker change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
   | Voices ->
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
-      edit worker change (fun writes -> Voices.answer ~fits worker.voices writes request))
+      edit worker change (fun writes -> Voices.perform ~fits worker.voices writes request))
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
   | Shifts ->
     let* request = Rota.request fields in

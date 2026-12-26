@@ -86,3 +86,14 @@ Theorem reads_do_not_hide_mutations :
   forall d what, after_call d what = Reads_only <->
     d = Listeners \/ (private_desk d = true /\ what = No_edit).
 Proof. destruct d, what; cbn; split; intros; intuition discriminate. Qed.
+
+(** Only a save that reached the write can have changed station.toml.
+    The worker must also refresh after an uncertain write. A read, a
+    preview and a save of the same bytes need no refresh. *)
+Definition refresh (observe : observation) (attempted : bool) : bool :=
+  match observe with Reload => attempted | Reads_only | Observe => false end.
+
+Theorem refresh_exactly_the_possible_changes :
+  forall d what attempted, refresh (after_call d what) attempted = true <->
+    private_desk d = true /\ what = Save /\ attempted = true.
+Proof. destruct d, what, attempted; cbn; intuition discriminate. Qed.

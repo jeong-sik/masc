@@ -20,10 +20,10 @@ let confirmed port desk observation answer =
       | Settings -> Some "Radio station settings"
       | Voices -> Some "Radio voice settings"
       | Listeners | Shifts | Request_reply -> None in
-    let effect = match (observation : Laws.observation) with
+    let fields = match (observation : Laws.observation) with
       | Reads_only -> [ Call.operator_effect Reads_only ]
       | Observe | Reload -> [] in
-    text ?summary (`Assoc (envelope Package_confirmed answer @ effect))
+    text ?summary (`Assoc (envelope Package_confirmed answer @ fields))
 
 (* The desk accounts for the voice page. Reserve everything else, including
    the summary, the observation marker and the widest id sent by the host. *)

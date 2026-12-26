@@ -86,6 +86,7 @@ type t = {
   mutable message_presence : message_presence;
   mutable current_scope_progress_seen : bool;
   mutable stream_phase : Keeper_stream_phase.t;
+  mutable response_output_items : Agent_core.Types.response_output_item list option;
   mutable invalid_scopes : int list;
   mutable failed_scopes : int list;
   mutable runtime_attempt_seen : bool;
@@ -109,6 +110,7 @@ let create () =
   ; message_presence = Message_unseen
   ; current_scope_progress_seen = false
   ; stream_phase = Keeper_stream_phase.Accepting_content
+  ; response_output_items = None
   ; invalid_scopes = []
   ; failed_scopes = []
   ; runtime_attempt_seen = false
@@ -157,6 +159,7 @@ let advance_to_empty_scope t =
   t.message_presence <- Message_unseen;
   t.current_scope_progress_seen <- false;
   t.stream_phase <- Keeper_stream_phase.Accepting_content;
+  t.response_output_items <- None;
   t.invalid_indices <- []
 ;;
 
@@ -518,6 +521,30 @@ let restored_scope_owner t stream_scope =
     t.restored_turns
 ;;
 
+(* Responses assigns block indices as calls open. Agent Core admits calls in
+   output-item order, which can differ. The order must account for every
+   retained block exactly once, including calls that failed admission. *)
+let source_block_order t streamed_block_indices =
+  match t.response_output_items with
+  | None -> Ok streamed_block_indices
+  | Some items ->
+    let rec collect calls named = function
+      | [] when not (unique named) -> Error "Responses output items repeat a block"
+      | [] ->
+        if List.equal Int.equal (List.sort Int.compare calls) streamed_block_indices
+        then Ok (List.rev calls)
+        else Error "Responses tool items do not match the streamed tool blocks"
+      | Agent_core.Types.Replay_item (Function_call, [ index ]) :: rest ->
+        collect (index :: calls) (index :: named) rest
+      | Replay_item (Function_call, _) :: _ ->
+        Error "a Responses function call must name exactly one block"
+      | Replay_item ((Message _ | Reasoning | Image_generation), indices) :: rest ->
+        collect calls (List.rev_append indices named) rest
+      | Incomplete_function_call index :: rest -> collect calls (index :: named) rest
+    in
+    collect [] [] items
+;;
+
 let seal_turn t ~turn ~(tool_source_map : Agent_core.Hooks.admitted_tool_source_map) =
   let admitted_tool_sources = tool_source_map.admitted_tool_sources in
   let source_tool_use_count = tool_source_map.source_tool_use_count in
@@ -575,12 +602,13 @@ let seal_turn t ~turn ~(tool_source_map : Agent_core.Hooks.admitted_tool_source_
            "stream scope %d has %d trusted tool blocks but Agent Core observed %d pre-admission ToolUse blocks"
            stream_scope (List.length streamed_block_indices) source_tool_use_count)
     | Ok () ->
+    let open Result.Syntax in
+    let* source_blocks = source_block_order t streamed_block_indices in
     let sources_result =
       List.fold_left
         (fun result (planned_index, source_tool_use_ordinal) ->
-           let open Result.Syntax in
            let* sources = result in
-           match List.nth_opt streamed_block_indices source_tool_use_ordinal with
+           match List.nth_opt source_blocks source_tool_use_ordinal with
            | None ->
              Error
                (Printf.sprintf
@@ -598,7 +626,6 @@ let seal_turn t ~turn ~(tool_source_map : Agent_core.Hooks.admitted_tool_source_
         source_pairs
       |> Result.map List.rev
     in
-    let open Result.Syntax in
     let* sources = sources_result in
     let* recovered = recovered_tool_names t ~stream_scope ~sources admitted_tool_sources in
     let name_resolutions = List.map
@@ -1091,8 +1118,13 @@ let finalize_open_blocks ?(selected = fun _ -> true) t =
    tools while its stream is open, so the end of the stream does not say it. *)
 let has_run (_, (block : finalized_block)) = Option.is_some block.call.execution_id
 
-let end_current_scope ?(selected = fun _ -> true) t how =
+let end_current_scope ?selected t how =
   let stream_scope = t.current_stream_scope in
+  (* A cut affecting the whole response also withdraws its proposed order.
+     The official client's committed calls remain delivery evidence. *)
+  if Option.is_none selected && not (Tool_dispatch_laws.keeps_tool_row false how)
+  then t.response_output_items <- None;
+  let selected = Option.value selected ~default:(fun _ -> true) in
   finalize_open_blocks ~selected t;
   t.finalized <-
     Tool_dispatch_laws.rows_after has_run
@@ -1156,11 +1188,15 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   | Agent_core.Types.MessageStart { id; model; usage } ->
     start_message_scope t ~id ~model ~usage
   | Agent_core.Types.ResponsesOutputItems items ->
-    (* A completed response can withdraw one call and admit its siblings.
-       Keep the same inventory and source ordinals as response admission. *)
-    Option.iter
-      (fun selected -> end_current_scope ~selected t Tool_dispatch_laws.Cut_off)
-      (Keeper_stream_phase.unfinished_calls t.stream_phase items)
+    if Keeper_stream_phase.admits_new_content t.stream_phase then
+      (match t.response_output_items with
+       | Some held when held <> items -> invalidate_current_scope t
+       | Some _ -> ()
+       | None ->
+         t.response_output_items <- Some items;
+         Option.iter
+           (fun selected -> end_current_scope ~selected t Tool_dispatch_laws.Cut_off)
+           (Keeper_stream_phase.unfinished_calls t.stream_phase items))
   | Agent_core.Types.MessageDelta { stop_reason; _ } ->
     (match Keeper_stream_phase.on_stop_reason t.stream_phase stop_reason with
      | Keeper_stream_phase.Stop_reason_unchanged -> ()

@@ -1601,7 +1601,7 @@ let openai_wire_stop_admission finish_reason =
 
 let finished_response_arguments = {|{"prompt":"handoff"}|}
 
-let responses_wire_admission ~completed =
+let responses_wire_admission ~completed siblings =
   let module Stream = Agent_core.Llm_provider.Streaming in
   let state = Stream.create_openai_stream_state () in
   let events_of (kind, data) =
@@ -1628,8 +1628,9 @@ let responses_wire_admission ~completed =
       ]
   in
   let partial = {|{"prompt":"unfinished"}|} in
-  let kept = call "kept" "completed" finished_response_arguments in
-  let output = [ message; call "cut" "incomplete" partial; kept ] in
+  let prefix = [ message; call "cut" "incomplete" partial ] in
+  let finished = List.map (fun (id, args) -> call id "completed" args) siblings in
+  let output = prefix @ finished in
   let terminal =
     if completed
     then "response.completed", response [ "status", `String "completed"; "output", `List output ]
@@ -1641,23 +1642,31 @@ let responses_wire_admission ~completed =
         ; "output", `List output
         ]
   in
-  (* The first block to open is the second output item. Both calls have
-     valid arguments and the same name. *)
-  wire_admission ~events_of
+  (* The cut call opens first. The siblings arrive in reverse output order. *)
+  let opened =
     [ "response.created", response [ "model", `String "wire-model" ]
     ; "response.output_item.added",
       `Assoc [ "output_index", `Int 1; "item", call "cut" "in_progress" "" ]
     ; "response.function_call_arguments.delta",
       `Assoc [ "output_index", `Int 1; "item_id", `String "fc_cut"; "delta", `String partial ]
-    ; "response.output_item.done", `Assoc [ "output_index", `Int 2; "item", kept ]
-    ; terminal
     ]
+  in
+  let done_items =
+    List.mapi
+      (fun index item ->
+         "response.output_item.done",
+         `Assoc [ "output_index", `Int (List.length prefix + index); "item", item ])
+      finished
+  in
+  wire_admission ~events_of (opened @ List.rev_append done_items [ terminal ])
 ;;
 
 let test_responses_wire_withdraws_just_one_call () =
   let module B = Masc.Keeper_chat_agent_core_stream_bridge in
   let module E = Masc.Keeper_chat_events in
-  let keeper, bridge, emitted, result, admission = responses_wire_admission ~completed:true in
+  let keeper, bridge, emitted, result, admission =
+    responses_wire_admission ~completed:true [ "kept", finished_response_arguments ]
+  in
   check bool "sibling requests execution" true (result.stop_reason = Agent_core.Types.StopToolUse);
   check bool "message reaches chat" true (B.terminal_message_had_text !bridge);
   check int "one admitted source" 1 admission.tool_source_map.source_tool_use_count;
@@ -1684,9 +1693,82 @@ let test_responses_wire_withdraws_just_one_call () =
        emitted)
 ;;
 
+let test_responses_wire_seals_in_output_order () =
+  let first_args = {|{"prompt":"first"}|} and last_args = {|{"prompt":"last"}|} in
+  let keeper, _, _, response, admission =
+    responses_wire_admission ~completed:true
+      [ "first", first_args; "unreadable", "{"; "last", last_args ]
+  in
+  (match response.unreadable_tool_uses with
+   | [ { tool_use_id = "unreadable"; tool_use_ordinal = 1; _ } ] -> ()
+   | _ -> fail "the unreadable sibling must keep its place between the admitted calls");
+  let first_id, last_id =
+    match admission.admitted with
+    | [ Text "checking"; ToolUse { id = first; _ }; ToolUse { id = last; _ } ] -> first, last
+    | _ -> fail "the completed response must admit the two readable siblings"
+  in
+  (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  let record planned_index tool_call_id block_index =
+    let execution_id = Ids.Execution_id.of_string ("exec-" ^ tool_call_id) in
+    match A.record_execution_id keeper ~turn:0 ~planned_index ~tool_call_id ~execution_id with
+    | Error detail -> fail detail
+    | Ok occurrence ->
+      check int "result joins the original live block" block_index occurrence.block_index;
+      check int "result stays in the approved scope"
+        (A.current_stream_scope keeper) occurrence.stream_scope;
+      Some execution_id
+  in
+  let last = record 1 last_id 1 in
+  let first = record 0 first_id 3 in
+  let row call_id args execution_id : Masc.Keeper_chat_store.tool_call =
+    { call_id; args; execution_id; call_name = "masc_keeper_delegate" }
+  in
+  check (list tool_call) "results stay on their own arguments in opening order"
+    [ row "last" last_args last; row "unreadable" "{" None; row "first" first_args first ]
+    (A.to_tool_calls keeper);
+  List.iter (A.on_event keeper)
+    [ message_start "next"
+    ; start ~index:0 ~tool_id:(Some "first") ~tool_name:(Some "Read")
+    ; message_stop_reason
+    ; Agent_core.Types.MessageStop
+    ];
+  seal_turn ~turn:1 keeper [ 0 ]
+;;
+
+let test_responses_order_requires_exact_blocks () =
+  let open Agent_core.Types in
+  let call indices = Replay_item (Response_replay.Function_call, indices) in
+  let reject groups =
+    let keeper = A.create () in
+    List.iter (A.on_event keeper)
+      [ message_start "ambiguous"
+      ; start ~index:0 ~tool_id:(Some "a") ~tool_name:(Some "Read")
+      ; start ~index:1 ~tool_id:(Some "b") ~tool_name:(Some "Read")
+      ];
+    List.iter (fun items -> A.on_event keeper (ResponsesOutputItems items)) groups;
+    List.iter (A.on_event keeper) [ message_stop_reason; MessageStop ];
+    let tool_source_map : Agent_core.Hooks.admitted_tool_source_map =
+      { source_tool_use_count = 2; admitted_tool_sources = [] }
+    in
+    match A.seal_turn keeper ~turn:0 ~tool_source_map with
+    | Error _ -> ()
+    | Ok _ -> fail "an invalid replay order sealed two real tool blocks"
+  in
+  reject [ [ call [ 0 ]; call [ 0 ] ] ];
+  reject [ [ call [ 1 ] ] ];
+  reject [ [ call [ 1 ]; call [ 2 ] ] ];
+  reject [ [ call [ 1; 0 ] ] ];
+  reject [ [ call [ 1 ]; call [ 0 ]; Replay_item (Response_replay.Reasoning, [ 1 ]) ] ];
+  reject [ [ call [ 1 ]; call [ 0 ] ]; [ call [ 0 ]; call [ 1 ] ] ]
+;;
+
 let test_responses_wire_cut_response () =
   let module E = Masc.Keeper_chat_events in
-  let keeper, _, emitted, result, admission = responses_wire_admission ~completed:false in
+  let keeper, _, emitted, result, admission =
+    responses_wire_admission ~completed:false [ "kept", finished_response_arguments ]
+  in
   check bool "whole response stop" true (result.stop_reason = Agent_core.Types.MaxTokens);
   check int "no admitted source" 0 admission.tool_source_map.source_tool_use_count;
   (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
@@ -1834,6 +1916,9 @@ let test_a_call_that_ran_keeps_its_row_whatever_ends_its_stream () =
     [ "a pause", By_event (stop_by Agent_core.Types.PauseTurn)
     ; "the token limit", By_event (stop_by Agent_core.Types.MaxTokens)
     ; "a cut stream", By_event (Agent_core.Types.StreamIncomplete { reason = "closed" })
+    ; ( "withdrawn Responses calls"
+      , By_event (Agent_core.Types.ResponsesOutputItems
+                    [ Incomplete_function_call 0; Incomplete_function_call 1 ]) )
     ; "a timeout", By_event (Agent_core.Types.Timeout "no event")
     ; ( "a conflict on the call itself"
       , By_event (start ~index:0 ~tool_id:(Some "other") ~tool_name:(Some "Read")) )
@@ -2259,6 +2344,10 @@ let () =
             test_openai_wire_stop_reasons_align_admission_and_seal
         ; test_case "a Responses item can stop while a sibling finishes" `Quick
             test_responses_wire_withdraws_just_one_call
+        ; test_case "Responses binds out-of-order siblings to the original blocks" `Quick
+            test_responses_wire_seals_in_output_order
+        ; test_case "Responses rejects missing, repeated or conflicting source blocks" `Quick
+            test_responses_order_requires_exact_blocks
         ; test_case "an incomplete Responses stream closes all remaining calls" `Quick
             test_responses_wire_cut_response
         ] )

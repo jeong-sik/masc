@@ -12,12 +12,14 @@ type settlement =
 
 type run =
   | First_run
-  | Reopened of Keeper_native_call.t
+  | Reopened of { name : string }
   | Resumed of Keeper_semantic_execution.gate_checkpoint
   | Restarted of Keeper_semantic_execution.input_restart
 
 (* An operation whose native call is still open has no stored continuation, so
-   the call alone tells its next run from a first one. *)
+   the call alone tells its next run from a first one. Restarts can cut runs of
+   one call, and each run numbers its rows from zero, so the call does not name
+   the run. *)
 let run_of_claim ~pending ~native_call =
   match pending with
   | Some (Keeper_direct_gate_continuation.Bound_checkpoint checkpoint) ->
@@ -30,7 +32,7 @@ let run_of_claim ~pending ~native_call =
       | Keeper_direct_gate_continuation.Checkpoint_reconciliation )
   | None ->
     (match native_call with
-     | Keeper_native_call.Active call -> Reopened call
+     | Keeper_native_call.Active _ -> Reopened { name = Random_id.uuid_v7 () }
      | Keeper_native_call.No_native_call
      | Keeper_native_call.Terminal_unacknowledged _ -> First_run)
 
@@ -54,7 +56,7 @@ let tool_delivery_key ~operation_id ~run =
   let named_run = named_run ~operation_id in
   match run with
     | First_run -> Ok (Keeper_chat_delivery_identity.Operation operation_id)
-    | Reopened call -> named_run [ "native_call"; call.call_id ]
+    | Reopened { name } -> named_run [ "reopened"; name ]
     | Resumed (Keeper_semantic_execution.Agent_core checkpoint) ->
       Ok (Keeper_chat_delivery_identity.Operation_checkpoint {operation_id; checkpoint})
     | Resumed (Keeper_semantic_execution.Official_client checkpoint) ->
@@ -101,7 +103,7 @@ let name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls =
 let row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls =
   match run with
   | First_run | Resumed _ | Restarted _ -> Ok tool_calls
-  | Reopened _ ->
+  | Reopened { name = _ } ->
     let open Result.Syntax in
     let* delivery_key = tool_delivery_key ~operation_id ~run in
     name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls
@@ -140,7 +142,7 @@ let persist ~base_dir ~keeper_name ~operation_id ~run ~settlement
   let terminal append =
     let* terminal_tools = match run with
       | First_run -> Ok tool_calls
-      | Reopened _ | Resumed _ | Restarted _ -> let* () = tools_only () in Ok [] in
+      | Reopened { name = _ } | Resumed _ | Restarted _ -> let* () = tools_only () in Ok [] in
     append terminal_tools |> Result.map (fun _ -> ()) in
   match settlement with
   | Runtime_deferred -> tools_only ()

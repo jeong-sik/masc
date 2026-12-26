@@ -1103,7 +1103,11 @@ let test_a_restart_writes_the_rows_of_the_calls_that_ran () =
   start ();
   check (list string) "a later start adds nothing" settled (rows ())
 
-(* What the runs of one request leave in the conversation. Each saves one call
+let read_call execution_id =
+  [ { Keeper_chat_store.call_id = "call-read"; call_name = "Read"; args = "{}"
+    ; execution_id = Some (Ids.Execution_id.of_string execution_id) } ]
+
+(* What the runs of one request leave in the conversation. Each saves its calls
    and its settlement. Every run numbers its calls from zero, so under one key
    the store would refuse the later rows and the answer with them. *)
 let left_by_runs runs =
@@ -1112,12 +1116,9 @@ let left_by_runs runs =
   let keeper_name = "runs-again" in
   let operation_id =
     Keeper_chat_delivery_identity.Request_id.of_string "op-runs-again" |> Result.get_ok in
-  List.iter (fun (run, settlement, execution_id) ->
+  List.iter (fun (run, settlement, tool_calls) ->
     match Server_keeper_operation_transcript.persist ~base_dir:base_path ~keeper_name
-        ~operation_id ~run ~settlement
-        ~tool_calls:
-          [ { Transcript.call_id = "call-read"; call_name = "Read"; args = "{}"
-            ; execution_id = Some (Ids.Execution_id.of_string execution_id) } ] () with
+        ~operation_id ~run ~settlement ~tool_calls () with
     | Ok () -> ()
     | Error detail -> fail detail) runs;
   Transcript.load ~base_dir:base_path ~keeper_name
@@ -1134,9 +1135,9 @@ let test_a_request_that_runs_again_keeps_its_rows_and_answer () =
   check (list string) "every run keeps its row and the answer is saved"
     [ "exec-first"; "exec-second"; "exec-third"; "the answer" ]
     (left_by_runs
-       [ Runs.First_run, Runs.Runtime_deferred, "exec-first"
-       ; restarted 1, Runs.Runtime_deferred, "exec-second"
-       ; restarted 2, Runs.Reply "the answer", "exec-third" ])
+       [ Runs.First_run, Runs.Runtime_deferred, read_call "exec-first"
+       ; restarted 1, Runs.Runtime_deferred, read_call "exec-second"
+       ; restarted 2, Runs.Reply "the answer", read_call "exec-third" ])
 
 let open_native_call () =
   let seed_checkpoint =
@@ -1165,8 +1166,26 @@ let test_a_reopened_call_keeps_its_rows_and_answer () =
   check (list string) "both runs keep their rows and the answer is saved"
     [ "exec-first"; "exec-reopened"; "the answer" ]
     (left_by_runs
-       [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
-       ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", "exec-reopened" ])
+       [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, read_call "exec-first"
+       ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", read_call "exec-reopened" ])
+
+(* Two planned stops cut one turn, each in a tool, and the native call stays open
+   through both. Every run restores the call that was cut, whose result it gets
+   under the same execution, and makes one more. *)
+let test_a_turn_cut_twice_keeps_each_call_and_the_answer () =
+  let module Runs = Server_keeper_operation_transcript in
+  let call name =
+    { Keeper_chat_store.call_id = "call-" ^ name; call_name = "Read"; args = "{}"
+    ; execution_id = Some (Ids.Execution_id.of_string ("exec-" ^ name)) } in
+  let claimed () =
+    Runs.run_of_claim ~pending:None
+      ~native_call:(Keeper_native_call.Active (open_native_call ())) in
+  check (list string) "one row for each call, then the answer"
+    [ "exec-before"; "exec-first-cut"; "exec-between"; "exec-second-cut"; "exec-after"; "the answer" ]
+    (left_by_runs
+       [ Runs.First_run, Runs.Runtime_deferred, [ call "before" ]
+       ; claimed (), Runs.Runtime_deferred, [ call "first-cut"; call "between" ]
+       ; claimed (), Runs.Reply "the answer", [ call "second-cut"; call "after" ] ])
 
 (* The person reads what the Keeper said before each approval. The answer is a
    row of its own, and a write that is repeated after a crash adds nothing. *)
@@ -1175,7 +1194,7 @@ let test_words_before_an_approval_leave_room_for_the_answer () =
   let waiting absolute_turn content =
     Runs.Words_before_waiting
       { content; turn_ref = Ids.Turn_ref.make ~trace_id:"approval-wait" ~absolute_turn } in
-  let first = Runs.First_run, waiting 1 "first draft", "exec-first" in
+  let first = Runs.First_run, waiting 1 "first draft", read_call "exec-first" in
   let reopened =
     Runs.run_of_claim ~pending:None ~native_call:(Keeper_native_call.Active (open_native_call ())) in
   let restarted =
@@ -1186,8 +1205,8 @@ let test_words_before_an_approval_leave_room_for_the_answer () =
     (left_by_runs
        [ first
        ; first
-       ; reopened, waiting 2 "second draft", "exec-second"
-       ; restarted, Runs.Reply "the answer", "exec-third" ])
+       ; reopened, waiting 2 "second draft", read_call "exec-second"
+       ; restarted, Runs.Reply "the answer", read_call "exec-third" ])
 
 (* The process died after a tool answered, and the next start opened the native
    call again. That run restores the call of the cut turn without its execution,
@@ -2466,6 +2485,8 @@ let () =
             test_words_before_an_approval_leave_room_for_the_answer
         ; test_case "a reopened call keeps its rows and its answer" `Quick
             test_a_reopened_call_keeps_its_rows_and_answer
+        ; test_case "a turn cut twice keeps each call and the answer" `Quick
+            test_a_turn_cut_twice_keeps_each_call_and_the_answer
         ; test_case "a stopped reopened run writes each call once" `Quick
             test_a_stopped_reopened_run_writes_each_call_once
         ; test_case "a start leaves a pruned journal removed" `Quick

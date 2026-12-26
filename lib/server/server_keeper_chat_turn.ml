@@ -406,16 +406,28 @@ let ended turn ~kind ~issue message =
    are not published: the bus can wait for its reader, and a stop must not. A
    deadline would not shorten the stop, because the store write runs in a
    systhread that cancellation cannot end once submitted. A write that fails is
-   logged and never replaces the cancellation. *)
-let keep_calls_of_cancelled turn =
+   logged and never replaces the cancellation.
+
+   When the server stops, the next process may go on with the turn. It then
+   restores a call that has no result yet and writes its row with the result, so
+   such a call gets no row here. *)
+let keep_calls_of_cancelled turn cancellation =
   let not_kept detail =
     Log.Keeper.error ~keeper_name:(keeper_name turn)
       "keeper_stream: tool rows of the cancelled turn were not kept: %s" detail
   in
+  let to_keep calls =
+    if Keeper_owner_signals.is_server_stop cancellation
+    then
+      List.filter
+        (fun (call : Keeper_chat_store.tool_call) -> Option.is_some call.execution_id)
+        calls
+    else calls
+  in
   match
     Eio.Cancel.protect (fun () ->
       Rows.write turn.rows
-        ~tool_calls:(Keeper_turn_stream.tool_calls_for_failure turn.stream)
+        ~tool_calls:(to_keep (Keeper_turn_stream.tool_calls_for_failure turn.stream))
         Transcript.Runtime_deferred)
   with
   | Ok () -> ()
@@ -425,7 +437,7 @@ let keep_calls_of_cancelled turn =
 
 let run turn ~state ~clock ~agent_name ~user_row_origin ~continuation_channel =
   let stopped_by_owner exn backtrace =
-    keep_calls_of_cancelled turn;
+    keep_calls_of_cancelled turn exn;
     Printexc.raise_with_backtrace exn backtrace
   in
   match

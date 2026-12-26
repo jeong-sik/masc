@@ -20,7 +20,9 @@ type settlement =
     its own. *)
 type run =
   | First_run
-  | Reopened of Keeper_native_call.t
+  | Reopened of { name : string }
+      (** Goes on with a native call that an ended process left open. The rows
+          of the run are kept under [name], which no other run has. *)
       (** The native call that was still open when the process of an earlier run
           died. That run saved no row, but a run before it can have rows. *)
   | Resumed of Keeper_semantic_execution.gate_checkpoint
@@ -33,7 +35,8 @@ val run_of_claim :
   native_call:Keeper_native_call.state ->
   run
 (** Which run a claimed operation starts, from what its Owner holds before the
-    run is dispatched. The run changes both answers. *)
+    run is dispatched. The run changes both answers. A [Reopened] run gets a new
+    name each time, so ask once for a run and keep the answer. *)
 
 val tool_delivery_key :
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->

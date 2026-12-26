@@ -518,7 +518,7 @@ streaming = false
         ~native_call:(native_state binding) in
     check bool "after a process died, the claim reopens the call it left open" (not fresh)
       (match run with
-       | Server_keeper_operation_transcript.Reopened (_ : Keeper_native_call.t) -> true
+       | Server_keeper_operation_transcript.Reopened { name = _ } -> true
        | First_run | Resumed _ | Restarted _ -> false);
     if approved && child && not (Sys.file_exists (approval_path root)) then (
       stop_for_review ~config ~session_dir root;

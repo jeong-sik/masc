@@ -19,17 +19,20 @@ let map f =
 (** val newest_that_fit :
     ('a2 -> 'a1 -> 'a2 option) -> 'a2 -> 'a1 list -> 'a1 list * 'a1 list **)
 
-let rec newest_that_fit spend r items = match items with
-| [] -> ([], [])
-| newest :: older ->
-  (match spend r newest with
-   | Some after ->
-     let (shown, rest) = newest_that_fit spend after older in
-     ((newest :: shown), rest)
-   | None -> ([], items))
+let newest_that_fit spend =
+  let rec newest_that_fit0 r items = match items with
+  | [] -> ([], [])
+  | newest :: older ->
+    (match spend r newest with
+     | Some after ->
+       let (shown, rest) = newest_that_fit0 after older in
+       ((newest :: shown), rest)
+     | None -> ([], items))
+  in newest_that_fit0
 
 (** val held :
     ('a2 -> 'a1 -> 'a2 option) -> ('a1 -> 'a1) -> 'a2 -> 'a1 list -> 'a1 list **)
 
 let held spend drop r items =
-  let (shown, rest) = newest_that_fit spend r items in app shown (map drop rest)
+  let (shown, rest) = newest_that_fit spend r items in
+  app shown (map drop rest)

@@ -1,11 +1,11 @@
 // The board finds the worker of its installation, and lets go of it only when the installation is taken away.
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { rereadMountedViews } from '../../core/observer'
 import { html } from '../../lib/html'
-import { designBoardPath } from '../../routes/paths'
+import { designBoardPath, designQuestionLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type KeptDesign } from '../../test-support/design-worker'
@@ -31,12 +31,15 @@ let studio: ReturnType<typeof designStudio>
 let meantFor: unknown[]
 /** The list of plugins cannot be read. */
 let unlisted: boolean
+/** The host does not say what it asks before this is over. */
+let beforeAsks: Promise<undefined> | undefined
 
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
   board = `installation-${count += 1}`
   meantFor = []
   unlisted = false
+  beforeAsks = undefined
   bread = {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'], drafts,
     rounds: [asked(1, '어느 쪽이 가게 앞 같으세요?')],
@@ -45,7 +48,7 @@ beforeEach(() => {
     designs: [bread], installation: board,
     between: (path, body) => {
       if (path.endsWith('/operator') && kindOf(body) === 'board') meantFor.push(body.expected_incarnation)
-      return undefined
+      return path.endsWith('/asks') ? beforeAsks : undefined
     },
   })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -61,14 +64,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   resourceCache.clearAll()
   resetRouterForTests()
   resetAuthStateForTests()
   globalThis.fetch = originalFetch
 })
 
-function openBoard() {
-  resetRouterForTests(designBoardPath(board))
+function openBoard(link = designBoardPath(board)) {
+  resetRouterForTests(link)
   render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
 }
 const listAgain = () => act(async () => { await readLaneAddons('manual') })
@@ -114,6 +118,26 @@ it('stays while the worker is only starting again, closes when uninstalled, and 
   await listAgain()
   await screen.findByText('어느 쪽이 가게 앞 같으세요?')
   expect(new Set(meantFor)).toEqual(new Set(['2']))
+})
+
+it('hands in nothing once the installation is taken away, and keeps what was marked', async () => {
+  let say = () => {}
+  beforeAsks = new Promise((done) => { say = () => done(undefined) })
+  const question = designQuestionLink(board, { design: 'slow-bread', round: 1 })
+  openBoard(question)
+  fireEvent.click(await screen.findByRole('button', { name: '1번, 이것' }))
+  fireEvent.click(await screen.findByRole('button', { name: '맡기기' }))
+
+  // The answer waits for what the host asks. The plugin is uninstalled meanwhile.
+  studio.stop('gone')
+  await listAgain()
+  expect(screen.queryByRole('button', { name: /맡기/ })).toBeNull()
+  say()
+
+  studio.restart()
+  await listAgain()
+  expect((await screen.findByRole('button', { name: '1번, 이것' })).getAttribute('aria-pressed')).toBe('true')
+  expect(studio.answers).toEqual([])
 })
 
 it('goes on following the studio when the list of plugins cannot be read for a while', async () => {

@@ -88,11 +88,8 @@ val declaration_of_flags : flags -> (Yojson.Safe.t, string) result
     in step by hand. *)
 
 val form_stem : string
-(** The text [--edit] opens, which is [Masc.Keeper_turn_up_args.creation_stem]
-    unchanged — the same form the TUI's create opens, so a field the parser
-    starts requiring reaches both surfaces at once. Restating it here is what
-    left the TUI form two fields wide across the whole time [sandbox_profile]
-    was required. *)
+(** [--edit] opens {!Masc.Keeper_turn_up_args.creation_stem}. The operator
+    chooses a name and a network mode, and supplies a role for a new Keeper. *)
 
 val form_input_refusal : stdin_is_tty:bool -> editor:string option -> string option
 (** Why [--edit] cannot run, or [None] when it can.

@@ -73,10 +73,10 @@ type retry =
       (** What is still missing, and why. *)
   | Keeper_gone
       (** The Keeper that had these failures is not there any more. None of
-          its files was written. *)
+          its transcript rows or journal entries was written. *)
   | Shutdown_reserved of Keeper_shutdown_types.Operation_id.t
-      (** The Keeper is being stopped or removed. None of its files was
-          written. *)
+      (** The Keeper is being stopped or removed. Its transcript and journal
+          were left alone. *)
 
 val retry_all :
   base_path:string -> keeper_name:string -> still_installed:(unit -> bool) ->
@@ -86,7 +86,9 @@ val retry_all :
     are missing. Between two wakes another fiber can take the queue of the
     Keeper that asked, and a cancellation is raised there. Needs an Eio fiber.
 
-    The files are written inside the Keeper's intake fence, and only while
+    A wake is addressed to the asking Keeper by name before this check.
+    The transcript and journal are written inside the handling Keeper's
+    intake fence, and only while
     [still_installed ()] says that the Keeper is the one that had these
     failures. Removing a Keeper deletes its files and leaves its owner, with
     this list, in the registry. Without the question the retry would write the

@@ -12,8 +12,9 @@ type t
 val of_installed_owners : base_path:string -> t
 (** Call it right after {!Keeper_owner_registry.install_from_store}. A shutdown
     that the last process did not finish goes on after that and can remove a
-    Keeper, and its name can then be given to a new one. {!run} writes only for
-    a Keeper that is still the one seen here. *)
+    Keeper, and its name can then be given to a new one. {!run} checks this
+    identity before restoring that Keeper's transcript and journal. The
+    separate notification goes to the asking Keeper by name. *)
 
 val run : t -> unit
 (** One Keeper after the other. What stays missing is logged for each Keeper

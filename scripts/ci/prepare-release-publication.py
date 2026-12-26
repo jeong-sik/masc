@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 from release_behavior import load_profile
+from release_pr_checks import check_problem, read_checks
 from release_ref import version_tag
 
 PLATFORMS = ('macos-arm64', 'linux-x64', 'linux-arm64')
@@ -121,55 +122,66 @@ def pr_covers_release_commits(repo: str, pr: object, tag: str, branch_shas: set[
     # Path 1: PR merged into a release branch for this version.
     if is_release_branch_for_tag(base_ref, tag):
         return is_merged and pr.get('merge_commit_sha') in branch_shas
-    # Path 2: open ready or merged PR from this version's release branch targeting main.
+    # A reviewed release PR can remain Draft through publication.
     if base_ref == 'main' and is_release_branch_for_tag(head_ref, tag):
         head_repo = head.get('repo')
         if not isinstance(head_repo, dict) or head_repo.get('full_name') != repo:
             return False
-        is_open_ready = state == 'open' and pr.get('draft') is False
-        return (is_open_ready or is_merged) and head_sha in branch_shas
+        return (state == 'open' or is_merged) and head_sha in branch_shas
     return False
 
 
-def pr_is_independently_approved(
-    repo: str, pr: dict[str, object], cache: dict[tuple[int, str], bool]
-) -> bool:
-    number, _, head_sha = REVIEWS.pr_identity(pr)
-    key = (number, head_sha)
-    if key in cache:
-        return cache[key]
+def pr_problem(repo: str, pr, number: int, head_sha: str, required: frozenset[str]) -> str | None:
     pages = api(repo, f'pulls/{number}/reviews?per_page=100', pages=True)
     require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
             f'Unexpected reviews response for PR #{number}')
     reviews = [review for page in pages for review in page]
     verdict = REVIEWS.evaluate(pr, reviews, head=head_sha)
-    approved = (bool(verdict['approval_ids'])
-                and not verdict['change_requests']
-                and not verdict['ambiguous_review_ids'])
-    cache[key] = approved
-    return approved
+    if not verdict['approval_ids'] or verdict['change_requests'] or verdict['ambiguous_review_ids']:
+        return 'No unambiguous independent approval'
+    current = read_checks(repo, number)
+    if (current['headRefName'] != pr['head']['ref'] or current['baseRefName'] != pr['base']['ref']
+            or current['state'] != ('OPEN' if pr['state'] == 'open' else 'MERGED')):
+        return 'PR changed during verification'
+    if current['baseRefName'] == 'main' and current['reviewDecision'] != 'APPROVED':
+        return 'PR lacks approval for main'
+    return check_problem(current, head_sha, required,
+                         lambda: api(repo, f'pulls/{number}/files?per_page=100', pages=True))
 
 
 def check_branch_commits_reviewed(repo: str, tag: str, commit: str) -> None:
     branch_commits = commits_outside_main(repo, commit)
     if not branch_commits:
         return
+    rules = api(repo, 'rules/branches/main?per_page=100', pages=True)
+    required = frozenset(check['context'] for page in rules for rule in page
+                         if rule['type'] == 'required_status_checks'
+                         for check in rule['parameters']['required_status_checks'])
+    require(required, 'Cannot establish the required checks for main')
     branch_shas = set(branch_commits)
-    review_cache: dict[tuple[int, str], bool] = {}
+    review_cache: dict[tuple[int, str], str | None] = {}
     unapproved: list[str] = []
     for sha in branch_commits:
         pages = api(repo, f'commits/{sha}/pulls?per_page=100', pages=True)
         require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
                 f'Unexpected pull requests response for commit {sha}')
         pulls = [pr for page in pages for pr in page]
-        if not any(
-            pr_covers_release_commits(repo, pr, tag, branch_shas)
-            and pr_is_independently_approved(repo, pr, review_cache)
-            for pr in pulls
-        ):
-            unapproved.append(sha)
+        problems: list[str] = []
+        for pr in pulls:
+            if not pr_covers_release_commits(repo, pr, tag, branch_shas):
+                continue
+            number, _, head = REVIEWS.pr_identity(pr)
+            key = (number, head)
+            if key not in review_cache:
+                review_cache[key] = pr_problem(repo, pr, number, head, required)
+            problem = review_cache[key]
+            if problem is None:
+                break
+            problems.append(f'#{number} {problem}')
+        else:
+            unapproved.append(f"{sha} ({', '.join(problems) or 'no matching PR'})")
     require(not unapproved,
-            'Release branch commits outside main lack an independently approved PR: '
+            'Release branch commits outside main lack an independently approved, checked PR: '
             + ', '.join(unapproved))
 
 
@@ -340,5 +352,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, StopIteration, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, StopIteration, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'Release publication refused: {error}') from error

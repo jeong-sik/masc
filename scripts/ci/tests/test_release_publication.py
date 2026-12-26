@@ -24,6 +24,8 @@ RUN = 42
 ATTEMPT = 2
 T1 = "2026-12-26T06:00:00Z"
 T2 = "2026-12-26T06:30:00Z"
+REQUIRED = ("changes", "type-check", "rocq-proofs")
+PR_WORKFLOW = ".github/workflows/pr-type-check.yml"
 
 
 def load_publication() -> ModuleType:
@@ -104,6 +106,12 @@ def review_row(
     }
 
 
+def check_run(name: str, conclusion: str = "SUCCESS", *, status: str = "COMPLETED",
+              event: str = "pull_request", path: str = PR_WORKFLOW) -> dict[str, object]:
+    return {"name": name, "status": status, "conclusion": conclusion,
+            "checkSuite": {"workflowRun": {"event": event, "file": {"path": path}}}}
+
+
 class Publication(unittest.TestCase):
     def setUp(self) -> None:
         self.run_data = run_at(BRANCH)
@@ -114,10 +122,39 @@ class Publication(unittest.TestCase):
         self.compare_pages: list[dict[str, object]] = [{"ahead_by": 1, "commits": [{"sha": COMMIT}]}]
         self.commit_pulls: dict[str, list[list[dict[str, object]]]] | None = None
         self.pr_reviews: dict[int, list[list[dict[str, object]]]] = {100: [[review_row()]]}
+        self.checks = [check_run(name) for name in REQUIRED]
+        self.required = REQUIRED
+        self.files = [{"filename": "dune-project", "status": "modified"}]
+        self.check_overrides: dict[str, object] = {}
+        self.truncated = False
+        self.checks_head: str | None = None
         self.api_calls: list[tuple[str, bool]] = []
         mock = patch.object(PUBLICATION, "api", side_effect=self.github)
         mock.start()
         self.addCleanup(mock.stop)
+        graphql = patch.object(subprocess, "check_output", side_effect=self.graphql)
+        graphql.start()
+        self.addCleanup(graphql.stop)
+
+    def graphql(self, command: list[str], *, text: bool) -> str:
+        self.assertEqual(command[:3], ["gh", "api", "graphql"])
+        self.assertTrue(text)
+        number = int(command[-1].removeprefix("number="))
+        rows = self.commit_pulls or {COMMIT: [[pull_request(base_ref=self.branch)]]}
+        pr = next(pr for pages in rows.values() for page in pages for pr in page if pr["number"] == number)
+        base, head = pr["base"], pr["head"]
+        assert isinstance(base, dict) and isinstance(head, dict)
+        data = {
+            "headRefOid": head["sha"], "headRefName": head["ref"], "baseRefName": base["ref"],
+            "state": "OPEN" if pr["state"] == "open" else "MERGED", "reviewDecision": "APPROVED",
+            "changedFiles": len(self.files),
+            "statusCheckRollup": {
+                "commit": {"oid": self.checks_head or head["sha"]},
+                "contexts": {"nodes": self.checks, "pageInfo": {"hasNextPage": self.truncated}},
+            },
+            **self.check_overrides,
+        }
+        return json.dumps({"data": {"repository": {"pullRequest": data}}})
 
     def github(self, repo: str, endpoint: str, *, pages: bool = False) -> object:
         self.assertEqual(repo, REPO)
@@ -136,6 +173,14 @@ class Publication(unittest.TestCase):
         if endpoint == f"compare/main...{COMMIT}?per_page=100":
             self.assertTrue(pages)
             return self.compare_pages
+        if endpoint == "rules/branches/main?per_page=100":
+            self.assertTrue(pages)
+            return [[{"type": "pull_request"}], [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": name} for name in self.required],
+            }}]]
+        if endpoint.startswith("pulls/") and endpoint.endswith("/files?per_page=100"):
+            self.assertTrue(pages)
+            return [self.files]
         if endpoint.startswith("commits/") and endpoint.endswith("/pulls?per_page=100"):
             self.assertTrue(pages)
             sha = endpoint.removeprefix("commits/").removesuffix("/pulls?per_page=100")
@@ -170,7 +215,7 @@ class Publication(unittest.TestCase):
         endpoints = [ep for ep, _ in self.api_calls]
         self.assertTrue(all("/pulls" not in ep and "/reviews" not in ep for ep in endpoints))
 
-    def test_release_branch_open_ready_pr_to_main_is_allowed_and_cached(self) -> None:
+    def test_release_branch_draft_pr_to_main_is_allowed_and_cached(self) -> None:
         self.compare_pages = [{"ahead_by": 2, "commits": [{"sha": EARLIER}, {"sha": COMMIT}]}]
         pr = pull_request(
             200,
@@ -180,13 +225,59 @@ class Publication(unittest.TestCase):
             state="open",
             merged_at=None,
             merge_commit_sha=None,
-            draft=False,
+            draft=True,
         )
         self.commit_pulls = {EARLIER: [[pr]], COMMIT: [[pr]]}
         self.pr_reviews = {200: [[review_row(20, commit_id=COMMIT)]]}
         self.check()
         review_calls = [ep for ep, _ in self.api_calls if ep == "pulls/200/reviews?per_page=100"]
         self.assertEqual(len(review_calls), 1)
+        self.check_overrides = {"reviewDecision": "REVIEW_REQUIRED"}
+        with self.assertRaises(ValueError):
+            self.check()
+        # A change already reviewed and checked on its way into the release
+        # branch need not wait for a second approval on the backport PR.
+        self.commit_pulls = {EARLIER: [[pr, pull_request(101, merge_commit_sha=EARLIER)]],
+                             COMMIT: [[pr, pull_request(102)]]}
+        self.pr_reviews = {**self.pr_reviews, 101: [[review_row()]], 102: [[review_row()]]}
+        self.check()
+
+    def test_only_current_required_pr_jobs_can_certify_a_commit(self) -> None:
+        self.checks = [*self.checks, check_run("dashboard", status="QUEUED")]
+        self.check()
+        for key, value in (
+            ("required", ()), ("required", (*REQUIRED, "new-job")),
+            ("checks_head", OTHER), ("truncated", True),
+            ("check_overrides", {"headRefOid": OTHER}), ("check_overrides", {"baseRefName": "other"}),
+            ("check_overrides", {"state": "CLOSED"}), ("check_overrides", {"statusCheckRollup": None}),
+            ("checks", self.checks[1:]), ("checks", [*self.checks, check_run("changes")]),
+        ):
+            with self.subTest(key=key, value=value), patch.object(self, key, value), self.assertRaises(ValueError):
+                self.check()
+        for job in (
+            check_run("changes", "SKIPPED"), check_run("changes", status="IN_PROGRESS"),
+            check_run("changes", "FAILURE"), check_run("changes", "CANCELLED"),
+            check_run("changes", event="workflow_dispatch"), check_run("changes", path="other.yml"),
+        ):
+            with (self.subTest(job=job), patch.object(self, "checks", [job, *self.checks[1:]]),
+                  self.assertRaises(ValueError)):
+                self.check()
+
+    def test_skipped_jobs_need_their_own_path_evidence(self) -> None:
+        self.checks = [check_run("changes"), check_run("type-check", "SKIPPED"),
+                       check_run("rocq-proofs", "SKIPPED")]
+        with self.assertRaises(ValueError):
+            self.check()
+        self.files = [{"filename": "docs/notes.md", "status": "modified"}]
+        self.check()
+        self.check_overrides = {"changedFiles": 2}
+        with self.assertRaises(ValueError):
+            self.check()
+        self.check_overrides = {}
+        for source in ("lib/test.ml", "proofs/input.v"):
+            self.files = [{"filename": "docs/notes.md", "status": "renamed", "previous_filename": source}]
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                self.check()
 
     def test_release_branch_multi_commit_merged_prs_with_paginated_reviews(self) -> None:
         self.branch = f"{BRANCH}-rc2"
@@ -249,9 +340,6 @@ class Publication(unittest.TestCase):
             ("wrong_target_branch", pull_request(base_ref="feature/other")),
             ("other_version_release_branch", pull_request(base_ref="release/v9.9.9")),
             ("partial_pr_merge_commit_absent", pull_request(merge_commit_sha=OTHER)),
-            ("draft_open_pr_to_main", pull_request(
-                base_ref="main", head_ref=BRANCH, head_sha=COMMIT,
-                state="open", merged_at=None, merge_commit_sha=None, draft=True)),
             ("closed_unmerged_pr_to_main", pull_request(
                 base_ref="main", head_ref=BRANCH, head_sha=COMMIT,
                 state="closed", merged_at=None, merge_commit_sha=None)),
@@ -265,7 +353,9 @@ class Publication(unittest.TestCase):
         for label, pr in cases:
             with self.subTest(case=label):
                 self.commit_pulls = {COMMIT: [[pr]]}
-                self.pr_reviews = {100: [[review_row(commit_id=str(pr["head"]["sha"]))]]}
+                head = pr["head"]
+                assert isinstance(head, dict)
+                self.pr_reviews = {100: [[review_row(commit_id=str(head["sha"]))]]}
                 with self.assertRaises(ValueError) as ctx:
                     self.check()
                 self.assertIn(COMMIT, str(ctx.exception))
@@ -318,6 +408,7 @@ class Publication(unittest.TestCase):
                 ("tag_sha", OTHER),
                 ("branch_sha", OTHER),
                 ("newest", RUN + 1),
+                ("checks", [check_run("changes", "FAILURE"), *self.checks[1:]]),
                 ("run_data", {**self.run_data, "run_attempt": ATTEMPT + 1}),
                 ("pr_reviews", {100: [[review_row(10, "APPROVED", when=T1),
                                        review_row(11, "CHANGES_REQUESTED", when=T2)]]}),

@@ -16,6 +16,8 @@ permissions:
   contents: write
   actions: read
   pull-requests: read
+  checks: read
+  statuses: read
 
 concurrency:
   group: release-publication-${{ github.ref }}

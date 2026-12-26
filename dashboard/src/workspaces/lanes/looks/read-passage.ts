@@ -4,7 +4,7 @@ import { newestUndelivered, type PatchbayCable } from '../patchbay-model'
 import { summarizeQueuedRows } from '../patchbay-queued-rows'
 import { isUndeliveredFault, undeliveredText } from '../patchbay-undelivered'
 import { eventLabel } from './event-name'
-import { DAY_SLOTS, HALF_HOUR_SEC, type DayCounts, type SceneLost, type ScenePassage, type SceneWaiting } from './scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, type DayCounts, type SceneLost, type ScenePassage, type SceneWaiting } from '../../../flow-views/scene'
 
 /** The day a scene shows, and how much of it the flows were read for. */
 export interface PassageDay {

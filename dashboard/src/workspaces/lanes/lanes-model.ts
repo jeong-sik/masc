@@ -10,6 +10,7 @@
 
 import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
+import type { KeeperActivity } from '../../lib/keeper-activity'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
@@ -59,7 +60,7 @@ interface ActivityFields {
  *                the roster does not list), the turns are not read now (`TurnView` `unseen`), or the server left
  *                this Keeper out of them because the reader may not see it (`turn_unread`).
  */
-export type LaneActivity = 'turning' | 'idle' | 'resting' | 'down' | 'unobserved'
+export type LaneActivity = KeeperActivity
 
 export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity {
   if (k.roster === null) return 'unobserved'

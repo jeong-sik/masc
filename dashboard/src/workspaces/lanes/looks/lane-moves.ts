@@ -6,8 +6,8 @@
  */
 
 import type { ReadonlySignal } from '@preact/signals-react'
-import type { LineGrip, LineStart, Thing } from './look'
-import type { LanesScene } from './scene'
+import type { LineGrip, LineStart, Thing } from '../../../flow-views/look'
+import type { FlowScene } from '../../../flow-views/scene'
 
 /** One question before a save. The frame hangs it beside `at`. */
 export interface MoveQuestion {
@@ -42,7 +42,7 @@ export interface MoveWords {
 }
 
 export interface LaneMoves {
-  readonly laying: ReadonlySignal<LanesScene['laying']>
+  readonly laying: ReadonlySignal<FlowScene['laying']>
   readonly question: ReadonlySignal<MoveQuestion | null>
   /** The oldest first, and of each flow the last. */
   readonly words: ReadonlySignal<readonly MoveWords[]>

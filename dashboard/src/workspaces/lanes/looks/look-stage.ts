@@ -1,10 +1,10 @@
 /** Loads the chosen look, opens it on the stage and closes the one before it. */
 
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
-import type { LookEntry } from './catalogue'
-import { NoGpu, type Drawing } from './look'
+import type { LookEntry } from '../../../flow-views/catalogue'
+import { NoGpu, type Drawing } from '../../../flow-views/look'
 import type { AskCardProps } from './look-card-ask'
-import { openStage, type StageProps } from './open-stage'
+import { openStage, type StageProps } from '../../../flow-views/open-stage'
 
 /**
  * Why no look is on the stage.
@@ -22,6 +22,7 @@ export interface WornLook {
   readonly kept: boolean
   /** It brings the Markdown renderer, so it arrives with a look and not with the list. */
   readonly AskCard: ComponentType<AskCardProps> | null
+  readonly cardStyle: string | undefined
 }
 
 export function useWornLook(
@@ -34,7 +35,7 @@ export function useWornLook(
   const ending = useRef<AbortController | null>(null)
   const [worn, setWorn] = useState<LookEntry | null>(null)
   const [missing, setMissing] = useState<LookEntry | null>(null)
-  const [cards, setCards] = useState<{ readonly AskCard: ComponentType<AskCardProps> } | null>(null)
+  const [cards, setCards] = useState<{ readonly AskCard: ComponentType<AskCardProps>; readonly style?: string } | null>(null)
   const latest = useRef({ stage, onFail })
   latest.current = { stage, onFail }
 
@@ -44,7 +45,6 @@ export function useWornLook(
       // Everything a look can need is here before it draws: a file asked for days later may be gone by then.
       const [module, asks] = await Promise.all([look.load(), import('./look-card-ask')])
       if (mine.signal.aborted || box.current === null) return
-      setCards({ AskCard: asks.AskCard })
       const made = await openStage(box.current, module, {
         ...latest.current.stage,
         signal: mine.signal,
@@ -54,6 +54,7 @@ export function useWornLook(
           drawing.current = null
           // The pointer was on a thing of the look that ended.
           latest.current.stage.hand.point(null)
+          setCards({ AskCard: asks.AskCard, style: module.cards })
           setWorn(look)
           setMissing(null)
         },
@@ -75,5 +76,5 @@ export function useWornLook(
   }, [look, box])
   useEffect(() => () => ending.current?.abort(), [])
 
-  return { drawing, worn, kept: missing === look, AskCard: cards?.AskCard ?? null }
+  return { drawing, worn, kept: missing === look, AskCard: cards?.AskCard ?? null, cardStyle: cards?.style }
 }

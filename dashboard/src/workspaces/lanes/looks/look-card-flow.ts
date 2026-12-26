@@ -8,10 +8,12 @@ import { patchbayPath } from '../../../routes/paths'
 import { formatRelativeTimeKo } from '../patchbay-model'
 import type { LaneMoves } from './lane-moves'
 import { KeeperChooser } from './look-keeper-chooser'
-import { digits, flowWaitingText, GONE, lineWaitingText, lostText, ownerText, silentText } from './look-card-words'
+import { GONE, lostText, ownerText, silentText } from './look-card-words'
+import { amount as digits } from '../../../flow-views/kit/words'
+import { flowWaitingText, lineWaitingText } from '../../../flow-views/waiting'
 import { DayBars, Face } from './look-parts'
-import type { Faces } from './open-stage'
-import { isGone, type LanesScene, type SceneEnd, type SceneFlow, type SceneLine } from './scene'
+import type { Faces } from '../../../flow-views/open-stage'
+import { isGone, type FlowScene, type SceneEnd, type SceneFlow, type SceneLine } from '../../../flow-views/scene'
 import './look-card-flow.css'
 
 /** How many members of a group show their face on its line. */
@@ -101,7 +103,7 @@ function nameOf(end: SceneEnd) {
  * planner can move. It asks which cables to take when several end there. */
 function MoveReceiver({ flow, scene, faces, moves, close }: {
   readonly flow: SceneFlow
-  readonly scene: LanesScene
+  readonly scene: FlowScene
   readonly faces: Faces
   readonly moves: LaneMoves
   readonly close: () => void
@@ -157,7 +159,7 @@ function MoveReceiver({ flow, scene, faces, moves, close }: {
 
 export function FlowCard({ flow, scene, clock, until, faces, moves, canWrite, said }: {
   readonly flow: SceneFlow
-  readonly scene: LanesScene
+  readonly scene: FlowScene
   readonly clock: ReadonlySignal<number>
   /** Up to when the flows were read. Null while they follow the server. */
   readonly until: number | null

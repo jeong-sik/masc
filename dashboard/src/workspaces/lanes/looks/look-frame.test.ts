@@ -4,15 +4,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
-import type { Candle } from './candle'
-import type { LookEntry } from './catalogue'
+import type { Candle } from '../../../flow-views/candle'
+import type { LookEntry } from '../../../flow-views/catalogue'
 import type { MoveQuestion, MoveWords } from './lane-moves'
-import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from './look'
+import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from '../../../flow-views/look'
 // The frame loads this one late. Loaded here, its time is not taken from a test.
 import './look-card-ask'
 import { LookFrame } from './look-frame'
 import type { LookFailure } from './look-stage'
-import type { LanesScene, SceneFlow, SceneKeeper } from './scene'
+import type { FlowScene, SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 
 const NOW = 1_800_000_000
 const day = Array.from({ length: 48 }, () => 0)
@@ -23,11 +23,11 @@ const keeper = (name: string, more: Partial<SceneKeeper> = {}): SceneKeeper => (
 })
 const flow = (id: string): SceneFlow => {
   const passage = { day, delivered: 3, lastAt: NOW - 60, waiting: { count: 0, oldestAt: null, takenBy: [] }, lost: null }
-  const from = { key: 'domain:board', kind: 'domain' as const, title: '게시판', keepers: [] }
+  const from = { key: 'domain:board', kind: 'other' as const, title: '게시판', keepers: [] }
   const to = { key: 'keeper:ada', kind: 'keeper' as const, title: 'ada', keepers: ['ada'] }
   return {
     id, name: `${id} 흐름`, description: '', on: true, owner: 'shared', canChange: true, holdsRules: false, tint: 0, ...passage,
-    lines: [{ id: `${id}|1`, from, to, carries: ['새 글'], silent: [], wakes: ['NOW'], ...passage }],
+    lines: [{ id: `${id}|1`, from, to, carries: ['새 글'], silent: [], ...passage }],
     receivers: [{ end: to, ...passage }],
   }
 }
@@ -39,7 +39,7 @@ const ask = (askId: string): PendingAskItem => ({
   }],
   revision: '1', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: true, workspaceId: 'w',
 })
-const sceneOf = (more: Partial<LanesScene> = {}): LanesScene => ({
+const sceneOf = (more: Partial<FlowScene> = {}): FlowScene => ({
   dayStartsAt: NOW - 86_400, keepers: [keeper('ada', { activity: 'turning', turnStartedAt: NOW - 125 }), keeper('bo')],
   groups: [], flows: [flow('news')], diskPct: null, laying: [],
   asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
@@ -77,7 +77,7 @@ function setUp(first: LookEntry) {
   const question = signal<MoveQuestion | null>(null)
   const words = signal<readonly MoveWords[]>([])
   const moves = {
-    laying: signal<LanesScene['laying']>([]), question, words,
+    laying: signal<FlowScene['laying']>([]), question, words,
     dismissWords: (id: number) => { words.value = words.value.filter((one) => one.id !== id) },
     switching: signal<ReadonlyMap<string, boolean>>(new Map()),
     refusal: vi.fn((_from: unknown, name: string) => (name === 'ada' ? '이미 연결됨' : null)),
@@ -298,9 +298,9 @@ describe('LookFrame', () => {
 
   it('takes a second press on the switch of a look for the other way', async () => {
     const { stage, moves } = await opened()
-    act(() => { stage().hand.switchFlow('news', false) })
+    act(() => { stage().hand.edits!.switchFlow('news', false) })
     moves.switching.value = new Map([['news', false]])
-    act(() => { stage().hand.switchFlow('news', false) })
+    act(() => { stage().hand.edits!.switchFlow('news', false) })
     expect(moves.switchFlow.mock.calls).toEqual([['news', false], ['news', true]])
   })
 
@@ -337,7 +337,7 @@ describe('LookFrame', () => {
       question.value = { at: BO, text: '무엇을 받을까요?', confirm: null, answer: vi.fn(), cancel: () => { question.value = null }, options: [{ id: 'a', label: '새 글', detail: null }] }
     })
     fireEvent.pointerDown(document.body)
-    act(() => { stage().hand.connect(NEWS, 'bo') })
+    act(() => { stage().hand.edits!.connect(NEWS, 'bo') })
     fireEvent.click(document.body)
     expect(screen.getByRole('dialog', { name: '무엇을 받을까요?' })).toBeTruthy()
     fireEvent.pointerDown(document.body)

@@ -11,7 +11,7 @@ import { hitlSourceStatus, hostDiskReading, pendingAsks } from '../../../shell/s
 import { isWaitingUnavailable } from '../../keepers/turn-context'
 import type { FlowRead } from '../lanes-flows-view'
 import type { PatchbayTransport } from '../patchbay-relay'
-import type { LookEntry } from './catalogue'
+import type { LookEntry } from '../../../flow-views/catalogue'
 import { keptFlowTints, tintFlows } from './flow-tints'
 import { laneMovesFor } from './lane-hand'
 import type { LaneMoves } from './lane-moves'
@@ -22,7 +22,7 @@ import type { ReadUntil } from './look-parts'
 import { dressOf } from './look-picker'
 import type { LookFailure } from './look-stage'
 import { readScene, type SceneInput } from './read-scene'
-import { HALF_HOUR_SEC, type LanesScene } from './scene'
+import { HALF_HOUR_SEC, type FlowScene } from '../../../flow-views/scene'
 
 /** Four scenes a second at most, however fast the turns report. */
 const SCENE_EVERY_MS = 250
@@ -66,10 +66,10 @@ function useFlowReread(asked: number, answered: number, ask: () => void): () => 
 type ReadFacts = Omit<SceneInput, 'laying' | 'tints' | 'nowSec'>
 type Known = Pick<SceneInput, 'keepersUntil' | 'flowsUntil' | 'flowAgesHold'>
 
-function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlySignal<LanesScene> {
+function useScene(facts: ReadFacts, moves: LaneMoves, nowSec: number): ReadonlySignal<FlowScene> {
   const latest = useRef({ ...facts, nowSec })
   latest.current = { ...facts, nowSec }
-  const read = (before: LanesScene | null) => {
+  const read = (before: FlowScene | null) => {
     const { patches } = latest.current
     if (patches !== null) keptFlowTints.value = tintFlows(keptFlowTints.peek(), patches.patches.map(({ id }) => id))
     return readScene({ ...latest.current, laying: moves.laying.peek(), tints: keptFlowTints.peek() }, before)

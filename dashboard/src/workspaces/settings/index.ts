@@ -34,7 +34,6 @@ import {
   sessionEpoch,
 } from '../../core'
 import { useFollowedReads } from '../../core/followed-reads'
-import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
@@ -52,7 +51,6 @@ import {
 } from '../../components/primitives/slash-command-menu'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import {
-  fetchConfigSchemaApi,
   isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
@@ -87,13 +85,11 @@ import { GraphqlHivePanel } from '../runtime/graphql-hive-status-card'
 import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from '../runtime/graphql-hive-status-read'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
+import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, RUNTIME_TARGET, SETTINGS_READS } from './runtime-settings'
 import { reloadScopeNotice } from './types'
 
-const TARGET = 'runtime'
-const SCHEMA_CACHE_KEY = `settings:schema:${TARGET}`
 const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
-const SETTINGS_READS: readonly ServerRead[] = ['settings']
 
 /** Pages that list no setting of runtime.toml, so they wait for none. */
 const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'file'])
@@ -135,7 +131,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const adminLocked = !canAccessAdmin(session)
 
-  const schemaObs = resourceCache.observe<ConfigSchemaData>(SCHEMA_CACHE_KEY).value
+  const schemaObs = resourceCache.observe<ConfigSchemaData>(RUNTIME_SETTINGS_KEY).value
   const routeQuery = props.route.query
   const pageId = settingsPageOf(props.route)?.id ?? null
 
@@ -210,11 +206,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const loadSchema = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
-    return resourceCache.fetch<ConfigSchemaData>(
-      SCHEMA_CACHE_KEY,
-      (signal) => fetchConfigSchemaApi(TARGET, signal),
-      { ttlMs: 15_000, topics: noticeNamesFor(SETTINGS_READS), reason },
-    )
+    return loadRuntimeSettings(reason)
   }
 
   // Another session or admin state starts with no preview, receipt or banner. Reset while rendering, as
@@ -468,7 +460,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setApplyResult(null)
 
     const res = await postConfigPatchApi({
-      target: TARGET,
+      target: RUNTIME_TARGET,
       expectedSha256: schemaData.file_sha256,
       dryRun: true,
       changes: stagedList,
@@ -507,7 +499,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setApplyResult(null)
 
     const res = await postConfigPatchApi({
-      target: TARGET,
+      target: RUNTIME_TARGET,
       expectedSha256: schemaData.file_sha256,
       dryRun: false,
       changes: stagedList,

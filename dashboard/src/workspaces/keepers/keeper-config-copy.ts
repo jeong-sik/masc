@@ -83,7 +83,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
-  ['keeper.network_mode', { label: '네트워크 접근', description: '고른 실행 환경에서 되는 것만 나옵니다.' }],
+  ['keeper.network_mode', { label: '네트워크 접근', description: '고른 실행 환경에서 되는 것만 나옵니다. 「허용 목록만」을 고르면 아래 「접속을 허용한 주소」에서 목록을 적습니다.' }],
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',

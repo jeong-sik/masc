@@ -52,9 +52,10 @@ import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE } from './keeper-config-copy'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, hasHiddenListEdit, heldToAList, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
+import { KeeperAllowedHostsCard } from './keeper-allowed-hosts-card'
 import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
 import { KeeperOrderCard } from './keeper-order-card'
 import { toolApprovalModeOf } from './keeper-tool-approval-modes'
@@ -627,6 +628,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
       </section>
+      ${!adminLocked && (heldToAList(allFields, drafts) || heldToAList(allFields, {})) && html`
+        <${KeeperAllowedHostsCard} key=${`hosts-${keeperName}`} keeperName=${keeperName} />
+      `}
       ${!adminLocked && schema && html`
         <${KeeperChatApprovalCard}
           key=${`approval-${keeperName}`} keeperName=${keeperName}

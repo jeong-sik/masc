@@ -882,7 +882,8 @@ masc keeper-github login --keeper builder --base-path /srv/masc-workspace
 ```
 
 For a guest that needs only selected destinations, replace `network_mode` with
-`"policy"` and declare its allowlist in the effective runtime TOML:
+`"policy"` and declare its allowlist, under **접속을 허용한 주소** in the Keeper's
+settings on the dashboard or in the effective runtime TOML:
 
 ```toml
 [egress.keepers.builder]

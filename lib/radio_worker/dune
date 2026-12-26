@@ -17,11 +17,13 @@
   masc.lane_worker_reply
   masc.lane_worker_server
   masc.masc_log
+  masc.radio_search
   masc.radio_station
   masc.radio_store
   masc.radio_voices
   masc.radio_voices_laws
   masc.radio_worker_laws
+  masc.result_list
   masc.tool_types
   mcp_protocol
   yojson))

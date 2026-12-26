@@ -71,7 +71,7 @@ export function DesignThumbs({ shelf, sheets, stand, chosen, tied }: {
 const TELEPHONE = 600
 const TABLET = 1000
 
-function frameName({ name, width }: Frame): string {
+export function frameName({ name, width }: Frame): string {
   if (!/^\d+$/.test(name)) return name.replace('x', '×')
   return width < TELEPHONE ? '휴대폰' : width < TABLET ? '태블릿' : '넓은 화면'
 }

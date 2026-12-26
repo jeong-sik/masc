@@ -1,6 +1,6 @@
 // The story of a design shows what the studio keeps of it, as it was at the time.
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -119,6 +119,36 @@ it('has what was said of a draft at the same place of the one that was made from
   const word = await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
   expect(word.closest('figure')?.getAttribute('aria-label')).toBe('시안 2')
   expect([word.style.left, word.style.top]).toEqual(['120px', '340px'])
+})
+
+it('marks the places of a fault on the draft and on the one before, in the frame that has them', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  const both = (n: number) => shot(n).flatMap(narrow => [narrow, { ...narrow, frame: '1440', width: 1440 }])
+  const spot = { x: 120, y: 340, width: 60, height: 20 }
+  bread.drafts = [
+    aDraft(2, both(2), {
+      from: 1, at: START + 60,
+      flaws: [{ check: 'contrast', at: { 390: [spot] } }, { check: 'cut', at: { 1440: [spot] } }, { check: 'blank', at: {} }],
+    }),
+    aDraft(1, both(1), { at: START, flaws: [{ check: 'contrast', at: { 390: [spot, { ...spot, y: 500 }] } }] }),
+  ]
+  const marked = () => ['시안 1', '시안 2'].map(name =>
+    within(screen.getByRole('figure', { name })).queryAllByRole('img', { name: /곳$/ }).map(one => one.getAttribute('aria-label')))
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  await press('자세히')
+  expect(marked()).toEqual([[], []])
+
+  await press('흐린 글자 1곳')
+  expect(marked()).toEqual([['흐린 글자 2곳'], ['흐린 글자 1곳']])
+
+  await press('끊긴 낱말 넓은 화면')
+  expect(marked()).toEqual([[], ['끊긴 낱말 1곳']])
+  expect(screen.getByRole('button', { name: '넓은 화면' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByRole('button', { name: /^빈 화면/ })).toBeNull()
+
+  await press('끊긴 낱말 1곳')
+  expect(marked()).toEqual([[], []])
 })
 
 it('takes to the next draft only the words that the studio has', async () => {

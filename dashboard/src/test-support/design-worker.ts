@@ -7,7 +7,7 @@ export interface KeptDesign {
   readonly brief: string
   readonly owner: string
   readonly frames: readonly string[]
-  readonly drafts: readonly Draft[]
+  drafts: readonly Draft[]
   rounds: readonly Round[]
   pins?: readonly Pin[]
   releases?: readonly Release[]
@@ -23,7 +23,7 @@ const FACET_LABELS: Readonly<Record<Facet, string>> = {
 
 export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> = {}): Draft => ({
   n, from: null, took: {}, wears: null, note: '', who: 'bakery', at: 1_798_000_000, state: 'drawn', shots,
-  faults: 0, report: [], promises: [], ...more,
+  faults: 0, flaws: [], report: [], promises: [], ...more,
 })
 
 export const aRound = (design: string, round: number, shown: Round['shown'], order: readonly number[], more: Partial<Round> = {}): Round => ({

@@ -28,6 +28,50 @@
   font-weight: 600;
 }
 
+/* What is wrong, by name. The one that is marked on the page has the colour of the wax. */
+.db-findings > section > .db-flaws {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.db-flaw {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--db-ink);
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+button.db-flaw {
+  padding: 0 var(--sp-4);
+  border-radius: 4px;
+  background: var(--db-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-flaw > small {
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+  font-weight: 400;
+}
+
+.db-flaw[aria-pressed="true"],
+.db-flaw[aria-pressed="true"] > small {
+  color: var(--db-on-wax);
+  background: var(--db-wax);
+}
+
+.db-findings summary {
+  min-height: 44px;
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+  line-height: 44px;
+  cursor: pointer;
+}
+
 .db-findings pre {
   margin-top: var(--sp-2);
   white-space: pre-wrap;

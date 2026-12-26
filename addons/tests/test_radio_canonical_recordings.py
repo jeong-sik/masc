@@ -1417,7 +1417,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 return None
             return [{"apple_song": "889900", "seconds": 180, "isrc": "USBRG0000001"}]
 
-        def fake_search_bridge(_q, _lim, cc, *, exact_storefront=False):
+        def fake_search_bridge(_q, _lim, cc):
             if cc.upper() == "US":
                 return [{"apple_song": "999000", "artist": "BridgeErr", "title": "Song", "seconds": 180, "isrc": "USBRG0000001"}]
             return []
@@ -1682,7 +1682,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 program = ScriptedProgram({SPOTIFY_TRACK: "tier_1"}, us_bridge_query="us")
                 search = self.bundle_search(program)
 
-                def apple(query, _limit, country, *, exact_storefront):
+                def apple(query, _limit, country):
                     return None if (query, country) == lost else []
 
                 with (

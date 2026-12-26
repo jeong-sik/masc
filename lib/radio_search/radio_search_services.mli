@@ -62,13 +62,14 @@ val on_apple :
 
 (** {1 For a person who searches}
 
-    Songs that were found are remembered for ten minutes. [most] is 1 to 12. *)
+    Songs that were found are remembered for ten minutes, unless somebody who was
+    asked did not answer. [most] is 1 to 12. *)
 
-val named_on_apple : t -> country:string -> most:int -> string -> Radio_search_links.answer
+val named_on_apple : t -> country:string -> most:int -> string -> Radio_search_links.findings
 (** In Apple Music, or in iTunes when Apple Music cannot be asked. *)
 
-val named_on_spotify : t -> country:string -> most:int -> string -> Radio_search_links.answer
-val named_on_youtube : t -> most:int -> string -> Radio_search_links.answer
+val named_on_spotify : t -> country:string -> most:int -> string -> Radio_search_links.findings
+val named_on_youtube : t -> most:int -> string -> Radio_search_links.findings
 
 val linked : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t, unknown) result
 (** The song of a link. A file of the station is on no service. *)
@@ -77,7 +78,7 @@ val linked : t -> country:string -> Radio_station.Track.place -> (Radio_search_a
 
     A listener starts no program. *)
 
-val named_on_itunes : t -> country:string -> most:int -> string -> Radio_search_links.answer
+val named_on_itunes : t -> country:string -> most:int -> string -> Radio_search_links.findings
 (** Songs that everybody can find, remembered as the others are. *)
 
 val described : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t, unknown) result

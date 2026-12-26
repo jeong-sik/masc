@@ -13,6 +13,16 @@ open Result.Syntax
 
 type answer = (Answers.t list, string) result
 
+type findings = { songs : Answers.t list; silent : string option }
+
+let of_one = function
+  | Ok songs -> { songs; silent = None }
+  | Error reason -> { songs = []; silent = Some reason }
+
+let certain = function
+  | { songs = []; silent = Some reason } -> Error reason
+  | { songs; silent = _ } -> Ok songs
+
 type shop = {
   named : string -> answer;
   coded : Recording.isrc -> answer;
@@ -41,15 +51,14 @@ let itself id shop = only id (shop.song id)
 let american = "US"
 
 let first ask places =
-  let rec from (so_far : answer) = function
-    | [] -> so_far
+  let rec from silent = function
+    | [] -> { songs = []; silent }
     | place :: others ->
-      match ask place, so_far with
-      | (Ok (_ :: _) as found), _ -> found
-      | Ok [], _ -> from (Ok []) others
-      | Error _, Ok _ -> from so_far others
-      | (Error _ as failed), Error _ -> from failed others in
-  from (Error "no shop was asked") places
+      match ask place with
+      | Ok (_ :: _ as songs) -> { songs; silent }
+      | Ok [] -> from silent others
+      | Error reason -> from (Some reason) others in
+  from None places
 
 (* The Korean and the American shop have songs that others lack. *)
 let anywhere apple ~country ask =
@@ -59,7 +68,7 @@ let anywhere apple ~country ask =
 (* The song as its own service has it now. *)
 let own trouble ~apple ~spotify ~country id =
   let answer = match Track.source id with
-    | Laws.Apple_music -> Option.map (fun apple -> anywhere apple ~country (itself id)) apple
+    | Laws.Apple_music -> Option.map (fun apple -> certain (anywhere apple ~country (itself id))) apple
     | Laws.Spotify -> Option.map (itself id) spotify
     | Laws.Youtube | Laws.Soundcloud | Laws.Vault | Laws.Local -> None in
   Option.bind answer (fun answer -> List.nth_opt (heard trouble answer) 0)
@@ -208,7 +217,7 @@ let of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (reference :
   let by_code = match reference.isrc with
     | None -> []
     | Some code ->
-      let on_apple = Option.map (fun apple -> anywhere apple ~country (coded code)) apple in
+      let on_apple = Option.map (fun apple -> certain (anywhere apple ~country (coded code))) apple in
       let on_spotify = Option.map (coded code) spotify in
       List.filter_map (fun answer -> same reference (heard trouble answer))
         (Option.to_list on_apple @ Option.to_list on_spotify) in

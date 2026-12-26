@@ -59,10 +59,14 @@ You can also pick a linked Task. Review the list, then choose
 Task record as they were when the server accepted the request. A Task
 record does not establish external acceptance.
 
-On another request for the same criterion, leaving the selection empty
-keeps the previous snapshot if one exists. Selecting sources replaces it. Choose
+On another request for the same criterion, use **이전 근거 확인** to
+see the references saved with that request. Opening the list does not
+resubmit the IDs. Leaving the selection empty keeps the previous
+snapshot if one exists. Selecting sources replaces it. Choose
 **이번에는 이전 근거 제외** to submit without that earlier evidence.
 If the Goal criterion or previous request changes, check the updated
 Goal before selecting evidence again. When the server cannot read a
-source, correct the selection and submit again. A submitted request
+source, the error identifies the submitted ID when the server can
+attribute the failure to it. Return to the same Goal in this tab to
+correct the selection and submit again. A submitted request
 still requires a verdict and final operator confirmation.

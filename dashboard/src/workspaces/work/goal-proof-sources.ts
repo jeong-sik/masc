@@ -1,25 +1,55 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
-import { evidenceReferences, expectedVerification, taskReference, type ProofRequest } from './goal-proof-request'
-import type { GoalItem } from './types'
+import { useLatestRead } from '../../lib/use-request'
+import { evidenceReferences, expectedVerification, previousReferences, taskReference, type ProofRequest } from './goal-proof-request'
+import { callMcpToolViaCore, type GoalItem } from './types'
 
 interface Props {
   readonly goal: GoalItem
   readonly busy: boolean
   readonly current: boolean
+  readonly draft: ProofDraft | null
+  readonly setDraft: (value: ProofDraft | null) => void
   readonly request: (body: ProofRequest) => void
 }
 
-type Sources = {
+export type ProofDraft = {
   readonly observed: ProofRequest['expected_verification']
   readonly posts: string
   readonly tasks: string
   readonly clear: boolean
 }
 
-export function GoalProofSources({ goal, busy, current, request }: Props) {
+type PreviousRead = { readonly references: readonly string[] } | { readonly error: string }
+
+function PreviousSources({ goalId, expected }: {
+  readonly goalId: string
+  readonly expected: ProofRequest['expected_verification']
+}) {
+  const read = useLatestRead()
+  const [answer, setAnswer] = useState<PreviousRead | null>(null)
+  const load = () => void read.run(async (signal, wanted) => {
+    setAnswer(null)
+    const result = await callMcpToolViaCore('masc_goal_list', { goal_id: goalId }, signal)
+    if (!wanted()) return
+    if (!result.ok) return setAnswer({ error: result.error.message })
+    const references = previousReferences(result.value.parsed, goalId, expected)
+    setAnswer(references ? { references } : { error: '이전 요청의 근거를 확인할 수 없습니다. 목표를 다시 읽어 주세요.' })
+  })
+  return html`
+    <div>
+      <button type="button" className="btn-ghost" disabled=${read.loading} onClick=${load}>이전 근거 확인</button>
+      ${answer && ('error' in answer ? html`<p role="alert">${answer.error}</p>`
+        : answer.references.length === 0 ? html`<p role="status">이전 요청에 보관한 근거가 없습니다.</p>`
+          : html`<ul aria-label="이전 요청에 보관한 근거" className="break-words">
+              ${answer.references.map(reference => html`<li key=${reference}>${reference}</li>`)}
+            </ul>`)}
+    </div>
+  `
+}
+
+export function GoalProofSources({ goal, busy, current, draft, setDraft, request }: Props) {
   const expected = expectedVerification(goal)
-  const [draft, setDraft] = useState<Sources | null>(null)
   if (!expected) return html`<p role="status" className="wk-notice wk-notice--warn">
     목표 기준이나 이전 검증 기록을 읽지 못했습니다. 목표를 다시 읽어 주세요.
   </p>`
@@ -28,7 +58,7 @@ export function GoalProofSources({ goal, busy, current, request }: Props) {
   const changed = observed.criterion_revision !== expected.criterion_revision || observed.request_id !== expected.request_id
   const repeats = expected.request_id !== undefined && goal.verification?.state === 'current'
   const disabled = busy || !current || changed
-  const set = (part: Partial<Pick<Sources, 'posts' | 'tasks' | 'clear'>>) =>
+  const set = (part: Partial<Pick<ProofDraft, 'posts' | 'tasks' | 'clear'>>) =>
     setDraft({ observed, posts, tasks, clear, ...part })
   const submit = () => {
     if (disabled) return
@@ -64,6 +94,10 @@ export function GoalProofSources({ goal, busy, current, request }: Props) {
               </button>
             `)}
           </div>
+        `}
+        ${repeats && current && !changed && html`
+          <${PreviousSources} key=${JSON.stringify([goal.id, expected.criterion_revision, expected.request_id])}
+            goalId=${goal.id} expected=${expected} />
         `}
         ${repeats && html`
           <label><input type="checkbox" disabled=${disabled || refs.length > 0} checked=${clear}

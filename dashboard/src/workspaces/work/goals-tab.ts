@@ -33,7 +33,7 @@ import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/G
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
-import { GoalProofSources } from './goal-proof-sources'
+import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
 import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
@@ -502,6 +502,18 @@ export function GoalsTab(props: GoalsTabProps) {
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
+  // A response can arrive while another Goal is open. Keep unconfirmed
+  // input on its own Goal, scoped to this session and tab.
+  const [proofDrafts, setProofDrafts] = useState<ReadonlyMap<string, ProofDraft>>(() => new Map())
+  const proofDraftKey = (goalId: string) => JSON.stringify([epoch, goalId])
+  const changeProofDraft = (goalId: string, draft: ProofDraft | null) => {
+    setProofDrafts(previous => {
+      const next = new Map(previous)
+      if (draft) next.set(proofDraftKey(goalId), draft)
+      else next.delete(proofDraftKey(goalId))
+      return next
+    })
+  }
   const transition = useOneWrite<GoalAction>()
   const [otherAction, setOtherAction] = useState<string | null>(null)
   const actionBusy = transition.running ?? otherAction
@@ -757,11 +769,13 @@ export function GoalsTab(props: GoalsTabProps) {
       })
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
-        reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message) : res.error.message)
+        reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message, input.evidence_refs) : res.error.message)
       } else if (input.action === 'request_complete') {
         const id = proofReceipt(res.value, goal.id, input)
-        if (id) pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
-        else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
+        if (id) {
+          if (wanted()) changeProofDraft(goal.id, null)
+          pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
+        } else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
       } else {
         if (isHere()) setTransitionNote('')
         pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
@@ -1289,7 +1303,9 @@ export function GoalsTab(props: GoalsTabProps) {
           ${canWriteGoals && html`<section className="wk-section" aria-label="목표 단계 전환">
             <h3 className="wk-section-title">단계 전환</h3>
             ${availableGoalActions(selectedGoal.phase).includes('request_complete') && html`
-              <${GoalProofSources} key=${JSON.stringify([epoch, selectedGoal.id])} goal=${selectedGoal}
+              <${GoalProofSources} key=${proofDraftKey(selectedGoal.id)} goal=${selectedGoal}
+                draft=${proofDrafts.get(proofDraftKey(selectedGoal.id)) ?? null}
+                setDraft=${(draft: ProofDraft | null) => changeProofDraft(selectedGoal.id, draft)}
                 busy=${actionBusy !== null} current=${goalsCurrent}
                 request=${(body: ProofRequest) => handleTransition(selectedGoal, body)} />
             `}

@@ -78,7 +78,7 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
-async function open(completion: typeof previous | typeof idle = idle) {
+async function open(completion: typeof previous | typeof idle = idle, lookup?: (params: unknown) => unknown) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const operation = graphqlOperation(input, init)
     if (operation === 'GoalsTabGoalsQuery') {
@@ -96,6 +96,12 @@ async function open(completion: typeof previous | typeof idle = idle) {
       } } })
     }
     if (String(input).endsWith('/health')) return health()
+    if (String(input).endsWith('/mcp') && lookup) {
+      const rpc: { id: string; params: unknown } = JSON.parse(String(init?.body))
+      return Response.json({ jsonrpc: '2.0', id: rpc.id, result: {
+        isError: false, content: [{ type: 'text', text: JSON.stringify(lookup(rpc.params)) }],
+      } })
+    }
     if (String(input).endsWith('/api/v1/tools/masc_goal_transition')) {
       calls.push(JSON.parse(String(init?.body)))
       return answer()
@@ -142,8 +148,41 @@ it.each([false, true])('distinguishes reusing the previous snapshot from removin
   else expect(calls[0]).not.toHaveProperty('evidence_refs')
 })
 
-function sourceRefusal(errorCode: string, code: string, detail: string) {
-  return JSON.stringify({ status: 'error', error_code: errorCode, message: JSON.stringify({ code, detail }) })
+it('looks up only the matching prior snapshot on demand and preserves it by omission', async () => {
+  const reads: unknown[] = []
+  let requestId = 'previous'
+  let refs = ['board:prior', 'task:another']
+  const { section, submit } = await open(previous, params => {
+    reads.push(params)
+    return { status: 'ok', goals: [{
+      id, phase: 'executing', criterion_revision: revision,
+      verification: { goal_id: id,
+        completion: { state: 'proof_refuted', verdict: { request_id: requestId, criterion: { revision } } },
+        submitted_evidence: refs.map(reference => ({ kind: 'collaboration', reference })),
+      },
+    }] }
+  })
+  const lookup = section.getByRole('button', { name: '이전 근거 확인' })
+  expect(reads).toEqual([])
+  fireEvent.click(lookup)
+  const list = await section.findByRole('list', { name: '이전 요청에 보관한 근거' })
+  expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(refs)
+  expect(reads).toEqual([expect.objectContaining({ name: 'masc_goal_list', arguments: { goal_id: id } })])
+  requestId = 'changed'
+  refs = ['board:not-the-original']
+  fireEvent.click(lookup)
+  await section.findByRole('alert')
+  expect(section.queryByText(refs[0]!)).toBeNull()
+  expect(section.queryByText('board:prior')).toBeNull()
+  expect(calls).toEqual([])
+  fireEvent.click(submit)
+  await waitFor(() => expect(calls).toHaveLength(1))
+  expect(calls[0]?.expected_verification).toEqual({ ...expected, request_id: 'previous' })
+  expect(calls[0]).not.toHaveProperty('evidence_refs')
+})
+
+function sourceRefusal(errorCode: string, code: string, detail: string, reference?: string) {
+  return JSON.stringify({ status: 'error', error_code: errorCode, message: JSON.stringify({ code, detail, reference }) })
 }
 
 it('distinguishes source refusals in typed errors and preserves unrelated errors', () => {
@@ -153,24 +192,31 @@ it('distinguishes source refusals in typed errors and preserves unrelated errors
   const unrelated = sourceRefusal('internal_error', 'other', 'source detail')
   expect(proofFailure(unrelated)).toBe(unrelated)
   expect(proofFailure('Goal changed')).toBe('Goal changed')
+  const refs = ['board:17', 'task:7']
+  const denied = (ref?: string) => sourceRefusal('permission_denied', 'verification_source_access_denied', 'source detail', ref)
+  expect(proofFailure(denied('board:17'), refs)).toContain('board:17')
+  expect(proofFailure(denied('board:other'), refs)).toBe(proofFailure(denied(), refs))
+  const shared = sourceRefusal('internal_error', 'verification_source_storage_failed', 'source detail')
+  expect(proofFailure(shared, refs)).toBe(proofFailure(shared))
 })
 
 it('keeps denied sources for correction without sending them to a pause action', async () => {
   const { section, submit, view } = await open()
   const input = section.getByLabelText('할 일 ID') as HTMLTextAreaElement
-  fireEvent.change(input, { target: { value: 'unknown' } })
+  fireEvent.change(input, { target: { value: 'known\nunknown' } })
   const refusal = sourceRefusal(
     'not_found', 'verification_source_unavailable',
     'referenced Task was not found in the primary backlog; no approval history or deletion is inferred',
+    'task:unknown',
   )
   answer = () => Response.json({ ok: false, message: refusal }, { status: 400 })
   fireEvent.click(submit)
-  await view.findByText(/찾을 수 없는 검증 근거/)
+  await view.findByText(/찾을 수 없는 검증 근거.*task:unknown/)
   expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
     tone: 'error', message: expect.stringContaining('Review the sale · 찾을 수 없는 검증 근거'),
   }))
   await waitFor(() => expect(submit.disabled).toBe(false))
-  expect(input.value).toBe('unknown')
+  expect(input.value).toBe('known\nunknown')
   expect(calls).toHaveLength(1)
   fireEvent.input(section.getByLabelText('단계 전환 메모'), { target: { value: 'Wait for the post' } })
   fireEvent.click(section.getByRole('button', { name: '일시정지' }))
@@ -238,13 +284,15 @@ it('names the unsent request when the selection changes during the workspace rea
 it.each([false, true])('reports the original goal’s response after selecting another (accepted=%s)', async accepted => {
   let finish!: (response: Response) => void
   answer = () => new Promise(resolve => { finish = resolve })
-  const { submit, view } = await open()
+  const { section, submit, view } = await open()
+  fireEvent.change(section.getByLabelText('할 일 ID'), { target: { value: 'task-7' } })
   fireEvent.click(submit)
   await waitFor(() => expect(calls).toHaveLength(1))
   fireEvent.click(view.getByText('Another goal'))
   await view.findByRole('heading', { name: 'Another goal' })
+  expect((view.getByLabelText('할 일 ID') as HTMLTextAreaElement).value).toBe('')
   await act(async () => finish(accepted
-    ? Response.json(receipt([]))
+    ? Response.json(receipt(['task:task-7']))
     : Response.json({ ok: false, message: 'Source unavailable' }, { status: 400 })))
   await waitFor(() => expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
     tone: accepted ? 'success' : 'error',
@@ -252,6 +300,9 @@ it.each([false, true])('reports the original goal’s response after selecting a
   })))
   expect(calls.map(call => call.goal_id)).toEqual([id])
   expect(view.queryByText('Source unavailable')).toBeNull()
+  fireEvent.click(view.getByText(criterion.title))
+  await view.findByRole('heading', { name: criterion.title })
+  expect((view.getByLabelText('할 일 ID') as HTMLTextAreaElement).value).toBe(accepted ? '' : 'task-7')
 })
 
 it('carries a stale proof id under the new criterion and refuses an unreadable record', () => {

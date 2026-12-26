@@ -755,6 +755,27 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     expect(requestedUrls.some((u) => u.includes('/tool-result?execution_id=exec-live-1'))).toBe(true)
   })
 
+  // The server knows no conversation of such a Keeper: it refuses the queue
+  // reads and every message.
+  it('reads no conversation and takes no message until the Keeper has started', async () => {
+    const requested: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      requested.push(String(input))
+      return Response.json({})
+    }))
+    const tab = (keeper: KeeperRosterItem) =>
+      html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`
+    const { queryByRole, findByLabelText, rerender } = render(tab(makeRosterKeeper({
+      phase: 'offline', declaration: { requirements: ['runtime_check_required', 'sandbox_check_required'] },
+    })))
+    expect(queryByRole('textbox')).toBeNull()
+    expect(requested.filter((url) => url.includes('/api/v1/keepers/'))).toEqual([])
+
+    rerender(tab(makeRosterKeeper({ declaration: null })))
+    expect(await findByLabelText('Keeper 채팅 입력')).toBeTruthy()
+    await waitFor(() => expect(requested.some((url) => url.includes('/chat/operations'))).toBe(true))
+  })
+
   // A continuation waiting for gate approval goes back to the queue, and a
   // queue cancel then ends its run cancelled. The turn that ran left its tool
   // awaiting approval: the run's end settles it as a finished run does, so no

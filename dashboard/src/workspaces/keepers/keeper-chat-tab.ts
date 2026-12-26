@@ -61,6 +61,7 @@ import { isToolGroupOpen, ToolActivityGroup, type ChatToolCards } from './keeper
 import { useOpenToolResults, useToolResults } from './keeper-chat-tool-results'
 import { KeeperChatToolbar } from './keeper-chat-toolbar'
 import { useTurnCacheHits } from './keeper-chat-turn-cache'
+import { keeperStatusSentence } from './keeper-status-sentence'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import {
   cancelQueuedChatOperation,
@@ -98,6 +99,20 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                 : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
           </p>
         </div>
+      </div>
+    `
+  }
+  // Nobody owns the conversation of a Keeper that never started: the server
+  // refuses its queue reads and every message to it. Say what starts it instead.
+  if (props.keeper.declaration) {
+    const status = keeperStatusSentence({
+      keeper: props.keeper,
+      turnStatus: undefined,
+      restartButton: canAdminOperatorKeeper(props.keeper.ownership, session) ? 'boot' : 'none',
+    })
+    return html`
+      <div className="kp-scroll-pane" data-keeper-tab="chat">
+        <div className="kp-empty" role="status">${status.says}${status.next !== null && ` ${status.next}`}</div>
       </div>
     `
   }

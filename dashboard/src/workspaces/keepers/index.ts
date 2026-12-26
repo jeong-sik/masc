@@ -789,7 +789,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
-                compact=${mobile && activeTab === 'chat'}
+                compact=${/* One that never started has no chat to make room for, and is started from here. */ mobile && activeTab === 'chat' && !activeKeeper.declaration}
                 rosterCollapsed=${!mobile && rosterCollapsed}
                 onToggleRoster=${toggleRosterCollapsed}
               />

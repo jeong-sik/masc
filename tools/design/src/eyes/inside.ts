@@ -192,3 +192,4 @@ export function inside(mark: string) {
     onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf,
   }
 }
+inside.uses = [goesLeft]

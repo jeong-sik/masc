@@ -93,4 +93,4 @@ export async function rest(): Promise<void> {
   // What goes with the scroll can set something going that has a time.
   if (await settleScrolled()) settleAll()
 }
-rest.uses = [...settleAll.uses, settleAll, settleScrolled]
+rest.uses = [settleAll, settleScrolled]

@@ -7,7 +7,6 @@ import { inside } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
-import { goesLeft } from './side.ts'
 import { readTyped } from './typed.ts'
 import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Writing } from './words.ts'
@@ -56,4 +55,4 @@ export function readPage(mark: string): Facts {
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }
 }
-readPage.uses = [goesLeft, inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]

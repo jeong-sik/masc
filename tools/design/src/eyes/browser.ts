@@ -13,8 +13,10 @@ interface Waiting { method: string; sessionId: string | undefined; resolve: (res
 /** The browser ended, or the process that held one of its pages. */
 export class BrowserGone extends Error {}
 
-/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names. */
-export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly ((...input: never) => unknown)[] }
+/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names, and all that those use. */
+export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly Used[] }
+interface Used { (...input: never): unknown; readonly uses?: readonly Used[] }
+const withTheirs = (uses: readonly Used[] = []): Used[] => [...new Set(uses.flatMap(one => [one, ...withTheirs(one.uses)]))]
 
 export interface Page {
   call(method: string, params?: Json): Promise<Json>
@@ -180,7 +182,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
         async run(work, ...input) {
           // What it finds comes back as text: the browser refuses to send an object that holds very many others.
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(async () => { const document = ${DOCUMENT}\n${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { expression: `(async () => { const document = ${DOCUMENT}\n${withTheirs(work.uses).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
             { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never

@@ -28,6 +28,8 @@ import {
 } from '../work/schedule-observation'
 import { loadSchedulePage, schedulePageKey, SCHEDULE_READS } from '../work/schedule-read'
 import { useFollowedReads } from '../../core/followed-reads'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
+import type { StudyInstallation } from './study-control'
 import { sessionEpoch } from '../../core/auth'
 import { newWhenEdit, storedWhenEdit, whenEditArguments, type WhenEdit } from '../work/schedule-when'
 import { ScheduleWhenEditor } from '../work/schedule-when-editor'
@@ -129,7 +131,7 @@ export interface AddonSchedulesCardProps {
   readonly installationId: string
   readonly canAdmin: boolean
   readonly onChanged?: () => void
-  readonly studyZone?: string
+  readonly studySchedule?: Extract<StudyInstallation, { kind: 'study' }>['schedule']
 }
 
 const INPUT_STYLE = {
@@ -139,8 +141,12 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 } as const
 
-export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChanged }: AddonSchedulesCardProps) {
-  const study = studyZone !== undefined
+export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, onChanged }: AddonSchedulesCardProps) {
+  const study = studySchedule !== undefined
+  // The creator of an imported schedule can differ from the requester.
+  // Offer a new operator request here and link to the original for inspection.
+  const checkOwner = (row: ScheduleRow) => studySchedule?.operatorOnly === true
+    && row.requestedByKind !== 'human_operator'
   const [open, setOpen] = useState(study)
   const [plan, setPlan] = useState<StudyPlan | null>(null)
   const url = laneSchedulePagePath(installationId)
@@ -183,11 +189,11 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     setScheduleId('')
     setActionText('{}')
     setPlan(study ? starterPlan : null)
-    setForm({ kind: 'create', time: study ? studyTime(Date.now(), studyZone) : newWhenEdit(Date.now()) })
+    setForm({ kind: 'create', time: study ? studyTime(Date.now(), studySchedule.zone) : newWhenEdit(Date.now()) })
   }
 
   const openEdit = (row: ScheduleRow) => {
-    if (!canAdmin || busy) return
+    if (!canAdmin || busy || checkOwner(row)) return
     setFormError(null)
     const action = row.definition?.kind === 'lane' ? row.definition.action : {}
     setPlan(study ? storedPlan(action) : null)
@@ -269,7 +275,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
   const changed = existing !== null && read.kind === 'value' && projection?.state === 'available'
     && !availableRows.some(row => row.scheduleId === existing.scheduleId
       && row.scheduleInstanceId === existing.scheduleInstanceId && row.editedAt === existing.editedAt
-      && (form?.kind === 'edit' ? canEditLaneSchedule(row) : row.status === 'scheduled' || row.status === 'due'))
+      && (form?.kind === 'edit' ? canEditLaneSchedule(row) && !checkOwner(row) : row.status === 'scheduled' || row.status === 'due'))
   const unavailable = existing !== null && (read.kind !== 'value' || read.stale || projection?.state !== 'available' || changed)
 
   const submitForm = () => {
@@ -307,9 +313,18 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
     }
   }
 
-  const scheduledStudy = study && availableRows.some((row) =>
-    isActiveScheduleStatus(row.status) && row.definition?.kind === 'lane' && storedPlan(row.definition.action))
-  const summaryCount = projection?.state === 'available' ? ` (${availableRows.length})` : ''
+  const reading = study ? availableRows.filter((row) => isActiveScheduleStatus(row.status)
+    && row.definition?.kind === 'lane' && storedPlan(row.definition.action)) : []
+  const planned = reading.filter(row => !checkOwner(row))
+  const attention = planned.length !== reading.length
+  const summaryCount = !study && projection?.state === 'available' ? ` (${availableRows.length})` : ''
+  const studySummary = () => {
+    if (failure || projection?.state === 'unavailable') return '예약 조회 실패'
+    if (refreshing) return '예약 확인 중…'
+    if (planned.length) return `출제 예약 ${planned.length}개${attention ? ' · 실행 계정 확인' : ''}`
+    if (attention) return '실행 계정 확인'
+    return projection?.state === 'available' && projection.truncated ? '전체 예약 확인' : '출제 시간과 문제 수 설정'
+  }
 
   return html`
     <details
@@ -322,7 +337,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
         ${study ? '정기 출제' : '실행 예약'}${summaryCount}
         <span style=${{ fontWeight: 400, marginInlineStart: 'var(--sp-2)', color: 'var(--fg-2)' }}>
           ${study
-            ? scheduledStudy ? '예약 있음' : '출제 시간과 문제 수 설정'
+            ? studySummary()
             : open ? `lane:${installationId}` : '정해진 시간에 할 작업 보기'}
         </span>
       </summary>
@@ -521,11 +536,11 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                 const saved = study && row.definition?.kind === 'lane' ? storedPlan(row.definition.action) : null
                 const actionSummary = saved ? describePlan(saved) : formatActionSummary(row)
                 const repeat = scheduleRepeatLabel(row)
-                const editable = canEditLaneSchedule(row)
+                const editable = canEditLaneSchedule(row) && !checkOwner(row)
                 const cancellable = isActiveScheduleStatus(row.status)
                 const running = row.status === 'running'
-                const automated = saved && row.requestedByKind === 'automated_actor' && cancellable
-                const copyTime = automated && canAdmin ? storedWhenEdit(row, Date.now()) : null
+                const inspect = checkOwner(row) && (cancellable || row.status === 'failed')
+                const copyTime = inspect && saved && canAdmin ? storedWhenEdit(row, Date.now()) : null
                 return html`
                   <div
                     key=${scheduleKey(row)}
@@ -551,9 +566,12 @@ export function AddonSchedulesCard({ installationId, canAdmin, studyZone, onChan
                           <span style=${{ color: TONE_COLOR[lastRun[1]] }}>최근 회차: ${lastRun[0]}</span>
                         `}
                       </div>
-                      ${automated && html`
+                      ${inspect && html`
                         <div>
-                          요청자 ${row.requestedBy} · 기록 권한이 있는 설치에서는 Keeper가 만든 예약이 실행되지 않습니다.
+                          요청자 ${row.requestedBy ?? '미확인'} · 이 설치는 운영자가 만든 예약만 실행합니다.
+                          설정을 수정해도 실행 계정은 바뀌지 않습니다.
+                          ${row.scheduleInstanceId && html`<a className="btn-ghost"
+                            href=${`#${scheduleHistoryRoute(null, row)}`}>기존 예약 확인</a>`}
                           ${copyTime && saved && html`
                             <button type="button" className="btn-ghost" disabled=${busy}
                               aria-label=${`${row.scheduleId} 설정으로 새 예약`}

@@ -60,6 +60,8 @@ function wireScheduleRow(overrides: Record<string, unknown> = {}): Record<string
   }
 }
 
+const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true }
+
 function openDetails(container: HTMLElement) {
   const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-schedules-card"]')!
   details.open = true
@@ -193,7 +195,7 @@ describe('AddonSchedulesCard', () => {
         { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
     }) as typeof fetch
 
-    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="Asia/Seoul" />`)
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
     fireEvent.click(await view.findByLabelText('sched-1 수정'))
     expect(calls).toEqual([])
     expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()
@@ -235,7 +237,7 @@ describe('AddonSchedulesCard', () => {
     }) as typeof fetch
     try {
       await vi.waitFor(() => expect(observerConnected.value).toBe(true))
-      const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="UTC" />`)
+      const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
       fireEvent.click(await view.findByLabelText('sched-1 수정'))
       const form = within(view.container)
       const count = form.getByLabelText<HTMLInputElement>('문제 수')
@@ -269,8 +271,14 @@ describe('AddonSchedulesCard', () => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
       return jsonRes({ ok: true, message: 'created', data: { schedule_id: 'study-new' } }, 201)
     }) as typeof fetch
-    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="Asia/Seoul" />`)
-    fireEvent.click(await view.findByLabelText('sched-1 설정으로 새 예약'))
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
+    const copy = await view.findByLabelText('sched-1 설정으로 새 예약')
+    expect(view.getByText('실행 계정 확인')).toBeTruthy()
+    expect(view.queryByLabelText('sched-1 수정')).toBeNull()
+    expect(view.getByLabelText('sched-1 취소')).toBeTruthy()
+    const history = within(view.container).getByRole<HTMLAnchorElement>('link', { name: '기존 예약 확인' })
+    expect(new URLSearchParams(history.hash.split('?')[1]).get('instance')).toBe('inst-1')
+    fireEvent.click(copy)
     const id = within(view.container).getByLabelText<HTMLInputElement>('예약 id')
     expect(id.value).toBe('')
     fireEvent.input(id, { target: { value: 'sched-1' } })
@@ -283,6 +291,18 @@ describe('AddonSchedulesCard', () => {
       installation_id: 'quiz', action: { kind: 'compose', questions: 3, mode: 'mixed' },
       recurrence_kind: 'interval', recurrence_interval_sec: 3600, due_at_iso: expect.any(String),
     } }])
+  })
+
+  it('keeps an automated request editable on a shared installation', async () => {
+    const prior = wireScheduleRow({ requested_by: { kind: 'automated_actor', id: 'planner' } })
+    const shared = { ...studySchedule, operatorOnly: false }
+    globalThis.fetch = vi.fn(async () => jsonRes({ data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(prior)],
+      { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })) as typeof fetch
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${shared} />`)
+    fireEvent.click(await view.findByLabelText('sched-1 수정'))
+    expect(view.getByTestId('addon-schedule-form')).toBeTruthy()
+    expect(view.queryByLabelText('sched-1 설정으로 새 예약')).toBeNull()
+    expect(view.queryByText('실행 계정 확인')).toBeNull()
   })
 
   it('supports admin create, update, cancel, and preserves drafts on invalid input or server refusal', async () => {

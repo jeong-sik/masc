@@ -2025,7 +2025,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           refresh=${() => void loadAddons('manual')} />
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${study.target.declarationId}`}
-            installationId=${study.target.declarationId} canAdmin=${canAdminAddons} studyZone=${study.zone} />
+            installationId=${study.target.declarationId} canAdmin=${canAdminAddons} studySchedule=${study.schedule} />
         </div>
       `}
       ${!isAdmin && html`

@@ -3,7 +3,7 @@
 import { at, el, keyed, put } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import { amount } from '../kit/words'
-import { directKeeper, HALF_HOUR_SEC, type FlowScene, type SceneAsk } from '../scene'
+import { DAY_SLOTS, directKeeper, HALF_HOUR_SEC, type FlowScene, type SceneAsk } from '../scene'
 import { FONT } from './faces'
 import { textColour } from './inks'
 import { span, timeAt, type Mark } from './marks'
@@ -117,7 +117,7 @@ export function labelsIn(layer: HTMLElement): Labels {
       works.hidden = next.empty
       at(works, head.area.x + 4, head.area.y + head.size * 1.08)
       css(works, 'font', FONT.brush(Math.max(22, head.size * 0.5)))
-      const date = new Date((scene.dayStartsAt + 48 * HALF_HOUR_SEC) * 1000), full = scene.diskPct !== null && scene.diskPct >= FULL_DISK
+      const date = new Date((scene.dayStartsAt + DAY_SLOTS * HALF_HOUR_SEC) * 1000), full = scene.diskPct !== null && scene.diskPct >= FULL_DISK
       put(day, `${date.getMonth() + 1}월 ${date.getDate()}일 · 하루 동안 전달${scene.diskPct === null ? '' : ` · 디스크 ${scene.diskPct}%`}`)
       day.classList.toggle('full', full)
       css(day, 'font', FONT.pen(13))

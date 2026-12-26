@@ -3,10 +3,9 @@
 import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
-import { amount, fitLines, spanOf, type Measure } from '../kit/words'
-import { HALF_HOUR_SEC, type FlowScene, type SceneFlow } from '../scene'
+import { amount, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
+import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene, type SceneFlow } from '../scene'
 import { heat, shade } from './colours'
-import { dayTotal } from './day-light'
 import { chipNumber, chipSays, mustSay, type FlowChip, type FlowRow } from './flow-rows'
 import type { AskPlace } from './head'
 import type { Plan } from './plan'
@@ -33,17 +32,17 @@ const flowNumber = (flow: SceneFlow, slot: number | null) => slot === null ? flo
 export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): Labels {
   let clock = 0, shownSlot: number | null = null
 
-  const asks = keyed<AskPlace>(layer, (a) => `${a.ask.id} ${a.folded} ${a.face}`, (a) => {
+  const asks = keyed<AskPlace>(layer, (a) => JSON.stringify([a.ask.id, a.ask.keeper, a.folded, a.face]), (a) => {
     const face = el('span', 'pf', faces.make(a.ask.keeper, a.face))
     if (a.folded) return el('article', 'ask folded', face)
-    const about = el('div', 'do', el('span', 'pill', a.ask.canAnswer ? '답하기' : '읽기'))
-    if (a.ask.questionCount > 1) about.append(el('span', '', `질문 ${a.ask.questionCount}개`))
-    about.append(el('span', 'age'))
+    const about = el('div', 'do', el('span', 'pill'), el('span', 'questions'), el('span', 'age'))
     return el('article', 'ask', face, el('div', '', el('span', 'kn', a.ask.keeper), el('p', ''), about))
   }, (a, element) => {
     at(element, a.x, a.y)
     element.style.width = `${a.w}px`
     if (a.folded) return
+    put(element.querySelector('.pill'), a.ask.canAnswer ? '답하기' : '읽기')
+    put(element.querySelector('.questions'), a.ask.questionCount > 1 ? `질문 ${a.ask.questionCount}개` : '')
     const p = element.querySelector('p')
     put(p, a.lines.join('\n'))
     if (p !== null) p.style.fontSize = `${a.size}px`
@@ -56,7 +55,7 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
   layer.append(numbers, day, then, words)
   const hours = keyed<{ readonly key: string; readonly x: number; readonly y: number }>(layer, (h) => h.key, (h) => el('span', 'hour', h.key), (h, element) => { at(element, h.x, h.y) })
 
-  const peaks = keyed<{ readonly slot: number; readonly total: number; readonly x: number; readonly y: number }>(layer, (p) => String(p.slot), () => el('span', 'peak'), (p, element) => { at(element, p.x, p.y); put(element, amount(p.total)) })
+  const peaks = keyed<{ readonly slot: number; readonly text: string; readonly x: number; readonly y: number }>(layer, (p) => String(p.slot), () => el('span', 'peak'), (p, element) => { at(element, p.x, p.y); put(element, p.text) })
 
   const setNumber = (row: FlowRow, element: HTMLElement) => {
     const n = flowNumber(row.flow, shownSlot), number = element.querySelector<HTMLElement>('.no'), text = n === null ? '모름' : amount(n)
@@ -129,16 +128,18 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
         bar?.style.setProperty('--n', String(lampsN))
         bar?.style.setProperty('--v', String(Math.round(scene.diskPct / 100 * lampsN)))
       }
-      const all = dayTotal(scene)
+      const all = scene.flows === null ? null : sumOf(scene.flows.map(f => f.delivered))
       day.hidden = head.skyline === null
-      put(day.lastElementChild, all === null ? '' : amount(all))
+      put(day.lastElementChild, sumText(all))
       at(day, side, head.floor + 4)
       const sky = head.skyline
-      hours.sync(sky === null ? [] : Array.from({ length: 48 }, (_, slot) => slot).flatMap((slot) => {
+      hours.sync(sky === null ? [] : Array.from({ length: DAY_SLOTS }, (_, slot) => slot).flatMap((slot) => {
         const date = new Date((scene.dayStartsAt + slot * HALF_HOUR_SEC) * 1000), x = sky.x + slot * sky.pitch
         return date.getMinutes() === 0 && date.getHours() % 3 === 0 && x > side + 110 && x < width - side - 60 ? [{ key: twoDigits(date.getHours()), x: x - 8, y: head.floor + 8 }] : []
       }))
-      peaks.sync(sky === null || plan.skyline === null ? [] : plan.skyline.cut.map(({ slot, total }) => ({ slot, total, x: sky.x + slot * sky.pitch - 5, y: head.floor - (sky.room[slot] ?? 0) * sky.dot })))
+      peaks.sync(sky === null || plan.skyline === null ? [] : plan.skyline.slots.flatMap(({ count, cut }, slot) => cut ? [{
+        slot, text: sumText(count), x: sky.x + slot * sky.pitch - 5, y: head.floor - (sky.room[slot] ?? 0) * sky.dot,
+      }] : []))
       rows.sync(column.rows)
       chips.sync(column.chips)
       const text = scene.keepers.length === 0 ? 'Keeper가 없습니다' : scene.flows === null ? '흐름을 아직 모릅니다' : scene.flows.length === 0 ? '흐름이 없습니다' : ''
@@ -149,7 +150,10 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
     tick(unix) {
       clock = unix
       put(time, clockOf(unix))
-      asks.each(({ ask }, element) => { if (ask.askedAt !== null) { const { n, unit } = spanOf(clock - ask.askedAt); put(element.querySelector('.age'), `${n}${unit}째`) } })
+      asks.each(({ ask }, element) => {
+        const age = ask.askedAt === null ? null : spanOf(clock - ask.askedAt)
+        put(element.querySelector('.age'), age === null ? '' : `${age.n}${age.unit}째`)
+      })
     },
     shine(shine) {
       asks.each((a, element) => { const lit = shine.ask(a.ask); element.classList.toggle('off', !shine.whole && !lit); element.classList.toggle('up', !shine.whole && lit) })
@@ -162,8 +166,8 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
       layer.classList.toggle('in-past', slot !== null)
       then.hidden = slot === null || plan.head.skyline === null
       if (slot === null || plan.head.skyline === null) { hours.each((_, element) => { element.classList.remove('off') }); return }
-      const from = scene.dayStartsAt + slot * HALF_HOUR_SEC, sum = (scene.flows ?? []).reduce((all, f) => all + (f.day?.[slot] ?? 0), 0)
-      then.replaceChildren(`${clockOf(from)}–${clockOf(from + HALF_HOUR_SEC)} `, el('b', '', plan.skyline?.known[slot] === true ? amount(sum) : '모름'))
+      const from = scene.dayStartsAt + slot * HALF_HOUR_SEC
+      then.replaceChildren(`${clockOf(from)}–${clockOf(from + HALF_HOUR_SEC)} `, el('b', '', sumText(plan.skyline?.slots[slot]?.count ?? null)))
       const wide = 150, x = plan.head.skyline.x + (slot + 0.5) * plan.head.skyline.pitch - wide / 2
       const left = Math.max(plan.side, Math.min(plan.width - plan.side - wide, x))
       at(then, left, plan.head.floor + 3)

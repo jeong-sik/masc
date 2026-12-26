@@ -247,5 +247,5 @@ export function slotAt(plan: Plan, x: number, y: number): number | null {
   const { skyline, floor } = plan.head
   if (skyline === null || plan.skyline === null || y > floor + AXIS || y < floor - 60) return null
   const slot = Math.floor((x - skyline.x) / skyline.pitch)
-  return slot >= 0 && slot < plan.skyline.known.length ? slot : null
+  return slot >= 0 && slot < plan.skyline.slots.length ? slot : null
 }

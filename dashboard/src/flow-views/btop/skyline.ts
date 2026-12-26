@@ -3,12 +3,13 @@
  *
  * A count for a half hour says nothing about the minutes in it, so no dot stands for a moment. What is known gives the
  * block its shape: its busiest flow is the ground of it, and every other flow builds on the lowest place it finds, as
- * broad as it reached Keepers in that half hour. Work for one Keeper is a tower, work for many a hall.
+ * broad as the addresses with deliveries in that half hour. A group is one address.
  */
 
+import { deliveriesBySlot } from '../kit/deliveries'
 import { hashOf } from '../kit/seeds'
+import type { KnownSum } from '../kit/words'
 import type { SceneFlow } from '../scene'
-import { DAY_SLOTS } from '../scene'
 
 /** The dots of one flow in one column, from `from` upwards. */
 export interface Run {
@@ -26,11 +27,9 @@ export interface Skyline {
   readonly runs: readonly Run[]
   /** Columns in a half hour. */
   readonly columns: number
-  /** Whether anything is known of a half hour. */
-  readonly known: readonly boolean[]
+  /** The scale, peak label and pointer all read the same half-hour totals. */
+  readonly slots: readonly { readonly count: KnownSum | null; readonly cut: boolean }[]
   readonly perDelivery: number
-  /** Half hours that brought more than their block can show, with their number. */
-  readonly cut: readonly { readonly slot: number; readonly total: number }[]
 }
 
 /** Dots for a delivery when there is room for them. */
@@ -49,9 +48,9 @@ const middle = (values: readonly number[]) => [...values].sort((a, b) => a - b)[
 
 interface Storey { readonly flow: SceneFlow; readonly count: number; readonly spark: boolean }
 
-/** How many columns a flow builds on: three for one Keeper, and two more for each other one it reached. */
+/** Count only addresses with a delivery in this slot. A daily sum cannot locate one. */
 function breadth({ receivers }: SceneFlow, slot: number, columns: number): number {
-  const reached = receivers.reduce((sum, { end, day, delivered }) => sum + ((day === null ? delivered : day[slot]) === 0 ? 0 : end.keepers.length), 0)
+  const reached = receivers.filter(({ day }) => (day?.[slot] ?? 0) > 0).length
   return Math.min(columns, 1 + 2 * Math.max(1, reached))
 }
 
@@ -85,9 +84,9 @@ function build(storeys: readonly Storey[], slot: number, columns: number, scale:
 export function skylineOf(flows: readonly SceneFlow[], columns: number, room: readonly number[], held: number | null): Skyline {
   const days = flows.flatMap((flow) => flow.day === null ? [] : [{ flow, day: flow.day, sum: flow.day.reduce<number>((a, b) => a + (b ?? 0), 0) }]).sort((a, b) => b.sum - a.sum || a.flow.id.localeCompare(b.flow.id))
   const all = days.reduce((a, { sum }) => a + sum, 0)
-  const slots = Array.from({ length: DAY_SLOTS }, (_, slot) => {
+  const slots = deliveriesBySlot(flows).map((count, slot) => {
     const storeys = days.flatMap(({ flow, day, sum }): Storey[] => { const count = day[slot] ?? 0; return count === 0 ? [] : [{ flow, count, spark: sum < all * SPARK }] })
-    return { slot, storeys, total: storeys.reduce((sum, { count }) => sum + count, 0), room: room[slot] ?? 0 }
+    return { slot, storeys, count, total: count?.n ?? 0, room: room[slot] ?? 0 }
   })
   const usual = middle(slots.flatMap(({ total }) => total > 0 ? [total] : [])), most = Math.max(ALWAYS_FITS, usual * OUTLIER)
   /** The largest scale up to this one with which a half hour stays in its room. */
@@ -108,8 +107,6 @@ export function skylineOf(flows: readonly SceneFlow[], columns: number, room: re
   return {
     runs: built.flatMap(({ runs, room: high }) => runs.filter((r) => r.from < high).map((r) => ({ ...r, dots: Math.min(r.dots, high - r.from) }))),
     columns, perDelivery,
-    known: slots.map(({ slot }) => days.some(({ day }) => (day[slot] ?? null) !== null)),
-    // One that has more than there is room for keeps its shape, and says its number.
-    cut: built.flatMap(({ slot, total, cut }) => cut ? [{ slot, total }] : []),
+    slots: built.map(({ count, cut }) => ({ count, cut })),
   }
 }

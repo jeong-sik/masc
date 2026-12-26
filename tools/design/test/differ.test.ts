@@ -220,6 +220,13 @@ test('an answer comes also when one element holds now what held it, and has no b
   assert.ok(asked.length > 0)
 })
 
+// All rows before one have pushed it. An answer that follows each of them to each other one takes minutes.
+test('a list of thousands is told soon after it is drawn', { ...drawing, timeout: 100_000 }, async t => {
+  const rows = Array.from({ length: 3000 }, (_, i) => `<li>row ${i}</li>`).join(''), { after } = await studio(t, { html: `<main><ul>${rows}</ul></main>` }, ['390'])
+  const { asked, unasked } = await after({ edits: [{ put: '<li>One more row</li>', where: 'before', of: 'e3' }] })
+  assert.deepEqual([keys(asked), unasked], [['e3'], []])
+})
+
 test('a page that nests deeper than a function can call itself is told like any other', PATIENT, async t => {
   const DEEP = 3000, { after } = await studio(t, { html: `${'<div>'.repeat(DEEP)}bread${'</div>'.repeat(DEEP)}` }, ['390'])
   const { asked, followed, unasked } = await after({ edits: [{ put: '<p>Closed on Monday</p>', where: 'before', of: 'e1' }] })

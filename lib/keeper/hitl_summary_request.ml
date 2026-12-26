@@ -166,6 +166,29 @@ let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval
          ])
 ;;
 
+let rec redact_member_names ~redact_text = function
+  | `Assoc fields ->
+    let fields = List.map (fun (name, value) -> redact_text name, value) fields in
+    let reserved = Hashtbl.create (List.length fields) in
+    List.iter (fun (name, _) -> Hashtbl.replace reserved name ()) fields;
+    let used = Hashtbl.create (List.length fields) in
+    let rec unused_name name index =
+      let candidate = Printf.sprintf "%s (%d)" name index in
+      if Hashtbl.mem reserved candidate || Hashtbl.mem used candidate
+      then unused_name name (index + 1)
+      else candidate
+    in
+    `Assoc
+      (List.map
+         (fun (name, value) ->
+           let name = if Hashtbl.mem used name then unused_name name 2 else name in
+           Hashtbl.replace used name ();
+           name, redact_member_names ~redact_text value)
+         fields)
+  | `List values -> `List (List.map (redact_member_names ~redact_text) values)
+  | value -> value
+;;
+
 let capture_context_bundle ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
   let keep_newest =
@@ -178,9 +201,14 @@ let capture_context_bundle ~(entry : pending_approval) =
       ~base_path:entry.audit_base_path
       ~keeper_name:entry.keeper_name
   in
-  project_context_bundle ~host_context ~keep_newest ~entry
-  |> Keeper_tool_approval_policy.redact_input
-       ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
+  let redact_text = Keeper_secret_redaction.redact_approval_text secrets in
+  match
+    project_context_bundle ~host_context ~keep_newest ~entry
+    |> Keeper_tool_approval_policy.redact_input ~redact_text
+  with
+  | `Assoc fields ->
+    `Assoc (List.map (fun (name, value) -> name, redact_member_names ~redact_text value) fields)
+  | value -> value
 ;;
 
 (* ── MASC domain validation ─────────────────────── *)

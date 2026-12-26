@@ -137,7 +137,16 @@ let test_the_judge_uses_the_approval_display_policy () =
     `Assoc
       [ "initial", `Assoc [ "user_message", `String ("current " ^ fixture) ]
       ; "completed_tool_calls",
-        `List [ `Assoc [ "input", `Assoc [ "note", `String ("earlier " ^ fixture) ] ] ]
+        `List
+          [ `Assoc
+              [ "input",
+                `Assoc
+                  [ "note", `String ("earlier " ^ fixture)
+                  ; ("label \"" ^ fixture ^ "\""), `Int 7
+                  ; "label \"[REDACTED]\"", `Int 8
+                  ]
+              ]
+          ]
       ]
   in
   let messages = request_message_texts { entry with request_context = Some request_context } in
@@ -151,6 +160,19 @@ let test_the_judge_uses_the_approval_display_policy () =
   check string "earlier input uses display form" "earlier [REDACTED]"
     (bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
      |> member "input" |> member "note" |> to_string);
+  let earlier_input =
+    bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
+    |> member "input"
+  in
+  check (list int) "both labels survive masking and JSON serialization" [ 7; 8 ]
+    (earlier_input |> to_assoc
+     |> List.filter_map (fun (name, value) ->
+       if String.starts_with ~prefix:"label \"[REDACTED]\"" name
+       then Some (to_int value)
+       else None)
+     |> List.sort Int.compare);
+  check bool "projection metadata survives masking" false
+    (bundle |> member "partial_context" |> to_bool);
   let stored =
     match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
     | Some stored -> stored

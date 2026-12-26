@@ -102,6 +102,12 @@ val require_current :
 (** Recheck the decision after an external command, before acting on a
     volume. [None] requires that there still be no record. *)
 
+val current_copy :
+  base_path:string -> keeper_name:string -> expected:t -> (t, string) result
+(** Read the same pending copy after a command. Only leftovers other than the
+    source and destination may have changed. Pass the returned record to
+    {!update} so those changes survive publication. *)
+
 val update :
   base_path:string -> keeper_name:string -> ?expected:t option -> (t option -> t option) ->
   (unit, string) result

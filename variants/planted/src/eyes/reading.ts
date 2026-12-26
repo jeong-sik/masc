@@ -1,0 +1,138 @@
+// What can keep somebody from reading the words of a drawing.
+import { distance, fromHex, type Rgb, toRgb } from '../colour.ts'
+import { inParts } from '../share.ts'
+import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
+import type { Lettered } from './ink.ts'
+import type { Facts, Line } from './page.ts'
+
+const luminance = ([r, g, b]: Rgb) => {
+  const one = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * one(r) + 0.7152 * one(g) + 0.0722 * one(b)
+}
+const known = new Map<string, number>()
+const lightOf = (hex: string) => {
+  let l = known.get(hex)
+  if (l === undefined) { l = luminance(toRgb(fromHex(hex)!)); known.set(hex, l) }
+  return l
+}
+/** By WCAG 2.2, from 1 to 21. */
+export const ratio = (one: string, other: string): number => {
+  const a = lightOf(one), b = lightOf(other)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+// WCAG 2.2: 1.4.3, with large text at 24px, or 18.66px when bold.
+const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
+const isLarge = ({ size, weight }: Pick<Line, 'size' | 'weight'>): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
+const TOUCHES_BOX = 2.5
+const FAINTEST = 0.05
+/** Whether its letters have an ink of their own to read. */
+export const isInked = ({ tints }: Pick<Line, 'tints'>): boolean => tints.some(t => t.strength > FAINTEST)
+const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
+const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
+const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
+
+type Boxed = Facts['boxes'][number]
+const beside = (a: { y: number; h: number }, b: { y: number; h: number }) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.6
+
+/** The box whose side the text touches, where that side can be seen. */
+function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
+  const sides = [l.ink.x, l.ink.x + l.ink.w]
+  return boxes.find(b => {
+    if (b.inline || b.w < l.h || !beside(l, b)) return false
+    const [, right, , left] = b.border
+    return ([[b.x, left], [b.x + b.w, right]] as const).some(([x, line]) => {
+      if (!sides.some(s => Math.abs(s - x) <= TOUCHES_BOX)) return false
+      if (line > 0) return true
+      if (b.fill === null || (b.on !== null && alike(b.fill, b.on))) return false
+      // Cells of one colour, side by side, show no side between them.
+      return !boxes.some(o => o !== b && o.fill === b.fill && beside(o, b) && (Math.abs(o.x - x) < 1.5 || Math.abs(o.x + o.w - x) < 1.5) && (o.x < x - 2 !== b.x < x - 2))
+    })
+  })
+}
+
+/** A pale figure behind the words is part of the ground, not something to read. */
+const PALE = 1.7
+const isGround = (l: Lettered) => l.drawn && ratio(l.shows, l.under) < PALE
+const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
+
+const cutTo = (value: number, digits: number) => Math.floor(value * 10 ** digits) / 10 ** digits
+const times = (n: number) => (n > 1 ? `, ${n}x` : '')
+const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
+
+export function measureWords({ facts, lines, meetings }: Sight, note: Notes): void {
+  const { blocks } = facts, at = (l: Line) => l.at
+  /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
+  const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number) => string) => {
+    let well = false
+    const known = all.flatMap(l => { const by = of(l); return by === null ? [] : [{ l, by }] })
+    for (const [place, here] of Map.groupBy(known, one => at(one.l))) {
+      const { l, by } = most(here, one => one.by), value = inParts(by, fine)
+      if (value[0] > 0) note(check, value, say(l, by), place); else well = true
+    }
+    if (well) note(check, [0, 1], '', undefined)
+  }
+  each('clipped', lines.filter(l => !l.drawn), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
+  const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
+  each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
+  each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
+
+  // Letters of two elements that lie on each other, and lines of one element that are set too tight.
+  const on = new Map<string, { say: string; part: number }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
+  for (const { upper, lower, deep, part } of meetings) {
+    const a = lines[upper]!, b = lines[lower]!
+    if ([a, b].some(l => l.behind || isGround(l) || isCovered(l))) continue
+    if (a.block !== b.block) {
+      const before = on.get(at(b))
+      if (!before || part > before.part) on.set(at(b), { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part })
+      continue
+    }
+    const { lead } = blocks[b.block]!, before = tight.get(b.block), places = (before?.places ?? 0) + 1
+    // The line height that would clear them, in em.
+    const needs = Math.ceil(((b.y - a.y + deep) / b.size) * 100) / 100
+    const say = `"${a.text}" and "${b.text}"; ${lead === null ? 'they need' : `line height ${lead} is too small, they need`} ${needs}`
+    tight.set(b.block, { ...(before && before.needs >= needs ? before : { say, needs }), places, part: Math.max(before?.part ?? 0, part) })
+  }
+  for (const [place, { say, part }] of on) note('overlap', inParts(part, THOUSANDTHS), say, place)
+  const again = lines.filter(l => l.area > 0)
+  if (again.length) note('overlap', [0, 1], '', undefined)
+  for (const [block, { say, places, part }] of tight) { const place = blocks[block]!.at; note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place) }
+  if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
+
+  // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
+  const read = seen.filter(l => !isCovered(l) && !l.idle), room = (l: Line) => l.size * l.size * l.chars
+  for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', at(l))])).values()) {
+    const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
+    const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows
+    const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
+    note(check, inParts(have, MILLIONTHS), say, at(l), `${l.shows} on ${l.under}`)
+  }
+
+  const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)
+  for (const [why, here] of Map.groupBy(own, l => note.meantAt('cut', at(l)))) {
+    const cut = here.filter(l => l.cut), first = cut.find(l => !l.kept) ?? cut[0]
+    if (!first) { note('cut', [0, 1], '', undefined); continue }
+    const those = cut.length > 1 ? `${cut.length} lines end` : 'a line ends', way = first.kept ? 'the word is wider than its line, so set it smaller or break it by hand' : 'set word-break: keep-all'
+    note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : at(first))
+  }
+  for (const same of Map.groupBy(words, l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', at(l))])).values()) {
+    const l = same[0]!, hangul = HANGUL.test(l.text)
+    note(hangul ? 'tiny.hangul' : 'tiny', inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${same.reduce((n, s) => n + s.chars, 0)} characters in all`, at(l), `${l.size}px`)
+  }
+
+  // A headline may be set to the side of the screen, or past it, on purpose.
+  const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
+  if (aside.length) { const { l, gap } = most(aside, one => -one.gap); note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, at(l)) }
+  const touching = Map.groupBy(words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), t => t.box)
+  for (const [box, [first, ...more]] of touching) note('touch', [more.length + 1, words.length], `"${first!.l.text}" touches the side of ${box.at}${more.length ? `, and ${more.length} more there` : ''}`, at(first!.l))
+  if (words.length) note('touch', [0, 1], '', undefined)
+
+  for (const here of Map.groupBy(blocks.filter(b => b.loose !== null), b => note.meantAt('loose', b.at)).values()) {
+    const worst = most(here, b => b.loose!)
+    note('loose', inParts(worst.loose!, HUNDREDTHS), `justified lines leave holes of ${worst.loose}em between words at ${worst.at}${here.length > 1 ? `, the widest of ${here.length} such texts` : ''}`, worst.at)
+  }
+  for (const b of blocks.filter(b => b.wrapped && b.size >= LARGE && !b.vertical)) {
+    const wide = b.rows.map(r => r.right - r.x), last = wide.pop() ?? 0, l = lines.findLast(one => blocks[one.block] === b)
+    note('lone', inParts(last / Math.max(...wide), THOUSANDTHS), `the last line of a heading is only "${l?.text}" at ${b.at}`, b.at)
+  }
+}

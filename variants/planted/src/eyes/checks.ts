@@ -1,0 +1,56 @@
+// What every drawing is measured for, whatever its style: whether its words
+// can be read, fit, and keep clear of each other, and whether what is pressed
+// or looked at can be found. Taste is not among them. The bounds stand in
+// data/eyes.json.
+import data from '../../data/eyes.json' with { type: 'json' }
+import type { Share } from '../share.ts'
+import type { Frame } from './look.ts'
+import type { Lettered } from './ink.ts'
+import type { Facts, Meeting } from './page.ts'
+import type { Figured } from './figures.ts'
+
+interface Limit { readonly kind: string; readonly text: string; readonly low?: Share; readonly high?: Share }
+export type Check = keyof typeof data.checks
+/** What every drawing promises from the start, in the order in which it is told. */
+export const CHECKS = Object.entries(data.checks).map(([check, limit]) => ({ check, ...limit })) as unknown as readonly (Limit & { readonly check: Check })[]
+
+/** Where a check draws the line, as a number to tell its author. */
+export function boundOf(check: Check): number {
+  const limit = data.checks[check], [parts = 0, whole = 1] = 'low' in limit ? limit.low : limit.high
+  return parts / whole
+}
+
+/** Beyond this share something lies over the words of a line. What can be seen in their place belongs to that, not to them. */
+export const HIDDEN = boundOf('covered')
+
+/** What was found at one place, or at all places where there is nothing to tell. */
+export interface Measured {
+  readonly check: Check
+  readonly value: Share
+  /** For the author, should it lie outside the bound of the check. */
+  readonly say: string
+  /** What makes it the same thing at another size of screen: its place, or the colours of its words. */
+  readonly like?: string
+  /** Why the author wants it so. */
+  readonly meant?: string
+}
+
+export interface Sight {
+  readonly facts: Facts
+  readonly lines: readonly Lettered[]
+  readonly meetings: readonly Meeting[]
+  readonly figures: readonly Figured[]
+  /** The picture has one colour, and no words stand on it. */
+  readonly blank: boolean
+  readonly frame: Pick<Frame, 'height' | 'fixed'>
+}
+
+/** Takes down what was measured, with what its author says about the place. */
+export interface Notes {
+  /** What is alike at another size of screen is told once. Without a word for it, that is what has the same place. */
+  (check: Check, value: Share, say: string, place: string | undefined, like?: string): void
+  meantAt(check: Check, place: string): string | undefined
+}
+
+/** How fine ratios, shares and lengths are handed on. A browser lays out in 64ths of a pixel. */
+export const MILLIONTHS = 1e6, THOUSANDTHS = 1e3, HUNDREDTHS = 100

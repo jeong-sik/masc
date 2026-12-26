@@ -1,0 +1,212 @@
+// The words of a page, line by line as they were set. Runs inside the page.
+import type { Inside, Rect } from './inside.ts'
+import { setting, type Setting, type Tint } from './setting.ts'
+
+export interface Line {
+  /** Page coordinates in CSS pixels. */
+  readonly x: number; readonly y: number; readonly w: number; readonly h: number
+  readonly block: number
+  /** The place of its block. */
+  readonly at: string
+  readonly chars: number
+  readonly text: string
+  /** As it is drawn: a drawing that is shown at half its size halves its letters. */
+  readonly size: number
+  readonly weight: number
+  readonly family: string
+  /** Letter spacing in em. */
+  readonly track: number
+  readonly upper: boolean
+  /** The box of its letters alone. The box of the line is taller and can be wider. */
+  readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  /** The part of it where they can be seen: in the box that they stand in, and before anything is scrolled. */
+  readonly view: Line['ink']
+  /** Points that its letters cover, where they can be seen. None where the line cannot be set again. */
+  readonly points: readonly Point[]
+  /** The same, where letters of another line stand so near that a picture does not tell whose they are. */
+  readonly mixed: readonly Point[]
+  /** Points beside its letters, clear of all of them. */
+  readonly blanks: readonly Point[]
+  /** How much its letters cover, in square px, where they can be seen. */
+  readonly area: number
+  /** The colour of its letters as it is written. */
+  readonly colour: string
+  /** What they are drawn in: their fill, and their outline where they have one. */
+  readonly tints: readonly [Tint, ...Tint[]]
+  /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
+  readonly filled: boolean
+  /** They cast a shadow. */
+  readonly cast: boolean
+  /** Part of a picture of something, such as a drawn card or screen. */
+  readonly drawn: boolean
+  /** Part of a control that cannot be used. */
+  readonly idle: boolean
+  /** Something that stays on the screen lies over it, until the page is scrolled. */
+  readonly behind: boolean
+  /** It never stops moving, so the place where it stands says nothing. */
+  readonly rolls: boolean
+  /** The line ends inside a Hangul word. */
+  readonly cut: boolean
+  /** Its words are kept whole as long as they fit. */
+  readonly kept: boolean
+  /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
+  readonly lost: number
+  /** How much of it shows before anything is scrolled, from 0 to 1. */
+  readonly within: number
+  /** The box that it stands in, where it sticks out of one, and how far in px. */
+  readonly out: { readonly box: string; readonly by: number } | null
+}
+export type Point = readonly [number, number]
+/** What is known of a line once it is set again. */
+export type Again = 'points' | 'mixed' | 'blanks' | 'area'
+
+export interface Block {
+  readonly at: string
+  readonly tag: string
+  readonly rows: readonly { readonly x: number; readonly right: number; readonly y: number; readonly h: number; readonly chars: number }[]
+  readonly size: number
+  readonly lead: number | null
+  readonly align: string
+  readonly hangul: boolean
+  readonly vertical: boolean
+  /** Its last line came of the width, and was not broken off by hand. */
+  readonly wrapped: boolean
+  /** The widest space between two words of a justified block, in em. */
+  readonly loose: number | null
+}
+
+export interface Words {
+  readonly lines: readonly Omit<Line, Again>[]
+  /** One for each line; undefined where it runs downwards, along a path or in another way that a canvas cannot set. */
+  readonly settings: readonly (Setting | undefined)[]
+  /** Where the letters of each line can be seen at all before anything is scrolled. */
+  readonly windows: readonly Rect[]
+  readonly blocks: readonly Block[]
+  readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
+  /** There are more lines than are read. */
+  readonly more: boolean
+}
+
+export function readWords(tools: Inside): Words {
+  const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
+  const MOST_LINES = 6000
+  const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
+
+  /** The nearest box around the words whose sides can be seen, as long as nothing between them was placed freely. */
+  const frames = new Map<Element, Element | null>()
+  const frameOf = (e: Element): Element | null => {
+    let is = frames.get(e)
+    if (is === undefined) {
+      const s = style(e), fill = paint(s.backgroundColor), around = under(e.parentElement)
+      const sides = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(k => s[`border${k}Style`] !== 'none' && parseFloat(s[`border${k}Width`]) > 0 && paint(s[`border${k}Color`])[3] > 0.05).length
+      const seen = !s.display.startsWith('inline') || s.display.includes('-') ? sides >= 3 || (fill[3] > 0.05 && (!around || hex(around) !== hex(fill))) : false
+      is = e === document.body || !e.parentElement || e instanceof SVGElement || /auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY) ? null
+        : seen ? e : s.position === 'absolute' || s.position === 'fixed' || s.transform !== 'none' ? null : frameOf(e.parentElement)
+      frames.set(e, is)
+    }
+    return is
+  }
+
+  // -- Text, line by line as it was set. --
+  interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
+  const lines: Omit<Line, Again>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  const range = document.createRange()
+  let broken = false, node = walker.nextNode()
+  const families = new Map<string, { plain?: Element; hangul?: Element }>()
+  for (; node && lines.length < MOST_LINES; node = walker.nextNode()) {
+    if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
+    const text = node.data, e = node.parentElement
+    if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
+    const s = style(e)
+    if (FAR.test(s.textIndent)) continue
+    let host: Element = e
+    while (host.parentElement && host !== document.body && style(host).display.startsWith('inline') && !style(host).display.includes('block')) host = host.parentElement
+    // `at` is where the last letter begins.
+    const runs: { left: number; right: number; top: number; bottom: number; from: number; to: number; at: number }[] = []
+    const from = text.search(/\S/), to = text.trimEnd().length
+    range.setStart(node, from); range.setEnd(node, to)
+    const single = range.getClientRects().length === 1
+    if (single) {
+      const q = range.getBoundingClientRect()
+      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: q.left })
+    } else for (let i = 0; i < text.length; i++) {
+      if (/\s/.test(text[i]!)) continue
+      range.setStart(node, i); range.setEnd(node, i + 1)
+      const q = range.getClientRects()[0]
+      if (!q || q.width === 0) continue
+      const last = runs.at(-1)
+      // A line goes on to the right of its last letter. The height alone does not tell: lines that are set too tight are nearly as high.
+      if (last && Math.abs(last.bottom - q.bottom) < q.height / 2 && q.left >= last.at - 1) {
+        last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = q.left
+      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at: q.left })
+    }
+    if (!runs.length) continue
+    const [a, b, c, d] = turnOf(e), written = parseFloat(s.fontSize), size = Math.round(written * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
+    const family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), first = families.get(family) ?? {}
+    if (HANGUL.test(text)) first.hangul ??= e
+    if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
+    families.set(family, first)
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open, rolls } = viewIn(e), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
+    let block = blockOf.get(host)
+    if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
+    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
+    runs.forEach((q, k) => {
+      const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
+      const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
+      const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
+      const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
+      const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
+      settings.push(setting); windows.push(open)
+      lines.push({
+        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, at,
+        chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
+        track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
+        upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
+        view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
+        filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
+        // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
+        cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
+        lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
+        within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
+        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
+      })
+      // A raised figure or a smaller word belongs to the row it overlaps, and the next line of a text never to an earlier one.
+      const y = q.top + scrollY
+      const row = before && q.top > before.top + 1 ? undefined : block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
+      if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
+      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
+      block.chars += words.length
+    })
+    broken = false
+  }
+
+  // The space between two words, where every line is stretched to one width.
+  const stretched = (e: Element, size: number): number => {
+    let widest = 0
+    const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+    for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+      for (const { index } of node.data.matchAll(/(?<=\S)\s(?=\S)/g)) {
+        range.setStart(node, index); range.setEnd(node, index + 1)
+        widest = Math.max(widest, range.getBoundingClientRect().width / size)
+      }
+    }
+    return Math.round(widest * 100) / 100
+  }
+  const blocks = [...blockOf].map(([e, b]): Block => {
+    const s = style(e)
+    return {
+      loose: s.textAlign === 'justify' && b.rows.length > 1 ? stretched(e, b.size) : null,
+      at: placeOf(e), tag: e.tagName.toLowerCase(), size: b.size, align: s.textAlign, hangul: HANGUL.test(e.textContent ?? ''),
+      lead: s.lineHeight === 'normal' ? null : Math.round((parseFloat(s.lineHeight) / parseFloat(s.fontSize)) * 100) / 100,
+      vertical: s.writingMode !== 'horizontal-tb', wrapped: b.rows.length > 1 && !!b.rows.at(-1)?.wrapped,
+      rows: b.rows.map(r => ({ x: tenth(r.x), right: tenth(r.right), y: tenth(r.y), h: tenth(r.h), chars: r.chars })),
+    }
+  })
+  // The marks of an earlier frame can lie on other elements.
+  for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
+  let marks = 0
+  const mark = (e: Element): string => { const has = e.getAttribute('data-eyes'); if (has) return has; const now = `f${marks++}`; e.setAttribute('data-eyes', now); return now }
+  return { lines, settings, windows, blocks, more: !!node, families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })) }
+}

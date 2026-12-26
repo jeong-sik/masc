@@ -11,8 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: design-engine-run
-  cancel-in-progress: true
+  group: design-engine-run-${{ github.sha }}
 
 jobs:
   run:
@@ -23,9 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: core }
+          - { os: macos-26, what: stack }
           - { os: macos-26, what: core }
-          - { os: ubuntu-24.04, what: stack }
+          - { os: macos-26, what: planted }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

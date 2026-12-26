@@ -1,0 +1,166 @@
+// What the functions that read a page share. It runs inside the page: `run`
+// sends it there as text together with the functions that name it in `uses`.
+
+export type Paint = readonly [red: number, green: number, blue: number, alpha: number]
+/** In page coordinates, in CSS pixels. */
+export interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+
+/** What an author did against a rule, knowing it, and why. */
+export interface Meant { readonly kinds: readonly string[]; readonly why: string }
+
+export type Inside = ReturnType<typeof inside>
+
+export function inside() {
+  const root = document.documentElement, width = innerWidth
+  const tenth = (n: number) => Math.round(n * 10) / 10
+
+  // -- Colours, as the browser understands them. --
+  const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
+  const read = new Map<string, Paint>()
+  const paint = (css: string): Paint => {
+    let known = read.get(css)
+    if (!known) {
+      cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1)
+      const [r = 0, g = 0, b = 0, a = 0] = cell.getImageData(0, 0, 1, 1).data
+      known = [r, g, b, a / 255]
+      read.set(css, known)
+    }
+    return known
+  }
+  const over = (top: Paint, under: Paint): Paint => {
+    const a = top[3], one = (i: 0 | 1 | 2) => top[i] * a + under[i] * (1 - a)
+    return [one(0), one(1), one(2), 1]
+  }
+  const hex = (c: Paint) => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
+
+  const styles = new Map<Element, CSSStyleDeclaration>()
+  const style = (e: Element) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s) } return s }
+  const shown = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
+  // Text for screen readers alone sits in a box of a pixel, is clipped away or lies above or left of the page.
+  const unseen = new Map<Element, boolean>()
+  const hidden = (e: Element | null): boolean => {
+    if (!e || e === document.body) return false
+    let is = unseen.get(e)
+    if (is === undefined) {
+      const s = style(e), r = e.getBoundingClientRect()
+      is = (/hidden|clip/.test(s.overflowX + s.overflowY) && (r.width <= 2 || r.height <= 2)) || (s.position === 'absolute' && /^rect\((0|1)px[, ]+\1px/.test(s.clip)) ||
+        /^inset\((50|100)%/.test(s.clipPath) || (r.width > 0 && r.height > 0 && (r.right + scrollX <= 0 || r.bottom + scrollY <= 0)) || hidden(e.parentElement)
+      unseen.set(e, is)
+    }
+    return is
+  }
+
+  // The canvas takes the colour of html, or else of body.
+  const canvas = [root, document.body].map(e => paint(style(e).backgroundColor)).find(c => c[3] > 0) ?? ([255, 255, 255, 1] as const)
+  const ground = over(canvas, [255, 255, 255, 1])
+  /** The plain colour that an element lies on, or null over a picture or gradient. */
+  const under = (e: Element | null): Paint | null => {
+    const stack: Paint[] = []
+    for (let p = e; p; p = p.parentElement) {
+      const s = style(p)
+      if (s.backgroundImage !== 'none') return null
+      const c = paint(s.backgroundColor)
+      if (c[3] > 0) { stack.push(c); if (c[3] === 1) break }
+      // A placed box can lie over something that is not its parent.
+      if ((s.position === 'absolute' || s.position === 'fixed') && c[3] < 1) return null
+    }
+    return stack.reverse().reduce<Paint>((below, c) => over(c, below), ground)
+  }
+
+  // -- What of the page an element can show in. --
+  const onPage = (r: DOMRect): Rect => ({ left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY })
+  /** What two boxes share, and how much that is. */
+  const both = (a: Rect, b: Rect): Rect => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
+  const extent = (r: Rect) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
+  interface View {
+    /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect
+    /** Something moves it within the box that cuts it off, or can. */ readonly shifts: boolean
+    /** It never stops moving through that box. */ readonly rolls: boolean
+  }
+  const SHIFTS = /transform|translate|left|top|right|bottom|inset|margin/i
+  const isShifted = (s: CSSStyleDeclaration) => !/^(none|matrix\(.*, 0, 0\))$/.test(s.transform) || !/^(none|0px( 0px)*)$/.test(s.translate) ||
+    (/[1-9]/.test(s.transitionDuration) && (/\ball\b/.test(s.transitionProperty) || SHIFTS.test(s.transitionProperty)))
+  const endless = new Set<Element>()
+  for (const { effect } of document.getAnimations()) {
+    if (effect instanceof KeyframeEffect && effect.target && !effect.pseudoElement && effect.getTiming().iterations === Infinity && effect.getKeyframes().some(k => Object.keys(k).some(p => SHIFTS.test(p)))) endless.add(effect.target)
+  }
+  const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
+  const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
+  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: Infinity }, open: { left: 0, top: 0, right: width, bottom: Infinity }, shifts: false, rolls: false }
+  const views = new Map<Element, View>()
+  const cutTo = (view: Rect, r: Rect, wide: boolean, high: boolean): Rect =>
+    both(view, { left: wide ? r.left : -Infinity, right: wide ? r.right : Infinity, top: high ? r.top : -Infinity, bottom: high ? r.bottom : Infinity })
+  /** For what stands inside this element. */
+  const viewIn = (e: Element | null): View => {
+    if (!e || e === document.body || e === root) return all
+    let is = views.get(e)
+    if (!is) {
+      const s = style(e), around = viewOf(e), r = onPage(e.getBoundingClientRect()), cuts = /hidden|clip|auto|scroll/, scrolls = /auto|scroll/
+      const wide = cuts.test(s.overflowX), high = cuts.test(s.overflowY), dots = wide && s.textOverflow !== 'clip', clamped = high && s.webkitLineClamp !== 'none'
+      // An ellipsis tells that there is more. It stands in the place of the last letters, two at most.
+      const more = (dots && e.scrollWidth > e.clientWidth) || (clamped && e.scrollHeight > e.clientHeight), LETTERS = 2
+      const end = more ? r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight) - LETTERS * parseFloat(s.fontSize) : Infinity
+      // What stands outside of the box that cuts it off, and is moved or can be, comes into view when somebody asks for it: a drawer,
+      // a caption, the next picture. So does all of a band that is as long as its window and never stops.
+      const { shut: hole } = around, shifts = around.shifts || isShifted(s), out = extent(r) > 0 && extent(both(hole, r)) < 1
+      const rolls = around.rolls || (endless.has(e) && (r.right - r.left > hole.right - hole.left - 1 || r.bottom - r.top > hole.bottom - hole.top - 1))
+      const cut = cutTo(rolls || (shifts && out) ? EVERYWHERE : hole, r, wide, high), open = cutTo(around.open, r, wide, high)
+      const shut = { ...cut, right: dots ? Infinity : cut.right, bottom: clamped ? Infinity : cut.bottom }
+      // What can be scrolled comes into view from as far away as there is something to scroll, in a conversation from above.
+      const x = scrolls.test(s.overflowX) ? e.scrollWidth - e.clientWidth : 0, y = scrolls.test(s.overflowY) ? e.scrollHeight - e.clientHeight : 0
+      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: { ...open, right: Math.min(open.right, end) }, shifts: shifts && !wide && !high, rolls }
+      views.set(e, is)
+    }
+    return is
+  }
+  /** For the element itself. What is placed freely is not cut by a box that does not hold it. */
+  const viewOf = (e: Element): View => {
+    const { position } = style(e)
+    return viewIn(position === 'fixed' ? null : position === 'absolute' && e instanceof HTMLElement ? e.offsetParent : e.parentElement)
+  }
+
+  // -- What stays on the screen while the page moves below it. --
+  const DRAWN = 0.05      // How opaque a fill has to be.
+  const ROOM = 2          // Above a bar, in heights of the line that comes out there.
+  const MOST = 0.9        // Of the screen.
+  /** How far the page can be scrolled down. */
+  const rest = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowY)) ? 0 : root.scrollHeight - innerHeight
+  const isHeld = (e: Element | null): boolean => !!e && (/fixed|sticky/.test(style(e).position) || isHeld(e.parentElement))
+  const bars = [...document.body.querySelectorAll('*')].flatMap(e => {
+    const s = style(e), isDrawn = paint(s.backgroundColor)[3] > DRAWN || s.backgroundImage !== 'none'
+    return isDrawn && isHeld(e) && shown(e) && !hidden(e) ? [{ bar: e, box: onPage(e.getBoundingClientRect()) }] : []
+  })
+  /** Whether one of them lies over this part of an element, and only for now: the page is scrolled from under a bar that
+   *  has room above it, and a layer over the whole screen is closed. */
+  const isBehind = (e: Element, part: Rect): boolean => bars.some(({ bar, box }) => {
+    const here = both(part, box), goes = part.bottom - box.top
+    if (!extent(here) || bar.contains(e)) return false
+    const passes = !isHeld(e) && box.top > ROOM * (part.bottom - part.top) && goes <= rest, closes = box.right - box.left >= MOST * width && box.bottom - box.top >= MOST * innerHeight
+    const stack = passes || closes ? document.elementsFromPoint((here.left + here.right) / 2 - scrollX, (here.top + here.bottom) / 2 - scrollY) : []
+    const over = stack.findIndex(o => bar.contains(o)), own = stack.findIndex(o => e.contains(o) && !bar.contains(o))
+    return over >= 0 && (own < 0 || over < own)
+  })
+
+  const meant: Record<string, Meant> = {}
+  const nameOf = (e: Element): string => {
+    // A marked element is named by its mark, which reading and editing take.
+    const marked = e.closest('[data-n]')
+    if (marked) return `${marked.getAttribute('data-n')!}${marked === e ? '' : ` > ${e.localName}`}`
+    const one = (x: Element) => {
+      const id = x.id ? `#${x.id}` : '', cls = !id && x.classList[0] ? `.${x.classList[0]}` : ''
+      const same = x.parentElement ? [...x.parentElement.children].filter(o => o.tagName === x.tagName && (cls ? o.classList[0] === x.classList[0] : true)) : []
+      return `${x.tagName.toLowerCase()}${id || cls}${!id && same.length > 1 ? `:${same.indexOf(x) + 1}` : ''}`
+    }
+    const parts: string[] = []
+    const DEEP = 3
+    for (let x: Element | null = e; x && x !== document.body && parts.length < DEEP; x = x.parentElement) { parts.unshift(one(x)); if (x.id) break }
+    return parts.join(' > ') || 'body'
+  }
+  const placeOf = (e: Element): string => {
+    const at = nameOf(e), said = e.closest('[data-meant]')?.getAttribute('data-meant')?.match(/^([\w\s,]+):\s*(\S[^]*)$/)
+    if (said) meant[at] = { kinds: said[1]!.split(/[\s,]+/).filter(Boolean), why: said[2]!.trim() }
+    return at
+  }
+
+  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, isBehind, meant, placeOf }
+}

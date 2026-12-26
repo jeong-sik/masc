@@ -110,11 +110,11 @@ let run_helper machine argv =
     Unix.WEXITED 1, "", "not running"
 ;;
 
-let boot machine =
+let boot_with ~available_bytes machine =
   Asking.for_boot
     { Asking.run = run machine
     ; run_helper = run_helper machine
-    ; available_bytes = (fun _ -> Ok machine.free)
+    ; available_bytes
     ; in_background =
         (fun job ->
           machine.jobs <- machine.jobs @ [ job ];
@@ -126,6 +126,8 @@ let boot machine =
     ; image = "image"
     }
 ;;
+
+let boot machine = boot_with ~available_bytes:(fun _ -> Ok machine.free) machine
 
 let with_machine ?(volumes = [ legacy ]) ?(claimed = [ "/ws/other" ]) check =
   let base_path = Filename.temp_dir "masc-volume-asking" "" in
@@ -648,6 +650,45 @@ let test_a_copy_chosen_later_when_the_host_stops () =
     Alcotest.(check bool) "the service is not up" true (Result.is_error (choose_again machine)))
 ;;
 
+let test_an_interrupted_copy_waits_for_its_question_to_be_saved () =
+  with_copy_chosen_later (fun machine ~copy ->
+    let base_path = machine.base_path in
+    machine.stops <- true;
+    (match run_jobs machine with
+     | exception Eio.Cancel.Cancelled _ -> ()
+     | () -> Alcotest.fail "the server did not stop");
+    machine.stops <- false;
+    let log = Store.log_path ~base_path ~keeper_name in
+    let saved = log ^ ".saved" in
+    (* The list of questions has been read. Break the append while the room
+       for the copy is measured, before the question goes on the log. *)
+    let block_append _ =
+      Unix.rename log saved;
+      Unix.mkdir log 0o700;
+      Ok machine.free
+    in
+    let still_working result =
+      Alcotest.(check string) "the original is usable" legacy (ok result);
+      ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:legacy);
+      Alcotest.(check (option string)) "the interrupted destination is still recorded"
+        (Some copy) (record machine).Record.copying_to;
+      Alcotest.(check bool) "the copy is not cleaned up yet" true (List.mem copy machine.volumes);
+      Alcotest.(check int) "the old answer has not started another copy" 0 (List.length machine.jobs)
+    in
+    still_working (boot_with ~available_bytes:block_append machine);
+    still_working (boot machine);
+    Unix.rmdir log;
+    Unix.rename saved log;
+    goes_on machine;
+    says machine "서버가 꺼졌습니다";
+    let asked = (open_ask machine).Ask.ask_id in
+    Alcotest.(check (option string)) "the notice now owns the interruption" None
+      (record machine).Record.copying_to;
+    Alcotest.(check bool) "the copy is cleaned up" false (List.mem copy machine.volumes);
+    goes_on machine;
+    Alcotest.(check string) "only one question was written" asked (open_ask machine).Ask.ask_id)
+;;
+
 let test_an_answer_that_does_not_apply () =
   with_machine (fun machine ->
     let own = own ~base_path:machine.base_path in
@@ -726,6 +767,8 @@ let () =
             test_a_copy_chosen_later_when_the_server_stops
         ; Alcotest.test_case "a copy when the host stops" `Quick
             test_a_copy_chosen_later_when_the_host_stops
+        ; Alcotest.test_case "an interrupted copy waits for its question to be saved" `Quick
+            test_an_interrupted_copy_waits_for_its_question_to_be_saved
         ; Alcotest.test_case "an answer that does not apply" `Quick
             test_an_answer_that_does_not_apply
         ; Alcotest.test_case "staying, and nothing to choose" `Quick

@@ -103,9 +103,8 @@ let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
 
 (* A helper of a server that stopped may still write to the copy. It goes with
    the copy, and only reads the volume the Keeper goes on with. *)
-let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
+let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~record =
   let open Result.Syntax in
-  let* record = Record.load ~base_path ~keeper_name in
   match Record.stopped_while_working ~base_path ~created_at record with
   | None -> Ok ()
   | Some { Record.copy; working_on = _ } ->

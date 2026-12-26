@@ -471,28 +471,20 @@ let ask_if_nothing_is_asked t ~failure question =
 
 (* The same for a copy the Keeper can go on without. [going]: the unfinished copy
    that is deleted once this is asked. *)
-let ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
-      ~created_at ~listed ~failure ~current ~going
+let ensure_other_question ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
+      ~created_at ~listed ~failure ~current ~going ~record
   =
   let open Result.Syntax in
-  let asked =
-    let* rows = asked_so_far ~base_path ~keeper_name in
-    if
-      List.exists
-        (fun (ask_id, (_, resolution)) -> is_about_volumes ask_id && is_open resolution)
-        rows
-    then Ok ()
-    else
-      let* record = Record.load ~base_path ~keeper_name in
-      let+ (_ : string) =
-        ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
-          ~rows ~listed ~failure ~current ~going
-      in
-      ()
-  in
-  match asked with
-  | Ok () -> ()
-  | Error detail -> Log.Keeper.warn ~keeper_name "%s" (asking_failed detail)
+  let* rows = asked_so_far ~base_path ~keeper_name in
+  let family = other_family ~created_at ~record ~current in
+  match last_asked ~family rows with
+  | Some { resolution = Ask.Open; _ } -> Ok ()
+  | None | Some { resolution = Ask.Answered_by _ | Ask.Withdrawn_because _; _ } ->
+    let+ (_ : string) =
+      ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
+        ~rows ~listed ~failure ~current ~going
+    in
+    ()
 ;;
 
 (* The copy stopped because the record changed under it, or the Keeper was
@@ -514,6 +506,14 @@ let removed_since ~before after =
 
 let interrupted = "복사하던 중에 서버가 꺼졌습니다."
 
+type recovery =
+  | Continue of string option
+  | Notice_pending of
+      { expected : Record.t option
+      ; working_on : string
+      ; error : string
+      }
+
 (* No copy is running here. One the Keeper can go on without holds it up no
    longer, and what is returned says that it stopped. The operator is asked
    first: afterwards nothing on disk says that the copy stopped, and the
@@ -524,40 +524,54 @@ let without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_n
   let open Result.Syntax in
   let* record = Record.load ~base_path ~keeper_name in
   match Record.stopped_while_working ~base_path ~created_at record with
-  | None -> Ok failure
+  | None -> Ok (Continue failure)
   | Some { Record.working_on; copy } ->
     let failure = Some (Option.value failure ~default:interrupted) in
-    let ask ~listed =
-      ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
-        ~created_at ~listed ~failure ~current:working_on ~going:(Some copy)
+    let listed =
+      match Probe.list_apple_volumes ~run ~timeout_sec with
+      | Error _ -> [ working_on ]
+      | Ok volumes -> volumes
     in
-    (match Probe.list_apple_volumes ~run ~timeout_sec with
-     (* The Keeper worked on this one; the others are not known. *)
-     | Error _ -> ask ~listed:[ working_on ]
-     | Ok listed ->
-       (* When it is gone, the Keeper cannot go on, and is asked about that. *)
-       if List.mem working_on listed then ask ~listed);
-    let+ () =
-      Copying.go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at
-    in
-    failure
+    (* A missing original requires the ordinary volume choice. Leave the
+       interrupted destination attached to that question. *)
+    if not (List.mem working_on listed)
+    then Ok (Continue failure)
+    else (
+      match
+        ensure_other_question ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
+          ~created_at ~listed ~failure ~current:working_on ~going:(Some copy) ~record
+      with
+      | Error detail ->
+        let error = asking_failed detail in
+        Log.Keeper.warn ~keeper_name "%s" error;
+        Ok (Notice_pending { expected = record; working_on; error })
+      | Ok () ->
+        let+ () =
+          Copying.go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~record
+        in
+        Continue failure)
 ;;
 
 (* [spent] names an answer that was tried and did not work out. *)
 let rec settle t ~spent ~failure =
   let open Result.Syntax in
   let { run; available_bytes; timeout_sec; base_path; keeper_name; created_at; image; _ } = t in
-  let loaded, failure =
-    match
-      without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
-        ~failure
-    with
-    | Ok failure -> Record.load ~base_path ~keeper_name, failure
-    | Error detail -> Error detail, failure
+  let* recovery =
+    without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
+      ~failure
+    |> Result.map_error (fun detail -> "microvm_volume_unknown: " ^ detail)
   in
   let listed = Probe.list_apple_volumes ~run ~timeout_sec in
+  let loaded = Record.load ~base_path ~keeper_name in
+  (* While the question cannot be recorded, check the original under the
+     usual boot rules without clearing anything on disk or applying answers. *)
+  let for_choice =
+    match recovery with
+    | Continue _ -> loaded
+    | Notice_pending _ -> Result.map Record.copy_given_up loaded
+  in
   let decision =
-    Choice.decide ~base_path ~keeper_name ~created_at ~record:loaded ~listed
+    Choice.decide ~base_path ~keeper_name ~created_at ~record:for_choice ~listed
       ~legacy_claims:(fun () ->
         let* legacy = Names.work_volume_name ~keeper_name in
         let+ { Keeper_sandbox_microvm_volume_claims.claimed; left } =
@@ -566,6 +580,17 @@ let rec settle t ~spent ~failure =
         in
         { Choice.paths = claimed; departed = left })
   in
+  match recovery with
+  | Notice_pending { expected; working_on; error } ->
+    (match decision with
+     | Choice.Use volume when loaded = Ok expected && String.equal volume working_on -> Ok volume
+     | Choice.Unknown detail -> Error ("microvm_volume_unknown: " ^ detail)
+     | Choice.Use _ | Choice.Make _ | Choice.Ask _ -> Error error)
+  | Continue failure -> apply_choice t ~spent ~failure ~loaded ~listed decision
+
+and apply_choice t ~spent ~failure ~loaded ~listed decision =
+  let open Result.Syntax in
+  let { base_path; keeper_name; created_at; _ } = t in
   let* rows = asked_so_far ~base_path ~keeper_name in
   let withdraw_others = withdraw_others ~base_path ~keeper_name in
   match decision with
@@ -705,9 +730,14 @@ and copy_in_background t ~ask_id ~source ~record ~question =
          | Some question -> ask_if_nothing_is_asked t ~failure question
          | None ->
            (* The volume it works on was there; the others are not known. *)
-           ask_other_if_nothing_is_asked ~run:t.run ~available_bytes:t.available_bytes
-             ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at ~listed:[ source ]
-             ~failure ~current:source ~going:None))
+           let asked =
+             Result.bind (Record.load ~base_path ~keeper_name) (fun record ->
+               ensure_other_question ~run:t.run ~available_bytes:t.available_bytes
+                 ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at ~listed:[ source ]
+                 ~failure ~current:source ~going:None ~record)
+           in
+           Result.iter_error (fun detail -> Log.Keeper.warn ~keeper_name "%s" (asking_failed detail))
+             asked))
   in
   let copy () =
     match
@@ -765,9 +795,14 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
   match waiting ~base_path ~keeper_name with
   | Some reason -> Error reason
   | None ->
-    let* failure =
+    let* recovery =
       without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
         ~failure:None
+    in
+    let* failure =
+      match recovery with
+      | Continue failure -> Ok failure
+      | Notice_pending { error; _ } -> Error error
     in
     let* record = Record.load ~base_path ~keeper_name in
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in

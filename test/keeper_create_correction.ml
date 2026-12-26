@@ -99,6 +99,17 @@ let run ~config ~base_path ~caller ~name ~instructions ~check_unwritten =
   check_focus Settings_keepers_companies "keeper.instructions" role;
   let edited = role |> enter |> type_text instructions |> enter in
   let pending, refusal = send ~dry_run:false edited in
+  let unrelated =
+    match refusal with
+    | Reply_config_patch
+        { submission; result = Error (Http_error ({ api_error = Some api; _ } as response)) } ->
+      let api_error = Some { api with code = Wire_common.Store_unavailable } in
+      let result = Error (Msg.Http_error { response with api_error }) in
+      receive (Reply_config_patch { submission; result }) pending
+    | _ -> Alcotest.fail "expected a field refusal"
+  in
+  Alcotest.(check bool) "a store error with a field cannot move focus" true
+    (Nav.equal_settings_tab unrelated.config.active_tab Settings_keepers_companies);
   let searching = pending |> press (Char "/") |> type_text "keeper" in
   let uninterrupted = receive refusal searching in
   Alcotest.(check bool) "the operator keeps the search on the same tab" true

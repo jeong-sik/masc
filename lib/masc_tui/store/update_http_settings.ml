@@ -88,11 +88,9 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
    when the operator still has the submitted creation form on screen. *)
 let focus_creation_error (patch : Wire_config.patch_request) err (m : Model.t) =
   match err with
-  | Msg.Http_error
-      { status = 422;
-        api_error = Some { code = Wire_common.Validation_failed; field = Some full_key; _ };
-        _ }
-    when Config_store.equal_config_target patch.target Target_keeper_create
+  | Msg.Http_error { status = 422; api_error = Some { code; field = Some full_key; _ }; _ }
+    when Wire_common.equal_api_error_code code Validation_failed
+         && Config_store.equal_config_target patch.target Target_keeper_create
          && Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Settings m.config.active_tab))
          && not m.nav.filter_focused
          && Config_store.build_patch_request ~dry_run:patch.dry_run m.config = Ok patch -> (

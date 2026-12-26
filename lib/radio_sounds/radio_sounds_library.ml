@@ -28,7 +28,8 @@ let files inputs =
       (match List.assoc_opt "" found.left_out with
        | Some why -> Error why
        | None -> Ok (found.songs, List.length found.left_out))
-    | Exact_unknown | Exact_kind _ -> Error "the music folder is not a readable directory"
+    | Exact_unknown | Exact_kind (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK) ->
+      Error "the music folder is not a readable directory"
 
 let prepare inputs =
   let* seeds = Seed.read inputs.seed_file in

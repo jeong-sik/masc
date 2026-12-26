@@ -561,8 +561,8 @@ let seed_reference spotify apple soundcloud id url video =
 
 (** val seed_source : source option -> source -> bool **)
 
-let seed_source declared actual =
+let seed_source declared0 actual =
   (&&) (negb (same_source actual Local))
-    (match declared with
-     | Some named -> same_source named actual
+    (match declared0 with
+     | Some named0 -> same_source named0 actual
      | None -> true)

@@ -3,21 +3,9 @@
 """Decide which checks a pull request needs.
 
 The `changes` job of .github/workflows/pr-type-check.yml runs this against a
-blobless fetch of the pull request's merge commit, once per answer:
-
-  --answer type-check       `true` or `false`: does it need `dune build @check`
-  --answer dashboard-since  the commit its `dashboard/` or `schema.graphql`
-                            changes are measured from, or `none` when it
-                            changes neither
-  --answer rocq-proofs      `true` or `false`: does it need the Rocq proof
-                            verifier (`bash proofs/verify.sh`)
-  --answer radio-web        `true` or `false`: does it need the radio
-                            add-on's receiver, installer and CLI tests
-                            (addons/tests/test_radio_web.py)
-  --answer graphql-schema   `true` or `false`: does `schema.graphql` or the
-                            pinned Hive CLI (scripts/ci/hive-cli/) change,
-                            so the Hive schema check compares the schema
-                            with the published one
+blobless fetch of the pull request's merge commit. One diff supplies all
+checks. The JSON result contains flags and the dashboard and suite bases.
+The selector reads the same changed paths from a NUL-delimited file.
 
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
@@ -40,7 +28,8 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Iterable, assert_never, cast
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -77,6 +66,14 @@ ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
+# The binary-free workflow exercises installer and CI scripts, radio fixtures,
+# proof tooling, the sandbox compiler pin and generated TUI GraphQL queries.
+# Its OCaml inputs are the generated queries, not every module in the tree.
+BINARY_FREE_DIRS = (
+    "scripts/", "test/fixtures/", "config/", "addons/", ROCQ_PROOFS,
+    "sandbox-images/ocaml/", "lib/masc_tui/protocol/",
+)
+BINARY_FREE_FILES = (*CHECK_DEFINITIONS, ".github/workflows/pr-python-bin-free.yml", "masc.opam", "dune-project")
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and
 # runs the receiver's Node tests beside it (radio_player/,
@@ -235,9 +232,10 @@ def plan(raw_stack: str) -> Plan:
 
 def _git(git_dir: str, *args: str) -> str:
     done = subprocess.run(
-        ["git", "-C", git_dir, *args], check=True, stdout=subprocess.PIPE, text=True
+        ["git", "-C", git_dir, *args], check=True, stdout=subprocess.PIPE
     )
-    return done.stdout
+    # Text mode would turn a carriage return in a Git path into a newline.
+    return os.fsdecode(done.stdout)
 
 
 def changed_paths(git_dir: str, old: str, new: str) -> tuple[str, ...]:
@@ -288,11 +286,37 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
             assert_never(chosen)
 
 
-def dashboard_since(found: Scope) -> str | None:
-    """The commit the dashboard check diffs from, when there is one to run."""
-    if found.since is not None and needs_dashboard_check(found.paths):
-        return found.since
-    return None
+def needs_binary_free(paths: Iterable[str]) -> bool:
+    return any(
+        path in BINARY_FREE_FILES or path.startswith(BINARY_FREE_DIRS)
+        or (path.startswith("test/") and path.endswith(".py"))
+        for path in paths
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Checks:
+    src: bool
+    rocq: bool
+    radio_web: bool
+    graphql_schema: bool
+    binary_free: bool
+    dashboard_since: str | None
+    suite_since: str | None
+
+
+def checks(found: Scope) -> Checks:
+    paths = found.paths
+    return Checks(
+        src=needs_type_check(paths),
+        rocq=needs_rocq_check(paths),
+        radio_web=needs_radio_web_check(paths),
+        graphql_schema=needs_graphql_schema_check(paths),
+        binary_free=needs_binary_free(paths),
+        dashboard_since=found.since if needs_dashboard_check(paths) else None,
+        # Dune rules can name inputs with any extension, including removed files.
+        suite_since=found.since if paths else None,
+    )
 
 
 def main() -> int:
@@ -300,39 +324,20 @@ def main() -> int:
     parser.add_argument("--git-dir", required=True, help="repository holding the merge commit")
     parser.add_argument("--remote", required=True, help="remote to fetch the stack base from")
     parser.add_argument("--merge", required=True, help="the pull request's merge commit")
-    parser.add_argument(
-        "--answer",
-        choices=("type-check", "dashboard-since", "rocq-proofs", "radio-web", "graphql-schema"),
-        default="type-check"
-    )
+    parser.add_argument("--paths-out", type=Path, required=True, help="write NUL-delimited Git paths")
     args = parser.parse_args()
     git_dir: str = args.git_dir
     remote: str = args.remote
     merge: str = args.merge
-    answer: str = args.answer
+    paths_out: Path = args.paths_out
     if _SHA.fullmatch(merge) is None:
         parser.error("--merge must be a full commit sha")
     found = scope(git_dir, remote, merge, plan(os.environ.get("STACK_JSON", "")))
-    if answer == "type-check":
-        src = needs_type_check(found.paths)
-        print(f"src={'true' if src else 'false'}: {found.reason}", file=sys.stderr)
-        print("true" if src else "false")
-    elif answer == "rocq-proofs":
-        rocq = needs_rocq_check(found.paths)
-        print(f"rocq={'true' if rocq else 'false'}: {found.reason}", file=sys.stderr)
-        print("true" if rocq else "false")
-    elif answer == "radio-web":
-        radio = needs_radio_web_check(found.paths)
-        print(f"radio_web={'true' if radio else 'false'}: {found.reason}", file=sys.stderr)
-        print("true" if radio else "false")
-    elif answer == "graphql-schema":
-        schema = needs_graphql_schema_check(found.paths)
-        print(f"graphql_schema={'true' if schema else 'false'}: {found.reason}", file=sys.stderr)
-        print("true" if schema else "false")
-    else:
-        since = dashboard_since(found)
-        print(f"dashboard_since={since or 'none'}: {found.reason}", file=sys.stderr)
-        print(since or "none")
+    with paths_out.open("wb") as output:
+        for path in found.paths:
+            output.write(os.fsencode(path) + b"\0")
+    print(found.reason, file=sys.stderr)
+    print(json.dumps(asdict(checks(found))))
     return 0
 
 

@@ -128,6 +128,7 @@ class Top:
 
     stack: int
     base_sha: str
+    base_ref: str | None
 
 
 type Plan = Alone | Lower | Top
@@ -225,10 +226,12 @@ def plan(raw_stack: str) -> Plan:
         return Alone("the payload stack has no usable number, position and size")
     if position < size:
         return Lower(number)
-    sha = _field(_field(stack, "base"), "sha")
+    base = _field(stack, "base")
+    sha = _field(base, "sha")
     if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
         return Alone("the payload stack has no base.sha")
-    return Top(number, sha)
+    ref = _field(base, "ref")
+    return Top(number, sha, ref if isinstance(ref, str) else None)
 
 
 def _git(git_dir: str, *args: str) -> str:
@@ -295,7 +298,7 @@ def needs_binary_free(paths: Iterable[str]) -> bool:
     )
 
 
-def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str, str]) -> bool:
+def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str | None, ...]) -> bool:
     """Only ordinary PRs can omit edits to existing proof documentation."""
     if found.since is None or any(not ref or ref.startswith("release/") for ref in refs):
         return needs_rocq_check(found.paths)
@@ -353,12 +356,17 @@ def main() -> int:
     paths_out: Path = args.paths_out
     if _SHA.fullmatch(merge) is None:
         parser.error("--merge must be a full commit sha")
-    found = scope(git_dir, remote, merge, plan(os.environ.get("STACK_JSON", "")))
+    chosen = plan(os.environ.get("STACK_JSON", ""))
+    found = scope(git_dir, remote, merge, chosen)
     with paths_out.open("wb") as output:
         for path in found.paths:
             output.write(os.fsencode(path) + b"\0")
     print(found.reason, file=sys.stderr)
-    refs = (os.environ.get("GITHUB_HEAD_REF", ""), os.environ.get("GITHUB_BASE_REF", ""))
+    # GITHUB_BASE_REF at the top names the layer below it. The whole stack
+    # may target a release even when both feature branches have ordinary names.
+    refs: tuple[str | None, ...] = (os.environ.get("GITHUB_HEAD_REF"), os.environ.get("GITHUB_BASE_REF"))
+    if isinstance(chosen, Top):
+        refs = (*refs, chosen.base_ref)
     rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
     print(json.dumps(asdict(checks(found, rocq=rocq))))
     return 0

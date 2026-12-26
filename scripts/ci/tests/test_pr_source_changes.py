@@ -408,6 +408,20 @@ class PullRequestChecks(unittest.TestCase):
                 self.env["GITHUB_BASE_REF"] = base
                 self.assertIs(self.decision(edited)["rocq"], True)
 
+    def test_a_doc_edit_at_the_top_uses_the_target_of_the_whole_stack(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.commit("proofs/README.md", "original\n")
+        self.commit("docs/summary.md", "lower layer\n")
+        top = self.commit("proofs/README.md", "revised\n")
+        self.env["GITHUB_BASE_REF"] = "feature/lower"
+        for ref, expected in (("main", False), ("release/v1.2.3", True), ("", True), (None, True)):
+            with self.subTest(ref=ref):
+                target = {"sha": base}
+                if ref is not None:
+                    target["ref"] = ref
+                stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": target})
+                self.assertIs(self.decision(top, stack)["rocq"], expected)
+
     def test_an_ordinary_source_change_answers_false(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
         self.assertIs(self.decision(merge)["rocq"], False)

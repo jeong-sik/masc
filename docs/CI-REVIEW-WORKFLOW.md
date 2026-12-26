@@ -39,6 +39,8 @@ A native stack runs this check at the top. If the only proof inputs edited
 are existing Markdown documents under `proofs/`, an ordinary PR skips the
 prover after checking that both trees have regular files with mode 100644.
 Additions, deletions, moves, links and release branches keep the check.
+The top PR also checks the target branch of the whole stack. A missing
+stack target name keeps the proof check for documentation edits.
 When `schema.graphql` or `scripts/ci/hive-cli/`
 changed on a same-repository pull request, the non-required
 `graphql-schema-check` job compares `schema.graphql` against the published

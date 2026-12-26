@@ -1193,31 +1193,37 @@ let with_producer_on_a_machine ~config ~meta ~failure fn =
     "[keeper]\ninstructions = \"Submit task evidence for independent completion review.\"\nactivation_mode = \"manual\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"fixture\"\n";
   let answering = Filename.concat config.Workspace.base_path "machine-answers" in
   let started = Filename.concat config.Workspace.base_path "ssh-client-started" in
-  let client = Filename.concat config.Workspace.base_path "ssh-client" in
-  write client
-    (Printf.sprintf
-       "#!/bin/sh\n: > %s\n[ -e %s ] || exit %d\ncase \"$*\" in *--probe*) printf '%%s' %s; exit 0 ;; esac\necho ready\nprintf '%%s' %s >&2\n"
-       (Filename.quote started)
-       (Filename.quote answering)
-       failure
-       (Filename.quote
-          (Exec_ssh_protocol.render_probe
-             { name = "masc-exec-shim"
-             ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
-             ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
-             ; release = None
-             ; boot_id = None
-             }))
-       (Filename.quote
-          (Exec_ssh_protocol.render_trailer
-             { v = Exec_ssh_protocol.newest; exit = Some 0; signal = None
-             ; timed_out = false; shim_error = None; observed_syscalls = [] })));
-  Unix.chmod client 0o755;
+  let client =
+    Ssh_stand_in.install
+      ~dir:(Filename.concat config.Workspace.base_path "ssh-client")
+      ~on_dial:
+        (Printf.sprintf ": > %s\n[ -e %s ] || exit %d" (Filename.quote started)
+           (Filename.quote answering) failure)
+      ~shim:
+        (Printf.sprintf
+           "#!/bin/sh\nif [ \"$1\" = --probe ]; then printf '%%s\\n' %s; exit 0; fi\nprintf '%%s' %s >&2\n"
+           (Filename.quote
+              (Exec_ssh_protocol.render_probe
+                 { name = "masc-exec-shim"
+                 ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+                 ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+                 ; release = None
+                 ; boot_id = None
+                 }))
+           (Filename.quote
+              (Exec_ssh_protocol.render_trailer
+                 { v = Exec_ssh_protocol.newest; exit = Some 0; signal = None
+                 ; timed_out = false; shim_error = None; observed_syscalls = [] })))
+      ()
+  in
+  Ssh_stand_in.save_registered_keys ~base_path:config.Workspace.base_path;
   let use_client = Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override in
   Masc_test_deps.with_process_env Env_config_sandbox.Preflight.enabled_env (Some "true") (fun () ->
     use_client (Some client);
     Fun.protect ~finally:(fun () -> use_client None) (fun () ->
-      fn ~asked:(fun () -> Sys.file_exists started) ~answer:(fun () -> write answering "")))
+      Eio.Switch.run (fun sw ->
+        Ssh_stand_in.as_server ~sw (fun () ->
+          fn ~asked:(fun () -> Sys.file_exists started) ~answer:(fun () -> write answering "")))))
 
 (* 255 is [ssh]'s own exit: this server got no answer from the machine, so
    nobody said that the files cannot be read. No reviewer is asked, and the

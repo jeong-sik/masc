@@ -18,4 +18,4 @@ Extraction Language OCaml.
 Extraction "radio_signals_laws.ml"
   priority live_call urgent requested added on_the_return needed
   answered_by_speaking due may_send settles failed still_unsent retries_now
-  opened live moves_to_the_cue wakes cued watched.
+  opened live moves_to_the_cue wakes cued watched presenter_line.

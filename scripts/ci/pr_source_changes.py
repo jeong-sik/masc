@@ -163,6 +163,7 @@ def is_rocq_input(path: str) -> bool:
 
 
 def needs_rocq_check(paths: Iterable[str]) -> bool:
+    """Release publication has paths alone, so it cannot prove a regular file edit."""
     return any(is_rocq_input(path) for path in paths)
 
 
@@ -294,6 +295,26 @@ def needs_binary_free(paths: Iterable[str]) -> bool:
     )
 
 
+def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str, str]) -> bool:
+    """Only ordinary PRs can omit edits to existing proof documentation."""
+    if found.since is None or any(not ref or ref.startswith("release/") for ref in refs):
+        return needs_rocq_check(found.paths)
+    inputs = tuple(path for path in found.paths if is_rocq_input(path))
+    if not inputs:
+        return False
+    if any(not path.startswith(ROCQ_PROOFS) or not path.endswith(".md") for path in inputs):
+        return True
+    # proof_inventory.files_below rejects symlinks even for files the prover
+    # never opens. Both trees must have ordinary documents at the same paths.
+    # ls-tree needs no blobs, and a literal path cannot select other files.
+    for tree in (found.since, merge):
+        modes = _git(git_dir, "--literal-pathspecs", "ls-tree", "--format=%(objectmode)",
+                     tree, "--", *inputs).splitlines()
+        if len(modes) != len(inputs) or any(mode != "100644" for mode in modes):
+            return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class Checks:
     src: bool
@@ -305,11 +326,11 @@ class Checks:
     suite_since: str | None
 
 
-def checks(found: Scope) -> Checks:
+def checks(found: Scope, *, rocq: bool) -> Checks:
     paths = found.paths
     return Checks(
         src=needs_type_check(paths),
-        rocq=needs_rocq_check(paths),
+        rocq=rocq,
         radio_web=needs_radio_web_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
@@ -337,7 +358,9 @@ def main() -> int:
         for path in found.paths:
             output.write(os.fsencode(path) + b"\0")
     print(found.reason, file=sys.stderr)
-    print(json.dumps(asdict(checks(found))))
+    refs = (os.environ.get("GITHUB_HEAD_REF", ""), os.environ.get("GITHUB_BASE_REF", ""))
+    rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
+    print(json.dumps(asdict(checks(found, rocq=rocq))))
     return 0
 
 

@@ -196,6 +196,33 @@ let test_parallel_read_across_turns () =
     | Error detail -> Alcotest.fail detail
   in
   let batch_width = 6 in
+  (* Hosted Linux observation only. Read the two limits from the Docker
+     daemon and the live cgroup without stressing the guest. *)
+  let observe_limits version id =
+    let read_pair source args =
+      let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
+      match Process_eio.run_argv_with_status_split ~timeout_sec ("docker" :: args) with
+      | Unix.WEXITED 0, out, _ ->
+        (match String.split_on_char '\n' (String.trim out) with
+         | [memory; pids] ->
+           (match int_of_string_opt memory, int_of_string_opt pids with
+            | Some bytes, Some count when bytes > 0 && count > 0 -> bytes, count
+            | _ -> Alcotest.failf "%s did not report two positive limits" source)
+         | _ -> Alcotest.failf "%s did not return a pair" source)
+      | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ ->
+        Alcotest.failf "%s failed" source
+    in
+    let host = read_pair "container settings"
+        ["inspect"; "--type"; "container"; "--format";
+         "{{.HostConfig.Memory}}\n{{.HostConfig.PidsLimit}}"; id] in
+    let kernel = read_pair "guest cgroup"
+        ["exec"; id; "cat"; "/sys/fs/cgroup/memory.max"; "/sys/fs/cgroup/pids.max"] in
+    let bytes, pids = kernel in
+    Printf.printf "KEEPER_LIMITS turn=%s docker_bytes=%d docker_pids=%d cgroup_bytes=%d cgroup_pids=%d\n%!"
+      version (fst host) (snd host) bytes pids;
+    Alcotest.(check (pair int int)) "daemon and cgroup agree" host kernel;
+    Alcotest.(check int) "configured tasks" (Env_config_sandbox.Hardening.pids_limit ()) pids
+  in
   let turn version =
     Eio.Switch.run @@ fun sw ->
     let factory = Factory.create ~config ~meta () in
@@ -226,7 +253,9 @@ let test_parallel_read_across_turns () =
     Alcotest.(check bool) "a missing file cannot reuse another answer" false
       (parse_ok (read "repos/masc/absent.txt"));
     match inventory () with
-    | [ { id; running = Some true; _ } ] when id <> "" -> id
+    | [ { id; running = Some true; _ } ] when id <> "" ->
+      observe_limits version id;
+      id
     | rows -> Alcotest.failf "%s expected one running container, found %d" version (List.length rows)
   in
   Alcotest.(check bool) "no guest before the first batch" true (inventory () = []);

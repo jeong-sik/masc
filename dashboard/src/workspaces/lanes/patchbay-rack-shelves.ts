@@ -179,13 +179,8 @@ function SourceZone(props: TopShelfProps) {
         ${modules.schedules.map((id) => html`
           <${ScheduleStrip} key=${scheduleKey(id)} look=${lookOf(props, scheduleKey(id))} jacks=${jacks} id=${id} />
         `)}
-        ${modules.fusions.map((profile) => html`
-          <${FusionStrip}
-            key=${fusionKey(profile.id)}
-            look=${lookOf(props, fusionKey(profile.id))}
-            jacks=${jacks}
-            profile=${profile}
-          />
+        ${modules.fusions.map((id) => html`
+          <${FusionStrip} key=${fusionKey(id)} look=${lookOf(props, fusionKey(id))} jacks=${jacks} id=${id} />
         `)}
         ${modules.topAddons.map((addon) => addonStrip(props, addon, 'top'))}
         ${tools !== null && html`
